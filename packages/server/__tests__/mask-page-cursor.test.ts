@@ -29,7 +29,9 @@ const schema = defineSchema({
         .index("by_dept_ssn", ["dept", "ssn"])
         .index("by_name", ["name"])
         .index("by_ssn", ["ssn"])
-        .rankIndex("by_ssn_rank", { sortBy: [{ direction: "asc", field: "ssn" }] }),
+        .rankIndex("by_ssn_rank", { sortBy: [{ direction: "asc", field: "ssn" }] })
+        .rankIndex("by_name_rank", { sortBy: [{ direction: "asc", field: "name" }] })
+        .rankIndex("vip_by_name_rank", { sortBy: [{ direction: "asc", field: "name" }], where: { ssn: "111-11-1111" } }),
 });
 
 interface Page {
@@ -211,6 +213,22 @@ describe("mask — a masked column's raw value cannot leave through a cursor or 
             expect.assertions(1);
 
             await expect(asQuery(undefined, async (db) => db.rankPageRows("users", "by_ssn_rank", { take: 2 }))).rejects.toMatchObject(refused);
+        });
+
+        it("a rank index whose static where filters on the masked column, because membership answers the filter", async () => {
+            expect.assertions(1);
+
+            await expect(asQuery(undefined, async (db) => db.rankPage("users", "vip_by_name_rank", { take: 2 }))).rejects.toThrow(
+                'would order rows by masked column "ssn"',
+            );
+        });
+
+        it("a rank index over an unmasked column and no filter on a masked one pages", async () => {
+            expect.assertions(1);
+
+            const page = (await asQuery(undefined, async (db) => db.rankPage("users", "by_name_rank", { take: 2 }))) as Page;
+
+            expect(page.page.map((row) => row["ssn"])).toStrictEqual([null, null]);
         });
 
         it("names the masked column the index would order by", async () => {
@@ -441,7 +459,7 @@ describe("mask — a masked column's raw value cannot leave through a cursor or 
                 asQuery({ indexFields: { users: { index: { by_name: ["name"] } } } }, async (db) =>
                     db.query("users").withIndex("by_ssn").paginate({ numItems: 2 }),
                 ),
-            ).rejects.toThrow("indexFields map has no entry");
+            ).rejects.toThrow("the index map has no index of that name");
         });
 
         it("reads a table whose policy entry masks no column", async () => {

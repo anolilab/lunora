@@ -577,7 +577,7 @@ const wrapDatabase = <Context>(
      * closes. Fails CLOSED whenever the map has no entry for the
      * table/kind/index being read — no map on the writer, or a partial override —
      * because an index it cannot see the fields of is one it cannot
-     * clear (an index name that does not exist errors downstream anyway, so refusing
+     * clear (a name the schema does not declare cannot be read anyway, so refusing
      * it here costs nothing). A KNOWN index (of the CALLER'S kind) whose declared
      * fields intersect the masked column set throws.
      */
@@ -593,10 +593,12 @@ const wrapDatabase = <Context>(
 
         // Refusing here, not passing, is what keeps the cursor leak closed: see the module docblock.
         if (!declaredFields) {
+            const indexLabel = kind === "index" ? "index" : `${kind} index`;
+
             throw new LunoraError(
                 "MASK_UNSUPPORTED",
                 indexFields
-                    ? `${method}() reading masked table "${tableName}" via ${kind} index "${indexName}" cannot be checked because the indexFields map has no entry for it: rebuild it from the current schema with indexFieldsFromSchema(schema)`
+                    ? `${method}() reading masked table "${tableName}" via ${indexLabel} "${indexName}" cannot be checked because the index map has no ${indexLabel} of that name for the table: check the name, and if you pass an indexFields override, build it with indexFieldsFromSchema(schema)`
                     : `${method}() reading masked table "${tableName}" via index "${indexName}" cannot be checked because mask() has no declaration for it: pass indexFields — mask(policies, { indexFields: indexFieldsFromSchema(schema) })`,
             );
         }

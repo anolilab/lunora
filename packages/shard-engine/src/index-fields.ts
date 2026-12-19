@@ -43,11 +43,16 @@ const kindFieldMap = <Entry extends { name: string }>(
     return Object.freeze(byName);
 };
 
-/** `sortBy[].field` ∪ `partitionBy`, deduplicated: the columns a rank key (and so its cursor) is built from. */
+/**
+ * `sortBy[].field` ∪ `partitionBy` ∪ the static `where` keys, deduplicated: the columns a rank key (and so its
+ * cursor) is built from, plus the ones that decide which rows the index holds at all. A row's presence in a
+ * filtered rank index answers the `where` predicate, so a masked column there is a value oracle just as it is in
+ * a caller-supplied `where`.
+ */
 const rankIndexFields = (rankIndex: RankIndexDefinitionLike): ReadonlyArray<string> => {
     const fields = new Set<string>(rankIndex.sortBy.map((key) => key.field));
 
-    for (const field of rankIndex.partitionBy ?? []) {
+    for (const field of [...(rankIndex.partitionBy ?? []), ...Object.keys(rankIndex.where ?? {})]) {
         fields.add(field);
     }
 

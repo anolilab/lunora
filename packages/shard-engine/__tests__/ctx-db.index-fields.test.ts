@@ -35,6 +35,7 @@ const schema: SchemaLike = {
                         { direction: "desc", field: "name" },
                     ],
                 },
+                { name: "vip_by_name", on: "name", sortBy: [{ direction: "asc", field: "name" }], where: { dept: "eng" } },
             ],
             searchIndexes: [{ field: "name", name: "by_name_search" }],
             shape: { dept: string, name: string, ssn: string },
@@ -54,6 +55,12 @@ describe("describeIndexFields", () => {
         expect(fields["users"]?.rank?.["by_ssn"]).toStrictEqual(["ssn", "name", "dept"]);
     });
 
+    it("counts the columns of a rank index's static where, which decide which rows it holds", () => {
+        expect.assertions(1);
+
+        expect(describeIndexFields(schema)["users"]?.rank?.["vip_by_name"]).toStrictEqual(["name", "dept"]);
+    });
+
     it("covers a geo index and a `.global()` table, and omits a table with nothing to declare and search indexes", () => {
         expect.assertions(4);
 
@@ -62,7 +69,7 @@ describe("describeIndexFields", () => {
         expect(fields["events"]).toStrictEqual({ geo: { by_place: ["place"] } });
         expect(fields["profiles"]?.index?.["by_owner_ssn"]).toStrictEqual(["owner", "ssn"]);
         expect(fields["plain"]).toBeUndefined();
-        expect(fields["users"]).not.toHaveProperty("search");
+        expect(fields["users"]?.index).not.toHaveProperty("by_name_search");
     });
 
     it("is deeply frozen, so one handler cannot change what the guard sees for every later request", () => {

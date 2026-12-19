@@ -1,6 +1,7 @@
 import { LunoraError } from "@lunora/errors";
 // eslint-disable-next-line import/no-extraneous-dependencies -- @lunora/search-core is a devDependency on purpose: packem inlines it into this bundle, so it is not a published runtime dep
 import { isSearchLanguage, isSearchStrategy, SEARCH_LANGUAGES, SEARCH_STRATEGIES } from "@lunora/search-core";
+import type { IndexFieldsByTable } from "@lunora/shard-engine";
 import { describeIndexFields } from "@lunora/shard-engine";
 import type { ColumnValidator, Validator } from "@lunora/values";
 import { v } from "@lunora/values";
@@ -1311,38 +1312,8 @@ const validateIndexFields = (tables: Record<string, TableDefinition>): void => {
 };
 
 /**
- * Per-table, per-KIND index→declared-fields map: for each table, each index
- * KIND (`index` | `rank` | `geo`) that has at least one declared index maps
- * to a name→fields record for that kind only. Distilled by
- * {@link indexFieldsFromSchema}; this is the shape `mask()`'s
- * `MaskOptions.indexFields` expects (see `./mask/types`), so a table not
- * present here (no declared indexes of any kind) is simply absent from the
- * map rather than mapped to `{}`, and a kind with no declared indexes on a
- * table that HAS other kinds is simply absent from that table's entry.
- *
- * Kept per kind (rather than one flat name→fields record) because the engine
- * resolves `withIndex`/`withGeoIndex`/rank reads in THREE separate
- * namespaces (`tableDefinition.indexes` / `.geoIndexes` / `.rankIndexes` —
- * see `@lunora/shard-engine`'s `ctx-db.ts`), so the same name can legally and
- * unambiguously denote a different index per kind. A flat map would let one
- * kind's fields silently shadow another's for a colliding name, producing a
- * wrong-namespace answer from the mask guard (checking the wrong index's
- * fields) instead of refusing the read.
- */
-type IndexFieldsByTable = Readonly<
-    Record<
-        string,
-        {
-            readonly geo?: Readonly<Record<string, ReadonlyArray<string>>>;
-            readonly index?: Readonly<Record<string, ReadonlyArray<string>>>;
-            readonly rank?: Readonly<Record<string, ReadonlyArray<string>>>;
-        }
-    >
->;
-
-/**
  * Distill a schema's declared index fields into an {@link IndexFieldsByTable} map, keyed per table and then per KIND:
- * regular index `fields` under `index`, rank index `sortBy[].field` ∪ `partitionBy` under `rank`, a geo index's
+ * regular index `fields` under `index`, rank index `sortBy[].field` ∪ `partitionBy` ∪ static `where` keys under `rank`, a geo index's
  * `field` under `geo`. `mask()` derives the same map from the writer, so this is only needed to hand
  * `MaskOptions.indexFields` an explicit override.
  *
@@ -1606,10 +1577,11 @@ export {
     validateTableModes,
 };
 
+export type { IndexFieldsByTable } from "@lunora/shard-engine";
+
 export type {
     AggregateIndexOptions,
     ExtendableSchema,
-    IndexFieldsByTable,
     InlineAggregateIndexOptions,
     InlineRankIndexOptions,
     ManyRelation,

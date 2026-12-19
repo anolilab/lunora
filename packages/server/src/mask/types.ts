@@ -106,7 +106,7 @@ export interface MaskOptions<Context = unknown> {
 
     /**
      * Overrides the per-table, per-KIND index→declared-fields map (regular index `fields` under `index`; rank index
-     * `sortBy` ∪ `partitionBy` under `rank`; geo index `field` under `geo`) that `mask()` otherwise reads from the
+     * `sortBy` ∪ `partitionBy` ∪ static `where` keys under `rank`; geo index `field` under `geo`) that `mask()` otherwise reads from the
      * engine's writer, which derives it from the app's schema. Leave it out unless the writer cannot supply one: a
      * `withIndex` / `withGeoIndex` / rank read of a masked table is refused with `MASK_UNSUPPORTED` when the index is
      * not in the map in force, or is over a masked column, because a page cursor or rank key over a masked column

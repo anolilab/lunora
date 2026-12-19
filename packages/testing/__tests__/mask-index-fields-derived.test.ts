@@ -56,7 +56,7 @@ describe("lunoraTest — mask() derives its index map from the schema", () => {
 
         const t = await seeded();
 
-        await expect(t.query(readThrough("by_ssn"), {})).rejects.toMatchObject({ code: "MASK_UNSUPPORTED" });
+        await expect(t.query(readThrough("by_ssn"), {})).rejects.toThrow('would order rows by masked column "ssn"');
     });
 
     it("pages an index over unmasked columns, and its cursor carries no raw value", async () => {
