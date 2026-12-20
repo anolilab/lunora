@@ -203,9 +203,13 @@ const wantedGlobalColumns = (definition: SchemaLike["tables"][string], dialect: 
         .map(([field, validator]): [string, string, ValidatorLike] => [field, globalColumnAffinity(validator, dialect), validator]),
 ];
 
+/** The wording each engine uses for a column that is not there (SQLite and D1 wrap it; Postgres says `does not exist`, MySQL `Unknown column`). */
+const MISSING_COLUMN_RE = /no such column|unknown column|column .+ does not exist|undefined column/iu;
+
 /**
  * Does `tableName` have every one of `columns`? One `SELECT <columns> … LIMIT 0`: dialect-blind, no catalog member on
- * {@link SqlDialect}, and it reads no rows. Any failure reads as "no", so it never throws.
+ * {@link SqlDialect}, and it reads no rows. Only a "no such column" answer reads as "no"; any other failure throws,
+ * since it says nothing about the column ({@link hasColumns} is the variant that reads every failure as "no").
  *
  * Every column reference is **table-qualified**, and that is what makes the
  * probe an answer rather than a formality. workerd and D1 build SQLite with the
@@ -219,7 +223,7 @@ const wantedGlobalColumns = (definition: SchemaLike["tables"][string], dialect: 
  * `node:sqlite` builds with `SQLITE_DQS=0`, so a Node-only suite cannot see the
  * difference. A probe rather than `PRAGMA table_info`, which D1's authorizer refuses.
  */
-const hasColumns = async (exec: SqlCtxExec, dialect: SqlDialect, tableName: string, columns: ReadonlyArray<string>): Promise<boolean> => {
+const probeColumns = async (exec: SqlCtxExec, dialect: SqlDialect, tableName: string, columns: ReadonlyArray<string>): Promise<boolean> => {
     const alias = "t";
 
     try {
@@ -233,10 +237,18 @@ const hasColumns = async (exec: SqlCtxExec, dialect: SqlDialect, tableName: stri
         );
 
         return true;
-    } catch {
-        return false;
+    } catch (error) {
+        if (error instanceof Error && MISSING_COLUMN_RE.test(error.message)) {
+            return false;
+        }
+
+        throw error;
     }
 };
+
+/** The additive provisioner's variant of {@link probeColumns}: it reads any failure as "not there" and lets the `ALTER` that follows report a real one. */
+const hasColumns = async (exec: SqlCtxExec, dialect: SqlDialect, tableName: string, columns: ReadonlyArray<string>): Promise<boolean> =>
+    probeColumns(exec, dialect, tableName, columns).catch(() => false);
 
 /**
  * Add `column` to `tableName` unless it is there. The outcome says who added it: `"present"` when it was already there,
@@ -476,4 +488,13 @@ const relaxNullAcceptingColumns = async (exec: SqlCtxExec, tableName: string, de
     }
 };
 
-export { addColumnIfMissing, alterGlobalTableDrift, globalColumnAffinity, globalColumnBackfill, hasColumns, relaxNullAcceptingColumns, wantedGlobalColumns };
+export {
+    addColumnIfMissing,
+    alterGlobalTableDrift,
+    globalColumnAffinity,
+    globalColumnBackfill,
+    hasColumns,
+    probeColumns,
+    relaxNullAcceptingColumns,
+    wantedGlobalColumns,
+};

@@ -17,7 +17,8 @@ import { declaredColumnRenames } from "@lunora/shard-engine";
 import type { SQL } from "drizzle-orm";
 import { sql } from "drizzle-orm";
 
-import { hasColumns } from "./column-provisioning";
+import asSql from "./as-sql";
+import { probeColumns } from "./column-provisioning";
 import { foldIdentifier, globalTableIndexSpecs, INDEX_LEDGER_TABLE } from "./ctx-db-migrations";
 import type { SqlDialect } from "./dialect-types";
 import type { SqlCtxExec } from "./sql-exec";
@@ -25,8 +26,15 @@ import { queryAll, queryRun } from "./sql-exec";
 
 type TableDefinition = SchemaLike["tables"][string];
 
-/** `id` is the primary key every `.global()` table is created with, so a table "exists" when it can be selected. */
-const tableExists = async (exec: SqlCtxExec, dialect: SqlDialect, tableName: string): Promise<boolean> => hasColumns(exec, dialect, tableName, ["id"]);
+/**
+ * Whether the catalog holds `tableName`. A probe that fails answers nothing, so it throws: reading a transient error as
+ * "absent" let the provisioner create the new table empty beside the old one and split the rows across the two.
+ */
+const tableExists = async (exec: SqlCtxExec, dialect: SqlDialect, tableName: string): Promise<boolean> => {
+    const rows = await queryAll(exec, dialect, asSql(dialect.tableExists(tableName)));
+
+    return rows.length > 0;
+};
 
 const refuse = (message: string): never => {
     throw new LunoraError("VALIDATION_ERROR", message);
@@ -41,7 +49,12 @@ const renameStatement = async (exec: SqlCtxExec, dialect: SqlDialect, statement:
     try {
         await queryRun(exec, dialect, statement);
     } catch (error) {
-        if (await landed()) {
+        // A probe that cannot answer leaves the outcome unknown, so the statement's own failure is what surfaces.
+        const alreadyLanded = await landed().catch(() => {
+            throw error;
+        });
+
+        if (alreadyLanded) {
             return;
         }
 
@@ -66,11 +79,10 @@ const dropStrandedIndexes = async (exec: SqlCtxExec, dialect: SqlDialect, source
         globalTableIndexSpecs(tableName, definition, dialect).map((spec) => foldIdentifier(`${source}${spec.name.slice(tableName.length)}`)),
     );
     const held = await queryAll(exec, dialect, sql`SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = ${tableName} COLLATE NOCASE`);
-    const ledgered = await queryAll(
-        exec,
-        dialect,
-        sql`SELECT "name" FROM ${sql.identifier(INDEX_LEDGER_TABLE)} WHERE "table_name" = ${source} COLLATE NOCASE`,
-    ).catch((): Record<string, unknown>[] => []);
+    // No ledger yet means this database predates it; any other failure is not that answer.
+    const ledgered = (await tableExists(exec, dialect, INDEX_LEDGER_TABLE))
+        ? await queryAll(exec, dialect, sql`SELECT "name" FROM ${sql.identifier(INDEX_LEDGER_TABLE)} WHERE "table_name" = ${source} COLLATE NOCASE`)
+        : [];
 
     for (const row of held) {
         const name = String(row["name"]);
@@ -81,7 +93,7 @@ const dropStrandedIndexes = async (exec: SqlCtxExec, dialect: SqlDialect, source
         }
     }
 
-    // No ledger yet means this database predates it, and the first provisioning pass adopts what it finds.
+    // The first provisioning pass adopts whatever indexes a ledger-less database holds.
     for (const row of ledgered) {
         const name = String(row["name"]);
 
@@ -144,11 +156,11 @@ const renameTable = async (exec: SqlCtxExec, dialect: SqlDialect, source: string
 };
 
 const renameColumn = async (exec: SqlCtxExec, dialect: SqlDialect, tableName: string, column: string, source: string): Promise<void> => {
-    if (!(await hasColumns(exec, dialect, tableName, [source]))) {
+    if (!(await tableExists(exec, dialect, tableName)) || !(await probeColumns(exec, dialect, tableName, [source]))) {
         return;
     }
 
-    if (await hasColumns(exec, dialect, tableName, [column])) {
+    if (await probeColumns(exec, dialect, tableName, [column])) {
         refuse(
             `column "${tableName}.${column}" is declared .renamedFrom("${source}"), but the table holds both "${source}" and "${column}" — renaming would overwrite "${column}". Copy or drop one of them first.`,
         );
@@ -158,7 +170,7 @@ const renameColumn = async (exec: SqlCtxExec, dialect: SqlDialect, tableName: st
         exec,
         dialect,
         sql`ALTER TABLE ${sql.identifier(tableName)} RENAME COLUMN ${sql.identifier(source)} TO ${sql.identifier(column)}`,
-        async () => (await hasColumns(exec, dialect, tableName, [column])) && !(await hasColumns(exec, dialect, tableName, [source])),
+        async () => (await probeColumns(exec, dialect, tableName, [column])) && !(await probeColumns(exec, dialect, tableName, [source])),
         `column "${tableName}.${source}" to "${column}"`,
     );
 };

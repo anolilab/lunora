@@ -49,6 +49,30 @@ let harness: Harness;
 
 const open = (schema: SchemaLike): ReturnType<typeof createSqlCtxDb> => createSqlCtxDb({ clock: () => 1, dialect, exec: harness.exec, schema });
 
+/** Wraps the exec so the first read matching `matches` throws a transient (non-"missing") error, once. */
+const failOnce = (matches: (query: string, parameters: ReadonlyArray<unknown>) => boolean): SqlCtxExec => {
+    let armed = true;
+
+    return {
+        ...harness.exec,
+        all: (query, parameters) => {
+            if (armed && matches(query, parameters)) {
+                armed = false;
+
+                return Promise.reject(new Error("D1_ERROR: network connection lost"));
+            }
+
+            return harness.exec.all(query, parameters);
+        },
+    };
+};
+
+const columnsOf = async (tableName: string): Promise<string[]> => {
+    const rows = await harness.exec.all(`SELECT name FROM pragma_table_info('${tableName}') ORDER BY name`, []);
+
+    return rows.map((row) => String(row["name"]));
+};
+
 const names = async (type: "index" | "table"): Promise<string[]> => {
     const rows = await harness.exec.all(
         String.raw`SELECT name FROM sqlite_master WHERE type = ? AND name NOT LIKE '\_\_%' ESCAPE '\' AND sql IS NOT NULL ORDER BY name`,
@@ -152,5 +176,75 @@ describe.each(routes)("global table renames (%s)", (_route, makeHarness) => {
         await harness.exec.run(`ALTER TABLE "notes" ADD COLUMN "text" TEXT`, []);
 
         await expect(open(afterColumn).findMany("notes", { limit: 1 })).rejects.toThrow(/both "body" and "text"/u);
+    });
+
+    it("aborts a table rename when the source probe fails transiently, instead of creating the new table beside the old", async () => {
+        expect.assertions(4);
+
+        const old = open(before);
+        const id = await old.insert("notes", { body: "kept", score: 1 });
+        const flaky = createSqlCtxDb({
+            clock: () => 1,
+            dialect,
+            exec: failOnce((query, parameters) => query.includes('"notes"') || parameters.includes("notes")),
+            schema: afterTable,
+        });
+
+        await expect(flaky.findMany("memos", { limit: 1 })).rejects.toThrow(/network connection lost/u);
+        await expect(names("table")).resolves.toStrictEqual(["notes"]);
+
+        // The next pass finds the old table still there and moves it: the rows were never split.
+        await expect(open(afterTable).get("memos", id)).resolves.toMatchObject({ score: 1, text: "kept" });
+        await expect(names("table")).resolves.toStrictEqual(["memos"]);
+    });
+
+    it("aborts a column rename when the source probe fails transiently, instead of adding the new column empty", async () => {
+        expect.assertions(4);
+
+        const old = open(before);
+        const id = await old.insert("notes", { body: "kept", score: 1 });
+        const flaky = createSqlCtxDb({
+            clock: () => 1,
+            dialect,
+            exec: failOnce((query) => query.includes('"body"') && query.includes("LIMIT 0")),
+            schema: afterColumn,
+        });
+
+        await expect(flaky.findMany("notes", { limit: 1 })).rejects.toThrow(/network connection lost/u);
+        await expect(columnsOf("notes")).resolves.toStrictEqual(expect.arrayContaining(["body"]));
+
+        await expect(open(afterColumn).get("notes", id)).resolves.toMatchObject({ score: 1, text: "kept" });
+        await expect(columnsOf("notes")).resolves.not.toStrictEqual(expect.arrayContaining(["body"]));
+    });
+
+    it("does not read a failing ledger read as 'no ledger' when sweeping the old indexes", async () => {
+        expect.assertions(3);
+
+        await open(before).insert("notes", { body: "kept", score: 1 });
+        await harness.exec.run(`ALTER TABLE "notes" RENAME TO "memos"`, []);
+
+        const flaky = createSqlCtxDb({
+            clock: () => 1,
+            dialect,
+            exec: failOnce((query, parameters) => query.includes("__lunora_framework_indexes") || parameters.includes("__lunora_framework_indexes")),
+            schema: afterTable,
+        });
+
+        await expect(flaky.findMany("memos", { limit: 1 })).rejects.toThrow(/network connection lost/u);
+
+        // The next pass finishes the sweep: no ledger row vouches for an index of the old name.
+        await open(afterTable).findMany("memos", { limit: 1 });
+
+        const ledger = await harness.exec.all(`SELECT name FROM "__lunora_framework_indexes" WHERE table_name = 'notes' COLLATE NOCASE`, []);
+
+        expect(ledger).toHaveLength(0);
+        await expect(names("index")).resolves.not.toStrictEqual(expect.arrayContaining([expect.stringMatching(/^notes_/u)]));
+    });
+
+    it("renames nothing and creates the table on a fresh database where the old name never existed", async () => {
+        expect.assertions(2);
+
+        await expect(open(afterTable).findMany("memos", { limit: 1 })).resolves.toHaveProperty("page.length", 0);
+        await expect(names("table")).resolves.toStrictEqual(["memos"]);
     });
 });
