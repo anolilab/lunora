@@ -566,6 +566,29 @@ describe("retained live topics", () => {
         });
     });
 
+    it("answers a subscribe 404, not 200, when the replay could not be queued and the connection ended", async () => {
+        expect.assertions(2);
+
+        const shard = makeShard(RetainingShard);
+
+        await publishAll(shard, ["m1"]);
+
+        const { connectionId } = await connect(shard);
+        const connections = (shard as unknown as { liveSubscribers: Map<string, { close: () => void; enqueue: (chunk: Uint8Array) => void }> }).liveSubscribers;
+        const held = connections.get(connectionId) as { close: () => void; enqueue: (chunk: Uint8Array) => void };
+
+        // What the connection does when its queue is already too full for even the gap frame: it ends and deregisters itself.
+        held.enqueue = () => {
+            connections.delete(connectionId);
+            held.close();
+        };
+
+        const response = await subscribe(shard, connectionId);
+
+        expect(response.status).toBe(404);
+        await expect(response.json()).resolves.toMatchObject({ error: { code: "LIVE_CONNECTION_NOT_FOUND" } });
+    });
+
     it("loads a woken shard's stream before deciding whether the topic keeps messages", async () => {
         expect.assertions(2);
 

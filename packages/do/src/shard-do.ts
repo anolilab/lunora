@@ -21803,6 +21803,13 @@ abstract class ShardDO {
             // Caught up before the grant is recorded, so a log that cannot be read fails the subscribe instead of leaving a
             // registered subscription that was never caught up.
             this.catchUpLiveSubscriber(subscriber, { key, since, stream, topic });
+
+            // A connection whose queue could not take even the gap frame ended itself and left the map, with neither `synced` nor
+            // `gap` sent. Acknowledging that would tell the client it is caught up; 404 is what it reads as "reconnect and ask again".
+            if (this.liveSubscribers.get(connectionId) !== subscriber) {
+                return jsonResponse({ error: { code: "LIVE_CONNECTION_NOT_FOUND", message: "no such live connection" } }, 404);
+            }
+
             subscriber.subscriptions.set(subscriptionId, key);
 
             return jsonResponse({ ok: true });
