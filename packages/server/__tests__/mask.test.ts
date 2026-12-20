@@ -21,6 +21,18 @@ import { definePermission, defineRole, defineSchema, defineTable, indexFieldsFro
 const maskForTest = (policies: MaskPolicies<any>, options?: MaskOptions<any>): Middleware<any, any> =>
     (mask as unknown as (p: MaskPolicies<any>, o?: MaskOptions<any>) => Middleware<any, any>)(policies, options);
 
+/**
+ * The declared fields of the indexes the legitimate-read fixtures go through. A masked table can only be read through an
+ * index once `mask()` is told what each index covers, so these name columns that are not masked in those tests.
+ */
+const unmaskedIndexFields: MaskOptions<any>["indexFields"] = {
+    users: {
+        geo: { by_location: ["location"] },
+        index: { by_created: ["createdAt"], by_name: ["name"] },
+        rank: { by_status: ["status"] },
+    },
+};
+
 /* -------------------------------------------------------------------------
  * Fake writer (trimmed copy of the rls.test.ts fake)
  * ---------------------------------------------------------------------- */
@@ -458,9 +470,9 @@ describe("mask — read path", () => {
         enableQueryReader(database, seed);
 
         const handler = lunora.query
-            .use(maskForTest({ users: { email: "redact" } }))
+            .use(maskForTest({ users: { email: "redact" } }, { indexFields: unmaskedIndexFields }))
             // `.order()` is a chainable reader link: it must survive the mask wrapper, not throw.
-            .query(async ({ ctx }) => (ctx as unknown as TestContext).db.query("users").withIndex("by_email").order("desc").collect());
+            .query(async ({ ctx }) => (ctx as unknown as TestContext).db.query("users").withIndex("by_name").order("desc").collect());
 
         const rows = await handler.handler(makeContext(database, "u1"), {});
 
@@ -478,9 +490,9 @@ describe("mask — read path", () => {
         enableQueryReader(database, seed);
 
         const handler = lunora.query
-            .use(maskForTest({ users: { email: "redact" } }))
+            .use(maskForTest({ users: { email: "redact" } }, { indexFields: unmaskedIndexFields }))
             // `.unique()` is a core terminal — it must resolve through the mask wrapper, not be `undefined`.
-            .query(async ({ ctx }) => (ctx as unknown as TestContext).db.query("users").withIndex("by_email").unique());
+            .query(async ({ ctx }) => (ctx as unknown as TestContext).db.query("users").withIndex("by_name").unique());
 
         const row = await handler.handler(makeContext(database, "u1"), {});
 
@@ -534,10 +546,10 @@ describe("mask — read path", () => {
 
         // The wrapper re-wraps on every chainable link — the iterator must
         // survive `.withIndex()`, not just the bare `query()` reader.
-        const handler = lunora.query.use(maskForTest({ users: { email: "redact" } })).query(async ({ ctx }) => {
+        const handler = lunora.query.use(maskForTest({ users: { email: "redact" } }, { indexFields: unmaskedIndexFields })).query(async ({ ctx }) => {
             const rows: Record<string, unknown>[] = [];
 
-            for await (const row of (ctx as unknown as TestContext).db.query("users").withIndex("by_email")) {
+            for await (const row of (ctx as unknown as TestContext).db.query("users").withIndex("by_name")) {
                 rows.push(row);
             }
 
@@ -614,7 +626,7 @@ describe("mask — read path", () => {
 
         enableQueryReader(database, seed, "geo");
 
-        const handler = lunora.query.use(maskForTest({ users: { email: "redact" } })).query(async ({ ctx }) =>
+        const handler = lunora.query.use(maskForTest({ users: { email: "redact" } }, { indexFields: unmaskedIndexFields })).query(async ({ ctx }) =>
             (ctx as unknown as TestContext).db
                 .query("users")
                 .withGeoIndex("by_location", (q) => q.near({ lat: 0, lng: 0 }, 1000))
@@ -1656,7 +1668,7 @@ describe("mask — value oracle via index readers fails closed (regression)", ()
         enableQueryReader(database, seed);
 
         const handler = lunora.query
-            .use(maskForTest({ users: { email: "redact" } }))
+            .use(maskForTest({ users: { email: "redact" } }, { indexFields: unmaskedIndexFields }))
             // Ranging over a NON-masked column is a legitimate index read: it must
             // pass through (precise Strategy A), and the returned rows must still
             // be masked on output.
@@ -1716,7 +1728,7 @@ describe("mask — value oracle via rank reads fails closed (plan 209)", () => {
 
         const database = createFakeDatabase([{ _id: "u1", ssn: "123-45-6789", status: "active", table: "users" }]);
 
-        const handler = lunora.query.use(maskForTest({ users: { ssn: "redact" } })).query(async ({ ctx }) =>
+        const handler = lunora.query.use(maskForTest({ users: { ssn: "redact" } }, { indexFields: unmaskedIndexFields })).query(async ({ ctx }) =>
             (ctx as unknown as TestContext).db.rank("users", "by_status", {
                 row: "u1",
                 where: { status: { eq: "active" } },
@@ -1760,7 +1772,7 @@ describe("mask — value oracle via rank reads fails closed (plan 209)", () => {
         const database = createFakeDatabase([{ _id: "u1", ssn: "123-45-6789", status: "active", table: "users" }]);
 
         const handler = lunora.query
-            .use(maskForTest({ users: { ssn: "redact" } }))
+            .use(maskForTest({ users: { ssn: "redact" } }, { indexFields: unmaskedIndexFields }))
             .query(async ({ ctx }) => (ctx as unknown as TestContext).db.rankPage("users", "by_status", { where: { status: { eq: "active" } } }));
 
         const result = (await handler.handler(makeContext(database, "u1"), {})) as Page;
@@ -1804,7 +1816,7 @@ describe("mask — value oracle via rank reads fails closed (plan 209)", () => {
         enableRankBefore(database, rows);
 
         const handler = lunora.query
-            .use(maskForTest({ users: { ssn: "redact" } }))
+            .use(maskForTest({ users: { ssn: "redact" } }, { indexFields: unmaskedIndexFields }))
             .query(async ({ ctx }) =>
                 (ctx as unknown as TestContext).db.rankBefore?.("users", "by_status", { rowId: "u1", where: { status: { eq: "active" } } }),
             );
@@ -1868,7 +1880,7 @@ describe("mask — value oracle via rank reads fails closed (plan 209)", () => {
         enableRankPageRows(database, rows);
 
         const handler = lunora.query
-            .use(maskForTest({ users: { ssn: "redact" } }))
+            .use(maskForTest({ users: { ssn: "redact" } }, { indexFields: unmaskedIndexFields }))
             .query(async ({ ctx }) => (ctx as unknown as TestContext).db.rankPageRows?.("users", "by_status", { where: { status: { eq: "active" } } }));
 
         const result = await handler.handler(makeContext(database, "u1"), {});
@@ -1972,7 +1984,7 @@ describe("mask — bare-index-scan / rank declaration oracle fails closed (plan 
         await expect(handler.handler(makeContext(database, "u1"), {})).rejects.toMatchObject({ code: "MASK_UNSUPPORTED", name: "LunoraError" });
     });
 
-    it("withIndex over an index name absent from `indexFields` is not rejected by the declaration guard (fails open; an unknown index errors downstream anyway)", async () => {
+    it("withIndex over an index name absent from `indexFields` is refused (an index the map cannot see is one it cannot clear)", async () => {
         expect.assertions(1);
 
         const seed = [{ _id: "u1", email: "a@x.com", table: "users" }];
@@ -1984,12 +1996,10 @@ describe("mask — bare-index-scan / rank declaration oracle fails closed (plan 
             .use(maskForTest({ users: { email: "redact" } }, { indexFields: { users: { index: { by_ssn: ["ssn"] } } } }))
             .query(async ({ ctx }) => (ctx as unknown as TestContext).db.query("users").withIndex("by_unknown").collect());
 
-        const rows = await handler.handler(makeContext(database, "u1"), {});
-
-        expect(rows[0]?.["email"]).toBeNull();
+        await expect(handler.handler(makeContext(database, "u1"), {})).rejects.toMatchObject({ code: "MASK_UNSUPPORTED", name: "LunoraError" });
     });
 
-    it("regression: with `indexFields` omitted, a bare withIndex(name) behaves exactly as before this option existed (no throw)", async () => {
+    it("with `indexFields` omitted, a bare withIndex(name) over a masked table is refused (it cannot be proven free of masked columns)", async () => {
         expect.assertions(2);
 
         const seed = [{ _id: "u1", ssn: "123-45-6789", table: "users" }];
@@ -2001,10 +2011,8 @@ describe("mask — bare-index-scan / rank declaration oracle fails closed (plan 
             .use(maskForTest({ users: { ssn: "redact" } }))
             .query(async ({ ctx }) => (ctx as unknown as TestContext).db.query("users").withIndex("by_ssn").collect());
 
-        const rows = await handler.handler(makeContext(database, "u1"), {});
-
-        expect(rows).toHaveLength(1);
-        expect(rows[0]?.["ssn"]).toBeNull();
+        await expect(handler.handler(makeContext(database, "u1"), {})).rejects.toMatchObject({ code: "MASK_UNSUPPORTED", name: "LunoraError" });
+        await expect(handler.handler(makeContext(database, "u1"), {})).rejects.toThrow("indexFieldsFromSchema(schema)");
     });
 
     it("rank() over a rank index whose declared `sortBy` names a masked column throws MASK_UNSUPPORTED", async () => {
@@ -2104,7 +2112,7 @@ describe("mask — bare-index-scan / rank declaration oracle fails closed (plan 
         await expect(handler.handler(makeContext(database, "u1"), {})).resolves.toBe("undefined");
     });
 
-    it("regression: with `indexFields` omitted, rank() over a masked-sorted index behaves exactly as before this option existed (no throw from the declaration guard)", async () => {
+    it("with `indexFields` omitted, rank() over a masked table is refused (it cannot be proven free of masked columns)", async () => {
         expect.assertions(1);
 
         const database = createFakeDatabase([{ _id: "u1", score: 10, ssn: "123-45-6789", table: "users" }]);
@@ -2113,7 +2121,7 @@ describe("mask — bare-index-scan / rank declaration oracle fails closed (plan 
             .use(maskForTest({ users: { ssn: "redact" } }))
             .query(async ({ ctx }) => (ctx as unknown as TestContext).db.rank("users", "by_ssn_rank", { row: "u1" }));
 
-        await expect(handler.handler(makeContext(database, "u1"), {})).resolves.toStrictEqual({ position: 1, total: 1 });
+        await expect(handler.handler(makeContext(database, "u1"), {})).rejects.toMatchObject({ code: "MASK_UNSUPPORTED", name: "LunoraError" });
     });
 });
 
@@ -2170,7 +2178,7 @@ describe("mask — withGeoIndex position oracle fails closed (plan 250 follow-up
         expect(rows[0]?.["email"]).toBeNull();
     });
 
-    it("regression: with `indexFields` omitted, withGeoIndex over a masked-field geo index behaves exactly as before this option existed (no throw from the declaration guard)", async () => {
+    it("with `indexFields` omitted, withGeoIndex over a masked table is refused (it cannot be proven free of masked columns)", async () => {
         expect.assertions(1);
 
         const seed = [{ _id: "u1", homeLocation: { lat: 40.7128, lng: -74.006 }, table: "users" }];
@@ -2185,9 +2193,7 @@ describe("mask — withGeoIndex position oracle fails closed (plan 250 follow-up
                 .collect(),
         );
 
-        const rows = await handler.handler(makeContext(database, "u1"), {});
-
-        expect(rows).toHaveLength(1);
+        await expect(handler.handler(makeContext(database, "u1"), {})).rejects.toMatchObject({ code: "MASK_UNSUPPORTED", name: "LunoraError" });
     });
 });
 
