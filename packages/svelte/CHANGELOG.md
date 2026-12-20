@@ -1,3 +1,7 @@
+## @lunora/svelte [1.0.0-alpha.332](https://github.com/anolilab/lunora/compare/@lunora/svelte@1.0.0-alpha.331...@lunora/svelte@1.0.0-alpha.332) (2026-12-20)
+
+- feat(live): keep recent messages on opt-in topics (#1988)
+
 ## @lunora/svelte [1.0.0-alpha.331](https://github.com/anolilab/lunora/compare/@lunora/svelte@1.0.0-alpha.330...@lunora/svelte@1.0.0-alpha.331) (2026-12-20)
 
 - feat(client): keep a live query warm after its last consumer leaves (#1995)

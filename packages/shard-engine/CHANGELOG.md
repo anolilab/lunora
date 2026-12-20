@@ -1,3 +1,7 @@
+## @lunora/shard-engine [1.0.0-alpha.237](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.236...@lunora/shard-engine@1.0.0-alpha.237) (2026-12-20)
+
+- feat(live): keep recent messages on opt-in topics (#1988)
+
 ## @lunora/shard-engine [1.0.0-alpha.236](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.235...@lunora/shard-engine@1.0.0-alpha.236) (2026-12-20)
 
 - feat(do): evaluate alert rules on the shard alarm and list them in Studio (#1993)

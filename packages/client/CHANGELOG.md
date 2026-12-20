@@ -1,3 +1,7 @@
+## @lunora/client [1.0.0-alpha.326](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.325...@lunora/client@1.0.0-alpha.326) (2026-12-20)
+
+- feat(live): keep recent messages on opt-in topics (#1988)
+
 ## @lunora/client [1.0.0-alpha.325](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.324...@lunora/client@1.0.0-alpha.325) (2026-12-20)
 
 - feat(client): keep a live query warm after its last consumer leaves (#1995)

@@ -1,3 +1,7 @@
+## @lunora/server [1.0.0-alpha.310](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.309...@lunora/server@1.0.0-alpha.310) (2026-12-20)
+
+- feat(live): keep recent messages on opt-in topics (#1988)
+
 ## @lunora/server [1.0.0-alpha.309](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.308...@lunora/server@1.0.0-alpha.309) (2026-12-20)
 
 - feat(shard-engine)!: derive mask index fields from the writer's schema (#1980)
