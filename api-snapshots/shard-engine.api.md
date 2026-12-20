@@ -1528,6 +1528,41 @@ interface LiveSocketControlCall {
 }
 ```
 
+### `LiveTopicLog` (class)
+
+```ts
+class LiveTopicLog {
+    constructor(dependencies: {
+        now?: () => number;
+        sql: () => SqlExec;
+    });
+    append(key: string, dataJson: string, retention: ResolvedLiveRetention): number;
+    read(key: string, since: number | undefined, retention: ResolvedLiveRetention): LiveTopicReplay;
+}
+```
+
+### `LiveTopicMessage` (interface)
+
+```ts
+interface LiveTopicMessage {
+    dataJson: string;
+    seq: number;
+}
+```
+
+### `LiveTopicReplay` (type)
+
+```ts
+type LiveTopicReplay = {
+    latest: number;
+    outcome: "gap";
+} | {
+    latest: number;
+    messages: LiveTopicMessage[];
+    outcome: "ok";
+};
+```
+
 ### `MAIL_RETENTION` (const)
 
 ```ts
@@ -6849,6 +6884,15 @@ interface ResolveContext {
     schema: {
         readonly tables: Record<string, TableDefinitionLike>;
     };
+}
+```
+
+### `ResolvedLiveRetention` (interface)
+
+```ts
+interface ResolvedLiveRetention {
+    maxAgeMs: number;
+    maxMessages: number;
 }
 ```
 

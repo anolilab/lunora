@@ -122,6 +122,15 @@ Re-exported from `@lunora/shard-engine` — signature tracked at its source.
 
 Re-exported from `@lunora/shard-engine` — signature tracked at its source.
 
+### `LiveStreamDeclaration` (interface)
+
+```ts
+interface LiveStreamDeclaration {
+    retention: (topic: string) => ResolvedLiveRetention | undefined;
+    validatePublish: (topic: string, payload: unknown) => unknown;
+}
+```
+
 ### `MERGED_ROLES` (const)
 
 ```ts
@@ -626,6 +635,7 @@ abstract class ShardDO {
     protected pollScheduleOutbox(trace?: TraceRefLike): Promise<number | undefined>;
     protected currentShardKey(): string;
     protected publishLiveEvent(stream: string, topic: string, wireData: unknown): number;
+    protected liveRetention(stream: string, topic: string): ResolvedLiveRetention | undefined;
     protected loadLiveStream(_stream: string): Promise<void> | undefined;
     protected liveStreams(): Readonly<Record<string, LiveStreamDeclaration>> | undefined;
     protected declaredLivePayload(stream: string, topic: string, wireData: unknown): unknown;
@@ -1162,14 +1172,6 @@ interface EvaluationInput {
 }
 ```
 
-### `LiveStreamDeclaration` (interface)
-
-```ts
-interface LiveStreamDeclaration {
-    validatePublish: (topic: string, payload: unknown) => unknown;
-}
-```
-
 ### `LogFields` (type)
 
 ```ts
@@ -1251,6 +1253,15 @@ interface RequestScope {
     trace: TraceAnchor | undefined;
     traceparent: string | undefined;
     userId: string | undefined;
+}
+```
+
+### `ResolvedLiveRetention` (interface)
+
+```ts
+interface ResolvedLiveRetention {
+    maxAgeMs: number;
+    maxMessages: number;
 }
 ```
 

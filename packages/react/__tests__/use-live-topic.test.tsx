@@ -195,6 +195,25 @@ describe(useLiveTopic, () => {
         expect(secondOnEvent).toHaveBeenCalledWith({ n: 1 });
     });
 
+    it("hands a gap to the latest onGap, without resubscribing", () => {
+        expect.hasAssertions();
+
+        const firstOnGap = vi.fn<(gap: { topic: string }) => void>();
+        const secondOnGap = vi.fn<(gap: { topic: string }) => void>();
+        const { rerender } = renderHook(({ onGap }) => useLiveTopic(ref("a"), { onGap }), { initialProps: { onGap: firstOnGap } });
+
+        rerender({ onGap: secondOnGap });
+
+        expect(subscribeLiveTopic).toHaveBeenCalledTimes(1);
+
+        act(() => {
+            subscriptionAt(0).options.onGap?.({ topic: "a" });
+        });
+
+        expect(firstOnGap).not.toHaveBeenCalled();
+        expect(secondOnGap).toHaveBeenCalledWith({ topic: "a" });
+    });
+
     it("does not resubscribe when an inline headers literal is recreated with the same content", () => {
         expect.hasAssertions();
 

@@ -541,6 +541,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `LiveTopicRetention` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `LiveTopics` (type)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -2087,6 +2091,10 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
+### `LiveStreamGap` (interface)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
 ### `LiveStreamSubscribeError` (interface)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
@@ -3074,6 +3082,10 @@ Re-exported from `@lunora/shard-engine` — signature tracked at its source.
 ### `KeyRange` (interface)
 
 Re-exported from `@lunora/shard-engine` — signature tracked at its source.
+
+### `LiveStreamDeclaration` (interface)
+
+Re-exported from `@lunora/do` — signature tracked at its source.
 
 ### `MERGED_ROLES` (const)
 
@@ -6596,6 +6608,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `LiveTopicRef` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `LiveTopicRetention` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 

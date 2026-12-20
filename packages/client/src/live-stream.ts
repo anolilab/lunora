@@ -23,7 +23,14 @@
 import { decodeWire } from "@lunora/wire";
 
 import type { LiveRevocation } from "../../../shared/live-stream";
-import { LIVE_CONNECTION_HEADER, LIVE_EVENT_NAME, LIVE_REVOKED_CODE, LIVE_REVOKED_EVENT_NAME } from "../../../shared/live-stream";
+import {
+    LIVE_CONNECTION_HEADER,
+    LIVE_EVENT_NAME,
+    LIVE_GAP_EVENT_NAME,
+    LIVE_REVOKED_CODE,
+    LIVE_REVOKED_EVENT_NAME,
+    LIVE_SYNCED_EVENT_NAME,
+} from "../../../shared/live-stream";
 import { SSE_IDLE_TIMEOUT_MS } from "../../../shared/sse";
 import { RESUBSCRIBE_CONCURRENCY, SOCKET_STABLE_MS } from "./client-tuning";
 import onNetworkWake from "./network-wake";
@@ -61,6 +68,16 @@ interface LiveStreamEvent {
     topic: string;
 }
 
+/**
+ * A retained topic could not catch this subscription up: its cursor is older than what the topic still holds, or newer than
+ * anything published, or the replay was too large to send, or it arrived behind a message of the follow before it, or the
+ * connection dropped before a fresh follow's first replay ended. Messages were missed, so refetch whatever state the topic describes.
+ * The subscription stays live and continues from the topic's newest message.
+ */
+interface LiveStreamGap {
+    topic: string;
+}
+
 /** Options for {@link LiveStream.subscribe}. */
 /** A subscribe the shard refused for good: a reconnect would only be refused again. */
 interface LiveStreamSubscribeError {
@@ -89,6 +106,12 @@ interface LiveStreamSubscribeOptions {
     onError?: (error: LiveStreamSubscribeError) => void;
     /** Called for every event on `topic`. */
     onEvent?: (payload: unknown) => void;
+
+    /**
+     * Called when a topic that keeps its recent messages could not replay what this subscription missed. Refetch the
+     * state the topic describes: it is the only way to recover what was skipped. Never called for a topic that keeps nothing.
+     */
+    onGap?: (gap: LiveStreamGap) => void;
     /** The topic to follow. */
     topic: string;
 }
@@ -98,6 +121,7 @@ type LiveStreamErrorListener = (error: LiveStreamSubscribeError) => void;
 /** One subscription on the connection: its topic, its local handlers, and who asked to hear a refusal. */
 interface LiveSubscription {
     errors: Set<LiveStreamErrorListener>;
+    gaps: Set<(gap: LiveStreamGap) => void>;
     handlers: Set<(payload: unknown) => void>;
     refs: number;
     topic: string;
@@ -127,6 +151,9 @@ const wrapCallback = <Args extends unknown[]>(callback: ((...args: Args) => void
 
 /** A single leading space after an SSE field colon. */
 const LEADING_SPACE = /^ /u;
+
+/** A retained position no topic has reached: a subscribe that asks from it is answered with a gap at the topic's newest message. */
+const UNVERIFIED_CURSOR = Number.MAX_SAFE_INTEGER;
 
 /** Bound on one control POST, so a stalled request cannot hold the stream. Same bound as `sendControl`. */
 const LIVE_STREAM_CONTROL_TIMEOUT_MS = 10_000;
@@ -179,6 +206,31 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
     const shardKey = new URL(url, "https://lunora.invalid").searchParams.get("shard") ?? undefined;
 
     const subscriptions = new Map<string, LiveSubscription>();
+
+    /**
+     * Per topic, the position of the newest message a retained topic has handed this stream. It outlives a connection, so a
+     * resubscribe after a drop asks only for what came after, and a frame at or below it is a repeat and is dropped. A topic
+     * that keeps nothing never sets one.
+     */
+    const cursors = new Map<string, number>();
+
+    /**
+     * Topics followed afresh (no cursor) whose replay has not yet ended in `synced` or `gap`, each with the position of the first
+     * message handed over since. A frame for the follow before it (still queued when its last handle released) can land ahead
+     * of the new follow's replay; the replay then arrives below that first position, and the messages under it can no longer be
+     * delivered in order, so that is reported as a gap. Stale and replayed frames look the same on the wire, so this is the one
+     * moment the difference shows.
+     */
+    const unsynced = new Map<string, number | undefined>();
+
+    /**
+     * Per followed topic, the name this client gave the follow when the first subscription took the topic up. It rides every
+     * subscribe, and the shard echoes it on the `synced` and `gap` that answer it. A position frame still queued for a follow
+     * that was released names an older follow, so it is ignored instead of settling the new follow's replay: it would clear the
+     * replay tracking and move the cursor past messages the new follow has yet to receive.
+     */
+    const follows = new Map<string, number>();
+    let followCounter = 0;
     const eventHandlers = new Set<(event: LiveStreamEvent) => void>();
 
     let connectionId: string | undefined;
@@ -308,6 +360,92 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
         }
     };
 
+    const dispatchGap = (topic: string): void => {
+        // A snapshot: a listener that releases its handle and follows the topic again adds a registration to the live map, and
+        // iterating that would visit it, and call it again, forever. A follow made during this dispatch is told nothing.
+        const listeners = [...subscriptions.values()].filter((entry) => entry.topic === topic).flatMap((entry) => [...entry.gaps]);
+
+        for (const listener of listeners) {
+            try {
+                listener({ topic });
+            } catch {
+                // A user handler threw; keep telling its siblings.
+            }
+        }
+    };
+
+    /**
+     * Whether a cursor for `topic` may be kept. A frame already in flight when the last handle released the topic (the replay of a
+     * subscribe that was just undone, a publish landing before the shard sees the unsubscribe) must not write the cursor back: the
+     * next subscriber would send it as `since` and be told it is current, with none of the retained history.
+     */
+    const isFollowed = (topic: string): boolean => [...subscriptions.values()].some((entry) => entry.topic === topic);
+
+    /**
+     * Forget a topic's cursor once nothing follows it. A cursor kept past that would grow with every keyed topic a long-lived
+     * connection visits, and would make a later subscribe ask for a delta of messages its follower never had a use for.
+     */
+    const forgetCursorIfUnfollowed = (topic: string): void => {
+        if (!isFollowed(topic)) {
+            cursors.delete(topic);
+            unsynced.delete(topic);
+            follows.delete(topic);
+        }
+    };
+
+    /**
+     * What a subscribe for `topic` carries: the name of the follow, and the cursor when the topic has handed this stream one.
+     *
+     * A subscribe made again after a drop, while the follow's first replay never ended, cannot vouch for its cursor: the
+     * message it names may have been a frame left over from the follow before, with the replay's older messages still to come.
+     * It asks from a position no topic has reached, which the shard answers with a gap at the topic's newest message.
+     */
+    const subscribeFieldsFor = (topic: string, resubscribing = false): { follow?: number; since?: number } => {
+        const follow = follows.get(topic);
+        const since = cursors.get(topic);
+        const named = follow === undefined ? {} : { follow };
+
+        if (since === undefined) {
+            return named;
+        }
+
+        return { ...named, since: resubscribing && unsynced.has(topic) ? UNVERIFIED_CURSOR : since };
+    };
+
+    /** The shard's account of a retained topic: where it stands now (`synced`), or that this stream missed some of it (`gap`). */
+    const handlePosition = (data: string, gap: boolean): void => {
+        let position: { follow?: unknown; latest?: unknown; topic?: unknown };
+
+        try {
+            position = JSON.parse(data) as { follow?: unknown; latest?: unknown; topic?: unknown };
+        } catch {
+            return;
+        }
+
+        if (typeof position.topic !== "string" || typeof position.latest !== "number") {
+            return;
+        }
+
+        const { latest, topic } = position;
+
+        // Not an answer to the follow now holding the topic: it was queued for one that released it.
+        if (!isFollowed(topic) || position.follow !== follows.get(topic)) {
+            return;
+        }
+
+        unsynced.delete(topic);
+
+        if (gap) {
+            // Continue from where the topic is now, not from where this stream last was. Zero is a position too: a topic that
+            // is empty now still reports a gap to a cursor taken before its first messages expired.
+            cursors.set(topic, latest);
+            dispatchGap(topic);
+        } else if (latest > (cursors.get(topic) ?? -1)) {
+            // A quiet topic still hands over its position, so a later drop is measured against it.
+            cursors.set(topic, latest);
+        }
+    };
+
     /** Drop a subscription the shard refused for good, and tell the callers that asked for it. */
     const refuse = (subscriptionId: string, entry: LiveSubscription, status: number, message?: string, code?: typeof LIVE_REVOKED_CODE): void => {
         if (subscriptions.get(subscriptionId) !== entry) {
@@ -315,6 +453,7 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
         }
 
         subscriptions.delete(subscriptionId);
+        forgetCursorIfUnfollowed(entry.topic);
 
         for (const listener of entry.errors) {
             try {
@@ -357,6 +496,37 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
         }
     };
 
+    /**
+     * Account for a retained topic's message at `seq`. Returns `false` when it was already delivered (the replay and the live
+     * stream met at it), so the caller drops it.
+     */
+    const takeSequenced = (topic: string, seq: number): boolean => {
+        const first = unsynced.get(topic);
+
+        // The replay of a fresh follow arrived behind a newer frame of the follow before it: what lies below that frame cannot
+        // be delivered now, so say so once and let the subscriber refetch.
+        if (first !== undefined && seq < first) {
+            unsynced.delete(topic);
+            dispatchGap(topic);
+        }
+
+        const cursor = cursors.get(topic);
+
+        if (cursor !== undefined && seq <= cursor) {
+            return false;
+        }
+
+        if (isFollowed(topic)) {
+            cursors.set(topic, seq);
+
+            if (unsynced.has(topic) && first === undefined) {
+                unsynced.set(topic, seq);
+            }
+        }
+
+        return true;
+    };
+
     const handleBlock = (block: string): void => {
         const parsed = parseBlock(block);
 
@@ -366,12 +536,22 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
             return;
         }
 
+        if (parsed?.event === LIVE_GAP_EVENT_NAME || parsed?.event === LIVE_SYNCED_EVENT_NAME) {
+            handlePosition(parsed.data, parsed.event === LIVE_GAP_EVENT_NAME);
+
+            return;
+        }
+
         if (parsed?.event !== LIVE_EVENT_NAME) {
             return;
         }
 
         try {
-            const frame = JSON.parse(parsed.data) as { data: unknown; topic: string };
+            const frame = JSON.parse(parsed.data) as { data: unknown; seq?: number; topic: string };
+
+            if (typeof frame.seq === "number" && !takeSequenced(frame.topic, frame.seq)) {
+                return;
+            }
 
             dispatch(frame.topic, decodeWire(frame.data));
         } catch {
@@ -407,7 +587,13 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
                 // Unsubscribed or replaced while it waited for a slot: a subscribe now would re-register a topic the caller dropped.
                 if (subscriptions.get(id) === entry) {
                     // eslint-disable-next-line no-await-in-loop -- each worker sends its own calls in turn; the worker count is the concurrency
-                    const status = await control(id, { action: "subscribe", connectionId: sentOn, subscriptionId: id, topic: entry.topic });
+                    const status = await control(id, {
+                        action: "subscribe",
+                        connectionId: sentOn,
+                        subscriptionId: id,
+                        topic: entry.topic,
+                        ...subscribeFieldsFor(entry.topic, true),
+                    });
 
                     replies[index] = { entry, id, status };
                 }
@@ -642,6 +828,9 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
 
             controlAborters.clear();
             subscriptions.clear();
+            cursors.clear();
+            unsynced.clear();
+            follows.clear();
             eventHandlers.clear();
 
             // Closed before the first connection: `ready` settles instead of hanging.
@@ -658,7 +847,7 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
             return () => eventHandlers.delete(handler);
         },
         ready,
-        subscribe: ({ id, onError, onEvent, topic }) => {
+        subscribe: ({ id, onError, onEvent, onGap, topic }) => {
             if (closed) {
                 throw new Error("connectLiveStream: subscribe on a closed stream");
             }
@@ -676,6 +865,7 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
             // carries every handler, and each handle releases only its own.
             const entry: LiveSubscription = active ?? {
                 errors: new Set<LiveStreamErrorListener>(),
+                gaps: new Set<(gap: LiveStreamGap) => void>(),
                 handlers: new Set<(payload: unknown) => void>(),
                 refs: 0,
                 topic,
@@ -683,6 +873,7 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
             const listener = wrapCallback(onEvent);
             // Wrapped per handle: two handles may pass the same function, and releasing one must not drop the other's.
             const errorListener = wrapCallback(onError);
+            const gapListener = wrapCallback(onGap);
 
             entry.refs += 1;
 
@@ -694,7 +885,18 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
                 entry.errors.add(errorListener);
             }
 
+            if (gapListener !== undefined) {
+                entry.gaps.add(gapListener);
+            }
+
             if (active === undefined) {
+                // Checked before the entry is registered: it is a fresh follow only when nothing else follows the topic.
+                if (!isFollowed(topic)) {
+                    followCounter += 1;
+                    follows.set(topic, followCounter);
+                    unsynced.set(topic, undefined);
+                }
+
                 subscriptions.set(subscriptionId, entry);
 
                 if (cannotStream !== undefined) {
@@ -715,7 +917,7 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
                     const sentOn = connectionId;
                     const sentAborter = aborter;
 
-                    control(subscriptionId, { action: "subscribe", connectionId: sentOn, subscriptionId, topic })
+                    control(subscriptionId, { action: "subscribe", connectionId: sentOn, subscriptionId, topic, ...subscribeFieldsFor(topic) })
                         .then((status) => {
                             // A subscribe that never reached the shard, failed server-side, names a connection the shard
                             // no longer has, or was rejected for an expired credential is retried by reconnecting, which
@@ -758,6 +960,10 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
                     entry.errors.delete(errorListener);
                 }
 
+                if (gapListener !== undefined) {
+                    entry.gaps.delete(gapListener);
+                }
+
                 entry.refs -= 1;
 
                 // Only the last handle tears the registration down, and only while it is still the
@@ -767,6 +973,7 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
                 }
 
                 subscriptions.delete(subscriptionId);
+                forgetCursorIfUnfollowed(topic);
                 control(subscriptionId, { action: "unsubscribe", connectionId, subscriptionId, topic }).catch(() => undefined);
             };
         },
@@ -774,4 +981,4 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
 };
 
 export { connectLiveStream };
-export type { ConnectLiveStreamOptions, LiveStream, LiveStreamEvent, LiveStreamSubscribeError, LiveStreamSubscribeOptions };
+export type { ConnectLiveStreamOptions, LiveStream, LiveStreamEvent, LiveStreamGap, LiveStreamSubscribeError, LiveStreamSubscribeOptions };

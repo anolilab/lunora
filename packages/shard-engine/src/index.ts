@@ -307,6 +307,8 @@ export {
     summarizeFanoutTopics,
     summarizeSubscriptions,
 } from "./introspect";
+export type { LiveTopicMessage, LiveTopicReplay } from "./live-topic-log";
+export { LiveTopicLog } from "./live-topic-log";
 export type { CapturedMailRow, RecordMailInput } from "./mail-catcher";
 export { clearCapturedMail, ensureMailTable, MAIL_RETENTION, MAIL_TABLE, readCapturedMail, recordCapturedMail } from "./mail-catcher";
 export { NotFoundError } from "./not-found-error";

@@ -715,9 +715,13 @@ const ERROR_CATALOG = {
     GLOBAL_TRANSACTION_UNSUPPORTED: { status: 500, title: "Global transaction unsupported by driver" },
     LIVE_CONNECTION_LIMIT: { status: 503, title: "Live connection limit reached" },
     LIVE_CONNECTION_NOT_FOUND: { status: 404, title: "Live connection not found" },
+    /** A WebSocket grant named a live topic that keeps its recent messages; replay is served to SSE connections only. */
+    LIVE_RETENTION_SSE_ONLY: { status: 400, title: "Retained live topic needs an SSE connection" },
     /** A relay holding a grant did not confirm `ctx.live.revoke`; this shard's own grants were already ended, so run it again. */
     LIVE_REVOKE_INCOMPLETE: { status: 502, title: "Live revoke did not reach every relay" },
     LIVE_STREAMS_UNSUPPORTED: { status: 501, title: "Live streams are not served by this worker" },
+    /** A revoke landed while a live subscribe was still loading its stream, so the subscribe is refused instead of replaying history. */
+    LIVE_SUBSCRIBE_REVOKED: { status: 403, title: "Live topic access was revoked" },
     NESTED_TRANSACTION: { internal: true, status: 500, title: "Nested transaction" },
     OUT_OF_ORDER: { status: 409, title: "Out-of-order mutation" },
     /** The server ended a live subscription that was open (`ctx.live.revoke`); the client does not re-issue the grant. */

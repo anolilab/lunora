@@ -495,7 +495,7 @@ Re-exported from `@lunora/runtime` — signature tracked at its source.
 
 ```ts
 interface LiveSocketSubscribeError {
-    code?: "REVOKED";
+    code?: "LIVE_RETENTION_SSE_ONLY" | "REVOKED";
     message?: string;
     status: number;
     topic: string;
@@ -523,6 +523,14 @@ interface LiveStreamEvent {
 }
 ```
 
+### `LiveStreamGap` (interface)
+
+```ts
+interface LiveStreamGap {
+    topic: string;
+}
+```
+
 ### `LiveStreamSubscribeError` (interface)
 
 ```ts
@@ -542,6 +550,7 @@ interface LiveStreamSubscribeOptions {
     id?: string;
     onError?: (error: LiveStreamSubscribeError) => void;
     onEvent?: (payload: unknown) => void;
+    onGap?: (gap: LiveStreamGap) => void;
     topic: string;
 }
 ```
@@ -1382,6 +1391,7 @@ interface StreamIterable<T> extends AsyncIterable<T> {
 interface SubscribeLiveTopicOptions extends ConnectLiveStreamOptions {
     onError?: (error: LiveStreamSubscribeError) => void;
     onEvent?: (payload: unknown) => void;
+    onGap?: (gap: LiveStreamGap) => void;
     sessionKey?: string;
     topic: string;
     url: string;

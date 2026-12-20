@@ -6712,6 +6712,54 @@ describe("lunoraClient", () => {
                 client.close();
             });
 
+            it("tells a grant refused for a retained topic why, and what to follow it with, and keeps any other reply's text out of onError", async () => {
+                expect.hasAssertions();
+
+                const replies: Record<string, Response> = {
+                    "post:1": Response.json(
+                        { error: { code: "LIVE_RETENTION_SSE_ONLY", message: "replay is served over SSE only: follow it with subscribeLiveTopic" } },
+                        { status: 400 },
+                    ),
+                    "post:2": Response.json({ error: { code: "SOMETHING_ELSE", message: "internal detail" } }, { status: 403 }),
+                };
+                const fetchMock = vi.fn<typeof fetch>((_input, init) => {
+                    const body = JSON.parse(typeof init?.body === "string" ? init.body : "null") as { topic: string };
+
+                    return Promise.resolve(replies[body.topic] ?? Response.json({ ok: true }));
+                });
+                const client = new LunoraClient({ fetch: fetchMock, url: "https://app.example", WebSocket: createMockWebSocket() });
+                const errors: unknown[] = [];
+
+                for (const topic of ["post:1", "post:2"]) {
+                    client.subscribeLiveTopic({ onError: (error) => errors.push(error), onEvent: () => undefined, stream: "posts", topic });
+                }
+
+                const socket = latestSocket();
+
+                socket.open();
+                socket.receive({ connectionId: "ws-1", subject: null, type: "identity" });
+                ackJoin(socket, "post:1");
+                ackJoin(socket, "post:2");
+
+                await vi.waitFor(() => {
+                    if (errors.length < 2) {
+                        throw new Error("refusals not reported yet");
+                    }
+                });
+
+                expect(errors).toStrictEqual([
+                    {
+                        code: "LIVE_RETENTION_SSE_ONLY",
+                        message: "replay is served over SSE only: follow it with subscribeLiveTopic",
+                        status: 400,
+                        topic: "post:1",
+                    },
+                    { status: 403, topic: "post:2" },
+                ]);
+
+                client.close();
+            });
+
             it("reports a refused grant to onError, drops it, and does not re-grant or revoke it later", async () => {
                 expect.assertions(3);
 
