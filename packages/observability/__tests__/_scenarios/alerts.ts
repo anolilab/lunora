@@ -84,6 +84,10 @@ const stateRows = (sql: SqlExec): number => countRows(sql, ALERT_STATE_TABLE);
 
 const fired = (firings: AlertFiring[]): string[] => firings.map((firing) => `${firing.ruleName}:${firing.reason}`);
 
+/** The revision of an incident as a reader sees it (its `updatedAt`), which is what a write has to name; `0` for one nobody has read. */
+const revisionOf = (sql: SqlExec, ruleName: string, subject: string): number =>
+    readAlertStates(sql).find((state) => state.ruleName === ruleName && state.subject === subject)?.updatedAt ?? 0;
+
 /**
  * The alert-rules suite, over whichever SQLite the caller's harness opens: `node:sqlite` from
  * `../alerts.test.ts`, a Durable Object's `state.storage.sql` from `../workerd/alerts.workerd.test.ts`.
@@ -176,7 +180,7 @@ const runAlertsScenarios = (factory: () => SqlHarness): void => {
                 record(sql, T0, 20, 20);
                 evaluateAlerts(sql, [errorRate], T0 + MINUTE);
 
-                expect(setAlertStatus(sql, errorRate, "*", "acked", T0 + 2 * MINUTE, "alice")).toBe(true);
+                expect(setAlertStatus(sql, errorRate, "*", revisionOf(sql, errorRate.name, "*"), "acked", T0 + 2 * MINUTE, "alice")).toBe("updated");
 
                 record(sql, T0 + HOUR, 20, 20);
 
@@ -234,12 +238,92 @@ const runAlertsScenarios = (factory: () => SqlHarness): void => {
                 record(sql, T0, 20, 20);
                 evaluateAlerts(sql, [errorRate], T0 + MINUTE);
 
-                expect(setAlertStatus(sql, errorRate, "*", "resolved", T0 + 2 * MINUTE, "alice")).toBe(true);
+                expect(setAlertStatus(sql, errorRate, "*", revisionOf(sql, errorRate.name, "*"), "resolved", T0 + 2 * MINUTE, "alice")).toBe("updated");
                 expect(evaluateAlerts(sql, [errorRate], T0 + 10 * MINUTE)).toHaveLength(0);
 
                 record(sql, T0 + 20 * MINUTE, 20, 20);
 
                 expect(fired(evaluateAlerts(sql, [errorRate], T0 + 21 * MINUTE))).toStrictEqual(["errors:breach"]);
+            } finally {
+                close();
+            }
+        });
+
+        it("refuses a decision taken on an earlier revision of the incident, and leaves the newer one alone", () => {
+            expect.assertions(5);
+
+            const { close, sql } = createHarness();
+
+            try {
+                record(sql, T0, 20, 20);
+                evaluateAlerts(sql, [errorRate], T0 + MINUTE);
+
+                // What an operator's screen showed: the incident as it was when read.
+                const seen = revisionOf(sql, errorRate.name, "*");
+
+                // Another operator resolves it, the breach ends, and a new breach opens a new incident under the same key.
+                expect(setAlertStatus(sql, errorRate, "*", seen, "resolved", T0 + 2 * MINUTE, "bob")).toBe("updated");
+                expect(evaluateAlerts(sql, [errorRate], T0 + 10 * MINUTE)).toHaveLength(0);
+
+                record(sql, T0 + 20 * MINUTE, 20, 20);
+                evaluateAlerts(sql, [errorRate], T0 + 21 * MINUTE);
+
+                // The first operator's acknowledge, decided on the old state, arrives now.
+                expect(setAlertStatus(sql, errorRate, "*", seen, "acked", T0 + 22 * MINUTE, "alice")).toBe("stale");
+                expect(readAlertStates(sql)[0]).toMatchObject({ status: "firing", firedCount: 1 });
+                // Naming the revision that is there now is accepted.
+                expect(setAlertStatus(sql, errorRate, "*", revisionOf(sql, errorRate.name, "*"), "acked", T0 + 23 * MINUTE, "alice")).toBe("updated");
+            } finally {
+                close();
+            }
+        });
+
+        it("refuses an acknowledge decided while the incident was firing once the breach has cleared, so the next breach still notifies", () => {
+            expect.assertions(4);
+
+            const { close, sql } = createHarness();
+
+            try {
+                record(sql, T0, 20, 20);
+                evaluateAlerts(sql, [errorRate], T0 + MINUTE);
+
+                const seen = revisionOf(sql, errorRate.name, "*");
+
+                // The breach ends: the incident is `cleared`, though the operator's screen still says firing.
+                expect(evaluateAlerts(sql, [errorRate], T0 + 10 * MINUTE)).toHaveLength(0);
+                expect(setAlertStatus(sql, errorRate, "*", seen, "acked", T0 + 11 * MINUTE, "alice")).toBe("stale");
+
+                // Applied, the acknowledge would have silenced this breach.
+                record(sql, T0 + HOUR + 5 * MINUTE, 20, 20);
+
+                expect(fired(evaluateAlerts(sql, [errorRate], T0 + HOUR + 6 * MINUTE))).toStrictEqual(["errors:breach"]);
+                expect(readAlertStates(sql)[0]?.status).toBe("firing");
+            } finally {
+                close();
+            }
+        });
+
+        it("refuses a resolve decided on an earlier Issue incident, leaving the newer incident and its Issue alone", () => {
+            expect.assertions(4);
+
+            const { close, sql } = createHarness();
+
+            try {
+                evaluateAlerts(sql, [issues], T0);
+                logError(sql, T0 + MINUTE, "payment provider timed out");
+
+                const [first] = evaluateAlerts(sql, [issues], T0 + 2 * MINUTE);
+                const seen = revisionOf(sql, issues.name, first!.subject);
+
+                expect(setAlertStatus(sql, issues, first!.subject, seen, "resolved", T0 + 3 * MINUTE, "bob")).toBe("updated");
+
+                // It errors again: the regression is a new incident under the same key.
+                logError(sql, T0 + 4 * MINUTE, "payment provider timed out");
+
+                expect(fired(evaluateAlerts(sql, [issues], T0 + 5 * MINUTE))).toStrictEqual(["issues:regressed"]);
+                expect(setAlertStatus(sql, issues, first!.subject, seen, "resolved", T0 + 6 * MINUTE, "alice")).toBe("stale");
+                // The Issue stays as the first resolve left it: the stale write did not touch it.
+                expect(readIssueStates(sql, [first!.subject]).get(first!.subject)).toMatchObject({ status: "resolved", updatedAt: T0 + 3 * MINUTE });
             } finally {
                 close();
             }
@@ -422,7 +506,9 @@ const runAlertsScenarios = (factory: () => SqlHarness): void => {
                 expect(first?.reason).toBe("new");
 
                 // A person resolves it through the alert; the issue's triage state follows.
-                expect(setAlertStatus(sql, issues, first!.subject, "resolved", T0 + 3 * MINUTE, "alice")).toBe(true);
+                expect(setAlertStatus(sql, issues, first!.subject, revisionOf(sql, issues.name, first!.subject), "resolved", T0 + 3 * MINUTE, "alice")).toBe(
+                    "updated",
+                );
                 expect(readIssueStates(sql, [first!.subject]).get(first!.subject)?.status).toBe("resolved");
                 expect(evaluateAlerts(sql, [issues], T0 + 4 * MINUTE)).toHaveLength(0);
 
@@ -455,7 +541,9 @@ const runAlertsScenarios = (factory: () => SqlHarness): void => {
 
                 const [first] = evaluateAlerts(sql, [issues], T0 + 2 * MINUTE);
 
-                expect(setAlertStatus(sql, issues, first!.subject, "resolved", T0 + 3 * MINUTE, "alice")).toBe(true);
+                expect(setAlertStatus(sql, issues, first!.subject, revisionOf(sql, issues.name, first!.subject), "resolved", T0 + 3 * MINUTE, "alice")).toBe(
+                    "updated",
+                );
 
                 logError(sql, T0 + 4 * MINUTE, "payment provider timed out");
                 // Severity is metadata: it must not date the resolve past the error that followed it.
@@ -480,9 +568,11 @@ const runAlertsScenarios = (factory: () => SqlHarness): void => {
                 const [baselined] = readErrorIssues(sql);
 
                 // The backlog issue has a bookkeeping row, but nothing was ever notified about it.
-                expect(setAlertStatus(sql, issues, baselined!.hash, "resolved", T0 + 2 * MINUTE, "alice")).toBe(false);
+                expect(setAlertStatus(sql, issues, baselined!.hash, revisionOf(sql, issues.name, baselined!.hash), "resolved", T0 + 2 * MINUTE, "alice")).toBe(
+                    "missing",
+                );
                 expect(readIssueStates(sql, [baselined!.hash]).size).toBe(0);
-                expect(setAlertStatus(sql, issues, "not-a-hash", "resolved", T0, "alice")).toBe(false);
+                expect(setAlertStatus(sql, issues, "not-a-hash", revisionOf(sql, issues.name, "not-a-hash"), "resolved", T0, "alice")).toBe("missing");
                 expect(readIssueStates(sql, ["not-a-hash"]).size).toBe(0);
             } finally {
                 close();
@@ -836,7 +926,7 @@ const runAlertsScenarios = (factory: () => SqlHarness): void => {
 
             try {
                 await firedAndPartlyDelivered(sql);
-                setAlertStatus(sql, scoped, "posts:list", "resolved", T0 + 2 * MINUTE);
+                setAlertStatus(sql, scoped, "posts:list", revisionOf(sql, scoped.name, "posts:list"), "resolved", T0 + 2 * MINUTE);
                 closeRemovedAlertRules(sql, [errorRate], T0 + HOUR);
 
                 // Resolved by a person: not re-labelled `removed`.

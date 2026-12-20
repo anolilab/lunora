@@ -169,6 +169,9 @@ type AlertStatus = "acked" | "cleared" | "firing" | "removed" | "resolved";
 /** The states a person can put an incident in; `cleared` and `removed` are the evaluator's own. */
 type SettableAlertStatus = Exclude<AlertStatus, "cleared" | "removed">;
 
+/** What {@link setAlertStatus} did: wrote the change, found no such incident, or found it changed since the caller read it. */
+type AlertStatusWrite = "missing" | "stale" | "updated";
+
 /** The persisted state of one `(rule, subject)` incident. */
 interface AlertState {
     firedCount: number;
@@ -662,10 +665,23 @@ const evaluateAlerts = (
 /**
  * Acknowledge, resolve or reopen one incident. Resolving or reopening an `issue`
  * rule's incident also moves the Issue's triage state, so the Issues panel and
- * the alert agree and a later error regresses it. Returns whether the rule had an
- * incident for `subject`; an unknown one writes nothing.
+ * the alert agree and a later error regresses it.
+ *
+ * `revision` is the incident's `updatedAt` as the caller read it. The (rule, subject) key outlives
+ * the incident it names: a firing, a clear, a reminder or another operator's decision all move
+ * `updatedAt`, so a `revision` that no longer matches means the decision was taken on a state that
+ * is gone. It answers `stale` and writes nothing. `missing` is a rule with no incident for
+ * `subject`; it also writes nothing.
  */
-const setAlertStatus = (sql: SqlExec, rule: AlertRule, subject: string, status: SettableAlertStatus, now: number, updatedBy?: string): boolean => {
+const setAlertStatus = (
+    sql: SqlExec,
+    rule: AlertRule,
+    subject: string,
+    revision: number,
+    status: SettableAlertStatus,
+    now: number,
+    updatedBy?: string,
+): AlertStatusWrite => {
     ensureAlertTables(sql);
 
     // An incident the rule never notified is unknown: no state row means no write, not a phantom triage row for a mistyped
@@ -673,7 +689,11 @@ const setAlertStatus = (sql: SqlExec, rule: AlertRule, subject: string, status: 
     const existing = readState(sql, rule.name, subject);
 
     if (existing === undefined || existing.firedCount === 0 || existing.status === "removed") {
-        return false;
+        return "missing";
+    }
+
+    if (existing.updatedAt !== revision) {
+        return "stale";
     }
 
     runSql(
@@ -690,7 +710,7 @@ const setAlertStatus = (sql: SqlExec, rule: AlertRule, subject: string, status: 
         upsertIssueState(sql, subject, { status: status === "resolved" ? "resolved" : "open" }, now, updatedBy);
     }
 
-    return true;
+    return "updated";
 };
 
 /** Every incident the rules have notified, whatever its status; the issues recorded silently at a baseline are left out. */
@@ -935,6 +955,7 @@ export type {
     AlertsResult,
     AlertState,
     AlertStatus,
+    AlertStatusWrite,
     ErrorRateAlertRule,
     IssueAlertRule,
     LatencyAlertRule,

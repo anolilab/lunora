@@ -123,7 +123,7 @@ describe("alertsPanel", () => {
         await waitFor(() => {
             expect(mock.query).toHaveBeenCalledWith(
                 expect.objectContaining({ __lunoraRef: ADMIN_FUNCTIONS.setAlertState }),
-                { rule: "error-spike", status: "acked", subject: "*" },
+                { revision: T0, rule: "error-spike", status: "acked", subject: "*" },
                 expect.anything(),
             );
         });
@@ -145,14 +145,14 @@ describe("alertsPanel", () => {
         await waitFor(() => {
             expect(mock.query).toHaveBeenCalledWith(
                 expect.objectContaining({ __lunoraRef: ADMIN_FUNCTIONS.setAlertState }),
-                { rule: "error-spike", status: "resolved", subject: "*" },
+                { revision: T0, rule: "error-spike", status: "resolved", subject: "*" },
                 expect.anything(),
             );
         });
         await waitFor(() => {
             expect(mock.query).toHaveBeenCalledWith(
                 expect.objectContaining({ __lunoraRef: ADMIN_FUNCTIONS.setAlertState }),
-                { rule: "new-errors", status: "firing", subject: "deadbeefcafe0001" },
+                { revision: T0, rule: "new-errors", status: "firing", subject: "deadbeefcafe0001" },
                 expect.anything(),
             );
         });
@@ -280,6 +280,50 @@ describe("alertsPanel", () => {
         const failure = await screen.findByTestId("alerts-action-error-error-spike-*");
 
         expect(failure.textContent).toContain("admin token required");
+    });
+
+    it("names the revision the row showed, not the time it was last notified", async () => {
+        expect.assertions(1);
+
+        const mock = createClient({ deliveries: [], rules: [errorRate], states: [state({ lastNotifiedAt: T0 + 9000, updatedAt: T0 + 5000 })] });
+
+        render(renderPanel(mock));
+        fireEvent.click(await screen.findByTestId("alerts-ack-error-spike-*"));
+
+        await waitFor(() => {
+            expect(mock.query).toHaveBeenCalledWith(
+                expect.objectContaining({ __lunoraRef: ADMIN_FUNCTIONS.setAlertState }),
+                { revision: T0 + 5000, rule: "error-spike", status: "acked", subject: "*" },
+                expect.anything(),
+            );
+        });
+    });
+
+    it("shows the operator why an action on an incident that began again since it was read was refused", async () => {
+        expect.assertions(3);
+
+        const mock = createMockClient({
+            query: (reference): unknown => {
+                if (reference === ADMIN_FUNCTIONS.getAlerts) {
+                    return { deliveries: [], rules: [errorRate], states: [state()] };
+                }
+
+                throw new Error('setAlertState: the incident of rule "error-spike" for "*" changed since it was read; reload and decide again');
+            },
+        });
+
+        render(renderPanel(mock));
+        fireEvent.click(await screen.findByTestId("alerts-resolve-error-spike-*"));
+
+        const failure = await screen.findByTestId("alerts-action-error-error-spike-*");
+
+        expect(failure.textContent).toContain("changed since it was read");
+        expect(failure.getAttribute("role")).toBe("alert");
+
+        // The row is usable again for a decision on what the live read shows now.
+        await waitFor(() => {
+            expect(screen.getByTestId("alerts-resolve-error-spike-*").hasAttribute("disabled")).toBe(false);
+        });
     });
 
     describe("an incident of the same rule and subject on two shards", () => {
