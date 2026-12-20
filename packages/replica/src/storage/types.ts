@@ -81,10 +81,11 @@ export interface ReplicaSession {
      * Delete the persisted database and close the session. This is what sign-out
      * and a user switch call. Never throws for a missing file.
      *
-     * A `<name>.retired` marker is written first and removed after the delete, so an erase that fails (it rejects)
-     * leaves the partition marked: the next `open` of that identity, in this page or after a reload, erases it again
-     * before reading and rejects if it cannot. When the marker cannot be written either, only the page's own memory
-     * remembers the failure.
+     * A `<name>.retired` marker is written first and removed after the delete, so
+     * an erase that fails (it rejects) leaves the partition marked: the next
+     * `open` of that identity, in this page or after a reload, erases it again
+     * before reading and rejects if it cannot. When the marker cannot be written
+     * either, only the page's own memory remembers the failure.
      *
      * Called again after such a failure, it retries only while the marker is still there: a marker that is gone means
      * another session finished the erase and may have published a fresh file under the same name, which is not this
