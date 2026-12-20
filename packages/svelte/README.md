@@ -101,7 +101,7 @@ All functions that require a component lifecycle (presence, rate-limit) return a
 | ------------------ | --------------------- | ------------------------------------------------------------------------------------------ |
 | `setLunoraClient`  | `LunoraProvider`      | Store the ambient `LunoraClient` in Svelte context.                                        |
 | `getLunoraClient`  | `useLunora`           | Read the ambient `LunoraClient` from Svelte context.                                       |
-| `query`            | `useQuery`            | Live readable store — updates on every server delta.                                       |
+| `query`            | `useQuery`            | Live readable store — updates on every server delta. `{ source }` reads the local replica. |
 | `mutation`         | `useMutation`         | Optimistic mutation handle (`data`, `error`, `pending`, `mutate`, `reset` stores).         |
 | `subscription`     | `useSubscription`     | Raw subscription readable — unbounded live stream.                                         |
 | `liveTopic`        | `useLiveTopic`        | One declared live topic — readable of `{ lastEvent, error }`, no teardown.                 |

@@ -1,13 +1,17 @@
 import { stableWireKey } from "@lunora/wire";
 
+import { localTableName } from "../../../shared/local-source";
 import { escapeIdentifier } from "./diff-applier";
 import type { LocalMirror } from "./local-mirror";
 import type { RowChange } from "./table-diff";
 
 // ── Helpers ──────────────────────────────────────────────────────────────
 
-/** Derive a table name from a Lunora function ref (e.g. `"todos/list"` → `"fn_todos_list"`). */
-const deriveTableName = (functionRef: string): string => `fn_${functionRef.replaceAll(/[/:.]/g, "_")}`;
+/**
+ * Derive a table name from a Lunora function ref (e.g. `"todos/list"` → `"fn_todos_list"`). One definition with the
+ * framework hooks' `source` option, which read that table by name, so the two cannot drift.
+ */
+const deriveTableName: (functionRef: string) => string = localTableName;
 
 /** Normalise the server response into an array of row-like objects. */
 const asRowArray = (data: unknown): unknown[] => {

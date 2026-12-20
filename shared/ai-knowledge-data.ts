@@ -521,7 +521,7 @@ export const DOC_TOPICS: ReadonlyArray<{
         title: "Local-first sync",
     },
     {
-        headings: ["Turn it on", "What the replica shows", "Per user", "Several tabs", "Platforms", "Security", "Limits"],
+        headings: ["Turn it on", "Read it from a hook", "What the replica shows", "Per user", "Several tabs", "Platforms", "Security", "Limits"],
         id: "concepts/local-replica",
         summary: "Keep a SQLite copy of chosen queries on the device and read it with SQL, offline, per signed-in user.",
         title: "Local replica",

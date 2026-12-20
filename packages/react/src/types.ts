@@ -2,6 +2,8 @@ import type { OptimisticUpdate, SubscriptionError, SubscriptionErrorCallback, Us
 import type { AuthStatus } from "@lunora/client/auth";
 import type { PaginationStatus } from "@lunora/client/pagination";
 
+import type { QuerySource } from "../../../shared/local-source";
+
 export interface UseQueryOptions {
     /**
      * Called when the server pushes a subscription-scoped error (an RLS denial, a
@@ -14,6 +16,20 @@ export interface UseQueryOptions {
 
 export interface UseQueryProvenanceOptions {
     shardKey?: string;
+}
+
+/**
+ * {@link UseQueryOptions} plus where `useQuery` reads its value from.
+ *
+ * `source` is `"network"` (the default: unchanged), `"local"` or `"local-then-network"`. The local modes read the
+ * rows the client mirrored into its local replica (the `localReplica` client option), and show **confirmed
+ * server state only**: an optimistic write appears after the frame that confirms it, and a write made offline not
+ * until reconnect. The subscription stays open in both so the replica keeps up with the server, and the rows come
+ * back in no guaranteed order, with a boolean as `0`/`1` and a nested object or array as JSON text (see `LocalRowsOf`).
+ * A client without a replica, and every server render, read no local rows; neither does a query that has only ever returned no rows.
+ */
+export interface UseQuerySourceOptions<S extends QuerySource = QuerySource> extends UseQueryOptions {
+    source?: S;
 }
 
 export interface UseMutationCallOptions<TCurrent = unknown, TValue = unknown, TArgs = unknown> {
@@ -113,6 +129,7 @@ export interface UseAuthResult {
     user: User | null;
 }
 
+export type { LocalRow, LocalRowsOf, LocalValue, QuerySource, QueryValue } from "../../../shared/local-source";
 export {
     type ArgsOf,
     type AuthImpersonation,

@@ -5,9 +5,11 @@ import type { MaybeRefOrGetter, Ref } from "vue";
 import { shallowRef, toValue, watch } from "vue";
 
 import { isBrowser } from "../../../shared/is-browser";
+import type { QuerySource, QueryValue } from "../../../shared/local-source";
 import { useLunora } from "./lunora-provider";
 import onScopeDisposeOrWarn from "./scope-dispose";
-import type { UseQueryOptions } from "./types";
+import type { UseQuerySourceOptions } from "./types";
+import withSource from "./with-source";
 
 /**
  * Open a live subscription against `client` for FIXED args and stream its values
@@ -81,12 +83,21 @@ export const subscribeToQuery = <F extends FunctionReference, T = ReturnOf<F>>(
  * Pass `onError` to surface a subscription-scoped error the server pushes (an RLS
  * denial, a query that starts failing server-side). Without it such an error is
  * dropped and the ref just freezes at its last good value.
+ *
+ * `source` picks where the value comes from: `"network"` (the default) is everything above; `"local"` returns the
+ * rows the client's local replica holds for the query and never the network value; `"local-then-network"` returns
+ * those rows until the network value arrives, then the network value. Both need the `localReplica` client option and
+ * show **confirmed server state only** (a write appears after the frame that confirms it, offline not until
+ * reconnect); without a replica, and during a server render, there are no local rows. The subscription stays open so
+ * the replica keeps up with the server. The rows are typed as `LocalRowsOf` of the result: in no guaranteed order, a
+ * boolean as `0`/`1`, a nested object or array as JSON text. The replica holds one argument set per function, and a
+ * query that has only ever returned no rows has no table yet, which reads as `undefined`.
  */
-export const useQuery = <F extends FunctionReference>(
+export const useQuery = <F extends FunctionReference, S extends QuerySource = "network">(
     function_: F,
     args: MaybeRefOrGetter<ArgsOf<F> | "skip">,
-    options: UseQueryOptions = {},
-): Ref<ReturnOf<F> | undefined> => {
+    options: UseQuerySourceOptions<S> = {},
+): Ref<QueryValue<ReturnOf<F>, S> | undefined> => {
     const client = useLunora();
     const data = shallowRef<ReturnOf<F> | undefined>(undefined) as Ref<ReturnOf<F> | undefined>;
 
@@ -139,5 +150,5 @@ export const useQuery = <F extends FunctionReference>(
         { immediate: true },
     );
 
-    return data;
+    return withSource(client, function_, args, options, data) as Ref<QueryValue<ReturnOf<F>, S> | undefined>;
 };

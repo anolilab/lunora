@@ -90,7 +90,7 @@ function MessageList({ room }: { room: string }) {
 }
 ```
 
-`useQuery` returns `undefined` until the first response lands; pass `"skip"` as the args to short-circuit (no network call, no subscription). `useMutation(fn)` returns `{ mutate, pending, data, error, reset, withOptimisticUpdate }` — `mutate` is awaitable and rejects on failure.
+`useQuery` returns `undefined` until the first response lands; pass `"skip"` as the args to short-circuit (no network call, no subscription). `useQuery(fn, args, { source })` reads the client's [local replica](https://lunora.sh/docs/concepts/local-replica) instead of, or before, the network (`"local"`, `"local-then-network"`; the default `"network"` is unchanged). `useMutation(fn)` returns `{ mutate, pending, data, error, reset, withOptimisticUpdate }` — `mutate` is awaitable and rejects on failure.
 
 ## Hooks
 

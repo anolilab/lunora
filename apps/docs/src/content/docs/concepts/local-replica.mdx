@@ -67,6 +67,73 @@ const open = client.localQuery<{ id: string; title: string }>("SELECT id, title 
 session saved, so a cold start with no network answers from disk. `subscribeLocal(listener)` runs
 after every change to the rows; read again with `localQuery`.
 
+## Read it from a hook
+
+The query hooks take a `source` option, so a component can read the replica without calling `localQuery`
+itself:
+
+```tsx title="src/Todos.tsx"
+import { useQuery } from "@lunora/react";
+
+import { api } from "@/lunora/_generated/api";
+
+export function Todos() {
+    // "network" (the default), "local", or "local-then-network"
+    const todos = useQuery(api.todos.list, {}, { source: "local-then-network" });
+
+    return todos === undefined ? <p>Loading…</p> : <List todos={todos} />;
+}
+```
+
+- `"network"` is the default and does nothing different from before.
+- `"local"` returns the rows the replica holds for the query and never the network value. It
+  returns `undefined` until the replica is open and a row of this query has been mirrored.
+- `"local-then-network"` returns those rows until the network value arrives, then the network value.
+  Offline, it stays on the rows.
+
+Both local modes keep the live subscription open and opt the query in with `mirror: true`, because the
+replica is fed by the frames of a subscribed query: a hook that only read it would stay at whatever an
+earlier session saved. A client without `localReplica`, and every server render, read no local rows:
+`"local"` is `undefined` and `"local-then-network"` falls back to the network value. A client without
+the option also reports that through `onError`, when one is given, each time a hook opens its binding.
+
+The rows are what SQLite stored, and the hook's type says so (`LocalRowsOf` of the query's result):
+a boolean is `0` or `1`, a nested object or array is JSON text, a missing value is `null`, and the
+rows come back in no guaranteed order. A query that has only ever returned no rows has no table
+yet, so `"local"` reads it as `undefined` until a row exists; use `"local-then-network"` for a list
+that can be empty. The replica holds one argument set per function, so two components that read one
+function with different arguments in a local mode report an error through `onError`. The table is the
+function's, not the arguments': a hook whose arguments change reads the previous arguments' rows until the
+first frame for the new ones lands, and offline that is until the app is back online.
+
+A mirror opt-in is released when the last subscriber of the query leaves, not the last local hook: while any other
+hook still subscribes to the same function and arguments (a default-mode `useQuery`, say), a local hook that
+changes to other arguments is refused with the one-table error. A refused hook stays refused until it is
+remounted or its arguments change again.
+
+| Package                                 | Where `source` is accepted                   |
+| --------------------------------------- | -------------------------------------------- |
+| `@lunora/react`, `@lunora/react-native` | `useQuery`                                   |
+| `@lunora/vue`                           | `useQuery`, `useSubscription` (`data`)       |
+| `@lunora/solid`                         | `createQuery`, `createSubscription` (`data`) |
+| `@lunora/svelte`                        | `query`, `subscription` (`data`)             |
+| `@lunora/nuxt`                          | the `@lunora/vue` composables above          |
+| `@lunora/angular`                       | none: pass `localReplica` to the client      |
+
+Vue, Solid and Svelte read `source` once, when the composable, primitive or store is created. React reads it
+on every render.
+
+`@lunora/angular` has no `source` option and no hook: `provideLunora({ localReplica })` hands the
+option to the client, and `client.localQuery` and `client.subscribeLocal` do the rest. `@lunora/nuxt` adds no hooks and
+provides no client of its own: its apps call the `@lunora/vue` composables, which take `source`, and build the storage in
+the `LunoraClient` plugin the project owns, only in the browser (`import.meta.client`), because a server render must not
+open a replica.
+
+`useLocalQuery` (SQL over the replica, from `@lunora/replica/react`) is not re-exported by `@lunora/react`:
+the package is stable and cannot export an experimental hook. `@lunora/react-native` takes the React
+`source` option as it is and passes `localReplica` through `createLunoraClient`; it has no storage
+factory of its own, so the app supplies the `ByteStore`.
+
 ## What the replica shows
 
 - **Confirmed server state only.** An optimistic write appears in `localQuery` after the server frame that
@@ -139,5 +206,5 @@ encryption does not cover the replica.
 - The replica is experimental, outside the 1.0 promise, like `@lunora/replica` itself.
 - `localQuery` reads confirmed rows only; folding optimistic writes into SQL rows is not supported.
 - Sync sends the whole result of each mirrored query on every change; there is no delta sync.
-- `localQuery` is on the client. The React `source` option and the other framework hooks are not
-  available yet; use `subscribeLocal` and `localQuery` directly.
+- The `source` option is on the hooks in the table above, not on the paginated and infinite queries, the preloaded
+  query hooks or `@lunora/db`: use `subscribeLocal` and `localQuery` there.
