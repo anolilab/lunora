@@ -200,6 +200,19 @@ describe("alerts alarm tier", () => {
         expect(chat.mock.calls[0]?.[0]).toMatchObject({ text: expect.stringContaining("Error rate alert: error-spike") });
     });
 
+    it("asks the chat service for plain text, so alert text is never parsed as markup", async () => {
+        expect.assertions(1);
+
+        const { chat, notify } = notifyFake();
+        const runner = makeRunner(definition([errorRate]), notify);
+
+        failedCalls();
+        clock = T0 + MINUTE;
+        await runner.poll();
+
+        expect(chat.mock.calls[0]?.[0]).toMatchObject({ plainText: true });
+    });
+
     it("arms nothing and runs no alert SQL on an idle shard or one without rules", async () => {
         expect.assertions(6);
 

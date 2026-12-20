@@ -43,7 +43,7 @@ interface AlertNotifyReceipt {
 
 /** The slice of `ctx.notify` the tier sends through. */
 interface AlertNotifyLike {
-    chat: (payload: { provider?: AlertChatProvider; text: string; to?: string }) => Promise<AlertNotifyReceipt>;
+    chat: (payload: { plainText?: boolean; provider?: AlertChatProvider; text: string; to?: string }) => Promise<AlertNotifyReceipt>;
     webhook: (payload: { body: unknown; headers?: Record<string, string>; url?: string }) => Promise<AlertNotifyReceipt>;
 }
 
@@ -90,6 +90,8 @@ const sendThrough = async (notify: AlertNotifyLike, channel: AlertChannel, firin
     const receipt =
         channel.kind === "chat"
             ? await notify.chat({
+                  // Alert text is written by the framework from error messages: never let a service parse it as markup.
+                  plainText: true,
                   text: `[${firing.severity}] ${firing.title}\n${firing.detail}`,
                   ...(channel.provider === undefined ? {} : { provider: channel.provider }),
                   ...(channel.to === undefined ? {} : { to: channel.to }),

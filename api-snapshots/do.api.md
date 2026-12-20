@@ -1092,6 +1092,7 @@ interface AdminRevocationDOState {
 ```ts
 interface AlertNotifyLike {
     chat: (payload: {
+        plainText?: boolean;
         provider?: AlertChatProvider;
         text: string;
         to?: string;
