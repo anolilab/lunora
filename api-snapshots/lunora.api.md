@@ -4379,6 +4379,10 @@ Re-exported from `@lunora/observability` — signature tracked at its source.
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
+### `ensureIssueStateTable` (const)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
 ### `ensureRequestLogTable` (const)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.

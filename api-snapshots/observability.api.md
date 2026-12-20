@@ -1396,6 +1396,12 @@ const ensureAuthMetricsTables: (sql: SqlExec) => void;
 const ensureFunctionMetricsTables: (sql: SqlExec) => void;
 ```
 
+### `ensureIssueStateTable` (const)
+
+```ts
+const ensureIssueStateTable: (sql: SqlExec) => void;
+```
+
 ### `ensureRequestLogTable` (const)
 
 ```ts
