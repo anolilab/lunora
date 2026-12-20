@@ -1,3 +1,7 @@
+## @lunora/react-native [1.0.0-alpha.266](https://github.com/anolilab/lunora/compare/@lunora/react-native@1.0.0-alpha.265...@lunora/react-native@1.0.0-alpha.266) (2026-12-20)
+
+- feat(client)!: read a persisted local replica through localQuery (#1984)
+
 ## @lunora/react-native [1.0.0-alpha.265](https://github.com/anolilab/lunora/compare/@lunora/react-native@1.0.0-alpha.264...@lunora/react-native@1.0.0-alpha.265) (2026-12-20)
 
 - feat(client): encrypt the persisted offline outbox and read cache at rest (#1991)

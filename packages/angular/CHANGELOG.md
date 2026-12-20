@@ -1,3 +1,7 @@
+## @lunora/angular [1.0.0-alpha.283](https://github.com/anolilab/lunora/compare/@lunora/angular@1.0.0-alpha.282...@lunora/angular@1.0.0-alpha.283) (2026-12-20)
+
+- feat(client)!: read a persisted local replica through localQuery (#1984)
+
 ## @lunora/angular [1.0.0-alpha.282](https://github.com/anolilab/lunora/compare/@lunora/angular@1.0.0-alpha.281...@lunora/angular@1.0.0-alpha.282) (2026-12-20)
 
 - feat(live): keep recent messages on opt-in topics (#1988)

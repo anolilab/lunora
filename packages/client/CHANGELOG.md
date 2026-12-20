@@ -1,3 +1,7 @@
+## @lunora/client [1.0.0-alpha.329](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.328...@lunora/client@1.0.0-alpha.329) (2026-12-20)
+
+- feat(client)!: read a persisted local replica through localQuery (#1984)
+
 ## @lunora/client [1.0.0-alpha.328](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.327...@lunora/client@1.0.0-alpha.328) (2026-12-20)
 
 - feat(client): report read-cache rows dropped under encryption (#2002)

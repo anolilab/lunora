@@ -1,3 +1,7 @@
+## @lunora/replica [1.0.0-alpha.249](https://github.com/anolilab/lunora/compare/@lunora/replica@1.0.0-alpha.248...@lunora/replica@1.0.0-alpha.249) (2026-12-20)
+
+- feat(client)!: read a persisted local replica through localQuery (#1984)
+
 ## @lunora/replica [1.0.0-alpha.248](https://github.com/anolilab/lunora/compare/@lunora/replica@1.0.0-alpha.247...@lunora/replica@1.0.0-alpha.248) (2026-12-20)
 
 - feat(shard-engine)!: derive mask index fields from the writer's schema (#1980)

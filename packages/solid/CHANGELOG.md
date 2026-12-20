@@ -1,3 +1,7 @@
+## @lunora/solid [1.0.0-alpha.304](https://github.com/anolilab/lunora/compare/@lunora/solid@1.0.0-alpha.303...@lunora/solid@1.0.0-alpha.304) (2026-12-20)
+
+- feat(client)!: read a persisted local replica through localQuery (#1984)
+
 ## @lunora/solid [1.0.0-alpha.303](https://github.com/anolilab/lunora/compare/@lunora/solid@1.0.0-alpha.302...@lunora/solid@1.0.0-alpha.303) (2026-12-20)
 
 - feat(live): keep recent messages on opt-in topics (#1988)

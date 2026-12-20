@@ -1,3 +1,7 @@
+## @lunora/react [1.0.0-alpha.319](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.318...@lunora/react@1.0.0-alpha.319) (2026-12-20)
+
+- feat(client)!: read a persisted local replica through localQuery (#1984)
+
 ## @lunora/react [1.0.0-alpha.318](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.317...@lunora/react@1.0.0-alpha.318) (2026-12-20)
 
 - feat(live): keep recent messages on opt-in topics (#1988)

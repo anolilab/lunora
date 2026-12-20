@@ -1,3 +1,7 @@
+## @lunora/vue [1.0.0-alpha.333](https://github.com/anolilab/lunora/compare/@lunora/vue@1.0.0-alpha.332...@lunora/vue@1.0.0-alpha.333) (2026-12-20)
+
+- feat(client)!: read a persisted local replica through localQuery (#1984)
+
 ## @lunora/vue [1.0.0-alpha.332](https://github.com/anolilab/lunora/compare/@lunora/vue@1.0.0-alpha.331...@lunora/vue@1.0.0-alpha.332) (2026-12-20)
 
 - feat(live): keep recent messages on opt-in topics (#1988)
