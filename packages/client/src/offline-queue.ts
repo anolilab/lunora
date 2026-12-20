@@ -1,4 +1,4 @@
-import { encodeWire, parseWire } from "@lunora/wire";
+import { decodeWire, encodeWire } from "@lunora/wire";
 
 import { randomId } from "../../../shared/uuid";
 import isStaleVersion from "./persisted-version";
@@ -177,14 +177,17 @@ const reportPersistenceError = (
  * append, when the key cannot be had: a configured key never falls back to plaintext.
  */
 const sealMutation = async (record: PersistedMutation, encryption: PersistenceEncryption): Promise<PersistedMutation> => {
-    const { id, version, ...sensitive } = record;
+    const { args, id, version, ...rest } = record;
     const key = await resolveEncryptionKey(encryption);
+    // `args` is encoded as a tree of its own, at the depth the call wire encodes it at: nested under the
+    // record it would sit one level deeper, and a write the wire accepts could not be stored.
+    const sensitive = JSON.stringify({ ...(encodeWire(rest) as object), args: encodeWire(args) });
 
     return {
         args: {},
         functionPath: "",
         id,
-        sealed: await sealText(key, JSON.stringify(encodeWire(sensitive)), "mutation", id, version),
+        sealed: await sealText(key, sensitive, "mutation", id, version),
         ...(version === undefined ? {} : { version }),
     };
 };
@@ -720,7 +723,12 @@ class OfflineQueue {
                 try {
                     key ??= resolveEncryptionKey(encryption);
 
-                    const sensitive = parseWire(await openText(await key, sealed, "mutation", mutation.id, mutation.version)) as PersistedMutation;
+                    // The mirror of `sealMutation`: `args` is decoded from depth 0, as the call wire decodes it.
+                    const { args, ...rest } = JSON.parse(await openText(await key, sealed, "mutation", mutation.id, mutation.version)) as Record<
+                        string,
+                        unknown
+                    >;
+                    const sensitive = { ...(decodeWire(rest) as object), args: decodeWire(args) } as PersistedMutation;
 
                     return {
                         mutation: { ...sensitive, id: mutation.id, ...(mutation.version === undefined ? {} : { version: mutation.version }) },

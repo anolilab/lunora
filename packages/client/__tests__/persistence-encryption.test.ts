@@ -1,3 +1,4 @@
+import { encodeWire } from "@lunora/wire";
 import { IDBFactory } from "fake-indexeddb";
 import { describe, expect, it, vi } from "vitest";
 
@@ -106,6 +107,39 @@ describe("offline queue encryption", () => {
         expect(restored).toMatchObject({ clientId: "client-1", functionPath: "notes:create", id: "m1", identity: "subj:alice", shardKey: "shard-a" });
         expect(restored?.args.amount).toBe(4_200_000_000_000n);
         expect(restored?.args.when).toStrictEqual(new Date("2026-01-02T03:04:05Z"));
+    });
+
+    it("persists and restores args nested as deep as the call wire accepts", async () => {
+        expect.assertions(4);
+
+        // The deepest value sits 64 levels down: the call wire encodes and decodes `args` from depth 0, so
+        // sealing the whole record (args one level deeper) must not turn a sendable write into a lost one.
+        let deep: unknown = 7n;
+
+        for (let level = 0; level < 64; level += 1) {
+            deep = { next: deep };
+        }
+
+        expect(() => encodeWire(deep)).not.toThrow();
+
+        const key = await generateKey();
+        const { store, stored } = await writeThrough(key, mutation({ args: deep as Record<string, unknown> }));
+
+        expect(stored).toHaveLength(1);
+
+        const queue = new OfflineQueue({}, { encryption: encryptionWith(key), persistence: store });
+
+        await queue.hydrate();
+
+        const [restored] = queue.drain();
+        let leaf: unknown = restored?.args;
+
+        for (let level = 0; level < 64; level += 1) {
+            leaf = (leaf as { next: unknown }).next;
+        }
+
+        expect(restored?.id).toBe("m1");
+        expect(leaf).toBe(7n);
     });
 
     it("seals each write under a fresh IV", async () => {
