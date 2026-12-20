@@ -294,10 +294,12 @@ const createEncryptedOutboxStorage = (hooks: EncryptedStorageHooks): EncryptedOu
             const listing = restoring;
 
             restoring = false;
-            restored ||= listing;
 
             const target = await store();
             const keys = await target.keys();
+
+            // After the listing, so a failed one leaves the restoration owed for the next gain of leadership.
+            restored ||= listing;
 
             unread = new Set(listing ? keys : []);
 
