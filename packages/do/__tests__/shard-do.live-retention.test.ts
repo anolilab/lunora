@@ -196,8 +196,10 @@ const makeShard = <Shard extends RetainingShard>(Type: new (state: ShardDOState,
     return new Type(state, {});
 };
 
-const connect = async (shard: ShardDO): Promise<{ connectionId: string; reader: SseReader }> => {
-    const response = await shard.fetch(new Request("https://x/_lunora/live/connect", { method: "GET" }));
+const connect = async (shard: ShardDO, userId?: string): Promise<{ connectionId: string; reader: SseReader }> => {
+    const response = await shard.fetch(
+        new Request("https://x/_lunora/live/connect", { headers: userId === undefined ? {} : { "x-lunora-userid": userId }, method: "GET" }),
+    );
     const connectionId = response.headers.get("x-lunora-live-connection");
 
     if (connectionId === null) {
@@ -211,10 +213,12 @@ const subscribe = (
     shard: ShardDO,
     connectionId: string,
     body: { follow?: unknown; since?: number; stream?: string; subscriptionId?: string; topic?: string } = {},
+    userId?: string,
 ): Promise<Response> =>
     shard.fetch(
         new Request("https://x/_lunora/live/control", {
             body: JSON.stringify({ action: "subscribe", connectionId, stream: "s", subscriptionId: "sub-1", topic: "feed", ...body }),
+            headers: userId === undefined ? {} : { "x-lunora-userid": userId },
             method: "POST",
         }),
     );
@@ -725,26 +729,6 @@ describe("retained live topics", () => {
         const revokeUser = (shard: ShardDO, userId: string, topic = "feed"): Promise<Response> =>
             shard.fetch(new Request("https://x/_lunora/live/revoke", { body: JSON.stringify({ stream: "s", topic, userId }), method: "POST" }));
 
-        const connectAs = async (shard: ShardDO, userId: string): Promise<{ connectionId: string; reader: SseReader }> => {
-            const response = await shard.fetch(new Request("https://x/_lunora/live/connect", { headers: { "x-lunora-userid": userId }, method: "GET" }));
-            const connectionId = response.headers.get("x-lunora-live-connection");
-
-            if (connectionId === null) {
-                throw new Error("no connection id header");
-            }
-
-            return { connectionId, reader: new SseReader(response) };
-        };
-
-        const subscribeAs = (shard: ShardDO, userId: string, connectionId: string, topic = "feed", subscriptionId = "sub-1"): Promise<Response> =>
-            shard.fetch(
-                new Request("https://x/_lunora/live/control", {
-                    body: JSON.stringify({ action: "subscribe", connectionId, stream: "s", subscriptionId, topic }),
-                    headers: { "x-lunora-userid": userId },
-                    method: "POST",
-                }),
-            );
-
         it("refuses the subscribe and replays none of the retained history to the removed member", async () => {
             expect.assertions(3);
 
@@ -754,8 +738,8 @@ describe("retained live topics", () => {
             await publishAll(shard, ["secret"]);
             shard.openAll = false;
 
-            const { connectionId, reader } = await connectAs(shard, "alice");
-            const subscribing = subscribeAs(shard, "alice", connectionId);
+            const { connectionId, reader } = await connect(shard, "alice");
+            const subscribing = subscribe(shard, connectionId, {}, "alice");
 
             await shard.reached(1);
 
@@ -769,7 +753,7 @@ describe("retained live topics", () => {
             await expect(statusOf(subscribing)).resolves.toBe(403);
 
             // Nothing was queued for her: not the history, and not a later publish. Her other topic still works.
-            await subscribeAs(shard, "alice", connectionId, "plain", "sub-2");
+            await subscribe(shard, connectionId, { subscriptionId: "sub-2", topic: "plain" }, "alice");
             await publishAll(shard, ["later"]);
             await publish(shard, "marker", "plain");
 
@@ -787,8 +771,8 @@ describe("retained live topics", () => {
             await publishAll(shard, ["secret"]);
             shard.openAll = false;
 
-            const { connectionId, reader } = await connectAs(shard, "alice");
-            const subscribing = subscribeAs(shard, "alice", connectionId);
+            const { connectionId, reader } = await connect(shard, "alice");
+            const subscribing = subscribe(shard, connectionId, {}, "alice");
 
             await shard.reached(1);
 
@@ -806,7 +790,7 @@ describe("retained live topics", () => {
             await Promise.all([subscribing, revoking]);
 
             // A grant that survived the revoke receives this; a member who holds none receives nothing for it.
-            await subscribeAs(shard, "alice", connectionId, "plain", "sub-2");
+            await subscribe(shard, connectionId, { subscriptionId: "sub-2", topic: "plain" }, "alice");
             await publishAll(shard, ["later"]);
             await publish(shard, "marker", "plain");
 
@@ -860,8 +844,8 @@ describe("retained live topics", () => {
             await publishAll(shard, ["history"]);
             shard.openAll = false;
 
-            const { connectionId, reader } = await connectAs(shard, "bob");
-            const subscribing = subscribeAs(shard, "bob", connectionId);
+            const { connectionId, reader } = await connect(shard, "bob");
+            const subscribing = subscribe(shard, connectionId, {}, "bob");
 
             await shard.reached(1);
             await revokeUser(shard, "alice");
