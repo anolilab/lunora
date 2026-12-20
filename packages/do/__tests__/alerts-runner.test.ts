@@ -244,6 +244,101 @@ describe("alerts alarm tier", () => {
         expect(readAlertDeliveries(harness.sql)[0]).toMatchObject({ attempts: 8, lastError: expect.stringContaining("HTTP 503"), parked: true });
     });
 
+    describe("a pending firing keeps the channels it was queued for", () => {
+        /** A runner whose declaration can be swapped while a firing waits in the outbox, with a first channel that refuses it. */
+        const pendingThrough = async (first: AlertsDefinition) => {
+            let current = first;
+            const chat = vi.fn<AlertNotifyLike["chat"]>(async () => refused);
+            const webhook = vi.fn<AlertNotifyLike["webhook"]>(async () => ok);
+            const runner = new AlertsRunner({
+                active: () => true,
+                armAt: async () => {},
+                changed: () => {},
+                definition: () => current,
+                flush: () => {},
+                notify: () => {
+                    return { chat, webhook };
+                },
+                now: () => clock,
+                shardKey: () => "shard-a",
+                sql: spySql,
+            });
+
+            failedCalls();
+            clock = T0 + MINUTE;
+            // The firing is queued and refused, so a retry is owed.
+            await runner.poll();
+            chat.mockClear();
+            webhook.mockClear();
+
+            return {
+                chat,
+                redeclare: (next: AlertsDefinition) => {
+                    current = next;
+                },
+                retry: async () => {
+                    clock += 30_000;
+
+                    return runner.poll();
+                },
+                webhook,
+            };
+        };
+
+        it("does not send an earlier incident to a channel declared after it", async () => {
+            expect.assertions(3);
+
+            const { chat, redeclare, retry, webhook } = await pendingThrough(definition([errorRate], { ops: { kind: "chat" } }));
+
+            redeclare(definition([errorRate], { ops: { kind: "chat" }, pager: { kind: "webhook", url: "https://example.test/new" } }));
+            await retry();
+
+            expect(chat).toHaveBeenCalledTimes(1);
+            expect(webhook).not.toHaveBeenCalled();
+            // Nothing the outbox holds names a url.
+            expect(JSON.stringify(readAlertDeliveries(harness.sql))).not.toContain("example.test");
+        });
+
+        it("does not send an earlier incident to a channel repointed after it", async () => {
+            expect.assertions(2);
+
+            const { chat, redeclare, retry } = await pendingThrough(definition([errorRate], { ops: { kind: "chat", to: "#ops" } }));
+
+            redeclare(definition([errorRate], { ops: { kind: "chat", to: "#interns" } }));
+            await retry();
+
+            expect(chat).not.toHaveBeenCalled();
+            expect(readAlertDeliveries(harness.sql)[0]).toMatchObject({ parked: false });
+        });
+
+        it("skips a channel removed after the incident and still sends through the ones that remain", async () => {
+            expect.assertions(2);
+
+            const { chat, redeclare, retry, webhook } = await pendingThrough(
+                definition([errorRate], { ops: { kind: "chat" }, pager: { kind: "webhook", url: "https://example.test/hook" } }),
+            );
+
+            redeclare(definition([errorRate], { ops: { kind: "chat" } }));
+            await retry();
+
+            expect(chat).toHaveBeenCalledTimes(1);
+            expect(webhook).not.toHaveBeenCalled();
+        });
+
+        it("keeps the route off the body a webhook receives", async () => {
+            expect.assertions(1);
+
+            const { notify, webhook } = notifyFake();
+            const runner = makeRunner(definition([errorRate], { pager: { kind: "webhook", url: "https://example.test/hook" } }), notify);
+
+            failedCalls();
+            clock = T0 + MINUTE;
+            await runner.poll();
+
+            expect(webhook.mock.calls[0]?.[0].body).not.toHaveProperty("channels");
+        });
+    });
+
     it("sends a webhook channel with an idempotency key", async () => {
         expect.assertions(2);
 

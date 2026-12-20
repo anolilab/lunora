@@ -12,9 +12,11 @@
  *
  * Reaches the shard only through {@link AlertsRunnerHost}, so it is exercised without a Durable Object.
  */
-import type { AlertChannel, AlertChatProvider, AlertFiring, AlertRule, AlertsDefinition } from "@lunora/observability";
+import type { AlertChannel, AlertChatProvider, AlertFiring, AlertFiringChannel, AlertRule, AlertsDefinition } from "@lunora/observability";
 import { deliverPendingAlerts, evaluateAlerts, nextAlertDeliveryAt, readAlertStates, registerAlertRules } from "@lunora/observability";
 import type { SqlExec } from "@lunora/shard-engine";
+
+import { fnv1a64Hex } from "../../../shared/fnv1a";
 
 /** How long after activity the tier evaluates: one metric bucket, so each tick sees a whole new minute of data. */
 const ALERTS_TICK_INTERVAL_MS = 60_000;
@@ -73,6 +75,14 @@ const encodePart = (part: string): string =>
 const keyFor = (shard: string, firing: AlertFiring, channel: string): string =>
     [shard, firing.ruleName, firing.subject, String(firing.firedAt), channel].map((part) => encodePart(part)).join(":");
 
+/** Where a channel points, as a digest: stored beside the firing it was chosen for without putting a url or a recipient in the outbox. */
+const fingerprintOf = (channel: AlertChannel): string =>
+    fnv1a64Hex(channel.kind === "chat" ? JSON.stringify([channel.provider, channel.to]) : JSON.stringify([channel.url]));
+
+/** The firing as a recipient sees it: the route is this shard's bookkeeping, and names the channels beside the recipient's own. */
+const withoutRoute = (firing: AlertFiring): Omit<AlertFiring, "channels"> =>
+    Object.fromEntries(Object.entries(firing).filter(([key]) => key !== "channels")) as Omit<AlertFiring, "channels">;
+
 /** One send through a channel; a refused receipt becomes a thrown error so the outbox retries it. Only a webhook carries the key, so only it computes one. */
 const sendThrough = async (notify: AlertNotifyLike, channel: AlertChannel, firing: AlertFiring, channelName: string, shard: string): Promise<void> => {
     const receipt =
@@ -83,7 +93,7 @@ const sendThrough = async (notify: AlertNotifyLike, channel: AlertChannel, firin
                   ...(channel.to === undefined ? {} : { to: channel.to }),
               })
             : await notify.webhook({
-                  body: { ...firing, shard },
+                  body: { ...withoutRoute(firing), shard },
                   headers: { "idempotency-key": keyFor(shard, firing, channelName) },
                   // The firing is the body: a notify default of GET or HEAD would drop it and still answer success.
                   method: "POST",
@@ -260,7 +270,7 @@ class AlertsRunner {
     /** Evaluate every rule, and tell a live reader when that changed an incident, a firing being only one way it can. */
     private evaluate(sql: SqlExec, rules: ReadonlyArray<AlertRule>, now: number): void {
         const before = JSON.stringify(readAlertStates(sql));
-        const fired = evaluateAlerts(sql, rules, now).length > 0;
+        const fired = evaluateAlerts(sql, rules, now, (rule) => this.routeOf(rule)).length > 0;
 
         // An incident that cleared fires nothing, yet the Alerts view still shows it as firing.
         if (fired || JSON.stringify(readAlertStates(sql)) !== before) {
@@ -283,6 +293,17 @@ class AlertsRunner {
         }
 
         return delay;
+    }
+
+    /** The channels a rule's firing goes to under the declaration as it stands: the rule's own, or every declared one. */
+    private routeOf(rule: AlertRule): AlertFiringChannel[] {
+        const channels = this.host.definition()?.channels ?? {};
+
+        return (rule.channels ?? Object.keys(channels)).flatMap((name) => {
+            const channel = channels[name];
+
+            return channel === undefined ? [] : [{ fingerprint: fingerprintOf(channel), kind: channel.kind, name }];
+        });
     }
 
     private rules(): ReadonlyArray<AlertRule> {
@@ -323,10 +344,13 @@ class AlertsRunner {
         const shard = this.host.shardKey();
         const failures: string[] = [];
 
-        for (const name of rule.channels ?? Object.keys(channels)) {
+        // The channels the firing was queued for, not whatever the declaration lists now: a channel added since must not
+        // receive an incident it was never configured for. One removed or repointed since (same name, other destination)
+        // no longer is the recipient that was chosen, and is skipped, as a firing whose rule was removed is dropped.
+        for (const { fingerprint, name } of firing.channels ?? this.routeOf(rule)) {
             const channel = channels[name];
 
-            if (channel !== undefined) {
+            if (channel !== undefined && fingerprintOf(channel) === fingerprint) {
                 try {
                     // eslint-disable-next-line no-await-in-loop -- one channel at a time, in order: a sink that is down is not hit by a burst
                     await sendThrough(notify, channel, firing, name, shard);

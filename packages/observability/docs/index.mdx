@@ -123,9 +123,9 @@ Read the durable per-minute series for `ctx.metrics.*`. Each bucket is 60 second
 
 Read the error issues that the request log groups by fingerprint.
 
-### `evaluateAlerts(sql, rules, now)` and `deliverPendingAlerts(sql, send, now)`
+### `evaluateAlerts(sql, rules, now, route?)` and `deliverPendingAlerts(sql, send, now)`
 
-**Type:** `(sql: SqlExec, rules: ReadonlyArray<AlertRule>, now: number) => AlertFiring[]`
+**Type:** `(sql: SqlExec, rules: ReadonlyArray<AlertRule>, now: number, route?: (rule: AlertRule) => ReadonlyArray<AlertFiringChannel>) => AlertFiring[]`
 
 Alert rules over data the shard already records. An app declares them with
 `defineAlerts` (below) and the shard runs these functions on its background alarm,
@@ -158,6 +158,11 @@ once the cooldown has passed since the last notification, or at once when a pers
 had resolved the incident. `setAlertStatus` acknowledges,
 resolves or reopens an incident; for an `issue` rule it also changes the issue's
 triage state, so a later error regresses it and fires again.
+
+`route` names the channels a rule's firings go to (a name, a kind and a digest of the
+destination, never the url). Each firing is stored with that answer in `firing.channels`, and a
+sender should deliver to those channels only: one declared after the incident, or repointed
+since, must not receive it on a retry.
 
 `deliverPendingAlerts` sends the due outbox rows through your `send` function. A
 `send` that throws is contained: the row is retried after 30 seconds, doubling up
