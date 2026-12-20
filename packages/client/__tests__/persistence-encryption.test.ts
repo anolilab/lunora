@@ -599,6 +599,54 @@ describe("query cache encryption", () => {
         expect((restored?.value as { rows: { when: Date }[] }).rows[0]?.when).toStrictEqual(new Date("2026-01-02T03:04:05Z"));
     });
 
+    it("persists and restores a value nested as deep as the live read path accepts", async () => {
+        expect.assertions(3);
+
+        // The value sits 64 array levels down: a server frame's `data` is decoded from depth 0, so sealing the
+        // whole entry (the value one level deeper) must not turn a readable result into one that is not stored.
+        let deep: unknown = 7n;
+
+        for (let level = 0; level < 64; level += 1) {
+            deep = [deep];
+        }
+
+        expect(() => encodeWire(deep)).not.toThrow();
+
+        const key = await generateKey();
+        const cache = sealQueryCache(createInMemoryQueryCache(), encryptionWith(key));
+
+        await cache.put(CACHE_KEY, entry({ value: deep }));
+
+        const [restored] = await cache.load();
+        let leaf: unknown = restored?.value;
+
+        for (let level = 0; level < 64; level += 1) {
+            [leaf] = leaf as unknown[];
+        }
+
+        expect(restored?.key).toBe(CACHE_KEY);
+        expect(leaf).toBe(7n);
+    });
+
+    it("removes a plaintext row from before encryption, and retries the removal on the next boot when the store refused it", async () => {
+        expect.assertions(4);
+
+        const inner = createInMemoryQueryCache();
+        const remove = vi.spyOn(inner, "remove").mockRejectedValueOnce(new Error("storage busy"));
+
+        await inner.put("legacy::{}::", entry());
+
+        const cache = sealQueryCache(inner, encryptionWith(await generateKey()));
+
+        // Never served, even though it could not be deleted this time.
+        await expect(cache.load()).resolves.toStrictEqual([]);
+        await expect(inner.load()).resolves.toHaveLength(1);
+
+        await expect(cache.load()).resolves.toStrictEqual([]);
+
+        expect(remove).toHaveBeenCalledTimes(2);
+    });
+
     it("keeps a replacement written while load was still resolving the key for the row it replaced", async () => {
         expect.assertions(2);
 
@@ -912,5 +960,22 @@ describe("client wiring", () => {
         });
 
         client.close();
+    });
+});
+
+describe("module load", () => {
+    it("does not need the text codec globals until a record is sealed, so a client without `encryption` still loads on a host that lacks them", async () => {
+        expect.assertions(1);
+
+        vi.resetModules();
+        vi.stubGlobal("TextEncoder", undefined);
+        vi.stubGlobal("TextDecoder", undefined);
+
+        try {
+            await expect(import("../src/record-cipher")).resolves.toHaveProperty("sealText");
+        } finally {
+            vi.unstubAllGlobals();
+            vi.resetModules();
+        }
     });
 });

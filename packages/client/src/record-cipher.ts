@@ -12,8 +12,9 @@ type SealScope = "mutation" | "outbox" | "query";
 /** AES-GCM's recommended 96-bit IV. */
 const IV_BYTES = 12;
 
-const encoder = new TextEncoder();
-const decoder = new TextDecoder();
+// Built where used, never at module load: a host without these globals must still be able to import the
+// client and run it without `encryption`.
+const utf8 = (text: string): Uint8Array<ArrayBuffer> => new TextEncoder().encode(text);
 
 /**
  * The authenticated data of one record: the format, the store, the key the record is stored under and
@@ -25,7 +26,7 @@ const decoder = new TextDecoder();
  * stamp fails authentication.
  */
 const additionalData = (scope: SealScope, storageKey: string, version: string | undefined): Uint8Array<ArrayBuffer> =>
-    encoder.encode(JSON.stringify([ENVELOPE_FORMAT, scope, storageKey, ...(version === undefined ? [] : [version])]));
+    utf8(JSON.stringify([ENVELOPE_FORMAT, scope, storageKey, ...(version === undefined ? [] : [version])]));
 
 const subtleCrypto = (): SubtleCrypto => {
     const webCrypto = globalThis.crypto as { getRandomValues?: unknown; subtle?: SubtleCrypto } | undefined;
@@ -87,7 +88,7 @@ const sealText = async (key: CryptoKey, plaintext: string, scope: SealScope, sto
     const ciphertext = await subtle.encrypt(
         { additionalData: additionalData(scope, storageKey, version), iv, name: "AES-GCM", tagLength: 128 },
         key,
-        encoder.encode(plaintext),
+        utf8(plaintext),
     );
 
     return { ct: toBase64(new Uint8Array(ciphertext)), fmt: ENVELOPE_FORMAT, iv: toBase64(iv) };
@@ -102,7 +103,7 @@ const openText = async (key: CryptoKey, envelope: SealedEnvelope, scope: SealSco
         fromBase64(envelope.ct),
     );
 
-    return decoder.decode(plaintext);
+    return new TextDecoder().decode(plaintext);
 };
 
 /**
@@ -112,7 +113,7 @@ const openText = async (key: CryptoKey, envelope: SealedEnvelope, scope: SealSco
  * confirm the guess.
  */
 const digestStorageKey = async (storageKey: string): Promise<string> => {
-    const digest = await subtleCrypto().digest("SHA-256", encoder.encode(storageKey));
+    const digest = await subtleCrypto().digest("SHA-256", utf8(storageKey));
 
     return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 };

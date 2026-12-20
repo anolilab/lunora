@@ -1,4 +1,4 @@
-import { encodeWire, parseWire } from "@lunora/wire";
+import { decodeWire, encodeWire } from "@lunora/wire";
 
 import { digestStorageKey, isSealedEnvelope, openText, resolveEncryptionKey, sealText } from "./record-cipher";
 import type { PersistenceEncryption, QueryCacheAdapter, StoredQuery } from "./types";
@@ -38,7 +38,10 @@ const sealQueryCache = (adapter: QueryCacheAdapter, encryption: PersistenceEncry
 
                     key ??= resolveEncryptionKey(encryption);
 
-                    return parseWire(await openText(await key, row.sealed, "query", row.key, row.version)) as StoredQuery;
+                    // The mirror of `put`: `value` is decoded from depth 0, as a server frame's `data` is.
+                    const { value, ...rest } = JSON.parse(await openText(await key, row.sealed, "query", row.key, row.version)) as Record<string, unknown>;
+
+                    return { ...(decodeWire(rest) as object), value: decodeWire(value) } as StoredQuery;
                 } catch {
                     if (!replaced.has(row.key)) {
                         await adapter.remove(row.key).catch(() => undefined);
@@ -70,8 +73,12 @@ const sealQueryCache = (adapter: QueryCacheAdapter, encryption: PersistenceEncry
         put: async (storageKey, entry) => {
             const key = await resolveEncryptionKey(encryption);
             const digest = await digestStorageKey(storageKey);
-            const { ts, version } = entry;
-            const sealed = await sealText(key, JSON.stringify(encodeWire({ ...entry, key: storageKey })), "query", digest, version);
+            const { value, ...rest } = entry;
+            const { ts, version } = rest;
+            // `value` is encoded as a tree of its own, at the depth a server frame's `data` is decoded at: nested
+            // under the entry it would sit one level deeper, and a result the live path reads could not be stored.
+            const sensitive = JSON.stringify({ ...(encodeWire({ ...rest, key: storageKey }) as object), value: encodeWire(value) });
+            const sealed = await sealText(key, sensitive, "query", digest, version);
 
             if (loads > 0) {
                 replaced.add(digest);

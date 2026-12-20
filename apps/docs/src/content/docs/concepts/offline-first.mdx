@@ -217,8 +217,9 @@ it mid-session (a rotated key, a provider that rejects once); it is judged again
 
 Turning `encryption` on is a clean slate for what is already stored. Records written before it carry
 no envelope and are dropped on the first boot, reported as `OFFLINE_DECRYPT_FAILED`. Turning it off
-again does the same to sealed queue records and cached reads; sealed `@lunora/db` rows stay in storage,
-which the executor warns about and never replays.
+again does the same to sealed queue records and cached reads. A cached read that does not open is
+never served, and a delete the store refuses is retried on the next boot. Sealed `@lunora/db` rows
+stay in storage, which the executor warns about and never replays.
 
 **Identity.** Encryption sits under the identity fingerprint partitioning and does not replace it:
 signing out or changing user still clears the cache and refuses another user's queued write. On a
