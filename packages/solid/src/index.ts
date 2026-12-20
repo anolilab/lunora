@@ -1,3 +1,4 @@
+export type { LocalRow, LocalRowsOf, LocalValue, QuerySource, QueryValue } from "../../../shared/local-source";
 export { LunoraContext, useLunora } from "./context";
 export type { ActionClient, ActionHandle } from "./create-action";
 export { createAction, createActionForClient } from "./create-action";
@@ -41,7 +42,7 @@ export type {
 export { createInfiniteQuery, createPaginatedQuery } from "./create-paginated-query";
 export type { CreatePresenceOptions, CreatePresenceResult, HeartbeatReference, LeaveReference, ListPresentReference } from "./create-presence";
 export { createPresence } from "./create-presence";
-export type { CreateQueryOptions } from "./create-query";
+export type { CreateQueryOptions, CreateQuerySourceOptions } from "./create-query";
 export { createQuery } from "./create-query";
 export type { CreateRateLimitOptions, CreateRateLimitResult } from "./create-rate-limit";
 export { createRateLimit } from "./create-rate-limit";

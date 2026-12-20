@@ -23,6 +23,9 @@ export { createLunora, LUNORA_INJECTION_KEY, provideLunora, useLunora } from "./
 export type {
     ArgsOf,
     FunctionReference,
+    LocalRow,
+    LocalRowsOf,
+    LocalValue,
     LunoraClient,
     MutationCallOptions,
     OptimisticLocalStore,
@@ -30,11 +33,14 @@ export type {
     PaginationResult,
     PaginationStatus,
     Preloaded,
+    QuerySource,
+    QueryValue,
     ReturnOf,
     SubscriptionError,
     SubscriptionErrorCallback,
     Unsubscribe,
     UseQueryOptions,
+    UseQuerySourceOptions,
     User,
 } from "./types";
 export type { ActionHandle } from "./use-action";

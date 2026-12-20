@@ -402,6 +402,14 @@ interface CreateQueryOptions {
 }
 ```
 
+### `CreateQuerySourceOptions` (interface)
+
+```ts
+interface CreateQuerySourceOptions<S extends QuerySource = QuerySource> extends CreateQueryOptions {
+    source?: S;
+}
+```
+
 ### `CreateRateLimitOptions` (interface)
 
 ```ts
@@ -555,6 +563,26 @@ type ListPresentReference = FunctionReference<"query", {
 }>;
 ```
 
+### `LocalRow` (type)
+
+```ts
+type LocalRow<R> = {
+    [K in keyof R]: LocalValue<R[K]>;
+};
+```
+
+### `LocalRowsOf` (type)
+
+```ts
+type LocalRowsOf<T> = T extends readonly (infer R)[] ? (R extends object ? LocalRow<R>[] : never[]) : T extends object ? LocalRow<T>[] : never[];
+```
+
+### `LocalValue` (type)
+
+```ts
+type LocalValue<V> = V extends bigint ? bigint | number : V extends Uint8Array | number | string ? V : V extends boolean ? number : V extends undefined | null ? null : V extends object ? string : V;
+```
+
 ### `LunoraContext` (const)
 
 ```ts
@@ -637,6 +665,18 @@ type PaginatedArgs<F extends FunctionReference> = Omit<ArgsOf<F>, "paginationOpt
 ### `Preloaded` (interface)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `QuerySource` (type)
+
+```ts
+type QuerySource = "local" | "local-then-network" | "network";
+```
+
+### `QueryValue` (type)
+
+```ts
+type QueryValue<T, S extends QuerySource> = S extends "network" ? T : S extends "local" ? LocalRowsOf<T> : T | LocalRowsOf<T>;
+```
 
 ### `ReturnOf` (type)
 
@@ -806,7 +846,7 @@ const createPresence: <H extends HeartbeatReference, L extends ListPresentRefere
 ### `createQuery` (const)
 
 ```ts
-const createQuery: <F extends FunctionReference>(function_: F, args: (ArgsOf<F> | "skip") | Accessor<ArgsOf<F> | "skip">, options?: CreateQueryOptions) => Accessor<ReturnOf<F> | undefined>;
+const createQuery: <F extends FunctionReference, S extends QuerySource = "network">(function_: F, args: (ArgsOf<F> | "skip") | Accessor<ArgsOf<F> | "skip">, options?: CreateQuerySourceOptions<S>) => Accessor<QueryValue<ReturnOf<F>, S> | undefined>;
 ```
 
 ### `createRateLimit` (const)
@@ -824,10 +864,7 @@ const createStream: <F extends FunctionReference<"stream">>(function_: F, args: 
 ### `createSubscription` (const)
 
 ```ts
-const createSubscription: <F extends FunctionReference>(function_: F, args: ArgsOf<F> | "skip" | Accessor<ArgsOf<F> | "skip">, options?: {
-    onError?: SubscriptionErrorCallback;
-    shardKey?: string;
-}) => CreateSubscriptionResult<ReturnOf<F>>;
+const createSubscription: <F extends FunctionReference, S extends QuerySource = "network">(function_: F, args: ArgsOf<F> | "skip" | Accessor<ArgsOf<F> | "skip">, options?: CreateQuerySourceOptions<S>) => CreateSubscriptionResult<QueryValue<ReturnOf<F>, S>>;
 ```
 
 ### `createVoiceAgent` (const)

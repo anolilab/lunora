@@ -1,11 +1,14 @@
-import type { ArgsOf, FunctionReference, ReturnOf, SubscriptionErrorCallback } from "@lunora/client";
+import type { ArgsOf, FunctionReference, ReturnOf } from "@lunora/client";
 import { createQuerySubscription } from "@lunora/client/query";
 import { getCatalogEntry, LunoraError } from "@lunora/errors";
 import type { Accessor } from "solid-js";
 import { createSignal } from "solid-js";
 
+import type { QuerySource, QueryValue } from "../../../shared/local-source";
 import { useLunora } from "./context";
+import type { CreateQuerySourceOptions } from "./create-query";
 import { trackedArgsEffect } from "./reactive-args";
+import withSource from "./with-source";
 
 interface CreateSubscriptionResult<T> {
     data: Accessor<T | undefined>;
@@ -20,12 +23,16 @@ interface CreateSubscriptionResult<T> {
  * `onError` mirrors the other adapters' subscription primitives: it receives the
  * raw wire-level subscription error (code included) alongside the normalised
  * `error` accessor.
+ *
+ * `source` is `"network"` (the default), `"local"` or `"local-then-network"`, with the semantics documented on
+ * `createQuery`: `data` is then the client's local replica rows for the query, or those rows until the network value
+ * arrives. `error` is always the subscription's.
  */
-const createSubscription = <F extends FunctionReference>(
+const createSubscription = <F extends FunctionReference, S extends QuerySource = "network">(
     function_: F,
     args: ArgsOf<F> | "skip" | Accessor<ArgsOf<F> | "skip">,
-    options: { onError?: SubscriptionErrorCallback; shardKey?: string } = {},
-): CreateSubscriptionResult<ReturnOf<F>> => {
+    options: CreateQuerySourceOptions<S> = {},
+): CreateSubscriptionResult<QueryValue<ReturnOf<F>, S>> => {
     const client = useLunora();
 
     const [data, setData] = createSignal<ReturnOf<F> | undefined>(undefined);
@@ -43,7 +50,7 @@ const createSubscription = <F extends FunctionReference>(
             return undefined;
         }
 
-        return createQuerySubscription(
+        const unsubscribe = createQuerySubscription(
             client,
             function_,
             currentArgs,
@@ -79,9 +86,11 @@ const createSubscription = <F extends FunctionReference>(
             },
             { shardKey: options.shardKey },
         );
+
+        return unsubscribe;
     });
 
-    return { data, error };
+    return { data: withSource(client, function_, args, options, data) as Accessor<QueryValue<ReturnOf<F>, S> | undefined>, error };
 };
 
 export type { CreateSubscriptionResult };
