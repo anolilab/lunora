@@ -643,7 +643,6 @@ export const DOC_TOPICS: ReadonlyArray<{
             "Stale offline writes (.dropStalePatches())",
             "Surfacing rejected writes",
             "Conflicts on replay",
-            "See also",
         ],
         id: "concepts/offline-first",
         summary: "Persist reads and writes to disk so the app boots, renders, and accepts edits with no network.",
