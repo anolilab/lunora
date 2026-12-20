@@ -54,9 +54,11 @@ interface LunoraChatPayload extends ChatPayload {
     breakerKey?: string;
 
     /**
-     * Send `text` as written, not as markup. Telegram otherwise applies the configured `parseMode` and refuses text
-     * it cannot parse (an unescaped `.` under `MarkdownV2`, a `<` under `HTML`), so machine-written text such as an
-     * alert sets this. Other services take plain text as it is.
+     * Send `text` as written, not as markup or as a mention. Telegram otherwise applies the configured `parseMode` and
+     * refuses text it cannot parse (an unescaped `.` under `MarkdownV2`, a `<` under `HTML`); Slack reads `<!channel>`,
+     * `<@U123>` and `<url|label>` out of `text`, so its `&`, `<` and `>` are sent as entities; Discord is told to parse no
+     * mention. Machine-written text such as an alert sets this. Teams and Google Chat document no switch for either, so
+     * their text goes as it is.
      */
     plainText?: boolean;
     provider?: ChatProviderName;
@@ -150,12 +152,16 @@ const SECURE_URL = /^https:\/\//iu;
 const SLACK_GONE = new Set(["account_inactive", "channel_not_found", "is_archived", "team_disabled"]);
 const SLACK_UNAVAILABLE = new Set(["fatal_error", "internal_error", "ratelimited", "request_timeout", "service_unavailable"]);
 
+/** Slack's own escaping: the three characters its message syntax is made of, so none of it is read out of text. */
+const escapeSlack = (text: string): string => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+
 const slackRequest = (config: NonNullable<ChatConfig["slack"]>, to: string, payload: LunoraChatPayload): ChatRequest => {
     const threadTs = payload.threadId === undefined ? {} : { thread_ts: payload.threadId };
     const blocks = payload.blocks === undefined ? {} : { blocks: payload.blocks };
+    const text = payload.plainText === true ? escapeSlack(payload.text) : payload.text;
 
     if (SECURE_URL.test(to)) {
-        return { body: { text: payload.text, ...blocks, ...threadTs }, policy: { allowedHosts: config.allowedHosts }, url: to };
+        return { body: { text, ...blocks, ...threadTs }, policy: { allowedHosts: config.allowedHosts }, url: to };
     }
 
     if (config.token === undefined) {
@@ -163,7 +169,7 @@ const slackRequest = (config: NonNullable<ChatConfig["slack"]>, to: string, payl
     }
 
     return {
-        body: { channel: to, text: payload.text, ...blocks, ...threadTs },
+        body: { channel: to, text, ...blocks, ...threadTs },
         headers: { authorization: `Bearer ${config.token}` },
         // The Web API is one fixed host, so the guard has nothing to learn about it.
         policy: { allowedHosts: ["slack.com"] },
@@ -257,6 +263,8 @@ const buildRequest = (config: ChatConfig, target: ChatTarget, payload: LunoraCha
             return {
                 body: {
                     content: payload.text,
+                    // An empty `parse` list is Discord's documented way to ping nobody, so an @everyone or a <@id> in the text is only text (a masked link still renders: there is no switch for it).
+                    ...(payload.plainText === true ? { allowed_mentions: { parse: [] } } : {}),
                     ...(payload.blocks === undefined ? {} : { embeds: Array.isArray(payload.blocks) ? payload.blocks : [payload.blocks] }),
                 },
                 policy: { allowedHosts: config.discord?.allowedHosts },
