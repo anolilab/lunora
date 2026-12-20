@@ -455,6 +455,117 @@ describe("retained live topics", () => {
         });
     });
 
+    describe("an unsubscribe that arrives while the subscribe waits for the stream's module", () => {
+        const unsubscribe = (shard: ShardDO, connectionId: string, subscriptionId = "sub-1", headers: Record<string, string> = {}): Promise<Response> =>
+            shard.fetch(
+                new Request("https://x/_lunora/live/control", {
+                    body: JSON.stringify({ action: "unsubscribe", connectionId, stream: "s", subscriptionId, topic: "feed" }),
+                    headers,
+                    method: "POST",
+                }),
+            );
+
+        it("leaves no subscription behind on an SSE connection, and replays nothing to it", async () => {
+            expect.assertions(2);
+
+            const shard = makeShard(GatedRetainingShard);
+
+            shard.openAll = true;
+            await publishAll(shard, ["m1"]);
+            shard.openAll = false;
+
+            const { connectionId, reader } = await connect(shard);
+            const subscribing = subscribe(shard, connectionId);
+
+            await shard.reached(1);
+
+            await expect(statusOf(unsubscribe(shard, connectionId))).resolves.toBe(200);
+
+            shard.openAll = true;
+            shard.gates[0]?.();
+            await subscribing;
+
+            // The subscription was removed before it finished: a later publish must not reach it, and no replay was queued.
+            await subscribe(shard, connectionId, { subscriptionId: "sub-2", topic: "plain" });
+            await publishAll(shard, ["m2"]);
+            await publish(shard, "marker", "plain");
+
+            expect(textsOf(await readUntil(reader, "marker"))).toStrictEqual([]);
+        });
+
+        it("grants nothing on a WebSocket when the unsubscribe came in first", async () => {
+            expect.assertions(2);
+
+            const socket = {
+                attachment: { connectionId: "ws-a", subs: {}, userId: "user-a" } as { liveGrants?: Record<string, string> },
+                close() {},
+                deserializeAttachment() {
+                    return this.attachment;
+                },
+                send() {},
+                serializeAttachment(value: { liveGrants?: Record<string, string> }) {
+                    this.attachment = value;
+                },
+            };
+            const state = { acceptWebSocket() {}, getWebSockets: () => [socket], storage: { sql: database.sql } } as unknown as ShardDOState;
+            const shard = new GatedRetainingShard(state, {});
+            const control = (action: string): Promise<Response> =>
+                shard.fetch(
+                    new Request("https://x/_lunora/live/control", {
+                        body: JSON.stringify({ action, connectionId: "ws-a", stream: "s", subscriptionId: "g1", topic: "plain" }),
+                        headers: { "x-lunora-userid": "user-a" },
+                        method: "POST",
+                    }),
+                );
+            const granting = control("subscribe");
+
+            await shard.reached(1);
+
+            await expect(statusOf(control("unsubscribe"))).resolves.toBe(200);
+
+            shard.openAll = true;
+            shard.gates[0]?.();
+            await granting;
+
+            expect(socket.attachment.liveGrants?.g1).toBeUndefined();
+        });
+
+        it("grants nothing on a socket the owner relays to when the unsubscribe came in first", async () => {
+            expect.assertions(1);
+
+            const socket = {
+                attachment: { connectionId: "ws-a", subs: {}, userId: "user-a" } as { liveGrants?: Record<string, string> },
+                close() {},
+                deserializeAttachment() {
+                    return this.attachment;
+                },
+                send() {},
+                serializeAttachment(value: { liveGrants?: Record<string, string> }) {
+                    this.attachment = value;
+                },
+            };
+            const state = { acceptWebSocket() {}, getWebSockets: () => [socket], storage: { sql: database.sql } } as unknown as ShardDOState;
+            const shard = new GatedRetainingShard(state, {});
+            const call = (action: "subscribe" | "unsubscribe") => {
+                return { action, callerId: "user-a", connectionId: "ws-a", key: JSON.stringify(["s", "plain"]), subscriptionId: "g1" };
+            };
+            // The relay hook reaches the socket path directly, without the SSE path's own load first.
+            const direct = (
+                shard as unknown as { handleLiveSocketControl: (control: ReturnType<typeof call>) => Promise<Response> }
+            ).handleLiveSocketControl.bind(shard);
+            const granting = direct(call("subscribe"));
+
+            await shard.reached(1);
+            await direct(call("unsubscribe"));
+
+            shard.openAll = true;
+            shard.gates[0]?.();
+            await granting;
+
+            expect(socket.attachment.liveGrants?.g1).toBeUndefined();
+        });
+    });
+
     it("loads a woken shard's stream before deciding whether the topic keeps messages", async () => {
         expect.assertions(2);
 
