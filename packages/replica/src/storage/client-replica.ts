@@ -180,7 +180,14 @@ class ClientReplica {
             return;
         }
 
-        if (this.#session?.identity === id || (this.#opening?.identity === id && this.#opening.generation === this.#generation)) {
+        if (this.#session?.identity === id) {
+            // The identity a wait was held for (it was unknown when the session installed) is now confirmed as this one.
+            this.#settleWaiters();
+
+            return;
+        }
+
+        if (this.#opening?.identity === id && this.#opening.generation === this.#generation) {
             return;
         }
 
@@ -427,12 +434,19 @@ class ClientReplica {
         // A listener woken by a held frame may have moved the identity on, which retired this session: its waiters stay
         // queued for the one that replaces it, so a resolved wait always means `query` can answer.
         if (this.#serves(opened)) {
+            this.#settleWaiters();
+        }
+
+        this.#notify();
+    }
+
+    /** Release the waits once `query` can answer: not while the identity is unknown, where the open session is nobody's yet. */
+    #settleWaiters(): void {
+        if (this.#readable()) {
             for (const waiter of this.#waiters.splice(0)) {
                 waiter.resolve();
             }
         }
-
-        this.#notify();
     }
 
     async #eraseLeftover(identity: string | null): Promise<void> {

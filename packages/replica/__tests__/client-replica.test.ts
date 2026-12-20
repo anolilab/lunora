@@ -1057,3 +1057,47 @@ describe("clientReplica withdrawing a confirmed value", () => {
         await replica.close();
     });
 });
+
+describe("clientReplica readiness while the identity is unknown", () => {
+    it("keeps a wait pending while the identity is unknown, and ends it when the answer is the same anonymous identity", async () => {
+        expect.assertions(4);
+
+        let unresolved = false;
+        const { hold, reached, store } = loggedStore();
+        const release = hold("read");
+        const replica = connect(store, hostFor({ fingerprint: () => null, unresolved: () => unresolved }));
+        const opened = new Promise<void>((resolve) => {
+            replica.subscribe(resolve);
+        });
+        let ready = false;
+
+        replica.reconcile();
+        await reached(`read lunora-replica-anon.sqlite`);
+
+        // A session probe starts while the anonymous file is still opening.
+        unresolved = true;
+
+        const waiting = replica.whenReady().then(() => {
+            ready = true;
+
+            return ready;
+        });
+
+        release();
+        await opened;
+        await Promise.resolve();
+
+        expect(ready).toBe(false);
+        expect(() => replica.query("SELECT 1")).toThrow(LocalReplicaNotReadyError);
+
+        // The probe answered: nobody is signed in, the same anonymous identity the file was opened for.
+        unresolved = false;
+        replica.reconcile();
+        await waiting;
+
+        expect(ready).toBe(true);
+        expect(replica.query("SELECT 1 AS one")).toStrictEqual([{ one: 1 }]);
+
+        await replica.close();
+    });
+});
