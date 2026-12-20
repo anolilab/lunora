@@ -246,13 +246,13 @@ class ClientReplica {
      * own tables, read under the old claims, are emptied.
      */
     public identityRetired(): void {
-        this.#failure = undefined;
         this.#pending.clear();
 
         const id = this.#identity();
 
         if (id !== undefined && !this.#host.isWriter()) {
             if (this.#session?.identity === id) {
+                this.#failure = undefined;
                 this.#session.session.mirror.clearData();
 
                 return;
@@ -260,7 +260,19 @@ class ClientReplica {
 
             // Still opening the same identity's file: the open goes on, and what it read is emptied once it is in.
             if (this.#opening?.identity === id && this.#opening.generation === this.#generation) {
+                this.#failure = undefined;
                 this.#clearOnInstall = true;
+
+                return;
+            }
+
+            // The open of this identity failed: the file is the writer's to erase, so open it again and empty what is read.
+            if (this.#failure !== undefined && this.#failedFor === id) {
+                this.#failure = undefined;
+                this.reconcile();
+
+                // Set after `reconcile`, which resets it for the open it starts.
+                this.#clearOnInstall = this.#opening?.identity === id;
 
                 return;
             }
@@ -423,6 +435,16 @@ class ClientReplica {
     /** Erase the open session's file and forget what it was fed. */
     #discard(): void {
         const current = this.#session;
+
+        // An open that failed returned no session to erase, and the identity is being left or retired: its file is erased
+        // through the store before anything is opened again, so the next open cannot read what it holds.
+        if (this.#failure !== undefined) {
+            // Always set together with `#failure`.
+            const failedFor = this.#failedFor as string | null;
+
+            this.#failure = undefined;
+            this.#chain = this.#chain.then(async () => this.#eraseUnopened(failedFor));
+        }
 
         // Frames held for the identity being left are not the next one's.
         if (current !== undefined || this.#opening !== undefined) {

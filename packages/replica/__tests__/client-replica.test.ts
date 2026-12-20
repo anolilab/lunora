@@ -1430,6 +1430,110 @@ describe("clientReplica erasing a retired partition", () => {
         // A later retirement tries the erase again.
         await expect(replica.close()).resolves.toBeUndefined();
     });
+
+    /** A store whose first read of `file` rejects (an engine or storage failure while opening): the identity's open fails once, with nothing opened to erase. */
+    const readFailsOnce = (inner: ByteStore, file: string): ByteStore => {
+        let failed = false;
+
+        return {
+            ...inner,
+            read: async (name) => {
+                if (name === file && !failed) {
+                    failed = true;
+
+                    throw new Error("storage unavailable");
+                }
+
+                return inner.read(name);
+            },
+        };
+    };
+
+    it("erases the partition when the claims are retired after its open failed, so the next open does not serve the old rows", async () => {
+        expect.assertions(3);
+
+        const inner = await persisted("subj:a", [{ id: "secret" }]);
+        const replica = connect(readFailsOnce(inner, fileOf("subj:a")), hostFor());
+
+        replica.register("k", LIST);
+
+        await expect(replica.whenReady()).rejects.toThrow("storage unavailable");
+
+        // The same user's claims changed after the failure was recorded: nothing was opened, but the rows on disk were read under the old ones.
+        replica.identityRetired();
+        await replica.whenReady();
+
+        expect(replica.query("SELECT name FROM sqlite_master WHERE name = 'fn_todos_list'")).toStrictEqual([]);
+
+        await replica.flush();
+
+        expect(Buffer.from((await inner.read(fileOf("subj:a"))) ?? []).toString("latin1")).not.toContain("secret");
+
+        await replica.close();
+    });
+
+    it("erases the previous user's partition when they sign out after its open failed", async () => {
+        expect.assertions(3);
+
+        const inner = await persisted("subj:a", [{ id: "secret" }]);
+        let id: string | null = "subj:a";
+        const replica = connect(readFailsOnce(inner, fileOf("subj:a")), hostFor({ fingerprint: () => id }));
+
+        replica.register("k", LIST);
+
+        await expect(replica.whenReady()).rejects.toThrow("storage unavailable");
+
+        id = null;
+        replica.identityRetired();
+        await replica.whenReady();
+
+        // Signed out: the previous user's file is gone from the store, not merely unread.
+        await expect(inner.read(fileOf("subj:a"))).resolves.toBeUndefined();
+        await expect(inner.read(`${fileOf("subj:a")}.retired`)).resolves.toBeUndefined();
+
+        await replica.close();
+    });
+
+    it("erases the previous user's partition when the identity changes with no retirement after its open failed", async () => {
+        expect.assertions(2);
+
+        const inner = await persisted("subj:a", [{ id: "secret" }]);
+        let id: string | null = "subj:a";
+        const replica = connect(readFailsOnce(inner, fileOf("subj:a")), hostFor({ fingerprint: () => id }));
+
+        replica.register("k", LIST);
+
+        await expect(replica.whenReady()).rejects.toThrow("storage unavailable");
+
+        id = "subj:b";
+        replica.reconcile();
+        await replica.whenReady();
+
+        await expect(inner.read(fileOf("subj:a"))).resolves.toBeUndefined();
+
+        await replica.close();
+    });
+
+    it("leaves the file of a tab that is not the writer alone when its open failed, and empties what it reads", async () => {
+        expect.assertions(3);
+
+        const inner = await persisted("subj:a", [{ id: "old" }]);
+        const follower = connect(readFailsOnce(inner, fileOf("subj:a")), hostFor({ isWriter: () => false }));
+
+        follower.register("k", LIST);
+
+        await expect(follower.whenReady()).rejects.toThrow("storage unavailable");
+
+        // The writer owns the file and has already rewritten it under the new claims: this tab must not erase it.
+        follower.identityRetired();
+        await follower.whenReady();
+
+        await expect(inner.read(fileOf("subj:a"))).resolves.toBeDefined();
+        // What this tab read from it is emptied once in, as for a tab that is retired while its open is in flight.
+        expect(follower.query("SELECT id FROM fn_todos_list")).toStrictEqual([]);
+
+        await follower.close();
+    });
 });
 
 describe("clientReplica table ownership", () => {
