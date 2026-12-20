@@ -61,7 +61,8 @@ reference them without restating string literals.
   destination) or `unavailable` (5xx, 408, 429, timeout, open circuit). A webhook sent with a
   `secret` is signed `x-lunora-signature: t=<ts>,v1=<HMAC-SHA256(secret, "<ts>.<body>")>`;
   `signature: { prefix | header }` renames the header, and `verifyWebhookSignature` checks it
-  on the receiving end.
+  on the receiving end. `@lunora/runtime`'s `webhookExportSink` signs with the same format, and
+  its `verifyWebhookSignature` is this function.
 - `inApp`: an `(env) => provider` factory for `ctx.notify.inApp`, using `createInAppProvider`
   from `@visulima/notification/channels/inapp`. At least one of `webPush` or `fcm` is still required.
 - `allowedPushOrigins`: exact origins a Web Push endpoint may register from. Unset, an

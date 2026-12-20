@@ -20,8 +20,7 @@
  * un-advanced so the next pass re-delivers, while other shards (and the shard's
  * own writes) proceed unaffected.
  */
-import { constantTimeEqual } from "../../../shared/constant-time-equal";
-import { signSiblingBody } from "../../../shared/relay-signature";
+import { signWebhookBody } from "../../../shared/webhook-signature";
 import { shardCdcPageSize } from "./connector-cdc";
 import { toPortableDocument } from "./portable-json";
 import type { QueryCoordinator } from "./query-coordinator";
@@ -328,58 +327,6 @@ interface WebhookExportSinkConfig {
     url: string;
 }
 
-/** Lowercase hex HMAC-SHA256 of `${timestamp}.${body}`; the signed payload shared by signing and verification. */
-const signPayload = async (secret: string, timestamp: string, body: string): Promise<string> => signSiblingBody(secret, `${timestamp}.${body}`);
-
-const SIGNATURE_VERSION_PREFIX = "v1=";
-const DEFAULT_TOLERANCE_SECONDS = 300;
-const TIMESTAMP_PATTERN = /^\d{1,15}$/u;
-
-/** Input to {@link verifyWebhookSignature}: the raw request body and the two signing headers, as received. */
-interface VerifyWebhookSignatureOptions {
-    /** The raw request body, byte for byte as received (not re-serialised). */
-    body: string;
-    /** Injected clock (ms since epoch); tests only. */
-    now?: () => number;
-    secret: string;
-    /** The `x-lunora-signature` header value. */
-    signature: string;
-    /** The `x-lunora-timestamp` header value (unix seconds). */
-    timestamp: string;
-    /** Maximum age (and clock skew into the future) of the timestamp, in seconds. Defaults to `300`. */
-    toleranceSeconds?: number;
-}
-
-/**
- * Verify a delivery signed by {@link webhookExportSink}. Resolves `true` only when
- * the timestamp is inside the tolerance window (so a captured request cannot be
- * replayed later) and the HMAC over `<timestamp>.<body>` matches, compared in
- * constant time. Malformed input (a bad timestamp or signature) resolves `false`;
- * only a misconfigured call (an empty `secret`, a negative tolerance) throws.
- */
-const verifyWebhookSignature = async (options: VerifyWebhookSignatureOptions): Promise<boolean> => {
-    const { body, now = Date.now, secret, signature, timestamp, toleranceSeconds = DEFAULT_TOLERANCE_SECONDS } = options;
-
-    if (secret.length === 0 || !Number.isFinite(toleranceSeconds) || toleranceSeconds < 0) {
-        throw new TypeError("verifyWebhookSignature: `secret` must be non-empty and `toleranceSeconds` a non-negative number");
-    }
-
-    // Digits only: `Number("0x10")`, `"1e3"` and `" 5 "` would otherwise parse into a timestamp the sender never wrote.
-    if (!TIMESTAMP_PATTERN.test(timestamp)) {
-        return false;
-    }
-
-    if (Math.abs(now() / 1000 - Number(timestamp)) > toleranceSeconds) {
-        return false;
-    }
-
-    if (!signature.startsWith(SIGNATURE_VERSION_PREFIX)) {
-        return false;
-    }
-
-    return constantTimeEqual(await signPayload(secret, timestamp, body), signature.slice(SIGNATURE_VERSION_PREFIX.length).toLowerCase());
-};
-
 /** Header names are case-insensitive: lowercased, so a custom `X-Lunora-Signature` cannot sit next to the signing header and be merged into it by `fetch`. */
 const lowercaseKeys = (headers: Record<string, string> | undefined): Record<string, string> =>
     Object.fromEntries(Object.entries(headers ?? {}).map(([name, value]) => [name.toLowerCase(), value]));
@@ -455,10 +402,10 @@ const webhookFilterId = (filter: WebhookExportFilter): string => {
  * subscription and belongs in that dedupe key: the same cursor under a different
  * filter carries different rows.
  *
- * With `secret`, each attempt also carries `x-lunora-timestamp`,
- * `x-lunora-signature` (`v1=<hex HMAC-SHA256 of "<timestamp>.<body>">`) and a
- * `x-lunora-delivery-id` that is stable across retries; verify with
- * {@link verifyWebhookSignature}. The shard, cursor and delivery-id headers sit
+ * With `secret`, each attempt also carries one `x-lunora-signature`
+ * (`t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">`, the format `@lunora/notify` signs
+ * its webhooks with) and a `x-lunora-delivery-id` that is stable across retries;
+ * verify with `verifyWebhookSignature`. The shard, cursor and delivery-id headers sit
  * outside the signed payload, so dedupe on authenticated content. With `filter`, a
  * batch whose changes are all filtered out sends no request and resolves, which
  * advances the cursor past them.
@@ -493,12 +440,9 @@ const webhookExportSink = (config: WebhookExportSinkConfig): ExportSink => {
             const signingHeaders: Record<string, string> = {};
 
             if (secret !== undefined) {
-                const timestamp = String(Math.floor(now() / 1000));
-
                 signingHeaders["x-lunora-delivery-id"] =
                     `${batch.sink}:${batch.shardKey}:${String(batch.cursor)}${filterId === undefined ? "" : `:${filterId}`}`;
-                signingHeaders["x-lunora-signature"] = `${SIGNATURE_VERSION_PREFIX}${await signPayload(secret, timestamp, body)}`;
-                signingHeaders["x-lunora-timestamp"] = timestamp;
+                signingHeaders["x-lunora-signature"] = await signWebhookBody(secret, body, Math.floor(now() / 1000));
             }
 
             const response = await fetchImpl(config.url, {
@@ -617,9 +561,10 @@ export type {
     ExportTapFailure,
     ExportTapResult,
     RunExportTapOptions,
-    VerifyWebhookSignatureOptions,
     WebhookExportAction,
     WebhookExportFilter,
     WebhookExportSinkConfig,
 };
-export { createKvCursorStore, createMemoryCursorStore, defineExportSink, r2Sink, runExportTap, sanitizeChange, verifyWebhookSignature, webhookExportSink };
+export { createKvCursorStore, createMemoryCursorStore, defineExportSink, r2Sink, runExportTap, sanitizeChange, webhookExportSink };
+export type { VerifyWebhookSignatureOptions } from "../../../shared/webhook-signature";
+export { verifyWebhookSignature } from "../../../shared/webhook-signature";

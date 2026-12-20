@@ -991,5 +991,12 @@ describe("chat and webhook destinations", () => {
             await expect(verifyWebhookSignature(secret, body, undefined, options)).resolves.toBe(false);
             await expect(verifyWebhookSignature(secret, body, null, options)).resolves.toBe(false);
         });
+
+        it("throws on a misconfigured verifier rather than answering false", async () => {
+            expect.hasAssertions();
+
+            await expect(verifyWebhookSignature("", "{}", "t=1,v1=00")).rejects.toThrow(TypeError);
+            await expect(verifyWebhookSignature(secret, "{}", "t=1,v1=00", { toleranceSeconds: -1 })).rejects.toThrow(TypeError);
+        });
     });
 });

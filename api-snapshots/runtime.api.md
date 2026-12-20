@@ -2510,11 +2510,7 @@ interface VectorQueryMatch {
 
 ```ts
 interface VerifyWebhookSignatureOptions {
-    body: string;
-    now?: () => number;
-    secret: string;
-    signature: string;
-    timestamp: string;
+    now?: number;
     toleranceSeconds?: number;
 }
 ```
@@ -3045,7 +3041,7 @@ const toFivetranResponse: (page: ConnectorSyncPage, primaryKey?: Record<string, 
 ### `verifyWebhookSignature` (const)
 
 ```ts
-const verifyWebhookSignature: (options: VerifyWebhookSignatureOptions) => Promise<boolean>;
+const verifyWebhookSignature: (secret: string, body: string, header: string | null | undefined, options?: VerifyWebhookSignatureOptions) => Promise<boolean>;
 ```
 
 ### `webhookExportSink` (const)
