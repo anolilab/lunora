@@ -79,7 +79,11 @@ const createSnapshotStorage = (options: { engine: SnapshotEngine; store: ByteSto
         // another `version` or schema version, is dropped by the mirror on open instead of being read.
         const mirror = new LocalMirror({ db: database.adapter, stamp, tables: openOptions.tables });
 
-        let writer = openOptions.writer ?? true;
+        // A function is the live role, asked again before every write: leadership moves with no frame to say so, and a
+        // write issued after the move would overwrite the new leader's file.
+        const requested = openOptions.writer ?? true;
+        const liveWriter = typeof requested === "function" ? requested : undefined;
+        let writer = typeof requested === "function" ? requested() : requested;
         // A dropped file is written back emptied, so the old rows do not stay on disk until some later change
         // happens to rewrite it.
         let dirty = fresh || mirror.resetOnOpen;
@@ -87,10 +91,20 @@ const createSnapshotStorage = (options: { engine: SnapshotEngine; store: ByteSto
         let ended = false;
         let writing: Promise<void> | undefined;
 
+        const stillWriter = (): boolean => {
+            // Only ever demotes: becoming the writer is `setWriter`'s moment, which also persists what the tab already holds.
+            if (writer && liveWriter?.() === false) {
+                writer = false;
+                failure = undefined;
+            }
+
+            return writer;
+        };
+
         // One write in flight at a time; changes that land meanwhile ride the next lap, so a burst of frames is one
         // write of the final state and the store never sees two writes of one name overlap.
         const drain = async (): Promise<void> => {
-            while (dirty && writer && !ended) {
+            while (dirty && stillWriter() && !ended) {
                 dirty = false;
 
                 try {

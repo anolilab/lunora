@@ -447,7 +447,8 @@ class ClientReplica {
             const opened = await this.#open(identity, {
                 tables: this.#tables,
                 version: this.#version,
-                writer: this.#host.isWriter(),
+                // Live: the role moves between tabs with no frame to say so, and the session asks again before each write.
+                writer: () => this.#host.isWriter(),
             });
 
             if (!this.#current(generation)) {

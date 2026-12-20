@@ -1002,3 +1002,35 @@ describe("clientReplica table ownership", () => {
         }).not.toThrow();
     });
 });
+
+describe("clientReplica writer role", () => {
+    it("stops writing at the next lap once the tab has lost the lead, though no frame told it", async () => {
+        expect.assertions(2);
+
+        let writer = true;
+        const { hold, log, reached, store } = loggedStore();
+        const replica = connect(store, hostFor({ isWriter: () => writer }));
+
+        replica.register("k", LIST);
+        await replica.whenReady();
+        await replica.flush();
+
+        const writes = (): number => log.filter((entry) => entry === `write ${fileOf("subj:a")}`).length;
+        const before = writes();
+        const release = hold("write");
+
+        replica.confirmed("k", [{ id: "1" }]);
+        await reached(`write ${fileOf("subj:a")}`);
+
+        // A second change lands while the first write is in flight, then the lead moves to another tab.
+        replica.confirmed("k", [{ id: "1" }, { id: "2" }]);
+        writer = false;
+        release();
+        await replica.flush();
+
+        expect(writes() - before).toBe(1);
+        expect(replica.query("SELECT id FROM fn_todos_list")).toHaveLength(2);
+
+        await replica.close();
+    });
+});

@@ -60,9 +60,10 @@ export interface ReplicaOpenOptions {
     /**
      * Whether this session writes the database back. Exactly one session per
      * origin should: the cross-tab leader. Defaults to `true`; change it later
-     * with {@link ReplicaSession.setWriter}.
+     * with {@link ReplicaSession.setWriter}. A function is asked again before every
+     * write, so a tab that lost the lead stops at once instead of finishing its backlog.
      */
-    writer?: boolean;
+    writer?: boolean | (() => boolean);
 }
 
 /**
