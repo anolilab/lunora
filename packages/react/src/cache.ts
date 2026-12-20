@@ -390,10 +390,11 @@ class LunoraSubscriptionRegistry {
         function_: FunctionReference,
         args: Record<string, unknown>,
         shardKey: string | undefined,
-        options: { onError?: SubscriptionErrorCallback } = {},
+        options: { keepWarmMs?: number; onError?: SubscriptionErrorCallback } = {},
     ): () => void {
         const key = keyHash(queryKey);
         let entry = this.entries.get(key);
+        const isOpening = entry === undefined;
 
         if (!entry) {
             // Seeded before subscribing so a synchronous replay reaches this client; the count below is taken once, after.
@@ -441,6 +442,7 @@ class LunoraSubscriptionRegistry {
                                 callback(error);
                             }
                         },
+                        keepWarmMs: options.keepWarmMs,
                         shardKey,
                     },
                 );
@@ -455,6 +457,12 @@ class LunoraSubscriptionRegistry {
         }
 
         entry.clients.set(queryClient, (entry.clients.get(queryClient) ?? 0) + 1);
+
+        // One client subscription serves every consumer of the key, so a later one's window cannot reach it through
+        // `subscribe`: lengthen the window the query leaves behind instead, so the longest asked for wins whoever mounted first.
+        if (!isOpening && options.keepWarmMs !== undefined && options.keepWarmMs > 0) {
+            this.client.preload(function_, args, { keepWarmMs: options.keepWarmMs, shardKey });
+        }
 
         // A client joining an entry that already holds a value gets it now: the push
         // that produced it went only to the clients attached at the time.

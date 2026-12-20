@@ -8,6 +8,14 @@ import { trackedArgsEffect } from "./reactive-args";
 
 export interface CreateQueryOptions {
     /**
+     * How long (ms) the query stays subscribed, holding its latest value, after the last consumer of
+     * it goes away. Attaching again inside the window shows the held value at once, as `complete`, with
+     * no new subscribe. Overrides the client's `keepWarmMs`; the longest window any consumer of the
+     * same query asked for wins. `0` unsubscribes at once.
+     */
+    keepWarmMs?: number;
+
+    /**
      * Called when the server pushes a subscription-scoped error (an RLS denial, a
      * query that starts failing server-side). Without a handler such an error has
      * nowhere to go and the accessor simply freezes at its last good value.
@@ -47,7 +55,7 @@ export const createQuery = <F extends FunctionReference>(
     options: CreateQueryOptions = {},
 ): Accessor<ReturnOf<F> | undefined> => {
     const client = useLunora();
-    const { onError, shardKey } = options;
+    const { keepWarmMs, onError, shardKey } = options;
 
     const [value, setValue] = createSignal<ReturnOf<F> | undefined>(undefined);
 
@@ -79,7 +87,7 @@ export const createQuery = <F extends FunctionReference>(
                     setValue(() => undefined as ReturnOf<F> | undefined);
                 },
             },
-            { shardKey },
+            { keepWarmMs, shardKey },
         );
 
         return unsubscribe;

@@ -56,6 +56,8 @@ const messages = useQuery(api.messages.list, { channelId });
 const profile = useQuery(api.users.me, signedIn ? {} : "skip");
 ```
 
+Pass `keepWarmMs` in `options` to keep the subscription, and its value, for that many milliseconds after the last component reading the query unmounts. Remounting inside the window shows the value at once, as `complete` for `useQueryProvenance`, with no new subscribe. The longest window any reader of the same query asked for wins, whichever mounted first, and `0` unsubscribes at once. To warm a query before it mounts, call `useLunora().preload(fn, args)`, for example on hover. See [Keeping a query warm](/docs/concepts/offline-first#keeping-a-query-warm).
+
 ## `useQueryProvenance(fn, args, options?)`
 
 Reports where the value of a live query comes from: `{ status: "loading" }` when

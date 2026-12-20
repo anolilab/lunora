@@ -1,3 +1,7 @@
+## @lunora/server [1.0.0-alpha.308](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.307...@lunora/server@1.0.0-alpha.308) (2026-12-20)
+
+- feat(schema): rename a table or column in place with .renamedFrom() (#1986)
+
 ## @lunora/server [1.0.0-alpha.307](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.306...@lunora/server@1.0.0-alpha.307) (2026-12-20)
 
 - security(server)!: refuse index reads of a masked table without index fields (#1976)

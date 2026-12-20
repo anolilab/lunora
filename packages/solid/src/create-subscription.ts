@@ -24,7 +24,7 @@ interface CreateSubscriptionResult<T> {
 const createSubscription = <F extends FunctionReference>(
     function_: F,
     args: ArgsOf<F> | "skip" | Accessor<ArgsOf<F> | "skip">,
-    options: { onError?: SubscriptionErrorCallback; shardKey?: string } = {},
+    options: { keepWarmMs?: number; onError?: SubscriptionErrorCallback; shardKey?: string } = {},
 ): CreateSubscriptionResult<ReturnOf<F>> => {
     const client = useLunora();
 
@@ -77,7 +77,7 @@ const createSubscription = <F extends FunctionReference>(
                     setData(() => undefined);
                 },
             },
-            { shardKey: options.shardKey },
+            { keepWarmMs: options.keepWarmMs, shardKey: options.shardKey },
         );
     });
 

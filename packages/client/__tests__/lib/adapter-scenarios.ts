@@ -33,7 +33,7 @@ interface WireError {
 
 interface SubscribeCall {
     args: unknown;
-    options: { onError?: (error: WireError) => void; shardKey?: string } | undefined;
+    options: { keepWarmMs?: number; onError?: (error: WireError) => void; shardKey?: string } | undefined;
     ref: string;
     unsubscribed: boolean;
 }
@@ -75,7 +75,7 @@ interface AdapterDriver {
 
     /** Mounts the adapter's provenance primitive; the client here is a real one (see {@link createProvenanceFixture}), not the fake. */
     provenance: (client: unknown, ref: FakeRef, args: Record<string, unknown> | "skip") => Mounted<unknown>;
-    query: (client: unknown, ref: FakeRef, args: Record<string, unknown>, options?: { shardKey?: string }) => Mounted<unknown>;
+    query: (client: unknown, ref: FakeRef, args: Record<string, unknown>, options?: { keepWarmMs?: number; shardKey?: string }) => Mounted<unknown>;
     subscription: (client: unknown, ref: FakeRef, args: Record<string, unknown>, options: { onError: (error: unknown) => void }) => Mounted<unknown>;
 }
 
@@ -326,6 +326,16 @@ const queryForwardsShardKey = async (driver: AdapterDriver): Promise<void> => {
     mounted.dispose();
 };
 
+const queryForwardsKeepWarmMs = async (driver: AdapterDriver): Promise<void> => {
+    const fake = createParityClient();
+    const mounted = driver.query(fake.client, LIST, { channel: "c1" }, { keepWarmMs: 4000 });
+
+    expect(fake.subscribeCalls).toHaveLength(1);
+    expect(fake.subscribeCalls[0]?.options?.keepWarmMs).toBe(4000);
+
+    mounted.dispose();
+};
+
 // A real client over a mock socket, because the status is the client's own account of its frames: a fake
 // that replayed one would only prove the adapter agrees with the fake.
 const provenanceStartsLoadingAndCompletesOnAnAnswer = async (driver: AdapterDriver): Promise<void> => {
@@ -511,6 +521,7 @@ const scenarios: Scenario[] = [
     { name: "dispose stops the presence heartbeat and unsubscribes", run: disposeStopsPresence },
     { name: "a rejected mutation surfaces the same LunoraError code", run: mutationRejectionKeepsCode },
     { name: "query forwards shardKey to client.subscribe unchanged", run: queryForwardsShardKey },
+    { name: "query forwards keepWarmMs to client.subscribe unchanged", run: queryForwardsKeepWarmMs },
     { name: "presence sends leave only when the last holder of a room and session is torn down", run: presenceLeavesWithItsLastHolder },
     { name: "presence holders of different sessions leave independently", run: presenceSessionsLeaveIndependently },
     { name: "provenance is loading, then complete once a server frame answers", run: provenanceStartsLoadingAndCompletesOnAnAnswer },

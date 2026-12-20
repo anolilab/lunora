@@ -1,3 +1,7 @@
+## @lunora/angular [1.0.0-alpha.280](https://github.com/anolilab/lunora/compare/@lunora/angular@1.0.0-alpha.279...@lunora/angular@1.0.0-alpha.280) (2026-12-20)
+
+- feat(client): let a live query report loading, cached or complete (#1990)
+
 ## @lunora/angular [1.0.0-alpha.279](https://github.com/anolilab/lunora/compare/@lunora/angular@1.0.0-alpha.278...@lunora/angular@1.0.0-alpha.279) (2026-12-18)
 
 - feat(cloudflare-access): sign Access visitors in across the browser and server (#1940)

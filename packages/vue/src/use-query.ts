@@ -131,7 +131,7 @@ export const useQuery = <F extends FunctionReference>(
                         data.value = undefined;
                     },
                 },
-                { shardKey: options.shardKey },
+                { keepWarmMs: options.keepWarmMs, shardKey: options.shardKey },
             );
 
             onCleanup(unsubscribe);

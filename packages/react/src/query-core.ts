@@ -12,6 +12,7 @@ interface QuerySubscriptionInput {
     argsKey: string;
     client: LunoraClient;
     function_: FunctionReference;
+    keepWarmMs: number | undefined;
     onError: SubscriptionErrorCallback | undefined;
     queryClient: QueryClient;
     queryKey: QueryKey;
@@ -27,7 +28,18 @@ interface QuerySubscriptionInput {
  * `onError` changing identity must not re-run the effect: a stable wrapper is
  * registered once and the latest handler is read through a ref.
  */
-const useQuerySubscription = ({ args, argsKey, client, function_, onError, queryClient, queryKey, shardKey, skipped }: QuerySubscriptionInput): void => {
+const useQuerySubscription = ({
+    args,
+    argsKey,
+    client,
+    function_,
+    keepWarmMs,
+    onError,
+    queryClient,
+    queryKey,
+    shardKey,
+    skipped,
+}: QuerySubscriptionInput): void => {
     // Content hash of the query identity: the effect re-attaches when it changes, not on a fresh
     // `function_`/`args` object. `\u0001` marks an absent shardKey so it stays distinct from `""`, as in the queryKey.
     const subscriptionKey = `${function_.__lunoraRef}\u0000${argsKey}\u0000${shardKey ?? "\u0001"}`;
@@ -50,7 +62,7 @@ const useQuerySubscription = ({ args, argsKey, client, function_, onError, query
             return () => {};
         }
 
-        return getSubscriptionRegistry(client).attach(queryClient, queryKey, function_, args, shardKey, { onError: stableOnError });
+        return getSubscriptionRegistry(client).attach(queryClient, queryKey, function_, args, shardKey, { keepWarmMs, onError: stableOnError });
         // react-doctor-disable-next-line react-doctor/exhaustive-deps -- intentional: the WS subscription re-attaches only when the serialized query key (a stable content hash), the client, or the skip flag changes — not on every fresh `function_`/`args`/`shardKey` object identity. `stableOnError` is ref-backed and never changes. `client` is a dependency, so a provider `client` swap re-attaches to the new client.
     }, [client, queryClient, subscriptionKey, skipped, stableOnError]);
 };

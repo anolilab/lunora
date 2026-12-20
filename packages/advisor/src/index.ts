@@ -66,6 +66,7 @@ import insertManyUnsafeUserData from "./lints/static/insert-many-unsafe-user-dat
 import kvUnscopedUserKeyIdor from "./lints/static/kv-unscoped-user-key-idor";
 import mailInboundDispatchWithoutVerify from "./lints/static/mail-inbound-dispatch-without-verify";
 import mailRecipientFromRequestInput from "./lints/static/mail-recipient-from-request-input";
+import maskIndexFieldsUndeclared from "./lints/static/mask-index-fields-undeclared";
 import maskUncoveredPiiColumn from "./lints/static/mask-uncovered-pii-column";
 import maskWeakHashStrategyOnPii from "./lints/static/mask-weak-hash-strategy-on-pii";
 import maskedRelationLeakViaWith from "./lints/static/masked-relation-leak-via-with";
@@ -226,6 +227,7 @@ export { default as insertManyUnsafeUserData } from "./lints/static/insert-many-
 export { default as kvUnscopedUserKeyIdor } from "./lints/static/kv-unscoped-user-key-idor";
 export { default as mailInboundDispatchWithoutVerify } from "./lints/static/mail-inbound-dispatch-without-verify";
 export { default as mailRecipientFromRequestInput } from "./lints/static/mail-recipient-from-request-input";
+export { default as maskIndexFieldsUndeclared } from "./lints/static/mask-index-fields-undeclared";
 export { default as maskUncoveredPiiColumn } from "./lints/static/mask-uncovered-pii-column";
 export { default as maskWeakHashStrategyOnPii } from "./lints/static/mask-weak-hash-strategy-on-pii";
 export { default as maskedRelationLeakViaWith } from "./lints/static/masked-relation-leak-via-with";
@@ -296,6 +298,7 @@ export type { ScoreAdvisorOptions } from "./map/score-advisor";
 export { byCodepoint, MAP_VERSION, scoreAdvisor } from "./map/score-advisor";
 export { default as classifySensitivity } from "./map/sensitivity";
 export type { AdvisorMap, CheckResult, Coverage, Grade, MapSummary, ProcedureScore, ProjectScore, Sensitivity, SensitivityLevel } from "./map/types";
+export type { AdvisorMaskIndexFields } from "./mask-index-fields";
 export type { AdvisorMaskProcedure } from "./mask-procedures";
 export type { AdvisorMaskStrategy } from "./mask-strategies";
 export type { AdvisorMutatorDeclaration } from "./mutator-declarations";
@@ -389,6 +392,7 @@ export const STATIC_LINTS: ReadonlyArray<Lint> = [
     rlsNotRequired,
     maskUncoveredPiiColumn,
     maskWeakHashStrategyOnPii,
+    maskIndexFieldsUndeclared,
     containerLongSleepAfter,
     containerOversizedInstance,
     containerPublicInternet,
