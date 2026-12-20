@@ -63,12 +63,16 @@ const ALERT_DELIVERIES_RETENTION = 500;
 const ALERT_STATE_RETENTION_MS = 30 * 86_400_000;
 
 /**
- * Most new or regressed Issues one `issue` rule queues in one evaluation. Issues come from error messages a caller can shape
- * (an error that echoes an argument is a new Issue per distinct value), so without a bound one tick could queue a
- * notification for every Issue in the request log. The rest are not recorded, so the next evaluation finds them still new:
- * the backlog drains at this rate instead of arriving at once.
+ * Most firings of one `issue` rule that fall due in one evaluation interval. Issues come from error messages a caller can
+ * shape (an error that echoes an argument is a new Issue per distinct value), so without a bound one tick could notify for
+ * every Issue in the request log. Every firing is still recorded at once, so none depends on its error rows outliving the
+ * request log's retention; the ones past the bound are queued with a later due time, one {@link ALERT_ISSUE_FIRING_SPACING_MS}
+ * further out per bound's worth, and go out as the outbox reaches them.
  */
 const ALERT_ISSUE_FIRINGS_PER_TICK = 10;
+
+/** How much later each further {@link ALERT_ISSUE_FIRINGS_PER_TICK} firings of a burst fall due: one evaluation interval. */
+const ALERT_ISSUE_FIRING_SPACING_MS = FUNCTION_METRICS_BUCKET_MS;
 
 /** Longest sender error text kept in the outbox; a sender may echo a response body. */
 const ALERT_DELIVERY_ERROR_MAX_LENGTH = 300;
@@ -387,10 +391,10 @@ const readRuleStates = (sql: SqlExec, ruleName: string, subjects: ReadonlyArray<
  * but a reminder starts a new incident, so its first-fired time starts over; `fired_count` stays a
  * running total of notifications.
  */
-const recordFiring = (sql: SqlExec, firing: AlertFiring): void => {
+const recordFiring = (sql: SqlExec, firing: AlertFiring, dueAt: number = firing.firedAt): void => {
     // The outbox row first: two statements are not one transaction on every host, and a fault between them must cost a
     // duplicate (the incident is not yet recorded, so the next evaluation fires it again), never the notification.
-    runSql(sql, `INSERT INTO "${ALERT_DELIVERIES_TABLE}" (payload, next_attempt_at) VALUES (?, ?)`, JSON.stringify(firing), firing.firedAt);
+    runSql(sql, `INSERT INTO "${ALERT_DELIVERIES_TABLE}" (payload, next_attempt_at) VALUES (?, ?)`, JSON.stringify(firing), dueAt);
 
     runSql(
         sql,
@@ -550,11 +554,11 @@ const evaluateIssueRule = (
 
         const reason = issueFiringReason(existing, resolvedAt, issue.lastSeen);
 
-        // Not recorded, so still news at the next evaluation: the cap spreads a burst over ticks instead of dropping it.
-        if (reason !== undefined && queued < ALERT_ISSUE_FIRINGS_PER_TICK) {
+        if (reason !== undefined) {
             const firing = issueFiring(rule, issue, reason, now, channels);
+            const dueAt = now + Math.floor(queued / ALERT_ISSUE_FIRINGS_PER_TICK) * ALERT_ISSUE_FIRING_SPACING_MS;
 
-            recordFiring(sql, firing);
+            recordFiring(sql, firing, dueAt);
             firings.push(firing);
             queued += 1;
         }

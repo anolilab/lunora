@@ -306,7 +306,7 @@ describe("alerts alarm tier", () => {
             );
         };
 
-        it("queues at most the per-tick cap of new Issues for a rule and drains the rest on the next tick without new activity", async () => {
+        it("sends at most the per-tick bound of new Issues for a rule and the rest on the next tick without new activity", async () => {
             expect.assertions(6);
 
             const { chat, notify } = notifyFake();
@@ -320,9 +320,10 @@ describe("alerts alarm tier", () => {
 
             const wake = await runner.poll();
 
-            expect(readAlertDeliveries(harness.sql)).toHaveLength(ALERT_ISSUE_FIRINGS_PER_TICK);
+            // Every Issue is recorded at once; only the bound's worth is sent.
+            expect(readAlertDeliveries(harness.sql)).toHaveLength(total);
             expect(chat).toHaveBeenCalledTimes(ALERT_ISSUE_FIRINGS_PER_TICK);
-            // Nothing marked the shard active since: the runner itself must ask for the next evaluation.
+            // Nothing marked the shard active since: the rest is due in the outbox, and the runner wakes for it.
             expect(wake).toBe(clock + ALERTS_TICK_INTERVAL_MS);
 
             clock = wake!;
@@ -366,13 +367,13 @@ describe("alerts alarm tier", () => {
     });
 
     describe("a slow sink", () => {
-        /** `a` to `t`: letters, not digits, so each error keeps its own issue hash. */
-        const LETTERS = Array.from({ length: 20 }, (_, index) => String.fromCodePoint(97 + index));
+        /** Letters, not digits, so each error keeps its own issue hash. */
+        const LETTERS = Array.from({ length: ALERT_ISSUE_FIRINGS_PER_TICK }, (_, index) => String.fromCodePoint(97 + index));
 
-        /** Two rules, because one queues at most {@link ALERT_ISSUE_FIRINGS_PER_TICK} firings per tick. */
+        /** Two rules, because one has at most {@link ALERT_ISSUE_FIRINGS_PER_TICK} firings fall due per tick. */
         const twoIssueRules: AlertRule[] = [issues, { ...issues, name: "new-errors-b" }];
 
-        /** Twenty distinct errors after the rules' baseline, so the first tick queues twenty firings, ten per rule. */
+        /** Ten distinct errors after the rules' baseline, so the first tick queues twenty firings, ten per rule, all due at once. */
         const twentyNewErrors = (runner: AlertsRunner): void => {
             runner.register();
             appendRequestLogRows(
@@ -502,17 +503,14 @@ describe("alerts alarm tier", () => {
             do {
                 // eslint-disable-next-line no-await-in-loop -- each tick starts from the clock the last one ended at
                 wake = await driveTick(runner.poll());
-                // A rule that stopped at its cap asks for one more evaluation a bucket out; reaching it is what ends that.
-                clock = Math.max(clock, wake ?? clock);
             } while (wake !== undefined);
 
             const deliveries = readAlertDeliveries(harness.sql);
 
             // Three channels at 2 s each, one after the other, would have run the last one out of time and spent an attempt.
             expect(deliveries.every((delivery) => delivery.attempts === 1 && delivery.deliveredAt !== undefined)).toBe(true);
-            // Each of the two rules fires once per Issue, the cap only spreading those twenty over two ticks.
-            expect(chat).toHaveBeenCalledTimes(40);
-            expect(webhook).toHaveBeenCalledTimes(80);
+            expect(chat).toHaveBeenCalledTimes(20);
+            expect(webhook).toHaveBeenCalledTimes(40);
         });
 
         it("sends every firing of a backlog exactly once through a healthy sink that takes 400 ms", async () => {

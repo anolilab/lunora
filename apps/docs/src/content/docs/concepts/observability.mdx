@@ -1029,9 +1029,9 @@ until the next tick that activity arms, which is also the one that notices the b
 
 **One incident, one notification.** An `issue` rule fires once for a new error issue and once more if it
 comes back after someone resolved it. Issues that already exist when a shard first learns about the rule are
-the backlog and notify nobody. An `issue` rule queues at most 10 firings per evaluation: error messages that echo
-caller input make a new issue per distinct value, so a burst is spread over the next evaluations (one a minute),
-not sent as one flood. An `errorRate` or `latencyP95` rule fires when the breach starts and repeats
+the backlog and notify nobody. An `issue` rule records every new issue at once, but only 10 of its firings fall due per minute: error messages that echo
+caller input make a new issue per distinct value, so a burst is spread over the next minutes, not sent as one flood.
+An `errorRate` or `latencyP95` rule fires when the breach starts and repeats
 only after `cooldownMs` (default one hour) while the breach lasts and nobody acknowledged it.
 
 **Delivery.** A chat message is cut to 1900 characters, under Discord's 2000 limit (Telegram's is 4096), so one

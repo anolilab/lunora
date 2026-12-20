@@ -726,13 +726,13 @@ const runAlertsScenarios = (factory: () => SqlHarness): void => {
             }
         });
 
-        it("queues at most the per-tick cap of new Issues, leaves the rest unrecorded and fires them on later ticks", () => {
-            expect.assertions(5);
+        it("records every new Issue at once and spreads their delivery, so none depends on its error rows outliving the log", async () => {
+            expect.assertions(7);
 
             const { close, sql } = createHarness();
 
             try {
-                // A backlog that predates the rule is recorded silently and does not count against the cap.
+                // A backlog that predates the rule is recorded silently and is not queued for delivery.
                 logError(sql, T0, "old failure one");
                 logError(sql, T0 + 1, "old failure two");
                 evaluateAlerts(sql, [issues], T0 + MINUTE);
@@ -743,12 +743,28 @@ const runAlertsScenarios = (factory: () => SqlHarness): void => {
                     logError(sql, T0 + 2 * MINUTE, message);
                 }
 
-                expect(evaluateAlerts(sql, [issues], T0 + 3 * MINUTE)).toHaveLength(ALERT_ISSUE_FIRINGS_PER_TICK);
-                // Not recorded means not lost: the same Issues are still news.
-                expect(readAlertStates(sql)).toHaveLength(ALERT_ISSUE_FIRINGS_PER_TICK);
-                expect(evaluateAlerts(sql, [issues], T0 + 4 * MINUTE)).toHaveLength(3);
-                expect(evaluateAlerts(sql, [issues], T0 + 5 * MINUTE)).toHaveLength(0);
-                expect(new Set(readAlertDeliveries(sql, 500).map((delivery) => delivery.firing.subject)).size).toBe(burst.length);
+                expect(evaluateAlerts(sql, [issues], T0 + 3 * MINUTE)).toHaveLength(burst.length);
+
+                // The request log rolls over before the next evaluation: the Issues past the bound were recorded already.
+                sql.exec(`DELETE FROM "${REQUEST_LOG_TABLE}"`);
+
+                expect(evaluateAlerts(sql, [issues], T0 + 4 * MINUTE)).toHaveLength(0);
+                expect(readAlertStates(sql)).toHaveLength(burst.length);
+
+                const sent: string[] = [];
+                const send = (firing: AlertFiring): void => {
+                    sent.push(firing.subject);
+                };
+
+                // Only the bound's worth is due now; the rest wait one evaluation interval.
+                await expect(deliverPendingAlerts(sql, send, T0 + 3 * MINUTE)).resolves.toMatchObject({ delivered: ALERT_ISSUE_FIRINGS_PER_TICK });
+                expect(nextAlertDeliveryAt(sql)).toBe(T0 + 4 * MINUTE);
+
+                await deliverPendingAlerts(sql, send, T0 + 4 * MINUTE);
+                await deliverPendingAlerts(sql, send, T0 + 4 * MINUTE);
+
+                expect(new Set(sent).size).toBe(burst.length);
+                expect(nextAlertDeliveryAt(sql)).toBeUndefined();
             } finally {
                 close();
             }

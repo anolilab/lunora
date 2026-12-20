@@ -14,7 +14,6 @@
  */
 import type { AlertChannel, AlertChatProvider, AlertFiring, AlertFiringChannel, AlertRule, AlertsDefinition, AlertSendOutcome } from "@lunora/observability";
 import {
-    ALERT_ISSUE_FIRINGS_PER_TICK,
     ALERT_UNDELIVERABLE,
     closeRemovedAlertRules,
     deliverPendingAlerts,
@@ -320,8 +319,7 @@ class AlertsRunner {
                 this.dirty = false;
 
                 try {
-                    // Issues past a rule's per-tick cap are still news at the next evaluation, which no activity need arm.
-                    this.dirty = this.evaluate(sql, rules, now);
+                    this.evaluate(sql, rules, now);
                 } catch (error) {
                     // Held, not thrown: what the outbox already owes does not depend on a fresh evaluation succeeding. The host
                     // retries a throwing tier on its own schedule, and that retry finds the evaluation owed below.
@@ -387,11 +385,8 @@ class AlertsRunner {
         this.outboxChanged();
     }
 
-    /**
-     * Evaluate every rule, and tell a live reader when that changed an incident, a firing being only one way it can.
-     * @returns whether a rule stopped at its per-tick cap, so Issues are still waiting for the next evaluation
-     */
-    private evaluate(sql: SqlExec, rules: ReadonlyArray<AlertRule>, now: number): boolean {
+    /** Evaluate every rule, and tell a live reader when that changed an incident, a firing being only one way it can. */
+    private evaluate(sql: SqlExec, rules: ReadonlyArray<AlertRule>, now: number): void {
         // Never with the registration owed: an `issue` rule unrecorded at evaluation is baselined at that moment, and a
         // later registration cannot move it back.
         if (this.registrationOwedFrom !== undefined) {
@@ -399,15 +394,12 @@ class AlertsRunner {
         }
 
         const before = JSON.stringify(readAlertStates(sql));
-        const firings = evaluateAlerts(sql, rules, now, (rule) => this.routeOf(rule));
+        const fired = evaluateAlerts(sql, rules, now, (rule) => this.routeOf(rule)).length > 0;
 
         // An incident that cleared fires nothing, yet the Alerts view still shows it as firing.
-        if (firings.length > 0 || JSON.stringify(readAlertStates(sql)) !== before) {
+        if (fired || JSON.stringify(readAlertStates(sql)) !== before) {
             this.host.changed();
         }
-
-        // A rule that queued exactly its cap may have left more behind; one more evaluation finds out.
-        return rules.some((rule) => rule.kind === "issue" && firings.filter((firing) => firing.ruleName === rule.name).length >= ALERT_ISSUE_FIRINGS_PER_TICK);
     }
 
     /**

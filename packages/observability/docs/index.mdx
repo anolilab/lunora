@@ -141,10 +141,10 @@ There are three rule kinds, each with a `name` and a `severity`
 - `issue` fires for an error issue that is new, or that regressed after someone
   resolved it. It never fires for an ignored issue. Issues that already existed
   when the rule came to exist on the shard are recorded without a notification, so
-  adding the rule does not announce the backlog. One evaluation queues at most
-  `ALERT_ISSUE_FIRINGS_PER_TICK` (10) firings per rule: the Issues past it are not
-  recorded, so the next evaluation finds them still new, and a burst of distinct errors
-  (an error that echoes a caller's input) reaches the channel a few at a time.
+  adding the rule does not announce the backlog. Every new Issue is recorded at once, but at most
+  `ALERT_ISSUE_FIRINGS_PER_TICK` (10) firings per rule fall due in one evaluation interval: the rest are queued
+  one interval further out each, so a burst of distinct errors (an error that echoes a caller's input) reaches
+  the channel a few at a time and none waits on the request log still holding its error.
 - `errorRate` fires when failed calls divided by calls over the last `windowMs` is
   at least `threshold` (a fraction in `(0, 1]`). The window must hold `minCalls`
   calls (default 10), so one failure in a quiet minute is not a 100% error rate.
