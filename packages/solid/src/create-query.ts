@@ -3,8 +3,10 @@ import { createQuerySubscription } from "@lunora/client/query";
 import type { Accessor } from "solid-js";
 import { createSignal } from "solid-js";
 
+import type { QuerySource, QueryValue } from "../../../shared/local-source";
 import { useLunora } from "./context";
 import { trackedArgsEffect } from "./reactive-args";
+import withSource from "./with-source";
 
 export interface CreateQueryOptions {
     /**
@@ -24,6 +26,20 @@ export interface CreateQueryOptions {
 
     /** Route to a specific shard when the target function is `.shardBy(...)`-partitioned. */
     shardKey?: string;
+}
+
+/**
+ * {@link CreateQueryOptions} plus where the primitive reads its value from.
+ *
+ * `source` is `"network"` (the default: unchanged), `"local"` or `"local-then-network"`, read once when the primitive
+ * is created. The local modes read the rows the client mirrored into its local replica (the `localReplica` client
+ * option) and show **confirmed server state only**: an optimistic write appears after the frame that confirms it, and
+ * a write made offline not until reconnect. The subscription stays open in both so the replica keeps up with the
+ * server, and the rows come back in no guaranteed order, with a boolean as `0`/`1` and a nested object or array as
+ * JSON text (see `LocalRowsOf`). A client without a replica, and every server render, read no local rows.
+ */
+export interface CreateQuerySourceOptions<S extends QuerySource = QuerySource> extends CreateQueryOptions {
+    source?: S;
 }
 
 /**
@@ -48,18 +64,29 @@ export interface CreateQueryOptions {
  * Pass `onError` to surface a subscription-scoped error the server pushes (an RLS
  * denial, a query that starts failing server-side). Without it such an error is
  * dropped and the accessor just freezes at its last good value.
+ *
+ * `source` picks where the value comes from: `"network"` (the default) is everything above; `"local"` returns the
+ * rows the client's local replica holds for the query and never the network value; `"local-then-network"` returns
+ * those rows until the network value arrives, then the network value. Both need the `localReplica` client option and
+ * show **confirmed server state only** (a write appears after the frame that confirms it, offline not until
+ * reconnect); without a replica, and during a server render, there are no local rows. The subscription stays open so
+ * the replica keeps up with the server. The rows are typed as `LocalRowsOf` of the result: in no guaranteed order, a
+ * boolean as `0`/`1`, a nested object or array as JSON text. The replica holds one argument set per function, and a
+ * query that has only ever returned no rows has no table yet, which reads as `undefined`.
  */
-export const createQuery = <F extends FunctionReference>(
+export const createQuery = <F extends FunctionReference, S extends QuerySource = "network">(
     function_: F,
     args: (ArgsOf<F> | "skip") | Accessor<ArgsOf<F> | "skip">,
-    options: CreateQueryOptions = {},
-): Accessor<ReturnOf<F> | undefined> => {
+    options: CreateQuerySourceOptions<S> = {},
+): Accessor<QueryValue<ReturnOf<F>, S> | undefined> => {
     const client = useLunora();
     const { keepWarmMs, onError, shardKey } = options;
 
     const [value, setValue] = createSignal<ReturnOf<F> | undefined>(undefined);
 
     const resolveArgs = (): ArgsOf<F> | "skip" => (typeof args === "function" ? (args as Accessor<ArgsOf<F> | "skip">)() : args);
+
+    const sourced = withSource(client, function_, options, value);
 
     // `trackedArgsEffect(resolveArgs, …)` re-runs the body whenever the args'
     // CONTENT changes, tearing down the previous subscription (the returned
@@ -90,8 +117,14 @@ export const createQuery = <F extends FunctionReference>(
             { keepWarmMs, shardKey },
         );
 
-        return unsubscribe;
+        // The mirror opts in after the network subscription and is told the same resolved args.
+        const stopLocal = sourced.watch(current as Record<string, unknown> | "skip");
+
+        return () => {
+            stopLocal();
+            unsubscribe();
+        };
     });
 
-    return value;
+    return sourced.read as Accessor<QueryValue<ReturnOf<F>, S> | undefined>;
 };

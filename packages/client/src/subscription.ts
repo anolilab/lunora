@@ -168,6 +168,9 @@ export interface SubscriptionState {
     /** Last known value, used to short-circuit `useQuery`-style consumers. */
     lastValue: unknown;
 
+    /** How many of its subscribers opted into the local replica (`mirror`): the replica holds the query's table while any does. */
+    mirrors?: number;
+
     /**
      * Active per-call optimistic layers, in application order (see
      * {@link OptimisticLayer}). Empty for subscriptions with no pending per-call

@@ -1,3 +1,4 @@
+export type { LocalRow, LocalRowsOf, LocalValue, QuerySource, QueryValue } from "../../../shared/local-source";
 export type { ActionHandle } from "./action";
 export { action } from "./action";
 export type { AgentApi, AgentHandle, AgentOptions, AgentThreadRecord, AgentThreadStatus } from "./agent";

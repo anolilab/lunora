@@ -1,10 +1,12 @@
 import type { SqliteAdapter } from "../adapters/types";
 import type { LocalMirror, LocalMirrorOptions } from "../local-mirror";
+import type { ClientReplica, ClientReplicaHost } from "./client-replica";
 
 /**
  * Where a database's bytes live between sessions. One named blob per partition
- * (identity): the browser byte stores keep it in OPFS or IndexedDB, the Node one
- * in a file, and a React Native app supplies its own over its file-system module.
+ * (identity), plus a one-byte `<name>.retired` marker while an erase of it is
+ * unfinished: the browser byte stores keep them in OPFS or IndexedDB, the Node one
+ * in files, and a React Native app supplies its own over its file-system module.
  * @experimental
  */
 export interface ByteStore {
@@ -58,9 +60,10 @@ export interface ReplicaOpenOptions {
     /**
      * Whether this session writes the database back. Exactly one session per
      * origin should: the cross-tab leader. Defaults to `true`; change it later
-     * with {@link ReplicaSession.setWriter}.
+     * with {@link ReplicaSession.setWriter}. A function is asked again before every
+     * write, so a tab that lost the lead stops at once instead of finishing its backlog.
      */
-    writer?: boolean;
+    writer?: boolean | (() => boolean);
 }
 
 /**
@@ -75,6 +78,16 @@ export interface ReplicaSession {
     /**
      * Delete the persisted database and close the session. This is what sign-out
      * and a user switch call. Never throws for a missing file.
+     *
+     * A `<name>.retired` marker is written first and removed after the delete, so
+     * an erase that fails (it rejects) leaves the partition marked: the next
+     * `open` of that identity, in this page or after a reload, erases it again
+     * before reading and rejects if it cannot. When the marker cannot be written
+     * either, only the page's own memory remembers the failure.
+     *
+     * Called again after such a failure, it retries only while the marker is still there: a marker that is gone means
+     * another session finished the erase and may have published a fresh file under the same name, which is not this
+     * session's to remove.
      */
     destroy: () => Promise<void>;
 
@@ -87,9 +100,10 @@ export interface ReplicaSession {
 
     /**
      * The write side of one mirrored query: feed each full result frame to
-     * `apply`, call `dispose` when the query stops.
+     * `apply`, call `clear` when the server's value was withdrawn (every row of the table goes, un-keyed ones
+     * included), and `dispose` when the query stops.
      */
-    frameSink: (functionRef: { __lunoraRef: string }) => { apply: (data: unknown) => void; dispose: () => void };
+    frameSink: (functionRef: { __lunoraRef: string }) => { apply: (data: unknown) => void; clear: () => void; dispose: () => void };
 
     readonly mirror: LocalMirror;
 
@@ -107,6 +121,12 @@ export interface ReplicaSession {
  * @experimental
  */
 export interface ReplicaStorage {
+    /**
+     * Wire this storage into a client: the object `LunoraClient`'s `localReplica` option calls to feed the replica,
+     * partition it by the client's identity, erase it on sign-out and leave the writing to the cross-tab leader.
+     */
+    connect: (host: ClientReplicaHost, options?: { tables?: ReplicaOpenOptions["tables"]; version?: string }) => ClientReplica;
+
     /**
      * Open the replica of `identity` (`null` is the signed-out partition),
      * reading what an earlier session persisted. Two identities never share a

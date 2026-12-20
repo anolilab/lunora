@@ -329,6 +329,30 @@ _Tagged `@experimental` — signature not tracked; churn here does not fail the 
 
 _Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
 
+### `ClientReplica` (class)
+
+_Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
+
+### `ClientReplicaHost` (interface)
+
+```ts
+interface ClientReplicaHost {
+    fingerprint: () => string | null;
+    isWriter: () => boolean;
+    unresolved: () => boolean;
+}
+```
+
+### `LocalReplicaNotReadyError` (class)
+
+```ts
+class LocalReplicaNotReadyError extends Error {
+    constructor(message: string, options?: {
+        cause?: unknown;
+    });
+}
+```
+
 ### `OpfsDirectory` (interface)
 
 _Tagged `@experimental` — signature not tracked; churn here does not fail the gate._

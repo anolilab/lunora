@@ -223,6 +223,26 @@ type ListPresentReference = FunctionReference<"query", {
 }>;
 ```
 
+### `LocalRow` (type)
+
+```ts
+type LocalRow<R> = {
+    [K in keyof R]: LocalValue<R[K]>;
+};
+```
+
+### `LocalRowsOf` (type)
+
+```ts
+type LocalRowsOf<T> = T extends readonly (infer R)[] ? (R extends object ? LocalRow<R>[] : never[]) : T extends object ? LocalRow<T>[] : never[];
+```
+
+### `LocalValue` (type)
+
+```ts
+type LocalValue<V> = V extends bigint ? bigint | number : V extends Uint8Array | number | string ? V : V extends boolean ? number : V extends undefined | null ? null : V extends object ? string : V;
+```
+
 ### `LunoraClient` (class)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
@@ -300,6 +320,18 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 ### `QueryProvenance` (type)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `QuerySource` (type)
+
+```ts
+type QuerySource = "local" | "local-then-network" | "network";
+```
+
+### `QueryValue` (type)
+
+```ts
+type QueryValue<T, S extends QuerySource> = S extends "network" ? T : S extends "local" ? LocalRowsOf<T> : T | LocalRowsOf<T>;
+```
 
 ### `ReturnOf` (type)
 
@@ -589,6 +621,14 @@ interface UseQueryProvenanceOptions {
 }
 ```
 
+### `UseQuerySourceOptions` (interface)
+
+```ts
+interface UseQuerySourceOptions<S extends QuerySource = QuerySource> extends UseQueryOptions {
+    source?: S;
+}
+```
+
 ### `UseRateLimitOptions` (interface)
 
 ```ts
@@ -836,7 +876,7 @@ const usePresence: <H extends HeartbeatReference, L extends ListPresentReference
 ### `useQuery` (const)
 
 ```ts
-const useQuery: <F extends FunctionReference>(function_: F, args: MaybeRefOrGetter<ArgsOf<F> | "skip">, options?: UseQueryOptions) => Ref<ReturnOf<F> | undefined>;
+const useQuery: <F extends FunctionReference, S extends QuerySource = "network">(function_: F, args: MaybeRefOrGetter<ArgsOf<F> | "skip">, options?: UseQuerySourceOptions<S>) => Ref<QueryValue<ReturnOf<F>, S> | undefined>;
 ```
 
 ### `useQueryProvenance` (const)
@@ -860,7 +900,7 @@ const useStream: <F extends FunctionReference<"stream">>(function_: F, args: May
 ### `useSubscription` (const)
 
 ```ts
-const useSubscription: <F extends FunctionReference>(function_: F, args: MaybeRefOrGetter<ArgsOf<F> | "skip">, options?: UseQueryOptions) => UseSubscriptionResult<ReturnOf<F>>;
+const useSubscription: <F extends FunctionReference, S extends QuerySource = "network">(function_: F, args: MaybeRefOrGetter<ArgsOf<F> | "skip">, options?: UseQuerySourceOptions<S>) => UseSubscriptionResult<QueryValue<ReturnOf<F>, S>>;
 ```
 
 ### `useVoiceAgent` (const)

@@ -1,9 +1,16 @@
 import { LocalMirror } from "../local-mirror";
 import { createMirrorFrameSink } from "../subscribe-mirror";
+import { ClientReplica } from "./client-replica";
 import type { ByteStore, ReplicaOpenOptions, ReplicaSession, ReplicaStorage, SnapshotDatabase, SnapshotEngine } from "./types";
 
 /** File name of an identity's partition. `encodeURIComponent` keeps it valid on a file system and in OPFS. */
 const partitionName = (identity: string | null): string => `lunora-replica-${identity === null ? "anon" : `u-${encodeURIComponent(identity)}`}.sqlite`;
+
+/**
+ * The marker a partition carries while its erase may not have finished, a second tiny name in the same store. It is
+ * written before the erase starts, so it survives the failure of the erase itself, and cleared only after the erase succeeded.
+ */
+const RETIRED_MARK = new Uint8Array([1]);
 
 /**
  * Open the engine on what the store holds, or on nothing when there is no file or
@@ -55,146 +62,185 @@ const openDatabase = async (engine: SnapshotEngine, bytes: Uint8Array | undefine
 const createSnapshotStorage = (options: { engine: SnapshotEngine; store: ByteStore }): ReplicaStorage => {
     const { engine, store } = options;
 
-    return {
-        async open(identity: string | null, openOptions: ReplicaOpenOptions = {}): Promise<ReplicaSession> {
-            const name = partitionName(identity);
-            const { database, fresh } = await openDatabase(engine, await store.read(name));
-            const stamp = JSON.stringify({ identity, version: openOptions.version });
-            // The stamp ties the file to its owner and to the app build: a file for another identity, or one written by
-            // another `version` or schema version, is dropped by the mirror on open instead of being read.
-            const mirror = new LocalMirror({ db: database.adapter, stamp, tables: openOptions.tables });
+    const open = async (identity: string | null, openOptions: ReplicaOpenOptions = {}): Promise<ReplicaSession> => {
+        const name = partitionName(identity);
+        const retired = `${name}.retired`;
 
-            let writer = openOptions.writer ?? true;
-            // A dropped file is written back emptied, so the old rows do not stay on disk until some later change
-            // happens to rewrite it.
-            let dirty = fresh || mirror.resetOnOpen;
-            let failure: Error | undefined;
-            let ended = false;
-            let writing: Promise<void> | undefined;
+        // A partition retired by an earlier page whose erase did not finish is erased before a single byte of it is read. A
+        // failure here rejects the open: the partition stays unreadable rather than serving what it may still hold.
+        if ((await store.read(retired)) !== undefined) {
+            await store.remove(name);
+            await store.remove(retired);
+        }
 
-            // Read again after an await: `setWriter` may have run while a write was in flight.
-            const stillWriter = (): boolean => writer;
+        const { database, fresh } = await openDatabase(engine, await store.read(name));
+        const stamp = JSON.stringify({ identity, version: openOptions.version });
+        // The stamp ties the file to its owner and to the app build: a file for another identity, or one written by
+        // another `version` or schema version, is dropped by the mirror on open instead of being read.
+        const mirror = new LocalMirror({ db: database.adapter, stamp, tables: openOptions.tables });
 
-            // One write in flight at a time; changes that land meanwhile ride the next lap, so a burst of frames is one
-            // write of the final state and the store never sees two writes of one name overlap.
-            const drain = async (): Promise<void> => {
-                while (dirty && writer && !ended) {
-                    dirty = false;
+        // A function is the live role, asked again before every write: leadership moves with no frame to say so, and a
+        // write issued after the move would overwrite the new leader's file.
+        const requested = openOptions.writer ?? true;
+        const liveWriter = typeof requested === "function" ? requested : undefined;
+        let writer = typeof requested === "function" ? requested() : requested;
+        // A dropped file is written back emptied, so the old rows do not stay on disk until some later change
+        // happens to rewrite it.
+        let dirty = fresh || mirror.resetOnOpen;
+        let failure: Error | undefined;
+        let ended = false;
+        // The last `destroy` got the retirement marker down, so a failed erase of it is on record in the store.
+        let marked = false;
+        let writing: Promise<void> | undefined;
 
-                    try {
-                        // eslint-disable-next-line no-await-in-loop -- sequential by design: each lap exports the state after the previous write
-                        await store.write(name, database.export());
+        const stillWriter = (): boolean => {
+            // Only ever demotes: becoming the writer is `setWriter`'s moment, which also persists what the tab already holds.
+            if (writer && liveWriter?.() === false) {
+                writer = false;
+                failure = undefined;
+            }
 
-                        // A retry that lands supersedes an earlier failure: `flush` and `close` report the last attempt.
-                        failure = undefined;
-                    } catch (error) {
-                        // A write that fails after the lead moved on is not this session's to report or retry: it was demoted
-                        // while the write was in flight, and the new leader persists its own copy.
-                        if (stillWriter()) {
-                            // Kept for `flush` to report; the next change retries, a persistent failure does not spin.
-                            dirty = true;
-                            failure = error instanceof Error ? error : new Error(String(error));
-                        }
+            return writer;
+        };
 
-                        return;
+        // One write in flight at a time; changes that land meanwhile ride the next lap, so a burst of frames is one
+        // write of the final state and the store never sees two writes of one name overlap.
+        const drain = async (): Promise<void> => {
+            while (dirty && stillWriter() && !ended) {
+                dirty = false;
+
+                try {
+                    // eslint-disable-next-line no-await-in-loop -- sequential by design: each lap exports the state after the previous write
+                    await store.write(name, database.export());
+
+                    // A retry that lands supersedes an earlier failure: `flush` and `close` report the last attempt.
+                    failure = undefined;
+                } catch (error) {
+                    // A write that fails after the lead moved on is not this session's to report or retry: it was demoted
+                    // while the write was in flight, and the new leader persists its own copy.
+                    if (stillWriter()) {
+                        // Kept for `flush` to report; the next change retries, a persistent failure does not spin.
+                        dirty = true;
+                        failure = error instanceof Error ? error : new Error(String(error));
                     }
-                }
-            };
 
-            const schedule = (): void => {
-                if (writing !== undefined || !writer || ended) {
+                    return;
+                }
+            }
+        };
+
+        const schedule = (): void => {
+            if (writing !== undefined || !writer || ended) {
+                return;
+            }
+
+            // A microtask later, so every change of the current task is in the export.
+            writing = Promise.resolve()
+                .then(drain)
+                .finally(() => {
+                    writing = undefined;
+
+                    // A change that landed while the last write finished.
+                    if (dirty && failure === undefined) {
+                        schedule();
+                    }
+                });
+        };
+
+        const flush = async (): Promise<void> => {
+            // A failure from before this call is retried, not replayed: only the outcome of the last attempt is reported.
+            if (writer && !ended) {
+                failure = undefined;
+            }
+
+            schedule();
+
+            // Re-read `writing` each lap: the `finally` above may start the next one.
+            while (writing !== undefined) {
+                // eslint-disable-next-line no-await-in-loop -- waits for the chain of coalesced writes to run dry
+                await writing;
+            }
+
+            // Not cleared here: every caller that waited on the same attempt reports its failure. The next change, a
+            // flush that retries, or a write that lands supersedes it.
+            if (failure !== undefined) {
+                throw failure;
+            }
+        };
+
+        mirror.onChange(() => {
+            dirty = true;
+            failure = undefined;
+            schedule();
+        });
+
+        if (dirty) {
+            schedule();
+        }
+
+        const close = async (): Promise<void> => {
+            try {
+                await flush();
+            } finally {
+                ended = true;
+                mirror.close();
+            }
+        };
+
+        return {
+            close,
+            async destroy(): Promise<void> {
+                ended = true;
+
+                // A retry of an erase that failed after its marker was down. The marker gone means another session opened the
+                // partition, finished the erase and may have published a fresh file under the same name: not this session's
+                // snapshot to remove any more.
+                if (marked && (await store.read(retired)) === undefined) {
                     return;
                 }
 
-                // A microtask later, so every change of the current task is in the export.
-                writing = Promise.resolve()
-                    .then(drain)
-                    .finally(() => {
-                        writing = undefined;
+                // First, so a failed erase leaves a durable record of it. If this write fails too the erase is still attempted:
+                // only the page's own memory then remembers it, which `ClientReplica` does until the page is gone.
+                marked = await store.write(retired, RETIRED_MARK).then(
+                    () => true,
+                    () => false,
+                );
 
-                        // A change that landed while the last write finished.
-                        if (dirty && failure === undefined) {
-                            schedule();
-                        }
-                    });
-            };
-
-            const flush = async (): Promise<void> => {
-                // A failure from before this call is retried, not replayed: only the outcome of the last attempt is reported.
-                if (writer && !ended) {
-                    failure = undefined;
-                }
-
-                schedule();
-
-                // Re-read `writing` each lap: the `finally` above may start the next one.
                 while (writing !== undefined) {
-                    // eslint-disable-next-line no-await-in-loop -- waits for the chain of coalesced writes to run dry
+                    // `drain` records a failed write instead of throwing it, so this never rejects.
+                    // eslint-disable-next-line no-await-in-loop -- a write in flight must land before the file is removed, or it would recreate it
                     await writing;
                 }
 
-                // Not cleared here: every caller that waited on the same attempt reports its failure. The next change, a
-                // flush that retries, or a write that lands supersedes it.
-                if (failure !== undefined) {
-                    throw failure;
+                mirror.close();
+                await store.remove(name);
+                await store.remove(retired);
+            },
+            flush,
+            frameSink: (functionRef) => createMirrorFrameSink(mirror, functionRef),
+            mirror,
+            setWriter(next: boolean): void {
+                const wasWriter = writer;
+
+                writer = next;
+
+                // A tab that just became the writer persists what it already holds.
+                if (next && !wasWriter) {
+                    dirty = true;
+                    schedule();
                 }
-            };
 
-            mirror.onChange(() => {
-                dirty = true;
-                failure = undefined;
-                schedule();
-            });
-
-            if (dirty) {
-                schedule();
-            }
-
-            const close = async (): Promise<void> => {
-                try {
-                    await flush();
-                } finally {
-                    ended = true;
-                    mirror.close();
+                // A session that no longer writes owes no write: a failure it kept is not its to report.
+                if (!next) {
+                    failure = undefined;
                 }
-            };
-
-            return {
-                close,
-                async destroy(): Promise<void> {
-                    ended = true;
-
-                    while (writing !== undefined) {
-                        // `drain` records a failed write instead of throwing it, so this never rejects.
-                        // eslint-disable-next-line no-await-in-loop -- a write in flight must land before the file is removed, or it would recreate it
-                        await writing;
-                    }
-
-                    mirror.close();
-                    await store.remove(name);
-                },
-                flush,
-                frameSink: (functionRef) => createMirrorFrameSink(mirror, functionRef),
-                mirror,
-                setWriter(next: boolean): void {
-                    const wasWriter = writer;
-
-                    writer = next;
-
-                    // A tab that just became the writer persists what it already holds.
-                    if (next && !wasWriter) {
-                        dirty = true;
-                        schedule();
-                    }
-
-                    // A session that no longer writes owes no write: a failure it kept is not its to report.
-                    if (!next) {
-                        failure = undefined;
-                    }
-                },
-            };
-        },
+            },
+        };
     };
+
+    const storage: ReplicaStorage = { connect: (host, connectOptions) => new ClientReplica(open, host, connectOptions), open };
+
+    return storage;
 };
 
 export { createSnapshotStorage };

@@ -112,6 +112,7 @@ describe("sync status", () => {
         const state = { callbacks: new Set(), optimisticLayers: [], provenanceCallbacks: new Map(), serverBase: undefined } as unknown as SubscriptionState;
         const emitConnectionStatus = vi.fn<() => void>();
         const host = {
+            confirmed: () => true,
             dropCacheSeed: () => undefined,
             emitConnectionStatus,
             identityFingerprint: () => null,

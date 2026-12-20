@@ -148,7 +148,7 @@ Where the tier stands today:
 | `platform-node`  | yes (0)                                            | n/a — a Node host                                                                                                                                                          |
 | `privacy`        | yes (0 — fully tracked)                            | partial — a `workerd` project runs the package suite on a real Durable Object; legal review open (plan 468)                                                                |
 | `react-native`   | yes (5)                                            | n/a — runs on device                                                                                                                                                       |
-| `replica`        | yes (69)                                           | partial — the `workerd` project covers `EventLogDO`; client wiring is unverified (plan 466)                                                                                |
+| `replica`        | yes (69)                                           | partial — the `workerd` project covers `EventLogDO`; client wiring is tested in Node only, not in a browser (plan 466)                                                     |
 | `rspack`         | yes (0)                                            | n/a — a bundler plugin                                                                                                                                                     |
 | `saas-ui`        | yes (0 — fully tracked)                            | n/a — runs in the browser                                                                                                                                                  |
 

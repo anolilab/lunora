@@ -26,21 +26,34 @@ await session.destroy(); // sign-out: delete the file and close
 
 ## Contract
 
-| Call                         | Meaning                                                                                                                                                                  |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `open(identity, options?)`   | Read what an earlier session persisted for `identity` (`null` is the signed-out partition). Two identities never share a database.                                       |
-| `session.flush()`            | Resolves once every change so far is written. Rejects with the store's error when a write failed; the next change retries.                                               |
-| `session.close()`            | `flush()`, then close the database.                                                                                                                                      |
-| `session.destroy()`          | Delete the persisted file and close. Never throws for a missing file. This is what sign-out and a user switch call.                                                      |
-| `session.setWriter(boolean)` | Only the writer persists. Turning it on writes the current state at once, so a tab that just became the cross-tab leader saves what it received as a follower.           |
-| `open(…, { version })`       | A file written under another `version` — or by another identity — is dropped on open, never read. The emptied file is written back, so the old rows do not stay on disk. |
+| Call                         | Meaning                                                                                                                                                                                                             |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `open(identity, options?)`   | Read what an earlier session persisted for `identity` (`null` is the signed-out partition). Two identities never share a database.                                                                                  |
+| `session.flush()`            | Resolves once every change so far is written. Rejects with the store's error when a write failed; the next change retries.                                                                                          |
+| `session.close()`            | `flush()`, then close the database.                                                                                                                                                                                 |
+| `session.destroy()`          | Delete the persisted file and close. Never throws for a missing file; rejects when the store cannot delete it, leaving a `.retired` marker so `open` erases it first. This is what sign-out and a user switch call. |
+| `session.setWriter(boolean)` | Only the writer persists. Turning it on writes the current state at once, so a tab that just became the cross-tab leader saves what it received as a follower.                                                      |
+| `open(…, { version })`       | A file written under another `version` — or by another identity — is dropped on open, never read. The emptied file is written back, so the old rows do not stay on disk.                                            |
 
 A file that is not a database (a crashed write, foreign bytes) opens as an empty one; it costs a
 refetch, never the session.
 
+Calling `destroy()` again on a session whose erase failed retries it only while the `.retired` marker
+is still there. A marker that is gone means another session opened the partition, finished the erase and
+may have published a fresh file under the same name, which a retry must not delete.
+
 `destroy()` stops this session's own writes only. Another session of the same identity (a second tab,
 or a second `open` of the same name) that is still the writer can write its rows back, so sign-out
 should reach every open session of that identity.
+
+## With `LunoraClient`
+
+`storage.connect(host, { tables?, version? })` is what `LunoraClient`'s `localReplica` option calls. The
+returned `ClientReplica` opens the replica for the identity the client holds, erases it on sign-out or a
+user switch (the next file opens only after the last one is gone), holds frames that arrive before it is
+open and applies the latest per query once it is, and keeps the write role with the cross-tab leader.
+`localQuery` throws `LocalReplicaNotReadyError` while no replica is open for the current identity. See
+[Local replica](/docs/concepts/local-replica).
 
 ## Why a snapshot and not an OPFS database
 
@@ -62,7 +75,9 @@ one write per burst of changes.
 
 A `ByteStore` is three functions: `read(name)`, `write(name, bytes)`, `remove(name)`. `write` must
 replace the file in one step, so a reader never sees half of one; `opfsByteStore` and `fileByteStore`
-do, and `indexedDbByteStore` does in one transaction.
+do, and `indexedDbByteStore` does in one transaction. Besides each partition's file the store holds a
+one-byte `<name>.retired` marker while an erase of it is unfinished (`destroy()` writes it first and
+removes it last), so an erase that failed is not forgotten by a reload.
 
 ## Security
 

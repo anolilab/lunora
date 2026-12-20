@@ -1,0 +1,68 @@
+"use client";
+
+import type { FunctionReference, LunoraClient, SubscriptionErrorCallback } from "@lunora/client";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+
+import type { LocalRowsStore, QuerySource } from "../../../shared/local-source";
+import { createLocalRows, INERT_LOCAL_ROWS } from "../../../shared/local-source";
+
+interface LocalRowsHookInput {
+    args: Record<string, unknown>;
+    /** `stableWireKey(args)`, which the caller has already computed for the query key. */
+    argsKey: string;
+    client: LunoraClient;
+    function_: FunctionReference;
+    onError: SubscriptionErrorCallback | undefined;
+    shardKey: string | undefined;
+    skipped: boolean;
+    source: QuerySource;
+}
+
+const NO_ROWS = (): undefined => undefined;
+
+/**
+ * `onError` as a function whose identity never changes and that calls the latest one. The ref is read only
+ * when the returned function runs, which is why it is built here: handed on from a component body, the
+ * compiler would see a ref-reading function passed along during render.
+ */
+const useLatestCallback = (onError: SubscriptionErrorCallback | undefined): SubscriptionErrorCallback => {
+    const onErrorRef = useRef(onError);
+
+    useEffect(() => {
+        onErrorRef.current = onError;
+    });
+
+    return useCallback<SubscriptionErrorCallback>((error) => {
+        onErrorRef.current?.(error);
+    }, []);
+};
+
+/**
+ * The rows of a query's local-replica table, for `useQuery`'s `"local"` and `"local-then-network"` sources, or
+ * `undefined` while they cannot be read. `"network"` and a skipped query bind to an inert store, so the hook count
+ * of the caller never depends on `source`.
+ *
+ * Opting the query into the replica is the store's `subscribe`, which `useSyncExternalStore` calls on mount and
+ * undoes on unmount: a strict-mode double mount, a concurrent render that never commits, and a change of args each
+ * leave exactly the opt-ins of the components that are mounted. A render never reads the replica on the server:
+ * the server snapshot is `undefined`, which is also what the first client render of a hydration sees.
+ */
+const useLocalRows = ({ args, argsKey, client, function_, onError, shardKey, skipped, source }: LocalRowsHookInput): unknown[] | undefined => {
+    const reportError = useLatestCallback(onError);
+    const active = source !== "network" && !skipped;
+    // Content hash of the query identity, as `useQuerySubscription` keys its subscription: a fresh `args` object does not rebuild the store.
+    // `\u0001` marks an absent shardKey so it stays distinct from `""`, as in the queryKey.
+    const key = `${String(active)}\u0000${function_.__lunoraRef}\u0000${argsKey}\u0000${shardKey ?? "\u0001"}`;
+    const [held, setHeld] = useState<{ client: LunoraClient; key: string; store: LocalRowsStore }>();
+    let bound = held;
+
+    // The store is rebuilt when the identity changes, and its creation is pure: opting in is its `subscribe`.
+    if (bound?.key !== key || bound.client !== client) {
+        bound = { client, key, store: active ? createLocalRows(client, { args, fn: function_, onError: reportError, shardKey }) : INERT_LOCAL_ROWS };
+        setHeld(bound);
+    }
+
+    return useSyncExternalStore(bound.store.subscribe, bound.store.getSnapshot, NO_ROWS);
+};
+
+export default useLocalRows;

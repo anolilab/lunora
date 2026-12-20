@@ -19,6 +19,9 @@ const claimsAllow = (host: TabLeadershipHost, holdKey: string, claims: string | 
     return own !== undefined && (own === null || own === claims);
 };
 
+/** The key of the one frame a leader relays when it retires the claims: no query has the empty key. */
+export const RETIRED_CLAIMS_KEY = "";
+
 /**
  * The leader's last-reported status, as a follower mirrors it. The status is `undefined`
  * until the leader's first broadcast, and it is reset whenever this tab stops following
@@ -60,12 +63,22 @@ export interface TabLeadershipHost {
 
     broadcastStatus: (status: ConnectionStatus, identity: string | null) => void;
 
+    /** The leader withdrew the values it relayed (it retired the claims): the local replica holds nothing read under them, whatever this tab still subscribes to. */
+    claimsRetired: () => void;
+
     /** This client's id, which a `settled` frame echoes so only its own watermark is advanced. */
     clientIdentifier: () => string;
 
     /** Tear down and forget every shard connection this tab holds. */
     closeConnections: () => void;
+
     computeStatus: () => ConnectionStatus;
+
+    /**
+     * `state` just committed a confirmed value: the local replica takes it if the query is mirrored. `false` when a
+     * listener it woke retired the identity meanwhile, so the frame's value must not be shown.
+     */
+    confirmed: (state: SubscriptionState) => boolean;
 
     /** Forget the cached seed for `key`, since the frame about to land replaces it. */
     dropCacheSeed: (key: string) => void;
@@ -212,6 +225,10 @@ export const onLeaderClaimAnswered = (host: TabLeadershipHost): void => {
  *
  * The epoch rides only with a cursor. A cursor-less frame changes nothing but the value,
  * so it never drops layers against the old cursor.
+ *
+ * {@link RETIRED_CLAIMS_KEY} is no query's key: it says the leader retired the claims, whether or not it still
+ * subscribes to anything. Rows this tab mirrored for a function it has since dropped were read under those claims too,
+ * and no per-key blank would ever name their table.
  */
 export const onFollowerSubscriptionData = (
     host: TabLeadershipHost,
@@ -224,6 +241,12 @@ export const onFollowerSubscriptionData = (
     blank?: boolean,
 ): void => {
     if (isForeignStamp(identity, host.identityFingerprint())) {
+        return;
+    }
+
+    if (key === RETIRED_CLAIMS_KEY) {
+        host.claimsRetired();
+
         return;
     }
 
@@ -257,6 +280,20 @@ export const onFollowerSubscriptionData = (
 
     state.valueReceived = true;
     commitDataFrame(state, data, cursor === undefined ? { blank, claims } : { claims, cursor, epoch });
+
+    // A marked blank withdraws the value without confirming it, so the replica must not be handed it as one:
+    // the retirement frame already emptied the replica, and the leader's reseed refills it.
+    if (blank !== true && !host.confirmed(state)) {
+        return;
+    }
+
+    // A listener the replica woke may have suspended this tab's values (a credential refresh for the same subject), which
+    // withdrew the base this frame committed: refolding `data` would show subscribers a value read under claims it no longer holds.
+    // `Object.is`, not `!==`: an unchanged `NaN` (the wire codec carries it) is not equal to itself.
+    if (!Object.is(state.serverBase, data)) {
+        return;
+    }
+
     state.refusal = undefined;
 
     if (cursor !== undefined) {

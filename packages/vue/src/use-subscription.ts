@@ -6,8 +6,10 @@ import type { MaybeRefOrGetter, Ref } from "vue";
 import { onScopeDispose, ref, shallowRef, toValue, watch } from "vue";
 
 import { isBrowser } from "../../../shared/is-browser";
+import type { QuerySource, QueryValue } from "../../../shared/local-source";
 import { useLunora } from "./lunora-provider";
-import type { UseQueryOptions } from "./types";
+import type { UseQuerySourceOptions } from "./types";
+import withSource from "./with-source";
 
 interface UseSubscriptionResult<T> {
     data: Ref<T | undefined>;
@@ -23,12 +25,17 @@ interface UseSubscriptionResult<T> {
  * Unlike `useQuery`, which tracks the full reactive cache, `useSubscription`
  * owns a single lightweight subscription and is suitable for ephemeral,
  * high-frequency streams.
+ *
+ * `source` is `"network"` (the default), `"local"` or `"local-then-network"`, with the semantics documented on
+ * `useQuery`: `data` is then the client's local replica rows for the query, or those rows until the network value
+ * arrives. `error` is always the subscription's. A subscription error clears the network value, not the replica's rows:
+ * with a local source `data` keeps showing the rows the server last confirmed, as `useQuery` keeps its last value.
  */
-const useSubscription = <F extends FunctionReference>(
+const useSubscription = <F extends FunctionReference, S extends QuerySource = "network">(
     function_: F,
     args: MaybeRefOrGetter<ArgsOf<F> | "skip">,
-    options: UseQueryOptions = {},
-): UseSubscriptionResult<ReturnOf<F>> => {
+    options: UseQuerySourceOptions<S> = {},
+): UseSubscriptionResult<QueryValue<ReturnOf<F>, S>> => {
     const client = useLunora();
     // `shallowRef`: every push replaces the value wholesale, and a deep `ref`
     // would proxy the payload so each nested read in a render pays a proxy trap.
@@ -105,7 +112,7 @@ const useSubscription = <F extends FunctionReference>(
         error.value = undefined;
     });
 
-    return { data, error };
+    return { data: withSource(client, function_, args, options, data) as Ref<QueryValue<ReturnOf<F>, S> | undefined>, error };
 };
 
 export type { UseSubscriptionResult };

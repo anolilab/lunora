@@ -13,6 +13,7 @@ import {
     onLeaderClaimAnswered,
     onLeaderStatus,
     onStopBeingLeader,
+    RETIRED_CLAIMS_KEY,
 } from "../src/tab-leadership";
 
 /** A host whose every operation is a recorded fake, with a leader mirror the test can read. */
@@ -24,9 +25,11 @@ const fakeHost = (overrides: Partial<TabLeadershipHost> = {}, mirror: Partial<Le
         activeSubscriptions: vi.fn<() => SubscriptionState[]>(() => []),
         awaitLeaderAnswers: vi.fn<() => void>(),
         broadcastStatus: vi.fn<(status: ConnectionStatus, identity: string | null) => void>(),
+        claimsRetired: vi.fn<() => void>(),
         clientIdentifier: vi.fn<() => string>(() => "client-a"),
         closeConnections: vi.fn<() => void>(),
         computeStatus: vi.fn<() => ConnectionStatus>(() => "connected"),
+        confirmed: vi.fn<(state: SubscriptionState) => boolean>(() => true),
         dropCacheSeed: vi.fn<(key: string) => void>(),
         emitConnectionStatus: vi.fn<() => void>(),
         ensureSocket: vi.fn<(shardKey: string | undefined) => void>(),
@@ -288,6 +291,30 @@ describe("onLeaderClaimAnswered", () => {
 });
 
 describe("onFollowerSubscriptionData", () => {
+    it("tells the replica the claims were retired on the retirement frame, which is no query's key", () => {
+        expect.assertions(3);
+
+        const { host } = fakeHost();
+
+        onFollowerSubscriptionData(host, RETIRED_CLAIMS_KEY, undefined, undefined, undefined, "subj:a");
+
+        expect(host.claimsRetired).toHaveBeenCalledTimes(1);
+        expect(host.confirmed).not.toHaveBeenCalled();
+        expect(host.dropCacheSeed).not.toHaveBeenCalled();
+    });
+
+    it("does not retire the replica for a query's value or blank, or for a retirement frame of another identity", () => {
+        expect.assertions(1);
+
+        const { host } = fakeHost();
+
+        onFollowerSubscriptionData(host, "s1", [{ id: "a" }], 5, "e1", "subj:a");
+        onFollowerSubscriptionData(host, "s1", undefined, undefined, undefined, "subj:a");
+        onFollowerSubscriptionData(host, RETIRED_CLAIMS_KEY, undefined, undefined, undefined, "subj:other");
+
+        expect(host.claimsRetired).not.toHaveBeenCalled();
+    });
+
     it("commits the leader's value, position and cache drop, then re-folds it to subscribers", () => {
         expect.assertions(4);
 
@@ -301,6 +328,70 @@ describe("onFollowerSubscriptionData", () => {
         expect(state.serverBase).toStrictEqual([{ id: "a" }]);
         expect(state.serverCursor).toBe(5);
         expect(seen).toStrictEqual([[{ id: "a" }]]);
+    });
+
+    it("shows subscribers and settles the awaited answer for a relayed NaN, which the wire codec carries", () => {
+        expect.assertions(3);
+
+        const seen: unknown[] = [];
+        const state = liveSubscription({ callbacks: new Set<SubscriptionCallback>([(value) => seen.push(value)]) });
+        const { host } = fakeHost({ subscription: () => state });
+
+        onFollowerSubscriptionData(host, "s1", Number.NaN, 5, "e1", "subj:a");
+
+        expect(seen).toStrictEqual([Number.NaN]);
+        expect(host.settleAwaitedAnswer).toHaveBeenCalledWith(state, true);
+        expect(host.emitConnectionStatus).toHaveBeenCalledTimes(1);
+    });
+
+    it("hands the value the leader relayed to the host as confirmed, so a follower's local replica can take it", () => {
+        expect.assertions(2);
+
+        const state = liveSubscription();
+        const { host } = fakeHost({ subscription: () => state });
+
+        onFollowerSubscriptionData(host, "s1", [{ id: "a" }], 5, "e1", "subj:a");
+
+        expect(host.confirmed).toHaveBeenCalledTimes(1);
+        // The host reads the committed base off the state, so the state must already hold the relayed value.
+        expect(vi.mocked(host.confirmed).mock.calls[0]?.[0].serverBase).toStrictEqual([{ id: "a" }]);
+    });
+
+    it("stops at once when the host reports the identity was retired while it took the value, and shows the subscribers nothing", () => {
+        expect.assertions(3);
+
+        const seen: unknown[] = [];
+        const state = liveSubscription({ callbacks: new Set<SubscriptionCallback>([(value) => seen.push(value)]) });
+        const { host } = fakeHost({ confirmed: vi.fn<(state: SubscriptionState) => boolean>(() => false), subscription: () => state });
+
+        onFollowerSubscriptionData(host, "s1", [{ id: "a" }], 5, "e1", "subj:a");
+
+        expect(seen).toStrictEqual([]);
+        expect(host.emitConnectionStatus).not.toHaveBeenCalled();
+        expect(host.settleAwaitedAnswer).not.toHaveBeenCalled();
+    });
+
+    it("shows the subscribers nothing when a listener the replica woke withdrew the value this frame just committed", () => {
+        expect.assertions(3);
+
+        const seen: unknown[] = [];
+        const state = liveSubscription({ callbacks: new Set<SubscriptionCallback>([(value) => seen.push(value)]) });
+        // A credential refresh for the same subject suspends the follower's values: the base is gone before the frame is refolded.
+        const { host } = fakeHost({
+            confirmed: vi.fn<(state: SubscriptionState) => boolean>(() => {
+                state.serverBase = undefined;
+                state.serverClaims = undefined;
+
+                return true;
+            }),
+            subscription: () => state,
+        });
+
+        onFollowerSubscriptionData(host, "s1", [{ id: "a" }], 5, "e1", "subj:a");
+
+        expect(seen).toStrictEqual([]);
+        expect(host.emitConnectionStatus).not.toHaveBeenCalled();
+        expect(host.settleAwaitedAnswer).not.toHaveBeenCalled();
     });
 
     it("keeps the leader's claims fingerprint with the cursor it commits, so a promoted follower can still resume", () => {
@@ -330,6 +421,32 @@ describe("onFollowerSubscriptionData", () => {
         expect(provenanceOf(state)).toStrictEqual({ status: "loading" });
         expect(state.confirmed).toBe(false);
         expect(state.serverBase).toBeUndefined();
+    });
+
+    it("never hands the replica a marked blank as a confirmed value, and still withdraws the value the subscribers hold", () => {
+        expect.assertions(4);
+
+        const state = liveSubscription({ confirmed: true, serverBase: [{ id: "a" }], serverBaseCommitted: true });
+        const { host } = fakeHost({ subscription: () => state });
+
+        onFollowerSubscriptionData(host, "s1", undefined, undefined, undefined, "subj:a", undefined, true);
+
+        expect(host.confirmed).not.toHaveBeenCalled();
+        expect(provenanceOf(state)).toStrictEqual({ status: "loading" });
+        expect(state.serverBase).toBeUndefined();
+        // The blank is still folded and the awaited answer judged, as before the replica was wired in.
+        expect(host.settleAwaitedAnswer).toHaveBeenCalledWith(state, true);
+    });
+
+    it("hands the replica a query result that is itself undefined, which no marker withdraws", () => {
+        expect.assertions(1);
+
+        const state = liveSubscription();
+        const { host } = fakeHost({ subscription: () => state });
+
+        onFollowerSubscriptionData(host, "s1", undefined, undefined, undefined, "subj:a");
+
+        expect(host.confirmed).toHaveBeenCalledTimes(1);
     });
 
     it("still confirms a query result that is itself undefined, with no cursor to tell it from a blank", () => {

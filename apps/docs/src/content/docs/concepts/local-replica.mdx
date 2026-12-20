@@ -1,0 +1,223 @@
+---
+title: Local replica
+description: Keep a SQLite copy of chosen queries on the device and read it with SQL, offline, per signed-in user.
+related:
+    - to: /docs/concepts/offline-first
+      note: "the durable outbox and read cache this sits beside"
+    - to: /docs/concepts/local-first
+      note: "shapes and custom mutators, the other local tier"
+    - to: /docs/packages/replica
+      note: "`createSnapshotStorage`, the byte stores and the engines"
+    - to: /docs/packages/client
+      note: "`localReplica`, `localQuery`, `subscribeLocal`"
+---
+
+A local replica keeps the confirmed result of the queries you choose in a SQLite database on the
+device. `client.localQuery(sql, params)` reads it synchronously, with joins, filters and aggregates,
+with no network. The [read cache](/docs/concepts/offline-first) already repaints a single query's
+last value; the replica adds SQL over those results.
+
+It is opt-in and experimental. A client without the `localReplica` option behaves as it always did.
+
+## Turn it on
+
+Install the package and one SQLite engine:
+
+```bash
+pnpm add @lunora/replica sql.js
+```
+
+Build a storage and pass it to the client. The following file keeps the replica in the browser's
+origin-private file system. A browser without it uses `indexedDbByteStore()` in its place:
+
+```ts title="src/lunora-client.ts"
+import { LunoraClient } from "@lunora/client";
+import { createSqlJsEngine } from "@lunora/replica/adapters/sqljs";
+import { createSnapshotStorage, opfsByteStore } from "@lunora/replica/storage";
+import initSqlJs from "sql.js";
+
+const storage = createSnapshotStorage({
+    engine: createSqlJsEngine(await initSqlJs()),
+    store: opfsByteStore(),
+});
+
+export const client = new LunoraClient({
+    localReplica: { storage },
+    persistenceVersion: "7",
+    url: location.origin,
+});
+```
+
+Opt each query in with `mirror: true`, then read it with SQL. Mirrored tables are named
+`fn_<function path>`, with `/`, `:` and `.` turned into `_`:
+
+```ts title="src/todos.ts"
+import { api } from "@/lunora/_generated/api";
+
+import { client } from "./lunora-client";
+
+client.subscribe(api.todos.list, {}, render, { mirror: true });
+
+await client.whenLocalReady();
+
+const open = client.localQuery<{ id: string; title: string }>("SELECT id, title FROM fn_todos_list WHERE done = 0 ORDER BY title");
+```
+
+`whenLocalReady()` resolves once the replica for the current user is open and holds what an earlier
+session saved, so a cold start with no network answers from disk. `subscribeLocal(listener)` runs
+after every change to the rows; read again with `localQuery`.
+
+`localQuery` is a read: it runs exactly one `SELECT`, `WITH` or `VALUES` statement and throws for anything
+else, such as a second statement, a `DELETE`, a `PRAGMA` or an `ATTACH`. The replica changes only with the
+server's confirmed frames.
+
+## Read it from a hook
+
+The query hooks take a `source` option, so a component can read the replica without calling `localQuery`
+itself:
+
+```tsx title="src/Todos.tsx"
+import { useQuery } from "@lunora/react";
+
+import { api } from "@/lunora/_generated/api";
+
+export function Todos() {
+    // "network" (the default), "local", or "local-then-network"
+    const todos = useQuery(api.todos.list, {}, { source: "local-then-network" });
+
+    return todos === undefined ? <p>Loading…</p> : <List todos={todos} />;
+}
+```
+
+- `"network"` is the default and does nothing different from before.
+- `"local"` returns the rows the replica holds for the query and never the network value. It
+  returns `undefined` until the replica is open and a row of this exact query (function, arguments and shard)
+  has been mirrored.
+- `"local-then-network"` returns those rows until the network value arrives, then the network value.
+  Offline, it stays on the rows.
+
+Both local modes keep the live subscription open and opt the query in with `mirror: true`, because the
+replica is fed by the frames of a subscribed query: a hook that only read it would stay at whatever an
+earlier session saved. A client without `localReplica`, and every server render, read no local rows:
+`"local"` is `undefined` and `"local-then-network"` falls back to the network value. A client without
+the option also reports that through `onError`, when one is given, each time a hook opens its binding.
+
+The rows are what SQLite stored, and the hook's type says so (`LocalRowsOf` of the query's result):
+a boolean is `0` or `1`, a nested object or array is JSON text, a missing value is `null`, and the
+rows come back in no guaranteed order. A query that has only ever returned no rows has no table
+yet, so `"local"` reads it as `undefined` until a row exists; use `"local-then-network"` for a list
+that can be empty. The replica holds one argument set per function, so two components that read one
+function with different arguments in a local mode report an error through `onError`. The table is the
+function's, but its rows are labelled with the query that confirmed them, and a hook reads them only for
+that exact query: a hook whose arguments change reads `undefined` until the first frame for the new ones
+lands, and offline that is until the app is back online. A query you read before reads its own rows
+again, even after a reload and with no network.
+
+A mirror opt-in is released when the last hook that mirrors the query leaves, even while a default-mode
+`useQuery` of the same function and arguments stays subscribed. When no subscriber stays, the query is held
+for its warm window (`keepWarmMs`) and released when it is dropped, so a local hook that changes to other
+arguments in that time is refused with the one-table error. A refused hook reads `undefined` and stays
+refused until it is remounted or its arguments change again.
+
+| Package                                 | Where `source` is accepted                   |
+| --------------------------------------- | -------------------------------------------- |
+| `@lunora/react`, `@lunora/react-native` | `useQuery`                                   |
+| `@lunora/vue`                           | `useQuery`, `useSubscription` (`data`)       |
+| `@lunora/solid`                         | `createQuery`, `createSubscription` (`data`) |
+| `@lunora/svelte`                        | `query`, `subscription` (`data`)             |
+| `@lunora/nuxt`                          | the `@lunora/vue` composables above          |
+| `@lunora/angular`                       | none: pass `localReplica` to the client      |
+
+Vue, Solid and Svelte read `source` once, when the composable, primitive or store is created. React reads it
+on every render.
+
+In `useSubscription`, `createSubscription` and `subscription`, a subscription error clears the network `data` and sets `error`.
+It does not clear the replica's rows: with a local source `data` keeps the rows the server last confirmed, as `useQuery`
+keeps its last value.
+
+`@lunora/angular` has no `source` option and no hook: `provideLunora({ localReplica })` hands the
+option to the client, and `client.localQuery` and `client.subscribeLocal` do the rest. `@lunora/nuxt` adds no hooks and
+provides no client of its own: its apps call the `@lunora/vue` composables, which take `source`, and build the storage in
+the `LunoraClient` plugin the project owns, only in the browser (`import.meta.client`), because a server render must not
+open a replica.
+
+`useLocalQuery` (SQL over the replica, from `@lunora/replica/react`) is not re-exported by `@lunora/react`:
+the package is stable and cannot export an experimental hook. `@lunora/react-native` takes the React
+`source` option as it is and passes `localReplica` through `createLunoraClient`; it has no storage
+factory of its own, so the app supplies the `ByteStore`.
+
+## What the replica shows
+
+- **Confirmed server state only.** An optimistic write appears in `localQuery` after the server frame that
+  confirms it, so it lags the screen by a round trip. A write queued offline appears after reconnect.
+  Rows the screen shows from an optimistic update are not in the replica.
+- **One table per function.** `subscribe(..., { mirror: true })` throws when the same function is already
+  mirrored with other arguments, because both would write one table. The rows kept after a query stops
+  belong to that query alone: a hook with other arguments or another shard does not read them.
+- **A frame is the whole result.** Each frame replaces the table's rows. A row the server dropped while the
+  client was away is deleted from the saved file on the first frame of the next session.
+
+## Per user
+
+The replica is partitioned by the identity the client holds. Two users of one browser never see each
+other's rows:
+
+- On sign-out or a user switch the previous user's file is deleted, then the next user's is opened.
+- `localQuery` throws `LocalReplicaNotReadyError` (from `@lunora/replica/storage`) until the replica for the current user is open, and again
+  while the identity is unknown. A cookie-session app that has not resolved its session, with no network, cannot read the
+  replica yet: a `null` identity may still become a user.
+- A file written under another `persistenceVersion` is dropped when it opens, so a build that changed
+  what it mirrors never reads rows shaped by the old one.
+- A same-user change of claims (an organisation switch, a role change) erases the replica as a sign-out does, and a
+  follower tab empties a query's rows the moment its value is withdrawn, so a read never outlives the claims the rows
+  were read under. If a file cannot be erased, the partition is not opened again in that session:
+  `whenLocalReady()` rejects and `localQuery` throws until the erase succeeds. The retirement is also recorded in the
+  byte store (a `<name>.retired` marker next to the file, written before the erase and removed after it), so a reload does
+  not read the file either: opening that identity erases it first and fails closed when the store still cannot. Only when
+  the marker itself cannot be written is the refusal remembered in memory alone, and a reload then reads the file again;
+  the store is where an erase that keeps failing must be fixed. A follower tab empties every table of
+  the partition when the leader retires the claims, including those of queries it no longer subscribes to, and leaves the
+  file to the leader.
+- A partition is named by the identity alone, not by the backend that issued it. Give each backend its own byte
+  store, as the query cache takes its own `databaseName`: an `indexedDbByteStore({ databaseName })`, an
+  `opfsByteStore({ directory })` or a `fileByteStore(directory)`. Two apps that share a store and a subject label
+  would share rows.
+
+## Several tabs
+
+Reading is synchronous, and the SQLite builds that talk to OPFS directly run only in a Worker, so a
+tab cannot share one open database. Each tab keeps its own in-memory copy, fed by the frames it
+receives, and **one tab writes it back**:
+
+- With `crossTabSync: true`, the cross-tab leader is the writer and the other tabs read their own copy. A
+  follower holds only the queries the leader also holds, because it learns them from the leader.
+- A tab learns the role at its next frame: a tab that becomes the leader starts writing then, and a tab that
+  stops leading stops.
+- Without `crossTabSync`, every tab is a writer; the last write wins.
+- Every write persists the whole database, coalesced to one write per burst of changes.
+
+## Platforms
+
+| Target                              | Engine                      | Byte store                                  | Status                               |
+| ----------------------------------- | --------------------------- | ------------------------------------------- | ------------------------------------ |
+| Browser, OPFS with `createWritable` | `createSqliteWasmEngine`    | `opfsByteStore()`                           | native                               |
+| Browser, no OPFS                    | `createSqlJsEngine`         | `indexedDbByteStore()`                      | emulated (a full snapshot per flush) |
+| React Native                        | `createSqlJsEngine`         | your `ByteStore` over the app's file module | emulated, pending a device test      |
+| Node client                         | `createBetterSqlite3Engine` | `fileByteStore(dir)` (`/storage/node`)      | native                               |
+| Cloudflare Worker                   | not a client target         | not applicable                              | unsupported; the option throws       |
+
+`createLunoraClient` from `@lunora/react-native` passes `localReplica` through unchanged.
+
+## Security
+
+The replica file is plain SQLite and is **not encrypted**. Anything you mirror is readable by anyone
+with access to the browser profile or the device storage. Mirror only what the device may keep. At-rest
+encryption does not cover the replica.
+
+## Limits
+
+- The replica is experimental, outside the 1.0 promise, like `@lunora/replica` itself.
+- `localQuery` reads confirmed rows only; folding optimistic writes into SQL rows is not supported.
+- Sync sends the whole result of each mirrored query on every change; there is no delta sync.
+- The `source` option is on the hooks in the table above, not on the paginated and infinite queries, the preloaded
+  query hooks or `@lunora/db`: use `subscribeLocal` and `localQuery` there.

@@ -126,6 +126,11 @@ whenever a diff lands. Pick the SQLite backend by entry point:
 The factories are also re-exported from `@lunora/replica`. See
 [Getting started](/docs/packages/replica/getting-started) for a full walkthrough.
 
+To keep the mirror across reloads, one database per signed-in user, build a `createSnapshotStorage` from
+`@lunora/replica/storage` (`fileByteStore` is in `@lunora/replica/storage/node`) and pass it to
+`LunoraClient`'s `localReplica` option. See [Durable replica storage](/docs/packages/replica/guides/durable-storage)
+and [Local replica](/docs/concepts/local-replica).
+
 ## EventEmitter
 
 A typed, framework-agnostic event emitter. Replaces the Node.js `EventEmitter`

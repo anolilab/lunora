@@ -4,15 +4,29 @@ import type { Readable } from "svelte/store";
 import { readable } from "svelte/store";
 
 import { isBrowser } from "../../../shared/is-browser";
+import type { QuerySource, QueryValue } from "../../../shared/local-source";
 import { getLunoraClient } from "./context";
 import { isFunctionReference } from "./is-function-reference";
 import { subscribeReactiveArgs } from "./subscribe-reactive-args";
+import withSource from "./with-source";
 
 /** Query args, the skip sentinel, or a reactive (`Readable`) source of either. */
 export type ReactiveArgs<F extends FunctionReference> = ArgsOf<F> | "skip" | Readable<ArgsOf<F> | "skip">;
 
-/** Options accepted by {@link query}. */
-export interface QueryStoreOptions {
+/**
+ * Options accepted by {@link query}.
+ *
+ * `source` is `"network"` (the default: unchanged), `"local"` or `"local-then-network"`, read once when the store is
+ * created. The local modes read the rows the client mirrored into its local replica (the `localReplica` client option) and
+ * show **confirmed server state only**: an optimistic write appears after the frame that confirms it, and a write made
+ * offline not until reconnect. The subscription stays open in both so the replica keeps up with the server, and the rows
+ * come back in no guaranteed order, with a boolean as `0`/`1` and a nested object or array as JSON text (see
+ * `LocalRowsOf`). `"local"` never returns the network value and `"local-then-network"` returns the local rows until the
+ * network value arrives. A client without a replica, and every server render, read no local rows. The replica holds one
+ * argument set per function, and a query that has only ever returned no rows has no table yet, which reads as `undefined`.
+ */
+
+export interface QueryStoreOptions<S extends QuerySource = "network"> {
     /**
      * How long (ms) the query stays subscribed, holding its latest value, after the last consumer of
      * it goes away. Attaching again inside the window shows the held value at once, as `complete`, with
@@ -26,13 +40,16 @@ export interface QueryStoreOptions {
 
     /** Route to a specific shard when the target function is `.shardBy(...)`-partitioned. */
     shardKey?: string;
+
+    /** Where the store reads its value from. */
+    source?: S;
 }
 
 /**
  * The shape held by a {@link query} store: the latest server value (`undefined`
- * until the first response lands, mirroring React's `useQuery`).
+ * until the first response lands, mirroring React's `useQuery`), or the local rows for `source`.
  */
-export type QueryStore<F extends FunctionReference> = Readable<ReturnOf<F> | undefined>;
+export type QueryStore<F extends FunctionReference, S extends QuerySource = "network"> = Readable<QueryValue<ReturnOf<F>, S> | undefined>;
 
 /**
  * Open a live query as a Svelte readable store. Read it with the `$store`
@@ -63,14 +80,23 @@ export type QueryStore<F extends FunctionReference> = Readable<ReturnOf<F> | und
  * counterpart of Vue's `MaybeRefOrGetter` args. An emission of `"skip"` tears down without
  * re-opening and resets the value to `undefined`.
  */
-export function query<F extends FunctionReference>(function_: F, args: ReactiveArgs<F>, options?: QueryStoreOptions): QueryStore<F>;
-export function query<F extends FunctionReference>(client: LunoraClient, function_: F, args: ReactiveArgs<F>, options?: QueryStoreOptions): QueryStore<F>;
-export function query<F extends FunctionReference>(
+export function query<F extends FunctionReference, S extends QuerySource = "network">(
+    function_: F,
+    args: ReactiveArgs<F>,
+    options?: QueryStoreOptions<S>,
+): QueryStore<F, S>;
+export function query<F extends FunctionReference, S extends QuerySource = "network">(
+    client: LunoraClient,
+    function_: F,
+    args: ReactiveArgs<F>,
+    options?: QueryStoreOptions<S>,
+): QueryStore<F, S>;
+export function query<F extends FunctionReference, S extends QuerySource = "network">(
     clientOrFunction: LunoraClient | F,
     functionOrArguments: F | ReactiveArgs<F>,
-    argumentsOrOptions?: QueryStoreOptions | ReactiveArgs<F>,
-    maybeOptions?: QueryStoreOptions,
-): QueryStore<F> {
+    argumentsOrOptions?: QueryStoreOptions<S> | ReactiveArgs<F>,
+    maybeOptions?: QueryStoreOptions<S>,
+): QueryStore<F, S> {
     // Resolve the overload: when the first arg is a function reference (carries
     // `__lunoraRef`), the ambient context client is used; otherwise the explicit
     // client was passed first.
@@ -78,9 +104,9 @@ export function query<F extends FunctionReference>(
     const client = hasExplicitClient ? clientOrFunction : getLunoraClient();
     const functionRef = (hasExplicitClient ? functionOrArguments : clientOrFunction) as F;
     const args = (hasExplicitClient ? argumentsOrOptions : functionOrArguments) as ReactiveArgs<F>;
-    const options = (hasExplicitClient ? maybeOptions : (argumentsOrOptions as QueryStoreOptions | undefined)) ?? {};
+    const options = (hasExplicitClient ? maybeOptions : (argumentsOrOptions as QueryStoreOptions<S> | undefined)) ?? {};
 
-    return readable<ReturnOf<F> | undefined>(undefined, (set) => {
+    const network = readable<ReturnOf<F> | undefined>(undefined, (set) => {
         // Server-render guard. Svelte's server runtime resolves `{$store}` by
         // calling `subscribe_to_store`, so this start callback *does* run during
         // `render()` — the store is not inert on the server. Opening there is a
@@ -123,4 +149,5 @@ export function query<F extends FunctionReference>(
 
         return subscribeReactiveArgs<ArgsOf<F> | "skip">(args, open);
     });
+    return withSource(client, functionRef, args, options, network) as QueryStore<F, S>;
 }

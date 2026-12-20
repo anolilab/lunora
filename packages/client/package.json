@@ -110,7 +110,13 @@
         "wrangler": "catalog:cloudflare"
     },
     "peerDependencies": {
+        "@lunora/replica": ">=1.0.0-alpha.247 <2.0.0-0",
         "@lunora/runtime": ">=1.0.0-alpha.76 <2.0.0-0"
+    },
+    "peerDependenciesMeta": {
+        "@lunora/replica": {
+            "optional": true
+        }
     },
     "engines": {
         "node": "^22.15.0 || >=24.11.0"

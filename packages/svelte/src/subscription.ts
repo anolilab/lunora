@@ -5,12 +5,14 @@ import type { Readable } from "svelte/store";
 import { readable, writable } from "svelte/store";
 
 import { isBrowser } from "../../../shared/is-browser";
+import type { QuerySource, QueryValue } from "../../../shared/local-source";
 import { getLunoraClient } from "./context";
 import { isFunctionReference } from "./is-function-reference";
 import type { ReactiveArgs } from "./query";
 import { subscribeReactiveArgs } from "./subscribe-reactive-args";
+import withSource from "./with-source";
 
-interface SubscriptionStoreOptions {
+interface SubscriptionStoreOptions<S extends QuerySource = "network"> {
     /**
      * How long (ms) the query stays subscribed, holding its latest value, after the last consumer of
      * it goes away. Attaching again inside the window shows the held value at once, as `complete`, with
@@ -21,6 +23,11 @@ interface SubscriptionStoreOptions {
 
     onError?: SubscriptionErrorCallback;
     shardKey?: string;
+
+    /**
+     * Where `data` reads its value from; see `QueryStoreOptions.source`. `error` is always the subscription's. A subscription error clears the network value, not the replica's rows: with a local source `data` keeps showing the rows the server last confirmed, as `useQuery` keeps its last value.
+     */
+    source?: S;
 }
 
 interface SubscriptionHandle<T> {
@@ -46,26 +53,30 @@ interface SubscriptionHandle<T> {
  * subscription, resets `data` to `undefined`, and opens a fresh one; a `"skip"`
  * emission tears down without re-opening.
  */
-function subscription<F extends FunctionReference>(function_: F, args: ReactiveArgs<F>, options?: SubscriptionStoreOptions): SubscriptionHandle<ReturnOf<F>>;
-function subscription<F extends FunctionReference>(
+function subscription<F extends FunctionReference, S extends QuerySource = "network">(
+    function_: F,
+    args: ReactiveArgs<F>,
+    options?: SubscriptionStoreOptions<S>,
+): SubscriptionHandle<QueryValue<ReturnOf<F>, S>>;
+function subscription<F extends FunctionReference, S extends QuerySource = "network">(
     client: LunoraClient,
     function_: F,
     args: ReactiveArgs<F>,
-    options?: SubscriptionStoreOptions,
-): SubscriptionHandle<ReturnOf<F>>;
-function subscription<F extends FunctionReference>(
+    options?: SubscriptionStoreOptions<S>,
+): SubscriptionHandle<QueryValue<ReturnOf<F>, S>>;
+function subscription<F extends FunctionReference, S extends QuerySource = "network">(
     clientOrFunction: F | LunoraClient,
     functionOrArgs: F | ReactiveArgs<F>,
-    argsOrOptions?: SubscriptionStoreOptions | ReactiveArgs<F>,
-    maybeOptions?: SubscriptionStoreOptions,
-): SubscriptionHandle<ReturnOf<F>> {
+    argsOrOptions?: SubscriptionStoreOptions<S> | ReactiveArgs<F>,
+    maybeOptions?: SubscriptionStoreOptions<S>,
+): SubscriptionHandle<QueryValue<ReturnOf<F>, S>> {
     // Resolve overloads: when the second argument is a FunctionReference, the
     // first must be an explicit LunoraClient; otherwise use the ambient context.
     const hasExplicitClient = !isFunctionReference(clientOrFunction);
     const client = hasExplicitClient ? clientOrFunction : getLunoraClient();
     const functionRef = (hasExplicitClient ? functionOrArgs : clientOrFunction) as F;
     const args = (hasExplicitClient ? argsOrOptions : functionOrArgs) as ReactiveArgs<F>;
-    const options = (hasExplicitClient ? maybeOptions : (argsOrOptions as SubscriptionStoreOptions | undefined)) ?? {};
+    const options = (hasExplicitClient ? maybeOptions : (argsOrOptions as SubscriptionStoreOptions<S> | undefined)) ?? {};
 
     const { keepWarmMs, shardKey, onError } = options;
 
@@ -132,7 +143,10 @@ function subscription<F extends FunctionReference>(
         };
     });
 
-    return { data, error: { subscribe: errorStore.subscribe } };
+    return {
+        data: withSource(client, functionRef, args, options, data) as Readable<QueryValue<ReturnOf<F>, S> | undefined>,
+        error: { subscribe: errorStore.subscribe },
+    };
 }
 
 export type { SubscriptionHandle, SubscriptionStoreOptions };
