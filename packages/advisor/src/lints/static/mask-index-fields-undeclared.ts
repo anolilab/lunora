@@ -21,7 +21,7 @@ const toFinding = (lint: Lint, call: AdvisorMaskIndexFields, tableName: string, 
 
     return emit(lint, {
         cacheKey: `mask_index_fields_undeclared:${call.file}:${call.exportName}:${tableName}`,
-        detail: `\`${call.exportName}\` in ${call.file} masks table \`${tableName}\` but its \`indexFields\` override omits ${undeclared.length === 1 ? "index" : "indexes"} ${list}. An override replaces the map \`mask()\` derives from the schema, so reading \`${tableName}\` through ${undeclared.length === 1 ? "it" : "one of them"} throws \`MASK_UNSUPPORTED\`; drop \`indexFields\` or build it with \`indexFieldsFromSchema(schema)\`. An index over a masked column stays refused even when declared.`,
+        detail: `\`${call.exportName}\` in ${call.file} masks table \`${tableName}\` but its \`indexFields\` override omits ${undeclared.length === 1 ? "index" : "indexes"} ${list}. An override decides which indexes \`mask()\` knows, so reading \`${tableName}\` through ${undeclared.length === 1 ? "it" : "one of them"} throws \`MASK_UNSUPPORTED\`; drop \`indexFields\` or build it with \`indexFieldsFromSchema(schema)\`. An index over a masked column stays refused even when declared.`,
         metadata: { exportName: call.exportName, ...declarationSiteFields(call), table: tableName, undeclaredIndexes: undeclared },
     });
 };
@@ -31,9 +31,9 @@ const toFinding = (lint: Lint, call: AdvisorMaskIndexFields, tableName: string, 
  * indexes but whose hand-written `options.indexFields` map omits some of them.
  *
  * `mask()` derives the index→fields map from the writer's schema, so an app
- * that passes no `indexFields` is covered. An explicit map REPLACES the derived
- * one rather than extending it (so a stale or partial override keeps refusing
- * what it cannot clear), and `mask()` fails closed on a masked table read
+ * that passes no `indexFields` is covered. An explicit map decides which
+ * indexes are known (so a partial override keeps refusing the ones it omits),
+ * the derived fields for a known index are still checked, and `mask()` fails closed on a masked table read
  * through an index the map in force does not declare: a keyset cursor and a
  * rank key are the raw sort-key values of the last row, so an index over a
  * masked column would hand the hidden value back next to a nulled cell. This

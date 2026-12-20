@@ -110,8 +110,9 @@ export interface MaskOptions<Context = unknown> {
      * engine's writer, which derives it from the app's schema. Leave it out unless the writer cannot supply one: a
      * `withIndex` / `withGeoIndex` / rank read of a masked table is refused with `MASK_UNSUPPORTED` when the index is
      * not in the map in force, or is over a masked column, because a page cursor or rank key over a masked column
-     * carries its raw value (and a forged cursor seeks by it). A supplied map is used as it stands, never merged with
-     * the writer's, so a partial one refuses the indexes it omits. Reads of a table with no mask policy are
+     * carries its raw value (and a forged cursor seeks by it). A supplied map decides which indexes are known, so a partial one
+     * refuses the indexes it omits, but the writer's own fields for a known index are checked too: an override can add a
+     * field to what is refused and never take one away, so a stale entry cannot clear an index over a masked column. Reads of a table with no mask policy are
      * unaffected. `indexFieldsFromSchema(schema)` (exported from `@lunora/server`) builds the same map the writer
      * derives.
      */

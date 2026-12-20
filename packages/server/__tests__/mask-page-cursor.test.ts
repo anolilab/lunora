@@ -452,6 +452,24 @@ describe("mask — a masked column's raw value cannot leave through a cursor or 
             ).rejects.toMatchObject(refused);
         });
 
+        it("cannot clear an index over a masked column by listing it under other fields", async () => {
+            expect.assertions(2);
+
+            const stale = { indexFields: { users: { index: { by_ssn: ["name"] } } } };
+            const real = await (raw as unknown as Db).query("users").withIndex("by_ssn").paginate({ numItems: 1 });
+            const [, ...rest] = decodeCursorValues(real.continueCursor as string);
+
+            await expect(asQuery(stale, async (db) => db.query("users").withIndex("by_ssn").paginate({ numItems: 2 }))).rejects.toMatchObject(refused);
+            await expect(
+                asQuery(stale, async (db) =>
+                    db
+                        .query("users")
+                        .withIndex("by_ssn")
+                        .paginate({ cursor: encodeForgedCursor(["222-22-2222", ...rest]), numItems: 4 }),
+                ),
+            ).rejects.toMatchObject(refused);
+        });
+
         it("names the stale map, not a missing option, when a supplied map lacks the index", async () => {
             expect.assertions(1);
 

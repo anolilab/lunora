@@ -61,7 +61,8 @@
  * by `assertIndexDeclarationAllowed`, which reads an index→fields map. The
  * engine's writer publishes one derived from its own schema
  * (`DatabaseWriterLike.indexFields`), so an app passes nothing; `MaskOptions.indexFields`
- * (`indexFieldsFromSchema(schema)`, or a hand-written map) overrides it. An index
+ * (`indexFieldsFromSchema(schema)`, or a hand-written map) decides which indexes are known, while the writer's fields for a
+ * known index are always checked as well. An index
  * the map does not declare (a writer without a map, or a partial override) cannot be
  * told from a harmless one, so the guard REFUSES every such index, geo and rank
  * read of a masked table. A keyset cursor (`continueCursor` /
@@ -507,7 +508,7 @@ const wrapDatabase = <Context>(
     base: MaskDatabase,
     perTable: Map<string, MaskColumns<Context>>,
     context: MaskContext<Context>,
-    indexFields: IndexFieldsByTable | undefined,
+    indexFields: { derived: IndexFieldsByTable | undefined; override: IndexFieldsByTable | undefined },
 ): MaskDatabase => {
     // `rankBefore`/`rankPageRows` are both optional (the D1 twin omits both) —
     // captured here so `optionalWriterOverride` below can call each without
@@ -597,7 +598,9 @@ const wrapDatabase = <Context>(
             return;
         }
 
-        const declaredFields = indexFields?.[tableName]?.[kind]?.[indexName];
+        const derivedFields = indexFields.derived?.[tableName]?.[kind]?.[indexName];
+        // A supplied map is the one consulted for WHICH indexes are known, so a partial one still refuses what it omits.
+        const declaredFields = indexFields.override === undefined ? derivedFields : indexFields.override[tableName]?.[kind]?.[indexName];
 
         // Refusing here, not passing, is what keeps the cursor leak closed: see the module docblock.
         if (!declaredFields) {
@@ -605,13 +608,15 @@ const wrapDatabase = <Context>(
 
             throw new LunoraError(
                 "MASK_UNSUPPORTED",
-                indexFields
+                indexFields.override
                     ? `${method}() reading masked table "${tableName}" via ${indexLabel} "${indexName}" cannot be checked because the index map has no ${indexLabel} of that name for the table: check the name, and if you pass an indexFields override, build it with indexFieldsFromSchema(schema)`
                     : `${method}() reading masked table "${tableName}" via index "${indexName}" cannot be checked because mask() has no declaration for it: pass indexFields — mask(policies, { indexFields: indexFieldsFromSchema(schema) })`,
             );
         }
 
-        const offending = declaredFields.find((field) => isMaskedField(columns, field));
+        // The writer's own derivation is authoritative about what the index orders by, so a stale or wrong override can
+        // add fields to the check but never remove one: a page cursor over the index carries the engine's sort key.
+        const offending = [...declaredFields, ...(derivedFields ?? [])].find((field) => isMaskedField(columns, field));
 
         if (offending !== undefined) {
             throw new LunoraError(
@@ -1288,10 +1293,10 @@ const mask = <Context extends MaskContextIn = MaskContextIn>(
             return next();
         }
 
-        // An explicit map REPLACES the writer's, never merges with it: a partial override must keep refusing the
-        // indexes it omits. Read per request, because a stacked mask or an RLS wrapper hands this one a copy of the
-        // writer, and the copy still carries the engine's map.
-        const wrapped = wrapDatabase<Context>(context.db, perTable, maskContext, options.indexFields ?? context.db.indexFields);
+        // An explicit map decides which indexes are known (a partial one keeps refusing the ones it omits), but the
+        // writer's own map is still consulted for the fields of a known index. Read per request, because a stacked
+        // mask or an RLS wrapper hands this one a copy of the writer, and the copy still carries the engine's map.
+        const wrapped = wrapDatabase<Context>(context.db, perTable, maskContext, { derived: context.db.indexFields, override: options.indexFields });
         const extension: Record<string, unknown> = { db: wrapped };
         const { orm } = context as { orm?: unknown };
 
