@@ -13,6 +13,9 @@ const partitionName = (identity: string | null): string => `lunora-replica-${ide
  */
 const RETIRED_MARK = new Uint8Array([1]);
 
+/** The name of the marker that says the erase of the partition `name` is unfinished. */
+const retirementMarkerOf = (name: string): string => `${name}.retired`;
+
 /**
  * Open the engine on what the store holds, or on nothing when there is no file or
  * it is not a database any more (truncated by a crashed write, or foreign bytes).
@@ -75,7 +78,7 @@ const createSnapshotStorage = (options: { engine: SnapshotEngine; store: ByteSto
      */
     const eraserOf = (identity: string | null, settle?: () => Promise<void>): PartitionEraser => {
         const name = partitionName(identity);
-        const retired = `${name}.retired`;
+        const retired = retirementMarkerOf(name);
         const unfinished = settle === undefined ? owed.get(name) : undefined;
 
         // A retry goes on with the eraser that failed: it knows its marker was down, and that a gone marker means another
@@ -135,7 +138,7 @@ const createSnapshotStorage = (options: { engine: SnapshotEngine; store: ByteSto
 
     const open = async (identity: string | null, openOptions: ReplicaOpenOptions = {}): Promise<ReplicaSession> => {
         const name = partitionName(identity);
-        const retired = `${name}.retired`;
+        const retired = retirementMarkerOf(name);
 
         // An erase that failed in this page is run again, whatever the store holds: it may have failed to leave a marker too.
         await owed.get(name)?.erase();
