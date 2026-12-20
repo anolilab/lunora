@@ -490,6 +490,55 @@ describe("alerts alarm tier", () => {
         await expect(runner.poll()).resolves.toBeUndefined();
     });
 
+    it("retries a delivery whose storage read failed after the shard had gone idle, on the wake the host schedules", async () => {
+        expect.assertions(4);
+
+        const { chat, notify } = notifyFake();
+        let failing = false;
+        const runner = new AlertsRunner({
+            active: () => true,
+            armAt: async () => {},
+            changed: () => {},
+            definition: () => definition([errorRate]),
+            flush: () => {},
+            notify: () => notify,
+            now: () => clock,
+            shardKey: () => "shard-a",
+            sql: () => {
+                return {
+                    exec: <Row>(query: string, ...parameters: unknown[]) => {
+                        if (failing && query.includes("parked = 0 AND next_attempt_at <=")) {
+                            throw new Error("transient storage error");
+                        }
+
+                        return harness.sql.exec<Row>(query, ...parameters);
+                    },
+                };
+            },
+        });
+
+        // An idle poll memoises "nothing owed": no evaluation due, no delivery queued.
+        await expect(runner.poll()).resolves.toBeUndefined();
+
+        failedCalls();
+        runner.markActive();
+        failing = true;
+        clock = T0 + ALERTS_TICK_INTERVAL_MS;
+
+        // The evaluation queues the firing and clears the dirty flag; the delivery read then throws.
+        await expect(runner.poll()).rejects.toThrow("transient storage error");
+
+        failing = false;
+        clock += 30_000;
+
+        expect(chat).not.toHaveBeenCalled();
+
+        // Nothing but the host's retry wake is left to deliver the queued firing.
+        await runner.poll();
+
+        expect(chat).toHaveBeenCalledTimes(1);
+    });
+
     it("tells a live reader when an evaluation clears an incident without firing anything", async () => {
         expect.assertions(2);
 

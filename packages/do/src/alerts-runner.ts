@@ -234,6 +234,13 @@ class AlertsRunner {
 
             this.nextDeliveryAt = nextAlertDeliveryAt(sql);
             this.polled = evaluationFailure === undefined;
+        } catch (error) {
+            // A storage fault past the evaluation leaves `nextDeliveryAt` and `dirty` describing a world that no longer
+            // holds: the firing the evaluation just queued is owed, yet neither says so. Forget the idle memo so the host's
+            // retry wake evaluates and reads the outbox again instead of finding nothing due.
+            this.polled = false;
+
+            throw error;
         } finally {
             this.ticking = false;
         }
