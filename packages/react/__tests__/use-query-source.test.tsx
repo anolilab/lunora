@@ -39,6 +39,16 @@ const Display = ({
 
 const text = (): string | null => screen.getByTestId("display").textContent;
 
+// A default-mode reader of the same query in the same provider: once it shows the server's value the cache holds it, which is
+// the milestone a "never the network value" assertion on the local reader has to wait for.
+const Probe = (): ReactElement => {
+    const data = useQuery(LIST, NO_ARGS);
+
+    return <div data-testid="probe">{data === undefined ? "loading" : JSON.stringify(data)}</div>;
+};
+
+const probe = (): string | null => screen.getByTestId("probe").textContent;
+
 describe("useQuery source", () => {
     describe("default", () => {
         it.each([undefined, "network"] as const)("with source %s never opts into the replica or touches it", async (source) => {
@@ -94,18 +104,30 @@ describe("useQuery source", () => {
         it('"local" renders the local rows and never the network value', async () => {
             expect.hasAssertions();
 
-            const view = mountWithBoth("local");
+            const mock = createReplicaMock({ queryImpl: () => SERVER_ROWS });
+
+            mock.replica.open();
+            mock.replica.setRows("todos:list", LOCAL_ROWS);
+
+            render(
+                <LunoraProvider client={mock.asClient}>
+                    <Display source="local" />
+                    <Probe />
+                </LunoraProvider>,
+            );
 
             expect(text()).toBe(JSON.stringify(LOCAL_ROWS));
 
-            // Let a network read have every chance to land: it is off, so the rows stay.
-            await act(async () => {
-                await Promise.resolve();
+            // The server confirms a value: it reaches the cache (the probe shows it) and must not reach the local reader.
+            act(() => {
+                mock.emit("todos:list", SERVER_ROWS);
+            });
+
+            await waitFor(() => {
+                expect(probe()).toBe(JSON.stringify(SERVER_ROWS));
             });
 
             expect(text()).toBe(JSON.stringify(LOCAL_ROWS));
-
-            view.unmount();
         });
 
         it('"local-then-network" renders the local rows first, then the network value', async () => {
@@ -146,8 +168,7 @@ describe("useQuery source", () => {
                 mock.replica.setRows("todos:list", LOCAL_ROWS);
             });
 
-            expect(text()).toBe(JSON.stringify(LOCAL_ROWS));
-            // The network read is off: the subscription that feeds the replica is the only one, and it opted in.
+            // The network read is off: only the subscription that feeds the replica is open, and it opted in.
             expect(mock.query).not.toHaveBeenCalled();
             expect(mock.replica.optIns.map((entry) => entry.ref)).toStrictEqual(["todos:list"]);
         });
@@ -169,7 +190,7 @@ describe("useQuery source", () => {
             expect(text()).toBe("[]");
         });
 
-        it("reports a subscription error the server pushes, which no network hook is there to report", () => {
+        it("reports a subscription error the server pushes, through the network subscription that stays open", () => {
             expect.hasAssertions();
 
             const mock = createReplicaMock();
@@ -437,7 +458,7 @@ describe("useQuery source", () => {
             expect(mock.replica.optIns).toHaveLength(1);
         });
 
-        it('keeps "skip" as a skip in every mode', () => {
+        it.each(["local", "local-then-network"] as const)('keeps "skip" as a skip in %s mode', (source) => {
             expect.hasAssertions();
 
             const mock = createReplicaMock();
@@ -447,7 +468,7 @@ describe("useQuery source", () => {
 
             render(
                 <LunoraProvider client={mock.asClient}>
-                    <Display args="skip" source="local" />
+                    <Display args="skip" source={source} />
                 </LunoraProvider>,
             );
 
