@@ -158,6 +158,96 @@ describe("alertsPanel", () => {
         });
     });
 
+    it("labels a firing that had no recipient undeliverable, never delivered", async () => {
+        expect.assertions(2);
+
+        render(
+            renderPanel(
+                createClient({
+                    deliveries: [delivery({ deliveredAt: undefined, lastError: "no channel to send to", seq: 5, undeliverable: true })],
+                    rules: [errorRate],
+                    states: [],
+                }),
+            ),
+        );
+
+        const badge = await screen.findByTestId("alerts-delivery-state-5");
+
+        expect(badge.textContent).toBe("undeliverable");
+        expect(screen.getByTestId("alerts-delivery-5").textContent).toContain("no channel to send to");
+    });
+
+    it("offers a removed incident no action even when its rule is declared again", async () => {
+        expect.assertions(4);
+
+        render(renderPanel(createClient({ deliveries: [], rules: [errorRate], states: [state({ status: "removed" })] })));
+
+        await screen.findByTestId("alerts-status-error-spike-*");
+
+        expect(screen.queryByTestId("alerts-ack-error-spike-*")).toBeNull();
+        expect(screen.queryByTestId("alerts-resolve-error-spike-*")).toBeNull();
+        expect(screen.queryByTestId("alerts-reopen-error-spike-*")).toBeNull();
+        expect(screen.getByTestId("alerts-incident-error-spike-*").textContent).not.toContain("Rule removed");
+    });
+
+    it("reads the alerts again after an action, so the next one names the revision the write produced", async () => {
+        expect.assertions(1);
+
+        let revision = T0;
+        const mock = createMockClient({
+            query: (reference): unknown => {
+                if (reference === ADMIN_FUNCTIONS.getAlerts) {
+                    return { deliveries: [], rules: [errorRate], states: [state({ status: revision === T0 ? "firing" : "acked", updatedAt: revision })] };
+                }
+
+                // The write lands and moves the revision, as the shard does; no live push ever reaches this panel.
+                revision += 1000;
+
+                return { state: {} };
+            },
+        });
+
+        render(renderPanel(mock));
+        fireEvent.click(await screen.findByTestId("alerts-ack-error-spike-*"));
+        // Only a re-read can turn the row into an acknowledged one, which offers Reopen.
+        fireEvent.click(await screen.findByTestId("alerts-reopen-error-spike-*"));
+
+        await waitFor(() => {
+            expect(mock.query).toHaveBeenLastCalledWith(
+                expect.objectContaining({ __lunoraRef: ADMIN_FUNCTIONS.setAlertState }),
+                { revision: T0 + 1000, rule: "error-spike", status: "firing", subject: "*" },
+                expect.anything(),
+            );
+        });
+    });
+
+    it("reads the alerts again when the shard refuses an action as stale", async () => {
+        expect.assertions(2);
+
+        const mock = createMockClient({
+            query: (reference): unknown => {
+                if (reference === ADMIN_FUNCTIONS.getAlerts) {
+                    return { deliveries: [], rules: [errorRate], states: [state()] };
+                }
+
+                throw new Error("the incident changed since it was read; reload and decide again");
+            },
+        });
+
+        render(renderPanel(mock));
+        fireEvent.click(await screen.findByTestId("alerts-ack-error-spike-*"));
+
+        const refusal = await screen.findByTestId("alerts-action-error-error-spike-*");
+
+        expect(refusal.textContent).toContain("changed since");
+
+        await waitFor(() => {
+            expect(
+                mock.query.mock.calls.filter(([reference]) => (reference as { __lunoraRef: string }).__lunoraRef === ADMIN_FUNCTIONS.getAlerts),
+            ).toHaveLength(2);
+        });
+    });
+
     it("offers no action on an incident whose rule was removed, and says so", async () => {
         expect.assertions(3);
 
@@ -191,6 +281,24 @@ describe("alertsPanel", () => {
 
         expect(result.textContent).toContain("3");
         expect(mock.query).toHaveBeenCalledWith(expect.objectContaining({ __lunoraRef: ADMIN_FUNCTIONS.requeueParkedAlerts }), {}, expect.anything());
+    });
+
+    it("reads the alerts again after a requeue, so the requeued rows show as retrying", async () => {
+        expect.assertions(1);
+
+        const mock = createMockClient({
+            query: (reference): unknown => (reference === ADMIN_FUNCTIONS.getAlerts ? { deliveries: [], rules: [errorRate], states: [] } : { requeued: 2 }),
+        });
+
+        render(renderPanel(mock));
+        fireEvent.click(await screen.findByTestId("alerts-requeue-parked"));
+        await screen.findByTestId("alerts-requeue-result");
+
+        await waitFor(() => {
+            expect(
+                mock.query.mock.calls.filter(([reference]) => (reference as { __lunoraRef: string }).__lunoraRef === ADMIN_FUNCTIONS.getAlerts),
+            ).toHaveLength(2);
+        });
     });
 
     it("says nothing was parked when the requeue changed no row", async () => {

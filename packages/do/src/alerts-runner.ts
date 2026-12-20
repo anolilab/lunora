@@ -12,8 +12,16 @@
  *
  * Reaches the shard only through {@link AlertsRunnerHost}, so it is exercised without a Durable Object.
  */
-import type { AlertChannel, AlertChatProvider, AlertFiring, AlertFiringChannel, AlertRule, AlertsDefinition } from "@lunora/observability";
-import { closeRemovedAlertRules, deliverPendingAlerts, evaluateAlerts, nextAlertDeliveryAt, readAlertStates, registerAlertRules } from "@lunora/observability";
+import type { AlertChannel, AlertChatProvider, AlertFiring, AlertFiringChannel, AlertRule, AlertsDefinition, AlertSendOutcome } from "@lunora/observability";
+import {
+    ALERT_UNDELIVERABLE,
+    closeRemovedAlertRules,
+    deliverPendingAlerts,
+    evaluateAlerts,
+    nextAlertDeliveryAt,
+    readAlertStates,
+    registerAlertRules,
+} from "@lunora/observability";
 import type { SqlExec } from "@lunora/shard-engine";
 
 import { fnv1a64Hex } from "../../../shared/fnv1a";
@@ -38,6 +46,25 @@ const ALERTS_DELIVERY_BUDGET_MS = 10_000;
  * to bound a sink when the app has raised that timeout.
  */
 const ALERTS_SEND_TIMEOUT_MS = 5000;
+
+/**
+ * Longest chat message text, in UTF-16 units. Discord refuses a `content` over 2000 characters and Telegram a `text` over 4096; an
+ * `issue` firing carries the error's whole sample message (stored up to 4096), so one long message would be refused on every
+ * attempt, park, and never fire again. Under the smaller limit, with room for the headline's own markers.
+ */
+const ALERTS_CHAT_TEXT_MAX = 1900;
+
+/** `text` cut to {@link ALERTS_CHAT_TEXT_MAX}, ending in an ellipsis, never between the halves of a surrogate pair. */
+const clipChatText = (text: string): string => {
+    if (text.length <= ALERTS_CHAT_TEXT_MAX) {
+        return text;
+    }
+
+    const kept = text.slice(0, ALERTS_CHAT_TEXT_MAX - 1);
+    const last = kept.codePointAt(kept.length - 1) ?? 0;
+
+    return `${last >= 0xd8_00 && last <= 0xdb_ff ? kept.slice(0, -1) : kept}…`;
+};
 
 /** The receipt shape of `ctx.notify.chat` / `.webhook`: a send that did not throw may still have failed. */
 interface AlertNotifyReceipt {
@@ -128,7 +155,7 @@ const sendThrough = async (notify: AlertNotifyLike, channel: AlertChannel, firin
             ? await notify.chat({
                   // Alert text is written by the framework from error messages: never let a service parse it as markup.
                   plainText: true,
-                  text: `[${firing.severity}] ${firing.title}\n${firing.detail}`,
+                  text: clipChatText(`[${firing.severity}] ${firing.title}\n${firing.detail}`),
                   ...(channel.provider === undefined ? {} : { provider: channel.provider }),
                   ...(channel.to === undefined ? {} : { to: channel.to }),
               })
@@ -161,7 +188,12 @@ class AlertsRunner {
     /** Earliest time an outbox row is due. `undefined` is idle. Read from storage once, then kept by this runner, the only writer. */
     private nextDeliveryAt: number | undefined;
 
-    private polled = false;
+    /**
+     * An evaluation is owed whatever the activity: this instance has not ticked yet (the dirty flag does not survive an
+     * eviction), or the last evaluation failed, or a storage fault left what it queued unread. Cleared by a successful
+     * evaluation. `dirty` is only the record of activity, which waits for its armed wake.
+     */
+    private evaluationOwed = true;
 
     /** When the start-up registration was first attempted, while it has not succeeded. In memory: lost with an eviction, which registers afresh. */
     private registrationOwedFrom: number | undefined;
@@ -266,7 +298,7 @@ class AlertsRunner {
         }
 
         const now = this.host.now();
-        const evaluationDue = !this.polled || (this.dirty && (this.armedAt === undefined || this.armedAt <= now));
+        const evaluationDue = this.evaluationOwed || (this.dirty && (this.armedAt === undefined || this.armedAt <= now));
         const deliveryDue = this.nextDeliveryAt !== undefined && this.nextDeliveryAt <= now;
 
         if (!evaluationDue && !deliveryDue) {
@@ -289,9 +321,8 @@ class AlertsRunner {
                 try {
                     this.evaluate(sql, rules, now);
                 } catch (error) {
-                    // The host retries a throwing tier on its own schedule; that retry must still find the evaluation owed.
-                    this.dirty = true;
-                    // Held, not thrown: what the outbox already owes does not depend on a fresh evaluation succeeding.
+                    // Held, not thrown: what the outbox already owes does not depend on a fresh evaluation succeeding. The host
+                    // retries a throwing tier on its own schedule, and that retry finds the evaluation owed below.
                     evaluationFailure = { error };
                 }
             }
@@ -306,17 +337,17 @@ class AlertsRunner {
                 () => this.host.now() + ALERTS_SEND_TIMEOUT_MS <= deadline,
             );
 
-            if (report.delivered + report.failed > 0) {
+            if (report.delivered + report.failed + report.undeliverable > 0) {
                 this.host.changed();
             }
 
             this.nextDeliveryAt = nextAlertDeliveryAt(sql);
-            this.polled = evaluationFailure === undefined;
+            this.evaluationOwed = evaluationFailure !== undefined;
         } catch (error) {
             // A storage fault past the evaluation leaves `nextDeliveryAt` and `dirty` describing a world that no longer
             // holds: the firing the evaluation just queued is owed, yet neither says so. Forget the idle memo so the host's
             // retry wake evaluates and reads the outbox again instead of finding nothing due.
-            this.polled = false;
+            this.evaluationOwed = true;
 
             throw error;
         } finally {
@@ -419,11 +450,12 @@ class AlertsRunner {
      * ends within one {@link ALERTS_SEND_TIMEOUT_MS} however many channels it has, which is what keeps the tick
      * inside its budget. Throws when any channel did not take it, which is what makes the outbox retry; the retry
      * re-sends to every channel of the firing's stored route, so delivery is at-least-once and the webhook carries an
-     * `idempotency-key`. A
+     * `idempotency-key`. A firing with no channel left to send to (every stored one was removed or repointed, or the rule
+     * routes to none) is answered {@link ALERT_UNDELIVERABLE}, which the outbox records as such rather than as delivered. A
      * firing whose rule is gone is normally closed when the shard starts; one that gets here anyway is not
      * sent, and fails until the next start closes it.
      */
-    private async send(firing: AlertFiring): Promise<void> {
+    private async send(firing: AlertFiring): Promise<AlertSendOutcome> {
         const definition = this.host.definition();
         const rule = definition?.rules.find((candidate) => candidate.name === firing.ruleName);
 
@@ -431,14 +463,7 @@ class AlertsRunner {
             throw new Error("its rule is no longer declared");
         }
 
-        const notify = this.host.notify();
-
-        if (notify === undefined) {
-            throw new Error("no notification channel is available: declare lunora/notify.ts");
-        }
-
         const channels = definition.channels ?? {};
-        const shard = this.host.shardKey();
         // The channels the firing was queued for, not whatever the declaration lists now: a channel added since must not
         // receive an incident it was never configured for. One removed or repointed since (same name, other destination)
         // no longer is the recipient that was chosen, and is skipped.
@@ -447,6 +472,20 @@ class AlertsRunner {
 
             return channel !== undefined && fingerprintOf(channel) === fingerprint ? [{ channel, name }] : [];
         });
+
+        // Before the notify module is needed: with nobody to send to, a missing module is not what stops this firing.
+        if (targets.length === 0) {
+            return ALERT_UNDELIVERABLE;
+        }
+
+        const notify = this.host.notify();
+
+        if (notify === undefined) {
+            throw new Error("no notification channel is available: declare lunora/notify.ts");
+        }
+
+        const shard = this.host.shardKey();
+
         const outcomes = await Promise.all(
             targets.map(async ({ channel, name }) => {
                 try {
@@ -463,8 +502,10 @@ class AlertsRunner {
         if (failures.length > 0) {
             throw new Error(failures.join("; "));
         }
+
+        return undefined;
     }
 }
 
 export type { AlertNotifyLike, AlertNotifyReceipt, AlertsRunnerHost };
-export { ALERTS_DELIVERY_BUDGET_MS, ALERTS_SEND_TIMEOUT_MS, ALERTS_TICK_INTERVAL_MS, AlertsRunner };
+export { ALERTS_CHAT_TEXT_MAX, ALERTS_DELIVERY_BUDGET_MS, ALERTS_SEND_TIMEOUT_MS, ALERTS_TICK_INTERVAL_MS, AlertsRunner, clipChatText };

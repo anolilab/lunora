@@ -670,6 +670,36 @@ describe("alert admin RPCs", () => {
         expect(auditedOps()).toStrictEqual([]);
     });
 
+    it("still migrates the Issue triage table after a resolve rolled back on a shard that started with the old one", async () => {
+        expect.assertions(3);
+
+        const { hash } = await notifiedShard();
+
+        // The table as the previous release left it, met by a shard that has not opened it yet (a fresh storage handle).
+        harness.raw(`DROP TABLE "${ISSUE_STATE_TABLE}"`);
+        harness.raw(
+            `CREATE TABLE "${ISSUE_STATE_TABLE}" (hash TEXT PRIMARY KEY, status TEXT NOT NULL DEFAULT 'open', assignee TEXT, severity TEXT, updated_at REAL NOT NULL, updated_by TEXT)`,
+        );
+
+        const shard = new AlertingShard(stateOf(), defineAlerts({ channels: { ops: { kind: "chat" } }, rules: [issues, errorRate] }));
+
+        await shard.start();
+
+        issueWritesFail = true;
+
+        const refused = await setNewErrors(shard, hash, "resolved");
+
+        issueWritesFail = false;
+
+        // The Issue write failed after the transaction had added the column, and the rollback took the column back.
+        expect(refused.ok).toBe(false);
+
+        const retried = await setNewErrors(shard, hash, "resolved");
+
+        expect(retried.status).toBe(200);
+        await expect(statusOf(shard, "new-errors", hash)).resolves.toBe("resolved");
+    });
+
     it("leaves the incident and its Issue as they were when the Issue write of a reopen fails", async () => {
         expect.assertions(3);
 

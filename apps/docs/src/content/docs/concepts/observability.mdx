@@ -1029,10 +1029,16 @@ until the next tick that activity arms, which is also the one that notices the b
 
 **One incident, one notification.** An `issue` rule fires once for a new error issue and once more if it
 comes back after someone resolved it. Issues that already exist when a shard first learns about the rule are
-the backlog and notify nobody. An `errorRate` or `latencyP95` rule fires when the breach starts and repeats
+the backlog and notify nobody. An `issue` rule records every new issue at once, but only 10 of its firings fall due per minute: error messages that echo
+caller input make a new issue per distinct value, so a burst is spread over the next minutes, not sent as one flood.
+An `errorRate` or `latencyP95` rule fires when the breach starts and repeats
 only after `cooldownMs` (default one hour) while the breach lasts and nobody acknowledged it.
 
-**Delivery.** A firing is written to a durable outbox first. A send that fails (a refused or timed-out
+**Delivery.** A chat message is cut to 1900 characters, under Discord's 2000 limit (Telegram's is 4096), so one
+long error message cannot make every attempt refused; a webhook channel receives the whole detail. Chat text is
+sent as plain text: on Slack its `<`, `>` and `&` are escaped and on Discord no mention is parsed, so an error
+message that echoes `@everyone` or `<!channel>` pings nobody (Teams and Google Chat offer no such switch).
+A firing is written to a durable outbox first. A send that fails (a refused or timed-out
 channel, not only a thrown error) is retried after 30 seconds, doubling up to 30 minutes, and parked after 8
 attempts. Delivery is at-least-once: when one of several channels refuses, the retry sends to all of them
 again. The webhook channel carries an `idempotency-key` header (shard, rule, subject, time and channel, each
@@ -1055,9 +1061,16 @@ Closed incidents of a removed rule are forgotten at the first shard start more t
 the last rule, or deleting `lunora/alerts.ts`, does the same. A shard that has not restarted keeps the rules it
 started with.
 
-A delivery that is parked stays parked until someone puts it back: the Alerts page's **Requeue parked** button
-(or the `__lunora_admin__:requeueParkedAlerts` admin call) gives up to 100 parked deliveries, oldest first, a fresh
-attempt budget and wakes the shard to send them; press it again for more. The admin audit log records who did it.
+A firing is sent only to the channels it was queued for. When none of them is left (each was removed from
+`lunora/alerts.ts`, or points somewhere else since, or the rule lists `channels: []`) nothing is sent, and the
+delivery is shown as **undeliverable**, never as delivered. It does not retry by itself.
+
+A delivery that is parked or undeliverable stays so until someone puts it back: the Alerts page's **Requeue parked**
+button (or the `__lunora_admin__:requeueParkedAlerts` admin call) gives up to 100 of them, oldest first, a fresh
+attempt budget and wakes the shard to send them; press it again for more. A requeued undeliverable firing is sent to
+the rule's channels as declared now, so declare the channel first. A requeued parked one keeps its original channels,
+so repointing a channel and requeuing makes it undeliverable once; requeue again to send it to the channels declared
+now. The admin audit log records who did it.
 
 The Studio's **Alerts** page (under Observability) lists the rules, the incidents they notified and the recent
 deliveries, acknowledges, resolves or reopens an incident, and requeues parked deliveries; the `lunora_get_alerts` tool gives an agent the

@@ -3205,6 +3205,7 @@ const MESSAGE_IDS: readonly [
     "Delivery",
     "delivered",
     "dropped",
+    "undeliverable",
     "Alert",
     "Last error"
 ];

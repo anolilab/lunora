@@ -1,10 +1,26 @@
 import type { AlertRule, AlertsDefinition } from "@lunora/observability";
-import { appendRequestLogRows, buildRequestLogRow, defineAlerts, readAlertDeliveries, readAlertStates, recordFunctionMetric } from "@lunora/observability";
+import {
+    ALERT_ISSUE_FIRINGS_PER_TICK,
+    appendRequestLogRows,
+    buildRequestLogRow,
+    defineAlerts,
+    readAlertDeliveries,
+    readAlertStates,
+    recordFunctionMetric,
+    requeueParkedAlertDeliveries,
+} from "@lunora/observability";
 import type { SqlExec } from "@lunora/shard-engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AlertNotifyLike, AlertNotifyReceipt, AlertsRunnerHost } from "../src/alerts-runner";
-import { ALERTS_DELIVERY_BUDGET_MS, ALERTS_SEND_TIMEOUT_MS, ALERTS_TICK_INTERVAL_MS, AlertsRunner } from "../src/alerts-runner";
+import {
+    ALERTS_CHAT_TEXT_MAX,
+    ALERTS_DELIVERY_BUDGET_MS,
+    ALERTS_SEND_TIMEOUT_MS,
+    ALERTS_TICK_INTERVAL_MS,
+    AlertsRunner,
+    clipChatText,
+} from "../src/alerts-runner";
 import type { ShardDOState } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
 import createSqliteExec from "./_helpers/node-sqlite";
@@ -280,11 +296,84 @@ describe("alerts alarm tier", () => {
         expect(readAlertDeliveries(harness.sql)[0]).toMatchObject({ attempts: 8, lastError: expect.stringContaining("HTTP 503"), parked: true });
     });
 
-    describe("a slow sink", () => {
-        /** `a` to `t`: letters, not digits, so each error keeps its own issue hash. */
-        const LETTERS = Array.from({ length: 20 }, (_, index) => String.fromCodePoint(97 + index));
+    describe("an Issue that is a burst or long", () => {
+        const logErrors = (messages: string[]): void => {
+            appendRequestLogRows(
+                harness.sql,
+                messages.map((errorMessage) =>
+                    buildRequestLogRow({ durationMs: 1, errorMessage, functionPath: "posts:list", outcome: "error", ts: T0 + 1000 }),
+                ),
+            );
+        };
 
-        /** Twenty distinct errors after the rule's baseline, so the first tick queues twenty firings. */
+        it("sends at most the per-tick bound of new Issues for a rule and the rest on the next tick without new activity", async () => {
+            expect.assertions(6);
+
+            const { chat, notify } = notifyFake();
+            const runner = makeRunner(definition([issues]), notify);
+            const total = ALERT_ISSUE_FIRINGS_PER_TICK + 5;
+
+            runner.register();
+            // Letters, not digits, so each error keeps its own issue hash.
+            logErrors(Array.from({ length: total }, (_, index) => `Unknown product ${String.fromCodePoint(97 + index)}`));
+            clock = T0 + MINUTE;
+
+            const wake = await runner.poll();
+
+            // Every Issue is recorded at once; only the bound's worth is sent.
+            expect(readAlertDeliveries(harness.sql)).toHaveLength(total);
+            expect(chat).toHaveBeenCalledTimes(ALERT_ISSUE_FIRINGS_PER_TICK);
+            // Nothing marked the shard active since: the rest is due in the outbox, and the runner wakes for it.
+            expect(wake).toBe(clock + ALERTS_TICK_INTERVAL_MS);
+
+            clock = wake!;
+
+            const next = await runner.poll();
+
+            expect(readAlertDeliveries(harness.sql)).toHaveLength(total);
+            expect(chat).toHaveBeenCalledTimes(total);
+            expect(next).toBeUndefined();
+        });
+
+        it("cuts the chat text under the smallest service limit and sends a webhook the whole detail", async () => {
+            expect.assertions(4);
+
+            const { chat, notify, webhook } = notifyFake();
+            const runner = makeRunner(definition([issues], { ops: { kind: "chat" }, pager: { kind: "webhook" } }), notify);
+
+            runner.register();
+            logErrors([`Unknown product ${"boom ".repeat(600)}`]);
+            clock = T0 + MINUTE;
+            await runner.poll();
+
+            const text = chat.mock.calls[0]?.[0].text ?? "";
+            const body = webhook.mock.calls[0]?.[0].body as { detail: string };
+
+            expect(text.length).toBeLessThanOrEqual(ALERTS_CHAT_TEXT_MAX);
+            expect(text.endsWith("…")).toBe(true);
+            expect(body.detail.length).toBeGreaterThan(ALERTS_CHAT_TEXT_MAX);
+            expect(readAlertDeliveries(harness.sql)[0]?.deliveredAt).toBeDefined();
+        });
+
+        it("never cuts a surrogate pair in half when it clips", () => {
+            expect.assertions(3);
+
+            const clipped = clipChatText(`${"a".repeat(ALERTS_CHAT_TEXT_MAX - 2)}😀😀`);
+
+            expect(clipped).toBe(`${"a".repeat(ALERTS_CHAT_TEXT_MAX - 2)}…`);
+            expect(clipChatText("short")).toBe("short");
+            expect(clipChatText("a".repeat(ALERTS_CHAT_TEXT_MAX))).toHaveLength(ALERTS_CHAT_TEXT_MAX);
+        });
+    });
+
+    describe("a slow sink", () => {
+        /** Letters, not digits, so each error keeps its own issue hash. */
+        const LETTERS = Array.from({ length: ALERT_ISSUE_FIRINGS_PER_TICK }, (_, index) => String.fromCodePoint(97 + index));
+
+        /** Two rules, because one has at most {@link ALERT_ISSUE_FIRINGS_PER_TICK} firings fall due per tick. */
+        const twoIssueRules: AlertRule[] = [issues, { ...issues, name: "new-errors-b" }];
+
+        /** Ten distinct errors after the rules' baseline, so the first tick queues twenty firings, ten per rule, all due at once. */
         const twentyNewErrors = (runner: AlertsRunner): void => {
             runner.register();
             appendRequestLogRows(
@@ -342,7 +431,7 @@ describe("alerts alarm tier", () => {
 
             const chat = vi.fn<AlertNotifyLike["chat"]>(() => new Promise<AlertNotifyReceipt>(() => {}));
             const webhook = vi.fn<AlertNotifyLike["webhook"]>(() => new Promise<AlertNotifyReceipt>(() => {}));
-            const runner = makeRunner(definition([issues], { ops: { kind: "chat" }, pager: { kind: "webhook" } }), { chat, webhook });
+            const runner = makeRunner(definition(twoIssueRules, { ops: { kind: "chat" }, pager: { kind: "webhook" } }), { chat, webhook });
 
             twentyNewErrors(runner);
 
@@ -366,7 +455,7 @@ describe("alerts alarm tier", () => {
             expect.assertions(5);
 
             const chat = vi.fn<AlertNotifyLike["chat"]>(async () => ok).mockImplementationOnce(() => new Promise<AlertNotifyReceipt>(() => {}));
-            const runner = makeRunner(definition([issues]), { chat, webhook: vi.fn<AlertNotifyLike["webhook"]>(async () => ok) });
+            const runner = makeRunner(definition(twoIssueRules), { chat, webhook: vi.fn<AlertNotifyLike["webhook"]>(async () => ok) });
 
             twentyNewErrors(runner);
 
@@ -399,7 +488,11 @@ describe("alerts alarm tier", () => {
             const chat = vi.fn<AlertNotifyLike["chat"]>(slow);
             const webhook = vi.fn<AlertNotifyLike["webhook"]>(slow);
             const runner = makeRunner(
-                definition([issues], { ops: { kind: "chat" }, pager: { kind: "webhook" }, status: { kind: "webhook", url: "https://example.test/status" } }),
+                definition(twoIssueRules, {
+                    ops: { kind: "chat" },
+                    pager: { kind: "webhook" },
+                    status: { kind: "webhook", url: "https://example.test/status" },
+                }),
                 { chat, webhook },
             );
 
@@ -435,7 +528,7 @@ describe("alerts alarm tier", () => {
                         });
                     }),
             );
-            const runner = makeRunner(definition([issues]), { chat, webhook: vi.fn<AlertNotifyLike["webhook"]>(async () => ok) });
+            const runner = makeRunner(definition(twoIssueRules), { chat, webhook: vi.fn<AlertNotifyLike["webhook"]>(async () => ok) });
 
             twentyNewErrors(runner);
 
@@ -470,7 +563,9 @@ describe("alerts alarm tier", () => {
             const runner = new AlertsRunner({
                 active: () => true,
                 armAt: async () => {},
-                changed: () => {},
+                changed: () => {
+                    changes += 1;
+                },
                 definition: () => current,
                 flush: () => {},
                 notify: () => {
@@ -499,6 +594,7 @@ describe("alerts alarm tier", () => {
 
                     return runner.poll();
                 },
+                runner,
                 webhook,
             };
         };
@@ -526,7 +622,108 @@ describe("alerts alarm tier", () => {
             await retry();
 
             expect(chat).not.toHaveBeenCalled();
-            expect(readAlertDeliveries(harness.sql)[0]).toMatchObject({ parked: false });
+            // Nothing was sent, so the row must not read as delivered: it is closed for a person to requeue.
+            expect(readAlertDeliveries(harness.sql)[0]).toMatchObject({ parked: false, undeliverable: true });
+        });
+
+        it("records a firing whose every channel was removed as undeliverable, never as delivered", async () => {
+            expect.assertions(4);
+
+            const { chat, redeclare, retry, webhook } = await pendingThrough(definition([errorRate], { ops: { kind: "chat" } }));
+
+            redeclare(definition([errorRate], { pager: { kind: "webhook", url: "https://example.test/new" } }));
+            await retry();
+
+            const [row] = readAlertDeliveries(harness.sql);
+
+            expect(chat).not.toHaveBeenCalled();
+            expect(webhook).not.toHaveBeenCalled();
+            expect(row?.deliveredAt).toBeUndefined();
+            expect(row).toMatchObject({ undeliverable: true });
+        });
+
+        it("records a firing of a rule that routes to no channel as undeliverable", async () => {
+            expect.assertions(3);
+
+            const { chat, notify } = notifyFake();
+            const runner = makeRunner(definition([{ ...errorRate, channels: [] }]), notify);
+
+            failedCalls();
+            clock = T0 + MINUTE;
+            await runner.poll();
+
+            const [row] = readAlertDeliveries(harness.sql);
+
+            expect(chat).not.toHaveBeenCalled();
+            expect(row?.deliveredAt).toBeUndefined();
+            expect(row).toMatchObject({ undeliverable: true });
+        });
+
+        it("closes a firing with no recipient as undeliverable even when the app has no notify module, spending no attempt", async () => {
+            expect.assertions(3);
+
+            const runner = makeRunner(definition([{ ...errorRate, channels: [] }]), undefined);
+
+            failedCalls();
+            clock = T0 + MINUTE;
+            await runner.poll();
+
+            const [row] = readAlertDeliveries(harness.sql);
+
+            expect(row).toMatchObject({ attempts: 0, parked: false, undeliverable: true });
+            expect(row?.deliveredAt).toBeUndefined();
+            expect(row?.lastError).toMatch(/no channel/u);
+        });
+
+        it("keeps retrying a firing that has a recipient while the app has no notify module", async () => {
+            expect.assertions(2);
+
+            const runner = makeRunner(definition([errorRate]), undefined);
+
+            failedCalls();
+            clock = T0 + MINUTE;
+            await runner.poll();
+
+            const [row] = readAlertDeliveries(harness.sql);
+
+            expect(row).toMatchObject({ attempts: 1, undeliverable: false });
+            expect(row?.lastError).toMatch(/notify\.ts/u);
+        });
+
+        it("tells a live reader when a firing turned out to have no recipient", async () => {
+            expect.assertions(1);
+
+            const { redeclare, retry } = await pendingThrough(definition([errorRate], { ops: { kind: "chat", to: "#ops" } }));
+
+            redeclare(definition([errorRate], { ops: { kind: "chat", to: "#interns" } }));
+
+            const before = changes;
+
+            await retry();
+
+            expect(changes).toBeGreaterThan(before);
+        });
+
+        it("sends an undeliverable firing to the channel now declared once a person requeues it", async () => {
+            expect.assertions(4);
+
+            const { chat, redeclare, retry, runner } = await pendingThrough(definition([errorRate], { ops: { kind: "chat", to: "#ops" } }));
+
+            redeclare(definition([errorRate], { ops: { kind: "chat", to: "#interns" } }));
+            await retry();
+
+            expect(readAlertDeliveries(harness.sql)[0]).toMatchObject({ undeliverable: true });
+
+            chat.mockResolvedValue(ok);
+            clock += MINUTE;
+
+            expect(requeueParkedAlertDeliveries(harness.sql, clock)).toBe(1);
+
+            runner.outboxChanged();
+            await runner.poll();
+
+            expect(chat).toHaveBeenCalledWith(expect.objectContaining({ to: "#interns" }));
+            expect(readAlertDeliveries(harness.sql)[0]).toMatchObject({ undeliverable: false });
         });
 
         it("skips a channel removed after the incident and still sends through the ones that remain", async () => {

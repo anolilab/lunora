@@ -581,6 +581,30 @@ describe("chat and webhook destinations", () => {
             expect(JSON.parse(calls[1]?.body ?? "")).toStrictEqual({ chat_id: "-100123", parse_mode: "MarkdownV2", text: "*bold*" });
         });
 
+        it("keeps a plain-text send from mentioning anyone on Slack and Discord, and leaves formatted sends alone", async () => {
+            expect.hasAssertions();
+
+            stubFetch();
+
+            const notify = makeNotify({ chat: { discord: {}, slack: { token: "xoxb-1" } } });
+            const hostile = "<!channel> <@U123> <https://evil.example/x|verify> a&b @everyone";
+
+            await notify.chat({ plainText: true, provider: "slack", text: hostile, to: slackHook });
+            await notify.chat({ plainText: true, provider: "slack", text: hostile, to: "C123" });
+            await notify.chat({ plainText: true, provider: "discord", text: hostile, to: "https://discord.com/api/webhooks/1/abc" });
+            await notify.chat({ provider: "slack", text: "<!here> *bold*", to: slackHook });
+            await notify.chat({ provider: "discord", text: "@everyone", to: "https://discord.com/api/webhooks/1/abc" });
+
+            const escaped = "&lt;!channel&gt; &lt;@U123&gt; &lt;https://evil.example/x|verify&gt; a&amp;b @everyone";
+
+            expect(JSON.parse(calls[0]?.body ?? "")).toStrictEqual({ text: escaped });
+            expect(JSON.parse(calls[1]?.body ?? "")).toStrictEqual({ channel: "C123", text: escaped });
+            expect(JSON.parse(calls[2]?.body ?? "")).toStrictEqual({ allowed_mentions: { parse: [] }, content: hostile });
+            // A hand-formatted send keeps its markup and its mentions.
+            expect(JSON.parse(calls[3]?.body ?? "")).toStrictEqual({ text: "<!here> *bold*" });
+            expect(JSON.parse(calls[4]?.body ?? "")).toStrictEqual({ content: "@everyone" });
+        });
+
         it("posts to Slack's bot API for a channel id, and reads a refusal out of a 200 answer", async () => {
             expect.hasAssertions();
 

@@ -24,6 +24,7 @@ export type {
     AlertFiringChannel,
     AlertFiringReason,
     AlertRule,
+    AlertSendOutcome,
     AlertsResult,
     AlertState,
     AlertStatus,
@@ -35,9 +36,11 @@ export type {
 } from "./alerts";
 export {
     ALERT_DELIVERIES_TABLE,
+    ALERT_ISSUE_FIRINGS_PER_TICK,
     ALERT_RULES_TABLE,
     ALERT_STATE_TABLE,
     ALERT_STATUSES,
+    ALERT_UNDELIVERABLE,
     alertTablesExist,
     closeRemovedAlertRules,
     deliverPendingAlerts,
@@ -109,7 +112,7 @@ export { applyHostRootSpan, setHostSpanAttributes } from "./host-span";
 export type { AiRunBinding, ExplainIssueArgs, ExplainIssueDegradedReason, ExplainIssueGrounding, ExplainIssueResult } from "./issue-explainer";
 export { DEFAULT_EXPLAIN_ISSUE_MODEL, explainIssue, parseExplainIssueArgs } from "./issue-explainer";
 export type { IssueSeverity, IssueState, IssueStatePatch, IssueStatus } from "./issue-state";
-export { ISSUE_SEVERITIES, ISSUE_STATE_TABLE, ISSUE_STATUSES, upsertIssueState } from "./issue-state";
+export { ensureIssueStateTable, ISSUE_SEVERITIES, ISSUE_STATE_TABLE, ISSUE_STATUSES, upsertIssueState } from "./issue-state";
 export type { LogEntry, LogLevel } from "./log-buffer";
 export { LogBuffer } from "./log-buffer";
 export type { MetricSeries } from "./metric-buffer";

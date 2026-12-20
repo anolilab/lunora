@@ -141,7 +141,10 @@ There are three rule kinds, each with a `name` and a `severity`
 - `issue` fires for an error issue that is new, or that regressed after someone
   resolved it. It never fires for an ignored issue. Issues that already existed
   when the rule came to exist on the shard are recorded without a notification, so
-  adding the rule does not announce the backlog.
+  adding the rule does not announce the backlog. Every new Issue is recorded at once, but at most
+  `ALERT_ISSUE_FIRINGS_PER_TICK` (10) firings per rule fall due in one evaluation interval: the rest are queued
+  one interval further out each, so a burst of distinct errors (an error that echoes a caller's input) reaches
+  the channel a few at a time and none waits on the request log still holding its error.
 - `errorRate` fires when failed calls divided by calls over the last `windowMs` is
   at least `threshold` (a fraction in `(0, 1]`). The window must hold `minCalls`
   calls (default 10), so one failure in a quiet minute is not a 100% error rate.
@@ -162,6 +165,17 @@ incident's `updatedAt` as it was read (its revision); an incident that changed s
 answers `stale` and changes nothing, so a decision taken on an old state never lands on a
 newer one under the same rule and subject.
 
+Whether an error is a regression is decided by the Issue's stored resolve time (`resolvedAt`
+on `IssueState`, the `resolved_at` column of `__lunora_issue_state__`), not by `updatedAt`: an
+assign writes `open` and moves `updatedAt`, but it keeps the resolve time, so an error logged
+after a resolve still notifies once when the Issue was assigned before the next evaluation.
+Ignoring an Issue, or reopening it through `setAlertStatus`, forgets the resolve. A table
+written before the column existed gains it when it is next opened; its rows read as before (a
+`resolved` row dates its resolve by `updatedAt`, any other row has none), so an upgrade notifies
+nothing by itself. One consequence: reopening a resolved Issue from the Issues panel (an assign)
+and then seeing it error again notifies it once as regressed, because the last notification
+predates the resolve.
+
 `route` names the channels a rule's firings go to (a name, a kind and a digest of the
 destination, never the url). Each firing is stored with that answer in `firing.channels`, and a
 sender should deliver to those channels only: one declared after the incident, or repointed
@@ -173,11 +187,15 @@ untouched, with no attempt counted, so the caller can bound a tick with its own 
 `send` that throws is contained: the row is retried after 30 seconds, doubling up
 to 30 minutes, and parked after 8 attempts (`requeueParkedAlertDeliveries(sql, now)` puts
 up to 100 parked rows back, oldest first, and returns how many it changed). It never throws for a sender failure, so it cannot fail a
-request or the tick that calls it. The outbox keeps the newest 500 rows that are
+request or the tick that calls it. A `send` that answers `ALERT_UNDELIVERABLE` (it had no
+recipient for the firing: every channel on the firing's route is gone, or the rule routes to none)
+closes the row as `undeliverable` instead of delivered; it spends no attempt and is not retried.
+`requeueParkedAlertDeliveries` puts it back too, without its stored route, so the next send
+resolves the channels declared at that time; a parked row keeps its route. The outbox keeps the newest 500 rows that are
 delivered or parked and never trims one still waiting to be sent; the error text of
 a failing sender is cut to 300 characters. An issue incident whose issue left the request log
 more than 30 days ago is forgotten. `readAlertStates` and `readAlertDeliveries`
-list the incidents and the recent firings.
+list the most recently changed 500 incidents and the recent firings.
 
 Each shard evaluates its own data, so one incident that spans several shards
 notifies once per shard.

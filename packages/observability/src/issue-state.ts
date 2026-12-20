@@ -48,11 +48,19 @@ interface IssueState {
     assignee?: string;
     /** Stable 16-char fingerprint hash — the same key `readErrorIssues` folds on. */
     hash: string;
+
+    /**
+     * Wall-clock millis a person last resolved the Issue. Unlike {@link IssueState.updatedAt} it survives the implicit reopen of an
+     * assign, so an error logged after the resolve is still a regression however the Issue was handled since. Absent when it was
+     * never resolved, and for a row written before the column existed that is not currently `resolved`: those fall back to
+     * `updatedAt` while `status` is `resolved`, which is what the evaluator compared before.
+     */
+    resolvedAt?: number;
     /** Developer-tagged severity; absent when untriaged. */
     severity?: IssueSeverity;
     /** Current triage status. */
     status: IssueStatus;
-    /** Wall-clock millis the status was last changed — compared against an Issue's `lastSeen` to detect a regression. */
+    /** Wall-clock millis the status was last written — compared against an Issue's `lastSeen` to detect a regression. */
     updatedAt: number;
     /** Acting userId that last changed the state, when known. */
     updatedBy?: string;
@@ -61,6 +69,8 @@ interface IssueState {
 /** Patch applied by an admin write; every field is optional so a caller can change one facet at a time. */
 interface IssueStatePatch {
     assignee?: null | string;
+    /** Forget the recorded resolve: a person reopened the Issue on purpose, so an error after it is not news. */
+    forgetResolve?: boolean;
     severity?: IssueSeverity | null;
     status?: IssueStatus;
 }
@@ -74,12 +84,23 @@ const ISSUE_SEVERITIES: ReadonlyArray<IssueSeverity> = ["critical", "high", "low
 /** Coalesce an absent value to the SQL-NULL bind (a real `null` clear is preserved). */
 const orNull = <T>(value: null | T | undefined): null | T => value ?? SQL_NULL;
 
+/** Handles whose table is known to have every column, so the read and write paths pay the schema check once. */
+const ensuredHandles = new WeakSet<SqlExec>();
+
 /**
  * Create the issue-state table. `hash` is the primary key (one state row per
- * Issue fingerprint); `assignee`/`severity`/`updated_by` are nullable. Idempotent
- * so the read and write paths can both call it defensively.
+ * Issue fingerprint); `assignee`/`severity`/`updated_by`/`resolved_at` are nullable.
+ * Idempotent so the read and write paths can both call it defensively.
+ *
+ * `resolved_at` was added after the table first shipped, and `CREATE TABLE IF NOT EXISTS` leaves an
+ * existing table alone, so the column is added to it here. Existing rows keep `NULL`, which reads as
+ * "no recorded resolve" and falls back to `updated_at` for a `resolved` row.
  */
 const ensureIssueStateTable = (sql: SqlExec): void => {
+    if (ensuredHandles.has(sql)) {
+        return;
+    }
+
     runSql(
         sql,
         `CREATE TABLE IF NOT EXISTS "${ISSUE_STATE_TABLE}" (
@@ -88,26 +109,48 @@ const ensureIssueStateTable = (sql: SqlExec): void => {
             assignee TEXT,
             severity TEXT,
             updated_at REAL NOT NULL,
-            updated_by TEXT
+            updated_by TEXT,
+            resolved_at REAL
         )`,
     );
+
+    const columns = runSql<{ name: string }>(sql, `PRAGMA table_info("${ISSUE_STATE_TABLE}")`).toArray();
+
+    if (!columns.some((column) => column.name === "resolved_at")) {
+        runSql(sql, `ALTER TABLE "${ISSUE_STATE_TABLE}" ADD COLUMN resolved_at REAL`);
+    }
+
+    ensuredHandles.add(sql);
 };
 
 /** One raw state row as stored; column names are snake_case, values nullable. */
 interface IssueStateRow {
     assignee: null | string;
     hash: string;
+    resolved_at: null | number;
     severity: null | string;
     status: string;
     updated_at: number;
     updated_by: null | string;
 }
 
+const STATE_COLUMNS = "hash, status, assignee, severity, updated_at, updated_by, resolved_at";
+
+/** The resolve time of a row: the recorded one, or for a row from before the column the status time of a `resolved` row. */
+const resolvedAtOf = (row: IssueStateRow): { resolvedAt?: number } => {
+    if (row.resolved_at !== null) {
+        return { resolvedAt: row.resolved_at };
+    }
+
+    return row.status === "resolved" ? { resolvedAt: row.updated_at } : {};
+};
+
 /** Hydrate a raw row into an {@link IssueState}, dropping the SQL nulls. */
 const hydrate = (row: IssueStateRow): IssueState => {
     return {
         ...(row.assignee === null ? {} : { assignee: row.assignee }),
         hash: row.hash,
+        ...resolvedAtOf(row),
         ...(row.severity === null ? {} : { severity: row.severity as IssueSeverity }),
         status: row.status as IssueStatus,
         updatedAt: row.updated_at,
@@ -139,11 +182,7 @@ const readIssueStates = (sql: SqlExec, hashes: ReadonlyArray<string>, options: {
     for (let start = 0; start < hashes.length; start += batch) {
         const slice = hashes.slice(start, start + batch);
         const placeholders = slice.map(() => "?").join(", ");
-        const rows = runSql<IssueStateRow>(
-            sql,
-            `SELECT hash, status, assignee, severity, updated_at, updated_by FROM "${ISSUE_STATE_TABLE}" WHERE hash IN (${placeholders})`,
-            ...slice,
-        ).toArray();
+        const rows = runSql<IssueStateRow>(sql, `SELECT ${STATE_COLUMNS} FROM "${ISSUE_STATE_TABLE}" WHERE hash IN (${placeholders})`, ...slice).toArray();
 
         for (const row of rows) {
             states.set(row.hash, hydrate(row));
@@ -174,23 +213,31 @@ const upsertIssueState = (sql: SqlExec, hash: string, patch: IssueStatePatch, up
     const severity = orNull(patch.severity);
     const clearSeverity = patch.severity === null ? 1 : 0;
     const actor = orNull(updatedBy);
+    // A resolve dates itself; an ignore or an explicit forget drops it; anything else (an assign's implicit reopen, a
+    // severity edit) leaves it, because an error after the resolve is a regression whatever was done to the Issue since. A
+    // row resolved before the column existed has none recorded, so the first write after the upgrade takes it from the
+    // status time that row still holds (the SET list reads the row as it was) before an assign can overwrite that.
+    const resolvedAt = patch.status === "resolved" ? updatedAt : SQL_NULL;
+    const clearResolvedAt = patch.status === "ignored" || patch.forgetResolve === true ? 1 : 0;
 
     runSql(
         sql,
-        `INSERT INTO "${ISSUE_STATE_TABLE}" (hash, status, assignee, severity, updated_at, updated_by)
-         VALUES (?, COALESCE(?, 'open'), ?, ?, ?, ?)
+        `INSERT INTO "${ISSUE_STATE_TABLE}" (hash, status, assignee, severity, updated_at, updated_by, resolved_at)
+         VALUES (?, COALESCE(?, 'open'), ?, ?, ?, ?, ?)
          ON CONFLICT(hash) DO UPDATE SET
             status = COALESCE(?, status),
             assignee = CASE WHEN ? = 1 THEN NULL ELSE COALESCE(?, assignee) END,
             severity = CASE WHEN ? = 1 THEN NULL ELSE COALESCE(?, severity) END,
             updated_at = COALESCE(?, updated_at),
-            updated_by = ?`,
+            updated_by = ?,
+            resolved_at = CASE WHEN ? = 1 THEN NULL ELSE COALESCE(?, resolved_at, CASE WHEN status = 'resolved' THEN updated_at END) END`,
         hash,
         status,
         assignee,
         severity,
         updatedAt,
         actor,
+        resolvedAt,
         status,
         clearAssignee,
         assignee,
@@ -200,13 +247,11 @@ const upsertIssueState = (sql: SqlExec, hash: string, patch: IssueStatePatch, up
         // that leaves the status alone must not move it past that error.
         patch.status === undefined ? SQL_NULL : updatedAt,
         actor,
+        clearResolvedAt,
+        resolvedAt,
     );
 
-    const [row] = runSql<IssueStateRow>(
-        sql,
-        `SELECT hash, status, assignee, severity, updated_at, updated_by FROM "${ISSUE_STATE_TABLE}" WHERE hash = ?`,
-        hash,
-    ).toArray();
+    const [row] = runSql<IssueStateRow>(sql, `SELECT ${STATE_COLUMNS} FROM "${ISSUE_STATE_TABLE}" WHERE hash = ?`, hash).toArray();
 
     // The row was just written, so it exists; fall back to a synthesized state
     // defensively rather than asserting non-null.

@@ -176,7 +176,7 @@ const ALERTS_OUTPUT_SCHEMA: ToolInputSchema = {
     properties: {
         deliveries: {
             description:
-                "Recent firings, newest first, with their delivery state: { firing, attempts, deliveredAt?, parked, dropped, lastError?, … }; `dropped` means its rule was removed before it was sent.",
+                "Recent firings, newest first, with their delivery state: { firing, attempts, deliveredAt?, parked, dropped, undeliverable, lastError?, … }; `dropped` means its rule was removed before it was sent, `undeliverable` that no channel it was queued for was left to send to (nothing was sent).",
             type: "array",
         },
         incidents: { description: "Incidents the rules notified, newest first: { ruleName, subject, status, firedCount, lastNotifiedAt, … }.", type: "array" },
