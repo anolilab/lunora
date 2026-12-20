@@ -95,7 +95,7 @@ Both local modes keep the live subscription open and opt the query in with `mirr
 replica is fed by the frames of a subscribed query: a hook that only read it would stay at whatever an
 earlier session saved. A client without `localReplica`, and every server render, read no local rows:
 `"local"` is `undefined` and `"local-then-network"` falls back to the network value. A client without
-the option reports that, once per hook, through `onError` when one is given.
+the option also reports that through `onError`, when one is given, each time a hook opens its binding.
 
 The rows are what SQLite stored, and the hook's type says so (`LocalRowsOf` of the query's result):
 a boolean is `0` or `1`, a nested object or array is JSON text, a missing value is `null`, and the
