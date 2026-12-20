@@ -3,8 +3,9 @@
  * a firing reaches `ctx.notify`.
  *
  * `@lunora/observability` owns the rules, the evaluator and the delivery outbox; this module owns the
- * schedule. The tier is armed by activity: a metric flush marks the shard dirty and arms the shared poll
- * alarm one metric bucket out (see {@link AlertsRunner.markActive}), and the tick that wakes evaluates and delivers. An idle shard (nothing
+ * schedule. The tier is armed by activity: a call entering the metric buffer, a metric flush or a persisted
+ * container error marks the shard dirty and arms the shared poll alarm one metric bucket out (see
+ * {@link AlertsRunner.markActive}), and the tick that wakes evaluates and delivers. An idle shard (nothing
  * dirty, nothing queued) answers `undefined`, so it arms nothing and runs no SQL. A rule that is still
  * breached once traffic stops stays `firing` until the next tick that activity arms; that tick is also
  * what observes the clear.

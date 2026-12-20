@@ -164,6 +164,16 @@ describe("alerts gating", () => {
             'import { defineAlerts } from "./observe.js";\n\nexport default defineAlerts({ rules: [] });\n',
             { "observe.ts": 'export { defineAlerts } from "@lunora/observability";\n' },
         ],
+        [
+            "a barrel that imports it and exports it again",
+            'import { defineAlerts } from "./observe.js";\n\nexport default defineAlerts({ rules: [] });\n',
+            { "observe.ts": 'import { defineAlerts } from "@lunora/observability";\n\nexport { defineAlerts };\n' },
+        ],
+        [
+            "a barrel that exports it under another name",
+            'import { alerts } from "./observe.js";\n\nexport default alerts({ rules: [] });\n',
+            { "observe.ts": 'import { defineAlerts as alerts } from "lunorash/observability";\n\nexport { alerts };\n' },
+        ],
     ])(
         "wires a defineAlerts reached through %s",
         (_label, body, modules) => {

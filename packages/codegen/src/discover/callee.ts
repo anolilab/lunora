@@ -191,8 +191,9 @@ const callsServerFactory = (call: CallExpression, exportName: string): boolean =
 const MAX_REEXPORT_HOPS = 4;
 
 /**
- * Whether the module `sourceFile` exports `exportedName` as the factory `exportName` of a module `accepts` names, by
- * re-exporting it (`export { x } from`, `export * from`), directly or through another of the project's own modules.
+ * Whether the module `sourceFile` exports `exportedName` as the factory `exportName` of a module `accepts` names:
+ * by re-exporting it (`export { x } from`, `export * from`), or by exporting an import of it (`import { x } from
+ * "..."; export { x }`), directly or through another of the project's own modules.
  */
 const exportsFactory = (
     sourceFile: SourceFile,
@@ -207,19 +208,20 @@ const exportsFactory = (
 
     return sourceFile.getExportDeclarations().some((declaration) => {
         const specifier = declaration.getModuleSpecifierValue();
-
-        if (specifier === undefined) {
-            return false;
-        }
-
         const forwarded = declaration.getModuleSpecifierSourceFile();
-        const reaches = (name: string): boolean =>
-            accepts(specifier) ? name === exportName : forwarded !== undefined && exportsFactory(forwarded, name, exportName, accepts, hops + 1);
+        const reaches = (name: string): boolean => {
+            if (specifier === undefined) {
+                // eslint-disable-next-line @typescript-eslint/no-use-before-define -- mutual recursion with `bindsFactory`: a local export names a binding of this file
+                return bindsFactory(sourceFile, name, exportName, accepts, hops + 1);
+            }
+
+            return accepts(specifier) ? name === exportName : forwarded !== undefined && exportsFactory(forwarded, name, exportName, accepts, hops + 1);
+        };
         const named = declaration.getNamedExports();
 
         // `export * from` passes every name through unchanged.
         if (named.length === 0) {
-            return declaration.getNamespaceExport() === undefined && reaches(exportedName);
+            return specifier !== undefined && declaration.getNamespaceExport() === undefined && reaches(exportedName);
         }
 
         return named.some((exported) => (exported.getAliasNode()?.getText() ?? exported.getName()) === exportedName && reaches(exported.getName()));

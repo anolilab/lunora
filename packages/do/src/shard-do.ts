@@ -9730,7 +9730,7 @@ abstract class ShardDO {
         // when nothing was queued (non-sourced DOs, or a steady-state tick).
         await this.flushChangedTables();
 
-        // Alert rules share the alarm too. Armed by a metric flush and idle (`undefined`, no SQL) otherwise. They
+        // Alert rules share the alarm too. Armed by activity (see `AlertsRunner.markActive`) and idle (`undefined`, no SQL) otherwise. They
         // run after the flush above because delivery awaits the network: a slow sink must not hold back the pokes
         // for the tables the tiers above just wrote. What the tier changed is flushed on its own.
         const nextAlertsDueAt = await pollTier("alerts:poll", async () => this.pollAlerts());

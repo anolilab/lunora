@@ -1,18 +1,17 @@
-import { join, relative } from "node:path";
+import { join } from "node:path";
 
 import type { AdvisorAlerts } from "@lunora/advisor";
 import type { CallExpression, Node as TsNode, Project } from "ts-morph";
 import { Node } from "ts-morph";
 
-import { declaresRootModule, defaultExportDeclaration, propertyInitializer, unwrapExpression } from "./ast";
+import { isObservabilityModule } from "../module-specifiers";
+import { declaresRootModule, defaultExportDeclaration, lunoraRelativePath, propertyInitializer, unwrapExpression } from "./ast";
 import { callsPackageFactory } from "./callee";
 import { catalogCallOf } from "./functions/internal/event-catalog";
 import { staticPropertyName } from "./property-name";
 
 /** The only file an app declares its alert rules in. */
 const ALERTS_FILENAME = "alerts.ts";
-
-const SOURCE_EXTENSION = /\.[cm]?[jt]sx?$/u;
 
 /** What {@link discoverAlerts} reads; the function paths and notify presence are the caller's to add. */
 type DiscoveredAlerts = Omit<AdvisorAlerts, "functionPaths" | "hasNotify">;
@@ -23,15 +22,12 @@ const stringOf = (node: TsNode | undefined): string | undefined => {
     return value !== undefined && (Node.isStringLiteral(value) || Node.isNoSubstitutionTemplateLiteral(value)) ? value.getLiteralText() : undefined;
 };
 
-/** The specifiers `defineAlerts` is imported from: the package, or the umbrella's subpath. */
-const OBSERVABILITY_MODULES = new Set(["@lunora/observability", "lunorash/observability"]);
-
 /**
  * Whether `call` is `@lunora/observability`'s `defineAlerts`, proven by its import (an alias, a namespace member
  * and a re-export through the app's own module count). A function of that name declared or imported from anywhere
  * else is no declaration, and wiring it would hand the shard a value that is not an `AlertsDefinition`.
  */
-const isDefineAlertsCall = (call: CallExpression): boolean => callsPackageFactory(call, "defineAlerts", (specifier) => OBSERVABILITY_MODULES.has(specifier));
+const isDefineAlertsCall = (call: CallExpression): boolean => callsPackageFactory(call, "defineAlerts", isObservabilityModule);
 
 /** The `defineAlerts(...)` call a module's default export is, if it is one. */
 const defineAlertsCallOf = (project: Project, alertsPath: string): CallExpression | undefined => {
@@ -140,7 +136,7 @@ const discoverAlerts = (project: Project, lunoraDirectory: string): DiscoveredAl
     const rules = listed !== undefined && Node.isArrayLiteralExpression(listed) ? listed.getElements().flatMap((element) => ruleOf(element) ?? []) : [];
 
     // The file that holds the declaration, which is not `alerts.ts` when that only re-exports it: the rule lines are read from it.
-    const file = relative(lunoraDirectory, call.getSourceFile().getFilePath()).replaceAll("\\", "/").replace(SOURCE_EXTENSION, "");
+    const file = lunoraRelativePath(lunoraDirectory, call.getSourceFile().getFilePath());
 
     return { channels: channelNames(config), file, rules };
 };
