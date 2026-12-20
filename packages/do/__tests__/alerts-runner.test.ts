@@ -1,4 +1,4 @@
-import type { AlertDelivery, AlertRule, AlertsDefinition } from "@lunora/observability";
+import type { AlertRule, AlertsDefinition } from "@lunora/observability";
 import { appendRequestLogRows, buildRequestLogRow, defineAlerts, readAlertDeliveries, recordFunctionMetric } from "@lunora/observability";
 import type { SqlExec } from "@lunora/shard-engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -339,18 +339,19 @@ describe("alerts alarm tier", () => {
             const deliveries = readAlertDeliveries(harness.sql);
 
             expect(deliveries).toHaveLength(20);
-            // A row sends to its channels in turn: the first hangs to its timeout, the second gets what the budget has left.
+            // Both channels of a row are sent at once and both hang to the timeout, so a row costs one timeout;
+            // a second row still fits the budget, a third does not.
+            expect(clock - startedAt).toBe(2 * ALERTS_SEND_TIMEOUT_MS);
             expect(clock - startedAt).toBeLessThanOrEqual(ALERTS_DELIVERY_BUDGET_MS);
-            expect([chat.mock.calls.length, webhook.mock.calls.length]).toStrictEqual([1, 1]);
-            // The row in flight failed once; every other row never started, so its retry budget is whole.
-            expect(deliveries.filter((delivery) => delivery.attempts === 1)).toHaveLength(1);
-            expect(deliveries.filter((delivery) => delivery.attempts === 0 && !delivery.parked)).toHaveLength(19);
+            expect([chat.mock.calls.length, webhook.mock.calls.length]).toStrictEqual([2, 2]);
+            // The rows in flight failed once; every other row never started, so its retry budget is whole.
+            expect(deliveries.filter((delivery) => delivery.attempts === 0 && !delivery.parked)).toHaveLength(18);
             // They are due now: the alarm is re-armed for them rather than left for the next activity.
             expect(wake).toBeLessThanOrEqual(clock);
         });
 
-        it("cuts a send off at its own timeout, and the rows after it go out in the next tick", async () => {
-            expect.assertions(7);
+        it("cuts a send off at its own timeout without holding back the rows after it", async () => {
+            expect.assertions(5);
 
             const chat = vi.fn<AlertNotifyLike["chat"]>(async () => ok).mockImplementationOnce(() => new Promise<AlertNotifyReceipt>(() => {}));
             const runner = makeRunner(definition([issues]), { chat, webhook: vi.fn<AlertNotifyLike["webhook"]>(async () => ok) });
@@ -358,25 +359,53 @@ describe("alerts alarm tier", () => {
             twentyNewErrors(runner);
 
             const startedAt = clock;
-            const wake = await driveTick(runner.poll());
-            const bySeq = (): AlertDelivery[] => readAlertDeliveries(harness.sql).toSorted((left, right) => left.seq - right.seq);
-            const [first] = bySeq();
+
+            await driveTick(runner.poll());
+
+            const [first, ...rest] = readAlertDeliveries(harness.sql).toSorted((left, right) => left.seq - right.seq);
 
             expect(clock - startedAt).toBe(ALERTS_SEND_TIMEOUT_MS);
             expect(first).toMatchObject({ attempts: 1, lastError: expect.stringContaining("timed out"), parked: false });
             expect(first?.deliveredAt).toBeUndefined();
-            // No room for another whole send timeout: the tick ends, and the wake asks for the rest at once.
-            expect(wake).toBeLessThanOrEqual(clock);
-
-            await driveTick(runner.poll());
-
-            const [retrying, ...rest] = bySeq();
-
             expect(rest.every((delivery) => delivery.deliveredAt !== undefined)).toBe(true);
-            // The row that timed out waits out its own backoff.
-            expect(retrying?.nextAttemptAt).toBe(startedAt + 30_000);
             // Every send that finished in time cancelled its timer.
             expect(timers).toHaveLength(0);
+        });
+
+        it("gives every channel of a rule its whole timeout, so a rule with several slow-but-healthy channels is sent once", async () => {
+            expect.assertions(3);
+
+            const slow = (): Promise<AlertNotifyReceipt> =>
+                new Promise<AlertNotifyReceipt>((resolve) => {
+                    timers.push({
+                        at: clock + 2000,
+                        fire: () => {
+                            resolve(ok);
+                        },
+                    });
+                });
+            const chat = vi.fn<AlertNotifyLike["chat"]>(slow);
+            const webhook = vi.fn<AlertNotifyLike["webhook"]>(slow);
+            const runner = makeRunner(
+                definition([issues], { ops: { kind: "chat" }, pager: { kind: "webhook" }, status: { kind: "webhook", url: "https://example.test/status" } }),
+                { chat, webhook },
+            );
+
+            twentyNewErrors(runner);
+
+            let wake: number | undefined;
+
+            do {
+                // eslint-disable-next-line no-await-in-loop -- each tick starts from the clock the last one ended at
+                wake = await driveTick(runner.poll());
+            } while (wake !== undefined);
+
+            const deliveries = readAlertDeliveries(harness.sql);
+
+            // Three channels at 2 s each, one after the other, would have run the last one out of time and spent an attempt.
+            expect(deliveries.every((delivery) => delivery.attempts === 1 && delivery.deliveredAt !== undefined)).toBe(true);
+            expect(chat).toHaveBeenCalledTimes(20);
+            expect(webhook).toHaveBeenCalledTimes(40);
         });
 
         it("sends every firing of a backlog exactly once through a healthy sink that takes 400 ms", async () => {
@@ -462,6 +491,26 @@ describe("alerts alarm tier", () => {
         expect(after.chat).not.toHaveBeenCalled();
         // Closed as dropped, not marked delivered: the record says it was never sent.
         expect(readAlertDeliveries(harness.sql)[0]).toMatchObject({ dropped: true });
+    });
+
+    it("does not send, and does not mark delivered, a firing whose rule is gone when the shard did not close it at start", async () => {
+        expect.assertions(3);
+
+        const failing = notifyFake(refused);
+
+        failedCalls();
+        clock = T0 + MINUTE;
+        await makeRunner(definition([errorRate]), failing.notify).poll();
+
+        const after = notifyFake();
+
+        clock += 30_000;
+        // No `register()`: the start-up pass that would have closed the firing did not run.
+        await makeRunner(definition([{ kind: "issue", name: "other", severity: "low" }]), after.notify).poll();
+
+        expect(after.chat).not.toHaveBeenCalled();
+        expect(readAlertDeliveries(harness.sql)[0]?.deliveredAt).toBeUndefined();
+        expect(readAlertDeliveries(harness.sql)[0]?.lastError).toContain("no longer declared");
     });
 
     it("notifies for the first error of a fresh shard, and stays silent for a backlog that predates the rule", async () => {

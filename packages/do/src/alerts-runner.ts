@@ -21,20 +21,20 @@ const ALERTS_TICK_INTERVAL_MS = 60_000;
 /**
  * Longest the delivery step may hold one alarm tick. The tier runs last on the shared alarm, which is only
  * re-armed once it returns, so a slow sink delays every other tier (the 2 s global-shape poll, the TTL sweep,
- * the schedule outbox) by up to this. 5 s is two and a half global polls: a visible hiccup for a sink that is
- * down, where the unbounded tick could take the alarm for a minute and a half (20 rows, 5 s per channel).
- * Rows not started when it runs out stay due and the alarm is re-armed for them at once. A row is started only
- * while a whole {@link ALERTS_SEND_TIMEOUT_MS} still fits, so the budget is also the worst case.
+ * the schedule outbox) by up to this: two sends that both hang, where the unbounded tick could take the alarm for
+ * a minute and a half (20 rows, two channels, 5 s each). Rows not started when it runs out stay due and the alarm
+ * is re-armed for them at once. A row starts only while a whole {@link ALERTS_SEND_TIMEOUT_MS} still fits, so
+ * the budget is also the worst case.
  */
-const ALERTS_DELIVERY_BUDGET_MS = 5000;
+const ALERTS_DELIVERY_BUDGET_MS = 10_000;
 
 /**
- * Longest one channel send may take before it counts as a failed attempt (retried with the outbox backoff).
- * Under the budget so one dead channel cannot take all of it, and over the 1 to 2 s a healthy chat or webhook
- * endpoint takes. The notify layer has its own timeout, which an app can raise; this one cannot be raised past
- * what is left of the tick.
+ * Longest one send may take before it counts as a failed attempt (retried with the outbox backoff). It matches
+ * the notify layer's default request timeout: a shorter one would cut off a sink that answers in 3 to 5 s, which
+ * notify accepts, and the abandoned request would still land, so the retry would send the alert again. Its job is
+ * to bound a sink when the app has raised that timeout.
  */
-const ALERTS_SEND_TIMEOUT_MS = 3000;
+const ALERTS_SEND_TIMEOUT_MS = 5000;
 
 /** The receipt shape of `ctx.notify.chat` / `.webhook`: a send that did not throw may still have failed. */
 interface AlertNotifyReceipt {
@@ -252,10 +252,9 @@ class AlertsRunner {
             const deadline = now + ALERTS_DELIVERY_BUDGET_MS;
             const report = await deliverPendingAlerts(
                 sql,
-                async (firing) => this.send(firing, deadline),
+                async (firing) => this.send(firing),
                 now,
-                // A row starts only while a whole send timeout still fits: a row begun with 100 ms left would cut
-                // a healthy sink off at 100 ms, spend an attempt on it and send the firing again 30 s later.
+                // A row starts only while a whole send timeout still fits, so no send is ever cut short by the tick's end.
                 () => this.host.now() + ALERTS_SEND_TIMEOUT_MS <= deadline,
             );
 
@@ -292,35 +291,20 @@ class AlertsRunner {
         return Math.min(evaluation, this.nextDeliveryAt);
     }
 
-    /** One channel's send, cut off at its timeout or the tick's deadline, whichever is nearer; none is started past the deadline. */
-    private async sendToChannel(notify: AlertNotifyLike, channel: AlertChannel, firing: AlertFiring, idempotencyKey: string, deadline: number): Promise<void> {
-        const remaining = deadline - this.host.now();
-
-        if (remaining <= 0) {
-            throw new Error("the tick's time ran out before this channel was tried");
-        }
-
-        await withTimeout(
-            this.host,
-            sendThrough(notify, channel, firing, idempotencyKey, this.host.shardKey()),
-            Math.min(ALERTS_SEND_TIMEOUT_MS, remaining),
-            "the send",
-        );
-    }
-
     /**
-     * Send one firing to its rule's channels. Throws when any channel did not take it, which is what makes
-     * the outbox retry; the retry re-sends to every channel, so delivery is at-least-once and the webhook
-     * carries an `idempotency-key`. A firing whose rule was removed since it was queued is dropped. Each
-     * channel gets at most {@link ALERTS_SEND_TIMEOUT_MS}, and never more than what is left before `deadline`,
-     * so a row cannot outlast the tick's budget by more than the work already in flight.
+     * Send one firing to its rule's channels, in parallel: each channel is a different sink, and the row then
+     * ends within one {@link ALERTS_SEND_TIMEOUT_MS} however many channels it has, which is what keeps the tick
+     * inside its budget. Throws when any channel did not take it, which is what makes the outbox retry; the retry
+     * re-sends to every channel, so delivery is at-least-once and the webhook carries an `idempotency-key`. A
+     * firing whose rule is gone is normally closed when the shard starts; one that gets here anyway is not
+     * sent, and fails until the next start closes it.
      */
-    private async send(firing: AlertFiring, deadline: number): Promise<void> {
+    private async send(firing: AlertFiring): Promise<void> {
         const definition = this.host.definition();
         const rule = definition?.rules.find((candidate) => candidate.name === firing.ruleName);
 
         if (definition === undefined || rule === undefined) {
-            return;
+            throw new Error("its rule is no longer declared");
         }
 
         const notify = this.host.notify();
@@ -331,26 +315,26 @@ class AlertsRunner {
 
         const channels = definition.channels ?? {};
         const shard = this.host.shardKey();
-        const failures: string[] = [];
-
-        for (const name of rule.channels ?? Object.keys(channels)) {
+        const targets = (rule.channels ?? Object.keys(channels)).flatMap((name) => {
             const channel = channels[name];
 
-            if (channel !== undefined) {
-                try {
-                    // eslint-disable-next-line no-await-in-loop -- one channel at a time, in order: a sink that is down is not hit by a burst
-                    await this.sendToChannel(
-                        notify,
-                        channel,
-                        firing,
-                        `${shard}:${firing.ruleName}:${firing.subject}:${String(firing.firedAt)}:${name}`,
-                        deadline,
-                    );
-                } catch (error) {
-                    failures.push(`channel "${name}": ${error instanceof Error ? error.message : String(error)}`);
-                }
-            }
-        }
+            return channel === undefined ? [] : [{ channel, name }];
+        });
+        const results = await Promise.allSettled(
+            targets.map(async ({ channel, name }) =>
+                withTimeout(
+                    this.host,
+                    sendThrough(notify, channel, firing, `${shard}:${firing.ruleName}:${firing.subject}:${String(firing.firedAt)}:${name}`, shard),
+                    ALERTS_SEND_TIMEOUT_MS,
+                    "the send",
+                ),
+            ),
+        );
+        const failures = results.flatMap((result, index) =>
+            result.status === "rejected"
+                ? [`channel "${targets[index]?.name ?? ""}": ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`]
+                : [],
+        );
 
         if (failures.length > 0) {
             throw new Error(failures.join("; "));
