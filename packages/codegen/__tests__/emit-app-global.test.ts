@@ -193,7 +193,9 @@ describe("emitApp — admin export/sync/apply wiring (.global())", () => {
 
         const output = emitApp({ ...baseOptions, hasGlobal: true });
 
-        expect(output).toContain("await applyCdcChanges(writer, request.changes as unknown as Parameters<typeof applyCdcChanges>[1]);");
+        expect(output).toContain(
+            'await applyCdcChanges(writer, request.changes as unknown as Parameters<typeof applyCdcChanges>[1], schema as unknown as D1CtxDbOptions["schema"]);',
+        );
         expect(output).toContain("return request.changes.length;");
     });
 

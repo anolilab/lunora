@@ -14,9 +14,10 @@ import type { SQL } from "drizzle-orm";
 import { sql as dsql } from "drizzle-orm";
 
 import { quoteIdentifier } from "../../../shared/quote-identifier";
-import type { DatabaseWriterLike, SqlExec } from "./ctx-db";
+import type { DatabaseWriterLike, SchemaLike, SqlExec } from "./ctx-db";
 import { runDrizzle } from "./do-exec";
 import { decodeDocJson, encodeDocJson } from "./do-sql";
+import declaredColumnRenames from "./renames";
 import runSql from "./run-sql";
 import { ConflictError } from "./transaction";
 
@@ -810,15 +811,76 @@ const applyCdcChange = async (writer: DatabaseWriterLike, change: CdcChange): Pr
     }
 };
 
+/** The previous names a schema declares for its tables and, per current table, for its columns. */
+interface RenameAliases {
+    columns: ReadonlyMap<string, ReadonlyArray<readonly [column: string, source: string]>>;
+    tables: ReadonlyMap<string, string>;
+}
+
+/**
+ * Only a name the schema no longer holds is an alias: an old table or column name that is still declared is a different
+ * thing, and a hint naming one is refused (never acted on) where the rename is applied.
+ */
+const renameAliases = (schema: SchemaLike): RenameAliases => {
+    const columns = new Map<string, ReadonlyArray<readonly [string, string]>>();
+    const tables = new Map<string, string>();
+
+    for (const [tableName, definition] of Object.entries(schema.tables)) {
+        if (definition.renamedFromTable !== undefined && definition.renamedFromTable !== tableName && !(definition.renamedFromTable in schema.tables)) {
+            tables.set(definition.renamedFromTable, tableName);
+        }
+
+        const renames = declaredColumnRenames(definition);
+
+        if (renames.length > 0) {
+            columns.set(tableName, renames);
+        }
+    }
+
+    return { columns, tables };
+};
+
+/**
+ * A change recorded before a declared rename names the old table and carries the old field keys, which the current schema
+ * rejects (`unknown table`) or stores as stray keys. Rewritten onto the names the schema holds now; a change that already
+ * uses them, or whose table is unrenamed, is returned as is.
+ */
+const currentChange = (change: CdcChange, aliases: RenameAliases): CdcChange => {
+    const table = aliases.tables.get(change.table) ?? change.table;
+    const renames = aliases.columns.get(table);
+    const { doc } = change;
+
+    if (doc === undefined || renames === undefined) {
+        return table === change.table ? change : { ...change, table };
+    }
+
+    const columnOf = new Map(renames.map(([column, source]) => [source, column] as const));
+    const renamed = Object.fromEntries(
+        Object.entries(doc).map(([key, value]) => {
+            const column = columnOf.get(key);
+
+            return [column !== undefined && !Object.hasOwn(doc, column) ? column : key, value];
+        }),
+    );
+
+    return { ...change, doc: renamed, table };
+};
+
 /**
  * Replay an ordered batch of CDC changes against a writer (see
  * {@link applyCdcChange}). Applied sequentially so per-row order is preserved —
  * a later update never races the insert it depends on.
+ *
+ * Pass the `schema` the writer was built from wherever the batch may predate a declared rename (a lagging replica's page,
+ * an admin point-in-time replay, a restored export): each change is then applied under the table and field names the
+ * schema holds now. Without it the batch is applied exactly as recorded.
  */
-const applyCdcChanges = async (writer: DatabaseWriterLike, changes: ReadonlyArray<CdcChange>): Promise<void> => {
+const applyCdcChanges = async (writer: DatabaseWriterLike, changes: ReadonlyArray<CdcChange>, schema?: SchemaLike): Promise<void> => {
+    const aliases = schema === undefined ? undefined : renameAliases(schema);
+
     for (const change of changes) {
         // eslint-disable-next-line no-await-in-loop -- replay MUST be sequential: per-row commit order is the correctness contract.
-        await applyCdcChange(writer, change);
+        await applyCdcChange(writer, aliases === undefined ? change : currentChange(change, aliases));
     }
 };
 

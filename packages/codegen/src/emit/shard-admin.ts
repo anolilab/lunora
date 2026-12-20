@@ -289,7 +289,7 @@ ${adminWriterPrelude()}
 
 ${replayWriterPrelude(hasVectorIndexes)}
 
-            await applyCdcChanges(writer, args.changes);
+            await applyCdcChanges(writer, args.changes, schema as unknown as SchemaLike);
 
             return { applied: args.changes.length };
         }`;

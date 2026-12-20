@@ -670,9 +670,11 @@ const buildGlobalCdcSync =
  * through, and reports how many were replayed.
  *
  * `applyCdcChanges` is order-sensitive and idempotent per row (insert, falling
- * back to replace on conflict), so the batch is handed over untouched — the
- * caller already emits it in commit order. The changes arrive as plain parsed
- * JSON off the wire, hence the cast to the replayer's own change shape.
+ * back to replace on conflict), so the batch is handed over in the order it
+ * arrived — the caller already emits it in commit order — and the schema lets a
+ * change recorded before a declared rename land under the names it holds now. The
+ * changes arrive as plain parsed JSON off the wire, hence the cast to the
+ * replayer's own change shape.
  *
  * The writer carries the app's own `cdc` setting, so a replay APPENDS to the
  * global changelog like any other write. Built without it the restored rows
@@ -686,7 +688,7 @@ const buildGlobalCdcApplier =
     async (request: { changes: ReadonlyArray<Record<string, unknown>> }): Promise<number> => {
         const writer = createD1CtxDb({ cdc, exec: buildExec(database), schema: schema as unknown as D1CtxDbOptions["schema"] });
 
-        await applyCdcChanges(writer, request.changes as unknown as Parameters<typeof applyCdcChanges>[1]);
+        await applyCdcChanges(writer, request.changes as unknown as Parameters<typeof applyCdcChanges>[1], schema as unknown as D1CtxDbOptions["schema"]);
 
         return request.changes.length;
     };

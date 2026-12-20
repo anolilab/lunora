@@ -1,4 +1,5 @@
-import type { SchemaLike, ValidatorLike } from "@lunora/shard-engine";
+import type { CdcChange, SchemaLike, ValidatorLike } from "@lunora/shard-engine";
+import { applyCdcChanges } from "@lunora/shard-engine";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { createSqlCtxDb } from "../src/ctx-db";
@@ -239,6 +240,30 @@ describe.each(routes)("global table renames (%s)", (_route, makeHarness) => {
 
         expect(ledger).toHaveLength(0);
         await expect(names("index")).resolves.not.toStrictEqual(expect.arrayContaining([expect.stringMatching(/^notes_/u)]));
+    });
+
+    it("replays a changelog entry recorded before a table rename under the table's current name", async () => {
+        expect.assertions(2);
+
+        const replay = open(afterTable);
+        const change: CdcChange = { doc: { _id: "a-1", body: "from the old log", score: 3 }, id: "a-1", op: "insert", seq: 1, table: "notes", ts: 1 };
+
+        await applyCdcChanges(replay, [change], afterTable);
+
+        await expect(replay.get("memos", "a-1")).resolves.toMatchObject({ score: 3, text: "from the old log" });
+        await expect(names("table")).resolves.toStrictEqual(["memos"]);
+    });
+
+    it("replays a changelog entry recorded before a column rename under the column's current name", async () => {
+        expect.assertions(2);
+
+        const replay = open(afterColumn);
+        const change: CdcChange = { doc: { _id: "b-1", body: "from the old log", score: 3 }, id: "b-1", op: "insert", seq: 1, table: "notes", ts: 1 };
+
+        await applyCdcChanges(replay, [change], afterColumn);
+
+        await expect(replay.get("notes", "b-1")).resolves.toMatchObject({ text: "from the old log" });
+        await expect(replay.get("notes", "b-1")).resolves.not.toHaveProperty("body");
     });
 
     it("renames nothing and creates the table on a fresh database where the old name never existed", async () => {

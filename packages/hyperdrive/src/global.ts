@@ -200,6 +200,7 @@ export const applyHyperdriveGlobalCdc = async (options: {
     await applyCdcChanges(
         createHyperdriveGlobalCtxDb({ cdc: options.cdc, engine: options.engine, exec: options.exec, schema: options.schema }),
         options.changes,
+        options.schema,
     );
 
     return options.changes.length;
