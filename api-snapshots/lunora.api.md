@@ -3795,6 +3795,10 @@ Re-exported from `@lunora/observability` — signature tracked at its source.
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
+### `AlertFiringChannel` (interface)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
 ### `AlertFiringReason` (type)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
