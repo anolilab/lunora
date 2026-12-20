@@ -17,7 +17,7 @@ const subscription = (overrides: Partial<SubscriptionState> = {}): SubscriptionS
         id: "s1",
         lastValue: undefined,
         optimisticLayers: [],
-        provenanceCallbacks: new Set(),
+        provenanceCallbacks: new Map(),
         serverBase: undefined,
         valueReceived: false,
         wireArgs: {},

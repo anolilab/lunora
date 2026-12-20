@@ -3714,7 +3714,7 @@ class LunoraClient {
                 id,
                 lastValue: cached?.value,
                 optimisticLayers: [],
-                provenanceCallbacks: new Set(),
+                provenanceCallbacks: new Map(),
                 serverBase: cached?.value,
                 serverCursor: cached?.serverCursor,
                 serverClaims: cached?.claims,

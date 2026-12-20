@@ -276,7 +276,7 @@ const stateOf = (overrides: Partial<SubscriptionState> = {}): SubscriptionState 
         id: "s1",
         lastValue: undefined,
         optimisticLayers: [],
-        provenanceCallbacks: new Set(),
+        provenanceCallbacks: new Map(),
         serverBase: undefined,
         valueReceived: false,
         wireArgs: {},
@@ -291,9 +291,9 @@ describe("provenance on the paths a socket frame does not take", () => {
         const seen: QueryProvenance[] = [];
         const state = stateOf({ cachedAt: SAVED_AT, serverBase: SAVED_ROWS, lastValue: SAVED_ROWS });
 
-        state.provenanceCallbacks.add((provenance) => {
+        state.provenanceCallbacks.set((provenance) => {
             seen.push(provenance);
-        });
+        }, undefined);
 
         refoldSubscription(state, SAVED_ROWS);
         commitDataFrame(state, ["relayed"], {});
@@ -311,9 +311,9 @@ describe("provenance on the paths a socket frame does not take", () => {
         state.callbacks.add(() => {
             order.push("value");
         });
-        state.provenanceCallbacks.add((provenance) => {
+        state.provenanceCallbacks.set((provenance) => {
             order.push(provenance.status);
-        });
+        }, undefined);
         refoldSubscription(state, SAVED_ROWS);
         order.length = 0;
 
@@ -333,9 +333,9 @@ describe("provenance on the paths a socket frame does not take", () => {
         const seen: QueryProvenance[] = [];
         const state = stateOf();
 
-        state.provenanceCallbacks.add((provenance) => {
+        state.provenanceCallbacks.set((provenance) => {
             seen.push(provenance);
-        });
+        }, undefined);
 
         commitDataFrame(state, undefined, {});
         refoldSubscription(state, undefined);
@@ -349,9 +349,9 @@ describe("provenance on the paths a socket frame does not take", () => {
         const seen: QueryProvenance[] = [];
         const state = stateOf({ cachedAt: SAVED_AT, serverBase: SAVED_ROWS, lastValue: SAVED_ROWS });
 
-        state.provenanceCallbacks.add((provenance) => {
+        state.provenanceCallbacks.set((provenance) => {
             seen.push(provenance);
-        });
+        }, undefined);
 
         // A refold that moves nothing, as an optimistic layer applied to or rolled back from a cached value does.
         refoldSubscription(state, SAVED_ROWS);
@@ -380,7 +380,54 @@ describe("provenance on the paths a socket frame does not take", () => {
         notifyProvenance(state);
 
         expect(first).toStrictEqual(["loading", "complete"]);
-        expect(joiner.at(0)).toBe("complete");
+        expect(joiner).toStrictEqual(["complete"]);
+    });
+
+    it("tells a listener that joins from a value callback during the transition once, and the ones already there still hear it", () => {
+        expect.hasAssertions();
+
+        const first: string[] = [];
+        const joiner: string[] = [];
+        const state = stateOf({ cachedAt: SAVED_AT, lastValue: SAVED_ROWS, serverBase: SAVED_ROWS });
+
+        attachProvenance(state, (provenance) => {
+            first.push(provenance.status);
+        });
+        state.callbacks.add(() => {
+            attachProvenance(state, (provenance) => {
+                joiner.push(provenance.status);
+            });
+        });
+
+        commitDataFrame(state, ["fresh"], {});
+        refoldSubscription(state, ["fresh"]);
+
+        expect(first).toStrictEqual(["cached", "complete"]);
+        expect(joiner).toStrictEqual(["complete"]);
+    });
+
+    it("tells a listener that joins while a late cache seed lands once, though the seed's status is a new object", () => {
+        expect.hasAssertions();
+
+        const first: string[] = [];
+        const joiner: string[] = [];
+        const state = stateOf();
+
+        attachProvenance(state, (provenance) => {
+            first.push(provenance.status);
+        });
+        state.callbacks.add(() => {
+            attachProvenance(state, (provenance) => {
+                joiner.push(provenance.status);
+            });
+        });
+
+        // The read cache answers after the subscription opened, so nothing held becomes a saved copy.
+        Object.assign(state, { cachedAt: SAVED_AT, serverBase: SAVED_ROWS });
+        refoldSubscription(state, SAVED_ROWS);
+
+        expect(first).toStrictEqual(["loading", "cached"]);
+        expect(joiner).toStrictEqual(["cached"]);
     });
 
     it("tells a listener that subscribes again from inside a notification once, not again from the same fan-out", () => {

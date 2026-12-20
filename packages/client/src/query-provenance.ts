@@ -10,6 +10,10 @@ export const COMPLETE: QueryProvenance = Object.freeze({ status: "complete" });
 /** The slice of a subscription's state its provenance is derived from. */
 export type ProvenanceSource = Pick<SubscriptionState, "cachedAt" | "confirmed" | "provenance" | "provenanceCallbacks" | "serverBase" | "serverBaseCommitted">;
 
+/** Whether two provenances say the same thing: a derivation may return a fresh `cached` object for an unchanged answer. */
+export const sameProvenance = (a: QueryProvenance | undefined, b: QueryProvenance): boolean =>
+    a === b || (a?.status === b.status && (a.status !== "cached" || a.cachedAt === (b as { cachedAt?: number }).cachedAt));
+
 /** A `cached` provenance for an entry with this timestamp, for a peek that has no subscription state to derive from. */
 export const cachedProvenance = (cachedAt: number | undefined): QueryProvenance =>
     cachedAt === undefined ? { status: "cached" } : { cachedAt, status: "cached" };
@@ -54,7 +58,7 @@ export const attachProvenance = (state: ProvenanceSource, callback: ((provenance
         state.provenance = current;
     }
 
-    state.provenanceCallbacks.add(callback);
+    state.provenanceCallbacks.set(callback, current);
 
     try {
         callback(current);

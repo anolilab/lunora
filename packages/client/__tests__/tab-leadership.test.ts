@@ -59,7 +59,7 @@ const liveSubscription = (overrides: Partial<SubscriptionState> = {}): Subscript
         id: "s1",
         lastValue: undefined,
         optimisticLayers: [],
-        provenanceCallbacks: new Set(),
+        provenanceCallbacks: new Map(),
         serverBase: undefined,
         valueReceived: false,
         wireArgs: {},
