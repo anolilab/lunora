@@ -53,6 +53,19 @@ const SOCKET_STABLE_MS = 5000;
 const IDLE_SHARD_CLOSE_MS = 5000;
 
 /**
+ * The subscription slots a shard socket offers (live queries and shapes share them). It mirrors the
+ * server's per-socket cap, which refuses a subscribe past it; the client cannot read the server's
+ * value, so a warm query yields its slot to a real subscribe once a socket is this full.
+ */
+const MAX_SUBSCRIPTIONS_PER_SOCKET = 32;
+
+/** How many warm queries one shard socket holds when `maxWarmQueries` is not set. Well under the slot cap, so warm entries never crowd out mounted ones. */
+const DEFAULT_MAX_WARM_QUERIES = 8;
+
+/** How long `preload` holds a query when neither the call nor the client says. Long enough for a hover to turn into a navigation. */
+const DEFAULT_PRELOAD_KEEP_WARM_MS = 30_000;
+
+/**
  * Maximum number of stream-start frames queued per connection while the
  * socket is (re)connecting. Past this cap, the oldest queued stream is
  * evicted (its consumer is failed with `STREAM_QUEUE_OVERFLOW`) so a stuck
@@ -103,12 +116,15 @@ const MAX_WATERMARK_IDENTITIES = 8;
 export {
     DEFAULT_CONNECT_TIMEOUT_MS,
     DEFAULT_HEARTBEAT_INTERVAL_MS,
+    DEFAULT_MAX_WARM_QUERIES,
     DEFAULT_POLLING_FALLBACK_AFTER_FAILED_ATTEMPTS,
     DEFAULT_POLLING_FALLBACK_INTERVAL_MS,
+    DEFAULT_PRELOAD_KEEP_WARM_MS,
     DEFAULT_RPC_TIMEOUT_MS,
     IDLE_SHARD_CLOSE_MS,
     MAX_AMBIGUOUS_SEND_ATTEMPTS,
     MAX_PENDING_STREAMS,
+    MAX_SUBSCRIPTIONS_PER_SOCKET,
     MAX_WATERMARK_IDENTITIES,
     QUERY_CACHE_DEBOUNCE_MS,
     RESUBSCRIBE_ACK_TIMEOUT_MS,

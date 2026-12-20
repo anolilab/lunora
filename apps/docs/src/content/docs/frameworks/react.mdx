@@ -96,6 +96,8 @@ function Messages({ channelId }: { channelId: string }) {
 
 `useQueryProvenance(fn, args)` reports whether the value `useQuery` shows is a saved copy from an earlier session (`cached`) or confirmed by the server this session (`complete`). See [Saved data and live data](/docs/concepts/offline-first#saved-data-and-live-data).
 
+Pass `keepWarmMs` to `useQuery` to hold its subscription, and value, for a window after the last consumer leaves, and call `useLunora().preload(fn, args)` to warm a query before it mounts. See [Keeping a query warm](/docs/concepts/offline-first#keeping-a-query-warm).
+
 ## Mutations
 
 `useMutation(fn)` returns `{ mutate, pending, data, error, isError, reset,

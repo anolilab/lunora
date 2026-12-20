@@ -33,6 +33,11 @@ export interface QuerySubscriptionSinks<T> {
 }
 
 export interface QuerySubscriptionOptions {
+    /**
+     * How long (ms) the query stays subscribed, holding its value, after the last consumer of it
+     * leaves; see `LunoraClientOptions.keepWarmMs`. Left out, the client's own window applies.
+     */
+    keepWarmMs?: number;
     /** Route to a specific shard when the target function is `.shardBy(...)`-partitioned. */
     shardKey?: string;
 }
@@ -118,7 +123,7 @@ export const createQuerySubscription = <F extends FunctionReference, T = ReturnO
 
                 sinks.onData(value as unknown as T);
             },
-            { onError, onProvenance, shardKey: options.shardKey },
+            { keepWarmMs: options.keepWarmMs, onError, onProvenance, shardKey: options.shardKey },
         );
     } catch (error: unknown) {
         // The attach itself threw (e.g. the client is closed). Adapters with an

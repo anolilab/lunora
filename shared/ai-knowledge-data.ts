@@ -634,6 +634,7 @@ export const DOC_TOPICS: ReadonlyArray<{
             "Multiple tabs",
             "Sync status",
             "Saved data and live data",
+            "Keeping a query warm",
             "Connection status UI",
             "Boot with no network (the app shell)",
             "The reconciliation model",

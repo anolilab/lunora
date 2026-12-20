@@ -1,3 +1,7 @@
+## @lunora/react [1.0.0-alpha.317](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.316...@lunora/react@1.0.0-alpha.317) (2026-12-20)
+
+- feat(client): keep a live query warm after its last consumer leaves (#1995)
+
 ## @lunora/react [1.0.0-alpha.316](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.315...@lunora/react@1.0.0-alpha.316) (2026-12-20)
 
 - feat(client): let a live query report loading, cached or complete (#1990)

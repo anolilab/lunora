@@ -257,6 +257,30 @@ How the status moves:
 - The React status is the client's own answer, not derived from the data `useQuery` returns, which comes through TanStack Query. A remount within TanStack's five-minute retention reads `loading` beside the retained data until the socket answers, and a value fetched over HTTP (no WebSocket, or a cross-tab follower) never leaves `loading`.
 - Paginated hooks and queries seeded from an SSR `Preloaded` token do not report provenance.
 
+## Keeping a query warm
+
+By default a live query is unsubscribed the moment its last consumer detaches, so leaving a screen and coming back shows `loading` (or `cached`) again and seeds from the network. Set `keepWarmMs` to hold the subscription, and its latest value, for a window after the last consumer leaves. A consumer that attaches inside the window is handed the held value at once with provenance `complete`, and no new `subscribe` frame is sent.
+
+```ts
+const client = new LunoraClient({ url, keepWarmMs: 30_000 });
+```
+
+Every adapter's live-query function takes the same `keepWarmMs` option to override the client's window for one query (`0` unsubscribes at once), and the longest window any consumer of the same query asked for wins:
+
+```tsx
+const messages = useQuery(api.messages.list, { channelId }, { keepWarmMs: 60_000 });
+```
+
+`client.preload(fn, args, options?)` subscribes with no consumer and holds the query for the window, so a route can warm its data on hover or intent. It returns a function that drops the query early. Without a `keepWarmMs` of its own or on the client it holds for 30 seconds. Until the server has answered, a consumer that arrives reads `loading`. This is a live subscription; `preloadQuery` (see the client package docs) is a one-shot server read that embeds a value in HTML, and the two do not share state.
+
+```tsx
+const client = useLunora();
+
+<Link to="/inbox" onMouseEnter={() => client.preload(api.messages.list, { channelId })} />;
+```
+
+A warm query still occupies one of its socket's subscription slots (a socket allows 32 in all), so the client holds at most `maxWarmQueries` per socket (default 8) and evicts the one that has been warm the longest first. It also gives a warm slot up before a new subscribe would be refused for want of one. A warm query is dropped when the identity changes, as a sign-in, sign-out or account switch, so it is never shown to another user, and every window is cleared when the client closes. The window defaults to `0`: a held subscription keeps its server work running, so it is opt-in. It applies to live queries only, not to paginated hooks, shapes or `@lunora/db` collections beyond the client's own default.
+
 ## Connection status UI
 
 Show the user when they're working offline. Every framework adapter exposes the

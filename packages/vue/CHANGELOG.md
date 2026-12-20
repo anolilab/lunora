@@ -1,3 +1,7 @@
+## @lunora/vue [1.0.0-alpha.331](https://github.com/anolilab/lunora/compare/@lunora/vue@1.0.0-alpha.330...@lunora/vue@1.0.0-alpha.331) (2026-12-20)
+
+- feat(client): keep a live query warm after its last consumer leaves (#1995)
+
 ## @lunora/vue [1.0.0-alpha.330](https://github.com/anolilab/lunora/compare/@lunora/vue@1.0.0-alpha.329...@lunora/vue@1.0.0-alpha.330) (2026-12-20)
 
 - feat(client): let a live query report loading, cached or complete (#1990)
