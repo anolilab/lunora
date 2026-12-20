@@ -2216,12 +2216,18 @@ const readLiveControl = async (request: Request): Promise<LiveControlRead> => {
     };
 };
 
-/** A live subscribe waiting for its stream's module. `state` moves off `"waiting"` once an unsubscribe, a newer subscribe or a revoke ends it. */
+/**
+ * A live subscribe waiting for its stream's module. `state` moves off `"waiting"` once an unsubscribe, a newer subscribe or a
+ * revoke ends it. It stays registered until the subscribe's own continuation settles it, which is the same synchronous run that
+ * writes the grant: settling any earlier leaves a window, a few microtasks wide, in which a revoke finds neither a waiting
+ * subscribe nor a grant.
+ */
 interface PendingLiveSubscribe {
-    /** Order of arrival among the control calls that can overlap an await; see `ShardDO.liveControlArrivals`. */
-    arrival: number;
     callerId: string;
     key: string;
+    /** Resolves when the stream's module has loaded; rejects when it could not. */
+    loaded: Promise<void>;
+    pendingKey: string;
     state: LiveSubscribeWait | "waiting";
 }
 
@@ -3508,9 +3514,6 @@ abstract class ShardDO {
      * only across that wait: a warm shard never yields, so it never records one.
      */
     private readonly pendingLiveSubscribes = new Map<string, PendingLiveSubscribe>();
-
-    /** Arrival order of live control calls that may overlap an await, so an unsubscribe withdraws only the subscribes that came before it. */
-    private liveControlArrivals = 0;
 
     /** Tail of each socket's queued room-handler events; see `dispatchRoomEvent`. */
     private readonly roomChains = new WeakMap<ShardSocketLike, Promise<void>>();
@@ -21825,10 +21828,17 @@ abstract class ShardDO {
         // caller's connection id is refused as if the connection did not exist.
         const callerId = decodeUserIdHeader(request.headers.get("x-lunora-userid")) ?? "";
 
-        const refusedAfterWait = loading === undefined ? undefined : await this.refuseAfterLiveLoad(connectionId, subscriptionId, key, callerId, loading);
+        const pending = loading === undefined ? undefined : this.beginLiveSubscribeWait({ callerId, connectionId, key, subscriptionId }, loading);
 
-        if (refusedAfterWait !== undefined) {
-            return refusedAfterWait;
+        if (pending !== undefined) {
+            await pending.loaded;
+
+            // From here to the grant nothing is awaited: a revoke that ran during the wait is seen, and one that runs after finds the grant.
+            const refused = this.endLiveSubscribeWait(pending);
+
+            if (refused !== undefined) {
+                return refused;
+            }
         }
 
         // Connection ids are random per DO instance, and the grant lands only in the map or socket
@@ -21848,31 +21858,15 @@ abstract class ShardDO {
         }
 
         if (action === "subscribe") {
-            const refusal = refuseLiveSubscribe(
-                subscriber,
-                subscriptionId,
+            return this.grantLiveSubscribe(subscriber, connectionId, {
+                callerExpiry: decodeIdentityExpiryHeader(request.headers.get("x-lunora-identity-exp")),
+                follow,
                 key,
-                decodeIdentityExpiryHeader(request.headers.get("x-lunora-identity-exp")),
-                ShardDO.MAX_LIVE_TOPICS_PER_CONNECTION,
-            );
-
-            if (refusal !== undefined) {
-                return refusal;
-            }
-
-            // Caught up before the grant is recorded, so a log that cannot be read fails the subscribe instead of leaving a
-            // registered subscription that was never caught up.
-            this.catchUpLiveSubscriber(subscriber, { follow, key, since, stream, topic });
-
-            // A connection whose queue could not take even the gap frame ended itself and left the map, with neither `synced` nor
-            // `gap` sent. Acknowledging that would tell the client it is caught up; 404 is what it reads as "reconnect and ask again".
-            if (this.liveSubscribers.get(connectionId) !== subscriber) {
-                return jsonResponse({ error: { code: "LIVE_CONNECTION_NOT_FOUND", message: "no such live connection" } }, 404);
-            }
-
-            subscriber.subscriptions.set(subscriptionId, key);
-
-            return jsonResponse({ ok: true });
+                since,
+                stream,
+                subscriptionId,
+                topic,
+            });
         }
 
         if (action === "unsubscribe") {
@@ -21882,7 +21876,7 @@ abstract class ShardDO {
                 subscriber.subscriptions.delete(subscriptionId);
             }
 
-            this.cancelPendingLiveSubscribe(connectionId, subscriptionId, key);
+            this.cancelPendingLiveSubscribe(connectionId, subscriptionId, key, callerId);
 
             return jsonResponse({ ok: true });
         }
@@ -21890,25 +21884,57 @@ abstract class ShardDO {
         return jsonResponse({ error: { code: "BAD_REQUEST", message: "action must be subscribe or unsubscribe" } }, 400);
     }
 
-    /**
-     * Wait for a stream's module on behalf of a subscribe, and say what became of it. An unsubscribe for the same grant that
-     * ran during the wait (see {@link cancelPendingLiveSubscribe}), or a later subscribe that took its place, makes it
-     * `"withdrawn"`: it must write no grant and queue no replay. A revoke of `callerId` on this topic that ran during the wait
-     * makes it `"revoked"`: `onSubscribe` admitted a caller whose access has since ended, and a grant written now would hand
-     * them the topic's retained history, which a revoke that only scans installed grants cannot recall.
-     */
-    private async awaitLiveSubscribe(
+    /** Catch an SSE connection up on the topic and record its subscription; synchronous, so a publish lands wholly before or after it. */
+    private grantLiveSubscribe(
+        subscriber: LiveSubscriber,
         connectionId: string,
-        subscriptionId: string,
-        key: string,
-        callerId: string,
+        call: {
+            callerExpiry: number | undefined;
+            follow: number | undefined;
+            key: string;
+            since: number | undefined;
+            stream: string;
+            subscriptionId: string;
+            topic: string;
+        },
+    ): Response {
+        const { callerExpiry, follow, key, since, stream, subscriptionId, topic } = call;
+        const refusal = refuseLiveSubscribe(subscriber, subscriptionId, key, callerExpiry, ShardDO.MAX_LIVE_TOPICS_PER_CONNECTION);
+
+        if (refusal !== undefined) {
+            return refusal;
+        }
+
+        // Caught up before the grant is recorded, so a log that cannot be read fails the subscribe instead of leaving a
+        // registered subscription that was never caught up.
+        this.catchUpLiveSubscriber(subscriber, { follow, key, since, stream, topic });
+
+        // A connection whose queue could not take even the gap frame ended itself and left the map, with neither `synced` nor
+        // `gap` sent. Acknowledging that would tell the client it is caught up; 404 is what it reads as "reconnect and ask again".
+        if (this.liveSubscribers.get(connectionId) !== subscriber) {
+            return jsonResponse({ error: { code: "LIVE_CONNECTION_NOT_FOUND", message: "no such live connection" } }, 404);
+        }
+
+        subscriber.subscriptions.set(subscriptionId, key);
+
+        return jsonResponse({ ok: true });
+    }
+
+    /**
+     * Register a subscribe that has to wait for its stream's module. An unsubscribe for the same grant that arrives during the wait
+     * (see {@link cancelPendingLiveSubscribe}), or a later subscribe that takes its place, marks it `"withdrawn"`: it must write
+     * no grant and queue no replay. A revoke of `callerId` on this topic marks it `"revoked"`: `onSubscribe` admitted a caller
+     * whose access has since ended, and a grant written now would hand them the topic's retained history, which a revoke that
+     * only scans installed grants cannot recall.
+     *
+     * The caller awaits `loaded` and then calls {@link endLiveSubscribeWait} in the same synchronous run as the grant.
+     */
+    private beginLiveSubscribeWait(
+        call: { callerId: string; connectionId: string; key: string; subscriptionId: string },
         loading: Promise<void>,
-    ): Promise<LiveSubscribeWait> {
-        const pendingKey = JSON.stringify([connectionId, subscriptionId]);
-
-        this.liveControlArrivals += 1;
-
-        const pending: PendingLiveSubscribe = { arrival: this.liveControlArrivals, callerId, key, state: "waiting" };
+    ): PendingLiveSubscribe {
+        const pendingKey = JSON.stringify([call.connectionId, call.subscriptionId]);
+        const pending: PendingLiveSubscribe = { callerId: call.callerId, key: call.key, loaded: Promise.resolve(), pendingKey, state: "waiting" };
         const replaced = this.pendingLiveSubscribes.get(pendingKey);
 
         if (replaced !== undefined) {
@@ -21916,27 +21942,31 @@ abstract class ShardDO {
         }
 
         this.pendingLiveSubscribes.set(pendingKey, pending);
+        pending.loaded = this.settleOnFailedLoad(pending, loading);
 
-        try {
-            await loading;
-        } finally {
-            if (this.pendingLiveSubscribes.get(pendingKey) === pending) {
-                this.pendingLiveSubscribes.delete(pendingKey);
-            }
-        }
-
-        return pending.state === "waiting" ? "current" : pending.state;
+        return pending;
     }
 
-    /** Wait for the stream's module, and answer for a subscribe that must not go on after it: `undefined` when it may. */
-    private async refuseAfterLiveLoad(
-        connectionId: string,
-        subscriptionId: string,
-        key: string,
-        callerId: string,
-        loading: Promise<void>,
-    ): Promise<Response | undefined> {
-        return liveSubscribeWaitRefusal(await this.awaitLiveSubscribe(connectionId, subscriptionId, key, callerId, loading));
+    private async settleOnFailedLoad(pending: PendingLiveSubscribe, loading: Promise<void>): Promise<void> {
+        try {
+            await loading;
+        } catch (error) {
+            this.endLiveSubscribeWait(pending);
+
+            throw error;
+        }
+    }
+
+    /**
+     * Take a subscribe off the waiting list and answer for it: `undefined` when it is still wanted, so the grant goes ahead.
+     * Synchronous, and to be called in the same run as the grant, with nothing awaited between.
+     */
+    private endLiveSubscribeWait(pending: PendingLiveSubscribe): Response | undefined {
+        if (this.pendingLiveSubscribes.get(pending.pendingKey) === pending) {
+            this.pendingLiveSubscribes.delete(pending.pendingKey);
+        }
+
+        return liveSubscribeWaitRefusal(pending.state === "waiting" ? "current" : pending.state);
     }
 
     /**
@@ -21945,30 +21975,26 @@ abstract class ShardDO {
      * install afterwards and replay the topic's retained history to a caller who no longer has access.
      */
     private revokePendingLiveSubscribes(key: string, userId: string): void {
-        for (const [pendingKey, pending] of this.pendingLiveSubscribes) {
+        for (const pending of this.pendingLiveSubscribes.values()) {
             if (pending.state === "waiting" && pending.key === key && pending.callerId === userId) {
                 pending.state = "revoked";
-                this.pendingLiveSubscribes.delete(pendingKey);
             }
         }
     }
 
     /**
      * The `(stream, topic)` a socket subscribe names, and, when its stream's module has to load first (a woken shard, a relayed
-     * call), what to wait on: it resolves what became of the subscribe. `undefined` to wait on when nothing loads, so a
-     * warm shard goes on in the same turn. The retention check needs the declaration, so the load comes before the socket is found.
+     * call), the waiting subscribe to settle once it has. `undefined` when nothing loads, so a warm shard goes on in the same
+     * turn. The retention check needs the declaration, so the load comes before the socket is found.
      */
     private startSubscribeLoad(call: LiveSocketControlCall): {
+        pending: PendingLiveSubscribe | undefined;
         target: { stream: string; topic: string } | undefined;
-        waiting: Promise<LiveSubscribeWait> | undefined;
     } {
         const target = call.action === "subscribe" ? parseLiveSubscriptionKey(call.key) : undefined;
         const loading = target === undefined ? undefined : this.loadLiveStream(target.stream);
 
-        return {
-            target,
-            waiting: loading === undefined ? undefined : this.awaitLiveSubscribe(call.connectionId, call.subscriptionId, call.key, call.callerId, loading),
-        };
+        return { pending: loading === undefined ? undefined : this.beginLiveSubscribeWait(call, loading), target };
     }
 
     /**
@@ -21986,24 +22012,22 @@ abstract class ShardDO {
             // Withdrawn on arrival, not when the relay answers: a subscribe whose load finishes while the relay is still answering
             // would be forwarded with a newer stamp than this unsubscribe and re-grant what the client removed. A subscribe that
             // arrives after this point is the call that stands, so only the ones already waiting are withdrawn.
-            this.liveControlArrivals += 1;
-            this.cancelPendingLiveSubscribe(call.connectionId, call.subscriptionId, call.key, this.liveControlArrivals);
+            this.cancelPendingLiveSubscribe(call.connectionId, call.subscriptionId, call.key, call.callerId);
         }
 
         return this.relay.forwardLiveControl(call);
     }
 
     /**
-     * Mark a subscribe still waiting for its stream's module as withdrawn: the grant it would write has just been removed. Only a
-     * subscribe that arrived before the unsubscribe (`arrival`, when given) is withdrawn; a later one is the call that stands.
+     * Mark a subscribe still waiting for its stream's module as withdrawn: the grant it would write has just been removed. Called
+     * as the unsubscribe arrives, so it reaches only subscribes that were already waiting; one that arrives later stands. Only
+     * the caller that made the subscribe may withdraw it.
      */
-    private cancelPendingLiveSubscribe(connectionId: string, subscriptionId: string, key: string, arrival = Number.POSITIVE_INFINITY): void {
-        const pendingKey = JSON.stringify([connectionId, subscriptionId]);
-        const pending = this.pendingLiveSubscribes.get(pendingKey);
+    private cancelPendingLiveSubscribe(connectionId: string, subscriptionId: string, key: string, callerId: string): void {
+        const pending = this.pendingLiveSubscribes.get(JSON.stringify([connectionId, subscriptionId]));
 
-        if (pending?.key === key && pending.arrival < arrival) {
+        if (pending?.state === "waiting" && pending.key === key && pending.callerId === callerId) {
             pending.state = "withdrawn";
-            this.pendingLiveSubscribes.delete(pendingKey);
         }
     }
 
@@ -22103,12 +22127,17 @@ abstract class ShardDO {
     private async handleLiveSocketControl(call: LiveSocketControlCall): Promise<Response> {
         const { action, callerId, connectionId } = call;
         // Loaded before the socket is looked up, so nothing is awaited between the ownership check and the grant it protects.
-        const { target: retainedTarget, waiting } = this.startSubscribeLoad(call);
+        const { pending, target: retainedTarget } = this.startSubscribeLoad(call);
 
-        const refusal = waiting === undefined ? undefined : liveSubscribeWaitRefusal(await waiting);
+        if (pending !== undefined) {
+            await pending.loaded;
 
-        if (refusal !== undefined) {
-            return refusal;
+            // Settled in the run that finds the socket and writes the grant: see `handleLiveControl`.
+            const refused = this.endLiveSubscribeWait(pending);
+
+            if (refused !== undefined) {
+                return refused;
+            }
         }
 
         const ws = this.findLiveSocket(connectionId);
@@ -22175,7 +22204,7 @@ abstract class ShardDO {
         }
 
         if (action === "unsubscribe") {
-            this.cancelPendingLiveSubscribe(connectionId, subscriptionId, key);
+            this.cancelPendingLiveSubscribe(connectionId, subscriptionId, key, call.callerId);
 
             // As for SSE, only the stream and topic that granted the subscription may remove it.
             if (grants[subscriptionId] !== key) {

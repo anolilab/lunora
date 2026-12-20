@@ -544,6 +544,38 @@ describe("retained live topics", () => {
             await expect(statusOf(unsubscribing)).resolves.toBe(200);
         });
 
+        it("does not let another caller's unsubscribe withdraw a subscribe that is still waiting", async () => {
+            expect.assertions(1);
+
+            const shard = makeShard(GatedRetainingShard);
+            const relay = Object.create(OwnerRelay.prototype) as OwnerRelay;
+            const forwarded: string[] = [];
+
+            relay.forwardLiveControl = (call): Promise<Response | undefined> => {
+                forwarded.push(`${String(call.action)}:${call.callerId}`);
+
+                return Promise.resolve(Response.json({ ok: true }));
+            };
+            (shard as unknown as { relay: unknown }).relay = relay;
+
+            const subscribing = shard.fetch(
+                new Request("https://x/_lunora/live/control", {
+                    body: JSON.stringify({ action: "subscribe", connectionId: "ws-relayed", stream: "s", subscriptionId: "sub-1", topic: "feed" }),
+                    headers: { "x-lunora-userid": "alice" },
+                    method: "POST",
+                }),
+            );
+
+            await shard.reached(1);
+            await unsubscribe(shard, "ws-relayed", "sub-1", { "x-lunora-userid": "mallory" });
+
+            shard.openAll = true;
+            shard.gates[0]?.();
+            await subscribing;
+
+            expect(forwarded).toStrictEqual(["unsubscribe:mallory", "subscribe:alice"]);
+        });
+
         it("answers an unsubscribe the relay took after a later subscribe started waiting without withdrawing that subscribe", async () => {
             expect.assertions(3);
 
@@ -742,6 +774,47 @@ describe("retained live topics", () => {
             await publish(shard, "marker", "plain");
 
             expect(textsOf(await readUntil(reader, "marker"))).toStrictEqual([]);
+        });
+
+        // The load finishing is not the moment the grant is written: the subscribe resumes a few microtask hops later, and a revoke can
+        // run in between. Whichever hop it lands on, the member must not end up holding a grant, or see a frame after the revoke.
+        it.each([0, 1, 2, 3, 4, 5, 6, 7, 8])("leaves no grant behind when the revoke runs %i microtask hops after the load finished", async (hops) => {
+            expect.assertions(2);
+
+            const shard = makeShard(GatedRetainingShard);
+
+            shard.openAll = true;
+            await publishAll(shard, ["secret"]);
+            shard.openAll = false;
+
+            const { connectionId, reader } = await connectAs(shard, "alice");
+            const subscribing = subscribeAs(shard, "alice", connectionId);
+
+            await shard.reached(1);
+
+            shard.openAll = true;
+            shard.gates[0]?.();
+
+            for (let hop = 0; hop < hops; hop += 1) {
+                // eslint-disable-next-line no-await-in-loop -- each await is one microtask hop: the point is where the revoke lands
+                await Promise.resolve();
+            }
+
+            // The in-shard entry runs its local revoke before any await, as `ctx.live.revoke` from an action does.
+            const revoking = (shard as unknown as { revokeLive: (...args: unknown[]) => Promise<number> }).revokeLive("s", "feed", "alice", undefined);
+
+            await Promise.all([subscribing, revoking]);
+
+            // A grant that survived the revoke receives this; a member who holds none receives nothing for it.
+            await subscribeAs(shard, "alice", connectionId, "plain", "sub-2");
+            await publishAll(shard, ["later"]);
+            await publish(shard, "marker", "plain");
+
+            const seen = await readUntil(reader, "marker");
+
+            expect(textsOf(seen)).not.toContain("later");
+            // History reached her only when the subscribe completed before the revoke, and then the revoke ended it.
+            expect(textsOf(seen).includes("secret") ? eventsOf(seen).includes("revoked") : true).toBe(true);
         });
 
         it("grants nothing on a WebSocket to a member revoked while the grant waited", async () => {
