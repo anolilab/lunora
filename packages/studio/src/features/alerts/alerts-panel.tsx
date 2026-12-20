@@ -25,6 +25,8 @@ interface AlertsPanelProps {
 /** Pre-resolved admin ref for the one write (module-level so it is stable across renders). */
 const SET_ALERT_STATE = adminRef(ADMIN_FUNCTIONS.setAlertState);
 
+const REQUEUE_PARKED_ALERTS = adminRef(ADMIN_FUNCTIONS.requeueParkedAlerts);
+
 /** The key one incident is busy under: a rule name can repeat across subjects, a subject across rules. */
 const incidentKey = (ruleName: string, subject: string): string => `${ruleName}\u0000${subject}`;
 
@@ -84,7 +86,8 @@ const deliveryState = (delivery: AlertDelivery): "delivered" | "parked" | "retry
  *
  * Reads via `__lunora_admin__:getAlerts`, live over the same admin WS the Issues panel uses, so a new
  * firing or an acknowledge from another tab re-reads without a refresh. Acknowledge, resolve and
- * reopen go through `__lunora_admin__:setAlertState`. Resolving an incident from an `issue` rule also
+ * reopen go through `__lunora_admin__:setAlertState`, and `Requeue parked` through
+ * `__lunora_admin__:requeueParkedAlerts` (a batch of deliveries whose retries ran out). Resolving an incident from an `issue` rule also
  * resolves that Issue in its triage state, so the Issues panel agrees and a later error regresses it.
  *
  * Everything is per shard: each shard evaluates its own data, so an incident several shards saw is listed
@@ -98,6 +101,7 @@ const AlertsPanel = ({ initialShardKey }: AlertsPanelProps): ReactElement => {
     // Busy and error state are keyed by incident, not global, so two overlapping writes disable only their own row.
     const [busyKeys, setBusyKeys] = useState<ReadonlySet<string>>(() => new Set<string>());
     const [actionErrors, setActionErrors] = useState<ReadonlyMap<string, string>>(() => new Map<string, string>());
+    const [requeue, setRequeue] = useState<{ busy: boolean; error?: string; requeued?: number }>({ busy: false });
 
     const { data, error, liveError } = useAdminQuery<AlertsResult>(ADMIN_FUNCTIONS.getAlerts, {}, { live: true, shardKey: queryShardKey });
 
@@ -135,6 +139,19 @@ const AlertsPanel = ({ initialShardKey }: AlertsPanelProps): ReactElement => {
 
             return next;
         });
+    };
+
+    /** Put parked deliveries back in the outbox, one bounded batch per click; the live read shows them retrying. */
+    const requeueParked = async (): Promise<void> => {
+        setRequeue({ busy: true });
+
+        try {
+            const { requeued } = (await client.query(REQUEUE_PARKED_ALERTS, {}, callOptions(queryShardKey))) as { requeued: number };
+
+            setRequeue({ busy: false, requeued });
+        } catch (error_) {
+            setRequeue({ busy: false, error: errorMessage(error_) });
+        }
     };
 
     return (
@@ -311,7 +328,31 @@ const AlertsPanel = ({ initialShardKey }: AlertsPanelProps): ReactElement => {
                     </section>
 
                     <section className="flex flex-col gap-2">
-                        <h3 className="text-sm font-medium">{t("Recent deliveries")}</h3>
+                        <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="text-sm font-medium">{t("Recent deliveries")}</h3>
+                            {/* Not gated on a parked row being listed: only the newest firings are, and the park may be older. */}
+                            <Button
+                                data-testid="alerts-requeue-parked"
+                                disabled={requeue.busy}
+                                onClick={(): void => {
+                                    fireAndForget(requeueParked());
+                                }}
+                                size="xs"
+                                variant="outline"
+                            >
+                                {t("Requeue parked")}
+                            </Button>
+                            {requeue.requeued !== undefined && (
+                                <span className="text-xs text-muted-foreground" data-testid="alerts-requeue-result" role="status">
+                                    {requeue.requeued === 0 ? t("No parked deliveries") : t("Requeued {count} parked deliveries", { count: requeue.requeued })}
+                                </span>
+                            )}
+                            {requeue.error !== undefined && (
+                                <span className="text-xs text-destructive" data-testid="alerts-requeue-error" role="alert">
+                                    {requeue.error}
+                                </span>
+                            )}
+                        </div>
                         {loaded && deliveries.length === 0 ? (
                             <p className="text-sm text-muted-foreground" data-testid="alerts-no-deliveries">
                                 {t("No alert has been sent yet.")}

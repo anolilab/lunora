@@ -74,6 +74,7 @@ const ADMIN_FUNCTIONS: {
     readonly pitrRestore: "__lunora_admin__:pitrRestore";
     readonly readTablePage: "__lunora_admin__:readTablePage";
     readonly replayQueueMessage: "__lunora_admin__:replayQueueMessage";
+    readonly requeueParkedAlerts: "__lunora_admin__:requeueParkedAlerts";
     readonly retryOutboxEntry: "__lunora_admin__:retryOutboxEntry";
     readonly resolveIssue: "__lunora_admin__:resolveIssue";
     readonly rlsPolicies: "__lunora_admin__:rlsPolicies";
@@ -3196,6 +3197,9 @@ const MESSAGE_IDS: readonly [
     "Acknowledge",
     "Rule removed",
     "Recent deliveries",
+    "Requeue parked",
+    "No parked deliveries",
+    "Requeued {count} parked deliveries",
     "No alert has been sent yet.",
     "Delivery",
     "delivered",

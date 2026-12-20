@@ -1557,7 +1557,7 @@ const registerAlertRules: (sql: SqlExec, rules: ReadonlyArray<AlertRule>, now: n
 ### `requeueParkedAlertDeliveries` (const)
 
 ```ts
-const requeueParkedAlertDeliveries: (sql: SqlExec, now: number) => number;
+const requeueParkedAlertDeliveries: (sql: SqlExec, now: number, limit?: number) => number;
 ```
 
 ### `resolveTraceAnchor` (const)

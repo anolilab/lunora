@@ -108,6 +108,7 @@ export const ADMIN_FUNCTIONS = {
     pitrRestore: "__lunora_admin__:pitrRestore",
     readTablePage: "__lunora_admin__:readTablePage",
     replayQueueMessage: "__lunora_admin__:replayQueueMessage",
+    requeueParkedAlerts: "__lunora_admin__:requeueParkedAlerts",
     retryOutboxEntry: "__lunora_admin__:retryOutboxEntry",
     resolveIssue: "__lunora_admin__:resolveIssue",
     rlsPolicies: "__lunora_admin__:rlsPolicies",

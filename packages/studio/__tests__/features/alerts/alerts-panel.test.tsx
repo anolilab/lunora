@@ -158,6 +158,74 @@ describe("alertsPanel", () => {
         expect(screen.queryByTestId("alerts-resolve-gone-*")).toBeNull();
     });
 
+    it("requeues parked deliveries through requeueParkedAlerts and reports how many went back", async () => {
+        expect.assertions(2);
+
+        const mock = createMockClient({
+            query: (reference): unknown => {
+                if (reference === ADMIN_FUNCTIONS.getAlerts) {
+                    return { deliveries: [], rules: [errorRate], states: [] };
+                }
+
+                return { requeued: 3 };
+            },
+        });
+
+        render(renderPanel(mock));
+        // Offered whether or not a parked row is in the short recent list: the list shows only the newest firings.
+        fireEvent.click(await screen.findByTestId("alerts-requeue-parked"));
+
+        const result = await screen.findByTestId("alerts-requeue-result");
+
+        expect(result.textContent).toContain("3");
+        expect(mock.query).toHaveBeenCalledWith(expect.objectContaining({ __lunoraRef: ADMIN_FUNCTIONS.requeueParkedAlerts }), {}, expect.anything());
+    });
+
+    it("says nothing was parked when the requeue changed no row", async () => {
+        expect.assertions(1);
+
+        const mock = createMockClient({
+            query: (reference): unknown => (reference === ADMIN_FUNCTIONS.getAlerts ? { deliveries: [], rules: [errorRate], states: [] } : { requeued: 0 }),
+        });
+
+        render(renderPanel(mock));
+        fireEvent.click(await screen.findByTestId("alerts-requeue-parked"));
+
+        const result = await screen.findByTestId("alerts-requeue-result");
+
+        expect(result.textContent).toContain("No parked");
+    });
+
+    it("offers no requeue on an app with no rules", async () => {
+        expect.assertions(1);
+
+        render(renderPanel(createClient({ deliveries: [], rules: [], states: [] })));
+        await screen.findByTestId("alerts-empty");
+
+        expect(screen.queryByTestId("alerts-requeue-parked")).toBeNull();
+    });
+
+    it("shows a refused requeue inline", async () => {
+        expect.assertions(1);
+
+        const mock = createMockClient({
+            query: (reference): unknown => {
+                if (reference === ADMIN_FUNCTIONS.getAlerts) {
+                    return { deliveries: [], rules: [errorRate], states: [] };
+                }
+
+                throw new Error("admin token required");
+            },
+        });
+
+        render(renderPanel(mock));
+        fireEvent.click(await screen.findByTestId("alerts-requeue-parked"));
+
+        const failure = await screen.findByTestId("alerts-requeue-error");
+
+        expect(failure.textContent).toContain("admin token required");
+    });
+
     it("shows a refused write inline on its row", async () => {
         expect.assertions(1);
 

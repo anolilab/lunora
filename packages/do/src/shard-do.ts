@@ -64,6 +64,7 @@ import {
     recordMetricHistory,
     redactArgs,
     REQUEST_LOG_TABLE,
+    requeueParkedAlertDeliveries,
     resolveTraceAnchor,
     sensitiveNames,
     sensitiveValues,
@@ -13158,6 +13159,32 @@ abstract class ShardDO {
     }
 
     /**
+     * `__lunora_admin__:requeueParkedAlerts` — put alert deliveries that exhausted their retries back in the
+     * outbox, up to one bounded batch (call again for more). The way back out of `parked`: without it a
+     * sink outage that outlasts the retry ladder loses those notifications for good.
+     *
+     * The answer counts the rows the update changed, not the rows that were parked. The alert tier is woken
+     * for them (its next-due time lives in memory), the table is marked changed so a live Alerts view
+     * re-reads, and the audit entry records who asked (the admin token's name, plus `updatedBy` when given)
+     * only when something was requeued. Admin-gated by `handleAdminRpc`'s caller like the other alert write.
+     */
+    private async handleRequeueParkedAlerts(args: Record<string, unknown>): Promise<Response> {
+        const requeued = requeueParkedAlertDeliveries(this.shardHost.sql, Date.now());
+
+        if (requeued > 0) {
+            this.alertsRunner.outboxChanged();
+            this.recordChangedTable(ALERT_STATE_TABLE);
+            await this.flushChangedTables();
+
+            this.recordAudit(args, "requeueParkedAlerts", {
+                detail: { requeued, ...(typeof args["updatedBy"] === "string" ? { updatedBy: args["updatedBy"].slice(0, 200) } : {}) },
+            });
+        }
+
+        return adminResponse({ requeued });
+    }
+
+    /**
      * `__lunora_admin__:backfillSearch` — index the rows that predate this
      * shard's `.searchIndex()` declarations, `maxPages` pages at a time.
      *
@@ -14129,6 +14156,7 @@ abstract class ShardDO {
             [ADMIN_FUNCTIONS.recordQueueMessage]: (args) => this.handleRecordQueueMessage(args),
             [ADMIN_FUNCTIONS.releaseShardRegistration]: (args) => this.handleReleaseShardRegistration(args),
             [ADMIN_FUNCTIONS.replayQueueMessage]: (args) => this.handleReplayQueueMessage(args),
+            [ADMIN_FUNCTIONS.requeueParkedAlerts]: (args) => this.handleRequeueParkedAlerts(args),
             [ADMIN_FUNCTIONS.retryOutboxEntry]: (args) => this.handleRetryOutboxEntry(args),
             [ADMIN_FUNCTIONS.revokeAdminToken]: (args) => this.handleRevokeAdminToken(args),
             [ADMIN_FUNCTIONS.sendQueueMessage]: (args) => this.handleSendQueueMessage(args),

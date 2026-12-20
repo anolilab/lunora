@@ -63,6 +63,9 @@ const ALERT_DELIVERY_ERROR_MAX_LENGTH = 300;
 /** Rows one {@link deliverPendingAlerts} pass attempts, so a backlog drains across ticks. */
 const ALERT_DELIVERY_BATCH = 20;
 
+/** Parked rows one {@link requeueParkedAlertDeliveries} call puts back; an operator calls again for more. */
+const ALERT_REQUEUE_BATCH = 100;
+
 const LATENCY_PERCENTILE = 0.95;
 
 /** Fields every rule carries. */
@@ -739,12 +742,21 @@ const nextAlertDeliveryAt = (sql: SqlExec): number | undefined => {
     return next ?? undefined;
 };
 
-/** Put every parked firing back in the queue with a fresh attempt budget. Returns how many. */
-const requeueParkedAlertDeliveries = (sql: SqlExec, now: number): number => {
+/**
+ * Put up to `limit` parked firings back in the queue, oldest first, with a fresh attempt budget. Returns
+ * how many rows changed, counted from the rows the update itself returns. Bounded because a requeued
+ * batch is delivered by the next ticks: an unbounded requeue of a long outage would queue every parked row at once.
+ */
+const requeueParkedAlertDeliveries = (sql: SqlExec, now: number, limit: number = ALERT_REQUEUE_BATCH): number => {
     ensureAlertTables(sql);
 
-    return runSql(sql, `UPDATE "${ALERT_DELIVERIES_TABLE}" SET parked = 0, attempts = 0, next_attempt_at = ? WHERE parked = 1 RETURNING seq`, now).toArray()
-        .length;
+    return runSql(
+        sql,
+        `UPDATE "${ALERT_DELIVERIES_TABLE}" SET parked = 0, attempts = 0, next_attempt_at = ?
+         WHERE seq IN (SELECT seq FROM "${ALERT_DELIVERIES_TABLE}" WHERE parked = 1 ORDER BY seq ASC LIMIT ?) RETURNING seq`,
+        now,
+        Math.max(1, Math.min(limit, ALERT_REQUEUE_BATCH)),
+    ).toArray().length;
 };
 
 export {

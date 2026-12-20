@@ -102,18 +102,27 @@ class AlertsRunner {
             return;
         }
 
-        const sql = this.host.sql();
-        const now = this.host.now();
-
-        registerAlertRules(sql, rules, now);
+        registerAlertRules(this.host.sql(), rules, this.host.now());
 
         // A cold start owes the retries an eviction interrupted: nothing else would wake the shard for them.
-        this.nextDeliveryAt = nextAlertDeliveryAt(sql);
+        this.outboxChanged();
+    }
+
+    /**
+     * Rows were put back in the outbox from outside a tick (an operator requeued parked ones). The next-due
+     * time is kept in memory, so without this an idle shard would never wake for them. A no-op with no rules.
+     */
+    public outboxChanged(): void {
+        if (this.rules().length === 0) {
+            return;
+        }
+
+        this.nextDeliveryAt = nextAlertDeliveryAt(this.host.sql());
 
         if (this.nextDeliveryAt !== undefined) {
-            // Not `armedAt`: that is the evaluation wake, and a cold start owes only the retries.
-            this.host.armAt(Math.max(this.nextDeliveryAt, now)).catch(() => {
-                // The alarm that retries them is re-armed by the next activity.
+            // Not `armedAt`: that is the evaluation wake, and these rows owe only a retry.
+            this.host.armAt(Math.max(this.nextDeliveryAt, this.host.now())).catch(() => {
+                // The next activity re-arms the alarm.
             });
         }
     }
