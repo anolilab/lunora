@@ -323,6 +323,8 @@ interface LiveSocketControlCall {
     identityExpiry?: number;
     key: string;
     retention?: ResolvedLiveRetention | null;
+    /** The Worker's signature over `retention`, which the holding relay checks again: the owner's check does not cover the relay's answer. */
+    retentionSignature?: string;
     /** Stamped by the owner when it forwards the call; a later call on the same subscription supersedes an earlier one. Absent on a call sent before sequencing. */
     seq?: number;
     subscriptionId: string;

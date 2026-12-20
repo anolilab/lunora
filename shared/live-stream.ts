@@ -108,6 +108,18 @@ export interface LiveTopicRetention {
     maxMessages?: number;
 }
 
+/**
+ * Why `value` cannot be a retention bound, or `undefined` when it can: a whole number from 1 up to the bound's ceiling. The
+ * Worker checks a declaration with it and the shard checks what a subscribe carries, so the two cannot disagree on what is valid.
+ */
+export const liveRetainBoundProblem = (field: keyof LiveTopicRetention, value: unknown): string | undefined => {
+    const ceiling = field === "maxMessages" ? MAX_LIVE_RETAIN_MESSAGES : MAX_LIVE_RETAIN_AGE_MS;
+
+    return typeof value === "number" && Number.isSafeInteger(value) && value >= 1 && value <= ceiling
+        ? undefined
+        : `retain.${field} must be a whole number from 1 to ${String(ceiling)}`;
+};
+
 /** A topic's retention with both bounds settled. */
 export interface ResolvedLiveRetention {
     maxAgeMs: number;

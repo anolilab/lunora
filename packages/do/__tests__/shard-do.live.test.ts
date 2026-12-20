@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { claimsFingerprint } from "../../../shared/claims-fingerprint";
 import type { LiveStreamDeclaration, ShardDOState } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
+import { LIVE_ENV, signedControl } from "./_helpers/live-signing";
 
 /**
  * Live topic streams over the shard DO's SSE + control endpoints. A server
@@ -110,7 +111,7 @@ const makeShard = (sockets: FakeSocket[]): LiveShard => {
         storage: { sql: {} },
     } as unknown as ShardDOState;
 
-    return new LiveShard(state, {});
+    return new LiveShard(state, LIVE_ENV);
 };
 
 interface SseBlock {
@@ -213,7 +214,7 @@ const forwarded = (body: Record<string, unknown>): Record<string, unknown> =>
     body.action === "subscribe" && !("retention" in body) ? { ...body, retention: null } : body;
 
 const control = async (shard: LiveShard, body: Record<string, unknown>): Promise<Response> =>
-    shard.fetch(new Request("https://x/_lunora/live/control", { body: JSON.stringify(forwarded(body)), method: "POST" }));
+    shard.fetch(new Request("https://x/_lunora/live/control", await signedControl(forwarded(body))));
 
 const publish = async (shard: LiveShard, body: Record<string, unknown>): Promise<Response> =>
     shard.fetch(new Request("https://x/_lunora/live/publish", { body: JSON.stringify(body), method: "POST" }));
@@ -240,9 +241,7 @@ const connectUser = async (shard: LiveShard, userId: string): Promise<{ connecti
 
 /** A control call as `userId`, the caller the worker stamps on it. */
 const controlAs = async (shard: LiveShard, userId: string, body: Record<string, unknown>): Promise<Response> =>
-    shard.fetch(
-        new Request("https://x/_lunora/live/control", { body: JSON.stringify(forwarded(body)), headers: { "x-lunora-userid": userId }, method: "POST" }),
-    );
+    shard.fetch(new Request("https://x/_lunora/live/control", await signedControl(forwarded(body), { "x-lunora-userid": userId })));
 
 const joinWhisper = async (shard: LiveShard, socket: FakeSocket, topic: string): Promise<void> => {
     await shard.webSocketMessage(socket as unknown as WebSocket, JSON.stringify({ topic, type: "whisper_subscribe" }));
@@ -881,18 +880,20 @@ describe("shardDO live streams", () => {
         const owned = await shard.fetch(new Request("https://x/_lunora/live/connect", { headers: { "x-lunora-userid": "user-a" }, method: "GET" }));
         const connectionId = owned.headers.get("x-lunora-live-connection") ?? "";
         const intruder = await shard.fetch(
-            new Request("https://x/_lunora/live/control", {
-                body: JSON.stringify(forwarded({ action: "subscribe", stream: "s", connectionId, subscriptionId: "s1", topic: "t" })),
-                headers: { "x-lunora-userid": "user-b" },
-                method: "POST",
-            }),
+            new Request(
+                "https://x/_lunora/live/control",
+                await signedControl(forwarded({ action: "subscribe", stream: "s", connectionId, subscriptionId: "s1", topic: "t" }), {
+                    "x-lunora-userid": "user-b",
+                }),
+            ),
         );
         const owner = await shard.fetch(
-            new Request("https://x/_lunora/live/control", {
-                body: JSON.stringify(forwarded({ action: "subscribe", stream: "s", connectionId, subscriptionId: "s1", topic: "t" })),
-                headers: { "x-lunora-userid": "user-a" },
-                method: "POST",
-            }),
+            new Request(
+                "https://x/_lunora/live/control",
+                await signedControl(forwarded({ action: "subscribe", stream: "s", connectionId, subscriptionId: "s1", topic: "t" }), {
+                    "x-lunora-userid": "user-a",
+                }),
+            ),
         );
 
         expect(intruder.status).toBe(404);
@@ -1043,7 +1044,7 @@ describe("shardDO live publish against declared streams", () => {
     const declared = (): DeclaredLiveShard => {
         const state = { acceptWebSocket() {}, getWebSockets: () => [], storage: { sql: {} } } as unknown as ShardDOState;
 
-        return new DeclaredLiveShard(state, {});
+        return new DeclaredLiveShard(state, LIVE_ENV);
     };
 
     it("delivers a publish the declaration accepts", async () => {
@@ -1168,7 +1169,7 @@ describe("shardDO live publish against lazily loaded streams", () => {
     const lazy = (): LazyLiveShard => {
         const state = { acceptWebSocket() {}, getWebSockets: () => [], storage: { sql: {} } } as unknown as ShardDOState;
 
-        return new LazyLiveShard(state, {});
+        return new LazyLiveShard(state, LIVE_ENV);
     };
 
     it("loads a stream's declaration on the first publish to it, once, and delivers", async () => {

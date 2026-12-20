@@ -98,6 +98,7 @@ import { streamingImport } from "./import-stream";
 import { buildIntrospectionAdminRoutes } from "./introspection-admin-routes";
 import type { KvIntrospector } from "./kv-admin-routes";
 import { buildKvAdminRoutes, KV_VALUE_MAX_BODY_BYTES, KV_VALUE_PATH } from "./kv-admin-routes";
+import liveRetentionSignatureHeaders from "./live-control-signature";
 import type { LogArchiveConfig } from "./log-archive-admin-routes";
 import { buildLogArchiveAdminRoutes } from "./log-archive-admin-routes";
 import { memoizedIdentityHeader } from "./memoize-identity";
@@ -5511,6 +5512,11 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
             }
 
             for (const [name, value] of Object.entries(headers)) {
+                forwardedHeaders.set(name, value);
+            }
+
+            // Set last, so nothing the caller or the resolved context carried can stand in for the Worker's own signature.
+            for (const [name, value] of Object.entries(await liveRetentionSignatureHeaders(env, path, init))) {
                 forwardedHeaders.set(name, value);
             }
 

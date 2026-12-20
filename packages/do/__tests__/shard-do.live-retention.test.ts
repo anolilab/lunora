@@ -3,9 +3,11 @@ import { OwnerRelay } from "@lunora/shard-engine";
 import { encodeWire } from "@lunora/wire";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { signLiveRetention } from "../../../shared/live-retention-signature";
 import type { ResolvedLiveRetention } from "../../../shared/live-stream";
 import type { ShardDOState } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
+import { LIVE_ENV, LIVE_SECRET, signedControl } from "./_helpers/live-signing";
 import createSqliteExec from "./_helpers/node-sqlite";
 
 /**
@@ -193,7 +195,7 @@ let database: ReturnType<typeof createSqliteExec>;
 const makeShard = <Shard extends RetainingShard>(Type: new (state: ShardDOState, env: unknown) => Shard): Shard => {
     const state = { acceptWebSocket() {}, getWebSockets: () => [], storage: { sql: database.sql } } as unknown as ShardDOState;
 
-    return new Type(state, {});
+    return new Type(state, LIVE_ENV);
 };
 
 const connect = async (shard: ShardDO, userId?: string): Promise<{ connectionId: string; reader: SseReader }> => {
@@ -216,27 +218,29 @@ const RETAINED_TOPICS: ReadonlySet<string> = new Set(["big", "feed"]);
  * A subscribe as the worker sends it: the topic's retention comes from the declaration (`null` for a topic that keeps nothing).
  * A test that needs another value, or none, names `retention` itself; `undefined` leaves the field off the wire.
  */
-const subscribe = (
+const subscribe = async (
     shard: ShardDO,
     connectionId: string,
     body: { follow?: unknown; retention?: unknown; since?: number; stream?: string; subscriptionId?: string; topic?: string } = {},
     userId?: string,
 ): Promise<Response> =>
     shard.fetch(
-        new Request("https://x/_lunora/live/control", {
-            body: JSON.stringify({
-                action: "subscribe",
-                connectionId,
+        new Request(
+            "https://x/_lunora/live/control",
+            await signedControl(
+                {
+                    action: "subscribe",
+                    connectionId,
 
-                retention: RETAINED_TOPICS.has(body.topic ?? "feed") ? ((shard as RetainingShard).retention ?? KEEP) : null,
-                stream: "s",
-                subscriptionId: "sub-1",
-                topic: "feed",
-                ...body,
-            }),
-            headers: userId === undefined ? {} : { "x-lunora-userid": userId },
-            method: "POST",
-        }),
+                    retention: RETAINED_TOPICS.has(body.topic ?? "feed") ? ((shard as RetainingShard).retention ?? KEEP) : null,
+                    stream: "s",
+                    subscriptionId: "sub-1",
+                    topic: "feed",
+                    ...body,
+                },
+                userId === undefined ? {} : { "x-lunora-userid": userId },
+            ),
+        ),
     );
 
 const publish = (shard: ShardDO, text: string, topic = "feed", stream = "s"): Promise<Response> =>
@@ -574,7 +578,7 @@ describe("retained live topics", () => {
                 },
             };
             const state = { acceptWebSocket() {}, getWebSockets: () => [socket], storage: { sql: database.sql } } as unknown as ShardDOState;
-            const shard = new RetainingShard(state, {});
+            const shard = new RetainingShard(state, LIVE_ENV);
 
             await expect(statusOf(subscribe(shard, "ws-a", { subscriptionId: "g1", topic: "plain" }, "alice"))).resolves.toBe(200);
 
@@ -1049,7 +1053,7 @@ describe("retained live topics", () => {
                 },
             );
             const state = { acceptWebSocket() {}, getWebSockets: () => [], storage: { sql: untouched } } as unknown as ShardDOState;
-            const shard = new RetainingShard(state, {});
+            const shard = new RetainingShard(state, LIVE_ENV);
             const { connectionId, reader } = await connect(shard);
 
             await expect(statusOf(subscribe(shard, connectionId, { topic: "plain" }))).resolves.toBe(200);
@@ -1081,19 +1085,41 @@ describe("retained live topics", () => {
             const socket = new Socket();
             const state = { acceptWebSocket() {}, getWebSockets: () => [socket], storage: { sql: database.sql } } as unknown as ShardDOState;
 
-            return new Type(state, {});
+            return new Type(state, LIVE_ENV);
         };
 
-        /** A control call as the owner hands it to a relay, which has no HTTP request of its own. */
-        const relayed = (shard: ShardDO, call: Record<string, unknown>): Promise<Response> =>
-            (shard as unknown as { handleLiveSocketControl: (control: unknown) => Promise<Response> }).handleLiveSocketControl({
+        /**
+         * A control call as the owner hands it to a relay, which has no HTTP request of its own. A subscribe that names a retention
+         * carries the Worker's signature over it, as the owner forwards it; a test that names `retentionSignature` sets it itself.
+         */
+        const relayed = async (shard: ShardDO, call: Record<string, unknown>): Promise<Response> => {
+            const control = {
                 action: "subscribe",
                 callerId: "user-a",
                 connectionId: "ws-a",
                 key: JSON.stringify(["s", "feed"]),
                 subscriptionId: "g1",
                 ...call,
+            } as Record<string, unknown> & { connectionId: string; key: string; subscriptionId: string };
+            const [stream, topic] = JSON.parse(control.key) as [string, string];
+            const signed =
+                control.action === "subscribe" && "retention" in control && !("retentionSignature" in control)
+                    ? {
+                          retentionSignature: await signLiveRetention(LIVE_SECRET, {
+                              connectionId: control.connectionId,
+                              retention: control.retention as never,
+                              stream,
+                              subscriptionId: control.subscriptionId,
+                              topic,
+                          }),
+                      }
+                    : {};
+
+            return (shard as unknown as { handleLiveSocketControl: (control: unknown) => Promise<Response> }).handleLiveSocketControl({
+                ...control,
+                ...signed,
             });
+        };
 
         const grant = (shard: ShardDO, connectionId: string, topic: string): Promise<Response> =>
             subscribe(shard, connectionId, { subscriptionId: "g1", topic }, "user-a");

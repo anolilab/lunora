@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { ShardDO } from "../src/shard-do";
+import { LIVE_ENV, signedControl } from "./_helpers/live-signing";
 
 class LiveShard extends ShardDO {
     // eslint-disable-next-line class-methods-use-this -- abstract stub; the live path never dispatches an RPC
@@ -9,14 +10,14 @@ class LiveShard extends ShardDO {
     }
 }
 
-const makeShard = (): LiveShard => new LiveShard({ acceptWebSocket() {}, getWebSockets: () => [], storage: { sql: {} } }, {});
+const makeShard = (): LiveShard => new LiveShard({ acceptWebSocket() {}, getWebSockets: () => [], storage: { sql: {} } }, LIVE_ENV);
 
-const control = (shard: LiveShard, connectionId: string): Promise<Response> =>
+const control = async (shard: LiveShard, connectionId: string): Promise<Response> =>
     shard.fetch(
-        new Request("https://x/_lunora/live/control", {
-            body: JSON.stringify({ action: "subscribe", connectionId, retention: null, stream: "s", subscriptionId: "s1", topic: "feed" }),
-            method: "POST",
-        }),
+        new Request(
+            "https://x/_lunora/live/control",
+            await signedControl({ action: "subscribe", connectionId, retention: null, stream: "s", subscriptionId: "s1", topic: "feed" }),
+        ),
     );
 
 describe("shardDO: live SSE connection teardown", () => {

@@ -134,6 +134,7 @@ import {
     LIVE_CONTROL_PATH,
     liveConnectPath,
     liveControlPath,
+    liveRetainBoundProblem,
     MAX_LIVE_RETAIN_AGE_MS,
     MAX_LIVE_RETAIN_MESSAGES,
     parseLiveTopic,
@@ -230,8 +231,8 @@ interface LiveStream<Topics extends LiveTopics = LiveTopics> {
 
     /**
      * The retention the wire `topic` declares, with both bounds settled, or `undefined` when the topic keeps
-     * nothing (or is not one of this stream's). The shard reads it on a publish, to store the message, and on a
-     * subscribe, to replay.
+     * nothing (or is not one of this stream's). The shard reads it on a publish, to store the message. A subscribe
+     * gets the same value from the control route, which the runtime signs before it reaches the shard.
      */
     retention: (topic: string) => ResolvedLiveRetention | undefined;
     readonly topics: Topics;
@@ -270,14 +271,11 @@ const resolveRetention = (retain: LiveTopicRetention): ResolvedLiveRetention => 
  * integer within its ceiling: zero keeps nothing, and a fraction or a ceiling-breaker is a typo.
  */
 const retentionProblem = (retain: LiveTopicRetention): string | undefined => {
-    for (const [field, ceiling] of [
-        ["maxMessages", MAX_LIVE_RETAIN_MESSAGES],
-        ["maxAgeMs", MAX_LIVE_RETAIN_AGE_MS],
-    ] as const) {
-        const value = retain[field];
+    for (const field of ["maxMessages", "maxAgeMs"] as const) {
+        const problem = retain[field] === undefined ? undefined : liveRetainBoundProblem(field, retain[field]);
 
-        if (value !== undefined && (!Number.isSafeInteger(value) || value < 1 || value > ceiling)) {
-            return `retain.${field} must be a whole number from 1 to ${String(ceiling)}`;
+        if (problem !== undefined) {
+            return problem;
         }
     }
 

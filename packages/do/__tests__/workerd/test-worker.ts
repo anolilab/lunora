@@ -37,6 +37,8 @@ interface Env {
     LAZY_SHARD: DurableObjectNamespace<TestLazyShardDO>;
     LIVE_SHARD: DurableObjectNamespace<TestLiveShardDO>;
     LUNORA_ALLOWED_ORIGINS?: string;
+    /** Bound by the pool (see `vitest.config.ts`); the live tests sign a subscribe with it, and the shards check it. */
+    LUNORA_RELAY_SECRET: string;
     MERGED: DurableObjectNamespace;
     SESSION: DurableObjectNamespace<TestSessionDO>;
     SHARD: DurableObjectNamespace<TestShardDO>;

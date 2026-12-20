@@ -317,6 +317,8 @@ import { evictOldestEntry } from "../../../shared/evict-oldest";
 import { decodeIdentityExpiryHeader, decodeUserIdHeader, dropExpiredCredentialSocket, isIdentityExpired } from "../../../shared/identity-header";
 import { jsonResponse } from "../../../shared/json-response";
 import { recordRuntimeEnvironment } from "../../../shared/jurisdiction-pin";
+import type { LiveRetentionClaim } from "../../../shared/live-retention-signature";
+import { LIVE_RETENTION_SIGNATURE_HEADER, verifyLiveRetention } from "../../../shared/live-retention-signature";
 import type { LiveRevocation, ResolvedLiveRetention } from "../../../shared/live-stream";
 import {
     encodeLiveFrame,
@@ -331,6 +333,7 @@ import {
     LIVE_REVOKE_PATH,
     LIVE_REVOKED_FRAME_TYPE,
     LIVE_SSE_HEADERS,
+    liveRetainBoundProblem,
     liveSubscriptionKey,
     MAX_LIVE_CONTROL_KEY_LENGTH,
     MAX_LIVE_RETAIN_AGE_MS,
@@ -2152,6 +2155,8 @@ type LiveControlRead =
           key: string;
           /** The worker's own verdict on what the topic keeps; `null` for a topic that keeps nothing. Present on a subscribe only. */
           retention: ResolvedLiveRetention | null | undefined;
+          /** The Worker's signature over `retention`, as it arrived; checked before this value is returned, and carried on to a relay. */
+          retentionSignature: string | undefined;
           since: number | undefined;
           stream: string;
           subscriptionId: string;
@@ -2180,16 +2185,35 @@ const isLiveRetention = (value: unknown): value is ResolvedLiveRetention => {
 
     const { maxAgeMs, maxMessages } = value as { maxAgeMs?: unknown; maxMessages?: unknown };
 
-    return (
-        typeof maxAgeMs === "number" &&
-        Number.isSafeInteger(maxAgeMs) &&
-        maxAgeMs >= 1 &&
-        maxAgeMs <= MAX_LIVE_RETAIN_AGE_MS &&
-        typeof maxMessages === "number" &&
-        Number.isSafeInteger(maxMessages) &&
-        maxMessages >= 1 &&
-        maxMessages <= MAX_LIVE_RETAIN_MESSAGES
-    );
+    return liveRetainBoundProblem("maxAgeMs", maxAgeMs) === undefined && liveRetainBoundProblem("maxMessages", maxMessages) === undefined;
+};
+
+/**
+ * The 400 that refuses a subscribe whose retention the Worker did not sign, or `undefined` when it did. The shard has no secret of
+ * its own to check against: it shares the Worker's, so a shard without one cannot tell a retention the Worker resolved from one a
+ * client named, and refuses rather than trust it.
+ */
+const refuseUnsignedRetention = async (
+    secret: string | undefined,
+    supplied: null | string | undefined,
+    claim: LiveRetentionClaim,
+): Promise<Response | undefined> => {
+    if (secret === undefined) {
+        return jsonResponse(
+            {
+                error: {
+                    code: "BAD_REQUEST",
+                    message:
+                        "a live subscribe is signed by the Worker and checked here: set the same LUNORA_RELAY_SECRET on the Worker and on every Durable Object",
+                },
+            },
+            400,
+        );
+    }
+
+    return (await verifyLiveRetention(secret, supplied, claim))
+        ? undefined
+        : jsonResponse({ error: { code: "BAD_REQUEST", message: "the retention on this subscribe was not signed by the Worker" } }, 400);
 };
 
 /**
@@ -2227,10 +2251,36 @@ const readLiveRetention = (action: unknown, value: unknown): { response: Respons
 };
 
 /**
+ * The positions a control body names, or the 400 that refuses one. A `since` that is not a position is refused rather than read as
+ * "no cursor", which would replay the whole window to a client that believes it is resuming. `follow` is the client's name for this
+ * follow, echoed on the frames that answer it so a frame queued for a follow the client has since released is told apart from the
+ * new one's; it is opaque to the shard and never stored or compared.
+ */
+const readLivePositions = (body: { follow?: unknown; since?: unknown }): { follow: number | undefined; since: number | undefined } | { response: Response } => {
+    const since = readLivePosition(body.since, "since");
+
+    if (typeof since === "object") {
+        return since;
+    }
+
+    const follow = readLivePosition(body.follow, "follow");
+
+    return typeof follow === "object" ? follow : { follow, since };
+};
+
+/** The signature check for a subscribe; any other action carries no retention to check. */
+const refuseUnsignedSubscribe = async (
+    secret: string | undefined,
+    supplied: null | string | undefined,
+    { action, retention, ...claim }: Omit<LiveRetentionClaim, "retention"> & { action: unknown; retention: ResolvedLiveRetention | null | undefined },
+): Promise<Response | undefined> =>
+    action === "subscribe" && retention !== undefined ? refuseUnsignedRetention(secret, supplied, { ...claim, retention }) : undefined;
+
+/**
  * Read and validate a live subscribe/unsubscribe body. The connection lookup is
  * left to the caller; an absent id comes back as `""`, which matches no connection.
  */
-const readLiveControl = async (request: Request): Promise<LiveControlRead> => {
+const readLiveControl = async (request: Request, secret: string | undefined): Promise<LiveControlRead> => {
     let body: {
         action?: unknown;
         connectionId?: unknown;
@@ -2275,21 +2325,13 @@ const readLiveControl = async (request: Request): Promise<LiveControlRead> => {
         };
     }
 
-    // The cursor a retained topic resumes from. A value that is not a position is refused rather than read as "no cursor",
-    // which would replay the whole window to a client that believes it is resuming.
-    const since = readLivePosition(body.since, "since");
+    const positions = readLivePositions(body);
 
-    if (typeof since === "object") {
-        return since;
+    if ("response" in positions) {
+        return positions;
     }
 
-    // The client's name for this follow, echoed on the frames that answer it so a frame queued for a follow the client has since
-    // released is told apart from the new one's. Opaque to the shard: it is never stored or compared.
-    const follow = readLivePosition(body.follow, "follow");
-
-    if (typeof follow === "object") {
-        return follow;
-    }
+    const { follow, since } = positions;
 
     const read = readLiveRetention(body.action, body.retention);
 
@@ -2297,12 +2339,32 @@ const readLiveControl = async (request: Request): Promise<LiveControlRead> => {
         return read;
     }
 
+    const connectionId = typeof body.connectionId === "string" ? body.connectionId : "";
+    const retentionSignature = request.headers.get(LIVE_RETENTION_SIGNATURE_HEADER) ?? undefined;
+
+    // Before anything else reads this retention: what a topic keeps is what a connection is replayed, and the Worker's say-so
+    // is the only one the shard takes. Verified here, ahead of the connection lookup, because the replay that follows must stay
+    // one synchronous step and a signature check cannot.
+    const unsigned = await refuseUnsignedSubscribe(secret, retentionSignature, {
+        action: body.action,
+        connectionId,
+        retention: read.retention,
+        stream,
+        subscriptionId,
+        topic,
+    });
+
+    if (unsigned !== undefined) {
+        return { response: unsigned };
+    }
+
     return {
         action: body.action,
-        connectionId: typeof body.connectionId === "string" ? body.connectionId : "",
+        connectionId,
         follow,
         key: liveSubscriptionKey(stream, topic),
         retention: read.retention,
+        retentionSignature,
         since,
         stream,
         subscriptionId,
@@ -2316,7 +2378,7 @@ const readLiveControl = async (request: Request): Promise<LiveControlRead> => {
  * cursor. A subscribe that names no retention is refused too: the owner that forwarded it predates the field, and reading that
  * as "keeps nothing" would grant a retained topic without its replay.
  */
-const refuseSocketSubscribe = (call: LiveSocketControlCall): Response | undefined => {
+const refuseSocketSubscribe = async (call: LiveSocketControlCall, secret: string | undefined): Promise<Response | undefined> => {
     if (call.action !== "subscribe") {
         return undefined;
     }
@@ -2325,11 +2387,25 @@ const refuseSocketSubscribe = (call: LiveSocketControlCall): Response | undefine
         return jsonResponse({ error: { code: "BAD_REQUEST", message: "retention is required on a subscribe" } }, 400);
     }
 
+    // Checked again here: a relay holds the socket and answers a call the owner forwarded, so it cannot lean on the owner's check.
+    const named = parseLiveSubscriptionKey(call.key);
+    const unsigned = await refuseUnsignedRetention(secret, call.retentionSignature, {
+        connectionId: call.connectionId,
+        retention: call.retention,
+        stream: named?.stream ?? "",
+        subscriptionId: call.subscriptionId,
+        topic: named?.topic ?? "",
+    });
+
+    if (unsigned !== undefined) {
+        return unsigned;
+    }
+
     if (call.retention === null) {
         return undefined;
     }
 
-    const topic = parseLiveSubscriptionKey(call.key)?.topic ?? call.key;
+    const topic = named?.topic ?? call.key;
 
     return jsonResponse(
         {
@@ -22085,13 +22161,13 @@ abstract class ShardDO {
      * publish land wholly before or after a subscribe.
      */
     private async handleLiveControl(request: Request): Promise<Response> {
-        const parsed = await readLiveControl(request);
+        const parsed = await readLiveControl(request, siblingSecretOf(this.env));
 
         if ("response" in parsed) {
             return parsed.response;
         }
 
-        const { action, connectionId, follow, key, retention, since, subscriptionId, topic } = parsed;
+        const { action, connectionId, follow, key, retention, retentionSignature, since, subscriptionId, topic } = parsed;
 
         // `reauth` reaches the socket path only from the worker's re-auth route, which forwards the verified claims.
         if (action === "reauth") {
@@ -22118,6 +22194,7 @@ abstract class ShardDO {
                 identityExpiry,
                 key,
                 ...(retention === undefined ? {} : { retention }),
+                ...(retentionSignature === undefined ? {} : { retentionSignature }),
                 subscriptionId,
             });
         }
@@ -22316,7 +22393,7 @@ abstract class ShardDO {
         // Only now that the socket is found: a call for a connection this DO does not hold must still answer 404, which the
         // client reads as "reconnect", not as a refusal it would treat as final. A relay that does not hold the socket answering
         // 400 would also be taken for the holder, since the owner treats the first non-404 answer as the holder's.
-        const retained = refuseSocketSubscribe(call);
+        const retained = await refuseSocketSubscribe(call, siblingSecretOf(this.env));
 
         if (retained !== undefined) {
             return retained;

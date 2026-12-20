@@ -48,6 +48,9 @@ interface LiveHttpContext {
     };
 }
 
+/** The secret the worker signs a subscribe with and the shard checks it against. */
+const shardEnv = { LUNORA_RELAY_SECRET: "node-live-test-relay-secret" };
+
 const ctx = { passThroughOnException: () => undefined, waitUntil: () => undefined };
 
 const startApp = async () => {
@@ -61,7 +64,7 @@ const startApp = async () => {
             return existing;
         }
 
-        const created = new LiveTestShardDO(createNodeShardState(shard) as never, {});
+        const created = new LiveTestShardDO(createNodeShardState(shard) as never, shardEnv);
 
         shardDos.set(shard, created);
 
@@ -120,7 +123,7 @@ const startApp = async () => {
     });
 
     const server = await createNodeHttpServer({
-        fetch: (request) => worker.fetch(request, {}, ctx),
+        fetch: (request) => worker.fetch(request, shardEnv, ctx),
     });
 
     return { close: () => server.close(), origin: server.origin, registry };

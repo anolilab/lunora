@@ -2,6 +2,7 @@ import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
 import { LIVE_CONNECT_PATH, LIVE_CONNECTION_HEADER, LIVE_CONTROL_PATH, LIVE_PUBLISH_PATH } from "../../../../shared/live-stream";
+import signLiveControl from "./live-signing";
 
 /**
  * A publish against a shard that declares its live streams, in a real workerd. The relay suite covers a shard that declares
@@ -64,10 +65,10 @@ describe("live publish against declared streams (workerd e2e)", () => {
 describe("a retained live topic (workerd e2e)", () => {
     const shardFor = (shardName: string) => env.LIVE_SHARD.get(env.LIVE_SHARD.idFromName(shardName));
 
-    const post = (shardName: string, path: string, body: Record<string, unknown>): Promise<Response> =>
+    const post = async (shardName: string, path: string, body: Record<string, unknown>): Promise<Response> =>
         shardFor(shardName).fetch(`https://${shardName}.internal${path}`, {
             body: JSON.stringify(body),
-            headers: { "content-type": "application/json", "x-lunora-shard-binding": "LIVE_SHARD" },
+            headers: { "content-type": "application/json", "x-lunora-shard-binding": "LIVE_SHARD", ...(await signLiveControl(body)) },
             method: "POST",
         });
 
