@@ -173,6 +173,50 @@ describe("runCodegen lint integration", () => {
         expect(names).toContain("unindexed_foreign_key");
     });
 
+    it("flags a masked table whose indexes mask() does not declare, from the discovered mask() call", () => {
+        expect.assertions(2);
+
+        writeFileSync(
+            join(workdir, "lunora", "schema.ts"),
+            `
+            import { defineSchema, defineTable, v } from "@lunora/server";
+
+            export const schema = defineSchema({
+                logs: defineTable({ message: v.string() }),
+                users: defineTable({ dept: v.string(), ssn: v.string() }).index("by_dept", ["dept"]).index("by_ssn", ["ssn"]),
+            });
+        `,
+            "utf8",
+        );
+        writeFileSync(
+            join(workdir, "lunora", "masked.ts"),
+            `
+            import { indexFieldsFromSchema, mask, query } from "@lunora/server";
+            import { schema } from "./schema";
+
+            export const noMap = query.use(mask({ users: { ssn: "redact" } })).query(async ({ ctx }) => ctx.db.findMany("users"));
+            export const partialMap = query
+                .use(mask({ users: { ssn: "redact" } }, { indexFields: { users: { index: { by_dept: ["dept"] } } } }))
+                .query(async ({ ctx }) => ctx.db.findMany("users"));
+            export const fullMap = query
+                .use(mask({ users: { ssn: "redact" } }, { indexFields: indexFieldsFromSchema(schema) }))
+                .query(async ({ ctx }) => ctx.db.findMany("users"));
+            export const noIndexes = query.use(mask({ logs: { message: "redact" } })).query(async ({ ctx }) => ctx.db.findMany("logs"));
+        `,
+            "utf8",
+        );
+
+        const findings = runCodegen({ projectRoot: workdir, wranglerQueueProducers: [] }).advisories.filter(
+            (advisory) => advisory.name === "mask_index_fields_undeclared",
+        );
+
+        expect(findings.map((finding) => String(finding.metadata?.exportName)).toSorted((x, y) => x.localeCompare(y))).toStrictEqual(["noMap", "partialMap"]);
+        expect(findings.map((finding) => String(finding.metadata?.undeclaredIndexes)).toSorted((x, y) => x.localeCompare(y))).toStrictEqual([
+            "by_dept,by_ssn",
+            "by_ssn",
+        ]);
+    });
+
     it.each([
         [
             "a batch loop reaches a function that re-enqueues to the same queue",
