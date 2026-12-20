@@ -981,3 +981,174 @@ describe("clientReplica erasing a retired partition", () => {
         await expect(replica.close()).resolves.toBeUndefined();
     });
 });
+
+describe("clientReplica table ownership", () => {
+    it("refuses a function whose table differs from a mirrored one only in letter case, which SQLite folds", () => {
+        expect.assertions(2);
+
+        const replica = connect(loggedStore().store, hostFor());
+
+        replica.register("a", { __lunoraRef: "todos:List" });
+
+        expect(() => {
+            replica.register("b", { __lunoraRef: "todos:list" });
+        }).toThrow("already holds");
+
+        // Once the first is released the name is free again, whatever its spelling.
+        replica.release("a");
+
+        expect(() => {
+            replica.register("b", { __lunoraRef: "todos:list" });
+        }).not.toThrow();
+    });
+});
+
+describe("clientReplica writer role", () => {
+    it("stops writing at the next lap once the tab has lost the lead, though no frame told it", async () => {
+        expect.assertions(2);
+
+        let writer = true;
+        const { hold, log, reached, store } = loggedStore();
+        const replica = connect(store, hostFor({ isWriter: () => writer }));
+
+        replica.register("k", LIST);
+        await replica.whenReady();
+        await replica.flush();
+
+        const writes = (): number => log.filter((entry) => entry === `write ${fileOf("subj:a")}`).length;
+        const before = writes();
+        const release = hold("write");
+
+        replica.confirmed("k", [{ id: "1" }]);
+        await reached(`write ${fileOf("subj:a")}`);
+
+        // A second change lands while the first write is in flight, then the lead moves to another tab.
+        replica.confirmed("k", [{ id: "1" }, { id: "2" }]);
+        writer = false;
+        release();
+        await replica.flush();
+
+        expect(writes() - before).toBe(1);
+        expect(replica.query("SELECT id FROM fn_todos_list")).toHaveLength(2);
+
+        await replica.close();
+    });
+});
+
+describe("clientReplica withdrawing a confirmed value", () => {
+    it("empties the table of a withdrawn value even when its rows carry no primary key", async () => {
+        expect.assertions(3);
+
+        const replica = connect(loggedStore().store, hostFor());
+        const changed = vi.fn<() => void>();
+
+        replica.register("k", LIST);
+        await replica.whenReady();
+        replica.confirmed("k", [{ total: 1 }]);
+
+        expect(replica.query("SELECT * FROM fn_todos_list")).toHaveLength(1);
+
+        replica.subscribe(changed);
+        replica.confirmed("k", undefined);
+
+        expect(replica.query("SELECT * FROM fn_todos_list")).toStrictEqual([]);
+        expect(changed).toHaveBeenCalledTimes(1);
+
+        await replica.close();
+    });
+});
+
+describe("clientReplica readiness while the identity is unknown", () => {
+    it("keeps a wait pending while the identity is unknown, and ends it when the answer is the same anonymous identity", async () => {
+        expect.assertions(4);
+
+        let unresolved = false;
+        const { hold, reached, store } = loggedStore();
+        const release = hold("read");
+        const replica = connect(store, hostFor({ fingerprint: () => null, unresolved: () => unresolved }));
+        const opened = new Promise<void>((resolve) => {
+            replica.subscribe(resolve);
+        });
+        let ready = false;
+
+        replica.reconcile();
+        await reached(`read lunora-replica-anon.sqlite`);
+
+        // A session probe starts while the anonymous file is still opening.
+        unresolved = true;
+
+        const waiting = replica.whenReady().then(() => {
+            ready = true;
+
+            return ready;
+        });
+
+        release();
+        await opened;
+        await Promise.resolve();
+
+        expect(ready).toBe(false);
+        expect(() => replica.query("SELECT 1")).toThrow(LocalReplicaNotReadyError);
+
+        // The probe answered: nobody is signed in, the same anonymous identity the file was opened for.
+        unresolved = false;
+        replica.reconcile();
+        await waiting;
+
+        expect(ready).toBe(true);
+        expect(replica.query("SELECT 1 AS one")).toStrictEqual([{ one: 1 }]);
+
+        await replica.close();
+    });
+});
+
+describe("clientReplica claims retired while a follower opens", () => {
+    it("keeps the writer's file when a follower still opening is told the claims were retired", async () => {
+        expect.assertions(3);
+
+        const inner = await persisted("subj:a", [{ id: "old" }]);
+        const { hold, log, reached, store } = loggedStore(inner);
+        const release = hold("read");
+        const follower = connect(store, hostFor({ isWriter: () => false }));
+
+        follower.register("k", LIST);
+        follower.reconcile();
+        await reached(`read ${fileOf("subj:a")}`);
+
+        follower.identityRetired();
+        release();
+        await follower.whenReady();
+
+        // The tab holds nothing it read under the old claims, and never erased what the leader persisted.
+        expect(follower.query("SELECT id FROM fn_todos_list")).toStrictEqual([]);
+        expect(log.filter((entry) => entry.startsWith("remove"))).toStrictEqual([]);
+        await expect(inner.read(fileOf("subj:a"))).resolves.toBeDefined();
+
+        await follower.close();
+    });
+});
+
+describe("clientReplica close after a retirement", () => {
+    it("still erases a retired partition whose open finished after the client closed", async () => {
+        expect.assertions(1);
+
+        const inner = await persisted("subj:a", [{ id: "old" }]);
+        const { hold, reached, store } = loggedStore(inner);
+        const release = hold("read");
+        const replica = connect(store, hostFor());
+
+        replica.register("k", LIST);
+        replica.reconcile();
+        await reached(`read ${fileOf("subj:a")}`);
+
+        // The claims were retired while the file was opening, then the client closed before it finished.
+        replica.identityRetired();
+
+        const closing = replica.close();
+
+        release();
+        await closing;
+
+        await expect(inner.read(fileOf("subj:a"))).resolves.toBeUndefined();
+    });
+});

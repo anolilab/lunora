@@ -26,13 +26,15 @@ const LOCAL_ROWS = [{ done: 1, id: "a", meta: '{"tag":"x"}', title: "local" }];
 const Display = ({
     args = NO_ARGS,
     onError,
+    shardKey,
     source,
 }: {
     args?: Record<string, unknown> | "skip";
     onError?: (error: { message: string }) => void;
+    shardKey?: string;
     source?: QuerySource;
 }): ReactElement => {
-    const data = useQuery(LIST, args, { onError, source });
+    const data = useQuery(LIST, args, { onError, shardKey, source });
 
     return <div data-testid="display">{data === undefined ? "loading" : JSON.stringify(data)}</div>;
 };
@@ -434,6 +436,69 @@ describe("useQuery source", () => {
 
             expect(mock.replica.optIns).toHaveLength(2);
             expect(mock.replica.optIns.map((entry) => entry.active)).toStrictEqual([false, true]);
+        });
+
+        // The replica holds one argument set per function: what it is told to mirror is what the rows are. A binding
+        // that kept the first args or shard would keep serving (and re-mirroring) the old query's rows.
+        it("mirrors the new args and shard key, and only those, after either changes", () => {
+            expect.hasAssertions();
+
+            const mock = createReplicaMock();
+            const mirrored = (): unknown[] =>
+                mock.subscribe.mock.calls
+                    .filter((call) => (call[3] as { mirror?: boolean } | undefined)?.mirror === true)
+                    .map((call) => [call[1], (call[3] as { shardKey?: string }).shardKey]);
+            const tree = (args: Record<string, unknown>, shardKey: string | undefined): ReactElement => (
+                <LunoraProvider client={mock.asClient}>
+                    <Display args={args} shardKey={shardKey} source="local" />
+                </LunoraProvider>
+            );
+
+            const view = render(tree(LIST_ONE, "a"));
+
+            view.rerender(tree(LIST_TWO, "a"));
+            view.rerender(tree(LIST_TWO, "b"));
+            view.rerender(tree(LIST_TWO, undefined));
+
+            expect(mirrored()).toStrictEqual([
+                [LIST_ONE, "a"],
+                [LIST_TWO, "a"],
+                [LIST_TWO, "b"],
+                [LIST_TWO, undefined],
+            ]);
+            expect(mock.replica.optIns.map((entry) => entry.active)).toStrictEqual([false, false, false, true]);
+        });
+
+        it("reports a refusal to the onError of the render that changed the args, not the first one", () => {
+            expect.hasAssertions();
+
+            const mock = createReplicaMock();
+            const first = vi.fn<(error: { message: string }) => void>();
+            const second = vi.fn<(error: { message: string }) => void>();
+            const original = mock.subscribe.getMockImplementation() as (...input: unknown[]) => () => void;
+
+            mock.subscribe.mockImplementation((reference, args, callback, options) => {
+                if ((options as { mirror?: boolean } | undefined)?.mirror && (args as { list?: number }).list === 2) {
+                    throw new Error("already mirrored with other arguments");
+                }
+
+                return original(reference, args, callback, options);
+            });
+
+            const view = render(
+                <LunoraProvider client={mock.asClient}>
+                    <Display args={LIST_ONE} onError={first} source="local" />
+                </LunoraProvider>,
+            );
+
+            view.rerender(
+                <LunoraProvider client={mock.asClient}>
+                    <Display args={LIST_TWO} onError={second} source="local" />
+                </LunoraProvider>,
+            );
+
+            expect(first).not.toHaveBeenCalled();
+            expect(second).toHaveBeenCalledExactlyOnceWith({ message: "already mirrored with other arguments" });
         });
 
         it("does not rebuild the replica binding for an equal args object on every render", () => {

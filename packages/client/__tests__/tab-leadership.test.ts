@@ -28,7 +28,7 @@ const fakeHost = (overrides: Partial<TabLeadershipHost> = {}, mirror: Partial<Le
         clientIdentifier: vi.fn<() => string>(() => "client-a"),
         closeConnections: vi.fn<() => void>(),
         computeStatus: vi.fn<() => ConnectionStatus>(() => "connected"),
-        confirmed: vi.fn<(state: SubscriptionState) => void>(),
+        confirmed: vi.fn<(state: SubscriptionState) => boolean>(() => true),
         dropCacheSeed: vi.fn<(key: string) => void>(),
         emitConnectionStatus: vi.fn<() => void>(),
         ensureSocket: vi.fn<(shardKey: string | undefined) => void>(),
@@ -339,6 +339,20 @@ describe("onFollowerSubscriptionData", () => {
         expect(host.confirmed).toHaveBeenCalledTimes(1);
         // The host reads the committed base off the state, so the state must already hold the relayed value.
         expect(vi.mocked(host.confirmed).mock.calls[0]?.[0].serverBase).toStrictEqual([{ id: "a" }]);
+    });
+
+    it("stops at once when the host reports the identity was retired while it took the value, and shows the subscribers nothing", () => {
+        expect.assertions(3);
+
+        const seen: unknown[] = [];
+        const state = liveSubscription({ callbacks: new Set<SubscriptionCallback>([(value) => seen.push(value)]) });
+        const { host } = fakeHost({ confirmed: vi.fn<(state: SubscriptionState) => boolean>(() => false), subscription: () => state });
+
+        onFollowerSubscriptionData(host, "s1", [{ id: "a" }], 5, "e1", "subj:a");
+
+        expect(seen).toStrictEqual([]);
+        expect(host.emitConnectionStatus).not.toHaveBeenCalled();
+        expect(host.settleAwaitedAnswer).not.toHaveBeenCalled();
     });
 
     it("keeps the leader's claims fingerprint with the cursor it commits, so a promoted follower can still resume", () => {
