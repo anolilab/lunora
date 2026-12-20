@@ -135,6 +135,7 @@ import {
     liveConnectPath,
     liveControlPath,
     MAX_LIVE_RETAIN_AGE_MS,
+    MAX_LIVE_RETAIN_MESSAGES,
     parseLiveTopic,
 } from "../../../shared/live-stream";
 import type { HttpActionCtx as HttpActionContext, LunoraRouteHandler } from "./http";
@@ -258,9 +259,6 @@ const readJsonBody = async (request: Request): Promise<Record<string, unknown> |
 const forbidden = (topic: string): Response => Response.json({ code: "FORBIDDEN_TOPIC", error: `subscribe to "${topic}" was denied` }, { status: 403 });
 
 const badRequest = (message: string): Response => Response.json({ code: "BAD_REQUEST", error: message }, { status: 400 });
-
-/** Hard ceiling on the messages one retained topic keeps, so one declaration cannot take the shard's storage. */
-const MAX_LIVE_RETAIN_MESSAGES = 1000;
 
 /** Settle a declared retention: an omitted bound takes its ceiling. {@link retentionProblem} has already vetted the declaration. */
 const resolveRetention = (retain: LiveTopicRetention): ResolvedLiveRetention => {

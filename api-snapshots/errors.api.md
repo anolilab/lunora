@@ -988,10 +988,6 @@ const ERROR_CATALOG: {
         readonly status: 501;
         readonly title: "Live streams are not served by this worker";
     };
-    readonly LIVE_SUBSCRIBE_REVOKED: {
-        readonly status: 403;
-        readonly title: "Live topic access was revoked";
-    };
     readonly NESTED_TRANSACTION: {
         readonly internal: true;
         readonly status: 500;

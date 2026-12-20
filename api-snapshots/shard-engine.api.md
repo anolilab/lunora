@@ -1524,6 +1524,7 @@ interface LiveSocketControlCall {
     identity?: Record<string, unknown>;
     identityExpiry?: number;
     key: string;
+    retention?: ResolvedLiveRetention | null;
     seq?: number;
     subscriptionId: string;
 }
