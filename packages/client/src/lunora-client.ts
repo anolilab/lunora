@@ -2122,6 +2122,7 @@ class LunoraClient {
             // as the answer gets, so the gates must not hold on it forever.
             this.identitySettled = true;
             this.bindProvisionalStamp(this.identityFingerprint());
+            this.replica?.reconcile();
 
             // eslint-disable-next-line unicorn/no-null -- signed-out / unavailable sentinel matches the User | null contract
             return null;
@@ -9157,7 +9158,10 @@ class LunoraClient {
         state.serverClaims = this.frameClaims;
         this.ackAndAdvanceCursor(state, message.cursor, message.epoch);
         // The value the cursor resumed from (a hydrated one) is confirmed now, and no data frame is coming to say so.
-        this.mirrorBase(state);
+        // Only a value: a resume that proves nothing current must not read as a withdrawal.
+        if (state.serverBase !== undefined) {
+            this.mirrorBase(state);
+        }
 
         // Relayed as a value, because a follower is answered only by one: its held writes are judged against the
         // value this resume just proved current. The base, never `lastValue`, which carries this tab's optimistic layers.

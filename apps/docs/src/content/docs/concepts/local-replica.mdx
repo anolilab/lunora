@@ -90,8 +90,9 @@ other's rows:
   what it mirrors never reads rows shaped by the old one.
 - A same-user change of claims (an organisation switch, a role change) erases the replica as a sign-out does, and a
   follower tab empties a query's rows the moment its value is withdrawn, so a read never outlives the claims the rows
-  were read under. If a file cannot be erased, the partition is not opened again: `whenLocalReady()` rejects
-  and `localQuery` throws until the erase succeeds.
+  were read under. If a file cannot be erased, the partition is not opened again in that session:
+  `whenLocalReady()` rejects and `localQuery` throws until the erase succeeds. The failure is remembered in memory only, so
+  after a reload a file the store failed to delete is read again; the store itself is where an erase that keeps failing must be fixed.
 - A partition is named by the identity alone, not by the backend that issued it. Give each backend its own byte
   store, as the query cache takes its own `databaseName`: an `indexedDbByteStore({ databaseName })`, an
   `opfsByteStore({ directory })` or a `fileByteStore(directory)`. Two apps that share a store and a subject label

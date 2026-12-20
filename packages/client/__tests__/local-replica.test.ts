@@ -342,6 +342,39 @@ describe("localReplica identity and resume", () => {
         expect(port.reconcile).toHaveBeenCalledTimes(1);
     });
 
+    it("tells the replica a client that cannot ask has settled, so a wait on it ends", async () => {
+        expect.assertions(1);
+
+        const { port, storage } = fakeStorage();
+        const { client } = newClient(storage);
+
+        client.close();
+        port.reconcile.mockClear();
+
+        // Closed, with no transport to ask over: as settled as the answer gets.
+        await client.getCurrentUser();
+
+        expect(port.reconcile).toHaveBeenCalledTimes(1);
+    });
+
+    it("leaves the replica's rows alone when a resume answers a subscription that holds no value", () => {
+        expect.assertions(1);
+
+        const { port, storage } = fakeStorage();
+        const { client, sockets } = newClient(storage);
+
+        client.subscribe(LIST, {}, () => undefined, { mirror: true });
+
+        const [socket] = sockets as [HarnessSocket];
+
+        socket.open();
+        port.confirmed.mockClear();
+        // Nothing was ever confirmed: a withdrawal here would empty rows an earlier session persisted.
+        socket.receive({ cursor: 1, id: socket.frames().find((frame) => frame.type === "subscribe")?.id, type: "resume" });
+
+        expect(port.confirmed).not.toHaveBeenCalled();
+    });
+
     it("hands the replica the confirmed value again when the server answers a resume", () => {
         expect.assertions(2);
 
