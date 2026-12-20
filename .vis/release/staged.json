@@ -3,6 +3,38 @@
   "recentlyNotified": [],
   "recentlyWalked": [
     {
+      "at": "2026-12-20T19:24:04.111Z",
+      "key": "@lunora/replica@1.0.0-alpha.249"
+    },
+    {
+      "at": "2026-12-20T19:24:04.111Z",
+      "key": "@lunora/client@1.0.0-alpha.329"
+    },
+    {
+      "at": "2026-12-20T19:24:04.111Z",
+      "key": "@lunora/angular@1.0.0-alpha.283"
+    },
+    {
+      "at": "2026-12-20T19:24:04.111Z",
+      "key": "@lunora/react@1.0.0-alpha.319"
+    },
+    {
+      "at": "2026-12-20T19:24:04.111Z",
+      "key": "@lunora/react-native@1.0.0-alpha.266"
+    },
+    {
+      "at": "2026-12-20T19:24:04.111Z",
+      "key": "@lunora/solid@1.0.0-alpha.304"
+    },
+    {
+      "at": "2026-12-20T19:24:04.111Z",
+      "key": "@lunora/svelte@1.0.0-alpha.333"
+    },
+    {
+      "at": "2026-12-20T19:24:04.111Z",
+      "key": "@lunora/vue@1.0.0-alpha.333"
+    },
+    {
       "at": "2026-12-20T19:06:03.168Z",
       "key": "@lunora/errors@1.0.0-alpha.112"
     },
@@ -369,40 +401,8 @@
     {
       "at": "2026-12-19T10:33:16.083Z",
       "key": "@lunora/cli@1.0.0-alpha.547"
-    },
-    {
-      "at": "2026-12-19T08:49:45.808Z",
-      "key": "@lunora/errors@1.0.0-alpha.107"
-    },
-    {
-      "at": "2026-12-19T08:49:45.808Z",
-      "key": "@lunora/platform@1.0.0-alpha.91"
-    },
-    {
-      "at": "2026-12-19T08:49:45.808Z",
-      "key": "@lunora/queue@1.0.0-alpha.153"
-    },
-    {
-      "at": "2026-12-19T08:49:45.808Z",
-      "key": "@lunora/shard-engine@1.0.0-alpha.233"
-    },
-    {
-      "at": "2026-12-19T08:49:45.808Z",
-      "key": "@lunora/server@1.0.0-alpha.304"
-    },
-    {
-      "at": "2026-12-19T08:49:45.808Z",
-      "key": "@lunora/codegen@1.0.0-alpha.482"
-    },
-    {
-      "at": "2026-12-19T08:49:45.808Z",
-      "key": "@lunora/runtime@1.0.0-alpha.322"
-    },
-    {
-      "at": "2026-12-19T08:49:45.808Z",
-      "key": "@lunora/platform-node@1.0.0-alpha.239"
     }
   ],
-  "updatedAt": "2026-12-20T19:06:03.169Z",
+  "updatedAt": "2026-12-20T19:24:04.112Z",
   "version": 1
 }
