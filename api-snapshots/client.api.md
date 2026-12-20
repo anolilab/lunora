@@ -1439,7 +1439,7 @@ interface SubscriptionState {
         payload: unknown;
     };
     provenance?: QueryProvenance;
-    readonly provenanceCallbacks: Set<(provenance: QueryProvenance) => void>;
+    readonly provenanceCallbacks: Map<(provenance: QueryProvenance) => void, QueryProvenance | undefined>;
     refusal?: SubscriptionError;
     retirements?: number;
     serverBase: unknown;
@@ -1486,7 +1486,7 @@ class TabCoordinator {
     get leaderTabId(): string | undefined;
     get id(): string;
     get isRunning(): boolean;
-    broadcastSubscriptionData(key: string, data: unknown, cursor?: number, epoch?: string, identity?: string | null, claims?: string): void;
+    broadcastSubscriptionData(key: string, data: unknown, cursor?: number, epoch?: string, identity?: string | null, claims?: string, blank?: boolean): void;
     broadcastSubscriptionError(key: string, error: SubscriptionError, identity?: string | null, claims?: string): void;
     broadcastSubscriptionSettled(key: string, cursor?: number, epoch?: string, lastMutationId?: number, clientId?: string, identity?: string | null, claims?: string): void;
     broadcastConnectionStatus(status: ConnectionStatus, shards: Record<string, ConnectionStatus>, identity?: string | null): void;
@@ -3184,7 +3184,7 @@ interface TabCoordinatorOptions {
     onConnectionStatus?: (status: ConnectionStatus, identity?: string | null, shards?: Record<string, ConnectionStatus>) => void;
     onLeaderClaimAnswered?: () => void;
     onStopBeingLeader?: () => void;
-    onSubscriptionData?: (key: string, data: unknown, cursor?: number, epoch?: string, identity?: string | null, claims?: string) => void;
+    onSubscriptionData?: (key: string, data: unknown, cursor?: number, epoch?: string, identity?: string | null, claims?: string, blank?: boolean) => void;
     onSubscriptionError?: (key: string, error: SubscriptionError, identity?: string | null, claims?: string) => void;
     onSubscriptionSettled?: (key: string, cursor?: number, epoch?: string, lastMutationId?: number, clientId?: string, identity?: string | null, claims?: string) => void;
 }
