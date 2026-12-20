@@ -1,3 +1,7 @@
+## @lunora/do [1.0.0-alpha.330](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.329...@lunora/do@1.0.0-alpha.330) (2026-12-20)
+
+- feat(do): evaluate alert rules on the shard alarm and list them in Studio (#1993)
+
 ## @lunora/do [1.0.0-alpha.329](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.328...@lunora/do@1.0.0-alpha.329) (2026-12-20)
 
 - feat(client): let a live query report loading, cached or complete (#1990)

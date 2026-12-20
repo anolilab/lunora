@@ -1,3 +1,7 @@
+## @lunora/studio [1.0.0-alpha.406](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.405...@lunora/studio@1.0.0-alpha.406) (2026-12-20)
+
+- feat(do): evaluate alert rules on the shard alarm and list them in Studio (#1993)
+
 ## @lunora/studio [1.0.0-alpha.405](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.404...@lunora/studio@1.0.0-alpha.405) (2026-12-20)
 
 - feat(schema): rename a table or column in place with .renamedFrom() (#1986)
