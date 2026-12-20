@@ -1013,7 +1013,7 @@ describe("claims change and follower tabs", () => {
         await vi.advanceTimersByTimeAsync(30_000);
         client.close();
 
-        return broadcast.mock.calls.map(([key, data, , , , , blank]) => [key, data, blank]);
+        return broadcast.mock.calls.map((call) => [call[0], call[1], call[6]]);
     };
 
     it("tells follower tabs to drop the values read under the old claims, so a refused query leaves them nothing", async () => {
