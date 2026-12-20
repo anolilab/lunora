@@ -64,53 +64,82 @@ const openDatabase = async (engine: SnapshotEngine, bytes: Uint8Array | undefine
 const createSnapshotStorage = (options: { engine: SnapshotEngine; store: ByteStore }): ReplicaStorage => {
     const { engine, store } = options;
 
+    /** Erases that failed in this page, by partition: the file may still hold rows its identity may no longer read. */
+    const owed = new Map<string, PartitionEraser>();
+
     /**
      * The erase of one identity's partition, which needs no open session: only the store. It writes the retirement
      * marker, runs `settle` (a session's own writes land first there), then removes the file and clears the marker. It
      * never opens the engine or reads the partition, so an engine that cannot load or a store that cannot read it
-     * leaves the erase possible.
+     * leaves the erase possible. One that fails is kept here, and `open` runs it again first: when not even the marker
+     * could be written, this storage is all that remembers it.
      */
     const eraserOf = (identity: string | null, settle?: () => Promise<void>): PartitionEraser => {
         const name = partitionName(identity);
         const retired = `${name}.retired`;
+        const unfinished = settle === undefined ? owed.get(name) : undefined;
+
+        // A retry goes on with the eraser that failed: it knows its marker was down, and that a gone marker means another
+        // session finished the erase. A new one would write the marker again and delete what that session published.
+        if (unfinished !== undefined) {
+            return unfinished;
+        }
+
         // The marker is down, so a failed erase of it is on record in the store.
         let marked = false;
         let settled = false;
 
-        return {
+        const run = async (): Promise<void> => {
+            // First, so a failed erase leaves a durable record of it. If this write fails too the erase is still attempted:
+            // only this storage's memory then remembers it.
+            if (!marked) {
+                marked = await store.write(retired, RETIRED_MARK).then(
+                    () => true,
+                    () => false,
+                );
+            }
+
+            if (!settled) {
+                settled = true;
+                await settle?.();
+            }
+
+            if (marked) {
+                // Atomic with the marker check, so a retry of an erase that failed after its marker was down never deletes the
+                // fresh file another session published once it opened the partition and finished the erase (the marker is gone then).
+                if (!(await store.removeIfMarked(name, retired))) {
+                    return;
+                }
+            } else {
+                await store.remove(name);
+            }
+
+            await store.remove(retired);
+        };
+        const eraser: PartitionEraser = {
             async erase(): Promise<void> {
-                // First, so a failed erase leaves a durable record of it. If this write fails too the erase is still attempted:
-                // only the page's own memory then remembers it, which `ClientReplica` does until the page is gone.
-                if (!marked) {
-                    marked = await store.write(retired, RETIRED_MARK).then(
-                        () => true,
-                        () => false,
-                    );
+                try {
+                    await run();
+                } catch (error) {
+                    owed.set(name, eraser);
+
+                    throw error;
                 }
 
-                if (!settled) {
-                    settled = true;
-                    await settle?.();
-                }
-
-                if (marked) {
-                    // Atomic with the marker check, so a retry of an erase that failed after its marker was down never deletes the
-                    // fresh file another session published once it opened the partition and finished the erase (the marker is gone then).
-                    if (!(await store.removeIfMarked(name, retired))) {
-                        return;
-                    }
-                } else {
-                    await store.remove(name);
-                }
-
-                await store.remove(retired);
+                // Any debt on the name is paid by a finished erase, this eraser's or another's.
+                owed.delete(name);
             },
         };
+
+        return eraser;
     };
 
     const open = async (identity: string | null, openOptions: ReplicaOpenOptions = {}): Promise<ReplicaSession> => {
         const name = partitionName(identity);
         const retired = `${name}.retired`;
+
+        // An erase that failed in this page is run again, whatever the store holds: it may have failed to leave a marker too.
+        await owed.get(name)?.erase();
 
         // A partition retired by an earlier page whose erase did not finish is erased before a single byte of it is read. A
         // failure here rejects the open: the partition stays unreadable rather than serving what it may still hold. Another

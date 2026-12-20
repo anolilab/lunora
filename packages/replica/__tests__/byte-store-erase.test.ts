@@ -495,3 +495,82 @@ describe("erasing a partition another session may be erasing too", () => {
         await expect(storageOver(refusing).open("subj:a")).rejects.toThrow("no atomic delete");
     });
 });
+
+describe("an erase that failed in this page", () => {
+    /** A store whose delete of the partition and, separately, write of its marker fail while the matching switch is on. */
+    const flaky = (inner: ByteStore) => {
+        const down = { markerWrites: false, removes: false };
+        const store: ByteStore = {
+            ...inner,
+            remove: async (name) => {
+                if (down.removes) {
+                    throw new Error("storage unavailable");
+                }
+
+                await inner.remove(name);
+            },
+            removeIfMarked: async (name, marker) => {
+                if (down.removes) {
+                    throw new Error("storage unavailable");
+                }
+
+                return inner.removeIfMarked(name, marker);
+            },
+            write: async (name, data) => {
+                if (down.markerWrites && name === MARKER) {
+                    throw new Error("marker unavailable");
+                }
+
+                await inner.write(name, data);
+            },
+        };
+
+        return { down, store };
+    };
+
+    it("is erased again before the same storage opens the identity, though neither the erase nor its marker could be written", async () => {
+        expect.assertions(4);
+
+        const inner = memoryByteStore();
+        const { down, store } = flaky(inner);
+        const storage = storageOver(store);
+        const session = await storage.open("subj:a");
+
+        session.mirror.applyDiff(todos("secret"));
+        await session.flush();
+
+        down.removes = true;
+        down.markerWrites = true;
+
+        await expect(session.destroy()).rejects.toThrow("storage unavailable");
+        // Nothing durable records it, so only this storage remembers: a direct open must not read the retired rows.
+        await expect(storage.open("subj:a")).rejects.toThrow("storage unavailable");
+
+        down.removes = false;
+        down.markerWrites = false;
+
+        const reopened = await storage.open("subj:a");
+
+        expect(reopened.mirror.query("SELECT name FROM sqlite_master WHERE name = 'todos'")).toStrictEqual([]);
+        expect(contains(await inner.read(PARTITION), "secret")).toBe(false);
+
+        await reopened.close();
+    });
+
+    it("does not stop another identity from opening", async () => {
+        expect.assertions(2);
+
+        const { down, store } = flaky(memoryByteStore());
+        const storage = storageOver(store);
+        const session = await storage.open("subj:a");
+
+        down.removes = true;
+        down.markerWrites = true;
+
+        await expect(session.destroy()).rejects.toThrow("storage unavailable");
+
+        down.removes = false;
+
+        await expect(storage.open("subj:b")).resolves.toBeDefined();
+    });
+});
