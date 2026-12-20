@@ -237,6 +237,10 @@ const ERROR_CATALOG: {
         readonly status: 409;
         readonly title: "Offline write dropped, persistence version changed";
     };
+    readonly OFFLINE_DECRYPT_FAILED: {
+        readonly status: 409;
+        readonly title: "Offline write dropped, stored record could not be decrypted";
+    };
     readonly OFFLINE_NOT_QUEUED: {
         readonly status: 503;
         readonly title: "Offline, write not queued";

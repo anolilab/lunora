@@ -1,6 +1,9 @@
+import { decodeWire, encodeWire } from "@lunora/wire";
+
 import { randomId } from "../../../shared/uuid";
 import isStaleVersion from "./persisted-version";
-import type { OfflineQueueOptions, PersistedMutation, PersistenceAdapter, PersistenceErrorContext, PersistenceOperation } from "./types";
+import { isSealedEnvelope, openText, resolveEncryptionKey, sealText } from "./record-cipher";
+import type { OfflineQueueOptions, PersistedMutation, PersistenceAdapter, PersistenceEncryption, PersistenceErrorContext, PersistenceOperation } from "./types";
 
 interface QueuedMutation<T = unknown> {
     /**
@@ -84,8 +87,10 @@ interface QueuedMutation<T = unknown> {
 
 /**
  * Invoked when the queue itself discards an entry — on capacity overflow
- * (`OFFLINE_QUEUE_OVERFLOW`) or when hydrate purges a record persisted under a
- * different `persistenceVersion` (`OFFLINE_VERSION_STALE`) — so the client can
+ * (`OFFLINE_QUEUE_OVERFLOW`), when hydrate purges a record persisted under a
+ * different `persistenceVersion` (`OFFLINE_VERSION_STALE`) or one it cannot
+ * decrypt (`OFFLINE_DECRYPT_FAILED`; a sealed record's function path and args are
+ * then empty, as they are unreadable) — so the client can
  * surface the dropped write on its terminal-verdict observer even when the entry
  * has no live awaiter (a hydrated record). The `error` carries the code.
  *
@@ -101,6 +106,8 @@ type EvictHandler = (entry: QueuedMutation, error: Error & { code?: string }) =>
 
 /** Injected dependencies for {@link OfflineQueue} (kept off the user-facing {@link OfflineQueueOptions}). */
 interface OfflineQueueDeps {
+    /** Seals every persisted record; a record that cannot be opened on hydrate is dropped with `OFFLINE_DECRYPT_FAILED`. */
+    encryption?: PersistenceEncryption;
     /** Invoked when the queue discards an entry itself: capacity overflow, or a stale-version purge on hydrate. See {@link EvictHandler}. */
     onEvict?: EvictHandler;
     /** Invoked when a write that was out for replay settles, which `onSizeChange` does not cover: the queue was already shorter. */
@@ -165,6 +172,27 @@ const reportPersistenceError = (
 };
 
 /**
+ * The form a record is stored in under a key provider: a stub that keeps the id and the version stamp
+ * readable and everything else inside the ciphertext. Rejects, so the caller treats it like a failed
+ * append, when the key cannot be had: a configured key never falls back to plaintext.
+ */
+const sealMutation = async (record: PersistedMutation, encryption: PersistenceEncryption): Promise<PersistedMutation> => {
+    const { args, id, version, ...rest } = record;
+    const key = await resolveEncryptionKey(encryption);
+    // `args` is encoded as a tree of its own, at the depth the call wire encodes it at: nested under the
+    // record it would sit one level deeper, and a write the wire accepts could not be stored.
+    const sensitive = JSON.stringify({ ...(encodeWire(rest) as object), args: encodeWire(args) });
+
+    return {
+        args: {},
+        functionPath: "",
+        id,
+        sealed: await sealText(key, sensitive, "mutation", id, version),
+        ...(version === undefined ? {} : { version }),
+    };
+};
+
+/**
  * Bounded FIFO queue. Mutations issued while the client is offline are
  * enqueued and replayed in the order they were submitted once the WS
  * reconnects and identifies. If the queue exceeds `maxItems` the oldest
@@ -185,6 +213,8 @@ class OfflineQueue {
     private readonly onPersistenceError: ((context: PersistenceErrorContext) => void) | undefined;
 
     private readonly persistence: PersistenceAdapter | undefined;
+
+    private readonly encryption: PersistenceEncryption | undefined;
 
     private readonly onEvict: EvictHandler | undefined;
 
@@ -207,6 +237,13 @@ class OfflineQueue {
     private readonly appending = new Map<string, Promise<boolean>>();
 
     /**
+     * Tail of the sealed writes. Sealing is async and its duration varies with the record's size and the key
+     * provider, so unchained writes land in whatever order they finish, and hydrate replays the store in the
+     * order it holds. Only used with a key provider; without one the append starts in the same tick as `enqueue`.
+     */
+    private sealTurn: Promise<unknown> = Promise.resolve();
+
+    /**
      * Writes enqueued this session and not yet settled (see {@link OfflineQueue.discard}). Unlike `items`
      * this survives a replay temporarily draining the queue, so a failed append is tracked for as long as
      * the write is unsettled, and a retry derives its record from the entry as it is NOW.
@@ -221,6 +258,7 @@ class OfflineQueue {
         this.queueBeforeFirstConnect = options.queueBeforeFirstConnect ?? false;
         this.onPersistenceError = options.onPersistenceError;
         this.persistence = deps.persistence;
+        this.encryption = deps.encryption;
         this.onEvict = deps.onEvict;
         this.onSizeChange = deps.onSizeChange;
         this.onReplayingChange = deps.onReplayingChange;
@@ -338,32 +376,23 @@ class OfflineQueue {
         }
 
         const restored: QueuedMutation[] = [];
-        const dropped: QueuedMutation[] = [];
-        // Ids already queued or already restored — a Set keeps the dedupe O(n)
-        // over durable stores that legitimately exceed `maxItems`.
-        const seen = new Set(this.items.map((item) => item.id));
+        const dropped: { code: string; entry: QueuedMutation; message: string }[] = [];
         const droppedIds = new Set<string>();
+        const drop = (mutation: PersistedMutation, code: string, message: string): void => {
+            const { persistence } = this;
 
-        for (const mutation of persisted) {
-            if (seen.has(mutation.id)) {
-                continue;
-            }
+            // The async wrapper turns a synchronous throw from a custom adapter into a rejection,
+            // so a failed purge cannot abort the pass before this write is reported.
+            (async () => persistence?.remove(mutation.id))().catch((error: unknown) => {
+                reportPersistenceError(this.onPersistenceError, "remove", error, mutation.id);
+            });
 
-            // Version gate: a write persisted by a different app/schema version is
-            // dropped and purged rather than replayed against the current schema.
-            if (isStaleVersion(this.version, mutation.version)) {
-                // The async wrapper turns a synchronous throw from a custom adapter into a
-                // rejection, so a failed purge cannot abort the pass before this write is reported.
-                const { persistence } = this;
-
-                (async () => persistence.remove(mutation.id))().catch((error: unknown) => {
-                    reportPersistenceError(this.onPersistenceError, "remove", error, mutation.id);
-                });
-
-                // A store holding the same id twice is one write, reported once.
-                if (!droppedIds.has(mutation.id)) {
-                    droppedIds.add(mutation.id);
-                    dropped.push({
+            // A store holding the same id twice is one write, reported once.
+            if (!droppedIds.has(mutation.id)) {
+                droppedIds.add(mutation.id);
+                dropped.push({
+                    code,
+                    entry: {
                         args: mutation.args,
                         clientId: mutation.clientId,
                         functionPath: mutation.functionPath,
@@ -371,8 +400,37 @@ class OfflineQueue {
                         reject: () => undefined,
                         resolve: () => undefined,
                         shardKey: mutation.shardKey,
-                    });
-                }
+                    },
+                    message,
+                });
+            }
+        };
+
+        const queuedBefore = this.items.map((item) => item.id);
+        const unsealed = await this.unseal(persisted);
+        // Ids this session already holds, read only now: a write enqueued while the key was resolving is
+        // among them, and so is one a flush has since drained into `replayingIds`. A Set keeps the dedupe
+        // O(n) over durable stores that legitimately exceed `maxItems`.
+        const seen = new Set([...queuedBefore, ...this.items.map((item) => item.id), ...this.replayingIds.keys(), ...this.unsettled.keys()]);
+
+        for (const { mutation, readable } of unsealed) {
+            if (seen.has(mutation.id)) {
+                continue;
+            }
+
+            // A sealed record that will not open (wrong or rotated key, tampering), a record written
+            // before encryption was on, and a sealed record found with no key configured: none can be
+            // trusted to replay, and a sealed stub has no function to replay at all.
+            if (!readable) {
+                drop(mutation, "OFFLINE_DECRYPT_FAILED", "offline write dropped: its stored record could not be decrypted");
+
+                continue;
+            }
+
+            // Version gate: a write persisted by a different app/schema version is
+            // dropped and purged rather than replayed against the current schema.
+            if (isStaleVersion(this.version, mutation.version)) {
+                drop(mutation, "OFFLINE_VERSION_STALE", "offline write dropped: it was persisted under a different persistenceVersion");
 
                 continue;
             }
@@ -396,10 +454,10 @@ class OfflineQueue {
         this.items.unshift(...restored);
 
         // Reported after the survivors are queued, so an observer that throws cannot cost them.
-        for (const entry of dropped) {
-            const error = new Error("offline write dropped: it was persisted under a different persistenceVersion");
+        for (const { code, entry, message } of dropped) {
+            const error = new Error(message);
 
-            (error as Error & { code?: string }).code = "OFFLINE_VERSION_STALE";
+            (error as Error & { code?: string }).code = code;
             this.onEvict?.(entry, error);
         }
 
@@ -645,6 +703,48 @@ class OfflineQueue {
         };
     }
 
+    /**
+     * Open what {@link sealMutation} wrote, in the order the store returned it. `readable: false`
+     * marks a record to drop: it does not open, it predates encryption, or it is sealed and no key is
+     * configured. The key is asked for once per hydrate, and only when a sealed record needs it.
+     */
+    private async unseal(persisted: PersistedMutation[]): Promise<{ mutation: PersistedMutation; readable: boolean }[]> {
+        const { encryption } = this;
+        let key: Promise<CryptoKey> | undefined;
+
+        return Promise.all(
+            persisted.map(async (mutation) => {
+                const { sealed } = mutation;
+
+                if (sealed === undefined && encryption === undefined) {
+                    return { mutation, readable: true };
+                }
+
+                if (!encryption || !isSealedEnvelope(sealed)) {
+                    return { mutation, readable: false };
+                }
+
+                try {
+                    key ??= resolveEncryptionKey(encryption);
+
+                    // The mirror of `sealMutation`: `args` is decoded from depth 0, as the call wire decodes it.
+                    const { args, ...rest } = JSON.parse(await openText(await key, sealed, "mutation", mutation.id, mutation.version)) as Record<
+                        string,
+                        unknown
+                    >;
+                    const sensitive = { ...(decodeWire(rest) as object), args: decodeWire(args) } as PersistedMutation;
+
+                    return {
+                        mutation: { ...sensitive, id: mutation.id, ...(mutation.version === undefined ? {} : { version: mutation.version }) },
+                        readable: true,
+                    };
+                } catch {
+                    return { mutation, readable: false };
+                }
+            }),
+        );
+    }
+
     /** Append `record`, remembering it as unpersisted if the append is rejected. */
     private persist(record: PersistedMutation): void {
         const { persistence } = this;
@@ -653,9 +753,14 @@ class OfflineQueue {
             return;
         }
 
+        const turn = this.encryption ? this.sealTurn : undefined;
         const landing = (async (): Promise<boolean> => {
             try {
-                await persistence.append(record);
+                if (turn) {
+                    await turn;
+                }
+
+                await persistence.append(this.encryption ? await sealMutation(record, this.encryption) : record);
                 this.unpersisted.delete(record.id);
 
                 return true;
@@ -671,6 +776,11 @@ class OfflineQueue {
                 return false;
             }
         })();
+
+        if (this.encryption) {
+            // `landing` reports its own failures and never rejects.
+            this.sealTurn = landing;
+        }
 
         this.appending.set(record.id, landing);
         landing
@@ -709,11 +819,31 @@ class OfflineQueue {
             return;
         }
 
-        try {
+        const { encryption } = this;
+        const turn = encryption ? this.sealTurn : undefined;
+        // Taken before the first await: a retry of a failed append that starts while this waits queues behind
+        // this rewrite on `sealTurn`, so reading it afterwards would wait on a write that waits on this one.
+        const appended = this.appending.get(id);
+        const write = async (): Promise<void> => {
+            if (turn) {
+                await turn;
+            }
+
             // A `replace` of a record that has not landed is a no-op, which would
             // leave the old stamp behind when the append does land.
-            await this.appending.get(id);
-            await store.replace(record);
+            await appended;
+            await store.replace(encryption ? await sealMutation(record, encryption) : record);
+        };
+
+        try {
+            const written = write();
+
+            if (encryption) {
+                // Behind the appends already in flight and ahead of any later one, so a stamp never lands over a newer write.
+                this.sealTurn = written.catch(() => undefined);
+            }
+
+            await written;
         } catch (error: unknown) {
             reportPersistenceError(this.onPersistenceError, "replace", error, id);
         }

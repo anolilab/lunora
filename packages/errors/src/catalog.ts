@@ -161,6 +161,8 @@ const ERROR_CATALOG = {
     OFFLINE_QUEUE_OVERFLOW: { status: 503, title: "Offline queue full, oldest write dropped" },
     /** A persisted offline write was queued under a different `persistenceVersion`, so it was dropped rather than replayed. Client-side only. */
     OFFLINE_VERSION_STALE: { status: 409, title: "Offline write dropped, persistence version changed" },
+    /** A persisted offline write could not be decrypted with the client's `encryption` key (rotated or foreign key, tampering, or written before encryption was on), so it was dropped. Client-side only. */
+    OFFLINE_DECRYPT_FAILED: { status: 409, title: "Offline write dropped, stored record could not be decrypted" },
 
     /**
      * A mutation sent with `onlineOnly: true` found its connection not live, so it

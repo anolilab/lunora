@@ -141,6 +141,12 @@ client.onMutationSettled((event) => {
 });
 ```
 
+Pass `encryption: { getKey }` to store the queue and the read cache as AES-GCM ciphertext under a
+key your app supplies (see [Encrypting what is stored](/docs/concepts/offline-first#encrypting-what-is-stored)
+for what stays readable, the `OFFLINE_DECRYPT_FAILED` drop and the threat model). It protects
+against reading the device's stored data, not against code running in your page, and needs
+`crypto.subtle`.
+
 See [Offline-first](/docs/concepts/offline-first) for the full reads + writes story.
 
 ## Optimistic updates

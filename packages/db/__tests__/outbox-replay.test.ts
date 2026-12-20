@@ -131,6 +131,7 @@ const makeClient = (options?: { baseline?: number; identity?: string | null; mut
         // Mirrors `LunoraClient.isPersistedVersionStale`: nothing is stale until the client gates by version.
         isPersistedVersionStale: (stamped: string | undefined) => options?.version !== undefined && stamped !== options.version,
         mutation,
+        persistenceEncryption: () => undefined,
         // Mirrors `LunoraClient.replayIdentityVerdict`: nobody signed in yet is
         // "unknown" (hold the write), a different user is "mismatch" (drop it). A
         // match carries the credential it was judged under, which the replay must
