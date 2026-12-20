@@ -218,6 +218,11 @@ const db = defineCollections(client, defs, {
         // that stamped none, once you set one) arrives with
         // `code: "OFFLINE_VERSION_STALE"`: the function it names may have changed
         // shape since, so it is dropped rather than replayed.
+        // With `encryption` set on the client, a stored write that no longer opens
+        // (a rotated or foreign key, tampering, or a plaintext write from before
+        // encryption was on) arrives with `code: "OFFLINE_DECRYPT_FAILED"`; its
+        // `collection` is the storage key (`tx:<id>`), because the name was
+        // inside the ciphertext.
         // And so does a raw `client.mutation` write the outbox could not store
         // (storage quota at write time): no `code`, its function path as
         // `collection`, and its predicted value is taken back off the screen.
@@ -236,6 +241,15 @@ available (informational: only the leader tab stores and drains the outbox). A
 write made in another tab, or before leadership is settled, goes through the
 client's built-in offline queue instead; see
 [Multiple tabs](/docs/concepts/offline-first#multiple-tabs).
+
+Set `encryption: { getKey }` on the `LunoraClient` you pass to `defineCollections` and the outbox's
+rows are stored as AES-GCM ciphertext under your key: only the transaction id and the version stamp
+stay readable. A write that cannot be sealed fails closed and is never stored in the clear, as does one
+the executor cannot persist for lack of any durable store (the outbox then lives in memory and
+`onStorageFailure` fires). A row that no longer opens is deleted and reported through `onWriteRejected`.
+Turning encryption off again leaves sealed rows in the store: the executor warns about them and
+never replays one. See
+[Encrypting what is stored](/docs/concepts/offline-first#encrypting-what-is-stored).
 
 This is the same durable-outbox and reconciliation model `@lunora/client`
 exposes directly. If you want offline reads and writes without adopting the

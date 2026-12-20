@@ -125,7 +125,7 @@ describe("error catalog integrity", () => {
         expect.assertions(1);
 
         // A code with no hint at all fails too, so dropping the hint cannot make the claim check pass by omission.
-        const claims = ["OFFLINE_VERSION_STALE"].filter((code) => {
+        const claims = ["OFFLINE_DECRYPT_FAILED", "OFFLINE_VERSION_STALE"].filter((code) => {
             const hint = ERROR_HINTS[code as keyof typeof ERROR_HINTS];
 
             return hint === undefined || /never sent/iu.test(flattenHint(hint));
