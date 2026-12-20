@@ -192,10 +192,23 @@ class ClientReplica {
     /**
      * The identity the client held was retired (a sign-out, a user switch, or a change of the same user's claims, which
      * changes what rows they may read): erase its replica and open the next one.
+     *
+     * A tab that is not the writer and still holds the same identity keeps the file: it is the writer's to erase and
+     * rewrite under the new claims, and erasing it here would remove what the writer just persisted. Only this tab's
+     * own tables, read under the old claims, are emptied.
      */
     public identityRetired(): void {
         this.#failure = undefined;
         this.#pending.clear();
+
+        const id = this.#identity();
+
+        if (id !== undefined && this.#session?.identity === id && !this.#host.isWriter()) {
+            this.#session.session.mirror.clearData();
+
+            return;
+        }
+
         this.#discard();
         this.reconcile();
     }

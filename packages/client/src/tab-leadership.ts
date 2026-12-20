@@ -19,6 +19,9 @@ const claimsAllow = (host: TabLeadershipHost, holdKey: string, claims: string | 
     return own !== undefined && (own === null || own === claims);
 };
 
+/** The key of the one frame a leader relays when it retires the claims: no query has the empty key. */
+export const RETIRED_CLAIMS_KEY = "";
+
 /**
  * The leader's last-reported status, as a follower mirrors it. The status is `undefined`
  * until the leader's first broadcast, and it is reset whenever this tab stops following
@@ -218,6 +221,10 @@ export const onLeaderClaimAnswered = (host: TabLeadershipHost): void => {
  *
  * The epoch rides only with a cursor. A cursor-less frame changes nothing but the value,
  * so it never drops layers against the old cursor.
+ *
+ * {@link RETIRED_CLAIMS_KEY} is no query's key: it says the leader retired the claims, whether or not it still
+ * subscribes to anything. Rows this tab mirrored for a function it has since dropped were read under those claims too,
+ * and no per-key blank would ever name their table.
  */
 export const onFollowerSubscriptionData = (
     host: TabLeadershipHost,
@@ -229,6 +236,12 @@ export const onFollowerSubscriptionData = (
     claims?: string,
 ): void => {
     if (isForeignStamp(identity, host.identityFingerprint())) {
+        return;
+    }
+
+    if (key === RETIRED_CLAIMS_KEY) {
+        host.claimsRetired();
+
         return;
     }
 
@@ -246,12 +259,6 @@ export const onFollowerSubscriptionData = (
         )
     ) {
         return;
-    }
-
-    // The blank a leader relays when it retires the claims names the keys it subscribes to, not the tables this tab
-    // mirrored for functions it has since dropped: those rows were read under the same claims and go with the rest.
-    if (data === undefined && cursor === undefined) {
-        host.claimsRetired();
     }
 
     const state = host.subscription(key);

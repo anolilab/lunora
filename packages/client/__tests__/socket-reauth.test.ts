@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TabCoordinator } from "../src/cross-tab";
 import { LunoraClient } from "../src/lunora-client";
 import { createInMemoryQueryCache } from "../src/query-cache";
+import { RETIRED_CLAIMS_KEY } from "../src/tab-leadership";
 import { createSocketHarness, fnRef, jsonResponse, settle } from "./lib/harness";
 
 /** A React Native-style client (bearer on the upgrade) with one open, identified socket. */
@@ -972,9 +973,8 @@ describe("claims change and follower tabs", () => {
         vi.useRealTimers();
     });
 
-    it("tells follower tabs to drop the values read under the old claims, so a refused query leaves them nothing", async () => {
-        expect.assertions(2);
-
+    /** A leader whose reauth is answered with a claims change; `subscribed` says whether it still holds the subscription when that happens. */
+    const retiredClaimsBroadcasts = async (subscribed: boolean): Promise<[key: string, data: unknown][]> => {
         vi.spyOn(TabCoordinator.prototype, "isLeader").mockReturnValue(true);
 
         const broadcast = vi.spyOn(TabCoordinator.prototype, "broadcastSubscriptionData").mockImplementation(() => undefined);
@@ -994,19 +994,44 @@ describe("claims change and follower tabs", () => {
         });
 
         client.setAuthToken("token-1", "user-1");
-        client.subscribe(fnRef("todos.list"), {}, () => undefined);
+
+        const unsubscribe = client.subscribe(fnRef("todos.list"), {}, () => undefined);
+
         await settle();
         sockets[0]?.open();
         sockets[0]?.receive({ connectionId: "conn-1", revalidateMs: 60_000, subject: "user-1", type: "identity" });
         await settle();
+
+        if (!subscribed) {
+            unsubscribe();
+        }
+
         broadcast.mockClear();
         await vi.advanceTimersByTimeAsync(30_000);
-
-        // A blank for the subscription, with no cursor: followers commit it as the value, and the leader's reseed refills it.
-        expect(broadcast).toHaveBeenCalledTimes(1);
-        expect(broadcast.mock.calls[0]?.[1]).toBeUndefined();
-
         client.close();
+
+        return broadcast.mock.calls.map(([key, data]) => [key, data]);
+    };
+
+    it("tells follower tabs to drop the values read under the old claims, so a refused query leaves them nothing", async () => {
+        expect.assertions(3);
+
+        const calls = await retiredClaimsBroadcasts(true);
+
+        // The retirement frame, then a blank for the subscription with no cursor: followers commit it as the value, and the
+        // leader's reseed refills it.
+        expect(calls).toHaveLength(2);
+        expect(calls[0]).toStrictEqual([RETIRED_CLAIMS_KEY, undefined]);
+        expect(calls[1]?.[1]).toBeUndefined();
+    });
+
+    it("sends the retirement frame although the leader holds no subscription any more", async () => {
+        expect.assertions(1);
+
+        // A follower may hold rows of a function the leader no longer has: no per-key blank would name their table.
+        const calls = await retiredClaimsBroadcasts(false);
+
+        expect(calls.map(([key]) => key)).toContain(RETIRED_CLAIMS_KEY);
     });
 });
 

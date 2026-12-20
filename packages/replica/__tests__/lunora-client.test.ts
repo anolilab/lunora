@@ -437,7 +437,7 @@ describe("localReplica", () => {
     });
 
     it("empties the rows of a function a follower tab no longer subscribes to when the leader retires the claims", async () => {
-        expect.assertions(3);
+        expect.assertions(2);
 
         const replica = recorder();
         const { client } = newClient(replica, { crossTabSync: true });
@@ -453,42 +453,28 @@ describe("localReplica", () => {
         });
 
         const key = SubscriptionRegistry.key("todos.list", {});
-        const frame = (data: unknown, cursor?: number): object => {
-            return { cursor, data, identity: "subj:user-a", key, tabId: "leader-tab", type: "subscription-data" };
-        };
         const changed = async (): Promise<void> => localChanged(client);
 
         await client.whenLocalReady();
 
         const seen = changed();
 
-        leader.postMessage(frame([{ id: "1", title: "a" }], 1));
+        leader.postMessage({ cursor: 1, data: [{ id: "1", title: "a" }], identity: "subj:user-a", key, tabId: "leader-tab", type: "subscription-data" });
         await seen;
 
         expect(todos(client)).toStrictEqual([{ id: "1", title: "a" }]);
 
-        // The function was unmounted: the tab holds no subscription and no registration for it, only its persisted rows.
+        // The function was unmounted: the tab holds no subscription and no registration for it, only its mirrored rows. The
+        // leader holds none either, so the only thing it relays is that the claims were retired.
         unsubscribe();
 
-        // The leader retired the claims: it blanks the keys it still holds, and this one is none of this tab's.
         const retired = changed();
 
-        leader.postMessage(frame(undefined));
+        // The empty key is the one frame a leader relays for a claims change, whatever it still subscribes to.
+        leader.postMessage({ data: undefined, identity: "subj:user-a", key: "", tabId: "leader-tab", type: "subscription-data" });
         await retired;
-        await client.whenLocalReady();
 
-        expect(client.localQuery(`SELECT name FROM sqlite_master WHERE name = '${TABLE}'`)).toStrictEqual([]);
-
-        // And on disk: a reload does not bring them back.
-        await replica.replicas.at(-1)?.flush();
-
-        const again = newClient(recorder(replica.store));
-
-        track(again.client);
-        again.client.setAuthToken("tok-a", "user-a");
-        await again.client.whenLocalReady();
-
-        expect(again.client.localQuery(`SELECT name FROM sqlite_master WHERE name = '${TABLE}'`)).toStrictEqual([]);
+        expect(todos(client)).toStrictEqual([]);
     });
 
     it("drops a replica written under another persistenceVersion", async () => {

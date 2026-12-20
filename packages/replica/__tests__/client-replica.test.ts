@@ -924,6 +924,41 @@ describe("clientReplica erasing a retired partition", () => {
         await replica.close();
     });
 
+    it("empties only its own tables, and leaves the file, when a tab that is not the writer retires the claims", async () => {
+        expect.assertions(3);
+
+        const inner = await persisted("subj:a", [{ id: "old" }]);
+        const leader = connect(inner, hostFor());
+        const follower = connect(inner, hostFor({ isWriter: () => false }));
+
+        leader.register("k", LIST);
+        follower.register("k", LIST);
+        await leader.whenReady();
+        await follower.whenReady();
+
+        expect(follower.query("SELECT id FROM fn_todos_list")).toStrictEqual([{ id: "old" }]);
+
+        // The leader retires first: it erases the file and writes what it holds under the new claims.
+        leader.identityRetired();
+        await leader.whenReady();
+        leader.confirmed("k", [{ id: "new" }]);
+        await leader.flush();
+
+        // The follower retires after: what it read under the old claims goes, and the leader's file stays.
+        follower.identityRetired();
+
+        expect(follower.query("SELECT id FROM fn_todos_list")).toStrictEqual([]);
+
+        const reopened = connect(inner, hostFor());
+
+        reopened.register("k", LIST);
+        await reopened.whenReady();
+
+        expect(reopened.query("SELECT id FROM fn_todos_list")).toStrictEqual([{ id: "new" }]);
+
+        await Promise.all([leader.close(), follower.close(), reopened.close()]);
+    });
+
     it("stays closed to the partition when erasing it keeps failing, and says why", async () => {
         expect.assertions(4);
 

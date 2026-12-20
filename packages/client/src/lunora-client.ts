@@ -116,6 +116,7 @@ import {
     onLeaderClaimAnswered,
     onLeaderStatus,
     onStopBeingLeader,
+    RETIRED_CLAIMS_KEY,
 } from "./tab-leadership";
 import type {
     ArgsOf,
@@ -10625,6 +10626,9 @@ class LunoraClient {
         // Follower tabs hold the values the leader relayed under the old claims, and a refused re-subscribe relays only
         // an error. A blank, with no cursor, is committed by them as the value; the leader's reseed then refills it.
         if (this.tabCoordinator?.isLeader()) {
+            // First, and whatever the leader still subscribes to: a follower's replica holds tables of queries the leader no longer has.
+            this.tabCoordinator.broadcastSubscriptionData(RETIRED_CLAIMS_KEY, undefined, undefined, undefined, this.identityFingerprint());
+
             for (const state of this.subscriptions.all()) {
                 this.tabCoordinator.broadcastSubscriptionData(SubscriptionRegistry.keyOf(state), undefined, undefined, undefined, this.identityFingerprint());
             }
