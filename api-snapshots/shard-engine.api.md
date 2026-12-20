@@ -95,6 +95,7 @@ const ADMIN_FUNCTIONS: {
     readonly releaseShardRegistration: "__lunora_admin__:releaseShardRegistration";
     readonly replayQueueMessage: "__lunora_admin__:replayQueueMessage";
     readonly replicaFrame: "__lunora_admin__:replicaFrame";
+    readonly requeueParkedAlerts: "__lunora_admin__:requeueParkedAlerts";
     readonly retryOutboxEntry: "__lunora_admin__:retryOutboxEntry";
     readonly resolveIssue: "__lunora_admin__:resolveIssue";
     readonly revokeAdminToken: "__lunora_admin__:revokeAdminToken";

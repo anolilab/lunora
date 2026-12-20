@@ -180,6 +180,7 @@ describe("remoteDataVerdict", () => {
         ["__lunora_admin__:runAs", "action", "refuse"],
         ["__lunora_admin__:runSql", "action", "refuse"],
         ["__lunora_admin__:replicaFrame", "action", "refuse"],
+        ["__lunora_admin__:requeueParkedAlerts", "action", "refuse"],
     ] as const)("%s (%s) → %s", (functionPath, kind, verdict) => {
         expect.assertions(1);
         expect(remoteDataVerdict(functionPath, kind, false)).toBe(verdict);
@@ -237,6 +238,7 @@ describe("remoteDataVerdict", () => {
             "releaseShardRegistration",
             "replayQueueMessage",
             "replicaFrame",
+            "requeueParkedAlerts",
             "resolveIssue",
             "retryOutboxEntry",
             "revokeAdminToken",

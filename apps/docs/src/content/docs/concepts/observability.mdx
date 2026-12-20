@@ -1023,8 +1023,9 @@ written to the request log. The alarm fires one minute out, or half a `latencyP9
 sooner, so the calls that armed it are still inside the window when it evaluates. That tick writes the buffered
 metrics and request log, evaluates the rules and sends what is due. A shard with no activity and nothing waiting
 to be delivered arms nothing and runs no SQL. Starting a shard that has rules creates the alert tables once and
-records when each `issue` rule began; a shard without rules does neither. A rule still breached when traffic stops
-stays `firing` until the next tick that activity arms, which is also the one that notices the breach has ended.
+records when each `issue` rule began; a shard without rules creates nothing and only checks, once as it starts,
+whether rules it used to have left incidents to close. A rule still breached when traffic stops stays `firing`
+until the next tick that activity arms, which is also the one that notices the breach has ended.
 
 **One incident, one notification.** An `issue` rule fires once for a new error issue and once more if it
 comes back after someone resolved it. Issues that already exist when a shard first learns about the rule are
@@ -1040,8 +1041,26 @@ method `lunora/notify.ts` defaults to. A webhook channel that names its own `url
 default `headers` configured in `lunora/notify.ts` belong to its default destination and are not sent to another
 one. A channel without a `url` goes to that default destination with its headers.
 
+A slow sink cannot hold up the shard's other background work. A firing's channels are sent at once, and a send is
+given 5 seconds (the notify layer's own default) before it counts as a failed attempt. One alarm tick spends at most
+10 seconds on delivery: the firings it did not get to stay queued, untouched, and the alarm is re-armed for them at
+once, so the global-shape poll, the TTL sweep and the schedule outbox on the same shard wait at most about that long,
+instead of the minute and a half a dead sink took. A send that times out is not cancelled, so a sink that answers
+after 5 seconds can receive the alert again on the retry.
+
+**Removing a rule.** The next time a shard starts after a deploy that no longer declares a rule, the shard
+closes that rule's open incidents as `removed` (still listed in the Alerts page and the `lunora_get_alerts` tool,
+with no action offered) and drops its firings that were never delivered, so nothing about it notifies again.
+Closed incidents of a removed rule are forgotten at the first shard start more than 30 days after they closed, and a rule declared again starts fresh. Removing
+the last rule, or deleting `lunora/alerts.ts`, does the same. A shard that has not restarted keeps the rules it
+started with.
+
+A delivery that is parked stays parked until someone puts it back: the Alerts page's **Requeue parked** button
+(or the `__lunora_admin__:requeueParkedAlerts` admin call) gives up to 100 parked deliveries, oldest first, a fresh
+attempt budget and wakes the shard to send them; press it again for more. The admin audit log records who did it.
+
 The Studio's **Alerts** page (under Observability) lists the rules, the incidents they notified and the recent
-deliveries, and acknowledges, resolves or reopens an incident; the `lunora_get_alerts` tool gives an agent the
+deliveries, acknowledges, resolves or reopens an incident, and requeues parked deliveries; the `lunora_get_alerts` tool gives an agent the
 same readout behind the MCP observability opt-in. Resolving an incident from an `issue` rule also resolves that
 issue, so a later error regresses it and notifies again.
 

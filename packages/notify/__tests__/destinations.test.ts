@@ -565,6 +565,22 @@ describe("chat and webhook destinations", () => {
             expect(JSON.parse(telegram?.body ?? "")).toStrictEqual({ chat_id: "-100123", parse_mode: "HTML", text: "tg" });
         });
 
+        it("sends Telegram text without a parse mode when the send asks for plain text", async () => {
+            expect.hasAssertions();
+
+            stubFetch();
+
+            // A configured parse mode makes Telegram reject text it cannot parse as markup (an unescaped `.` under MarkdownV2).
+            const notify = makeNotify({ chat: { telegram: { botToken: "123:TOKEN", parseMode: "MarkdownV2" } } });
+
+            await notify.chat({ plainText: true, text: "[high] Error rate alert: 12.0% (threshold 10.0%)", to: "-100123" });
+            await notify.chat({ text: "*bold*", to: "-100123" });
+
+            expect(JSON.parse(calls[0]?.body ?? "")).toStrictEqual({ chat_id: "-100123", text: "[high] Error rate alert: 12.0% (threshold 10.0%)" });
+            // Formatted text keeps the configured mode: the opt-out is per send.
+            expect(JSON.parse(calls[1]?.body ?? "")).toStrictEqual({ chat_id: "-100123", parse_mode: "MarkdownV2", text: "*bold*" });
+        });
+
         it("posts to Slack's bot API for a channel id, and reads a refusal out of a 200 answer", async () => {
             expect.hasAssertions();
 

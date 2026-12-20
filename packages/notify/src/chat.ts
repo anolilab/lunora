@@ -52,6 +52,13 @@ interface ChatConfig {
 interface LunoraChatPayload extends ChatPayload {
     /** Names this destination's circuit breaker. Defaults to the destination's origin and path. */
     breakerKey?: string;
+
+    /**
+     * Send `text` as written, not as markup. Telegram otherwise applies the configured `parseMode` and refuses text
+     * it cannot parse (an unescaped `.` under `MarkdownV2`, a `<` under `HTML`), so machine-written text such as an
+     * alert sets this. Other services take plain text as it is.
+     */
+    plainText?: boolean;
     provider?: ChatProviderName;
 }
 
@@ -213,7 +220,7 @@ const telegramRequest = (config: NonNullable<ChatConfig["telegram"]>, to: string
         body: {
             chat_id: to,
             text: payload.text,
-            ...(config.parseMode === undefined ? {} : { parse_mode: config.parseMode }),
+            ...(config.parseMode === undefined || payload.plainText === true ? {} : { parse_mode: config.parseMode }),
             ...(payload.threadId === undefined ? {} : { message_thread_id: Number(payload.threadId) }),
             ...(payload.blocks === undefined ? {} : { reply_markup: payload.blocks }),
         },

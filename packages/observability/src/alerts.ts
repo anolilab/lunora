@@ -54,14 +54,30 @@ const ALERT_DELIVERY_MAX_DELAY_MS = 1_800_000;
  */
 const ALERT_DELIVERIES_RETENTION = 500;
 
-/** An issue incident whose Issue has left the request log this long ago is forgotten, so the state table does not grow with every hash ever seen. */
-const ALERT_ISSUE_STATE_RETENTION_MS = 30 * 86_400_000;
+/**
+ * How long a closed incident is kept: an issue incident whose Issue left the request log this long ago, and
+ * an incident of a removed rule that was closed, are forgotten, so the state table does not grow with every
+ * hash ever seen or every rule ever declared.
+ */
+const ALERT_STATE_RETENTION_MS = 30 * 86_400_000;
 
 /** Longest sender error text kept in the outbox; a sender may echo a response body. */
 const ALERT_DELIVERY_ERROR_MAX_LENGTH = 300;
 
 /** Rows one {@link deliverPendingAlerts} pass attempts, so a backlog drains across ticks. */
 const ALERT_DELIVERY_BATCH = 20;
+
+/**
+ * The `parked` column is a three-way state, not a flag: still sendable, retries exhausted (a person can
+ * requeue it), or closed unsent because its rule was removed. Every reader that means "waiting" asks for
+ * `PENDING`, and the retention trim keeps whatever is not.
+ */
+const DELIVERY_PENDING = 0;
+const DELIVERY_PARKED = 1;
+const DELIVERY_DROPPED = 2;
+
+/** Parked rows one {@link requeueParkedAlertDeliveries} call puts back; an operator calls again for more. */
+const ALERT_REQUEUE_BATCH = 100;
 
 const LATENCY_PERCENTILE = 0.95;
 
@@ -145,10 +161,13 @@ interface AlertFiring {
 
 /**
  * State of one incident. `firing` is active, `acked` is active but silenced, `resolved` was closed by a
- * person, and `cleared` was closed because the breach ended (kept so a breach that flaps does not
- * notify on every crossing).
+ * person, `cleared` was closed because the breach ended (kept so a breach that flaps does not
+ * notify on every crossing), and `removed` was closed because its rule is no longer declared.
  */
-type AlertStatus = "acked" | "cleared" | "firing" | "resolved";
+type AlertStatus = "acked" | "cleared" | "firing" | "removed" | "resolved";
+
+/** The states a person can put an incident in; `cleared` and `removed` are the evaluator's own. */
+type SettableAlertStatus = Exclude<AlertStatus, "cleared" | "removed">;
 
 /** The persisted state of one `(rule, subject)` incident. */
 interface AlertState {
@@ -166,6 +185,8 @@ interface AlertState {
 interface AlertDelivery {
     attempts: number;
     deliveredAt?: number;
+    /** Closed unsent because its rule is no longer declared; never sent or requeued. */
+    dropped: boolean;
     firing: AlertFiring;
     lastError?: string;
     nextAttemptAt: number;
@@ -188,7 +209,12 @@ interface AlertDeliveryReport {
     parked: number;
 }
 
-const ALERT_STATUSES: ReadonlyArray<AlertStatus> = ["acked", "cleared", "firing", "resolved"];
+const ALERT_STATUSES: ReadonlyArray<AlertStatus> = ["acked", "cleared", "firing", "removed", "resolved"];
+
+/** The states a person may put an incident in; `cleared` (a breach that ended) and `removed` (a rule that is gone) are the evaluator's own. */
+const SETTABLE_ALERT_STATUSES: ReadonlyArray<SettableAlertStatus> = ALERT_STATUSES.filter(
+    (status): status is SettableAlertStatus => status !== "cleared" && status !== "removed",
+);
 
 /** Finite and above zero; `NaN` and `Infinity` are refused too, which a `<= 0` check would let through. */
 const isPositive = (value: number): boolean => Number.isFinite(value) && value > 0;
@@ -345,7 +371,7 @@ const recordFiring = (sql: SqlExec, firing: AlertFiring): void => {
     runSql(sql, `INSERT INTO "${ALERT_DELIVERIES_TABLE}" (payload, next_attempt_at) VALUES (?, ?)`, JSON.stringify(firing), firing.firedAt);
     runSql(
         sql,
-        `DELETE FROM "${ALERT_DELIVERIES_TABLE}" WHERE seq <= (SELECT MAX(seq) - ? FROM "${ALERT_DELIVERIES_TABLE}") AND (delivered_at IS NOT NULL OR parked = 1)`,
+        `DELETE FROM "${ALERT_DELIVERIES_TABLE}" WHERE seq <= (SELECT MAX(seq) - ? FROM "${ALERT_DELIVERIES_TABLE}") AND (delivered_at IS NOT NULL OR parked != ${String(DELIVERY_PENDING)})`,
         ALERT_DELIVERIES_RETENTION,
     );
 };
@@ -404,7 +430,7 @@ const registerAlertRules = (sql: SqlExec, rules: ReadonlyArray<AlertRule>, now: 
 /** Drop incident rows of Issues that left the request log long ago. One delete each, not a `NOT IN (...)`: a Durable Object binds at most 100 parameters per statement. */
 const forgetStaleIssueStates = (sql: SqlExec, ruleName: string, states: ReadonlyMap<string, AlertState>, visible: ReadonlySet<string>, now: number): void => {
     for (const state of states.values()) {
-        if (!visible.has(state.subject) && now - state.updatedAt > ALERT_ISSUE_STATE_RETENTION_MS) {
+        if (!visible.has(state.subject) && now - state.updatedAt > ALERT_STATE_RETENTION_MS) {
             runSql(sql, `DELETE FROM "${ALERT_STATE_TABLE}" WHERE rule_name = ? AND subject = ?`, ruleName, state.subject);
         }
     }
@@ -639,14 +665,14 @@ const evaluateAlerts = (
  * the alert agree and a later error regresses it. Returns whether the rule had an
  * incident for `subject`; an unknown one writes nothing.
  */
-const setAlertStatus = (sql: SqlExec, rule: AlertRule, subject: string, status: Exclude<AlertStatus, "cleared">, now: number, updatedBy?: string): boolean => {
+const setAlertStatus = (sql: SqlExec, rule: AlertRule, subject: string, status: SettableAlertStatus, now: number, updatedBy?: string): boolean => {
     ensureAlertTables(sql);
 
     // An incident the rule never notified is unknown: no state row means no write, not a phantom triage row for a mistyped
     // subject, and a baseline row (`fired_count = 0`) is the evaluator's bookkeeping, not an incident.
     const existing = readState(sql, rule.name, subject);
 
-    if (existing === undefined || existing.firedCount === 0) {
+    if (existing === undefined || existing.firedCount === 0 || existing.status === "removed") {
         return false;
     }
 
@@ -692,8 +718,9 @@ const hydrateDelivery = (row: AlertDeliveryRow): AlertDelivery => {
         ...(row.delivered_at === null ? {} : { deliveredAt: row.delivered_at }),
         firing: JSON.parse(row.payload) as AlertFiring,
         ...(row.last_error === null ? {} : { lastError: row.last_error }),
+        dropped: row.parked === DELIVERY_DROPPED,
         nextAttemptAt: row.next_attempt_at,
-        parked: row.parked === 1,
+        parked: row.parked === DELIVERY_PARKED,
         seq: row.seq,
     };
 };
@@ -718,19 +745,32 @@ const readAlertDeliveries = (sql: SqlExec, limit = 50): AlertDelivery[] => {
  * is contained: the row is retried after an exponential backoff (30 s, doubling,
  * capped at 30 min) and parked after 8 attempts. Never throws for a sender failure,
  * so it is safe on a tick that must not fail anything else.
+ *
+ * `hasTime` is asked before each row: once it answers `false` no further row is started, and the rest stay
+ * untouched (no attempt counted, still due) for the next pass. `now` is only the instant the pass began, for
+ * scheduling, so the caller's budget needs its own clock. Defaults to unlimited.
  */
-const deliverPendingAlerts = async (sql: SqlExec, send: (firing: AlertFiring) => Promise<void> | void, now: number): Promise<AlertDeliveryReport> => {
+const deliverPendingAlerts = async (
+    sql: SqlExec,
+    send: (firing: AlertFiring) => Promise<void> | void,
+    now: number,
+    hasTime: () => boolean = (): boolean => true,
+): Promise<AlertDeliveryReport> => {
     ensureAlertTables(sql);
 
     const due = runSql<AlertDeliveryRow>(
         sql,
-        `SELECT ${DELIVERY_COLUMNS} FROM "${ALERT_DELIVERIES_TABLE}" WHERE delivered_at IS NULL AND parked = 0 AND next_attempt_at <= ? ORDER BY seq ASC LIMIT ?`,
+        `SELECT ${DELIVERY_COLUMNS} FROM "${ALERT_DELIVERIES_TABLE}" WHERE delivered_at IS NULL AND parked = ${String(DELIVERY_PENDING)} AND next_attempt_at <= ? ORDER BY seq ASC LIMIT ?`,
         now,
         ALERT_DELIVERY_BATCH,
     ).toArray();
     const report: AlertDeliveryReport = { delivered: 0, failed: 0, parked: 0 };
 
     for (const row of due) {
+        if (!hasTime()) {
+            break;
+        }
+
         try {
             // eslint-disable-next-line no-await-in-loop -- in order, one at a time: a sink that is down is not hit by a burst
             await send(JSON.parse(row.payload) as AlertFiring);
@@ -753,7 +793,7 @@ const deliverPendingAlerts = async (sql: SqlExec, send: (firing: AlertFiring) =>
                 attempts,
                 now + delay,
                 (error instanceof Error ? error.message : String(error)).slice(0, ALERT_DELIVERY_ERROR_MAX_LENGTH),
-                exhausted ? 1 : 0,
+                exhausted ? DELIVERY_PARKED : DELIVERY_PENDING,
                 row.seq,
             );
             report.failed += 1;
@@ -773,18 +813,98 @@ const nextAlertDeliveryAt = (sql: SqlExec): number | undefined => {
 
     const { next } = runSql<{ next: null | number }>(
         sql,
-        `SELECT MIN(next_attempt_at) AS next FROM "${ALERT_DELIVERIES_TABLE}" WHERE delivered_at IS NULL AND parked = 0`,
+        `SELECT MIN(next_attempt_at) AS next FROM "${ALERT_DELIVERIES_TABLE}" WHERE delivered_at IS NULL AND parked = ${String(DELIVERY_PENDING)}`,
     ).one();
 
     return next ?? undefined;
 };
 
-/** Put every parked firing back in the queue with a fresh attempt budget. Returns how many. */
+/** Whether this shard ever created the alert tables. A read on a shard with no rules asks first, so it never creates them. */
+const alertTablesExist = (sql: SqlExec): boolean =>
+    runSql(sql, `SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = ?`, ALERT_STATE_TABLE).toArray().length > 0;
+
+/**
+ * Close what belongs to rules that are no longer declared, and forget what a rule that is declared again
+ * left behind. A rule's incidents and firings otherwise stay open for ever: nothing evaluates them, so
+ * nothing ends them. A shard calls this once as it starts, with the rules it declares (an empty list when
+ * the last rule was removed), so the pass runs before the next evaluation.
+ *
+ * For each rule the shard has data for but does not declare, its open incidents (`firing`, `acked`) become
+ * `removed` (still listed, no longer acted on). Its firings that were never delivered, waiting or parked, are
+ * dropped: not sent and not requeueable, so nothing about a rule that is gone notifies anyone. Its silent baseline
+ * rows and baseline time are deleted, so declaring it again baselines afresh, and incidents closed longer than the
+ * retention window ago, by a person, the evaluator or this pass, are forgotten. A rule that is declared loses any `removed` incident it still has, so a rule added back is new rather
+ * than silenced by its old closed row. Closing an incident twice does nothing the second time.
+ *
+ * Creates no table: with no rules and no alert tables it runs one read.
+ * @returns how many incidents were closed
+ */
+const closeRemovedAlertRules = (sql: SqlExec, rules: ReadonlyArray<AlertRule>, now: number): number => {
+    if (rules.length === 0 && !alertTablesExist(sql)) {
+        return 0;
+    }
+
+    ensureAlertTables(sql);
+
+    const declared = new Set(rules.map((rule) => rule.name));
+    const known = new Set([
+        ...runSql<{ rule_name: string }>(sql, `SELECT DISTINCT rule_name FROM "${ALERT_STATE_TABLE}"`)
+            .toArray()
+            .map((row) => row.rule_name),
+        ...runSql<{ rule_name: string }>(sql, `SELECT rule_name FROM "${ALERT_RULES_TABLE}"`)
+            .toArray()
+            .map((row) => row.rule_name),
+    ]);
+    let closed = 0;
+
+    for (const name of known) {
+        if (declared.has(name)) {
+            runSql(sql, `DELETE FROM "${ALERT_STATE_TABLE}" WHERE rule_name = ? AND status = 'removed'`, name);
+
+            continue;
+        }
+
+        closed += runSql(
+            sql,
+            `UPDATE "${ALERT_STATE_TABLE}" SET status = 'removed', updated_at = ? WHERE rule_name = ? AND status IN ('firing', 'acked') AND fired_count > 0 RETURNING subject`,
+            now,
+            name,
+        ).toArray().length;
+        runSql(sql, `DELETE FROM "${ALERT_STATE_TABLE}" WHERE rule_name = ? AND (fired_count = 0 OR updated_at < ?)`, name, now - ALERT_STATE_RETENTION_MS);
+        runSql(sql, `DELETE FROM "${ALERT_RULES_TABLE}" WHERE rule_name = ?`, name);
+    }
+
+    // The rule name lives only in the stored payload, so the undelivered rows are matched here, not in SQL. They are
+    // few: a row leaves this set when it is delivered, and a failing one parks after a handful of attempts.
+    const undelivered = runSql<{ payload: string; seq: number }>(
+        sql,
+        `SELECT seq, payload FROM "${ALERT_DELIVERIES_TABLE}" WHERE delivered_at IS NULL AND parked != ${String(DELIVERY_DROPPED)}`,
+    ).toArray();
+
+    for (const row of undelivered) {
+        if (!declared.has((JSON.parse(row.payload) as AlertFiring).ruleName)) {
+            runSql(sql, `UPDATE "${ALERT_DELIVERIES_TABLE}" SET parked = ${String(DELIVERY_DROPPED)}, last_error = 'rule removed' WHERE seq = ?`, row.seq);
+        }
+    }
+
+    return closed;
+};
+
+/**
+ * Put up to {@link ALERT_REQUEUE_BATCH} parked firings back in the queue, oldest first, with a fresh attempt
+ * budget. Returns how many rows changed, counted from the rows the update itself returns. Bounded because a
+ * requeued batch is delivered by the next ticks: an unbounded requeue of a long outage would queue every parked row at once.
+ */
 const requeueParkedAlertDeliveries = (sql: SqlExec, now: number): number => {
     ensureAlertTables(sql);
 
-    return runSql(sql, `UPDATE "${ALERT_DELIVERIES_TABLE}" SET parked = 0, attempts = 0, next_attempt_at = ? WHERE parked = 1 RETURNING seq`, now).toArray()
-        .length;
+    return runSql(
+        sql,
+        `UPDATE "${ALERT_DELIVERIES_TABLE}" SET parked = ${String(DELIVERY_PENDING)}, attempts = 0, next_attempt_at = ?
+         WHERE seq IN (SELECT seq FROM "${ALERT_DELIVERIES_TABLE}" WHERE parked = ${String(DELIVERY_PARKED)} ORDER BY seq ASC LIMIT ?) RETURNING seq`,
+        now,
+        ALERT_REQUEUE_BATCH,
+    ).toArray().length;
 };
 
 export {
@@ -792,6 +912,8 @@ export {
     ALERT_RULES_TABLE,
     ALERT_STATE_TABLE,
     ALERT_STATUSES,
+    alertTablesExist,
+    closeRemovedAlertRules,
     deliverPendingAlerts,
     evaluateAlerts,
     nextAlertDeliveryAt,
@@ -800,6 +922,7 @@ export {
     registerAlertRules,
     requeueParkedAlertDeliveries,
     setAlertStatus,
+    SETTABLE_ALERT_STATUSES,
     validateAlertRules,
 };
 export type {
@@ -815,4 +938,5 @@ export type {
     ErrorRateAlertRule,
     IssueAlertRule,
     LatencyAlertRule,
+    SettableAlertStatus,
 };

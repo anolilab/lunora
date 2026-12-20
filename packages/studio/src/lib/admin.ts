@@ -108,6 +108,7 @@ export const ADMIN_FUNCTIONS = {
     pitrRestore: "__lunora_admin__:pitrRestore",
     readTablePage: "__lunora_admin__:readTablePage",
     replayQueueMessage: "__lunora_admin__:replayQueueMessage",
+    requeueParkedAlerts: "__lunora_admin__:requeueParkedAlerts",
     retryOutboxEntry: "__lunora_admin__:retryOutboxEntry",
     resolveIssue: "__lunora_admin__:resolveIssue",
     rlsPolicies: "__lunora_admin__:rlsPolicies",
@@ -1221,11 +1222,11 @@ export interface IssuesResult {
     issues: ErrorIssue[];
 }
 
-/** The state of one alert incident, mirroring `@lunora/observability`'s `AlertStatus`. `cleared` is the evaluator's own: it closed the incident because the breach ended. */
-export type AlertStatus = "acked" | "cleared" | "firing" | "resolved";
+/** The state of one alert incident, mirroring `@lunora/observability`'s `AlertStatus`. `cleared` and `removed` are the evaluator's own: it closed the incident because the breach ended, or because its rule is no longer declared. */
+export type AlertStatus = "acked" | "cleared" | "firing" | "removed" | "resolved";
 
 /** The states `__lunora_admin__:setAlertState` accepts. */
-export type SettableAlertStatus = Exclude<AlertStatus, "cleared">;
+export type SettableAlertStatus = Exclude<AlertStatus, "cleared" | "removed">;
 
 /**
  * One alert rule as declared in `lunora/alerts.ts`, mirroring `@lunora/observability`'s `AlertRule`
@@ -1267,6 +1268,8 @@ export interface AlertState {
 export interface AlertDelivery {
     attempts: number;
     deliveredAt?: number;
+    /** Closed unsent because its rule was removed. */
+    dropped?: boolean;
     firing: {
         detail: string;
         firedAt: number;

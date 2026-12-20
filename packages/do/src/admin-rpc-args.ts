@@ -15,8 +15,8 @@
  */
 
 import { LunoraError } from "@lunora/errors";
-import type { AlertStatus, IndexHit, IssueSeverity, IssueStatus, LogEntry, TraceAnchor } from "@lunora/observability";
-import { ALERT_STATUSES, ISSUE_SEVERITIES, ISSUE_STATUSES } from "@lunora/observability";
+import type { IndexHit, IssueSeverity, IssueStatus, LogEntry, SettableAlertStatus, TraceAnchor } from "@lunora/observability";
+import { ISSUE_SEVERITIES, ISSUE_STATUSES, SETTABLE_ALERT_STATUSES } from "@lunora/observability";
 import type {
     CdcChange,
     FilterClause,
@@ -370,11 +370,6 @@ const parseIssueHash = (args: Record<string, unknown>): string => {
 
     return hash;
 };
-
-/** The states a person can put an alert incident in; `cleared` is the evaluator's own, so it is not settable. */
-type SettableAlertStatus = Exclude<AlertStatus, "cleared">;
-
-const SETTABLE_ALERT_STATUSES: ReadonlyArray<SettableAlertStatus> = ALERT_STATUSES.filter((status): status is SettableAlertStatus => status !== "cleared");
 
 const isSettableAlertStatus = (value: unknown): value is SettableAlertStatus => (SETTABLE_ALERT_STATUSES as ReadonlyArray<unknown>).includes(value);
 

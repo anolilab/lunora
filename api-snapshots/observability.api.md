@@ -93,6 +93,7 @@ type AlertChatProvider = "discord" | "googlechat" | "msteams" | "slack" | "teleg
 interface AlertDelivery {
     attempts: number;
     deliveredAt?: number;
+    dropped: boolean;
     firing: AlertFiring;
     lastError?: string;
     nextAttemptAt: number;
@@ -167,7 +168,7 @@ interface AlertState {
 ### `AlertStatus` (type)
 
 ```ts
-type AlertStatus = "acked" | "cleared" | "firing" | "resolved";
+type AlertStatus = "acked" | "cleared" | "firing" | "removed" | "resolved";
 ```
 
 ### `AlertWebhookChannel` (interface)
@@ -970,6 +971,12 @@ type RequestOutcome = "error" | "ok";
 const SENSITIVE_ARG_MASK = "«sensitive»";
 ```
 
+### `SETTABLE_ALERT_STATUSES` (const)
+
+```ts
+const SETTABLE_ALERT_STATUSES: ReadonlyArray<SettableAlertStatus>;
+```
+
 ### `SecurityAuditResult` (interface)
 
 ```ts
@@ -1012,6 +1019,12 @@ interface SensitiveScope {
     text: (text: string) => string;
     value: <T>(value: T) => T;
 }
+```
+
+### `SettableAlertStatus` (type)
+
+```ts
+type SettableAlertStatus = Exclude<AlertStatus, "cleared" | "removed">;
 ```
 
 ### `SpanBuffer` (class)
@@ -1218,6 +1231,12 @@ interface TracerDeps {
 }
 ```
 
+### `alertTablesExist` (const)
+
+```ts
+const alertTablesExist: (sql: SqlExec) => boolean;
+```
+
 ### `appendRequestLogRows` (const)
 
 ```ts
@@ -1250,6 +1269,12 @@ const buildRequestLogRow: (entry: AppendRequestLogEntry, captureRaw?: boolean) =
 const buildSecurityAudit: (rawEnv: unknown, options: {
     dev: boolean;
 }) => SecurityAuditResult;
+```
+
+### `closeRemovedAlertRules` (const)
+
+```ts
+const closeRemovedAlertRules: (sql: SqlExec, rules: ReadonlyArray<AlertRule>, now: number) => number;
 ```
 
 ### `createDatabaseTally` (const)
@@ -1297,7 +1322,7 @@ const defineAlerts: (config: AlertsConfig) => AlertsDefinition;
 ### `deliverPendingAlerts` (const)
 
 ```ts
-const deliverPendingAlerts: (sql: SqlExec, send: (firing: AlertFiring) => Promise<void> | void, now: number) => Promise<AlertDeliveryReport>;
+const deliverPendingAlerts: (sql: SqlExec, send: (firing: AlertFiring) => Promise<void> | void, now: number, hasTime?: () => boolean) => Promise<AlertDeliveryReport>;
 ```
 
 ### `dispatchRootSpan` (const)
@@ -1594,7 +1619,7 @@ const sensitiveValues: (args: Record<string, unknown>, sensitive: ReadonlySet<st
 ### `setAlertStatus` (const)
 
 ```ts
-const setAlertStatus: (sql: SqlExec, rule: AlertRule, subject: string, status: Exclude<AlertStatus, "cleared">, now: number, updatedBy?: string) => boolean;
+const setAlertStatus: (sql: SqlExec, rule: AlertRule, subject: string, status: SettableAlertStatus, now: number, updatedBy?: string) => boolean;
 ```
 
 ### `setHostSpanAttributes` (const)

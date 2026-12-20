@@ -25,6 +25,8 @@ interface AlertsPanelProps {
 /** Pre-resolved admin ref for the one write (module-level so it is stable across renders). */
 const SET_ALERT_STATE = adminRef(ADMIN_FUNCTIONS.setAlertState);
 
+const REQUEUE_PARKED_ALERTS = adminRef(ADMIN_FUNCTIONS.requeueParkedAlerts);
+
 /** The key one incident is busy under: its shard too, since several shards can hold an incident of the same rule and subject. */
 const incidentKey = (shard: string, ruleName: string, subject: string): string => `${shard}\u0000${ruleName}\u0000${subject}`;
 
@@ -37,13 +39,13 @@ const alertsOf = (result: AlertsResult | undefined): AlertsResult => {
     };
 };
 
-/** Badge variant per incident state: firing is urgent, acknowledged is being handled, resolved and cleared are calm. */
+/** Badge variant per incident state: firing is urgent, acknowledged is being handled, a removed rule's is only history, resolved and cleared are calm. */
 const statusVariant = (status: AlertStatus): "secondary" | "success" | "warning" => {
     if (status === "firing") {
         return "warning";
     }
 
-    return status === "acked" ? "secondary" : "success";
+    return status === "acked" || status === "removed" ? "secondary" : "success";
 };
 
 /** One line saying what a rule watches and when it fires. */
@@ -60,19 +62,29 @@ const ruleSummary = (rule: AlertRule): string => {
         : `${scope}: p95 ≥ ${String(rule.thresholdMs ?? 0)} ms in ${String(minutes)}m`;
 };
 
-/** Badge variant per delivery state: parked needs a person, retrying is in progress, delivered is done. */
-const deliveryVariant = (state: "delivered" | "parked" | "retrying"): "destructive" | "success" | "warning" => {
+/** Badge variant per delivery state: parked needs a person, retrying is in progress, dropped is only history, delivered is done. */
+const deliveryVariant = (state: DeliveryState): "destructive" | "secondary" | "success" | "warning" => {
     if (state === "parked") {
         return "destructive";
+    }
+
+    if (state === "dropped") {
+        return "secondary";
     }
 
     return state === "retrying" ? "warning" : "success";
 };
 
-/** Where a firing is in its delivery: sent, waiting for a retry, or given up. */
-const deliveryState = (delivery: AlertDelivery): "delivered" | "parked" | "retrying" => {
+type DeliveryState = "delivered" | "dropped" | "parked" | "retrying";
+
+/** Where a firing is in its delivery: sent, waiting for a retry, given up, or closed unsent because its rule was removed. */
+const deliveryState = (delivery: AlertDelivery): DeliveryState => {
     if (delivery.deliveredAt !== undefined) {
         return "delivered";
+    }
+
+    if (delivery.dropped === true) {
+        return "dropped";
     }
 
     return delivery.parked ? "parked" : "retrying";
@@ -84,7 +96,8 @@ const deliveryState = (delivery: AlertDelivery): "delivered" | "parked" | "retry
  *
  * Reads via `__lunora_admin__:getAlerts`, live over the same admin WS the Issues panel uses, so a new
  * firing or an acknowledge from another tab re-reads without a refresh. Acknowledge, resolve and
- * reopen go through `__lunora_admin__:setAlertState`. Resolving an incident from an `issue` rule also
+ * reopen go through `__lunora_admin__:setAlertState`, and `Requeue parked` through
+ * `__lunora_admin__:requeueParkedAlerts` (a batch of deliveries whose retries ran out). Resolving an incident from an `issue` rule also
  * resolves that Issue in its triage state, so the Issues panel agrees and a later error regresses it.
  *
  * Everything is per shard: each shard evaluates its own data, so an incident several shards saw is listed
@@ -98,6 +111,7 @@ const AlertsPanel = ({ initialShardKey }: AlertsPanelProps): ReactElement => {
     // Busy and error state are keyed by shard and incident, not global, so two overlapping writes disable only their own row.
     const [busyKeys, setBusyKeys] = useState<ReadonlySet<string>>(() => new Set<string>());
     const [actionErrors, setActionErrors] = useState<ReadonlyMap<string, string>>(() => new Map<string, string>());
+    const [requeue, setRequeue] = useState<{ busy: boolean; error?: string; requeued?: number }>({ busy: false });
 
     const { data, error, liveError } = useAdminQuery<AlertsResult>(ADMIN_FUNCTIONS.getAlerts, {}, { live: true, shardKey: queryShardKey });
 
@@ -139,6 +153,19 @@ const AlertsPanel = ({ initialShardKey }: AlertsPanelProps): ReactElement => {
         });
     };
 
+    /** Put parked deliveries back in the outbox, one bounded batch per click; the live read shows them retrying. */
+    const requeueParked = async (): Promise<void> => {
+        setRequeue({ busy: true });
+
+        try {
+            const { requeued } = (await client.query(REQUEUE_PARKED_ALERTS, {}, callOptions(queryShardKey))) as { requeued: number };
+
+            setRequeue({ busy: false, requeued });
+        } catch (error_) {
+            setRequeue({ busy: false, error: errorMessage(error_) });
+        }
+    };
+
     return (
         <div className="flex flex-col gap-6" data-testid="lunora-alerts-panel">
             {error !== null && (
@@ -158,6 +185,7 @@ const AlertsPanel = ({ initialShardKey }: AlertsPanelProps): ReactElement => {
                 )}
             </p>
 
+            {/* A shard whose last rule was removed still lists that rule's incidents and firings, so it is empty only when nothing is left to show. */}
             {loaded && rules.length === 0 && states.length === 0 && deliveries.length === 0 ? (
                 <EmptyState
                     description={t("Declare rules with defineAlerts in lunora/alerts.ts to be told about new errors, error-rate spikes and slow functions.")}
@@ -313,7 +341,31 @@ const AlertsPanel = ({ initialShardKey }: AlertsPanelProps): ReactElement => {
                     </section>
 
                     <section className="flex flex-col gap-2">
-                        <h3 className="text-sm font-medium">{t("Recent deliveries")}</h3>
+                        <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="text-sm font-medium">{t("Recent deliveries")}</h3>
+                            {/* Not gated on a parked row being listed: only the newest firings are, and the park may be older. */}
+                            <Button
+                                data-testid="alerts-requeue-parked"
+                                disabled={requeue.busy}
+                                onClick={(): void => {
+                                    fireAndForget(requeueParked());
+                                }}
+                                size="xs"
+                                variant="outline"
+                            >
+                                {t("Requeue parked")}
+                            </Button>
+                            {requeue.requeued !== undefined && (
+                                <span className="text-xs text-muted-foreground" data-testid="alerts-requeue-result" role="status">
+                                    {requeue.requeued === 0 ? t("No parked deliveries") : t("Requeued {count} parked deliveries", { count: requeue.requeued })}
+                                </span>
+                            )}
+                            {requeue.error !== undefined && (
+                                <span className="text-xs text-destructive" data-testid="alerts-requeue-error" role="alert">
+                                    {requeue.error}
+                                </span>
+                            )}
+                        </div>
                         {loaded && deliveries.length === 0 ? (
                             <p className="text-sm text-muted-foreground" data-testid="alerts-no-deliveries">
                                 {t("No alert has been sent yet.")}

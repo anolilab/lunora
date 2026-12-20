@@ -1815,9 +1815,13 @@ const MESSAGE_IDS = [
     "Acknowledge",
     "Rule removed",
     "Recent deliveries",
+    "Requeue parked",
+    "No parked deliveries",
+    "Requeued {count} parked deliveries",
     "No alert has been sent yet.",
     "Delivery",
     "delivered",
+    "dropped",
     "Alert",
     "Last error",
 ] as const;

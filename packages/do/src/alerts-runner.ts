@@ -13,13 +13,31 @@
  * Reaches the shard only through {@link AlertsRunnerHost}, so it is exercised without a Durable Object.
  */
 import type { AlertChannel, AlertChatProvider, AlertFiring, AlertFiringChannel, AlertRule, AlertsDefinition } from "@lunora/observability";
-import { deliverPendingAlerts, evaluateAlerts, nextAlertDeliveryAt, readAlertStates, registerAlertRules } from "@lunora/observability";
+import { closeRemovedAlertRules, deliverPendingAlerts, evaluateAlerts, nextAlertDeliveryAt, readAlertStates, registerAlertRules } from "@lunora/observability";
 import type { SqlExec } from "@lunora/shard-engine";
 
 import { fnv1a64Hex } from "../../../shared/fnv1a";
 
 /** How long after activity the tier evaluates: one metric bucket, so each tick sees a whole new minute of data. */
 const ALERTS_TICK_INTERVAL_MS = 60_000;
+
+/**
+ * Longest the delivery step may hold one alarm tick. The tier runs last on the shared alarm, which is only
+ * re-armed once it returns, so a slow sink delays every other tier (the 2 s global-shape poll, the TTL sweep,
+ * the schedule outbox) by up to this: two sends that both hang, where the unbounded tick could take the alarm for
+ * a minute and a half (20 rows, two channels, 5 s each). Rows not started when it runs out stay due and the alarm
+ * is re-armed for them at once. A row starts only while a whole {@link ALERTS_SEND_TIMEOUT_MS} still fits, so
+ * the budget is also the worst case.
+ */
+const ALERTS_DELIVERY_BUDGET_MS = 10_000;
+
+/**
+ * Longest one send may take before it counts as a failed attempt (retried with the outbox backoff). It matches
+ * the notify layer's default request timeout: a shorter one would cut off a sink that answers in 3 to 5 s, which
+ * notify accepts, and the abandoned request would still land, so the retry would send the alert again. Its job is
+ * to bound a sink when the app has raised that timeout.
+ */
+const ALERTS_SEND_TIMEOUT_MS = 5000;
 
 /** The receipt shape of `ctx.notify.chat` / `.webhook`: a send that did not throw may still have failed. */
 interface AlertNotifyReceipt {
@@ -29,7 +47,7 @@ interface AlertNotifyReceipt {
 
 /** The slice of `ctx.notify` the tier sends through. */
 interface AlertNotifyLike {
-    chat: (payload: { provider?: AlertChatProvider; text: string; to?: string }) => Promise<AlertNotifyReceipt>;
+    chat: (payload: { plainText?: boolean; provider?: AlertChatProvider; text: string; to?: string }) => Promise<AlertNotifyReceipt>;
     webhook: (payload: {
         body: unknown;
         headers?: Record<string, string>;
@@ -55,7 +73,27 @@ interface AlertsRunnerHost {
     now: () => number;
     shardKey: () => string;
     sql: () => SqlExec;
+    /** Run `onTimeout` after `ms`; the returned function cancels it. The runner never sleeps, so tests drive this by hand. */
+    startTimer: (ms: number, onTimeout: () => void) => () => void;
 }
+
+/** Settle with `work`, or reject once `ms` have passed. The abandoned work runs on; its late failure is no one's to report. */
+const withTimeout = async <Result>(host: AlertsRunnerHost, work: Promise<Result>, ms: number, what: string): Promise<Result> => {
+    let cancel: () => void = () => {};
+    const timedOut = new Promise<never>((_resolve, reject) => {
+        cancel = host.startTimer(ms, () => {
+            reject(new Error(`${what} timed out after ${String(ms)} ms`));
+        });
+    });
+
+    work.catch(() => {});
+
+    try {
+        return await Promise.race([work, timedOut]);
+    } finally {
+        cancel();
+    }
+};
 
 /** With the `u` flag a surrogate pair is one astral code point, so only an unpaired surrogate matches. */
 const LONE_SURROGATE = /(\p{Surrogate})/u;
@@ -88,6 +126,8 @@ const sendThrough = async (notify: AlertNotifyLike, channel: AlertChannel, firin
     const receipt =
         channel.kind === "chat"
             ? await notify.chat({
+                  // Alert text is written by the framework from error messages: never let a service parse it as markup.
+                  plainText: true,
                   text: `[${firing.severity}] ${firing.title}\n${firing.detail}`,
                   ...(channel.provider === undefined ? {} : { provider: channel.provider }),
                   ...(channel.to === undefined ? {} : { to: channel.to }),
@@ -130,29 +170,49 @@ class AlertsRunner {
     }
 
     /**
-     * Record when each `issue` rule came to exist on this shard. Runs once at shard start, before the
-     * first dispatch is served: taken later, a fresh shard's very first error would already be logged and
-     * be swallowed as backlog.
+     * Close what belongs to rules the app no longer declares, then record when each `issue` rule came to
+     * exist on this shard. Runs once at shard start, before the first dispatch is served: taken later, a
+     * fresh shard's very first error would already be logged and be swallowed as backlog. The rules of
+     * an instance never change, so closing here is closing before the next evaluation.
      */
     public register(): void {
-        const rules = this.rules();
+        if (!this.host.active()) {
+            return;
+        }
+
+        const rules = this.host.definition()?.rules ?? [];
+
+        // Before the baselines below: a rule removed in a deploy is closed here, so no evaluation ever sees it. Runs with
+        // no rules too (the last one was removed), where it reads once and writes nothing unless alert tables exist.
+        if (closeRemovedAlertRules(this.host.sql(), rules, this.host.now()) > 0) {
+            this.host.changed();
+        }
 
         if (rules.length === 0) {
             return;
         }
 
-        const sql = this.host.sql();
-        const now = this.host.now();
-
-        registerAlertRules(sql, rules, now);
+        registerAlertRules(this.host.sql(), rules, this.host.now());
 
         // A cold start owes the retries an eviction interrupted: nothing else would wake the shard for them.
-        this.nextDeliveryAt = nextAlertDeliveryAt(sql);
+        this.outboxChanged();
+    }
+
+    /**
+     * Rows were put back in the outbox from outside a tick (an operator requeued parked ones). The next-due
+     * time is kept in memory, so without this an idle shard would never wake for them. A no-op with no rules.
+     */
+    public outboxChanged(): void {
+        if (this.rules().length === 0) {
+            return;
+        }
+
+        this.nextDeliveryAt = nextAlertDeliveryAt(this.host.sql());
 
         if (this.nextDeliveryAt !== undefined) {
-            // Not `armedAt`: that is the evaluation wake, and a cold start owes only the retries.
-            this.host.armAt(Math.max(this.nextDeliveryAt, now)).catch(() => {
-                // The alarm that retries them is re-armed by the next activity.
+            // Not `armedAt`: that is the evaluation wake, and these rows owe only a retry.
+            this.host.armAt(Math.max(this.nextDeliveryAt, this.host.now())).catch(() => {
+                // The next activity re-arms the alarm.
             });
         }
     }
@@ -236,7 +296,15 @@ class AlertsRunner {
                 }
             }
 
-            const report = await deliverPendingAlerts(sql, async (firing) => this.send(firing), now);
+            // Counted from the start of the tick, so evaluation spends from the same budget as the sends.
+            const deadline = now + ALERTS_DELIVERY_BUDGET_MS;
+            const report = await deliverPendingAlerts(
+                sql,
+                async (firing) => this.send(firing),
+                now,
+                // A row starts only while a whole send timeout still fits, so no send is ever cut short by the tick's end.
+                () => this.host.now() + ALERTS_SEND_TIMEOUT_MS <= deadline,
+            );
 
             if (report.delivered + report.failed > 0) {
                 this.host.changed();
@@ -322,16 +390,20 @@ class AlertsRunner {
     }
 
     /**
-     * Send one firing to its rule's channels. Throws when any channel did not take it, which is what makes
-     * the outbox retry; the retry re-sends to every channel, so delivery is at-least-once and the webhook
-     * carries an `idempotency-key`. A firing whose rule was removed since it was queued is dropped.
+     * Send one firing to its rule's channels, in parallel: each channel is a different sink, and the row then
+     * ends within one {@link ALERTS_SEND_TIMEOUT_MS} however many channels it has, which is what keeps the tick
+     * inside its budget. Throws when any channel did not take it, which is what makes the outbox retry; the retry
+     * re-sends to every channel of the firing's stored route, so delivery is at-least-once and the webhook carries an
+     * `idempotency-key`. A
+     * firing whose rule is gone is normally closed when the shard starts; one that gets here anyway is not
+     * sent, and fails until the next start closes it.
      */
     private async send(firing: AlertFiring): Promise<void> {
         const definition = this.host.definition();
         const rule = definition?.rules.find((candidate) => candidate.name === firing.ruleName);
 
         if (definition === undefined || rule === undefined) {
-            return;
+            throw new Error("its rule is no longer declared");
         }
 
         const notify = this.host.notify();
@@ -342,23 +414,26 @@ class AlertsRunner {
 
         const channels = definition.channels ?? {};
         const shard = this.host.shardKey();
-        const failures: string[] = [];
-
         // The channels the firing was queued for, not whatever the declaration lists now: a channel added since must not
         // receive an incident it was never configured for. One removed or repointed since (same name, other destination)
-        // no longer is the recipient that was chosen, and is skipped, as a firing whose rule was removed is dropped.
-        for (const { fingerprint, name } of firing.channels ?? this.routeOf(rule)) {
+        // no longer is the recipient that was chosen, and is skipped.
+        const targets = (firing.channels ?? this.routeOf(rule)).flatMap(({ fingerprint, name }) => {
             const channel = channels[name];
 
-            if (channel !== undefined && fingerprintOf(channel) === fingerprint) {
+            return channel !== undefined && fingerprintOf(channel) === fingerprint ? [{ channel, name }] : [];
+        });
+        const outcomes = await Promise.all(
+            targets.map(async ({ channel, name }) => {
                 try {
-                    // eslint-disable-next-line no-await-in-loop -- one channel at a time, in order: a sink that is down is not hit by a burst
-                    await sendThrough(notify, channel, firing, name, shard);
+                    await withTimeout(this.host, sendThrough(notify, channel, firing, name, shard), ALERTS_SEND_TIMEOUT_MS, "the send");
+
+                    return undefined;
                 } catch (error) {
-                    failures.push(`channel "${name}": ${error instanceof Error ? error.message : String(error)}`);
+                    return `channel "${name}": ${error instanceof Error ? error.message : String(error)}`;
                 }
-            }
-        }
+            }),
+        );
+        const failures = outcomes.filter((outcome) => outcome !== undefined);
 
         if (failures.length > 0) {
             throw new Error(failures.join("; "));
@@ -367,4 +442,4 @@ class AlertsRunner {
 }
 
 export type { AlertNotifyLike, AlertNotifyReceipt, AlertsRunnerHost };
-export { ALERTS_TICK_INTERVAL_MS, AlertsRunner };
+export { ALERTS_DELIVERY_BUDGET_MS, ALERTS_SEND_TIMEOUT_MS, ALERTS_TICK_INTERVAL_MS, AlertsRunner };

@@ -378,6 +378,19 @@ describe("the remaining reads", () => {
         expect(firing.structuredContent).toMatchObject({ deliveries: [deliveries[0]], incidents: [states[0]], total: 2 });
     });
 
+    it("lunora_get_alerts can narrow to the incidents of rules that were removed", async () => {
+        expect.assertions(1);
+
+        const states = [
+            { firedCount: 2, ruleName: "error-spike", status: "removed", subject: "*" },
+            { firedCount: 3, ruleName: "slow-list", status: "firing", subject: "posts:list" },
+        ];
+        const mock = mockClient({ [ADMIN_FUNCTIONS.getAlerts]: { deliveries: [], rules: [], states } });
+        const removed = await callTool(mock.asClient, "lunora_get_alerts", { status: "removed" }, false, true);
+
+        expect(removed.structuredContent).toMatchObject({ incidents: [states[0]], total: 1 });
+    });
+
     it("lunora_get_schedule_outbox forwards the limit and shard to the outbox read", async () => {
         expect.assertions(2);
 

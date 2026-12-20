@@ -4151,6 +4151,10 @@ Re-exported from `@lunora/observability` — signature tracked at its source.
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
+### `SETTABLE_ALERT_STATUSES` (const)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
 ### `SecurityAuditResult` (interface)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
@@ -4168,6 +4172,10 @@ Re-exported from `@lunora/observability` — signature tracked at its source.
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
 ### `SensitiveScope` (interface)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
+### `SettableAlertStatus` (type)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
@@ -4235,6 +4243,10 @@ Re-exported from `@lunora/observability` — signature tracked at its source.
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
+### `alertTablesExist` (const)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
 ### `appendRequestLogRows` (const)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
@@ -4248,6 +4260,10 @@ Re-exported from `@lunora/observability` — signature tracked at its source.
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
 ### `buildSecurityAudit` (const)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
+### `closeRemovedAlertRules` (const)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 

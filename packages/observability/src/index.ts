@@ -30,12 +30,15 @@ export type {
     ErrorRateAlertRule,
     IssueAlertRule,
     LatencyAlertRule,
+    SettableAlertStatus,
 } from "./alerts";
 export {
     ALERT_DELIVERIES_TABLE,
     ALERT_RULES_TABLE,
     ALERT_STATE_TABLE,
     ALERT_STATUSES,
+    alertTablesExist,
+    closeRemovedAlertRules,
     deliverPendingAlerts,
     evaluateAlerts,
     nextAlertDeliveryAt,
@@ -44,6 +47,7 @@ export {
     registerAlertRules,
     requeueParkedAlertDeliveries,
     setAlertStatus,
+    SETTABLE_ALERT_STATUSES,
     validateAlertRules,
 } from "./alerts";
 export type { AuthMetrics, AuthMetricsBucket, RecordAuthEventInput } from "./auth-metrics";

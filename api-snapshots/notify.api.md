@@ -259,6 +259,7 @@ Re-exported from `@visulima/notification` — signature tracked at its source.
 ```ts
 interface LunoraChatPayload extends ChatPayload {
     breakerKey?: string;
+    plainText?: boolean;
     provider?: ChatProviderName;
 }
 ```

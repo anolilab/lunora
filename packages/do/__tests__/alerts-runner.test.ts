@@ -3,8 +3,8 @@ import { appendRequestLogRows, buildRequestLogRow, defineAlerts, readAlertDelive
 import type { SqlExec } from "@lunora/shard-engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { AlertNotifyLike, AlertNotifyReceipt } from "../src/alerts-runner";
-import { ALERTS_TICK_INTERVAL_MS, AlertsRunner } from "../src/alerts-runner";
+import type { AlertNotifyLike, AlertNotifyReceipt, AlertsRunnerHost } from "../src/alerts-runner";
+import { ALERTS_DELIVERY_BUDGET_MS, ALERTS_SEND_TIMEOUT_MS, ALERTS_TICK_INTERVAL_MS, AlertsRunner } from "../src/alerts-runner";
 import type { ShardDOState } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
 import createSqliteExec from "./_helpers/node-sqlite";
@@ -47,6 +47,19 @@ describe("alerts alarm tier", () => {
 
     let changes: number;
 
+    /** The timers the runner started and has neither seen fire nor cancelled; the test fires them in time order. */
+    let timers: { at: number; fire: () => void }[];
+
+    const startTimer: AlertsRunnerHost["startTimer"] = (ms, fire) => {
+        const timer = { at: clock + ms, fire };
+
+        timers.push(timer);
+
+        return () => {
+            timers = timers.filter((candidate) => candidate !== timer);
+        };
+    };
+
     const makeRunner = (definitionValue: AlertsDefinition | undefined, notify: AlertNotifyLike | undefined, armed: number[] = []) =>
         new AlertsRunner({
             active: () => true,
@@ -62,6 +75,7 @@ describe("alerts alarm tier", () => {
             now: () => clock,
             shardKey: () => "shard-a",
             sql: spySql,
+            startTimer,
         });
 
     const failedCalls = (path = "posts:list"): void => {
@@ -75,6 +89,7 @@ describe("alerts alarm tier", () => {
         clock = T0;
         changes = 0;
         statements = [];
+        timers = [];
     });
 
     afterEach(() => {
@@ -189,6 +204,19 @@ describe("alerts alarm tier", () => {
         expect(chat.mock.calls[0]?.[0]).toMatchObject({ text: expect.stringContaining("Error rate alert: error-spike") });
     });
 
+    it("asks the chat service for plain text, so alert text is never parsed as markup", async () => {
+        expect.assertions(1);
+
+        const { chat, notify } = notifyFake();
+        const runner = makeRunner(definition([errorRate]), notify);
+
+        failedCalls();
+        clock = T0 + MINUTE;
+        await runner.poll();
+
+        expect(chat.mock.calls[0]?.[0]).toMatchObject({ plainText: true });
+    });
+
     it("arms nothing and runs no alert SQL on an idle shard or one without rules", async () => {
         expect.assertions(6);
 
@@ -244,6 +272,187 @@ describe("alerts alarm tier", () => {
         expect(readAlertDeliveries(harness.sql)[0]).toMatchObject({ attempts: 8, lastError: expect.stringContaining("HTTP 503"), parked: true });
     });
 
+    describe("a slow sink", () => {
+        /** `a` to `t`: letters, not digits, so each error keeps its own issue hash. */
+        const LETTERS = Array.from({ length: 20 }, (_, index) => String.fromCodePoint(97 + index));
+
+        /** Twenty distinct errors after the rule's baseline, so the first tick queues twenty firings. */
+        const twentyNewErrors = (runner: AlertsRunner): void => {
+            runner.register();
+            appendRequestLogRows(
+                harness.sql,
+                LETTERS.map((letter) =>
+                    buildRequestLogRow({
+                        durationMs: 1,
+                        errorMessage: `failure in ${letter}`,
+                        functionPath: `posts:fn${letter}`,
+                        outcome: "error",
+                        ts: T0 + 1000,
+                    }),
+                ),
+            );
+            clock = T0 + MINUTE;
+        };
+
+        /**
+         * Run a tick whose sends never settle on their own: only the injected timers end them, so fire those
+         * in time order, moving the injected clock to each, until the tick returns.
+         */
+        const driveTick = async (tick: Promise<number | undefined>): Promise<number | undefined> => {
+            const outcome: { done: boolean } = { done: false };
+            const settled = tick.then((wake) => {
+                outcome.done = true;
+
+                return wake;
+            });
+
+            while (!outcome.done) {
+                // One turn of the event loop, so every settled promise has run its continuation.
+                // eslint-disable-next-line no-await-in-loop -- each timer is fired only after the tick has reacted to the last one
+                await new Promise<void>((resolve) => {
+                    setImmediate(resolve);
+                });
+
+                const [next] = timers.toSorted((left, right) => left.at - right.at);
+
+                if (!outcome.done) {
+                    if (next === undefined) {
+                        throw new Error("the tick waits on a send that no timer will release");
+                    }
+
+                    timers = timers.filter((candidate) => candidate !== next);
+                    clock = Math.max(clock, next.at);
+                    next.fire();
+                }
+            }
+
+            return settled;
+        };
+
+        it("never spends more than the tick budget, leaves the rows it did not start untouched, and asks to be woken for them", async () => {
+            expect.assertions(6);
+
+            const chat = vi.fn<AlertNotifyLike["chat"]>(() => new Promise<AlertNotifyReceipt>(() => {}));
+            const webhook = vi.fn<AlertNotifyLike["webhook"]>(() => new Promise<AlertNotifyReceipt>(() => {}));
+            const runner = makeRunner(definition([issues], { ops: { kind: "chat" }, pager: { kind: "webhook" } }), { chat, webhook });
+
+            twentyNewErrors(runner);
+
+            const startedAt = clock;
+            const wake = await driveTick(runner.poll());
+            const deliveries = readAlertDeliveries(harness.sql);
+
+            expect(deliveries).toHaveLength(20);
+            // Both channels of a row are sent at once and both hang to the timeout, so a row costs one timeout;
+            // a second row still fits the budget, a third does not.
+            expect(clock - startedAt).toBe(2 * ALERTS_SEND_TIMEOUT_MS);
+            expect(clock - startedAt).toBeLessThanOrEqual(ALERTS_DELIVERY_BUDGET_MS);
+            expect([chat.mock.calls.length, webhook.mock.calls.length]).toStrictEqual([2, 2]);
+            // The rows in flight failed once; every other row never started, so its retry budget is whole.
+            expect(deliveries.filter((delivery) => delivery.attempts === 0 && !delivery.parked)).toHaveLength(18);
+            // They are due now: the alarm is re-armed for them rather than left for the next activity.
+            expect(wake).toBeLessThanOrEqual(clock);
+        });
+
+        it("cuts a send off at its own timeout without holding back the rows after it", async () => {
+            expect.assertions(5);
+
+            const chat = vi.fn<AlertNotifyLike["chat"]>(async () => ok).mockImplementationOnce(() => new Promise<AlertNotifyReceipt>(() => {}));
+            const runner = makeRunner(definition([issues]), { chat, webhook: vi.fn<AlertNotifyLike["webhook"]>(async () => ok) });
+
+            twentyNewErrors(runner);
+
+            const startedAt = clock;
+
+            await driveTick(runner.poll());
+
+            const [first, ...rest] = readAlertDeliveries(harness.sql).toSorted((left, right) => left.seq - right.seq);
+
+            expect(clock - startedAt).toBe(ALERTS_SEND_TIMEOUT_MS);
+            expect(first).toMatchObject({ attempts: 1, lastError: expect.stringContaining("timed out"), parked: false });
+            expect(first?.deliveredAt).toBeUndefined();
+            expect(rest.every((delivery) => delivery.deliveredAt !== undefined)).toBe(true);
+            // Every send that finished in time cancelled its timer.
+            expect(timers).toHaveLength(0);
+        });
+
+        it("gives every channel of a rule its whole timeout, so a rule with several slow-but-healthy channels is sent once", async () => {
+            expect.assertions(3);
+
+            const slow = (): Promise<AlertNotifyReceipt> =>
+                new Promise<AlertNotifyReceipt>((resolve) => {
+                    timers.push({
+                        at: clock + 2000,
+                        fire: () => {
+                            resolve(ok);
+                        },
+                    });
+                });
+            const chat = vi.fn<AlertNotifyLike["chat"]>(slow);
+            const webhook = vi.fn<AlertNotifyLike["webhook"]>(slow);
+            const runner = makeRunner(
+                definition([issues], { ops: { kind: "chat" }, pager: { kind: "webhook" }, status: { kind: "webhook", url: "https://example.test/status" } }),
+                { chat, webhook },
+            );
+
+            twentyNewErrors(runner);
+
+            let wake: number | undefined;
+
+            do {
+                // eslint-disable-next-line no-await-in-loop -- each tick starts from the clock the last one ended at
+                wake = await driveTick(runner.poll());
+            } while (wake !== undefined);
+
+            const deliveries = readAlertDeliveries(harness.sql);
+
+            // Three channels at 2 s each, one after the other, would have run the last one out of time and spent an attempt.
+            expect(deliveries.every((delivery) => delivery.attempts === 1 && delivery.deliveredAt !== undefined)).toBe(true);
+            expect(chat).toHaveBeenCalledTimes(20);
+            expect(webhook).toHaveBeenCalledTimes(40);
+        });
+
+        it("sends every firing of a backlog exactly once through a healthy sink that takes 400 ms", async () => {
+            expect.assertions(4);
+
+            // A send that settles after 400 ms of the injected clock, as a real endpoint does.
+            const chat = vi.fn<AlertNotifyLike["chat"]>(
+                async () =>
+                    new Promise<AlertNotifyReceipt>((resolve) => {
+                        timers.push({
+                            at: clock + 400,
+                            fire: () => {
+                                resolve(ok);
+                            },
+                        });
+                    }),
+            );
+            const runner = makeRunner(definition([issues]), { chat, webhook: vi.fn<AlertNotifyLike["webhook"]>(async () => ok) });
+
+            twentyNewErrors(runner);
+
+            const durations: number[] = [];
+            let wake: number | undefined;
+
+            do {
+                const startedAt = clock;
+
+                // eslint-disable-next-line no-await-in-loop -- each tick starts from the clock the last one ended at
+                wake = await driveTick(runner.poll());
+                durations.push(clock - startedAt);
+            } while (wake !== undefined && durations.length < 10);
+
+            const deliveries = readAlertDeliveries(harness.sql);
+
+            // A row begun with too little budget left would have been cut off at a fraction of its 400 ms, spent
+            // an attempt and been sent again: every firing goes out once, with no attempt that did not deliver.
+            expect(chat).toHaveBeenCalledTimes(20);
+            expect(deliveries.every((delivery) => delivery.attempts === 1 && delivery.deliveredAt !== undefined)).toBe(true);
+            expect(durations.length).toBeGreaterThan(1);
+            expect(Math.max(...durations)).toBeLessThanOrEqual(ALERTS_DELIVERY_BUDGET_MS);
+        });
+    });
+
     describe("a pending firing keeps the channels it was queued for", () => {
         /** A runner whose declaration can be swapped while a firing waits in the outbox, with a first channel that refuses it. */
         const pendingThrough = async (first: AlertsDefinition) => {
@@ -262,6 +471,7 @@ describe("alerts alarm tier", () => {
                 now: () => clock,
                 shardKey: () => "shard-a",
                 sql: spySql,
+                startTimer,
             });
 
             failedCalls();
@@ -456,6 +666,7 @@ describe("alerts alarm tier", () => {
                     },
                 };
             },
+            startTimer,
         });
 
         await runner.poll();
@@ -563,6 +774,7 @@ describe("alerts alarm tier", () => {
                     },
                 };
             },
+            startTimer,
         });
 
         await runner.poll();
@@ -610,6 +822,7 @@ describe("alerts alarm tier", () => {
                     },
                 };
             },
+            startTimer,
         });
 
         // An idle poll memoises "nothing owed": no evaluation due, no delivery queued.
@@ -671,12 +884,37 @@ describe("alerts alarm tier", () => {
         const after = notifyFake();
 
         clock += 30_000;
-        // The app was redeployed without that rule.
-        await makeRunner(definition([{ kind: "issue", name: "other", severity: "low" }]), after.notify).poll();
+
+        // The app was redeployed without that rule: the new instance closes it as it starts.
+        const redeployed = makeRunner(definition([{ kind: "issue", name: "other", severity: "low" }]), after.notify);
+
+        redeployed.register();
+        await redeployed.poll();
 
         expect(failing.chat).toHaveBeenCalledTimes(1);
         expect(after.chat).not.toHaveBeenCalled();
-        expect(readAlertDeliveries(harness.sql)[0]?.deliveredAt).toBeDefined();
+        // Closed as dropped, not marked delivered: the record says it was never sent.
+        expect(readAlertDeliveries(harness.sql)[0]).toMatchObject({ dropped: true });
+    });
+
+    it("does not send, and does not mark delivered, a firing whose rule is gone when the shard did not close it at start", async () => {
+        expect.assertions(3);
+
+        const failing = notifyFake(refused);
+
+        failedCalls();
+        clock = T0 + MINUTE;
+        await makeRunner(definition([errorRate]), failing.notify).poll();
+
+        const after = notifyFake();
+
+        clock += 30_000;
+        // No `register()`: the start-up pass that would have closed the firing did not run.
+        await makeRunner(definition([{ kind: "issue", name: "other", severity: "low" }]), after.notify).poll();
+
+        expect(after.chat).not.toHaveBeenCalled();
+        expect(readAlertDeliveries(harness.sql)[0]?.deliveredAt).toBeUndefined();
+        expect(readAlertDeliveries(harness.sql)[0]?.lastError).toContain("no longer declared");
     });
 
     it("notifies for the first error of a fresh shard, and stays silent for a backlog that predates the rule", async () => {

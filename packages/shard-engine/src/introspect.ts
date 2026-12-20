@@ -142,6 +142,7 @@ const ADMIN_FUNCTIONS = {
     releaseShardRegistration: "__lunora_admin__:releaseShardRegistration",
     replayQueueMessage: "__lunora_admin__:replayQueueMessage",
     replicaFrame: "__lunora_admin__:replicaFrame",
+    requeueParkedAlerts: "__lunora_admin__:requeueParkedAlerts",
     retryOutboxEntry: "__lunora_admin__:retryOutboxEntry",
     resolveIssue: "__lunora_admin__:resolveIssue",
     revokeAdminToken: "__lunora_admin__:revokeAdminToken",

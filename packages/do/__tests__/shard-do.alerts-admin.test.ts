@@ -40,6 +40,9 @@ describe("alert admin RPCs", () => {
         /** Every table the shard marked changed, which is what wakes a live admin subscription. */
         public readonly changed: string[] = [];
 
+        /** The text of every chat message the tier sent. */
+        public readonly sent: string[] = [];
+
         private readonly declared: AlertsDefinition | undefined;
 
         public constructor(state: ShardDOState, declared: AlertsDefinition | undefined) {
@@ -70,10 +73,11 @@ describe("alert admin RPCs", () => {
             return this.declared;
         }
 
-        // eslint-disable-next-line class-methods-use-this -- test facade that accepts every send
         protected override alertNotify(): AlertNotifyLike | undefined {
             return {
-                chat: vi.fn<AlertNotifyLike["chat"]>(async () => {
+                chat: vi.fn<AlertNotifyLike["chat"]>(async ({ text }) => {
+                    this.sent.push(text);
+
                     return { successful: true };
                 }),
                 webhook: vi.fn<AlertNotifyLike["webhook"]>(async () => {
@@ -326,6 +330,173 @@ describe("alert admin RPCs", () => {
         expect(response.status).toBe(200);
         expect(triaged.find((issue) => issue.hash === hash)?.status).toBe("resolved");
         await expect(statusOf(shard, "new-errors", hash)).resolves.toBe("resolved");
+    });
+
+    describe("requeueParkedAlerts", () => {
+        /** `notifiedShard` with its deliveries put in the state an exhausted retry leaves them in. */
+        const parkedShard = async (): Promise<AlertingShard> => {
+            const { shard } = await notifiedShard();
+
+            harness.raw("UPDATE __lunora_alert_deliveries__ SET delivered_at = NULL, parked = 1, attempts = 8, last_error = 'sink down'");
+
+            return shard;
+        };
+
+        const requeue = async (shard: AlertingShard, args: Record<string, unknown> = {}, { authorized = true } = {}): Promise<Response> =>
+            shard.fetch(adminRequest(ADMIN_FUNCTIONS.requeueParkedAlerts, args, authorized ? ADMIN_TOKEN : undefined));
+
+        const parkedCount = (): number => harness.raw("SELECT COUNT(*) AS n FROM __lunora_alert_deliveries__ WHERE parked = 1")[0]!.n as number;
+
+        const audited = (): ReturnType<typeof readAuditLog> => readAuditLog(harness.sql).filter((entry) => entry.op === "requeueParkedAlerts");
+
+        it("refuses it without the admin bearer and leaves the parked rows alone", async () => {
+            expect.assertions(3);
+
+            const shard = await parkedShard();
+            const response = await requeue(shard, {}, { authorized: false });
+
+            expect(response.status).toBe(403);
+            expect(parkedCount()).toBe(2);
+            expect(audited()).toStrictEqual([]);
+        });
+
+        it("puts the parked deliveries back, reports the rows it changed and records who asked", async () => {
+            expect.assertions(5);
+
+            const shard = await parkedShard();
+
+            shard.changed.length = 0;
+
+            const response = await requeue(shard, { updatedBy: "alice" });
+            const body: { result: { requeued: number } } = await response.json();
+
+            expect(response.status).toBe(200);
+            expect(body.result).toStrictEqual({ requeued: 2 });
+            expect(parkedCount()).toBe(0);
+            expect(shard.changed).toContain(ALERT_STATE_TABLE);
+            expect(audited()).toMatchObject([{ detail: { requeued: 2, updatedBy: "alice" }, op: "requeueParkedAlerts" }]);
+        });
+
+        it("records the environment bearer as root when the call names no token and no updatedBy", async () => {
+            expect.assertions(1);
+
+            const shard = await parkedShard();
+
+            await requeue(shard);
+
+            expect(audited()).toMatchObject([{ detail: { adminToken: "root", requeued: 2 } }]);
+        });
+
+        it("creates no alert table on a shard that never had one", async () => {
+            expect.assertions(2);
+
+            const shard = new AlertingShard(stateOf(), undefined);
+            const response = await requeue(shard);
+            const body: { result: { requeued: number } } = await response.json();
+
+            expect(body.result).toStrictEqual({ requeued: 0 });
+            expect(harness.raw("SELECT name FROM sqlite_master WHERE name LIKE '%lunora_alert%'")).toHaveLength(0);
+        });
+
+        it("reports zero and audits nothing when nothing is parked", async () => {
+            expect.assertions(2);
+
+            const { shard } = await notifiedShard();
+            const response = await requeue(shard);
+            const body: { result: { requeued: number } } = await response.json();
+
+            expect(body.result).toStrictEqual({ requeued: 0 });
+            expect(audited()).toStrictEqual([]);
+        });
+
+        it("wakes an idle tier, so the next alarm sends what was requeued", async () => {
+            expect.assertions(2);
+
+            const shard = await parkedShard();
+
+            // The tier's in-memory next-due time is `undefined` after everything was delivered or parked.
+            await shard.alarm();
+            await requeue(shard);
+            vi.setSystemTime(T0 + 2 * ALERTS_TICK_INTERVAL_MS);
+            await shard.alarm();
+
+            const { deliveries } = await read(shard);
+
+            expect(deliveries.every((delivery) => delivery.deliveredAt !== undefined)).toBe(true);
+            expect(deliveries.every((delivery) => !delivery.parked)).toBe(true);
+        });
+    });
+
+    describe("a rule removed from the declaration", () => {
+        const stillDeclared = (): AlertsDefinition => defineAlerts({ channels: { ops: { kind: "chat" } }, rules: [issues] });
+
+        /** A restart of the app: a new instance over the same storage, declaring `declared`. */
+        const redeploy = async (declared: AlertsDefinition | undefined): Promise<AlertingShard> => {
+            const shard = new AlertingShard(stateOf(), declared);
+
+            await shard.start();
+
+            return shard;
+        };
+
+        /** `notifiedShard`, with the firing of `error-spike` put back to waiting for its retry. */
+        const withUndeliveredFiring = async (): Promise<void> => {
+            await notifiedShard();
+            harness.raw("UPDATE __lunora_alert_deliveries__ SET delivered_at = NULL, next_attempt_at = 0 WHERE payload LIKE '%error-spike%'");
+        };
+
+        it("closes its incident once, shows it as removed, and sends nothing for it", async () => {
+            expect.assertions(6);
+
+            await withUndeliveredFiring();
+
+            const shard = await redeploy(stillDeclared());
+
+            expect(shard.changed).toContain(ALERT_STATE_TABLE);
+
+            vi.setSystemTime(T0 + 3 * ALERTS_TICK_INTERVAL_MS);
+            await shard.alarm();
+
+            expect(shard.sent).toStrictEqual([]);
+            await expect(statusOf(shard, "error-spike", "*")).resolves.toBe("removed");
+
+            const { deliveries, states } = await read(shard);
+
+            // The rule that is still declared keeps its incident.
+            expect(states.find((state) => state.ruleName === "new-errors")?.status).toBe("firing");
+
+            expect(deliveries.filter((delivery) => delivery.dropped).map((delivery) => delivery.firing.ruleName)).toStrictEqual(["error-spike"]);
+
+            // A later start finds nothing open: it tells no live view and rewrites nothing.
+            const again = await redeploy(stillDeclared());
+            const afterAgain = await read(again);
+
+            expect([again.changed.includes(ALERT_STATE_TABLE), afterAgain.states]).toStrictEqual([false, states]);
+        });
+
+        it("closes the incidents of the last rule too, and still lists them with no rule declared", async () => {
+            expect.assertions(3);
+
+            await withUndeliveredFiring();
+
+            const shard = await redeploy(undefined);
+            const result = await read(shard);
+
+            expect(result.rules).toStrictEqual([]);
+            expect(result.states.map((state) => state.status)).toStrictEqual(["removed", "removed"]);
+            expect(result.deliveries.filter((delivery) => delivery.dropped)).toHaveLength(1);
+        });
+
+        it("refuses to set an incident to removed, which only a rule's removal does", async () => {
+            expect.assertions(1);
+
+            const { shard } = await notifiedShard();
+            const response = await shard.fetch(
+                adminRequest(ADMIN_FUNCTIONS.setAlertState, { rule: "error-spike", status: "removed", subject: "*" }, ADMIN_TOKEN),
+            );
+
+            expect(response.status).toBe(400);
+        });
     });
 
     it("answers with the state its own transaction wrote, not whatever another writer left after the commit", async () => {
