@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { SchemaLike } from "../src/ctx-db";
 import { createShardCtxDb as createShardContextDatabase, runShardMigrations } from "../src/ctx-db";
-import { RENAME_MARKER_TABLE } from "../src/declared-renames";
 import createSqliteExec from "./_helpers/node-sqlite";
 
 /**
@@ -61,6 +60,19 @@ const indexNames = (table: string): string[] =>
         .exec<{ name: string }>(`SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = ? AND sql IS NOT NULL ORDER BY name`, table)
         .toArray()
         .map((row) => row.name);
+
+/** The partial indexes that keep "does any row still hold the old key?" a probe rather than a scan. */
+const oldKeyIndexNames = (table: string): string[] =>
+    harness.sql
+        .exec<{ name: string }>(
+            String.raw`SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = ? AND name LIKE '\_\_lunora\_oldkey\_\_%' ESCAPE '\' ORDER BY name`,
+            table,
+        )
+        .toArray()
+        .map((row) => row.name);
+
+const docOf = (id: string, table = "notes"): string =>
+    harness.sql.exec<{ doc: string }>(`SELECT __doc__ AS doc FROM ${table} WHERE id = ?`, id).toArray()[0]?.doc ?? "";
 
 const seed = async (): Promise<string> => {
     runShardMigrations(harness.sql, before);
@@ -178,7 +190,7 @@ describe("runShardMigrations — a declared rename", () => {
         const writer = createShardContextDatabase({ clock, schema: afterBoth, sql: harness.sql });
 
         await expect(writer.get("memos", id)).resolves.toMatchObject({ text: "written before the rename" });
-        expect(harness.sql.exec(`SELECT 1 FROM ${RENAME_MARKER_TABLE}`).toArray()).toHaveLength(1);
+        expect(oldKeyIndexNames("memos")).toStrictEqual(["__lunora_oldkey__memos__body"]);
         expect(tableNames()).toStrictEqual(["memos"]);
     });
 
@@ -249,5 +261,120 @@ describe("runShardMigrations — a declared rename", () => {
 
         expect(() => runShardMigrations(harness.sql, afterColumnOnly)).toThrow(/both "body" and "text"/u);
         expect(harness.sql.exec<{ doc: string }>(`SELECT __doc__ AS doc FROM notes WHERE id = ?`, id).toArray()[0]?.doc).toContain('"body"');
+    });
+
+    it("moves a row the previous release wrote under the old key after the rename already ran, on the next cold start", async () => {
+        expect.assertions(4);
+
+        const id = await seed();
+
+        runShardMigrations(harness.sql, afterColumnOnly);
+
+        // A rollback: the old release stores the field under its old name.
+        harness.sql.exec(`UPDATE notes SET __doc__ = json_remove(json_set(__doc__, '$.body', 'written during the rollback'), '$.text') WHERE id = ?`, id);
+
+        runShardMigrations(harness.sql, afterColumnOnly);
+
+        const writer = createShardContextDatabase({ clock, schema: afterColumnOnly, sql: harness.sql });
+
+        await expect(writer.get("notes", id)).resolves.toMatchObject({ text: "written during the rollback" });
+        await expect(writer.get("notes", id)).resolves.not.toHaveProperty("body");
+        expect(docOf(id)).not.toContain('"body"');
+
+        // And the cold start after that has nothing left to move.
+        runShardMigrations(harness.sql, afterColumnOnly);
+
+        expect(docOf(id)).toContain('"text"');
+    });
+
+    it("refuses a later cold start when a rollback left a row holding both keys, and rewrites nothing", async () => {
+        expect.assertions(2);
+
+        const id = await seed();
+
+        runShardMigrations(harness.sql, afterColumnOnly);
+        harness.sql.exec(`UPDATE notes SET __doc__ = json_set(__doc__, '$.body', 'old release patched this row') WHERE id = ?`, id);
+
+        expect(() => runShardMigrations(harness.sql, afterColumnOnly)).toThrow(/both "body" and "text"/u);
+        expect(docOf(id)).toContain('"body"');
+    });
+
+    it("recovers a rollback on a database whose rename ran under the permanent marker, which is no longer consulted", async () => {
+        expect.assertions(2);
+
+        const id = await seed();
+
+        harness.sql.exec(`CREATE TABLE __lunora_declared_renames (key TEXT PRIMARY KEY, applied_at INTEGER NOT NULL)`);
+        harness.sql.exec(`INSERT INTO __lunora_declared_renames (key, applied_at) VALUES ('column:notes:body>text', 1)`);
+        // The state that release left: renamed once, then a rollback wrote the old key.
+        harness.sql.exec(`UPDATE notes SET __doc__ = json_remove(json_set(__doc__, '$.body', 'rolled back'), '$.text') WHERE id = ?`, id);
+
+        runShardMigrations(harness.sql, afterColumnOnly);
+
+        await expect(createShardContextDatabase({ clock, schema: afterColumnOnly, sql: harness.sql }).get("notes", id)).resolves.toMatchObject({
+            text: "rolled back",
+        });
+        expect(docOf(id)).not.toContain('"body"');
+    });
+
+    it("answers 'does a row still hold the old key?' from a partial index, not a scan of the table", async () => {
+        expect.assertions(2);
+
+        await seed();
+        runShardMigrations(harness.sql, afterColumnOnly);
+
+        expect(oldKeyIndexNames("notes")).toStrictEqual(["__lunora_oldkey__notes__body"]);
+
+        const plan = harness.sql
+            .exec<{ detail: string }>(`EXPLAIN QUERY PLAN SELECT 1 AS present FROM notes WHERE json_type(__doc__, '$."body"') IS NOT NULL LIMIT 1`)
+            .toArray()
+            .map((row) => row.detail)
+            .join(" ");
+
+        expect(plan).toContain("__lunora_oldkey__notes__body");
+    });
+
+    it("moves the probe index with a table rename and drops the one of a column renamed back", async () => {
+        expect.assertions(3);
+
+        const id = await seed();
+
+        runShardMigrations(harness.sql, afterBoth);
+
+        expect(oldKeyIndexNames("memos")).toStrictEqual(["__lunora_oldkey__memos__body"]);
+
+        // Back to the original table name and column: the old key of the first rename is the live key again.
+        const revertedTable: SchemaLike = {
+            tables: {
+                notes: {
+                    indexes: [],
+                    renamedFromTable: "memos",
+                    shape: { body: string({ renamedFrom: "text" }), tags: { _meta: { column: { notNull: true } }, kind: "array" } },
+                },
+            },
+        };
+
+        runShardMigrations(harness.sql, revertedTable);
+
+        expect(oldKeyIndexNames("notes")).toStrictEqual(["__lunora_oldkey__notes__text"]);
+        await expect(createShardContextDatabase({ clock, schema: revertedTable, sql: harness.sql }).get("notes", id)).resolves.toMatchObject({
+            body: "written before the rename",
+        });
+    });
+
+    it("still renames when the probe index cannot be created", async () => {
+        expect.assertions(2);
+
+        const id = await seed();
+
+        // A table already holds the index's name, so `CREATE INDEX` fails; the rename must not depend on it.
+        harness.sql.exec(`CREATE TABLE "__lunora_oldkey__notes__body" (x INTEGER)`);
+
+        runShardMigrations(harness.sql, afterColumnOnly);
+
+        await expect(createShardContextDatabase({ clock, schema: afterColumnOnly, sql: harness.sql }).get("notes", id)).resolves.toMatchObject({
+            text: "written before the rename",
+        });
+        expect(docOf(id)).not.toContain('"body"');
     });
 });
