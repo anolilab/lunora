@@ -14,7 +14,8 @@
  * aged out and is still on disk cannot make a stale cursor look current. A topic's first message names
  * itself as its `prev`, so a cursor from before the topic's head was swept is a gap, not a skip.
  *
- * **Bounds.** A topic keeps at most `maxMessages` rows, none older than `maxAgeMs`. Both are enforced on
+ * **Bounds.** A topic keeps at most `maxMessages` rows. Each row expires `maxAgeMs` after it was written, and a
+ * later change to `maxAgeMs` does not shorten rows already stored. Expiry and the count are enforced on
  * read, so a topic nobody has published to for a while does not replay what has already expired, and again
  * on every append, which prunes the topic it wrote to and sweeps a bounded number of rows from any topic.
  * Publish cost stays flat however many topics have gone quiet, the same shape as the rate limiter's sweep.
