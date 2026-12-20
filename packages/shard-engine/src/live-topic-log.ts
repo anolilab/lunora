@@ -160,9 +160,9 @@ class LiveTopicLog {
         const predecessor = previous === 0 ? seq : previous;
 
         // Each statement commits alone (the host has no synchronous transaction), so the order is what keeps a failure harmless:
-        // prune to make room, move the head, store the message last. A head with no message behind it reads as a gap, never a
-        // skip; a message stored before the head or the prune could fail would be replayed though no one was ever sent it.
-        pruneLog(sql, key, now, retention.maxMessages - 1);
+        // move the head, store the message, and only then evict. A head with no message behind it reads as a gap, never a skip, and
+        // a failed publish has evicted nothing a retry could not restore; a message stored before the head could fail would be
+        // replayed though no one was ever sent it.
         runDrizzle(
             sql,
             dsql`INSERT INTO ${dsql.identifier(HEADS_TABLE)} (k, head, expires_at) VALUES (${key}, ${seq}, ${now + MAX_LIVE_RETAIN_AGE_MS})
@@ -172,6 +172,13 @@ class LiveTopicLog {
             sql,
             dsql`INSERT INTO ${dsql.identifier(LOG_TABLE)} (k, seq, prev, expires_at, data_json) VALUES (${key}, ${seq}, ${predecessor}, ${now + retention.maxAgeMs}, ${dataJson})`,
         );
+
+        try {
+            pruneLog(sql, key, now, retention.maxMessages);
+        } catch {
+            // Housekeeping after the message is stored: a failure here must not fail a publish that is already durable (and would
+            // then be replayed though never delivered). Reads cap a topic at `maxMessages` and skip expired rows, and the next append prunes again.
+        }
 
         return seq;
     }

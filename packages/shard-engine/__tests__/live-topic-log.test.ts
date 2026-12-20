@@ -334,20 +334,61 @@ describe("liveTopicLog", () => {
             expect(texts(log.read(KEY, undefined, retention))).toStrictEqual(["a"]);
         });
 
-        it("leaves no replayable message when a prune cannot run", () => {
-            expect.assertions(2);
+        it("keeps the earlier messages of a full topic when the replacement cannot be stored", () => {
+            expect.assertions(3);
 
-            const retention = keep(10);
+            const retention = keep(2);
 
             publish("a", retention);
             clock += 1;
-            failOn = /DELETE FROM "__live_topic_log"/u;
+            publish("b", retention);
+            clock += 1;
+            failOn = /INSERT INTO "__live_topic_log"/u;
 
-            expect(() => publish("b", retention)).toThrow("SQLITE_FULL");
+            expect(() => publish("c", retention)).toThrow("SQLITE_FULL");
 
             failOn = undefined;
 
-            expect(texts(log.read(KEY, undefined, retention))).toStrictEqual(["a"]);
+            // The failed publish evicted nothing: a retry has to be able to restore a full window, not a shortened one.
+            expect(texts(log.read(KEY, undefined, retention))).toStrictEqual(["a", "b"]);
+            expect(rowCount()).toBe(2);
+        });
+
+        it("keeps the earlier messages of a full topic when the head cannot be moved", () => {
+            expect.assertions(2);
+
+            const retention = keep(2);
+
+            publish("a", retention);
+            clock += 1;
+            publish("b", retention);
+            clock += 1;
+            failOn = /INSERT INTO "__live_topic_heads"/u;
+
+            expect(() => publish("c", retention)).toThrow("SQLITE_FULL");
+
+            failOn = undefined;
+
+            expect(texts(log.read(KEY, undefined, retention))).toStrictEqual(["a", "b"]);
+        });
+
+        it("still publishes, and still reads no more than maxMessages, when a prune cannot run", () => {
+            expect.assertions(2);
+
+            const retention = keep(2);
+
+            publish("a", retention);
+            clock += 1;
+            publish("b", retention);
+            clock += 1;
+            failOn = /DELETE FROM "__live_topic_log"/u;
+
+            // Pruning is housekeeping: the bounds are enforced on read as well, so the message is stored and delivered.
+            expect(() => publish("c", retention)).not.toThrow();
+
+            failOn = undefined;
+
+            expect(texts(log.read(KEY, undefined, retention))).toStrictEqual(["b", "c"]);
         });
 
         it("tells a cursor a gap, not a skip, when a head moved on but its message was never stored", () => {
