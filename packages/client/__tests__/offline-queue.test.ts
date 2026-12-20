@@ -261,6 +261,40 @@ describe("offlineQueue — persistence", () => {
         expect(onEvict).toHaveBeenCalledTimes(2);
     });
 
+    it("hydrate still reports a stale write when the adapter's remove throws synchronously", async () => {
+        expect.assertions(4);
+
+        const inner = createInMemoryPersistence();
+
+        await inner.append({ args: {}, functionPath: "a:stale", id: "1", version: "v1" });
+        await inner.append({ args: {}, functionPath: "a:fresh", id: "2", version: "v2" });
+
+        const persistence: PersistenceAdapter = {
+            ...inner,
+            remove: () => {
+                throw new Error("remove blew up");
+            },
+        };
+        const onEvict = vi.fn<(entry: { id?: string }, error: Error & { code?: string }) => void>();
+        const onPersistenceError = vi.fn<(context: { mutationId?: string; operation: string }) => void>();
+        const queue = new OfflineQueue({ onPersistenceError }, { onEvict, persistence, version: "v2" });
+
+        await queue.hydrate();
+
+        expect(onEvict.mock.calls.map(([entry, error]) => [entry.id, error.code])).toStrictEqual([["1", "OFFLINE_VERSION_STALE"]]);
+
+        // The failed purge is reported from a rejection handler, a turn after `hydrate` returns.
+        await vi.waitFor(() => {
+            if (onPersistenceError.mock.calls.length === 0) {
+                throw new Error("purge failure not reported yet");
+            }
+        });
+
+        expect(onPersistenceError).toHaveBeenCalledTimes(1);
+        expect(onPersistenceError.mock.calls[0]?.[0]).toMatchObject({ mutationId: "1", operation: "remove" });
+        expect(queue.drain().map((item) => item.functionPath)).toStrictEqual(["a:fresh"]);
+    });
+
     it("hydrate reports a stale id the store returns twice as one write", async () => {
         expect.assertions(1);
 

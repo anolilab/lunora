@@ -818,7 +818,7 @@ The client held `offlineQueue.maxItems` writes (1000 by default) while offline, 
 
 `409` — Offline write dropped, persistence version changed
 
-A write queued offline was persisted under a different `persistenceVersion` than the client now runs, so it was dropped instead of replayed against a schema it was not written for. It was never sent. Any difference counts, a downgrade as well as an upgrade, and so does a write stored before `persistenceVersion` was set. `client.onMutationSettled` (and `@lunora/db`'s `onWriteRejected` for its outbox) reports each dropped write, so tell the user and offer to re-enter the change. See [offline-first](/docs/concepts/offline-first).
+A write queued offline was persisted under a different `persistenceVersion` than the client now runs, so it was dropped instead of replayed against a schema it was not written for. It was not replayed under the current version, but an earlier attempt may already have reached the server (a write whose response was lost is queued again), so it may have committed. Any difference counts, a downgrade as well as an upgrade, and so does a write stored before `persistenceVersion` was set. `client.onMutationSettled` (and `@lunora/db`'s `onWriteRejected` for its outbox) reports each dropped write: reconcile with the server state before you offer to re-enter the change, or re-entering can repeat an operation that already committed. See [offline-first](/docs/concepts/offline-first).
 
 ### `OUT_OF_ORDER`
 

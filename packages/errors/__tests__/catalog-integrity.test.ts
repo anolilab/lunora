@@ -120,6 +120,15 @@ describe("error catalog integrity", () => {
         expect(ERROR_HINTS.HTTP_STREAM_NO_BODY).toStrictEqual(HTTP_STREAM_NO_BODY_HINT);
     });
 
+    it("does not tell the reader a dropped persisted write was never sent", () => {
+        // A persisted write may already have committed: a direct send whose response was lost is queued again under the same id.
+        expect.assertions(1);
+
+        const claims = ["OFFLINE_VERSION_STALE"].filter((code) => /never sent/iu.test(flattenHint(ERROR_HINTS[code as keyof typeof ERROR_HINTS])));
+
+        expect(claims).toStrictEqual([]);
+    });
+
     it("isInternalCode treats unknown codes as client-safe (author's vouch)", () => {
         expect.assertions(2);
 

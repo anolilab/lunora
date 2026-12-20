@@ -379,7 +379,11 @@ class OfflineQueue {
         const seen = new Set(this.items.map((item) => item.id));
         const droppedIds = new Set<string>();
         const drop = (mutation: PersistedMutation, code: string, message: string): void => {
-            this.persistence?.remove(mutation.id).catch((error: unknown) => {
+            const { persistence } = this;
+
+            // The async wrapper turns a synchronous throw from a custom adapter into a rejection,
+            // so a failed purge cannot abort the pass before this write is reported.
+            (async () => persistence?.remove(mutation.id))().catch((error: unknown) => {
                 reportPersistenceError(this.onPersistenceError, "remove", error, mutation.id);
             });
 

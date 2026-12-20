@@ -209,6 +209,19 @@ const replayCredentialFor = (client: LunoraClient, meta: undefined | WriteProven
 };
 
 /**
+ * The version-gating methods of a `@lunora/client`, which an older release lacks while this package's
+ * declared range still admits it. Such a client does not gate by version: it stamps nothing and
+ * nothing it persisted is stale, so a missing method answers that instead of throwing a `TypeError`
+ * that the executor would retry forever.
+ */
+type VersionGating = Partial<Pick<LunoraClient, "isPersistedVersionStale" | "writeVersionStamp">>;
+
+const writeVersionStamp = (client: LunoraClient): string | undefined => (client as VersionGating).writeVersionStamp?.();
+
+const isPersistedVersionStale = (client: LunoraClient, stamped: string | undefined): boolean =>
+    (client as VersionGating).isPersistedVersionStale?.(stamped) ?? false;
+
+/**
  * Refuse a persisted write stamped under a different `persistenceVersion`.
  *
  * A durable write outlives the deploy that queued it, and the function it names may have changed
@@ -219,7 +232,7 @@ const replayCredentialFor = (client: LunoraClient, meta: undefined | WriteProven
  * "no identity yet".
  */
 const assertVersionCurrent = (client: LunoraClient, meta: undefined | WriteProvenance): void => {
-    if (!client.isPersistedVersionStale(meta?.version)) {
+    if (!isPersistedVersionStale(client, meta?.version)) {
         return;
     }
 
@@ -755,7 +768,7 @@ const defineCollections = <D extends Record<string, AnyDef>>(client: LunoraClien
             // restored with it, so a replay after a reload still knows them.
             // Captured HERE, with identity and shard, because this is the composing
             // moment — see `WriteProvenance.baselineSeq`.
-            const version = client.writeVersionStamp();
+            const version = writeVersionStamp(client);
             const metadata: WriteProvenance = {
                 baselineSeq: client.currentBaseline(shardKey),
                 identity: client.writeIdentityStamp(),
