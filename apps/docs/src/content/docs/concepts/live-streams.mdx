@@ -193,7 +193,9 @@ What a subscriber receives on joining:
   still holds (the window moved on, or the messages expired), newer than anything published,
   or what it missed would be too large for one connection to queue, it gets a `gap` instead of
   a partial replay. A subscriber that follows a topic again right after releasing it can also
-  get a `gap`, when a message of its earlier follow reaches it ahead of the new replay. Pass `onGap` to refetch the state the topic describes;
+  get a `gap`, when a message of its earlier follow reaches it ahead of the new replay, and
+  so can one whose connection dropped before its first replay ended, because the position it
+  holds then may belong to that earlier follow. Pass `onGap` to refetch the state the topic describes;
   live delivery continues from the topic's newest message.
 
 ```tsx
@@ -265,7 +267,10 @@ Four things to know:
   commit, so a rolled-back removal revokes nothing.
 - **A subscribe racing the revoke can land after it.** Revoke ends the subscriptions
   open now; it does not block new ones. The next reconnect runs `onSubscribe` again,
-  so `onSubscribe` must read the current membership and deny.
+  so `onSubscribe` must read the current membership and deny. A subscribe that was
+  already admitted and is still waiting on the shard for the stream to load is ended
+  by the revoke with a 403, so it replays none of a retained topic's history; one still
+  on its way to the shard is not, and `onSubscribe` is the only check it meets.
 - **It is per shard**, like a publish. A user subscribed on several shards needs one
   call per shard, with `{ shardKey }`. An action revokes on the shard it runs on, and
   naming another shard is refused. An HTTP action may not name a shard the caller

@@ -70,8 +70,8 @@ interface LiveStreamEvent {
 
 /**
  * A retained topic could not catch this subscription up: its cursor is older than what the topic still holds, or newer than
- * anything published, or the replay was too large to send, or it arrived behind a message of the follow before it. Messages were
- * missed, so refetch whatever state the topic describes.
+ * anything published, or the replay was too large to send, or it arrived behind a message of the follow before it, or the
+ * connection dropped before a fresh follow's first replay ended. Messages were missed, so refetch whatever state the topic describes.
  * The subscription stays live and continues from the topic's newest message.
  */
 interface LiveStreamGap {
@@ -152,6 +152,9 @@ const wrapCallback = <Args extends unknown[]>(callback: ((...args: Args) => void
 /** A single leading space after an SSE field colon. */
 const LEADING_SPACE = /^ /u;
 
+/** A retained position no topic has reached: a subscribe that asks from it is answered with a gap at the topic's newest message. */
+const UNVERIFIED_CURSOR = Number.MAX_SAFE_INTEGER;
+
 /** Bound on one control POST, so a stalled request cannot hold the stream. Same bound as `sendControl`. */
 const LIVE_STREAM_CONTROL_TIMEOUT_MS = 10_000;
 
@@ -219,6 +222,15 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
      * moment the difference shows.
      */
     const unsynced = new Map<string, number | undefined>();
+
+    /**
+     * Per followed topic, the name this client gave the follow when the first subscription took the topic up. It rides every
+     * subscribe, and the shard echoes it on the `synced` and `gap` that answer it. A position frame still queued for a follow
+     * that was released names an older follow, so it is ignored instead of settling the new follow's replay: it would clear the
+     * replay tracking and move the cursor past messages the new follow has yet to receive.
+     */
+    const follows = new Map<string, number>();
+    let followCounter = 0;
     const eventHandlers = new Set<(event: LiveStreamEvent) => void>();
 
     let connectionId: string | undefined;
@@ -377,22 +389,35 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
         if (!isFollowed(topic)) {
             cursors.delete(topic);
             unsynced.delete(topic);
+            follows.delete(topic);
         }
     };
 
-    /** The `since` a subscribe for `topic` carries: the cursor, when the topic has handed this stream one. */
-    const sinceFor = (topic: string): { since?: number } => {
+    /**
+     * What a subscribe for `topic` carries: the name of the follow, and the cursor when the topic has handed this stream one.
+     *
+     * A subscribe made again after a drop, while the follow's first replay never ended, cannot vouch for its cursor: the
+     * message it names may have been a frame left over from the follow before, with the replay's older messages still to come.
+     * It asks from a position no topic has reached, which the shard answers with a gap at the topic's newest message.
+     */
+    const subscribeFieldsFor = (topic: string, resubscribing = false): { follow?: number; since?: number } => {
+        const follow = follows.get(topic);
         const since = cursors.get(topic);
+        const named = follow === undefined ? {} : { follow };
 
-        return since === undefined ? {} : { since };
+        if (since === undefined) {
+            return named;
+        }
+
+        return { ...named, since: resubscribing && unsynced.has(topic) ? UNVERIFIED_CURSOR : since };
     };
 
     /** The shard's account of a retained topic: where it stands now (`synced`), or that this stream missed some of it (`gap`). */
     const handlePosition = (data: string, gap: boolean): void => {
-        let position: { latest?: unknown; topic?: unknown };
+        let position: { follow?: unknown; latest?: unknown; topic?: unknown };
 
         try {
-            position = JSON.parse(data) as { latest?: unknown; topic?: unknown };
+            position = JSON.parse(data) as { follow?: unknown; latest?: unknown; topic?: unknown };
         } catch {
             return;
         }
@@ -403,7 +428,8 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
 
         const { latest, topic } = position;
 
-        if (!isFollowed(topic)) {
+        // Not an answer to the follow now holding the topic: it was queued for one that released it.
+        if (!isFollowed(topic) || position.follow !== follows.get(topic)) {
             return;
         }
 
@@ -566,7 +592,7 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
                         connectionId: sentOn,
                         subscriptionId: id,
                         topic: entry.topic,
-                        ...sinceFor(entry.topic),
+                        ...subscribeFieldsFor(entry.topic, true),
                     });
 
                     replies[index] = { entry, id, status };
@@ -804,6 +830,7 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
             subscriptions.clear();
             cursors.clear();
             unsynced.clear();
+            follows.clear();
             eventHandlers.clear();
 
             // Closed before the first connection: `ready` settles instead of hanging.
@@ -864,7 +891,9 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
 
             if (active === undefined) {
                 // Checked before the entry is registered: it is a fresh follow only when nothing else follows the topic.
-                if (!isFollowed(topic) && !cursors.has(topic)) {
+                if (!isFollowed(topic)) {
+                    followCounter += 1;
+                    follows.set(topic, followCounter);
                     unsynced.set(topic, undefined);
                 }
 
@@ -888,7 +917,7 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
                     const sentOn = connectionId;
                     const sentAborter = aborter;
 
-                    control(subscriptionId, { action: "subscribe", connectionId: sentOn, subscriptionId, topic, ...sinceFor(topic) })
+                    control(subscriptionId, { action: "subscribe", connectionId: sentOn, subscriptionId, topic, ...subscribeFieldsFor(topic) })
                         .then((status) => {
                             // A subscribe that never reached the shard, failed server-side, names a connection the shard
                             // no longer has, or was rejected for an expired credential is retried by reconnecting, which

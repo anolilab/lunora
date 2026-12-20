@@ -51,7 +51,8 @@ describe(subscribeLiveTopic, () => {
     it("hands a gap the topic reports to the subscription's onGap", async () => {
         expect.hasAssertions();
 
-        const gapFrame = `event: gap\ndata: ${JSON.stringify({ latest: 9, topic: "feed" })}\n\n`;
+        // The shard echoes the `follow` the subscribe named; a client's first follow is 1.
+        const gapFrame = `event: gap\ndata: ${JSON.stringify({ follow: 1, latest: 9, topic: "feed" })}\n\n`;
         const ownFetch = vi.fn<typeof fetch>((input) => {
             if (/\/connect(?:\?|$)/u.test(urlOf(input))) {
                 return Promise.resolve(
