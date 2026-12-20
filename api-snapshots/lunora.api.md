@@ -379,7 +379,7 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `IndexFieldsByTable` (type)
 
-Re-exported from `@lunora/server` — signature tracked at its source.
+Re-exported from `@lunora/shard-engine` — signature tracked at its source.
 
 ### `IndexRangeBuilder` (interface)
 
@@ -6389,7 +6389,7 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `IndexFieldsByTable` (type)
 
-Re-exported from `@lunora/server` — signature tracked at its source.
+Re-exported from `@lunora/shard-engine` — signature tracked at its source.
 
 ### `IndexRangeBuilder` (interface)
 

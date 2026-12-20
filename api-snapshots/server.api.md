@@ -1040,13 +1040,7 @@ interface IndexDefinition {
 
 ### `IndexFieldsByTable` (type)
 
-```ts
-type IndexFieldsByTable = Readonly<Record<string, {
-    readonly geo?: Readonly<Record<string, ReadonlyArray<string>>>;
-    readonly index?: Readonly<Record<string, ReadonlyArray<string>>>;
-    readonly rank?: Readonly<Record<string, ReadonlyArray<string>>>;
-}>>;
-```
+Re-exported from `@lunora/shard-engine` — signature tracked at its source.
 
 ### `IndexRangeBuilder` (interface)
 
@@ -7494,6 +7488,7 @@ interface MaskDatabase {
         key: Record<string, unknown>;
         value: null | number;
     }>>;
+    readonly indexFields?: IndexFieldsByTable;
     insert: (tableName: string, document: Record<string, unknown>) => Promise<string>;
     insertMany: (tableName: string, documents: ReadonlyArray<Record<string, unknown>>, options?: {
         limit?: number;

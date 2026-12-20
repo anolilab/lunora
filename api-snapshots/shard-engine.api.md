@@ -731,6 +731,7 @@ interface DatabaseWriterLike {
     findMany: (tableName: string, args?: QueryArgs) => Promise<QueryPage>;
     get: (table: string, id: string) => Promise<Record<string, unknown> | null>;
     groupBy: (tableName: string, options: GroupByOptions) => Promise<ReadonlyArray<GroupByEntry>>;
+    indexFields?: IndexFieldsByTable;
     insert: (tableName: string, document: Record<string, unknown>, options?: {
         allowExplicitId?: boolean;
         checkForeignKeys?: boolean;
@@ -1421,6 +1422,16 @@ interface IndexDefinitionLike {
     readonly name: string;
     readonly unique?: boolean;
 }
+```
+
+### `IndexFieldsByTable` (type)
+
+```ts
+type IndexFieldsByTable = Readonly<Record<string, {
+    readonly geo?: Readonly<Record<string, ReadonlyArray<string>>>;
+    readonly index?: Readonly<Record<string, ReadonlyArray<string>>>;
+    readonly rank?: Readonly<Record<string, ReadonlyArray<string>>>;
+}>>;
 ```
 
 ### `IndexKeyEntry` (interface)
@@ -4670,6 +4681,12 @@ const depKey: (table: string, idOrScan: string) => string;
 const deriveRelationEdges: (schema: SchemaLike) => RelationEdge[];
 ```
 
+### `describeIndexFields` (const)
+
+```ts
+const describeIndexFields: (schema: IndexDeclaringSchema) => IndexFieldsByTable;
+```
+
 ### `describeRelationWrites` (const)
 
 ```ts
@@ -6561,6 +6578,14 @@ interface GuardableSchema {
             readonly kind?: string;
         };
     }>;
+}
+```
+
+### `IndexDeclaringSchema` (interface)
+
+```ts
+interface IndexDeclaringSchema {
+    readonly tables: Readonly<Record<string, Pick<TableDefinitionLike, "geoIndexes" | "indexes" | "rankIndexes">>>;
 }
 ```
 

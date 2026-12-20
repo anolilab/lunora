@@ -62,6 +62,7 @@ const RESERVED_TABLE_NAMES = new Set([
     "findMany",
     "get",
     "groupBy",
+    "indexFields",
     "insert",
     "insertMany",
     "insertManyUnsafe",

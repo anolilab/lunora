@@ -426,7 +426,7 @@ lints run on every `lunora dev` save and on deploy.
 | `rls_uncovered_table`                    | warn  | Add `.use(rls(...))` to the public procedure, matching the policy used elsewhere.                                        |
 | `rls_not_required`                       | warn  | Chain `.rls("required")`, then give each listed table a policy in every procedure (internal too) or mark it `.public()`. |
 | `mask_uncovered_pii_column`              | warn  | Add `.use(mask(...))` so the public read redacts the same columns as elsewhere.                                          |
-| `mask_index_fields_undeclared`           | warn  | Pass `mask(policies, { indexFields: indexFieldsFromSchema(schema) })`.                                                   |
+| `mask_index_fields_undeclared`           | warn  | Drop `indexFields` so `mask()` derives it, or build it with `indexFieldsFromSchema(schema)`.                             |
 | `auth_api_call_without_headers`          | warn  | Pass `headers` to `ctx.authApi.<method>(...)` so better-auth authorizes the session.                                     |
 | `public_mutation_without_ratelimit`      | warn  | Wrap the public write with `protectPublic({ rateLimit })` or attach `rateLimit(...)`.                                    |
 | `user_creating_mutation_without_captcha` | warn  | Add `verifyTurnstileMiddleware` / `protectPublic({ captcha })`, or gate it with `authorize(...)` / `platformAdmin(...)`. |
