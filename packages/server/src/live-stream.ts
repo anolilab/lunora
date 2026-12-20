@@ -80,8 +80,11 @@
  *
  * A topic with `retain` keeps its recent messages in the shard's SQLite. A subscriber that connects, or
  * reconnects with the position of the last message it saw, is replayed what it is owed, in order, and the
- * live stream continues from the same point with no gap and no repeat. A position older than what the topic
- * still holds is reported as a `gap` instead of being replayed in part, so the client can refetch.
+ * live stream continues from the same point: a message published while the subscribe is processed is either
+ * replayed or delivered live, never both. A position older than what the topic still holds, or a missed
+ * stretch too large for one connection to queue, is reported as a `gap` instead of being replayed in part,
+ * so the client can refetch. A subscriber that joins with no position gets the newest retained messages
+ * that fit one connection's queue, and is not told when older ones were left out.
  *
  * Replay runs behind the same `onSubscribe` as live delivery: a subscribe it denies never reaches the shard,
  * `since` or not. But `onSubscribe` decides per TOPIC, once, at connect time. Every retained message of the

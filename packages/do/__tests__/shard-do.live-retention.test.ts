@@ -12,7 +12,8 @@ import createSqliteExec from "./_helpers/node-sqlite";
 
 /**
  * Retained live topics over the shard DO: a subscriber that joins late, or reconnects with the position of the last message
- * it saw, is caught up in order from the shard's own SQLite and then continues live with no gap and no repeat.
+ * it saw, is caught up in order from the shard's own SQLite and then continues live: a message published during the subscribe is
+ * replayed or delivered live, never both.
  *
  * The worker's `onSubscribe` is not in this file's path: the shard has no authorizer, and a subscribe it denied never reaches
  * it. That half is pinned in `@lunora/server`'s `live-stream.test.ts`; here the shard-side half is that a message kept for one

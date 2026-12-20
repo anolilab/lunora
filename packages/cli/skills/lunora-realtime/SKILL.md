@@ -231,11 +231,16 @@ them during component init (Angular: or pass `client` and `destroyRef`). Pass
   outlives a sign-out and keeps the previous user's topics.
 - A topic is fire-and-forget unless it declares `retain: { maxMessages?, maxAgeMs? }` (capped at 1000
   messages and 7 days). A connection that joins late or reconnects then gets the retained messages after its
-  position, in order, with no gap or repeat (a second handle on a topic the connection already follows gets
-  messages from then on, not the window); a position older than the window gets `onGap` (refetch state)
-  instead of a partial replay. `onSubscribe` still gates it, but per topic: every retained message goes to
-  anyone it admits, so use `retain` only on a topic keyed by what is read (`post:<id>`). SSE only: a
-  WebSocket grant for a retained topic is refused with `LIVE_RETENTION_SSE_ONLY`.
+  position, in order, and a message published during the subscribe is replayed or delivered live, never both
+  (a second handle on a topic the connection already follows gets messages from then on, not the window). A
+  position older than the window, a missed stretch too large for the connection's queue, or a position that
+  cannot be trusted (an empty topic that has since got a message, an earlier follow's) gets `onGap` (refetch
+  state) instead of a partial replay. A fresh join with no position gets the newest messages that fit, with no
+  `onGap` when older ones were left out. `onSubscribe` still gates it, but per topic: every retained message
+  goes to anyone it admits, so use `retain` only on a topic keyed by what is read (`post:<id>`). SSE only: a
+  WebSocket grant for a retained topic is refused with `LIVE_RETENTION_SSE_ONLY`. The worker signs each
+  subscribe with a key derived from `LUNORA_RELAY_SECRET` and the shard refuses one that is unsigned, so set the
+  same value on the worker and the Durable Objects.
 - Publish from server code with `ctx.live.publish(live.posts.post({ postId }), payload)`:
   the ref names the stream, the payload is typed, and the shard refuses a payload the
   topic's validator rejects (`BAD_REQUEST`). Topic names and key fields are plain
