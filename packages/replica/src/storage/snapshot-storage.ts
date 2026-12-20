@@ -89,6 +89,8 @@ const createSnapshotStorage = (options: { engine: SnapshotEngine; store: ByteSto
         let dirty = fresh || mirror.resetOnOpen;
         let failure: Error | undefined;
         let ended = false;
+        // The last `destroy` got the retirement marker down, so a failed erase of it is on record in the store.
+        let marked = false;
         let writing: Promise<void> | undefined;
 
         const stillWriter = (): boolean => {
@@ -190,9 +192,19 @@ const createSnapshotStorage = (options: { engine: SnapshotEngine; store: ByteSto
             async destroy(): Promise<void> {
                 ended = true;
 
+                // A retry of an erase that failed after its marker was down. The marker gone means another session opened the
+                // partition, finished the erase and may have published a fresh file under the same name: not this session's
+                // snapshot to remove any more.
+                if (marked && (await store.read(retired)) === undefined) {
+                    return;
+                }
+
                 // First, so a failed erase leaves a durable record of it. If this write fails too the erase is still attempted:
                 // only the page's own memory then remembers it, which `ClientReplica` does until the page is gone.
-                await store.write(retired, RETIRED_MARK).catch(() => undefined);
+                marked = await store.write(retired, RETIRED_MARK).then(
+                    () => true,
+                    () => false,
+                );
 
                 while (writing !== undefined) {
                     // `drain` records a failed write instead of throwing it, so this never rejects.

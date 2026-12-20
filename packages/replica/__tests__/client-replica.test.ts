@@ -959,6 +959,96 @@ describe("clientReplica erasing a retired partition", () => {
         await Promise.all([leader.close(), follower.close(), reopened.close()]);
     });
 
+    it("erases the partition of an open that failed after its retirement was decided, before the identity is served again", async () => {
+        expect.assertions(3);
+
+        const inner = await persisted("subj:a", [{ id: "secret" }]);
+        let failing = true;
+        let opening!: () => void;
+        let release!: () => void;
+        const reading = new Promise<void>((resolve) => {
+            opening = resolve;
+        });
+        const gate = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        // The first read of the partition rejects once the retirement has overtaken it; storage works again after that.
+        const store: ByteStore = {
+            read: async (name) => {
+                if (failing && name === fileOf("subj:a")) {
+                    failing = false;
+                    opening();
+                    await gate;
+
+                    throw new Error("storage unavailable");
+                }
+
+                return inner.read(name);
+            },
+            remove: async (name) => inner.remove(name),
+            write: async (name, bytes) => inner.write(name, bytes),
+        };
+        const replica = connect(store, hostFor());
+
+        replica.register("k", LIST);
+        replica.reconcile();
+        await reading;
+
+        // The claims were retired while the file was opening, then the open failed: no session came back to erase.
+        replica.identityRetired();
+        release();
+        await replica.whenReady();
+
+        expect(replica.query("SELECT name FROM sqlite_master WHERE name = 'fn_todos_list'")).toStrictEqual([]);
+
+        await replica.flush();
+
+        expect(Buffer.from((await inner.read(fileOf("subj:a"))) ?? []).toString("latin1")).not.toContain("secret");
+        await expect(inner.read(`${fileOf("subj:a")}.retired`)).resolves.toBeUndefined();
+
+        await replica.close();
+    });
+
+    it("does not remove a fresh snapshot another session published after it finished the erase this one left unfinished", async () => {
+        expect.assertions(3);
+
+        const inner = await persisted("subj:a", [{ id: "secret" }]);
+        const { state, store } = switchable(inner);
+        let id: string | null = "subj:a";
+        const first = connect(store, hostFor({ fingerprint: () => id }));
+
+        first.register("k", LIST);
+        await first.whenReady();
+
+        // The erase fails once its marker is down: the file is still there, marked, and this client remembers the session.
+        state.removes = true;
+        first.identityRetired();
+
+        await expect(first.whenReady()).rejects.toThrow("storage unavailable");
+
+        // Another tab opens the marked partition: it finishes the erase and publishes rows read under the new claims.
+        const second = connect(inner, hostFor());
+
+        second.register("k", LIST);
+        await second.whenReady();
+        second.confirmed("k", [{ id: "fresh" }]);
+        await second.flush();
+
+        // Storage is back and this client returns to the subject: its saved erase is for a snapshot that is gone.
+        state.removes = false;
+        id = "subj:b";
+        first.identityRetired();
+        await first.whenReady();
+        id = "subj:a";
+        first.identityRetired();
+        await first.whenReady();
+
+        expect(first.query("SELECT id FROM fn_todos_list")).toStrictEqual([{ id: "fresh" }]);
+        expect(Buffer.from((await inner.read(fileOf("subj:a"))) ?? []).toString("latin1")).toContain("fresh");
+
+        await Promise.all([first.close(), second.close()]);
+    });
+
     it("stays closed to the partition when erasing it keeps failing, and says why", async () => {
         expect.assertions(4);
 
@@ -1097,6 +1187,98 @@ describe("clientReplica readiness while the identity is unknown", () => {
 
         expect(ready).toBe(true);
         expect(replica.query("SELECT 1 AS one")).toStrictEqual([{ one: 1 }]);
+
+        await replica.close();
+    });
+});
+
+describe("clientReplica frames held while the identity is unknown", () => {
+    it("applies the frames held during a session probe once it answers as the identity the session is open for", async () => {
+        expect.assertions(4);
+
+        let unresolved = false;
+        let writer = false;
+        const inner = memoryByteStore();
+        const replica = connect(inner, hostFor({ fingerprint: () => null, isWriter: () => writer, unresolved: () => unresolved }));
+
+        replica.register("k", LIST);
+        await replica.whenReady();
+        replica.confirmed("k", [{ id: "before" }]);
+
+        // A session probe starts: the anonymous file is open and holds rows, but the identity is not known to be anonymous.
+        unresolved = true;
+        replica.confirmed("k", [{ id: "before" }, { id: "held" }]);
+
+        expect(() => replica.query("SELECT id FROM fn_todos_list")).toThrow(LocalReplicaNotReadyError);
+
+        // The probe answered signed out, and this tab took the lead while it was pending.
+        unresolved = false;
+        writer = true;
+        replica.reconcile();
+
+        expect(replica.query("SELECT id FROM fn_todos_list ORDER BY id")).toStrictEqual([{ id: "before" }, { id: "held" }]);
+
+        // The role was asked again before the held frame was applied, so it was persisted.
+        await replica.flush();
+
+        expect(Buffer.from((await inner.read("lunora-replica-anon.sqlite")) ?? []).toString("latin1")).toContain("held");
+
+        // Held frames are not replayed once applied.
+        replica.confirmed("k", [{ id: "before" }]);
+
+        expect(replica.query("SELECT id FROM fn_todos_list")).toStrictEqual([{ id: "before" }]);
+
+        await replica.close();
+    });
+
+    it("drops the frames held for an identity the client has left", async () => {
+        expect.assertions(1);
+
+        let id: string | null = "subj:a";
+        let unknown = false;
+        const replica = connect(loggedStore().store, hostFor({ fingerprint: () => id, unresolved: () => unknown }));
+
+        replica.register("k", LIST);
+        await replica.whenReady();
+
+        // Held while the identity is unknown, then the answer is another user.
+        id = null;
+        unknown = true;
+        replica.confirmed("k", [{ id: "a-only" }]);
+        id = "subj:b";
+        unknown = false;
+        replica.identityRetired();
+        await replica.whenReady();
+
+        expect(replica.query("SELECT name FROM sqlite_master WHERE name = 'fn_todos_list'")).toStrictEqual([]);
+
+        await replica.close();
+    });
+});
+
+describe("clientReplica readiness when a listener reacts to the open", () => {
+    it("keeps a wait queued when the listener woken by the open retires the session just installed", async () => {
+        expect.assertions(3);
+
+        let id: string | null = "subj:a";
+        const replica = connect(loggedStore().store, hostFor({ fingerprint: () => id }));
+        let moved = false;
+
+        replica.subscribe(() => {
+            if (!moved) {
+                moved = true;
+                id = "subj:b";
+                replica.identityRetired();
+            }
+        });
+        replica.reconcile();
+
+        await replica.whenReady();
+
+        // Resolved only once the session of the identity the client holds now is open: the wait never ends on a retired one.
+        expect(moved).toBe(true);
+        expect(id).toBe("subj:b");
+        expect(() => replica.query("SELECT 1 AS one")).not.toThrow();
 
         await replica.close();
     });

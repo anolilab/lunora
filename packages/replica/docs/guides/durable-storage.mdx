@@ -38,6 +38,10 @@ await session.destroy(); // sign-out: delete the file and close
 A file that is not a database (a crashed write, foreign bytes) opens as an empty one; it costs a
 refetch, never the session.
 
+Calling `destroy()` again on a session whose erase failed retries it only while the `.retired` marker
+is still there. A marker that is gone means another session opened the partition, finished the erase and
+may have published a fresh file under the same name, which a retry must not delete.
+
 `destroy()` stops this session's own writes only. Another session of the same identity (a second tab,
 or a second `open` of the same name) that is still the writer can write its rows back, so sign-out
 should reach every open session of that identity.

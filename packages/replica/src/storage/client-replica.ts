@@ -61,7 +61,7 @@ class ClientReplica {
      * Sessions whose erase failed, by identity: the rows are still on disk. Erased again before that identity is served,
      * so a retired scope is never read back from a file that was only meant to be gone.
      */
-    readonly #unerased = new Map<string | null, ReplicaSession>();
+    readonly #unerased = new Map<string | null, Pick<ReplicaSession, "destroy">>();
     #closed = false;
     /** A follower's open was told the claims were retired: the file it reads is the writer's, so it is emptied in memory once in. */
     #clearOnInstall = false;
@@ -185,6 +185,12 @@ class ClientReplica {
         }
 
         if (this.#session?.identity === id) {
+            // Frames held while the identity was unknown (a session probe over an open anonymous file) are this session's.
+            if (this.#pending.size > 0) {
+                this.#session.session.setWriter(this.#host.isWriter());
+                this.#applyPending();
+            }
+
             // The identity a wait was held for (it was unknown when the session installed) is now confirmed as this one.
             this.#settleWaiters();
 
@@ -448,6 +454,19 @@ class ClientReplica {
         opened.setWriter(this.#host.isWriter());
 
         // Held while the file was opening: applied now, after the persisted rows are in place.
+        this.#applyPending();
+
+        // Listeners first: one woken by the open (or by a held frame) may have moved the identity on, which retired this
+        // session. Its waiters stay queued for the one that replaces it, so a resolved wait always means `query` can answer.
+        this.#notify();
+
+        if (this.#serves(opened)) {
+            this.#settleWaiters();
+        }
+    }
+
+    /** Feed the held frames to the sinks of the open session. */
+    #applyPending(): void {
         for (const [key, value] of this.#pending) {
             const sink = this.#registrations.get(key)?.sink;
 
@@ -459,14 +478,6 @@ class ClientReplica {
         }
 
         this.#pending.clear();
-
-        // A listener woken by a held frame may have moved the identity on, which retired this session: its waiters stay
-        // queued for the one that replaces it, so a resolved wait always means `query` can answer.
-        if (this.#serves(opened)) {
-            this.#settleWaiters();
-        }
-
-        this.#notify();
     }
 
     /** Release the waits once `query` can answer: not while the identity is unknown, where the open session is nobody's yet. */
@@ -484,6 +495,30 @@ class ClientReplica {
         if (leftover !== undefined) {
             await leftover.destroy();
             this.#unerased.delete(identity);
+        }
+    }
+
+    /**
+     * Erase the partition of an open that failed after its retirement was decided. That open returned no session whose
+     * `destroy` could, and nothing marked the file: the rows read under the retired claims would be served by the next
+     * open of the identity. The erase is tried now, and remembered for the next open of the identity when it fails.
+     */
+    async #eraseUnopened(identity: string | null): Promise<void> {
+        if (this.#unerased.has(identity)) {
+            return;
+        }
+
+        const erase = async (): Promise<void> => {
+            // Never the writer: this session only exists to be erased.
+            const session = await this.#open(identity, { tables: this.#tables, version: this.#version, writer: false });
+
+            await session.destroy();
+        };
+
+        try {
+            await erase();
+        } catch {
+            this.#unerased.set(identity, { destroy: erase });
         }
     }
 
@@ -540,6 +575,8 @@ class ClientReplica {
                 }
 
                 this.#notify();
+            } else if (this.#doomed.has(generation)) {
+                await this.#eraseUnopened(identity);
             }
         } finally {
             this.#doomed.delete(generation);

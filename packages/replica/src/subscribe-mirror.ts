@@ -249,8 +249,12 @@ const createMirrorFrameSink = (
     // content), so a withdrawal that only replayed an empty frame would leave it behind.
     const clear = (): void => {
         const present = [...seedKnown(mirror, tableName, pk).keys()];
+        const previous = known;
 
         clearGeneration += 1;
+
+        const generation = clearGeneration;
+
         known = new Map();
 
         if (present.length > 0) {
@@ -258,7 +262,17 @@ const createMirrorFrameSink = (
                 return { id, type: "delete" };
             });
 
-            mirror.applyDiff({ table: tableName, changes, timestamp: Date.now() });
+            try {
+                mirror.applyDiff({ table: tableName, changes, timestamp: Date.now() });
+            } catch (error) {
+                // The transaction left the rows where they were: a memory that forgot them would never delete them again,
+                // not even for the confirmed empty frame that recovers. Unless a sweep landed meanwhile, which emptied the table.
+                if (generation === clearGeneration) {
+                    known = previous;
+                }
+
+                throw error;
+            }
         }
     };
 

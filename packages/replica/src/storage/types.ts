@@ -84,6 +84,10 @@ export interface ReplicaSession {
      * `open` of that identity, in this page or after a reload, erases it again
      * before reading and rejects if it cannot. When the marker cannot be written
      * either, only the page's own memory remembers the failure.
+     *
+     * Called again after such a failure, it retries only while the marker is still there: a marker that is gone means
+     * another session finished the erase and may have published a fresh file under the same name, which is not this
+     * session's to remove.
      */
     destroy: () => Promise<void>;
 

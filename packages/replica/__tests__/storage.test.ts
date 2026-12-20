@@ -1006,6 +1006,61 @@ describe("snapshot storage flush", () => {
     });
 });
 
+describe.each(engines)("mirror frame sink withdrawing a value (%s)", (_name, makeEngine) => {
+    const reference = { __lunoraRef: "todos/list" };
+    const withRow = async (): Promise<{ ids: () => string[]; mirror: LocalMirror; sink: ReturnType<typeof createMirrorFrameSink> }> => {
+        const database = await makeEngine().open();
+        const mirror = new LocalMirror({ db: database.adapter });
+        const sink = createMirrorFrameSink(mirror, reference);
+
+        sink.apply([{ id: "x" }]);
+
+        return { ids: () => mirror.query<{ id: unknown }>("SELECT id FROM fn_todos_list ORDER BY id").map((row) => String(row.id)), mirror, sink };
+    };
+
+    it("keeps its memory of the rows when deleting them failed, so a later empty frame still removes them", async () => {
+        expect.assertions(3);
+
+        const { ids, mirror, sink } = await withRow();
+        const applyDiff = vi.spyOn(mirror, "applyDiff").mockImplementationOnce(() => {
+            throw new Error("storage unavailable");
+        });
+
+        expect(() => {
+            sink.clear();
+        }).toThrow("storage unavailable");
+        expect(ids()).toStrictEqual(["x"]);
+
+        applyDiff.mockRestore();
+        // The recovery frame: the server's value is now empty, and the row the withdrawal could not delete goes.
+        sink.apply([]);
+
+        expect(ids()).toStrictEqual([]);
+    });
+
+    it("does not restore its memory over a clear that landed while the withdrawal was deleting", async () => {
+        expect.assertions(2);
+
+        const { ids, mirror, sink } = await withRow();
+
+        vi.spyOn(mirror, "applyDiff").mockImplementationOnce(() => {
+            // Another listener swept the table meanwhile, then the delete itself failed.
+            mirror.clearData();
+
+            throw new Error("storage unavailable");
+        });
+
+        expect(() => {
+            sink.clear();
+        }).toThrow("storage unavailable");
+
+        // The sweep emptied the table: the next frame has to insert its rows again, which needs the memory to stay empty.
+        sink.apply([{ id: "x" }]);
+
+        expect(ids()).toStrictEqual(["x"]);
+    });
+});
+
 describe.each(engines)("mirror frame sink after a reopen (%s)", (_name, makeEngine) => {
     // The first id decides the primary-key column's affinity, so SQLite may store the second one under another spelling
     // than the frame uses: the persisted key reads back as it was stored, while the frame still says what the server sent.
