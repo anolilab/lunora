@@ -209,6 +209,15 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
      * that keeps nothing never sets one.
      */
     const cursors = new Map<string, number>();
+
+    /**
+     * Topics followed afresh (no cursor) whose replay has not yet ended in `synced` or `gap`, each with the position of the first
+     * message handed over since. A frame for the follow before it (still queued when its last handle released) can land ahead
+     * of the new follow's replay; the replay then arrives below that first position, and the messages under it can no longer be
+     * delivered in order, so that is reported as a gap. Stale and replayed frames look the same on the wire, so this is the one
+     * moment the difference shows.
+     */
+    const unsynced = new Map<string, number | undefined>();
     const eventHandlers = new Set<(event: LiveStreamEvent) => void>();
 
     let connectionId: string | undefined;
@@ -366,6 +375,7 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
     const forgetCursorIfUnfollowed = (topic: string): void => {
         if (!isFollowed(topic)) {
             cursors.delete(topic);
+            unsynced.delete(topic);
         }
     };
 
@@ -395,6 +405,8 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
         if (!isFollowed(topic)) {
             return;
         }
+
+        unsynced.delete(topic);
 
         if (gap) {
             // Continue from where the topic is now, not from where this stream last was. Zero is a position too: a topic that
@@ -457,6 +469,37 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
         }
     };
 
+    /**
+     * Account for a retained topic's message at `seq`. Returns `false` when it was already delivered (the replay and the live
+     * stream met at it), so the caller drops it.
+     */
+    const takeSequenced = (topic: string, seq: number): boolean => {
+        const first = unsynced.get(topic);
+
+        // The replay of a fresh follow arrived behind a newer frame of the follow before it: what lies below that frame cannot
+        // be delivered now, so say so once and let the subscriber refetch.
+        if (first !== undefined && seq < first) {
+            unsynced.delete(topic);
+            dispatchGap(topic);
+        }
+
+        const cursor = cursors.get(topic);
+
+        if (cursor !== undefined && seq <= cursor) {
+            return false;
+        }
+
+        if (isFollowed(topic)) {
+            cursors.set(topic, seq);
+
+            if (unsynced.has(topic) && first === undefined) {
+                unsynced.set(topic, seq);
+            }
+        }
+
+        return true;
+    };
+
     const handleBlock = (block: string): void => {
         const parsed = parseBlock(block);
 
@@ -479,17 +522,8 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
         try {
             const frame = JSON.parse(parsed.data) as { data: unknown; seq?: number; topic: string };
 
-            // A retained topic's message at or below the cursor was already delivered: the replay and the live stream met at it.
-            if (typeof frame.seq === "number") {
-                const cursor = cursors.get(frame.topic);
-
-                if (cursor !== undefined && frame.seq <= cursor) {
-                    return;
-                }
-
-                if (isFollowed(frame.topic)) {
-                    cursors.set(frame.topic, frame.seq);
-                }
+            if (typeof frame.seq === "number" && !takeSequenced(frame.topic, frame.seq)) {
+                return;
             }
 
             dispatch(frame.topic, decodeWire(frame.data));
@@ -768,6 +802,7 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
             controlAborters.clear();
             subscriptions.clear();
             cursors.clear();
+            unsynced.clear();
             eventHandlers.clear();
 
             // Closed before the first connection: `ready` settles instead of hanging.
@@ -827,6 +862,11 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
             }
 
             if (active === undefined) {
+                // Checked before the entry is registered: it is a fresh follow only when nothing else follows the topic.
+                if (!isFollowed(topic) && !cursors.has(topic)) {
+                    unsynced.set(topic, undefined);
+                }
+
                 subscriptions.set(subscriptionId, entry);
 
                 if (cannotStream !== undefined) {

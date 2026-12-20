@@ -1735,6 +1735,65 @@ describe("connectLiveStream retained topics", () => {
         expect(resubscribe).toMatchObject({ since: 0 });
     });
 
+    describe("a topic followed afresh while frames for its earlier follow are still in flight", () => {
+        const followAgain = async () => {
+            const { fetchImpl, streams } = setup();
+            const live = connectLiveStream("https://x/live/posts/connect", { fetch: fetchImpl });
+
+            await live.ready;
+
+            const off = live.subscribe({ id: "s1", topic: "feed" });
+
+            await flush();
+            streams[0]?.send(retainedFrame("feed", 1, { text: "one" }));
+            await flush();
+
+            off();
+
+            const received: unknown[] = [];
+            const gaps: unknown[] = [];
+
+            live.subscribe({ id: "s2", onEvent: (payload) => received.push(payload), onGap: (gap) => gaps.push(gap), topic: "feed" });
+
+            return { gaps, live, received, stream: streams[0] as FakeStream };
+        };
+
+        it("reports a gap when the replay arrives behind a frame for the released follow, instead of dropping the older messages silently", async () => {
+            expect.assertions(2);
+
+            const { gaps, live, received, stream } = await followAgain();
+
+            // The old follow's frame lands first; then the new follow's replay, which starts one earlier.
+            stream.send(retainedFrame("feed", 2, { text: "two" }));
+            stream.send(retainedFrame("feed", 1, { text: "one" }));
+            stream.send(retainedFrame("feed", 2, { text: "two" }));
+            stream.send(positionFrame("synced", "feed", 2));
+            await flush(60);
+
+            expect(gaps).toEqual([{ topic: "feed" }]);
+            expect(received).toEqual([{ text: "two" }]);
+
+            live.close();
+        });
+
+        it("reports nothing when the replay arrives in order, and delivers the live messages after it", async () => {
+            expect.assertions(2);
+
+            const { gaps, live, received, stream } = await followAgain();
+
+            stream.send(retainedFrame("feed", 1, { text: "one" }));
+            stream.send(retainedFrame("feed", 2, { text: "two" }));
+            stream.send(positionFrame("synced", "feed", 2));
+            stream.send(retainedFrame("feed", 3, { text: "three" }));
+            await flush(60);
+
+            expect(gaps).toEqual([]);
+            expect(received).toEqual([{ text: "one" }, { text: "two" }, { text: "three" }]);
+
+            live.close();
+        });
+    });
+
     it("sends no cursor, and delivers as before, for a topic that keeps nothing", async () => {
         expect.assertions(3);
 
