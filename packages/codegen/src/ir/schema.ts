@@ -14,6 +14,8 @@ export interface ColumnMetaIR {
     hasOnUpdate?: boolean;
     /** Default `true`; `.nullable()` flips it to `false`. */
     notNull: boolean;
+    /** `.renamedFrom("old")` — the column was stored under this name before. */
+    renamedFrom?: string;
     /** `.unique()` present. */
     unique?: boolean;
 }
@@ -364,6 +366,8 @@ export interface TableIR {
     rankIndexes: ReadonlyArray<RankIndexIR>;
     /** Declared relations (via `.relations((r) => …)`), keyed in source order. */
     relations: ReadonlyArray<RelationIR>;
+    /** `.renamedFrom("old")` — the table was stored under this name before. Absent on every other table. */
+    renamedFrom?: string;
     searchIndexes: ReadonlyArray<SearchIndexIR>;
     shape: Record<string, ValidatorIR>;
     shardMode: "global" | "root" | { field: string; kind: "shardBy" };

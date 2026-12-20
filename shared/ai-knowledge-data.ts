@@ -633,6 +633,7 @@ export const DOC_TOPICS: ReadonlyArray<{
             "Surviving a breaking deploy",
             "Multiple tabs",
             "Sync status",
+            "Saved data and live data",
             "Connection status UI",
             "Boot with no network (the app shell)",
             "The reconciliation model",

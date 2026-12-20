@@ -172,6 +172,8 @@ const namespaceExtensionTable = (table: TableIR, key: string, bareNames: Readonl
         // (registry item) has code under `lunora/<key>/` for its module to own.
         ...(fromPackage ? { extensionFromPackage: true as const } : {}),
         name: ownPrefixed,
+        // The hint names the table's old bare name; the old table was stored under the prefixed one too.
+        ...(table.renamedFrom === undefined ? {} : { renamedFrom: prefixTableName(key, table.renamedFrom) }),
         // A column pointing at another extension table (`v.id("tags")`) names it bare inside the extension.
         shape: Object.fromEntries(
             Object.entries(table.shape).map(([field, validator]) => [field, retargetIds(validator, (name) => rewriteReference(name, key, bareNames))]),

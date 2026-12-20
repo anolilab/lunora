@@ -1,3 +1,7 @@
+## @lunora/replica [1.0.0-alpha.247](https://github.com/anolilab/lunora/compare/@lunora/replica@1.0.0-alpha.246...@lunora/replica@1.0.0-alpha.247) (2026-12-20)
+
+- feat(replica): persist the local mirror per identity (#1982)
+
 ## @lunora/replica [1.0.0-alpha.246](https://github.com/anolilab/lunora/compare/@lunora/replica@1.0.0-alpha.245...@lunora/replica@1.0.0-alpha.246) (2026-12-06)
 
 - fix(replica): store the schema output and accept its input (#1859)

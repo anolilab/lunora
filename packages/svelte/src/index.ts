@@ -68,6 +68,8 @@ export type { HeartbeatReference, LeaveReference, ListPresentReference, Presence
 export { presence } from "./presence";
 export type { QueryStore, QueryStoreOptions, ReactiveArgs } from "./query";
 export { query } from "./query";
+export type { QueryProvenanceOptions } from "./query-provenance";
+export { queryProvenance } from "./query-provenance";
 export type { RateLimitHandle, RateLimitOptions } from "./rate-limit";
 export { rateLimit } from "./rate-limit";
 export type { StreamHandle, StreamStatus, StreamStoreOptions } from "./stream";
@@ -77,4 +79,4 @@ export { subscription } from "./subscription";
 export type { VoiceAgentHandle, VoiceAgentOptions, VoiceAudioFormat, VoiceReference, VoiceStatus } from "./voice-agent";
 export { voiceAgent } from "./voice-agent";
 // Re-export the core types adapters lean on, so consumers import them from one place.
-export type { ArgsOf, ConnectionStatus, FunctionReference, LunoraClient, MutationCallOptions, Preloaded, ReturnOf } from "@lunora/client";
+export type { ArgsOf, ConnectionStatus, FunctionReference, LunoraClient, MutationCallOptions, Preloaded, QueryProvenance, ReturnOf } from "@lunora/client";

@@ -64,6 +64,7 @@ import {
     applyOptimisticLayer,
     dropAcknowledgedLayers,
     dropConfirmedLayers,
+    notifyProvenance,
     refoldSubscription,
     rollbackOptimistic,
     withDeferredNotifications,
@@ -73,6 +74,7 @@ import isStaleVersion from "./persisted-version";
 import { resolvePersistenceAdapter } from "./persistence";
 import { createPollingFallback, withinPollTimeout } from "./polling-fallback";
 import { queryCacheKey, resolveQueryCacheAdapter } from "./query-cache";
+import { attachProvenance, cachedProvenance, LOADING, provenanceOf } from "./query-provenance";
 import { createReconnect } from "./reconnect";
 import type { RpcEnvelopeBody } from "./replay";
 import {
@@ -132,6 +134,7 @@ import type {
     OutboxSink,
     PersistenceAdapter,
     QueryCacheAdapter,
+    QueryProvenance,
     ReconnectOptions,
     ReturnOf,
     RoomRef,
@@ -250,7 +253,7 @@ interface SyncStatus {
  * instead of silently dropping a rolled-back optimistic row.
  *
  * `status: "rejected"` carries the failure `code` (e.g. `CONFLICT`,
- * `OFFLINE_QUEUE_OVERFLOW`, `OFFLINE_IDENTITY_CHANGED`) and the `error`.
+ * `OFFLINE_QUEUE_OVERFLOW`, `OFFLINE_IDENTITY_CHANGED`, `OFFLINE_VERSION_STALE`) and the `error`.
  * `hadAwaiter` is `false` for a write whose original `mutation()` Promise is
  * gone (a hydrated/post-reload replay or an eviction), so a listener can tell
  * "the caller already saw this" apart from "nothing else will report this".
@@ -1764,6 +1767,23 @@ class LunoraClient {
     }
 
     /**
+     * The `persistenceVersion` this client was built with, for a durable store that keeps its own
+     * records (the `@lunora/db` outbox) to stamp each write with. `undefined` = gating is off.
+     */
+    public writeVersionStamp(): string | undefined {
+        return this.persistenceVersion;
+    }
+
+    /**
+     * Whether a durable record stamped `stamped` was written under a different `persistenceVersion`
+     * and so must be dropped, not replayed. The same rule the built-in queue and read cache apply on
+     * hydrate: with gating off nothing is stale, and an unstamped record is stale once it is on.
+     */
+    public isPersistedVersionStale(stamped: string | undefined): boolean {
+        return isStaleVersion(this.persistenceVersion, stamped);
+    }
+
+    /**
      * The current identity fingerprint: a `subj:` label, a token hash, or `null`
      * for nobody. Key per-identity state on it. To stamp a durable write for a
      * later {@link replayIdentityVerdict}, use {@link writeIdentityStamp}, which
@@ -3262,18 +3282,7 @@ class LunoraClient {
      * `stableWireKey`-encoded args string, so the args are not canonicalised again.
      */
     public peekHydratedQueryByKey(functionPath: string, argsKey: string, shardKey?: string): unknown {
-        if (!this.readyResolved) {
-            return undefined;
-        }
-
-        const key = queryCacheKey(functionPath, argsKey, shardKey);
-        const entry = this.hydratedQueryCache.get(key);
-
-        if (entry === undefined) {
-            return undefined;
-        }
-
-        return this.cachedQueryMatchesIdentity(entry) ? entry.value : undefined;
+        return this.peekHydratedEntry(functionPath, argsKey, shardKey)?.value;
     }
 
     /**
@@ -3309,6 +3318,25 @@ class LunoraClient {
             present: state !== undefined,
             value: state?.lastValue,
         };
+    }
+
+    /**
+     * Where the value of a live query comes from, read without subscribing: the open
+     * subscription's own provenance, else `cached` for a value the read cache holds under
+     * the current identity, else `loading`. For a framework adapter that learns its value
+     * only after it has rendered once and would otherwise flash `loading` over a cached one.
+     */
+    public peekQueryProvenance(functionPath: string, args: Record<string, unknown>, shardKey?: string): QueryProvenance {
+        const argsKey = stableWireKey(args);
+        const state = this.subscriptions.get(SubscriptionRegistry.key(functionPath, args, shardKey));
+
+        if (state !== undefined) {
+            return provenanceOf(state);
+        }
+
+        const entry = this.peekHydratedEntry(functionPath, argsKey, shardKey);
+
+        return entry === undefined ? LOADING : cachedProvenance(entry.ts);
     }
 
     // --- RPC ---------------------------------------------------------------
@@ -3645,7 +3673,13 @@ class LunoraClient {
         function_: F,
         args: ArgsOf<F>,
         callback: (data: ReturnOf<F>) => void,
-        options: { onCheckpoint?: (watermark: SyncWatermark) => void; onError?: SubscriptionErrorCallback; shardKey?: string; signal?: AbortSignal } = {},
+        options: {
+            onCheckpoint?: (watermark: SyncWatermark) => void;
+            onError?: SubscriptionErrorCallback;
+            onProvenance?: (provenance: QueryProvenance) => void;
+            shardKey?: string;
+            signal?: AbortSignal;
+        } = {},
     ): Unsubscribe {
         this.assertOpen();
 
@@ -3677,6 +3711,7 @@ class LunoraClient {
         const subscriptionCallback: SubscriptionCallback = wrapSubscriber(callback as SubscriptionCallback);
         const errorCallback = wrapSubscriber(options.onError);
         const checkpointCallback = wrapSubscriber(options.onCheckpoint);
+        const provenanceCallback = wrapSubscriber(options.onProvenance);
 
         if (!state) {
             this.nextSubId += 1;
@@ -3688,6 +3723,7 @@ class LunoraClient {
                 ack: "idle",
                 args: argsRecord,
                 argsKey,
+                cachedAt: cached?.ts,
                 callbacks: new Set<SubscriptionCallback>(),
                 checkpointCallbacks: new Set(),
                 errorCallbacks: new Set<SubscriptionErrorCallback>(),
@@ -3695,6 +3731,7 @@ class LunoraClient {
                 id,
                 lastValue: cached?.value,
                 optimisticLayers: [],
+                provenanceCallbacks: new Map(),
                 serverBase: cached?.value,
                 serverCursor: cached?.serverCursor,
                 serverClaims: cached?.claims,
@@ -3747,6 +3784,9 @@ class LunoraClient {
             }
         }
 
+        // After the value, as a frame is: the listener hears the value, then where it came from.
+        attachProvenance(state, provenanceCallback);
+
         replaySubscriptionRefusal(state, errorCallback);
 
         this.ensureSocket(options.shardKey);
@@ -3771,6 +3811,10 @@ class LunoraClient {
 
             if (checkpointCallback) {
                 subscriptionState.checkpointCallbacks.delete(checkpointCallback);
+            }
+
+            if (provenanceCallback) {
+                subscriptionState.provenanceCallbacks.delete(provenanceCallback);
             }
 
             if (subscriptionState.callbacks.size === 0) {
@@ -4905,8 +4949,8 @@ class LunoraClient {
             onConnectionStatus: (status, identity, shards) => {
                 onLeaderStatus(leadership, status, identity, shards);
             },
-            onSubscriptionData: (key, data, cursor, epoch, identity, claims) => {
-                onFollowerSubscriptionData(leadership, key, data, cursor, epoch, identity, claims);
+            onSubscriptionData: (key, data, cursor, epoch, identity, claims, blank) => {
+                onFollowerSubscriptionData(leadership, key, data, cursor, epoch, identity, claims, blank);
             },
             onLeaderClaimAnswered: () => {
                 onLeaderClaimAnswered(leadership);
@@ -5387,6 +5431,7 @@ class LunoraClient {
                 idempotencyKey: callerMutationId ?? `${this.clientId}:${nextId()}`,
                 identity: issuingIdentity,
                 mutationId: outboxMutationId,
+                ...(this.persistenceVersion === undefined ? {} : { version: this.persistenceVersion }),
                 // The only signal that can take this write's predicted value
                 // back off the screen: the caller's drop leaves it displayed, and
                 // the permanent verdict is reached out of band, in the sink's
@@ -5715,6 +5760,17 @@ class LunoraClient {
         }
     }
 
+    /** The hydrated read-cache entry for a query, if the cache has loaded and it was written under the current identity. */
+    private peekHydratedEntry(functionPath: string, argsKey: string, shardKey?: string): CachedQuery | undefined {
+        if (!this.readyResolved) {
+            return undefined;
+        }
+
+        const entry = this.hydratedQueryCache.get(queryCacheKey(functionPath, argsKey, shardKey));
+
+        return entry !== undefined && this.cachedQueryMatchesIdentity(entry) ? entry : undefined;
+    }
+
     /**
      * Hand a loaded read-cache entry to a subscription that was opened before
      * the load resolved — the same value, cursor and epoch {@link subscribe}
@@ -5736,6 +5792,11 @@ class LunoraClient {
         state.serverCursor = entry.serverCursor;
         // eslint-disable-next-line no-param-reassign -- in-place seed of the shared subscription state
         state.serverClaims = entry.claims;
+        // eslint-disable-next-line no-param-reassign -- in-place seed of the shared subscription state
+        state.cachedAt = entry.ts;
+        // A seed is a saved copy whatever the subscription held before it was blanked.
+        // eslint-disable-next-line no-param-reassign -- in-place seed of the shared subscription state
+        state.confirmed = false;
 
         if (entry.serverEpoch !== undefined) {
             // eslint-disable-next-line no-param-reassign -- in-place seed of the shared subscription state
@@ -5812,6 +5873,7 @@ class LunoraClient {
                 state.serverBaseCommitted = false;
                 state.serverCursor = undefined;
                 state.serverEpoch = undefined;
+                state.cachedAt = undefined;
                 refoldSubscription(state, undefined);
             }
 
@@ -9084,7 +9146,10 @@ class LunoraClient {
         state.baseIncomplete = false;
         // A resume is only answered when the shard found these claims to be the ones the cursor was read under.
         state.serverClaims = this.frameClaims;
+        // The server proved the value it holds current without sending it: no value callback fires, but the answer is in.
+        state.confirmed = true;
         this.ackAndAdvanceCursor(state, message.cursor, message.epoch);
+        notifyProvenance(state);
 
         // Relayed as a value, because a follower is answered only by one: its held writes are judged against the
         // value this resume just proved current. The base, never `lastValue`, which carries this tab's optimistic layers.
@@ -10430,6 +10495,9 @@ class LunoraClient {
             // acknowledged by anything.
             setSubscriptionAck(state, "idle");
             state.valueReceived = false;
+            // The value goes with the answer: nothing held is nothing confirmed.
+            state.confirmed = false;
+            state.cachedAt = undefined;
 
             refoldSubscription(state, undefined);
         }
@@ -10504,10 +10572,18 @@ class LunoraClient {
         this.evictPreviousIdentitySession();
 
         // Follower tabs hold the values the leader relayed under the old claims, and a refused re-subscribe relays only
-        // an error. A blank, with no cursor, is committed by them as the value; the leader's reseed then refills it.
+        // an error. A blank, marked as one, withdraws the value they hold without confirming it; the leader's reseed then refills it.
         if (this.tabCoordinator?.isLeader()) {
             for (const state of this.subscriptions.all()) {
-                this.tabCoordinator.broadcastSubscriptionData(SubscriptionRegistry.keyOf(state), undefined, undefined, undefined, this.identityFingerprint());
+                this.tabCoordinator.broadcastSubscriptionData(
+                    SubscriptionRegistry.keyOf(state),
+                    undefined,
+                    undefined,
+                    undefined,
+                    this.identityFingerprint(),
+                    undefined,
+                    true,
+                );
             }
         }
     }

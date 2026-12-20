@@ -1,3 +1,7 @@
+## @lunora/d1 [1.0.0-alpha.247](https://github.com/anolilab/lunora/compare/@lunora/d1@1.0.0-alpha.246...@lunora/d1@1.0.0-alpha.247) (2026-12-20)
+
+- feat(schema): rename a table or column in place with .renamedFrom() (#1986)
+
 ## @lunora/d1 [1.0.0-alpha.246](https://github.com/anolilab/lunora/compare/@lunora/d1@1.0.0-alpha.245...@lunora/d1@1.0.0-alpha.246) (2026-12-04)
 
 - fix(auth): let .auth() serve an app whose schema declares the auth tables (#1820)

@@ -540,9 +540,10 @@ describe(subscribeToMirror, () => {
         push!([{ id: "0", text: "edited" }, ...rows.slice(1, 49)]);
 
         expect(mirror.eventLog.size).toBe(2);
+        // Deletes lead, so a key the frame drops can never remove a row it upserts under another spelling.
         expect(mirror.eventLog.getSince(1)[0]?.tableDiffs?.[0]?.changes).toStrictEqual([
-            { data: { id: "0", text: "edited" }, type: "insert" },
             { id: "49", type: "delete" },
+            { data: { id: "0", text: "edited" }, type: "insert" },
         ]);
         expect(upserts()).toBe(51);
 

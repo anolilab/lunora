@@ -283,6 +283,15 @@ export interface OutboxMutation {
      */
     onRejected?: () => void;
     shardKey?: string;
+
+    /**
+     * The client's `persistenceVersion` when the write was queued; a sink MUST persist it beside the
+     * write. Replaying a record whose version no longer matches (see
+     * `LunoraClient.isPersistedVersionStale`) would send it against a schema it was not written for,
+     * so the sink drops it and reports `OFFLINE_VERSION_STALE` instead. Absent when the client does
+     * not gate by version.
+     */
+    version?: string;
 }
 
 /**
@@ -381,6 +390,19 @@ export interface CachedQuery {
      */
     version?: string;
 }
+
+/**
+ * Where a live query's current value came from.
+ *
+ * `loading`: no value held yet. `cached`: a value from the durable read cache (an earlier
+ * session) that no server frame has confirmed since; `cachedAt` is when that entry was written,
+ * in epoch millis. `complete`: a server frame answered the query this session.
+ *
+ * The status describes the value, not the link: it stays `complete` across a plain reconnect
+ * (read `connectionStatus` / `syncStatus` for liveness) and goes back to `loading` only when the
+ * value is dropped (a credential change). A reload starts over at `cached`.
+ */
+export type QueryProvenance = { readonly status: "loading" } | { readonly cachedAt?: number; readonly status: "cached" } | { readonly status: "complete" };
 
 /** A stored read-cache row: the {@link CachedQuery} plus the key it is stored under. */
 export interface StoredQuery extends CachedQuery {
@@ -573,6 +595,12 @@ export interface LunoraClientOptions {
      * purges all currently-queued offline writes (and cached reads) as stale. Adopt
      * it on a build where that clean slate is acceptable — typically the same
      * breaking deploy you're protecting against — not purely speculatively.
+     *
+     * Each dropped queued write settles as `rejected` with the code `OFFLINE_VERSION_STALE` on
+     * `onMutationSettled` (and on `@lunora/db`'s `onWriteRejected` for its outbox), so the app can
+     * tell the user. Hydrate starts as soon as the client is constructed and the event is not buffered:
+     * register the listener where you create the client, not in a framework effect that runs after
+     * the first render, or it can miss the event. A downgrade drops writes too — any difference counts.
      */
     persistenceVersion?: string;
 

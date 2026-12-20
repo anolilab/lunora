@@ -9,7 +9,11 @@
  * labels every request additive or destructive; destructive edits
  * (rename/drop/type-change/required) change the DO's persisted SQLite shape and
  * MUST route through the migrations handoff — {@link applyAdditiveEdit} refuses
- * them.
+ * them. A rename is the one that has a declaration of its own, `.renamedFrom("old")`
+ * (see `@lunora/values` / `defineTable`), which the migration generator and the
+ * runtime read to move the data in place; the editor refuses it with that guidance
+ * rather than rewriting the source, because a rename also changes every reference
+ * to the old name.
  */
 import type { CallExpression, Node, ObjectLiteralExpression, PropertyAssignment } from "ts-morph";
 import { Project, SyntaxKind } from "ts-morph";

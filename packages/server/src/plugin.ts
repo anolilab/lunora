@@ -64,6 +64,7 @@ import type { Validator } from "@lunora/values";
 import composeMiddleware from "./builder/compose-middleware";
 import type { Middleware } from "./builder/types";
 import { validateGlobalVectors, validateIndexFields, validateTableModes } from "./schema";
+import validateRenames from "./schema-renames";
 import validateThroughRelations from "./schema-through";
 import type {
     AggregateIndexDefinition,
@@ -190,7 +191,10 @@ const rewriteTableReferences = (table: TableDefinition, key: string, bareNames: 
         Object.entries(table.shape).map(([field, validator]) => [field, retargetId(validator, (name) => rewriteReference(name, key, bareNames))]),
     );
 
-    return { ...table, aggregateIndexes, rankIndexes, relationMap, shape };
+    // The hint names the table's old bare name, and the old table was stored under the prefixed one too.
+    const renamedFromTable = table.renamedFromTable === undefined ? {} : { renamedFromTable: prefixTableName(key, table.renamedFromTable) };
+
+    return { ...table, ...renamedFromTable, aggregateIndexes, rankIndexes, relationMap, shape };
 };
 
 /**
@@ -574,6 +578,7 @@ export const mergeSchemaExtension = <T extends Record<string, TableDefinition>, 
     validateIndexFields(merged);
     validateTableModes(merged);
     validateGlobalVectors(merged, mergedVectorIndexes);
+    validateRenames(merged, mergedVectorIndexes);
     validateThroughRelations(merged);
 
     return {

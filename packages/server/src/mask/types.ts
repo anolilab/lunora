@@ -96,8 +96,9 @@ export type MaskPolicies<Context = unknown> = Record<string, MaskColumns<Context
  * The verdict is compared to `true`, never evaluated for truthiness: returning
  * a claim (`auth.identity?.role`) rather than a decision is a DENIAL here, not
  * an unmasked read.
- * - `indexFields` closes the bare-index-scan / rank / geo position oracle (see
- * the `mask/middleware` module docblock's "Residual read-position oracles" section).
+ * - `indexFields` is what lets a masked table be read through an index at all: it closes the
+ * bare-index-scan / rank / geo position oracle and the page-cursor leak (see the `mask/middleware`
+ * module docblock's "Residual read-position oracles" section).
  */
 export interface MaskOptions<Context = unknown> {
     readonly bypass?: (context: MaskContext<Context>) => boolean;
@@ -114,8 +115,12 @@ export interface MaskOptions<Context = unknown> {
      * `withGeoIndex` / rank reads in three separate namespaces, so the same
      * index name can legally denote a different index per kind; a flat map
      * would let one kind's fields shadow another's for a colliding name.
-     * OPTIONAL and additive — omit it and behaviour is unchanged (the oracle
-     * stays open, exactly as before this option existed). Build it with
+     * Required to read a masked table through ANY index, and it must declare
+     * that index: a `withIndex` / `withGeoIndex` / rank read of a masked table
+     * whose index the map does not list (no map, a partial one, or one built
+     * from an older schema) throws `MASK_UNSUPPORTED`, because a page cursor or
+     * rank key over a masked column carries its raw value (and a forged cursor
+     * seeks by it). Reads of a table with no mask policy are unaffected. Build it with
      * `indexFieldsFromSchema` (exported from `@lunora/server`):
      * `mask(policies, { indexFields: indexFieldsFromSchema(schema) })`.
      */

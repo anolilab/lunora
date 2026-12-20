@@ -30,11 +30,13 @@ export type {
     PaginationResult,
     PaginationStatus,
     Preloaded,
+    QueryProvenance,
     ReturnOf,
     SubscriptionError,
     SubscriptionErrorCallback,
     Unsubscribe,
     UseQueryOptions,
+    UseQueryProvenanceOptions,
     User,
 } from "./types";
 export type { ActionHandle } from "./use-action";
@@ -80,6 +82,7 @@ export { useInfiniteQuery, usePaginatedQuery } from "./use-paginated-query";
 export type { HeartbeatReference, LeaveReference, ListPresentReference, UsePresenceOptions, UsePresenceResult } from "./use-presence";
 export { usePresence } from "./use-presence";
 export { subscribeToQuery, useQuery } from "./use-query";
+export { default as useQueryProvenance } from "./use-query-provenance";
 export type { UseRateLimitOptions, UseRateLimitResult } from "./use-rate-limit";
 export { useRateLimit } from "./use-rate-limit";
 export type { UseStreamOptions, UseStreamResult, UseStreamStatus } from "./use-stream";

@@ -5556,6 +5556,9 @@ importers:
       esbuild:
         specifier: catalog:build
         version: 0.28.2
+      fake-indexeddb:
+        specifier: catalog:test
+        version: 6.2.8
       jsdom:
         specifier: catalog:frontend
         version: 31.0.1(@noble/hashes@2.4.0)

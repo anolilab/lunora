@@ -307,6 +307,16 @@ describe("defineSchema(...).extend(...)", () => {
         expect(Object.keys(schema.tables)).toContain("billing_invoices");
     });
 
+    it("prefixes an extension table's .renamedFrom() with the key, since the old table was stored under the prefix too", () => {
+        expect.assertions(2);
+
+        const extension = defineSchemaExtension("audit", { tables: { entries: defineTable({ text: v.string() }).renamedFrom("log") } });
+        const schema = defineSchema({ todos: defineTable({ title: v.string() }) }).extend(extension);
+
+        expect(schema.tables.audit_entries.renamedFromTable).toBe("audit_log");
+        expect(extension.tables.entries.renamedFromTable).toBe("log");
+    });
+
     it("two extensions with the same key + table collide under the shared prefix", () => {
         expect.assertions(1);
 
