@@ -22388,7 +22388,8 @@ abstract class ShardDO {
 
     /**
      * End `userId`'s subscriptions to `call.key` on THIS DO and tell each connection which of its
-     * subscriptions ended; the connection itself stays open for its other topics.
+     * subscriptions ended; the connection itself stays open for its other topics, until it has seen more revokes than it may
+     * follow topics (see {@link ShardDO.endConnectionLiveGrants}).
      *
      * Each entry is removed before its frame is queued, so no publish can run between the two and
      * still reach a subscription the caller has already been told ended.

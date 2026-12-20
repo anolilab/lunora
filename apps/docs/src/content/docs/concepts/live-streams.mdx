@@ -249,7 +249,8 @@ const ended = await ctx.live.revoke(live.posts.post({ postId }), {
 none. It ends them on every transport the shard serves:
 
 - An SSE connection is sent a `revoked` event and stays open for the user's other
-  topics. A WebSocket subscription made with `LunoraClient.subscribeLiveTopic` has its
+  topics (a connection that has seen more revokes than it may follow topics, 64, is
+  ended, and its client reconnects). A WebSocket subscription made with `LunoraClient.subscribeLiveTopic` has its
   grant removed and is sent a `live_revoked` frame. A socket held by a relay is
   reached through the owner, which asks every relay that holds a grant. If one does
   not confirm, the revoke rejects with `LIVE_REVOKE_INCOMPLETE` (502) after the
@@ -266,8 +267,8 @@ Four things to know:
   `ctx.scheduler.runAfter(0, internal.x.revokeMember, args)`: the job is held until the
   commit, so a rolled-back removal revokes nothing.
 - **A subscribe racing the revoke can land after it.** Revoke ends the subscriptions
-  open now; it does not block new ones. The next reconnect runs `onSubscribe` again,
-  so `onSubscribe` must read the current membership and deny. A subscribe that was
+  open now. A new subscribe on a new connection is not blocked, and the next reconnect
+  runs `onSubscribe` again, so `onSubscribe` must read the current membership and deny. A subscribe that was
   already admitted and is still waiting on the shard for the stream to load is ended
   by the revoke with a 403, so it replays none of a retained topic's history. One still
   on its way to the shard is answered 404 when it arrives on the connection the revoke
