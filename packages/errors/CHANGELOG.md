@@ -1,3 +1,7 @@
+## @lunora/errors [1.0.0-alpha.112](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.111...@lunora/errors@1.0.0-alpha.112) (2026-12-20)
+
+- refactor(do)!: take a topic's retention from the worker's subscribe call (#2000)
+
 ## @lunora/errors [1.0.0-alpha.111](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.110...@lunora/errors@1.0.0-alpha.111) (2026-12-20)
 
 - feat(client): encrypt the persisted offline outbox and read cache at rest (#1991)

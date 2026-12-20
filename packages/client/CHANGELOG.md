@@ -1,3 +1,7 @@
+## @lunora/client [1.0.0-alpha.328](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.327...@lunora/client@1.0.0-alpha.328) (2026-12-20)
+
+- feat(client): report read-cache rows dropped under encryption (#2002)
+
 ## @lunora/client [1.0.0-alpha.327](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.326...@lunora/client@1.0.0-alpha.327) (2026-12-20)
 
 - feat(client): encrypt the persisted offline outbox and read cache at rest (#1991)

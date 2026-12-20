@@ -1,3 +1,7 @@
+## @lunora/observability [1.0.0-alpha.214](https://github.com/anolilab/lunora/compare/@lunora/observability@1.0.0-alpha.213...@lunora/observability@1.0.0-alpha.214) (2026-12-20)
+
+- fix(alerts): refuse stale alert actions and stop losing notifications after a failed start or a re-tag (#2001)
+
 ## @lunora/observability [1.0.0-alpha.213](https://github.com/anolilab/lunora/compare/@lunora/observability@1.0.0-alpha.212...@lunora/observability@1.0.0-alpha.213) (2026-12-20)
 
 - feat(do): requeue parked alerts, close removed rules, bound slow sinks (#1996)

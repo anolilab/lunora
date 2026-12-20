@@ -1,3 +1,7 @@
+## @lunora/platform-node [1.0.0-alpha.242](https://github.com/anolilab/lunora/compare/@lunora/platform-node@1.0.0-alpha.241...@lunora/platform-node@1.0.0-alpha.242) (2026-12-20)
+
+- refactor(do)!: take a topic's retention from the worker's subscribe call (#2000)
+
 ## @lunora/platform-node [1.0.0-alpha.241](https://github.com/anolilab/lunora/compare/@lunora/platform-node@1.0.0-alpha.240...@lunora/platform-node@1.0.0-alpha.241) (2026-12-20)
 
 - feat(live): keep recent messages on opt-in topics (#1988)

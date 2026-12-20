@@ -1,3 +1,7 @@
+## @lunora/studio [1.0.0-alpha.408](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.407...@lunora/studio@1.0.0-alpha.408) (2026-12-20)
+
+- fix(alerts): refuse stale alert actions and stop losing notifications after a failed start or a re-tag (#2001)
+
 ## @lunora/studio [1.0.0-alpha.407](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.406...@lunora/studio@1.0.0-alpha.407) (2026-12-20)
 
 - feat(do): requeue parked alerts, close removed rules, bound slow sinks (#1996)

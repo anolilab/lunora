@@ -1,3 +1,8 @@
+## @lunora/do [1.0.0-alpha.333](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.332...@lunora/do@1.0.0-alpha.333) (2026-12-20)
+
+- fix(alerts): refuse stale alert actions and stop losing notifications after a failed start or a re-tag (#2001)
+- refactor(do)!: take a topic's retention from the worker's subscribe call (#2000)
+
 ## @lunora/do [1.0.0-alpha.332](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.331...@lunora/do@1.0.0-alpha.332) (2026-12-20)
 
 - feat(do): requeue parked alerts, close removed rules, bound slow sinks (#1996)

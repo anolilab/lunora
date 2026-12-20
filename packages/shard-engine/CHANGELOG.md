@@ -1,3 +1,7 @@
+## @lunora/shard-engine [1.0.0-alpha.239](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.238...@lunora/shard-engine@1.0.0-alpha.239) (2026-12-20)
+
+- refactor(do)!: take a topic's retention from the worker's subscribe call (#2000)
+
 ## @lunora/shard-engine [1.0.0-alpha.238](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.237...@lunora/shard-engine@1.0.0-alpha.238) (2026-12-20)
 
 - feat(do): requeue parked alerts, close removed rules, bound slow sinks (#1996)

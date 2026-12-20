@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.488](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.487...@lunora/codegen@1.0.0-alpha.488) (2026-12-20)
+
+- refactor(do)!: take a topic's retention from the worker's subscribe call (#2000)
+
 ## @lunora/codegen [1.0.0-alpha.487](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.486...@lunora/codegen@1.0.0-alpha.487) (2026-12-20)
 
 - feat(live): keep recent messages on opt-in topics (#1988)
