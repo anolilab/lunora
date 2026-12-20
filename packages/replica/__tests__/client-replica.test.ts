@@ -981,3 +981,24 @@ describe("clientReplica erasing a retired partition", () => {
         await expect(replica.close()).resolves.toBeUndefined();
     });
 });
+
+describe("clientReplica table ownership", () => {
+    it("refuses a function whose table differs from a mirrored one only in letter case, which SQLite folds", () => {
+        expect.assertions(2);
+
+        const replica = connect(loggedStore().store, hostFor());
+
+        replica.register("a", { __lunoraRef: "todos:List" });
+
+        expect(() => {
+            replica.register("b", { __lunoraRef: "todos:list" });
+        }).toThrow("already holds");
+
+        // Once the first is released the name is free again, whatever its spelling.
+        replica.release("a");
+
+        expect(() => {
+            replica.register("b", { __lunoraRef: "todos:list" });
+        }).not.toThrow();
+    });
+});

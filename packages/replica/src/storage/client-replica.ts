@@ -19,6 +19,9 @@ interface Registration {
     sink?: { apply: (data: unknown) => void; dispose: () => void };
 }
 
+/** SQLite folds ASCII letter case in identifiers, so `fn_Todos` and `fn_todos` are one table: ownership is judged on the folded name. */
+const ownershipKey = (table: string): string => table.replaceAll(/[A-Z]/g, (letter) => letter.toLowerCase());
+
 /**
  * A client's local replica: one {@link ReplicaSession} per identity, fed the confirmed value of every
  * query that opted in with `mirror: true`.
@@ -90,7 +93,7 @@ class ClientReplica {
      */
     public register(key: string, functionRef: { __lunoraRef: string }, confirmedValue?: unknown): void {
         const table = deriveTableName(functionRef.__lunoraRef);
-        const owner = this.#keyByTable.get(table);
+        const owner = this.#keyByTable.get(ownershipKey(table));
 
         if (owner !== undefined && owner !== key) {
             throw new Error(
@@ -102,7 +105,7 @@ class ClientReplica {
 
         if (!this.#registrations.has(key)) {
             this.#registrations.set(key, { functionRef });
-            this.#keyByTable.set(table, key);
+            this.#keyByTable.set(ownershipKey(table), key);
             this.#attachSink(key);
         }
 
@@ -120,7 +123,7 @@ class ClientReplica {
         this.#pending.delete(key);
 
         if (registration !== undefined) {
-            this.#keyByTable.delete(deriveTableName(registration.functionRef.__lunoraRef));
+            this.#keyByTable.delete(ownershipKey(deriveTableName(registration.functionRef.__lunoraRef)));
         }
     }
 
