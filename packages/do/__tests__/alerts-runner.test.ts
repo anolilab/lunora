@@ -1,4 +1,4 @@
-import type { AlertRule, AlertsDefinition } from "@lunora/observability";
+import type { AlertDelivery, AlertRule, AlertsDefinition } from "@lunora/observability";
 import { appendRequestLogRows, buildRequestLogRow, defineAlerts, readAlertDeliveries, recordFunctionMetric } from "@lunora/observability";
 import type { SqlExec } from "@lunora/shard-engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -349,8 +349,8 @@ describe("alerts alarm tier", () => {
             expect(wake).toBeLessThanOrEqual(clock);
         });
 
-        it("cuts a send off at its own timeout and moves on to the next firing", async () => {
-            expect.assertions(5);
+        it("cuts a send off at its own timeout, and the rows after it go out in the next tick", async () => {
+            expect.assertions(7);
 
             const chat = vi.fn<AlertNotifyLike["chat"]>(async () => ok).mockImplementationOnce(() => new Promise<AlertNotifyReceipt>(() => {}));
             const runner = makeRunner(definition([issues]), { chat, webhook: vi.fn<AlertNotifyLike["webhook"]>(async () => ok) });
@@ -358,17 +358,65 @@ describe("alerts alarm tier", () => {
             twentyNewErrors(runner);
 
             const startedAt = clock;
-
-            await driveTick(runner.poll());
-
-            const [first, ...rest] = readAlertDeliveries(harness.sql).toSorted((left, right) => left.seq - right.seq);
+            const wake = await driveTick(runner.poll());
+            const bySeq = (): AlertDelivery[] => readAlertDeliveries(harness.sql).toSorted((left, right) => left.seq - right.seq);
+            const [first] = bySeq();
 
             expect(clock - startedAt).toBe(ALERTS_SEND_TIMEOUT_MS);
             expect(first).toMatchObject({ attempts: 1, lastError: expect.stringContaining("timed out"), parked: false });
             expect(first?.deliveredAt).toBeUndefined();
+            // No room for another whole send timeout: the tick ends, and the wake asks for the rest at once.
+            expect(wake).toBeLessThanOrEqual(clock);
+
+            await driveTick(runner.poll());
+
+            const [retrying, ...rest] = bySeq();
+
             expect(rest.every((delivery) => delivery.deliveredAt !== undefined)).toBe(true);
+            // The row that timed out waits out its own backoff.
+            expect(retrying?.nextAttemptAt).toBe(startedAt + 30_000);
             // Every send that finished in time cancelled its timer.
             expect(timers).toHaveLength(0);
+        });
+
+        it("sends every firing of a backlog exactly once through a healthy sink that takes 400 ms", async () => {
+            expect.assertions(4);
+
+            // A send that settles after 400 ms of the injected clock, as a real endpoint does.
+            const chat = vi.fn<AlertNotifyLike["chat"]>(
+                async () =>
+                    new Promise<AlertNotifyReceipt>((resolve) => {
+                        timers.push({
+                            at: clock + 400,
+                            fire: () => {
+                                resolve(ok);
+                            },
+                        });
+                    }),
+            );
+            const runner = makeRunner(definition([issues]), { chat, webhook: vi.fn<AlertNotifyLike["webhook"]>(async () => ok) });
+
+            twentyNewErrors(runner);
+
+            const durations: number[] = [];
+            let wake: number | undefined;
+
+            do {
+                const startedAt = clock;
+
+                // eslint-disable-next-line no-await-in-loop -- each tick starts from the clock the last one ended at
+                wake = await driveTick(runner.poll());
+                durations.push(clock - startedAt);
+            } while (wake !== undefined && durations.length < 10);
+
+            const deliveries = readAlertDeliveries(harness.sql);
+
+            // A row begun with too little budget left would have been cut off at a fraction of its 400 ms, spent
+            // an attempt and been sent again: every firing goes out once, with no attempt that did not deliver.
+            expect(chat).toHaveBeenCalledTimes(20);
+            expect(deliveries.every((delivery) => delivery.attempts === 1 && delivery.deliveredAt !== undefined)).toBe(true);
+            expect(durations.length).toBeGreaterThan(1);
+            expect(Math.max(...durations)).toBeLessThanOrEqual(ALERTS_DELIVERY_BUDGET_MS);
         });
     });
 
@@ -403,12 +451,17 @@ describe("alerts alarm tier", () => {
         const after = notifyFake();
 
         clock += 30_000;
-        // The app was redeployed without that rule.
-        await makeRunner(definition([{ kind: "issue", name: "other", severity: "low" }]), after.notify).poll();
+
+        // The app was redeployed without that rule: the new instance closes it as it starts.
+        const redeployed = makeRunner(definition([{ kind: "issue", name: "other", severity: "low" }]), after.notify);
+
+        redeployed.register();
+        await redeployed.poll();
 
         expect(failing.chat).toHaveBeenCalledTimes(1);
         expect(after.chat).not.toHaveBeenCalled();
-        expect(readAlertDeliveries(harness.sql)[0]?.deliveredAt).toBeDefined();
+        // Closed as dropped, not marked delivered: the record says it was never sent.
+        expect(readAlertDeliveries(harness.sql)[0]).toMatchObject({ dropped: true });
     });
 
     it("notifies for the first error of a fresh shard, and stays silent for a backlog that predates the rule", async () => {

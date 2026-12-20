@@ -23,7 +23,8 @@ const ALERTS_TICK_INTERVAL_MS = 60_000;
  * re-armed once it returns, so a slow sink delays every other tier (the 2 s global-shape poll, the TTL sweep,
  * the schedule outbox) by up to this. 5 s is two and a half global polls: a visible hiccup for a sink that is
  * down, where the unbounded tick could take the alarm for a minute and a half (20 rows, 5 s per channel).
- * Rows not started when it runs out stay due and the alarm is re-armed for them at once.
+ * Rows not started when it runs out stay due and the alarm is re-armed for them at once. A row is started only
+ * while a whole {@link ALERTS_SEND_TIMEOUT_MS} still fits, so the budget is also the worst case.
  */
 const ALERTS_DELIVERY_BUDGET_MS = 5000;
 
@@ -253,7 +254,9 @@ class AlertsRunner {
                 sql,
                 async (firing) => this.send(firing, deadline),
                 now,
-                () => this.host.now() < deadline,
+                // A row starts only while a whole send timeout still fits: a row begun with 100 ms left would cut
+                // a healthy sink off at 100 ms, spend an attempt on it and send the firing again 30 s later.
+                () => this.host.now() + ALERTS_SEND_TIMEOUT_MS <= deadline,
             );
 
             if (report.delivered + report.failed > 0) {
