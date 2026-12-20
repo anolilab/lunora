@@ -3,6 +3,7 @@ import { webcrypto } from "node:crypto";
 import type { PersistenceEncryption } from "@lunora/client";
 import { OutboxDeclinedError } from "@lunora/client";
 import type { OfflineExecutor } from "@tanstack/offline-transactions";
+import { LocalStorageAdapter } from "@tanstack/offline-transactions";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createExecutorOutboxSink, defineCollections } from "../src";
@@ -325,6 +326,61 @@ describe("encrypted durable outbox", () => {
         await expect(reader.get("tx:1")).resolves.toBeNull();
         expect(onUnreadable).toHaveBeenCalledWith("tx:1");
         expect(storedRows()).toStrictEqual([]);
+    });
+
+    it("does not make a row deletable when this tab leads again after the boot restoration", async () => {
+        let current = await generateKey();
+        const onUnreadable = vi.fn<(storageKey: string) => void>();
+        const { leaderElection, storage: adapter } = createEncryptedOutboxStorage({ encryption: { getKey: async () => current }, onUnreadable });
+        const value = JSON.stringify({ metadata: {} });
+
+        await adapter.set("tx:1", value);
+        await leaderElection.requestLeadership();
+        await adapter.keys();
+
+        await expect(adapter.get("tx:1")).resolves.toBe(value);
+
+        // The write is now in flight in the executor's memory. This tab loses leadership and wins it back, and the
+        // executor lists the outbox again; the key was rotated meanwhile, so the row does not open.
+        leaderElection.releaseLeadership();
+        current = await generateKey();
+
+        await expect(leaderElection.requestLeadership()).resolves.toBe(true);
+
+        await adapter.keys();
+
+        await expect(adapter.get("tx:1")).rejects.toBeInstanceOf(Error);
+        expect(onUnreadable).not.toHaveBeenCalled();
+        expect(storedRows()).toHaveLength(1);
+    });
+
+    it("keeps the restoration owed when its listing fails, and cleans up on the next leadership gain", async () => {
+        const key = await generateKey();
+        const sealWith = async (sealing: Key, name: string) => {
+            const { storage: writer } = createEncryptedOutboxStorage({ encryption: { getKey: async () => sealing }, onUnreadable: () => undefined });
+
+            await writer.set(name, JSON.stringify({ metadata: {} }));
+        };
+        const onUnreadable = vi.fn<(storageKey: string) => void>();
+        const { leaderElection, storage: reader } = createEncryptedOutboxStorage({ encryption: { getKey: async () => key }, onUnreadable });
+
+        await sealWith(await generateKey(), "tx:1");
+        await sealWith(key, "tx:2");
+        await leaderElection.requestLeadership();
+
+        // The first listing, the boot restoration, fails: no row was restored. IndexedDB rejects a failed listing;
+        // the localStorage adapter used here reports it as empty, so the rejection is injected.
+        vi.spyOn(LocalStorageAdapter.prototype, "keys").mockRejectedValueOnce(new Error("storage unavailable"));
+
+        await expect(reader.keys()).rejects.toThrow("storage unavailable");
+
+        leaderElection.releaseLeadership();
+        await leaderElection.requestLeadership();
+
+        await expect(reader.keys()).resolves.toStrictEqual(["tx:1", "tx:2"]);
+        await expect(reader.get("tx:1")).resolves.toBeNull();
+        await expect(reader.get("tx:2")).resolves.toBe(JSON.stringify({ metadata: {} }));
+        expect(onUnreadable).toHaveBeenCalledExactlyOnceWith("tx:1");
     });
 
     it("leaves a stored row alone when the outbox is listed again after boot and the provider rejects", async () => {

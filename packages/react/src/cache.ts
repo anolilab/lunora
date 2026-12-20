@@ -456,13 +456,13 @@ class LunoraSubscriptionRegistry {
             }
         }
 
-        entry.clients.set(queryClient, (entry.clients.get(queryClient) ?? 0) + 1);
+        // The opener's subscription carries the pushes for every consumer of the key, so a later one's window cannot
+        // reach the client through it. A joiner holds a subscription of its own that ignores the values, and the
+        // client applies the one rule it applies to every adapter: the longest window asked for wins, and a consumer
+        // that names none counts as the client's own, whichever mounted first. Taken before the count, so a refusal leaves none.
+        const releaseJoin = isOpening ? undefined : this.client.subscribe(function_, args, () => {}, { keepWarmMs: options.keepWarmMs, shardKey });
 
-        // One client subscription serves every consumer of the key, so a later one's window cannot reach it through
-        // `subscribe`: lengthen the window the query leaves behind instead, so the longest asked for wins whoever mounted first.
-        if (!isOpening && options.keepWarmMs !== undefined && options.keepWarmMs > 0) {
-            this.client.preload(function_, args, { keepWarmMs: options.keepWarmMs, shardKey });
-        }
+        entry.clients.set(queryClient, (entry.clients.get(queryClient) ?? 0) + 1);
 
         // A client joining an entry that already holds a value gets it now: the push
         // that produced it went only to the clients attached at the time.
@@ -491,6 +491,7 @@ class LunoraSubscriptionRegistry {
             }
 
             detached = true;
+            releaseJoin?.();
 
             // `entries.get(key)` is read again because a sibling detach may have
             // already torn the entry down.

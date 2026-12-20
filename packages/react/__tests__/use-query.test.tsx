@@ -144,7 +144,9 @@ describe("useQuery", () => {
         });
 
         expect(mock.query).toHaveBeenCalledTimes(1);
-        expect(mock.subscribe).toHaveBeenCalledTimes(1);
+        // The second reader's own client subscription only carries its keep-warm window; the client holds both on one
+        // wire subscription (see use-query-keep-warm.test.tsx).
+        expect(mock.subscribe).toHaveBeenCalledTimes(2);
     });
 
     it("does not re-subscribe when a re-render produces an equal-but-new args object", async () => {

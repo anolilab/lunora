@@ -979,7 +979,7 @@ describe("claims change and follower tabs", () => {
      * A leader whose reauth is answered with a claims change; `subscribed` says whether it still holds the subscription when that happens.
      * Each broadcast is returned as its key, its data and its `blank` marker.
      */
-    const retiredClaimsBroadcasts = async (subscribed: boolean): Promise<[key: string, data: unknown, blank: unknown][]> => {
+    const retiredClaimsBroadcasts = async (subscribed: boolean, keepWarmMs?: number): Promise<[key: string, data: unknown, blank: unknown][]> => {
         vi.spyOn(TabCoordinator.prototype, "isLeader").mockReturnValue(true);
 
         const calls: [key: string, data: unknown, blank: unknown][] = [];
@@ -1002,6 +1002,7 @@ describe("claims change and follower tabs", () => {
             crossTabSync: true,
             fetch: fetchMock,
             heartbeatIntervalMs: 0,
+            keepWarmMs,
             url: "http://app.test",
             WebSocket,
         });
@@ -1046,6 +1047,17 @@ describe("claims change and follower tabs", () => {
         const calls = await retiredClaimsBroadcasts(false);
 
         expect(calls.map(([key]) => key)).toContain(CLAIMS_RETIRED);
+    });
+
+    it("blanks a query the leader holds only warm, which the eviction retires before the blanks go out", async () => {
+        expect.assertions(2);
+
+        // The leader's own warm entry is gone once the claims retire, but a follower may mirror it or still show it.
+        const calls = await retiredClaimsBroadcasts(false, 600_000);
+        const blanks = calls.filter(([key, , blank]) => key !== CLAIMS_RETIRED && blank === true);
+
+        expect(blanks).toHaveLength(1);
+        expect(blanks[0]?.[1]).toBeUndefined();
     });
 });
 

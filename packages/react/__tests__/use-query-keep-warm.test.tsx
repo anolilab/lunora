@@ -109,4 +109,48 @@ describe("useQuery keepWarmMs", () => {
 
         client.close();
     });
+
+    it("sends one subscribe frame for several readers of a query, and one unsubscribe once the last has left", async () => {
+        expect.hasAssertions();
+
+        const client = fixture.makeClient() as unknown as LunoraClient;
+        const view = render(tree(client, 0, 0));
+
+        fixture.open();
+
+        expect(subscribes()).toBe(1);
+
+        view.unmount();
+
+        expect(unsubscribes()).toBe(1);
+
+        client.close();
+    });
+
+    it.each<[string, number | undefined, number | undefined]>([
+        ["the reader that opted out mounted first", 0, undefined],
+        ["the reader that opted out mounted last", undefined, 0],
+    ])("counts a reader that names no window as the client's own, whichever mounted first: %s", async (_name, first, second) => {
+        expect.hasAssertions();
+
+        const client = fixture.makeClient(undefined, { client: { keepWarmMs: WINDOW_MS } }) as unknown as LunoraClient;
+        const view = render(
+            <LunoraProvider client={client}>
+                <Reader keepWarmMs={first} />
+                <Reader keepWarmMs={second} />
+            </LunoraProvider>,
+        );
+
+        fixture.open();
+        view.unmount();
+        vi.advanceTimersByTime(WINDOW_MS - 1);
+
+        expect(unsubscribes()).toBe(0);
+
+        vi.advanceTimersByTime(1);
+
+        expect(unsubscribes()).toBe(1);
+
+        client.close();
+    });
 });

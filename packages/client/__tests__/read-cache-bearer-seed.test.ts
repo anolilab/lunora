@@ -197,7 +197,12 @@ describe("durable read cache on a bearer-token reload", () => {
         client.setAuthToken("tok-refreshed", "user-1");
 
         expect(seeded).toStrictEqual([{ _id: "t1", text: "cached row" }]);
-        expect(client.peekActiveQuerySnapshot("todos.list", {})).toStrictEqual({ answered: true, present: true, value: [{ _id: "t1", text: "cached row" }] });
+        expect(client.peekActiveQuerySnapshot("todos.list", {})).toStrictEqual({
+            answered: true,
+            awaitingSnapshot: false,
+            present: true,
+            value: [{ _id: "t1", text: "cached row" }],
+        });
 
         client.close();
     });
@@ -304,7 +309,12 @@ describe("durable read cache on a bearer-token reload", () => {
         });
 
         expect(second).toStrictEqual([{ _id: "t1", text: "cached row" }]);
-        expect(client.peekActiveQuerySnapshot("todos.list", {})).toStrictEqual({ answered: true, present: true, value: [{ _id: "t1", text: "cached row" }] });
+        expect(client.peekActiveQuerySnapshot("todos.list", {})).toStrictEqual({
+            answered: true,
+            awaitingSnapshot: false,
+            present: true,
+            value: [{ _id: "t1", text: "cached row" }],
+        });
 
         client.close();
     });

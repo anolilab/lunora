@@ -3404,13 +3404,15 @@ class LunoraClient {
         functionPath: string,
         args: Record<string, unknown>,
         shardKey?: string,
-    ): { answered: boolean; present: boolean; value: unknown } {
+    ): { answered: boolean; awaitingSnapshot: boolean; present: boolean; value: unknown } {
         const key = SubscriptionRegistry.key(functionPath, args, shardKey);
         const state = this.subscriptions.get(key);
 
         return {
             // False for a subscription holding no answer: never answered, or blanked by a cold reconnect. Its `value` is then absence, not evidence.
             answered: state !== undefined && (state.lastValue !== undefined || state.ack === "acked" || state.valueReceived),
+            // A `resnapshot` marked `value` stale: a new consumer is not handed it (see `replayableValue`), but a write precondition still compares against it.
+            awaitingSnapshot: state?.awaitingSnapshot === true,
             present: state !== undefined,
             value: state?.lastValue,
         };
@@ -5112,6 +5114,10 @@ class LunoraClient {
                 }
             },
             claimsRetired: () => {
+                // A warm query holds a value read under the claims just retired and has no consumer to withdraw it from; a remount reads it as complete.
+                this.dropWarmQueries();
+                // Dropping it handed its seed back here, and no blank can name an entry nothing subscribes to: what was read under the retired claims must not seed the next consumer.
+                this.hydratedQueryCache.clear();
                 this.replica?.identityRetired();
             },
             computeStatus: () => this.computeStatus(),
@@ -11035,6 +11041,9 @@ class LunoraClient {
      * kept: they carry no read data, and the server authorizes each under the new claims when it replays.
      */
     private retireChangedClaims(): void {
+        // Taken before the eviction, which retires the warm entries: a follower may hold or mirror a query the leader kept only warm.
+        const held = this.tabCoordinator?.isLeader() ? this.subscriptions.all().map((state) => SubscriptionRegistry.keyOf(state)) : [];
+
         this.clearQueryCacheForIdentityChange();
         this.evictPreviousIdentitySession();
 
@@ -11044,16 +11053,8 @@ class LunoraClient {
             // First, and whatever the leader still subscribes to: a follower's replica holds tables of queries the leader no longer has.
             this.tabCoordinator.broadcastClaimsRetired(this.identityFingerprint());
 
-            for (const state of this.subscriptions.all()) {
-                this.tabCoordinator.broadcastSubscriptionData(
-                    SubscriptionRegistry.keyOf(state),
-                    undefined,
-                    undefined,
-                    undefined,
-                    this.identityFingerprint(),
-                    undefined,
-                    true,
-                );
+            for (const key of held) {
+                this.tabCoordinator.broadcastSubscriptionData(key, undefined, undefined, undefined, this.identityFingerprint(), undefined, true);
             }
         }
     }

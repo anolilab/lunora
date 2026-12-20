@@ -421,6 +421,25 @@ const provenanceStaysCompleteAcrossAReconnect = async (driver: AdapterDriver): P
     }
 };
 
+// The provenance primitive asks for no window, so beside a reader that opted out of keeping the query warm the
+// shared subscription must end with the last of them: a provenance that counted the client's own window would
+// hold the query for it.
+const provenanceAsksForNoKeepWarmWindow = async (driver: AdapterDriver): Promise<void> => {
+    const fixture = createProvenanceFixture();
+    const client = fixture.makeClient(undefined, { client: { keepWarmMs: 600_000 } });
+    const reader = driver.query(client, QUERY, {}, { keepWarmMs: 0 });
+    const provenance = driver.provenance(client, QUERY, {});
+
+    fixture.open();
+
+    reader.dispose();
+    provenance.dispose();
+
+    expect((fixture.socket()?.frames() ?? []).filter((frame) => frame.type === "unsubscribe")).toHaveLength(1);
+
+    client.close();
+};
+
 const provenanceOfSkipHoldsNothing = async (driver: AdapterDriver): Promise<void> => {
     const fixture = createProvenanceFixture();
     const client = fixture.makeClient(await fixture.savedCache());
@@ -526,6 +545,7 @@ const scenarios: Scenario[] = [
     { name: "presence holders of different sessions leave independently", run: presenceSessionsLeaveIndependently },
     { name: "provenance is loading, then complete once a server frame answers", run: provenanceStartsLoadingAndCompletesOnAnAnswer },
     { name: "provenance is cached from a seeded read cache, then complete after a frame", run: provenanceIsCachedFromTheReadCacheUntilAnAnswer },
+    { name: "provenance asks for no keep-warm window, so a reader that opted out unsubscribes at once", run: provenanceAsksForNoKeepWarmWindow },
     { name: "provenance of a skipped query is loading and opens no socket", run: provenanceOfSkipHoldsNothing },
     { name: "provenance stays complete when the socket drops and reconnects", run: provenanceStaysCompleteAcrossAReconnect },
     { name: "presence heartbeats once when its shard's connection is open again, and not after dispose", run: presenceRejoinsOnReconnect },

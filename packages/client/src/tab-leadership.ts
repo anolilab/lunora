@@ -2,7 +2,7 @@ import type { ConnectionStatus } from "./connection-state";
 import { dropConfirmedLayers, refoldSubscription } from "./optimistic-layers";
 import type { ShapeSubscriptionState } from "./shape-state";
 import type { SubscriptionError, SubscriptionState } from "./subscription";
-import { fanSubscriptionError, setSubscriptionAck } from "./subscription";
+import { fanSubscriptionError, setSubscriptionAck, SubscriptionRegistry } from "./subscription";
 import { advanceWatermark, commitDataFrame, fanCheckpoints, isForeignStamp, isLiveTransition } from "./subscription-frames";
 
 /**
@@ -215,18 +215,6 @@ export const onLeaderClaimAnswered = (host: TabLeadershipHost): void => {
 };
 
 /**
- * The leader retired the claims, whether or not it still subscribes to anything. Rows this tab mirrored for a function
- * it has since dropped were read under those claims too, and no per-key blank would ever name their table.
- */
-export const onFollowerClaimsRetired = (host: TabLeadershipHost, identity: string | null | undefined): void => {
-    if (isForeignStamp(identity, host.identityFingerprint())) {
-        return;
-    }
-
-    host.claimsRetired();
-};
-
-/**
  * The leader broadcast a value for `key`. The follower takes it as its own authoritative
  * base, releases any optimistic layer that the cursor now confirms, and re-folds what
  * remains. It does not persist the value, advance a watermark, or fan out checkpoints:
@@ -397,4 +385,22 @@ export const onFollowerSubscriptionSettled = (
     }
 
     fanCheckpoints(state);
+};
+
+/**
+ * The leader retired the claims, whether or not it still subscribes to anything. Rows this tab mirrored for a function
+ * it has since dropped were read under those claims too, and no per-key blank would ever name their table.
+ */
+export const onFollowerClaimsRetired = (host: TabLeadershipHost, identity: string | null | undefined): void => {
+    if (isForeignStamp(identity, host.identityFingerprint())) {
+        return;
+    }
+
+    host.claimsRetired();
+
+    // The leader names only the keys it still holds. A subscription it no longer holds keeps what it read under the retired claims, and nothing
+    // would withdraw it: blank what is left, and the leader's reseed refills what it does hold.
+    for (const state of host.activeSubscriptions()) {
+        onFollowerSubscriptionData(host, SubscriptionRegistry.keyOf(state), undefined, undefined, undefined, identity, undefined, true);
+    }
 };

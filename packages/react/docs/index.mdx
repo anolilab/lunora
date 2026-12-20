@@ -658,7 +658,7 @@ Options for `useQuery`, `useSubscription` and `useSuspenseQuery`. `onError` rece
 
 **Type:** `<F extends FunctionReference>(function_: F, args: ArgsOf<F>, options?: UseQueryOptions) => ReturnOf<F>`
 
-Subscribes to a query inside a `<Suspense>` boundary and returns the value directly. The component suspends until the first value arrives, so the return is never `undefined`. There is no `"skip"`; use `useQuery` for a query that may not run.
+Subscribes to a query inside a `<Suspense>` boundary and returns the value directly. The component suspends until the first value arrives, so the return is never `undefined`. A value the client already holds, from the durable read cache or a warm or preloaded subscription, renders at once without suspending. There is no `"skip"`; use `useQuery` for a query that may not run.
 
 #### `useSubscription`
 
