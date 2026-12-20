@@ -37,6 +37,10 @@ const useLocalRows = ({ args, argsKey, client, function_, onError, shardKey, ski
         onErrorRef.current = onError;
     });
 
+    const reportError: SubscriptionErrorCallback = (error) => {
+        onErrorRef.current?.(error);
+    };
+
     const active = source !== "network" && !skipped;
     // Content hash of the query identity, as `useQuerySubscription` keys its subscription: a fresh `args` object does not rebuild the store.
     const identity = `${function_.__lunoraRef}\u0000${argsKey}\u0000${shardKey ?? "\u0001"}\u0000${source}`;
@@ -47,12 +51,8 @@ const useLocalRows = ({ args, argsKey, client, function_, onError, shardKey, ski
             active
                 ? createLocalRows(client, {
                       args,
-                      functionRef: function_,
-                      onError: (error) => {
-                          onErrorRef.current?.(error);
-                      },
-                      // The network hook of `"local-then-network"` already reports the server's errors for the query.
-                      reportSubscriptionErrors: source === "local",
+                      fn: function_,
+                      onError: reportError,
                       shardKey,
                   })
                 : INERT_LOCAL_ROWS,

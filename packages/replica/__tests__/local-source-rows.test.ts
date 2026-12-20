@@ -62,7 +62,7 @@ describe("local source rows over the real replica", () => {
         expect.assertions(3);
 
         const { client, sockets } = connect();
-        const rows = createLocalRows(client, { args: {}, functionRef: LIST, reportSubscriptionErrors: true });
+        const rows = createLocalRows(client, { args: {}, fn: LIST });
         const seen: unknown[] = [];
         const stop = rows.subscribe(() => {
             seen.push(rows.getSnapshot());
@@ -103,7 +103,7 @@ describe("local source rows over the real replica", () => {
         expect.assertions(4);
 
         const { client, sockets } = connect();
-        const rows = createLocalRows(client, { args: {}, functionRef: LIST, reportSubscriptionErrors: true });
+        const rows = createLocalRows(client, { args: {}, fn: LIST });
         const stop = rows.subscribe(() => undefined);
 
         expect(rows.getSnapshot()).toBeUndefined();
@@ -137,7 +137,7 @@ describe("local source rows over the real replica", () => {
         expect.assertions(2);
 
         const { client, sockets } = connect();
-        const single = createLocalRows(client, { args: {}, functionRef: LIST, reportSubscriptionErrors: true });
+        const single = createLocalRows(client, { args: {}, fn: LIST });
         const stop = single.subscribe(() => undefined);
 
         const socket = sockets[0] as HarnessSocket;
@@ -173,11 +173,10 @@ describe("local source rows over the real replica", () => {
         const errors: string[] = [];
         const rows = createLocalRows(client, {
             args: {},
-            functionRef: LIST,
+            fn: LIST,
             onError: (error) => {
                 errors.push(error.message);
             },
-            reportSubscriptionErrors: true,
         });
 
         closers.push(() => {

@@ -1,17 +1,19 @@
-import type { LunoraClient } from "@lunora/client";
+import type { FunctionReference, LunoraClient } from "@lunora/client";
 import { act, render } from "@testing-library/react";
 import type { ReactNode } from "react";
 
 import type { AdapterDriver, Mounted } from "../../client/__tests__/lib/adapter-scenarios";
 import { PRESENCE } from "../../client/__tests__/lib/adapter-scenarios";
-import type { LunoraProvider, useMutation, usePresence, useQuery, useSubscription } from "../src";
+import type { LunoraProvider, useMutation, usePresence, useSubscription } from "../src";
 
 /** The hooks a driver needs — taken as a parameter so `@lunora/react-native`'s barrel can be driven the same way. */
 interface ReactHooks {
     LunoraProvider: typeof LunoraProvider;
     useMutation: typeof useMutation;
     usePresence: typeof usePresence;
-    useQuery: typeof useQuery;
+    // Structural, not `typeof useQuery`: the barrel of `@lunora/react-native` reads the built declarations, whose `QueryValue` is not
+    // the alias this source resolves, and two copies of a conditional type are not assignable to each other.
+    useQuery: (function_: FunctionReference, args: Record<string, unknown>, options?: { shardKey?: string }) => unknown;
     useSubscription: typeof useSubscription;
 }
 

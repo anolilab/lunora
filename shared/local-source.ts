@@ -70,25 +70,24 @@ interface LocalSourceClient {
         functionRef: { __lunoraRef: string },
         args: Record<string, unknown>,
         callback: (data: unknown) => void,
-        options?: { mirror?: boolean; onError?: (error: { message: string }) => void; shardKey?: string },
+        options?: { mirror?: boolean; shardKey?: string },
     ) => () => void;
     subscribeLocal: (listener: () => void) => () => void;
 }
 
-interface LocalRowsInput {
+/** What the binding for a query hands the replica: the query, and who to tell when the replica refuses it. */
+interface LocalQuery {
     args: Record<string, unknown>;
-    functionRef: { __lunoraRef: string };
+    fn: { __lunoraRef: string };
     /** Told when the replica refuses the query (another argument set of the function is already mirrored, or no `localReplica`). */
     onError?: (error: { message: string }) => void;
-    /** Whether the subscription the replica rides on also reports the server's errors for it: `"local"` has no other hook doing it. */
-    reportSubscriptionErrors: boolean;
     shardKey?: string;
 }
 
 /** A read of the mirrored rows that a framework binds to its own reactive primitive. */
-interface LocalRowsStore<R> {
+interface LocalRowsStore {
     /** The rows, or `undefined` while they cannot be read (replica not open yet, no row mirrored yet, no replica, server). The same array until something changed. */
-    getSnapshot: () => R[] | undefined;
+    getSnapshot: () => unknown[] | undefined;
     /** Opts the query into the replica and listens for changes to it; the returned function undoes both. */
     subscribe: (listener: () => void) => () => void;
 }
@@ -99,96 +98,95 @@ const localTableName = (functionRef: string): string => `fn_${functionRef.replac
 const noop = (): void => {};
 
 /** What a hook that does not read locally binds to, so its hooks stay unconditional. */
-const INERT_LOCAL_ROWS: LocalRowsStore<never> = { getSnapshot: () => undefined, subscribe: () => noop };
+const INERT_LOCAL_ROWS: LocalRowsStore = { getSnapshot: () => undefined, subscribe: () => noop };
 
 /**
  * The value a hook returns: the one place `source` decides between the two values. A hook returns
  * only this value, so where it came from can be reported later without changing a return shape.
  */
-const resolveSourceValue = <N, L>(source: QuerySource, network: N | undefined, local: L | undefined): L | N | undefined => {
-    if (source === "network") {
-        return network;
-    }
+const resolveSourceValue = <N, L>(source: QuerySource, network: N | undefined, local: L | undefined): L | N | undefined =>
+    source !== "local" && (source === "network" || network !== undefined) ? network : local;
 
-    if (source === "local") {
-        return local;
+/**
+ * "Cannot know" is `undefined`, never an empty list: the replica is still opening, the identity is not known, the
+ * table is not created yet, or the client has no `localReplica`. A real "no rows" is the empty array.
+ */
+const readRows = (client: LocalSourceClient, { fn }: LocalQuery): unknown[] | undefined => {
+    try {
+        return client.localQuery(`SELECT * FROM \`${localTableName(fn.__lunoraRef)}\``);
+    } catch {
+        return undefined;
     }
+};
 
-    return network === undefined ? local : network;
+/**
+ * Opts the query into the replica and listens to it. `undefined` when the replica refuses it, after telling `onError`.
+ * The opt-in comes first: a client with no replica, or a function already mirrored with other arguments, throws there,
+ * and both methods answer to the same replica, so the listener cannot throw once the opt-in has not.
+ */
+const openMirror = (client: LocalSourceClient, query: LocalQuery, onChange: () => void): (() => void) | undefined => {
+    try {
+        const release = client.subscribe(query.fn, query.args, noop, { mirror: true, shardKey: query.shardKey });
+        const stop = client.subscribeLocal(onChange);
+
+        return () => {
+            stop();
+            release();
+        };
+    } catch (error) {
+        query.onError?.({ message: (error as Error).message });
+
+        return undefined;
+    }
 };
 
 // Not generic: `<R>(…) =>` is read as JSX by the React build's Babel pass over this file. Callers type the rows they bind.
-const createLocalRows = (client: LocalSourceClient, input: LocalRowsInput): LocalRowsStore<unknown> => {
-    const sql = `SELECT * FROM \`${localTableName(input.functionRef.__lunoraRef).replaceAll("`", "``")}\``;
+const createLocalRows = (client: LocalSourceClient, query: LocalQuery): LocalRowsStore => {
     let rows: unknown[] | undefined;
     let fresh = false;
-
-    const read = (): unknown[] | undefined => {
-        if (!fresh) {
-            try {
-                rows = client.localQuery(sql);
-            } catch {
-                // The replica is still opening, the identity is not known, the table is not created yet, or the client has
-                // no `localReplica`: "cannot know", which must not read as the empty table a real "no rows" answers with.
-                rows = undefined;
-            }
-
-            fresh = true;
-        }
-
-        return rows;
-    };
+    let refused = false;
 
     return {
-        getSnapshot: read,
+        getSnapshot: () => {
+            if (!fresh) {
+                rows = refused ? undefined : readRows(client, query);
+                fresh = true;
+            }
+
+            return rows;
+        },
         subscribe: (listener) => {
-            const stale = (): void => {
+            const stop = openMirror(client, query, () => {
                 fresh = false;
                 listener();
-            };
-
-            let release = noop;
-
-            try {
-                release = client.subscribe(input.functionRef, input.args, noop, {
-                    mirror: true,
-                    onError: input.reportSubscriptionErrors ? input.onError : undefined,
-                    shardKey: input.shardKey,
-                });
-            } catch (error) {
-                input.onError?.({ message: error instanceof Error ? error.message : String(error) });
-            }
-
-            let stopListening = noop;
-
-            try {
-                stopListening = client.subscribeLocal(stale);
-            } catch {
-                // No `localReplica` on this client: nothing will ever be readable, which `read` already says.
-            }
+            });
 
             // The replica may have opened between the render that read the snapshot and now.
             fresh = false;
+            refused = stop === undefined;
 
-            return () => {
-                stopListening();
-                release();
-            };
+            return stop ?? noop;
         },
     };
 };
 
 /** {@link createLocalRows} for a framework that holds its own state: calls `onRows` now and after every change; returns the teardown. */
-const watchLocalRows = (client: LocalSourceClient, input: LocalRowsInput, onRows: (rows: unknown[] | undefined) => void): (() => void) => {
-    const store = createLocalRows(client, input);
-    const stop = store.subscribe(() => {
-        onRows(store.getSnapshot());
-    });
+const watchLocalRows = (client: LocalSourceClient, query: LocalQuery, onRows: (rows: unknown[] | undefined) => void): (() => void) => {
+    const read = (): void => {
+        onRows(readRows(client, query));
+    };
+    const stop = openMirror(client, query, read);
 
-    onRows(store.getSnapshot());
+    if (stop === undefined) {
+        onRows(undefined);
+
+        return noop;
+    }
+
+    read();
 
     return stop;
 };
 
-export type { LocalRow, LocalRowsInput, LocalRowsOf, LocalRowsStore, LocalSourceClient, LocalValue, QuerySource, QueryValue };
+export type { LocalQuery, LocalRow, LocalRowsOf, LocalRowsStore, LocalSourceClient, LocalValue, QuerySource, QueryValue };
 export { createLocalRows, INERT_LOCAL_ROWS, localTableName, resolveSourceValue, watchLocalRows };

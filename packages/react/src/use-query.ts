@@ -55,7 +55,8 @@ const useQuery = <F extends FunctionReference, S extends QuerySource = "network"
 
     const skipped = args === "skip";
     const argsRecord = skipped ? {} : (args as Record<string, unknown>);
-    // `"local"` never returns the network value, so the TanStack read is off; the subscription that feeds the replica is `useLocalRows`'.
+    // `"local"` never returns the network value, so the TanStack read is off. The subscription stays: it feeds the replica
+    // and is where the server's errors for the query are reported, in every mode.
     const networkOff = skipped || source === "local";
 
     // Canonicalise the args once per render: the queryKey, the hydrated-cache
@@ -129,7 +130,7 @@ const useQuery = <F extends FunctionReference, S extends QuerySource = "network"
     );
     /* eslint-enable @tanstack/query/exhaustive-deps */
 
-    useQuerySubscription({ args: argsRecord, argsKey, client, function_, onError, queryClient, queryKey, shardKey, skipped: networkOff });
+    useQuerySubscription({ args: argsRecord, argsKey, client, function_, onError, queryClient, queryKey, shardKey, skipped });
 
     const localRows = useLocalRows({ args: argsRecord, argsKey, client, function_, onError, shardKey, skipped, source });
 
