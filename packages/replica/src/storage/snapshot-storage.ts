@@ -7,12 +7,9 @@ import type { ByteStore, ReplicaOpenOptions, ReplicaSession, ReplicaStorage, Sna
 const partitionName = (identity: string | null): string => `lunora-replica-${identity === null ? "anon" : `u-${encodeURIComponent(identity)}`}.sqlite`;
 
 /**
- * Name of the marker that says a partition was retired and its erase may not have finished. A second, tiny name in the
- * same store: it is written before the erase starts, so it survives the failure of the erase itself, and cleared only
- * after the erase succeeded.
+ * The marker a partition carries while its erase may not have finished, a second tiny name in the same store. It is
+ * written before the erase starts, so it survives the failure of the erase itself, and cleared only after the erase succeeded.
  */
-const retiredName = (name: string): string => `${name}.retired`;
-
 const RETIRED_MARK = new Uint8Array([1]);
 
 /**
@@ -67,7 +64,7 @@ const createSnapshotStorage = (options: { engine: SnapshotEngine; store: ByteSto
 
     const open = async (identity: string | null, openOptions: ReplicaOpenOptions = {}): Promise<ReplicaSession> => {
         const name = partitionName(identity);
-        const retired = retiredName(name);
+        const retired = `${name}.retired`;
 
         // A partition retired by an earlier page whose erase did not finish is erased before a single byte of it is read. A
         // failure here rejects the open: the partition stays unreadable rather than serving what it may still hold.
