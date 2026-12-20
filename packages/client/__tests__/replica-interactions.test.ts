@@ -194,7 +194,7 @@ describe("local replica beside keep-warm", () => {
         vi.useRealTimers();
     });
 
-    it("keeps a warm mirrored query's replica table through its window and releases it when the window ends", () => {
+    it("releases a warm query's replica registration when its last mirrored consumer leaves, and registers again after the window", () => {
         expect.assertions(4);
 
         const { port, storage } = fakePort();
@@ -204,19 +204,19 @@ describe("local replica beside keep-warm", () => {
         fixture.open();
         fixture.answer(["row"]);
         stop();
-        vi.advanceTimersByTime(WINDOW_MS - 1);
 
-        expect(port.release).not.toHaveBeenCalled();
-
-        vi.advanceTimersByTime(1);
-
+        // Released at once, not when the window ends: the query stays warm for its network value, and another argument set
+        // of the function may mirror meanwhile. Its persisted rows stay.
         expect(port.release).toHaveBeenCalledExactlyOnceWith(port.register.mock.calls[0]?.[0]);
+
+        vi.advanceTimersByTime(WINDOW_MS);
 
         // The window is over and the query is gone, so a new subscribe has no confirmed value to hand the replica.
         const again = client.subscribe(QUERY, {}, () => undefined, { mirror: true });
 
         expect(port.register).toHaveBeenCalledTimes(2);
         expect(port.register.mock.calls[1]?.[2]).toBeUndefined();
+        expect(port.release).toHaveBeenCalledTimes(2);
 
         again();
         client.close();
@@ -234,7 +234,7 @@ describe("local replica beside keep-warm", () => {
         stop();
         client.subscribe(QUERY, {}, () => undefined, { mirror: true });
 
-        expect(port.release).not.toHaveBeenCalled();
+        expect(port.release).toHaveBeenCalledTimes(1);
         expect(port.register).toHaveBeenLastCalledWith(expect.stringContaining("todos.list"), QUERY, ["row"]);
 
         client.close();

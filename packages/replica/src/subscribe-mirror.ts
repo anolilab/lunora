@@ -54,7 +54,10 @@ const sinksByMirror = new WeakMap<LocalMirror, Map<string, TableSinks>>();
  * The primary keys a persisted table already holds, mapped to an encoding no real
  * row ever produces, so the first frame treats each as "present, content unknown":
  * every row it carries is upserted and every key it lacks is deleted. A table that
- * does not exist yet seeds nothing.
+ * does not exist yet seeds nothing, and neither does one without the primary-key
+ * column (a build that renamed it without bumping the app's `version`), or whose
+ * keys cannot be read: its rows cannot be told apart by key, so it is dropped and
+ * the first frame creates it again.
  */
 const seedKnown = (mirror: LocalMirror, table: string, pk: string): Map<string, string> => {
     const known = new Map<string, string>();
@@ -63,7 +66,28 @@ const seedKnown = (mirror: LocalMirror, table: string, pk: string): Map<string, 
         return known;
     }
 
-    for (const row of mirror.query(`SELECT ${escapeIdentifier(pk)} AS pk FROM ${escapeIdentifier(table)}`)) {
+    // SQLite folds the case of a column name, as it does a table's.
+    const wanted = pk.toLowerCase();
+
+    if (!mirror.query<{ name: string }>(`SELECT name FROM pragma_table_info(?)`, [table]).some((column) => column.name.toLowerCase() === wanted)) {
+        mirror.dropTable(table);
+
+        return known;
+    }
+
+    let rows: Record<string, unknown>[];
+
+    try {
+        rows = mirror.query(`SELECT ${escapeIdentifier(pk)} AS pk FROM ${escapeIdentifier(table)}`);
+    } catch {
+        // The keys cannot be read (damaged pages, a column a build declares differently): fail closed to an empty table
+        // rebuilt from the next frame, rather than a replica that cannot open on every reload.
+        mirror.dropTable(table);
+
+        return known;
+    }
+
+    for (const row of rows) {
         known.set(String(row.pk), "");
     }
 

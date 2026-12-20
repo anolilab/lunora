@@ -19,9 +19,6 @@ const claimsAllow = (host: TabLeadershipHost, holdKey: string, claims: string | 
     return own !== undefined && (own === null || own === claims);
 };
 
-/** The key of the one frame a leader relays when it retires the claims: no query has the empty key. */
-export const RETIRED_CLAIMS_KEY = "";
-
 /**
  * The leader's last-reported status, as a follower mirrors it. The status is `undefined`
  * until the leader's first broadcast, and it is reset whenever this tab stops following
@@ -218,6 +215,18 @@ export const onLeaderClaimAnswered = (host: TabLeadershipHost): void => {
 };
 
 /**
+ * The leader retired the claims, whether or not it still subscribes to anything. Rows this tab mirrored for a function
+ * it has since dropped were read under those claims too, and no per-key blank would ever name their table.
+ */
+export const onFollowerClaimsRetired = (host: TabLeadershipHost, identity: string | null | undefined): void => {
+    if (isForeignStamp(identity, host.identityFingerprint())) {
+        return;
+    }
+
+    host.claimsRetired();
+};
+
+/**
  * The leader broadcast a value for `key`. The follower takes it as its own authoritative
  * base, releases any optimistic layer that the cursor now confirms, and re-folds what
  * remains. It does not persist the value, advance a watermark, or fan out checkpoints:
@@ -225,10 +234,6 @@ export const onLeaderClaimAnswered = (host: TabLeadershipHost): void => {
  *
  * The epoch rides only with a cursor. A cursor-less frame changes nothing but the value,
  * so it never drops layers against the old cursor.
- *
- * {@link RETIRED_CLAIMS_KEY} is no query's key: it says the leader retired the claims, whether or not it still
- * subscribes to anything. Rows this tab mirrored for a function it has since dropped were read under those claims too,
- * and no per-key blank would ever name their table.
  */
 export const onFollowerSubscriptionData = (
     host: TabLeadershipHost,
@@ -241,12 +246,6 @@ export const onFollowerSubscriptionData = (
     blank?: boolean,
 ): void => {
     if (isForeignStamp(identity, host.identityFingerprint())) {
-        return;
-    }
-
-    if (key === RETIRED_CLAIMS_KEY) {
-        host.claimsRetired();
-
         return;
     }
 
@@ -282,7 +281,7 @@ export const onFollowerSubscriptionData = (
     commitDataFrame(state, data, cursor === undefined ? { blank, claims } : { claims, cursor, epoch });
 
     // A marked blank withdraws the value without confirming it, so the replica must not be handed it as one:
-    // the retirement frame already emptied the replica, and the leader's reseed refills it.
+    // the retirement message already emptied the replica, and the leader's reseed refills it.
     if (blank !== true && !host.confirmed(state)) {
         return;
     }

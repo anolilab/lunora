@@ -303,6 +303,88 @@ describe("cross-tab fan-out coalescing", () => {
     });
 });
 
+describe("claims retirement across tabs", () => {
+    afterEach(() => {
+        vi.unstubAllGlobals();
+    });
+
+    it("is its own message, posted behind the snapshots already queued and ahead of the blanks queued after it", async () => {
+        expect.assertions(3);
+
+        const { posted } = stubBroadcastChannel();
+        const leader = createLeader();
+        const before = posted.length;
+
+        leader.broadcastSubscriptionData("a", { n: 1 }, 1);
+        leader.broadcastClaimsRetired("subj:a");
+        leader.broadcastSubscriptionData("a", undefined, undefined, undefined, "subj:a", undefined, true);
+
+        await Promise.resolve();
+
+        const sent = posted.slice(before);
+
+        expect(sent.map((message) => message.type)).toStrictEqual(["subscription-data", "claims-retired", "subscription-data"]);
+        expect(sent[1]).toMatchObject({ identity: "subj:a", type: "claims-retired" });
+        // No frame of the data channel carries it: a query key is never what a follower reads it from.
+        expect(dataFrames(sent).every((frame) => frame.key === "a")).toBe(true);
+
+        leader.stop();
+    });
+
+    it("is only sent by the leader", () => {
+        expect.assertions(1);
+
+        const { posted } = stubBroadcastChannel();
+        const follower = new TabCoordinator();
+
+        follower.start();
+        follower.broadcastClaimsRetired("subj:a");
+
+        expect(posted.some((message) => message.type === "claims-retired")).toBe(false);
+
+        follower.stop();
+    });
+
+    it("reaches a follower's handler with the leader's identity", () => {
+        expect.assertions(1);
+
+        const { deliver } = stubBroadcastChannel();
+        const retired: unknown[] = [];
+        const follower = new TabCoordinator({
+            onClaimsRetired: (identity) => {
+                retired.push(identity);
+            },
+        });
+
+        follower.start();
+        deliver({ identity: "subj:a", tabId: "leader-a", type: "claims-retired" });
+
+        expect(retired).toStrictEqual(["subj:a"]);
+
+        follower.stop();
+    });
+
+    it("is ignored by a leader, as another leader's data frames are", () => {
+        expect.assertions(1);
+
+        const { deliver } = stubBroadcastChannel();
+        const retired: unknown[] = [];
+        const leader = new TabCoordinator({
+            onClaimsRetired: (identity) => {
+                retired.push(identity);
+            },
+        });
+
+        leader.start();
+        leader.promoteImmediately();
+        deliver({ identity: "subj:a", tabId: "other", type: "claims-retired" });
+
+        expect(retired).toStrictEqual([]);
+
+        leader.stop();
+    });
+});
+
 describe("value notification", () => {
     it("gives every listener the value that moved, even when an earlier one writes the same query", () => {
         expect.assertions(1);

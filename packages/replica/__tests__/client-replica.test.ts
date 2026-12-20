@@ -77,6 +77,12 @@ const loggedStore = (inner: ByteStore = memoryByteStore()) => {
 
             await inner.remove(name);
         },
+        removeIfMarked: async (name, marker) => {
+            record(`remove ${name}`);
+            await gates.get("remove");
+
+            return inner.removeIfMarked(name, marker);
+        },
         write: async (name, bytes) => {
             if (!isMarker(name)) {
                 record(`write ${name}`);
@@ -806,6 +812,15 @@ describe("clientReplica erasing a retired partition", () => {
 
                 await inner.remove(name);
             },
+            removeIfMarked: async (name, marker) => {
+                if (left > 0) {
+                    left -= 1;
+
+                    throw new Error("storage unavailable");
+                }
+
+                return inner.removeIfMarked(name, marker);
+            },
             write: async (name, bytes) => inner.write(name, bytes),
         };
 
@@ -856,6 +871,13 @@ describe("clientReplica erasing a retired partition", () => {
                 }
 
                 await inner.remove(name);
+            },
+            removeIfMarked: async (name, marker) => {
+                if (state.removes) {
+                    throw new Error("storage unavailable");
+                }
+
+                return inner.removeIfMarked(name, marker);
             },
             write: async (name, bytes) => {
                 if (state.markerWrites && name.endsWith(".retired")) {
@@ -1020,6 +1042,7 @@ describe("clientReplica erasing a retired partition", () => {
                 return inner.read(name);
             },
             remove: async (name) => inner.remove(name),
+            removeIfMarked: async (name, marker) => inner.removeIfMarked(name, marker),
             write: async (name, bytes) => inner.write(name, bytes),
         };
         const replica = connect(store, hostFor());
@@ -1090,24 +1113,23 @@ describe("clientReplica erasing a retired partition", () => {
         const eraser = new ReceiverBoundEraser();
         const replica = await retiredWhileOpening(() => eraser);
 
-        await replica.flush();
+        // `close` waits for the queued erase; `flush` has no session to wait on.
+        await replica.close();
 
         expect(eraser.erased).toStrictEqual(["partition-store"]);
-
-        await replica.close();
     });
 
     it("keeps working when the eraser for an identity cannot even be built", async () => {
-        expect.assertions(1);
+        expect.assertions(2);
 
         // An identity with a lone surrogate cannot be encoded into a file name, so the factory throws for it.
         const replica = await retiredWhileOpening(() => {
             throw new URIError("URI malformed");
         });
 
-        await expect(replica.flush()).resolves.toBeUndefined();
-
-        await replica.close();
+        // The queued erase threw, yet the open that waits behind it still ran (and failed as the test's open does).
+        await expect(replica.whenReady()).rejects.toThrow("storage unavailable");
+        await expect(replica.close()).resolves.toBeUndefined();
     });
 
     /**
@@ -1149,6 +1171,13 @@ describe("clientReplica erasing a retired partition", () => {
                 }
 
                 await inner.remove(name);
+            },
+            removeIfMarked: async (name, marker) => {
+                if (down.removes && name === file) {
+                    throw new Error("storage unavailable");
+                }
+
+                return inner.removeIfMarked(name, marker);
             },
             write: async (name, bytes) => {
                 if (down.markerWrites && name.endsWith(".retired")) {
@@ -1430,6 +1459,174 @@ describe("clientReplica erasing a retired partition", () => {
         // A later retirement tries the erase again.
         await expect(replica.close()).resolves.toBeUndefined();
     });
+
+    /** A store whose first read of `file` rejects (an engine or storage failure while opening): the identity's open fails once, with nothing opened to erase. */
+    const readFailsOnce = (inner: ByteStore, file: string): ByteStore => {
+        let failed = false;
+
+        return {
+            ...inner,
+            read: async (name) => {
+                if (name === file && !failed) {
+                    failed = true;
+
+                    throw new Error("storage unavailable");
+                }
+
+                return inner.read(name);
+            },
+        };
+    };
+
+    it("erases the partition when the claims are retired after its open failed, so the next open does not serve the old rows", async () => {
+        expect.assertions(3);
+
+        const inner = await persisted("subj:a", [{ id: "secret" }]);
+        const replica = connect(readFailsOnce(inner, fileOf("subj:a")), hostFor());
+
+        replica.register("k", LIST);
+
+        await expect(replica.whenReady()).rejects.toThrow("storage unavailable");
+
+        // The same user's claims changed after the failure was recorded: nothing was opened, but the rows on disk were read under the old ones.
+        replica.identityRetired();
+        await replica.whenReady();
+
+        expect(replica.query("SELECT name FROM sqlite_master WHERE name = 'fn_todos_list'")).toStrictEqual([]);
+
+        await replica.flush();
+
+        expect(Buffer.from((await inner.read(fileOf("subj:a"))) ?? []).toString("latin1")).not.toContain("secret");
+
+        await replica.close();
+    });
+
+    it("erases the previous user's partition when they sign out after its open failed", async () => {
+        expect.assertions(3);
+
+        const inner = await persisted("subj:a", [{ id: "secret" }]);
+        let id: string | null = "subj:a";
+        const replica = connect(readFailsOnce(inner, fileOf("subj:a")), hostFor({ fingerprint: () => id }));
+
+        replica.register("k", LIST);
+
+        await expect(replica.whenReady()).rejects.toThrow("storage unavailable");
+
+        id = null;
+        replica.identityRetired();
+        await replica.whenReady();
+
+        // Signed out: the previous user's file is gone from the store, not merely unread.
+        await expect(inner.read(fileOf("subj:a"))).resolves.toBeUndefined();
+        await expect(inner.read(`${fileOf("subj:a")}.retired`)).resolves.toBeUndefined();
+
+        await replica.close();
+    });
+
+    it("erases the previous user's partition when the identity changes with no retirement after its open failed", async () => {
+        expect.assertions(2);
+
+        const inner = await persisted("subj:a", [{ id: "secret" }]);
+        let id: string | null = "subj:a";
+        const replica = connect(readFailsOnce(inner, fileOf("subj:a")), hostFor({ fingerprint: () => id }));
+
+        replica.register("k", LIST);
+
+        await expect(replica.whenReady()).rejects.toThrow("storage unavailable");
+
+        id = "subj:b";
+        replica.reconcile();
+        await replica.whenReady();
+
+        await expect(inner.read(fileOf("subj:a"))).resolves.toBeUndefined();
+
+        await replica.close();
+    });
+
+    it("leaves the file of a tab that is not the writer alone when its open failed, and empties what it reads", async () => {
+        expect.assertions(3);
+
+        const inner = await persisted("subj:a", [{ id: "old" }]);
+        const follower = connect(readFailsOnce(inner, fileOf("subj:a")), hostFor({ isWriter: () => false }));
+
+        follower.register("k", LIST);
+
+        await expect(follower.whenReady()).rejects.toThrow("storage unavailable");
+
+        // The writer owns the file and has already rewritten it under the new claims: this tab must not erase it.
+        follower.identityRetired();
+        await follower.whenReady();
+
+        await expect(inner.read(fileOf("subj:a"))).resolves.toBeDefined();
+        // What this tab read from it is emptied once in, as for a tab that is retired while its open is in flight.
+        expect(follower.query("SELECT id FROM fn_todos_list")).toStrictEqual([]);
+
+        await follower.close();
+    });
+});
+
+describe("clientReplica opening a file whose table shape drifted", () => {
+    it("opens and mirrors a table whose persisted shape lacks the primary key the build now declares", async () => {
+        expect.assertions(3);
+
+        const inner = await persisted("subj:a", [{ id: "old" }]);
+        const storage = createSnapshotStorage({ engine: createBetterSqlite3Engine(Database), store: inner });
+        // The same `version`, but a build that now keys the table by `uuid`.
+        const replica = storage.connect(hostFor(), { tables: { fn_todos_list: { primaryKey: "uuid" } } });
+
+        replica.register("k", LIST);
+
+        await expect(replica.whenReady()).resolves.toBeUndefined();
+
+        replica.confirmed("k", [{ uuid: "u1" }]);
+
+        expect(replica.rows("k", LIST)).toStrictEqual([{ uuid: "u1" }]);
+        expect(replica.query("SELECT name FROM pragma_table_info('fn_todos_list') ORDER BY name")).toStrictEqual([{ name: "uuid" }]);
+
+        await replica.close();
+    });
+});
+
+describe("clientReplica frames held while the identity is unknown", () => {
+    const ANON = "lunora-replica-anon.sqlite";
+
+    it("keeps a frame held while a session probe re-opened the question out of the anonymous file until the identity is known", async () => {
+        expect.assertions(3);
+
+        let unresolved = false;
+        const { hold, inner, reached, store } = loggedStore();
+        const replica = connect(store, hostFor({ fingerprint: () => null, unresolved: () => unresolved }));
+        const installed = new Promise<void>((resolve) => {
+            replica.subscribe(resolve);
+        });
+
+        replica.register("k", LIST);
+
+        const release = hold("read");
+
+        replica.reconcile();
+        await reached(`read ${ANON}`);
+
+        // A probe starts while the anonymous file opens: a `null` fingerprint may still become a user. The frame is held.
+        unresolved = true;
+        replica.confirmed("k", [{ id: "leaked" }]);
+        release();
+        await installed;
+        await replica.flush();
+
+        // The session is open for nobody in particular yet: the frame was not confirmed under the anonymous identity.
+        expect(Buffer.from((await inner.read(ANON)) ?? []).toString("latin1")).not.toContain("leaked");
+
+        // The probe answered with no user: the held frame is the anonymous session's after all.
+        unresolved = false;
+        replica.reconcile();
+        await replica.flush();
+
+        expect(Buffer.from((await inner.read(ANON)) ?? []).toString("latin1")).toContain("leaked");
+        expect(replica.rows("k", LIST)).toStrictEqual([{ id: "leaked" }]);
+
+        await replica.close();
+    });
 });
 
 describe("clientReplica table ownership", () => {
@@ -1552,7 +1749,7 @@ describe("clientReplica readiness while the identity is unknown", () => {
     });
 });
 
-describe("clientReplica frames held while the identity is unknown", () => {
+describe("clientReplica a session probe that starts while the file opens", () => {
     it("applies the frames held during a session probe once it answers as the identity the session is open for", async () => {
         expect.assertions(4);
 

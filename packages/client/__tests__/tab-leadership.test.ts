@@ -7,13 +7,13 @@ import type { SubscriptionCallback, SubscriptionState, SyncWatermark } from "../
 import type { LeaderMirror, TabLeadershipHost } from "../src/tab-leadership";
 import {
     onBecomeLeader,
+    onFollowerClaimsRetired,
     onFollowerSubscriptionData,
     onFollowerSubscriptionError,
     onFollowerSubscriptionSettled,
     onLeaderClaimAnswered,
     onLeaderStatus,
     onStopBeingLeader,
-    RETIRED_CLAIMS_KEY,
 } from "../src/tab-leadership";
 
 /** A host whose every operation is a recorded fake, with a leader mirror the test can read. */
@@ -291,26 +291,13 @@ describe("onLeaderClaimAnswered", () => {
 });
 
 describe("onFollowerSubscriptionData", () => {
-    it("tells the replica the claims were retired on the retirement frame, which is no query's key", () => {
-        expect.assertions(3);
-
-        const { host } = fakeHost();
-
-        onFollowerSubscriptionData(host, RETIRED_CLAIMS_KEY, undefined, undefined, undefined, "subj:a");
-
-        expect(host.claimsRetired).toHaveBeenCalledTimes(1);
-        expect(host.confirmed).not.toHaveBeenCalled();
-        expect(host.dropCacheSeed).not.toHaveBeenCalled();
-    });
-
-    it("does not retire the replica for a query's value or blank, or for a retirement frame of another identity", () => {
+    it("does not retire the replica for a query's value or blank", () => {
         expect.assertions(1);
 
         const { host } = fakeHost();
 
         onFollowerSubscriptionData(host, "s1", [{ id: "a" }], 5, "e1", "subj:a");
         onFollowerSubscriptionData(host, "s1", undefined, undefined, undefined, "subj:a");
-        onFollowerSubscriptionData(host, RETIRED_CLAIMS_KEY, undefined, undefined, undefined, "subj:other");
 
         expect(host.claimsRetired).not.toHaveBeenCalled();
     });
@@ -836,5 +823,29 @@ describe("onFollowerSubscriptionSettled", () => {
         onFollowerSubscriptionSettled(host, "s1", 12, "e1", 7, "client-a", "subj:b");
 
         expect(host.ackAndAdvanceCursor).not.toHaveBeenCalled();
+    });
+});
+
+describe("onFollowerClaimsRetired", () => {
+    it("tells the replica the claims were retired, and nothing else", () => {
+        expect.assertions(3);
+
+        const { host } = fakeHost();
+
+        onFollowerClaimsRetired(host, "subj:a");
+
+        expect(host.claimsRetired).toHaveBeenCalledTimes(1);
+        expect(host.confirmed).not.toHaveBeenCalled();
+        expect(host.dropCacheSeed).not.toHaveBeenCalled();
+    });
+
+    it("ignores a retirement of another identity", () => {
+        expect.assertions(1);
+
+        const { host } = fakeHost();
+
+        onFollowerClaimsRetired(host, "subj:other");
+
+        expect(host.claimsRetired).not.toHaveBeenCalled();
     });
 });

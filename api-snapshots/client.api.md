@@ -1602,6 +1602,7 @@ class TabCoordinator {
     get id(): string;
     get isRunning(): boolean;
     broadcastSubscriptionData(key: string, data: unknown, cursor?: number, epoch?: string, identity?: string | null, claims?: string, blank?: boolean): void;
+    broadcastClaimsRetired(identity: string | null): void;
     broadcastSubscriptionError(key: string, error: SubscriptionError, identity?: string | null, claims?: string): void;
     broadcastSubscriptionSettled(key: string, cursor?: number, epoch?: string, lastMutationId?: number, clientId?: string, identity?: string | null, claims?: string): void;
     broadcastConnectionStatus(status: ConnectionStatus, shards: Record<string, ConnectionStatus>, identity?: string | null): void;
@@ -3322,6 +3323,7 @@ interface TabCoordinatorOptions {
     heartbeatInterval?: number;
     leaderTimeout?: number;
     onBecomeLeader?: () => void;
+    onClaimsRetired?: (identity?: string | null) => void;
     onConnectionStatus?: (status: ConnectionStatus, identity?: string | null, shards?: Record<string, ConnectionStatus>) => void;
     onLeaderClaimAnswered?: () => void;
     onStopBeingLeader?: () => void;

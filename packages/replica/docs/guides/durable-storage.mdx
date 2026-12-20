@@ -40,7 +40,9 @@ refetch, never the session.
 
 Calling `destroy()` again on a session whose erase failed retries it only while the `.retired` marker
 is still there. A marker that is gone means another session opened the partition, finished the erase and
-may have published a fresh file under the same name, which a retry must not delete.
+may have published a fresh file under the same name, which a retry must not delete. The check and the delete
+are one step in the store (`removeIfMarked`, below), so a retry that was already under way when the other
+session finished still finds the marker gone and deletes nothing.
 
 `destroy()` stops this session's own writes only. Another session of the same identity (a second tab,
 or a second `open` of the same name) that is still the writer can write its rows back, so sign-out
@@ -73,14 +75,39 @@ one write per burst of changes.
 | Node client                         | `createBetterSqlite3Engine` | `fileByteStore(dir)` (`/storage/node`)      | native                               |
 | Workers (server)                    | not a client target         | —                                           | unsupported                          |
 
-A `ByteStore` is three functions: `read(name)`, `write(name, bytes)`, `remove(name)`. `write` must
-replace the file in one step, so a reader never sees half of one; `opfsByteStore` and `fileByteStore`
-do, and `indexedDbByteStore` does in one transaction. Besides each partition's file the store holds a
-one-byte `<name>.retired` marker while an erase of it is unfinished. The client writes it first and
-removes it last, through the same three functions, with no session open: a retirement whose session
-failed to open is recorded and erased the same way, so neither a failed erase nor a failed open is
-forgotten by a reload. Only its presence counts, never its content, and it holds no data. There is no
-`list`, so a marked partition is erased when that identity is next opened, before a byte of it is read.
+A `ByteStore` is four functions: `read(name)`, `write(name, bytes)`, `remove(name)` and
+`removeIfMarked(name, marker)`. `write` must replace the file in one step, so a reader never sees half of
+one; `opfsByteStore` and `fileByteStore` do, and `indexedDbByteStore` does in one transaction. Besides each
+partition's file the store holds a one-byte `<name>.retired` marker while an erase of it is unfinished. The
+client writes it first and removes it last, with no session open: a retirement whose session failed to open
+is recorded and erased the same way, so neither a failed erase nor a failed open is forgotten by a reload.
+Only its presence counts, never its content, and it holds no data. There is no `list`, so a marked partition
+is erased when that identity is next opened, before a byte of it is read.
+
+### `removeIfMarked(name, marker)`
+
+An erase deletes the partition with this call and nothing else: **delete `name` only while `marker` exists,
+as one step with that check**. It resolves `true` once `name` is gone (a file that was never there counts)
+and `false`, touching nothing, when the marker was already gone. A gone marker is how a session learns that
+another one finished the erase and may have published a fresh file under `name`; deleting then would take
+that file. The caller clears the marker itself after a `true`.
+
+A store that cannot make the check and the delete atomic must **reject** instead of deleting. The erase then
+fails with the marker still down, the partition stays refused, and nothing is lost or kept by accident.
+
+| Store                | How it is atomic                                                                                                                                                                                                    |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `memoryByteStore`    | No `await` between the check and the delete.                                                                                                                                                                        |
+| `indexedDbByteStore` | One readwrite transaction: the delete is issued from the marker lookup's callback.                                                                                                                                  |
+| `opfsByteStore`      | OPFS has no conditional delete, so `write`, `remove` and `removeIfMarked` of one name take the same Web Lock (`navigator.locks`, or `options.locks`). Without Web Locks it rejects.                                 |
+| `fileByteStore`      | The file is renamed to `<name>.erasing`, the marker is checked, then it is deleted, or linked back under its name when the marker is gone. A crash leaves the aside file, which `remove` and the next erase delete. |
+
+A React Native store over a file-system module does the same with whatever that module offers (a rename to
+an aside name, or a mutex all of `write`, `remove` and `removeIfMarked` take), or rejects.
+
+A write that is in flight in another tab when a partition is retired lands after the erase's delete. If the
+marker still stands when it lands, the writer finds it and deletes the file it just wrote with the same
+call.
 
 What remains:
 
@@ -90,8 +117,12 @@ What remains:
   queued behind another, a reload writes no marker.
 - A marked partition is erased when that identity is next opened, not at start-up: the store has no
   `list`, so a partition whose identity never returns stays on disk, refused but present.
-- Two tabs can race on the marker (it is checked and written without a compare-and-delete), and a
-  previous leader's write still in flight can recreate a partition just erased.
+- A previous leader's export that lands after the erase cleared its marker recreates the file, and nothing
+  deletes it again until that identity is retired next: a delete cannot stop a late write, only a store with
+  a conditional write could. The window is the export's own duration, and only the leader of an identity
+  has one in flight.
+- The marker is cleared with a plain `remove`: a retirement that marks the partition again between the
+  delete and that clear loses its durable record, and relies on its own erase finishing.
 
 ## Security
 

@@ -69,11 +69,6 @@ class ClientReplica {
     /** The identity whose open failed: asked again only once the identity changes or is retired, not on every frame. */
     #failedFor: string | null | undefined;
 
-    /**
-     * Sessions whose erase failed, by identity: the rows are still on disk. Erased again before that identity is served,
-     * so a retired scope is never read back from a file that was only meant to be gone.
-     */
-    readonly #unerased = new Map<string | null, Pick<ReplicaSession, "destroy">>();
     #closed = false;
     /** A follower's open was told the claims were retired: the file it reads is the writer's, so it is emptied in memory once in. */
     #clearOnInstall = false;
@@ -246,13 +241,13 @@ class ClientReplica {
      * own tables, read under the old claims, are emptied.
      */
     public identityRetired(): void {
-        this.#failure = undefined;
         this.#pending.clear();
 
         const id = this.#identity();
 
         if (id !== undefined && !this.#host.isWriter()) {
             if (this.#session?.identity === id) {
+                this.#failure = undefined;
                 this.#session.session.mirror.clearData();
 
                 return;
@@ -260,7 +255,19 @@ class ClientReplica {
 
             // Still opening the same identity's file: the open goes on, and what it read is emptied once it is in.
             if (this.#opening?.identity === id && this.#opening.generation === this.#generation) {
+                this.#failure = undefined;
                 this.#clearOnInstall = true;
+
+                return;
+            }
+
+            // The open of this identity failed: the file is the writer's to erase, so open it again and empty what is read.
+            if (this.#failure !== undefined && this.#failedFor === id) {
+                this.#failure = undefined;
+                this.reconcile();
+
+                // Set after `reconcile`, which resets it for the open it starts.
+                this.#clearOnInstall = this.#opening?.identity === id;
 
                 return;
             }
@@ -424,6 +431,16 @@ class ClientReplica {
     #discard(): void {
         const current = this.#session;
 
+        // An open that failed returned no session to erase, and the identity is being left or retired: its file is erased
+        // through the store before anything is opened again, so the next open cannot read what it holds.
+        if (this.#failure !== undefined) {
+            // Always set together with `#failure`.
+            const failedFor = this.#failedFor as string | null;
+
+            this.#failure = undefined;
+            this.#chain = this.#chain.then(async () => this.#eraseUnopened(failedFor));
+        }
+
         // Frames held for the identity being left are not the next one's.
         if (current !== undefined || this.#opening !== undefined) {
             this.#pending.clear();
@@ -445,7 +462,7 @@ class ClientReplica {
 
         if (current !== undefined) {
             current.unsubscribe();
-            this.#chain = this.#chain.then(async () => this.#retire(current.identity, current.session, true));
+            this.#chain = this.#chain.then(async () => ClientReplica.#retire(current.session, true));
             this.#notify();
         }
     }
@@ -474,19 +491,14 @@ class ClientReplica {
 
     /**
      * Erase a session's file (`erase`) or keep it, never rejecting: a failed teardown must not block the next open. A
-     * failed erase is remembered, because the file may still hold rows the identity is no longer allowed to read.
+     * failed erase is remembered by the storage, which erases it again before it opens that identity and rejects the open
+     * while it cannot: the file may still hold rows the identity is no longer allowed to read.
      */
-    async #retire(identity: string | null, session: ReplicaSession, erase: boolean): Promise<void> {
+    static async #retire(session: ReplicaSession, erase: boolean): Promise<void> {
         try {
             await (erase ? session.destroy() : session.close());
-
-            if (erase) {
-                this.#unerased.delete(identity);
-            }
         } catch {
-            if (erase) {
-                this.#unerased.set(identity, session);
-            }
+            // Remembered by the storage (see above), not here.
         }
     }
 
@@ -525,8 +537,12 @@ class ClientReplica {
         // The role may have moved while the file opened, and the held frames below are the first changes it sees.
         opened.setWriter(this.#host.isWriter());
 
-        // Held while the file was opening: applied now, after the persisted rows are in place.
-        this.#applyPending();
+        // Held while the file was opening: applied now, after the persisted rows are in place. Not while the identity is
+        // unknown again (a session probe started meanwhile): they were confirmed under a credential that may be a user's, and
+        // `reconcile` applies them once the identity is the one this session is open for.
+        if (this.#identity() === identity) {
+            this.#applyPending();
+        }
 
         // Listeners first: one woken by the open (or by a held frame) may have moved the identity on, which retired this
         // session. Its waiters stay queued for the one that replaces it, so a resolved wait always means `query` can answer.
@@ -565,44 +581,20 @@ class ClientReplica {
         }
     }
 
-    async #eraseLeftover(identity: string | null): Promise<void> {
-        const leftover = this.#unerased.get(identity);
-
-        if (leftover !== undefined) {
-            await leftover.destroy();
-            this.#unerased.delete(identity);
-        }
-    }
-
     /**
      * Erase the partition of an open that failed after its retirement was decided. That open returned no session whose
      * `destroy` could: the rows read under the retired claims would be served by the next open of the identity. The erase
      * goes through the byte store alone, so it does not depend on the engine or on the reads that just failed. It writes
-     * the retirement marker first (a reload then still erases before reading) and is remembered here when it fails.
+     * the retirement marker first (a reload then still erases before reading) and is remembered by the storage when it fails.
      */
     async #eraseUnopened(identity: string | null): Promise<void> {
-        if (this.#unerased.has(identity)) {
-            return;
-        }
-
         try {
             // Built inside the guard: the factory throws for an identity that cannot be named in a file, and that must not
-            // reject the operation chain the next identity's open waits on.
-            const eraser = this.#eraserOf(identity);
-            // Recorded before the attempt: a retry runs on this eraser, which knows it marked the partition. Called as a
-            // method of it, so one that relies on its receiver keeps it on the retry too.
-            const owed = {
-                destroy: async (): Promise<void> => {
-                    await eraser.erase();
-                },
-            };
-
-            this.#unerased.set(identity, owed);
-
-            await owed.destroy();
-            this.#unerased.delete(identity);
+            // reject the operation chain the next identity's open waits on. Called as a method, so an eraser that relies on
+            // its receiver keeps it.
+            await this.#eraserOf(identity).erase();
         } catch {
-            // A recorded erase stays in `#unerased`: the next open of the identity erases it again first, and is refused if that fails too.
+            // The storage remembers a failed erase: the next open of the identity erases it again first, and is refused if that fails too.
         }
     }
 
@@ -622,9 +614,6 @@ class ClientReplica {
         }
 
         try {
-            // A partition erased by a failed attempt is erased again first; if that fails too it is not served.
-            await this.#eraseLeftover(identity);
-
             const opened = await this.#open(identity, {
                 tables: this.#tables,
                 version: this.#version,
@@ -635,7 +624,7 @@ class ClientReplica {
             if (!this.#current(generation)) {
                 // The identity moved on while the file was opening: it is not the one being served, and its data goes. A plain
                 // `close()` of the client is the one reason to keep it, unless the retirement was already decided.
-                await this.#retire(identity, opened, !this.#closed || this.#doomed.has(generation));
+                await ClientReplica.#retire(opened, !this.#closed || this.#doomed.has(generation));
 
                 return;
             }
@@ -644,7 +633,7 @@ class ClientReplica {
 
             if (now !== undefined && now !== identity) {
                 // The identity changed with no `identityRetired` (a first sign-in): this open is for the one that was left.
-                await this.#retire(identity, opened, true);
+                await ClientReplica.#retire(opened, true);
 
                 // Not "still opening": the waiters are for the identity held now, which is opened next.
                 this.#opening = undefined;
