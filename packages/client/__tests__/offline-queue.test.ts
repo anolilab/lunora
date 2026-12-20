@@ -283,13 +283,6 @@ describe("offlineQueue — persistence", () => {
 
         expect(onEvict.mock.calls.map(([entry, error]) => [entry.id, error.code])).toStrictEqual([["1", "OFFLINE_VERSION_STALE"]]);
 
-        // The failed purge is reported from a rejection handler, a turn after `hydrate` returns.
-        await vi.waitFor(() => {
-            if (onPersistenceError.mock.calls.length === 0) {
-                throw new Error("purge failure not reported yet");
-            }
-        });
-
         expect(onPersistenceError).toHaveBeenCalledTimes(1);
         expect(onPersistenceError.mock.calls[0]?.[0]).toMatchObject({ mutationId: "1", operation: "remove" });
         expect(queue.drain().map((item) => item.functionPath)).toStrictEqual(["a:fresh"]);
