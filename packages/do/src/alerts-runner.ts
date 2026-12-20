@@ -320,21 +320,23 @@ class AlertsRunner {
 
             return channel === undefined ? [] : [{ channel, name }];
         });
-        const results = await Promise.allSettled(
-            targets.map(async ({ channel, name }) =>
-                withTimeout(
-                    this.host,
-                    sendThrough(notify, channel, firing, `${shard}:${firing.ruleName}:${firing.subject}:${String(firing.firedAt)}:${name}`, shard),
-                    ALERTS_SEND_TIMEOUT_MS,
-                    "the send",
-                ),
-            ),
+        const outcomes = await Promise.all(
+            targets.map(async ({ channel, name }) => {
+                try {
+                    await withTimeout(
+                        this.host,
+                        sendThrough(notify, channel, firing, `${shard}:${firing.ruleName}:${firing.subject}:${String(firing.firedAt)}:${name}`, shard),
+                        ALERTS_SEND_TIMEOUT_MS,
+                        "the send",
+                    );
+
+                    return undefined;
+                } catch (error) {
+                    return `channel "${name}": ${error instanceof Error ? error.message : String(error)}`;
+                }
+            }),
         );
-        const failures = results.flatMap((result, index) =>
-            result.status === "rejected"
-                ? [`channel "${targets[index]?.name ?? ""}": ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`]
-                : [],
-        );
+        const failures = outcomes.filter((outcome) => outcome !== undefined);
 
         if (failures.length > 0) {
             throw new Error(failures.join("; "));
