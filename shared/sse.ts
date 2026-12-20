@@ -26,6 +26,24 @@ const SSE_HEADERS: Record<string, string> = {
 };
 
 /**
+ * How often a server writes {@link SSE_KEEPALIVE_FRAME} on an open SSE response. Below the idle
+ * limit of common proxies and load balancers, which would otherwise close a quiet stream.
+ */
+const SSE_KEEPALIVE_MS: number = 25_000;
+
+/**
+ * An SSE comment frame: no `id:` and no `data:`, so it never moves a reader's resume position and
+ * never reaches a consumer as a chunk. It exists to prove the connection is alive.
+ */
+const SSE_KEEPALIVE_FRAME: string = ":ka\n\n";
+
+/**
+ * How long a reader waits on a silent SSE connection before calling it dead: three keepalive
+ * intervals, so one or two lost frames never fail a healthy stream.
+ */
+const SSE_IDLE_TIMEOUT_MS: number = SSE_KEEPALIVE_MS * 3;
+
+/**
  * Whether a value can sit on one SSE field line. A CR, LF or NUL would end the
  * line early and let the value inject `event:` / `data:` lines of its own.
  */
@@ -51,4 +69,4 @@ const sseFrame = (chunk: unknown, event?: "complete" | "error", id?: string): st
     return `${idLine}${prefix}data: ${data}\n\n`;
 };
 
-export { isSafeHeaderValue, SSE_HEADERS, sseFrame };
+export { isSafeHeaderValue, SSE_HEADERS, SSE_IDLE_TIMEOUT_MS, SSE_KEEPALIVE_FRAME, SSE_KEEPALIVE_MS, sseFrame };

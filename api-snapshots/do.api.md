@@ -438,7 +438,7 @@ abstract class ShardDO {
     protected static readonly MAX_LIVE_TOPICS_PER_CONNECTION = 64;
     protected static readonly MAX_LIVE_TOPICS_PER_SOCKET = 8;
     protected static readonly MAX_LIVE_CONNECTIONS = 1024;
-    protected static readonly LIVE_KEEPALIVE_MS = 25e3;
+    protected static readonly LIVE_KEEPALIVE_MS: number;
     protected static readonly MAX_LIVE_CONNECTIONS_PER_CALLER = 32;
     protected static readonly MAX_LIVE_CONNECTIONS_ANONYMOUS_SHARED = 256;
     protected static readonly MAX_LIVE_QUEUED_BYTES: number;
