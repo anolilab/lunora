@@ -522,6 +522,10 @@ class ClientReplica {
                 destroy: async () => {
                     const opened = await this.#openToErase(identity);
 
+                    // Kept before it is destroyed: a destroy that fails after writing the marker retries on this session, which
+                    // knows it marked the partition. A fresh session would not, and would delete a snapshot another tab published.
+                    this.#unerased.set(identity, opened);
+
                     await opened.destroy();
                 },
             });

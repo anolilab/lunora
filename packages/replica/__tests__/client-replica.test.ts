@@ -1137,6 +1137,82 @@ describe("clientReplica erasing a retired partition", () => {
         await Promise.all([first.close(), second.close()]);
     });
 
+    it("does not remove a fresh snapshot when the deferred erase of an unopened partition had already marked it and failed", async () => {
+        expect.assertions(4);
+
+        const inner = await persisted("subj:a", [{ id: "secret" }]);
+        const flags = { down: true, removes: false };
+        let opening!: () => void;
+        let release!: () => void;
+        const reading = new Promise<void>((resolve) => {
+            opening = resolve;
+        });
+        const gate = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        let reads = 0;
+        const store: ByteStore = {
+            read: async (name) => {
+                if (flags.down && name === fileOf("subj:a")) {
+                    reads += 1;
+
+                    if (reads === 1) {
+                        opening();
+                        await gate;
+                    }
+
+                    throw new Error("storage unavailable");
+                }
+
+                return inner.read(name);
+            },
+            remove: async (name) => {
+                if (flags.removes && name === fileOf("subj:a")) {
+                    throw new Error("storage unavailable");
+                }
+
+                await inner.remove(name);
+            },
+            write: async (name, bytes) => inner.write(name, bytes),
+        };
+        const first = connect(store, hostFor());
+
+        first.register("k", LIST);
+        first.reconcile();
+        await reading;
+
+        // The open fails after the retirement was decided, and so does the erase's own open: the erase is deferred.
+        first.identityRetired();
+        release();
+
+        await expect(first.whenReady()).rejects.toThrow("storage unavailable");
+
+        // Storage reads again but cannot remove: the deferred erase opens the partition, marks it, and fails to delete it.
+        flags.down = false;
+        flags.removes = true;
+        first.identityRetired();
+
+        await expect(first.whenReady()).rejects.toThrow("storage unavailable");
+
+        // Another tab opens the marked partition: it finishes the erase and publishes rows read under the new claims.
+        const second = connect(inner, hostFor());
+
+        second.register("k", LIST);
+        await second.whenReady();
+        second.confirmed("k", [{ id: "fresh" }]);
+        await second.flush();
+
+        // Storage works again: the retry is for a retirement another session finished, and the snapshot is not its to remove.
+        flags.removes = false;
+        first.identityRetired();
+        await first.whenReady();
+
+        expect(first.query("SELECT id FROM fn_todos_list")).toStrictEqual([{ id: "fresh" }]);
+        expect(Buffer.from((await inner.read(fileOf("subj:a"))) ?? []).toString("latin1")).toContain("fresh");
+
+        await Promise.all([first.close(), second.close()]);
+    });
+
     it("stays closed to the partition when erasing it keeps failing, and says why", async () => {
         expect.assertions(4);
 
