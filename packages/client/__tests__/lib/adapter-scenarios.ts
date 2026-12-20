@@ -1,6 +1,8 @@
 import { LunoraError } from "@lunora/errors";
 import { expect, vi } from "vitest";
 
+import { createProvenanceFixture, QUERY, SAVED_AT } from "./provenance-fixture";
+
 /**
  * Behavioural parity across the six framework adapters (react, vue, solid,
  * svelte, angular, react-native). `adapter-export-parity.test.ts` proves every
@@ -10,7 +12,7 @@ import { expect, vi } from "vitest";
  * asserts only what a consumer can observe — so a guard or error shape that
  * exists in one adapter but not another is a red test, not an audit finding.
  *
- * Every adapter runs every scenario: none of the four features driven here has
+ * Every adapter runs every scenario: none of the features driven here has
  * a `{ gap }` entry in the export-parity manifest. Add a scenario when a drift
  * escapes it; add a driver method only for a feature all six ship.
  *
@@ -70,6 +72,9 @@ interface AdapterDriver {
      * must throw synchronously when the adapter rejects `intervalMs`.
      */
     presence: (client: unknown, options: { intervalMs: number; leave?: FakeRef; sessionId?: string }) => Mounted<unknown>;
+
+    /** Mounts the adapter's provenance primitive; the client here is a real one (see {@link createProvenanceFixture}), not the fake. */
+    provenance: (client: unknown, ref: FakeRef, args: Record<string, unknown> | "skip") => Mounted<unknown>;
     query: (client: unknown, ref: FakeRef, args: Record<string, unknown>, options?: { shardKey?: string }) => Mounted<unknown>;
     subscription: (client: unknown, ref: FakeRef, args: Record<string, unknown>, options: { onError: (error: unknown) => void }) => Mounted<unknown>;
 }
@@ -321,6 +326,106 @@ const queryForwardsShardKey = async (driver: AdapterDriver): Promise<void> => {
     mounted.dispose();
 };
 
+// A real client over a mock socket, because the status is the client's own account of its frames: a fake
+// that replayed one would only prove the adapter agrees with the fake.
+const provenanceStartsLoadingAndCompletesOnAnAnswer = async (driver: AdapterDriver): Promise<void> => {
+    const fixture = createProvenanceFixture();
+    const client = fixture.makeClient();
+    const mounted = driver.provenance(client, QUERY, {});
+
+    expect(mounted.current()).toStrictEqual({ status: "loading" });
+
+    fixture.open();
+
+    await driver.act(() => {
+        fixture.answer(["server"]);
+    });
+
+    expect(mounted.current()).toStrictEqual({ status: "complete" });
+
+    mounted.dispose();
+    client.close();
+};
+
+const provenanceIsCachedFromTheReadCacheUntilAnAnswer = async (driver: AdapterDriver): Promise<void> => {
+    const fixture = createProvenanceFixture();
+    const client = fixture.makeClient(await fixture.savedCache());
+
+    await client.whenReady();
+
+    const mounted = driver.provenance(client, QUERY, {});
+
+    // No await between mount and read: the replayed answer must already be there, as a value's is.
+    expect(mounted.current()).toStrictEqual({ cachedAt: SAVED_AT, status: "cached" });
+
+    fixture.open();
+
+    await driver.act(() => {
+        fixture.answer(["server"]);
+    });
+
+    expect(mounted.current()).toStrictEqual({ status: "complete" });
+
+    mounted.dispose();
+    client.close();
+};
+
+// The status describes the value, not the link: a dropped socket reopening does not make a confirmed value a saved copy.
+const provenanceStaysCompleteAcrossAReconnect = async (driver: AdapterDriver): Promise<void> => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+    let mounted: ReturnType<AdapterDriver["provenance"]> | undefined;
+
+    try {
+        const fixture = createProvenanceFixture();
+        const client = fixture.makeClient();
+
+        mounted = driver.provenance(client, QUERY, {});
+        fixture.open();
+
+        await driver.act(() => {
+            fixture.answer(["server"]);
+        });
+
+        fixture.socket()?.triggerClose({ code: 1006 });
+
+        await vi.advanceTimersByTimeAsync(120_000);
+
+        // A new socket, opened and awaiting its answer: still the value the server confirmed.
+        expect(fixture.sockets.length).toBeGreaterThan(1);
+
+        fixture.open();
+
+        expect(mounted.current()).toStrictEqual({ status: "complete" });
+
+        await driver.act(() => {
+            fixture.socket()?.receive({ cursor: 5, id: fixture.subscribeId(), type: "resume" });
+        });
+
+        expect(mounted.current()).toStrictEqual({ status: "complete" });
+
+        client.close();
+    } finally {
+        mounted?.dispose();
+        vi.useRealTimers();
+    }
+};
+
+const provenanceOfSkipHoldsNothing = async (driver: AdapterDriver): Promise<void> => {
+    const fixture = createProvenanceFixture();
+    const client = fixture.makeClient(await fixture.savedCache());
+
+    await client.whenReady();
+
+    const mounted = driver.provenance(client, QUERY, "skip");
+
+    expect(mounted.current()).toStrictEqual({ status: "loading" });
+    expect(fixture.sockets).toHaveLength(0);
+
+    mounted.dispose();
+    client.close();
+};
+
 const mutationsOf = (fake: ParityClient, ref: FakeRef): unknown[] =>
     fake.mutation.mock.calls.filter(([called]) => called.__lunoraRef === ref.__lunoraRef).map(([, args]) => args);
 
@@ -408,6 +513,10 @@ const scenarios: Scenario[] = [
     { name: "query forwards shardKey to client.subscribe unchanged", run: queryForwardsShardKey },
     { name: "presence sends leave only when the last holder of a room and session is torn down", run: presenceLeavesWithItsLastHolder },
     { name: "presence holders of different sessions leave independently", run: presenceSessionsLeaveIndependently },
+    { name: "provenance is loading, then complete once a server frame answers", run: provenanceStartsLoadingAndCompletesOnAnAnswer },
+    { name: "provenance is cached from a seeded read cache, then complete after a frame", run: provenanceIsCachedFromTheReadCacheUntilAnAnswer },
+    { name: "provenance of a skipped query is loading and opens no socket", run: provenanceOfSkipHoldsNothing },
+    { name: "provenance stays complete when the socket drops and reconnects", run: provenanceStaysCompleteAcrossAReconnect },
     { name: "presence heartbeats once when its shard's connection is open again, and not after dispose", run: presenceRejoinsOnReconnect },
 ];
 

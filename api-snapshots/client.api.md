@@ -670,6 +670,7 @@ class LunoraClient {
         present: boolean;
         value: unknown;
     };
+    peekQueryProvenance(functionPath: string, args: Record<string, unknown>, shardKey?: string): QueryProvenance;
     query<F extends FunctionReference>(function_: F, args: ArgsOf<F>, options?: {
         shardKey?: string;
         signal?: AbortSignal;
@@ -703,6 +704,7 @@ class LunoraClient {
     subscribe<F extends FunctionReference>(function_: F, args: ArgsOf<F>, callback: (data: ReturnOf<F>) => void, options?: {
         onCheckpoint?: (watermark: SyncWatermark) => void;
         onError?: SubscriptionErrorCallback;
+        onProvenance?: (provenance: QueryProvenance) => void;
         shardKey?: string;
         signal?: AbortSignal;
     }): Unsubscribe;
@@ -1029,6 +1031,19 @@ interface QueryCacheAdapter {
     put: (key: string, entry: CachedQuery) => Promise<void>;
     remove: (key: string) => Promise<void>;
 }
+```
+
+### `QueryProvenance` (type)
+
+```ts
+type QueryProvenance = {
+    readonly status: "loading";
+} | {
+    readonly cachedAt?: number;
+    readonly status: "cached";
+} | {
+    readonly status: "complete";
+};
 ```
 
 ### `QueuedMutation` (interface)
@@ -1414,8 +1429,10 @@ interface SubscriptionState {
     readonly argsKey: string;
     awaitingSnapshot?: boolean;
     baseIncomplete?: boolean;
+    cachedAt?: number;
     readonly callbacks: Set<SubscriptionCallback>;
     readonly checkpointCallbacks: Set<(watermark: SyncWatermark) => void>;
+    confirmed?: boolean;
     readonly errorCallbacks: Set<SubscriptionErrorCallback>;
     readonly fn: FunctionReference;
     readonly id: string;
@@ -1425,6 +1442,8 @@ interface SubscriptionState {
     pendingDeltaRun?: {
         payload: unknown;
     };
+    provenance?: QueryProvenance;
+    readonly provenanceCallbacks: Map<(provenance: QueryProvenance) => void, QueryProvenance | undefined>;
     refusal?: SubscriptionError;
     retirements?: number;
     serverBase: unknown;
@@ -1471,7 +1490,7 @@ class TabCoordinator {
     get leaderTabId(): string | undefined;
     get id(): string;
     get isRunning(): boolean;
-    broadcastSubscriptionData(key: string, data: unknown, cursor?: number, epoch?: string, identity?: string | null, claims?: string): void;
+    broadcastSubscriptionData(key: string, data: unknown, cursor?: number, epoch?: string, identity?: string | null, claims?: string, blank?: boolean): void;
     broadcastSubscriptionError(key: string, error: SubscriptionError, identity?: string | null, claims?: string): void;
     broadcastSubscriptionSettled(key: string, cursor?: number, epoch?: string, lastMutationId?: number, clientId?: string, identity?: string | null, claims?: string): void;
     broadcastConnectionStatus(status: ConnectionStatus, shards: Record<string, ConnectionStatus>, identity?: string | null): void;
@@ -2463,6 +2482,10 @@ interface LunoraQueryOptions<F extends FunctionReference> {
 }
 ```
 
+### `QueryProvenance` (type)
+
+Re-exported from `@lunora/client` — signature tracked in that section.
+
 ### `QuerySubscriptionOptions` (interface)
 
 ```ts
@@ -2477,6 +2500,7 @@ interface QuerySubscriptionOptions {
 interface QuerySubscriptionSinks<T> {
     onData: (value: T) => void;
     onError?: (error: SubscriptionError) => void;
+    onProvenance?: (provenance: QueryProvenance) => void;
     onReset?: () => void;
 }
 ```
@@ -3164,7 +3188,7 @@ interface TabCoordinatorOptions {
     onConnectionStatus?: (status: ConnectionStatus, identity?: string | null, shards?: Record<string, ConnectionStatus>) => void;
     onLeaderClaimAnswered?: () => void;
     onStopBeingLeader?: () => void;
-    onSubscriptionData?: (key: string, data: unknown, cursor?: number, epoch?: string, identity?: string | null, claims?: string) => void;
+    onSubscriptionData?: (key: string, data: unknown, cursor?: number, epoch?: string, identity?: string | null, claims?: string, blank?: boolean) => void;
     onSubscriptionError?: (key: string, error: SubscriptionError, identity?: string | null, claims?: string) => void;
     onSubscriptionSettled?: (key: string, cursor?: number, epoch?: string, lastMutationId?: number, clientId?: string, identity?: string | null, claims?: string) => void;
 }
