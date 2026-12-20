@@ -1,3 +1,7 @@
+## @lunora/runtime [1.0.0-alpha.325](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.324...@lunora/runtime@1.0.0-alpha.325) (2026-12-20)
+
+- fix(live): stop a client choosing its replay window and fix the retained-topic replay path (#2007)
+
 ## @lunora/runtime [1.0.0-alpha.324](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.323...@lunora/runtime@1.0.0-alpha.324) (2026-12-20)
 
 - feat(runtime): sign and filter webhook export sink deliveries (#1975)

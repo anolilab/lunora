@@ -1,3 +1,7 @@
+## @lunora/client [1.0.0-alpha.331](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.330...@lunora/client@1.0.0-alpha.331) (2026-12-20)
+
+- fix(live): stop a client choosing its replay window and fix the retained-topic replay path (#2007)
+
 ## @lunora/client [1.0.0-alpha.330](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.329...@lunora/client@1.0.0-alpha.330) (2026-12-20)
 
 - fix(replica)!: stop a retired partition's rows surviving an erase, a failed open or a changed query (#2004)

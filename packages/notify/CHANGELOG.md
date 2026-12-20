@@ -1,3 +1,7 @@
+## @lunora/notify [1.0.0-alpha.122](https://github.com/anolilab/lunora/compare/@lunora/notify@1.0.0-alpha.121...@lunora/notify@1.0.0-alpha.122) (2026-12-20)
+
+- fix(alerts): stop reporting unsent alerts as delivered and losing regressions (#2005)
+
 ## @lunora/notify [1.0.0-alpha.121](https://github.com/anolilab/lunora/compare/@lunora/notify@1.0.0-alpha.120...@lunora/notify@1.0.0-alpha.121) (2026-12-20)
 
 - feat(do): requeue parked alerts, close removed rules, bound slow sinks (#1996)

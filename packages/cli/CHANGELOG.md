@@ -1,3 +1,7 @@
+## @lunora/cli [1.0.0-alpha.551](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.550...@lunora/cli@1.0.0-alpha.551) (2026-12-20)
+
+- fix(live): stop a client choosing its replay window and fix the retained-topic replay path (#2007)
+
 ## @lunora/cli [1.0.0-alpha.550](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.549...@lunora/cli@1.0.0-alpha.550) (2026-12-20)
 
 - feat(live): keep recent messages on opt-in topics (#1988)

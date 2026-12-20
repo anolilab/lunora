@@ -1,3 +1,7 @@
+## @lunora/config [1.0.0-alpha.501](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.500...@lunora/config@1.0.0-alpha.501) (2026-12-20)
+
+- fix(live): stop a client choosing its replay window and fix the retained-topic replay path (#2007)
+
 ## @lunora/config [1.0.0-alpha.500](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.499...@lunora/config@1.0.0-alpha.500) (2026-12-20)
 
 - feat(schema): rename a table or column in place with .renamedFrom() (#1986)

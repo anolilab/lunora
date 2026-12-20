@@ -1,3 +1,7 @@
+## @lunora/studio [1.0.0-alpha.409](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.408...@lunora/studio@1.0.0-alpha.409) (2026-12-20)
+
+- fix(alerts): stop reporting unsent alerts as delivered and losing regressions (#2005)
+
 ## @lunora/studio [1.0.0-alpha.408](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.407...@lunora/studio@1.0.0-alpha.408) (2026-12-20)
 
 - fix(alerts): refuse stale alert actions and stop losing notifications after a failed start or a re-tag (#2001)

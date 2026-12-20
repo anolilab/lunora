@@ -1,3 +1,7 @@
+## @lunora/mcp [1.0.0-alpha.303](https://github.com/anolilab/lunora/compare/@lunora/mcp@1.0.0-alpha.302...@lunora/mcp@1.0.0-alpha.303) (2026-12-20)
+
+- fix(alerts): stop reporting unsent alerts as delivered and losing regressions (#2005)
+
 ## @lunora/mcp [1.0.0-alpha.302](https://github.com/anolilab/lunora/compare/@lunora/mcp@1.0.0-alpha.301...@lunora/mcp@1.0.0-alpha.302) (2026-12-20)
 
 - feat(do): requeue parked alerts, close removed rules, bound slow sinks (#1996)

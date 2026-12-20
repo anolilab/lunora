@@ -1,3 +1,8 @@
+## @lunora/do [1.0.0-alpha.334](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.333...@lunora/do@1.0.0-alpha.334) (2026-12-20)
+
+- fix(live): stop a client choosing its replay window and fix the retained-topic replay path (#2007)
+- fix(alerts): stop reporting unsent alerts as delivered and losing regressions (#2005)
+
 ## @lunora/do [1.0.0-alpha.333](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.332...@lunora/do@1.0.0-alpha.333) (2026-12-20)
 
 - fix(alerts): refuse stale alert actions and stop losing notifications after a failed start or a re-tag (#2001)

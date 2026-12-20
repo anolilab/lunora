@@ -1,3 +1,7 @@
+## @lunora/platform-node [1.0.0-alpha.243](https://github.com/anolilab/lunora/compare/@lunora/platform-node@1.0.0-alpha.242...@lunora/platform-node@1.0.0-alpha.243) (2026-12-20)
+
+- fix(live): stop a client choosing its replay window and fix the retained-topic replay path (#2007)
+
 ## @lunora/platform-node [1.0.0-alpha.242](https://github.com/anolilab/lunora/compare/@lunora/platform-node@1.0.0-alpha.241...@lunora/platform-node@1.0.0-alpha.242) (2026-12-20)
 
 - refactor(do)!: take a topic's retention from the worker's subscribe call (#2000)

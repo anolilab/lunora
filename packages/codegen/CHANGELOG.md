@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.489](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.488...@lunora/codegen@1.0.0-alpha.489) (2026-12-20)
+
+- fix(live): stop a client choosing its replay window and fix the retained-topic replay path (#2007)
+
 ## @lunora/codegen [1.0.0-alpha.488](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.487...@lunora/codegen@1.0.0-alpha.488) (2026-12-20)
 
 - refactor(do)!: take a topic's retention from the worker's subscribe call (#2000)

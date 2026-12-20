@@ -1,3 +1,7 @@
+## @lunora/shard-engine [1.0.0-alpha.240](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.239...@lunora/shard-engine@1.0.0-alpha.240) (2026-12-20)
+
+- fix(live): stop a client choosing its replay window and fix the retained-topic replay path (#2007)
+
 ## @lunora/shard-engine [1.0.0-alpha.239](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.238...@lunora/shard-engine@1.0.0-alpha.239) (2026-12-20)
 
 - refactor(do)!: take a topic's retention from the worker's subscribe call (#2000)
