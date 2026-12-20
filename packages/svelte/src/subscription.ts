@@ -24,7 +24,9 @@ interface SubscriptionStoreOptions<S extends QuerySource = "network"> {
     onError?: SubscriptionErrorCallback;
     shardKey?: string;
 
-    /** Where `data` reads its value from; see `QueryStoreOptions.source`. `error` is always the subscription's. */
+    /**
+     * Where `data` reads its value from; see `QueryStoreOptions.source`. `error` is always the subscription's. A subscription error clears the network value, not the replica's rows: with a local source `data` keeps showing the rows the server last confirmed, as `useQuery` keeps its last value.
+     */
     source?: S;
 }
 

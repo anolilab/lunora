@@ -67,6 +67,10 @@ const open = client.localQuery<{ id: string; title: string }>("SELECT id, title 
 session saved, so a cold start with no network answers from disk. `subscribeLocal(listener)` runs
 after every change to the rows; read again with `localQuery`.
 
+`localQuery` is a read: it runs exactly one `SELECT`, `WITH` or `VALUES` statement and throws for anything
+else, such as a second statement, a `DELETE`, a `PRAGMA` or an `ATTACH`. The replica changes only with the
+server's confirmed frames.
+
 ## Read it from a hook
 
 The query hooks take a `source` option, so a component can read the replica without calling `localQuery`
@@ -87,7 +91,8 @@ export function Todos() {
 
 - `"network"` is the default and does nothing different from before.
 - `"local"` returns the rows the replica holds for the query and never the network value. It
-  returns `undefined` until the replica is open and a row of this query has been mirrored.
+  returns `undefined` until the replica is open and a row of this exact query (function, arguments and shard)
+  has been mirrored.
 - `"local-then-network"` returns those rows until the network value arrives, then the network value.
   Offline, it stays on the rows.
 
@@ -103,13 +108,16 @@ rows come back in no guaranteed order. A query that has only ever returned no ro
 yet, so `"local"` reads it as `undefined` until a row exists; use `"local-then-network"` for a list
 that can be empty. The replica holds one argument set per function, so two components that read one
 function with different arguments in a local mode report an error through `onError`. The table is the
-function's, not the arguments': a hook whose arguments change reads the previous arguments' rows until the
-first frame for the new ones lands, and offline that is until the app is back online.
+function's, but its rows are labelled with the query that confirmed them, and a hook reads them only for
+that exact query: a hook whose arguments change reads `undefined` until the first frame for the new ones
+lands, and offline that is until the app is back online. A query you read before reads its own rows
+again, even after a reload and with no network.
 
-A mirror opt-in is released when the last subscriber of the query leaves, not the last local hook: while any other
-hook still subscribes to the same function and arguments (a default-mode `useQuery`, say), a local hook that
-changes to other arguments is refused with the one-table error. A refused hook stays refused until it is
-remounted or its arguments change again.
+A mirror opt-in is released when the last hook that mirrors the query leaves, even while a default-mode
+`useQuery` of the same function and arguments stays subscribed. When no subscriber stays, the query is held
+for its warm window (`keepWarmMs`) and released when it is dropped, so a local hook that changes to other
+arguments in that time is refused with the one-table error. A refused hook reads `undefined` and stays
+refused until it is remounted or its arguments change again.
 
 | Package                                 | Where `source` is accepted                   |
 | --------------------------------------- | -------------------------------------------- |
@@ -122,6 +130,10 @@ remounted or its arguments change again.
 
 Vue, Solid and Svelte read `source` once, when the composable, primitive or store is created. React reads it
 on every render.
+
+In `useSubscription`, `createSubscription` and `subscription`, a subscription error clears the network `data` and sets `error`.
+It does not clear the replica's rows: with a local source `data` keeps the rows the server last confirmed, as `useQuery`
+keeps its last value.
 
 `@lunora/angular` has no `source` option and no hook: `provideLunora({ localReplica })` hands the
 option to the client, and `client.localQuery` and `client.subscribeLocal` do the rest. `@lunora/nuxt` adds no hooks and
@@ -140,7 +152,8 @@ factory of its own, so the app supplies the `ByteStore`.
   confirms it, so it lags the screen by a round trip. A write queued offline appears after reconnect.
   Rows the screen shows from an optimistic update are not in the replica.
 - **One table per function.** `subscribe(..., { mirror: true })` throws when the same function is already
-  mirrored with other arguments, because both would write one table.
+  mirrored with other arguments, because both would write one table. The rows kept after a query stops
+  belong to that query alone: a hook with other arguments or another shard does not read them.
 - **A frame is the whole result.** Each frame replaces the table's rows. A row the server dropped while the
   client was away is deleted from the saved file on the first frame of the next session.
 

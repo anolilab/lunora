@@ -28,7 +28,8 @@ interface UseSubscriptionResult<T> {
  *
  * `source` is `"network"` (the default), `"local"` or `"local-then-network"`, with the semantics documented on
  * `useQuery`: `data` is then the client's local replica rows for the query, or those rows until the network value
- * arrives. `error` is always the subscription's.
+ * arrives. `error` is always the subscription's. A subscription error clears the network value, not the replica's rows:
+ * with a local source `data` keeps showing the rows the server last confirmed, as `useQuery` keeps its last value.
  */
 const useSubscription = <F extends FunctionReference, S extends QuerySource = "network">(
     function_: F,
