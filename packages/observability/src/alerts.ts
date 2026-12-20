@@ -700,8 +700,17 @@ const readAlertDeliveries = (sql: SqlExec, limit = 50): AlertDelivery[] => {
  * is contained: the row is retried after an exponential backoff (30 s, doubling,
  * capped at 30 min) and parked after 8 attempts. Never throws for a sender failure,
  * so it is safe on a tick that must not fail anything else.
+ *
+ * `hasTime` is asked before each row: once it answers `false` no further row is started, and the rest stay
+ * untouched (no attempt counted, still due) for the next pass. `now` is only the instant the pass began, for
+ * scheduling, so the caller's budget needs its own clock. Defaults to unlimited.
  */
-const deliverPendingAlerts = async (sql: SqlExec, send: (firing: AlertFiring) => Promise<void> | void, now: number): Promise<AlertDeliveryReport> => {
+const deliverPendingAlerts = async (
+    sql: SqlExec,
+    send: (firing: AlertFiring) => Promise<void> | void,
+    now: number,
+    hasTime: () => boolean = (): boolean => true,
+): Promise<AlertDeliveryReport> => {
     ensureAlertTables(sql);
 
     const due = runSql<AlertDeliveryRow>(
@@ -713,6 +722,10 @@ const deliverPendingAlerts = async (sql: SqlExec, send: (firing: AlertFiring) =>
     const report: AlertDeliveryReport = { delivered: 0, failed: 0, parked: 0 };
 
     for (const row of due) {
+        if (!hasTime()) {
+            break;
+        }
+
         try {
             // eslint-disable-next-line no-await-in-loop -- in order, one at a time: a sink that is down is not hit by a burst
             await send(JSON.parse(row.payload) as AlertFiring);

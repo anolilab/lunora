@@ -590,6 +590,44 @@ const runAlertsScenarios = (factory: () => SqlHarness): void => {
             }
         });
 
+        it("stops before the next row once the caller is out of time, leaving the rest untouched and still due", async () => {
+            expect.assertions(4);
+
+            const { close, sql } = createHarness();
+
+            try {
+                const rules = Array.from({ length: 3 }, (_, index): ErrorRateAlertRule => {
+                    const path = `posts:list${String(index)}`;
+
+                    record(sql, T0, 20, 20, path);
+
+                    return { ...errorRate, name: `errors-${String(index)}`, path };
+                });
+
+                evaluateAlerts(sql, rules, T0 + MINUTE);
+
+                let sends = 0;
+
+                // Time runs out after the first row: one send, then no row is started.
+                const report = await deliverPendingAlerts(
+                    sql,
+                    async () => {
+                        sends += 1;
+                    },
+                    T0 + MINUTE,
+                    () => sends === 0,
+                );
+
+                expect(report).toStrictEqual({ delivered: 1, failed: 0, parked: 0 });
+                expect(readAlertDeliveries(sql).filter((delivery) => delivery.attempts === 0)).toHaveLength(2);
+                // Not started is not failed: no backoff, so the next pass finds them due at once.
+                expect(nextAlertDeliveryAt(sql)).toBe(T0 + MINUTE);
+                await expect(deliverPendingAlerts(sql, async () => {}, T0 + MINUTE)).resolves.toStrictEqual({ delivered: 2, failed: 0, parked: 0 });
+            } finally {
+                close();
+            }
+        });
+
         it("keeps a bounded sender error", async () => {
             expect.assertions(1);
 

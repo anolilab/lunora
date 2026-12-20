@@ -3679,6 +3679,13 @@ abstract class ShardDO {
         notify: () => this.alertNotify(),
         shardKey: () => this.currentShardKey(),
         sql: () => this.sql as SqlExec,
+        startTimer: (ms, onTimeout) => {
+            const timer = setTimeout(onTimeout, ms);
+
+            return () => {
+                clearTimeout(timer);
+            };
+        },
     });
 
     /**

@@ -1305,7 +1305,7 @@ const defineAlerts: (config: AlertsConfig) => AlertsDefinition;
 ### `deliverPendingAlerts` (const)
 
 ```ts
-const deliverPendingAlerts: (sql: SqlExec, send: (firing: AlertFiring) => Promise<void> | void, now: number) => Promise<AlertDeliveryReport>;
+const deliverPendingAlerts: (sql: SqlExec, send: (firing: AlertFiring) => Promise<void> | void, now: number, hasTime?: () => boolean) => Promise<AlertDeliveryReport>;
 ```
 
 ### `dispatchRootSpan` (const)

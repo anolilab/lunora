@@ -159,7 +159,9 @@ had resolved the incident. `setAlertStatus` acknowledges,
 resolves or reopens an incident; for an `issue` rule it also changes the issue's
 triage state, so a later error regresses it and fires again.
 
-`deliverPendingAlerts` sends the due outbox rows through your `send` function. A
+`deliverPendingAlerts(sql, send, now, hasTime?)` sends the due outbox rows through your `send` function. It
+asks `hasTime()` before each row and, once that answers `false`, starts no more: the rest stay due and
+untouched, with no attempt counted, so the caller can bound a tick with its own clock. A
 `send` that throws is contained: the row is retried after 30 seconds, doubling up
 to 30 minutes, and parked after 8 attempts (`requeueParkedAlertDeliveries(sql, now, limit?)` puts
 up to 100 parked rows back, oldest first, and returns how many it changed). It never throws for a sender failure, so it cannot fail a

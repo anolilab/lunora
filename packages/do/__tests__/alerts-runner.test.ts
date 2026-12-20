@@ -4,7 +4,7 @@ import type { SqlExec } from "@lunora/shard-engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AlertNotifyLike, AlertNotifyReceipt } from "../src/alerts-runner";
-import { ALERTS_TICK_INTERVAL_MS, AlertsRunner } from "../src/alerts-runner";
+import { ALERTS_DELIVERY_BUDGET_MS, ALERTS_SEND_TIMEOUT_MS, ALERTS_TICK_INTERVAL_MS, AlertsRunner } from "../src/alerts-runner";
 import type { ShardDOState } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
 import createSqliteExec from "./_helpers/node-sqlite";
@@ -47,6 +47,9 @@ describe("alerts alarm tier", () => {
 
     let changes: number;
 
+    /** The timers the runner started and has neither seen fire nor cancelled; the test fires them in time order. */
+    let timers: { at: number; fire: () => void }[];
+
     const makeRunner = (definitionValue: AlertsDefinition | undefined, notify: AlertNotifyLike | undefined, armed: number[] = []) =>
         new AlertsRunner({
             active: () => true,
@@ -62,6 +65,15 @@ describe("alerts alarm tier", () => {
             now: () => clock,
             shardKey: () => "shard-a",
             sql: spySql,
+            startTimer: (ms, fire) => {
+                const timer = { at: clock + ms, fire };
+
+                timers.push(timer);
+
+                return () => {
+                    timers = timers.filter((candidate) => candidate !== timer);
+                };
+            },
         });
 
     const failedCalls = (path = "posts:list"): void => {
@@ -73,6 +85,7 @@ describe("alerts alarm tier", () => {
         clock = T0;
         changes = 0;
         statements = [];
+        timers = [];
     });
 
     afterEach(() => {
@@ -240,6 +253,110 @@ describe("alerts alarm tier", () => {
         expect(chat).toHaveBeenCalledTimes(8);
         expect(wake).toBeUndefined();
         expect(readAlertDeliveries(harness.sql)[0]).toMatchObject({ attempts: 8, lastError: expect.stringContaining("HTTP 503"), parked: true });
+    });
+
+    describe("a slow sink", () => {
+        /** `a` to `t`: letters, not digits, so each error keeps its own issue hash. */
+        const LETTERS = Array.from({ length: 20 }, (_, index) => String.fromCodePoint(97 + index));
+
+        /** Twenty distinct errors after the rule's baseline, so the first tick queues twenty firings. */
+        const twentyNewErrors = (runner: AlertsRunner): void => {
+            runner.register();
+            appendRequestLogRows(
+                harness.sql,
+                LETTERS.map((letter) =>
+                    buildRequestLogRow({
+                        durationMs: 1,
+                        errorMessage: `failure in ${letter}`,
+                        functionPath: `posts:fn${letter}`,
+                        outcome: "error",
+                        ts: T0 + 1000,
+                    }),
+                ),
+            );
+            clock = T0 + MINUTE;
+        };
+
+        /**
+         * Run a tick whose sends never settle on their own: only the injected timers end them, so fire those
+         * in time order, moving the injected clock to each, until the tick returns.
+         */
+        const driveTick = async (tick: Promise<number | undefined>): Promise<number | undefined> => {
+            const outcome: { done: boolean } = { done: false };
+            const settled = tick.then((wake) => {
+                outcome.done = true;
+
+                return wake;
+            });
+
+            while (!outcome.done) {
+                // One turn of the event loop, so every settled promise has run its continuation.
+                // eslint-disable-next-line no-await-in-loop -- each timer is fired only after the tick has reacted to the last one
+                await new Promise<void>((resolve) => {
+                    setImmediate(resolve);
+                });
+
+                const [next] = timers.toSorted((left, right) => left.at - right.at);
+
+                if (!outcome.done) {
+                    if (next === undefined) {
+                        throw new Error("the tick waits on a send that no timer will release");
+                    }
+
+                    timers = timers.filter((candidate) => candidate !== next);
+                    clock = Math.max(clock, next.at);
+                    next.fire();
+                }
+            }
+
+            return settled;
+        };
+
+        it("never spends more than the tick budget, leaves the rows it did not start untouched, and asks to be woken for them", async () => {
+            expect.assertions(6);
+
+            const chat = vi.fn<AlertNotifyLike["chat"]>(() => new Promise<AlertNotifyReceipt>(() => {}));
+            const webhook = vi.fn<AlertNotifyLike["webhook"]>(() => new Promise<AlertNotifyReceipt>(() => {}));
+            const runner = makeRunner(definition([issues], { ops: { kind: "chat" }, pager: { kind: "webhook" } }), { chat, webhook });
+
+            twentyNewErrors(runner);
+
+            const startedAt = clock;
+            const wake = await driveTick(runner.poll());
+            const deliveries = readAlertDeliveries(harness.sql);
+
+            expect(deliveries).toHaveLength(20);
+            // A row sends to its channels in turn: the first hangs to its timeout, the second gets what the budget has left.
+            expect(clock - startedAt).toBeLessThanOrEqual(ALERTS_DELIVERY_BUDGET_MS);
+            expect([chat.mock.calls.length, webhook.mock.calls.length]).toStrictEqual([1, 1]);
+            // The row in flight failed once; every other row never started, so its retry budget is whole.
+            expect(deliveries.filter((delivery) => delivery.attempts === 1)).toHaveLength(1);
+            expect(deliveries.filter((delivery) => delivery.attempts === 0 && !delivery.parked)).toHaveLength(19);
+            // They are due now: the alarm is re-armed for them rather than left for the next activity.
+            expect(wake).toBeLessThanOrEqual(clock);
+        });
+
+        it("cuts a send off at its own timeout and moves on to the next firing", async () => {
+            expect.assertions(5);
+
+            const chat = vi.fn<AlertNotifyLike["chat"]>(async () => ok).mockImplementationOnce(() => new Promise<AlertNotifyReceipt>(() => {}));
+            const runner = makeRunner(definition([issues]), { chat, webhook: vi.fn<AlertNotifyLike["webhook"]>(async () => ok) });
+
+            twentyNewErrors(runner);
+
+            const startedAt = clock;
+
+            await driveTick(runner.poll());
+
+            const [first, ...rest] = readAlertDeliveries(harness.sql).toSorted((left, right) => left.seq - right.seq);
+
+            expect(clock - startedAt).toBe(ALERTS_SEND_TIMEOUT_MS);
+            expect(first).toMatchObject({ attempts: 1, lastError: expect.stringContaining("timed out"), parked: false });
+            expect(first?.deliveredAt).toBeUndefined();
+            expect(rest.every((delivery) => delivery.deliveredAt !== undefined)).toBe(true);
+            // Every send that finished in time cancelled its timer.
+            expect(timers).toHaveLength(0);
+        });
     });
 
     it("sends a webhook channel with an idempotency key", async () => {

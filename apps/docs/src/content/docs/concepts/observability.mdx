@@ -1035,6 +1035,11 @@ attempts. Delivery is at-least-once: when one of several channels refuses, the r
 again. The webhook channel carries an `idempotency-key` header (shard, rule, subject, time and channel) so a
 receiver can drop the repeat.
 
+A slow sink cannot hold up the shard's other background work. One send to one channel is given 3 seconds before it
+counts as a failed attempt, and one alarm tick spends at most 5 seconds on delivery: the firings it did not get to
+stay queued, untouched, and the alarm is re-armed for them at once, so the global-shape poll, the TTL sweep and the
+schedule outbox on the same shard wait at most about that long, instead of the tens of seconds a dead sink took.
+
 **Removing a rule.** The next time a shard starts after a deploy that no longer declares a rule, the shard
 closes that rule's open incidents as `removed` (still listed in the Alerts page and the `lunora_get_alerts` tool,
 with no action offered) and drops its firings that were never delivered, so nothing about it notifies again.
