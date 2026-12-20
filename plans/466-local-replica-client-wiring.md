@@ -2,7 +2,8 @@
 
 **Baseline:** `d8a41fe8d` (origin/alpha, 2026-10-10)
 **Status:** IN PROGRESS. Phase 0 decided (below). Phases 1 and 2 are implemented on `feat/replica-durable-storage` and
-`feat/replica-client-wiring`; Phases 3 to 5 are not started. The owner accepted a size cost for the
+`feat/replica-client-wiring`; Phase 3 (React `source` option) is implemented on `feat/replica-source-option`; Phases 4 and 5
+are not started. The owner accepted a size cost for the
 client's delegating glue (D7): about 0.3 KiB gzip with the option absent, and the `client-size.json` allowance rose to match.
 
 ## 0. Headline finding
@@ -89,8 +90,9 @@ facts shape the plan:
 
 **Phase 3 — React (`@lunora/react`).**
 
-- Re-export `useLocalQuery` from `@lunora/replica` through `@lunora/react`, so the dependency stays
-  behind the optional peer.
+- ~~Re-export `useLocalQuery` from `@lunora/replica` through `@lunora/react`.~~ Not done: `@lunora/react` is a
+  fully tracked stable snapshot and `api:check` rejects any `@experimental` export in it, which the replica's hook is. It stays
+  at `@lunora/replica/react`; `useQuery`'s `source` option needs no replica import.
 - Add a `source` option to `useQuery`: `"network"` (default, unchanged), `"local"`, or
   `"local-then-network"`. The default must not change.
 - Tests: `packages/react/__tests__/`, using the existing `react.test.ts` in replica as a model. Cover
