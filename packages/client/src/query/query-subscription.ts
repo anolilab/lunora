@@ -1,4 +1,4 @@
-import type { ArgsOf, FunctionReference, LunoraClient, ReturnOf, SubscriptionError, SubscriptionErrorCallback, Unsubscribe } from "../index";
+import type { ArgsOf, FunctionReference, LunoraClient, QueryProvenance, ReturnOf, SubscriptionError, SubscriptionErrorCallback, Unsubscribe } from "../index";
 
 /**
  * The sentinel a framework adapter resolves its reactive args to when it wants
@@ -21,14 +21,23 @@ export type ResolvedArgs<F extends FunctionReference> = ArgsOf<F> | typeof SKIP;
  * propagates to the caller (preserving the "no error channel" behaviour of
  * adapters like Solid/Vue that never had one) rather than being swallowed.
  * `onReset` fires when the resolved args are `"skip"`: clear any prior value.
+ * `onProvenance` fires with where the value comes from (`loading`, `cached`, `complete`):
+ * once on attach with the current answer, then on every change. A provenance-only hook
+ * passes a no-op `onData`; the subscription it opens is the one a value hook shares.
  */
 export interface QuerySubscriptionSinks<T> {
     onData: (value: T) => void;
     onError?: (error: SubscriptionError) => void;
+    onProvenance?: (provenance: QueryProvenance) => void;
     onReset?: () => void;
 }
 
 export interface QuerySubscriptionOptions {
+    /**
+     * How long (ms) the query stays subscribed, holding its value, after the last consumer of it
+     * leaves; see `LunoraClientOptions.keepWarmMs`. Left out, the client's own window applies.
+     */
+    keepWarmMs?: number;
     /** Route to a specific shard when the target function is `.shardBy(...)`-partitioned. */
     shardKey?: string;
 }
@@ -93,6 +102,14 @@ export const createQuerySubscription = <F extends FunctionReference, T = ReturnO
 
     const onError: SubscriptionErrorCallback | undefined = sinks.onError ? handleError : undefined;
 
+    const onProvenance = sinks.onProvenance
+        ? (provenance: QueryProvenance): void => {
+              if (!cancelled) {
+                  sinks.onProvenance?.(provenance);
+              }
+          }
+        : undefined;
+
     let unsubscribe: Unsubscribe;
 
     try {
@@ -106,7 +123,7 @@ export const createQuerySubscription = <F extends FunctionReference, T = ReturnO
 
                 sinks.onData(value as unknown as T);
             },
-            { onError, shardKey: options.shardKey },
+            { keepWarmMs: options.keepWarmMs, onError, onProvenance, shardKey: options.shardKey },
         );
     } catch (error: unknown) {
         // The attach itself threw (e.g. the client is closed). Adapters with an

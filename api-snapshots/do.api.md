@@ -1100,6 +1100,8 @@ interface AlertNotifyLike {
     webhook: (payload: {
         body: unknown;
         headers?: Record<string, string>;
+        method?: string;
+        omitDefaultHeaders?: boolean;
         url?: string;
     }) => Promise<AlertNotifyReceipt>;
 }

@@ -662,5 +662,6 @@ interface WriteProvenance extends Record<string, unknown> {
     identity: string | null;
     oneShot?: true;
     shardKey?: string;
+    version?: string;
 }
 ```

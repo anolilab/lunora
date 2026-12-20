@@ -1,3 +1,7 @@
+## @lunora/sql-store [1.0.0-alpha.260](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.259...@lunora/sql-store@1.0.0-alpha.260) (2026-12-20)
+
+- feat(schema): rename a table or column in place with .renamedFrom() (#1986)
+
 ## @lunora/sql-store [1.0.0-alpha.259](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.258...@lunora/sql-store@1.0.0-alpha.259) (2026-12-18)
 
 - fix(auth): stop in-flight provisioning, audit and sweep promises hanging a cancelled request's isolate (#1958)

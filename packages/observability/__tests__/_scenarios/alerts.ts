@@ -115,6 +115,26 @@ const runAlertsScenarios = (factory: () => SqlHarness): void => {
     });
 
     describe("error rate rule", () => {
+        it("stores the route a firing was queued with, and none when the caller names no route", () => {
+            expect.assertions(2);
+
+            const { close, sql } = createHarness();
+
+            try {
+                record(sql, T0, 20, 20);
+                evaluateAlerts(sql, [errorRate], T0 + MINUTE, () => [{ fingerprint: "f1", kind: "chat", name: "ops" }]);
+                record(sql, T0 + 2 * HOUR, 20, 20);
+                evaluateAlerts(sql, [errorRate], T0 + 2 * HOUR + MINUTE);
+
+                const [unrouted, routed] = readAlertDeliveries(sql);
+
+                expect(routed?.firing.channels).toStrictEqual([{ fingerprint: "f1", kind: "chat", name: "ops" }]);
+                expect(unrouted?.firing).not.toHaveProperty("channels");
+            } finally {
+                close();
+            }
+        });
+
         it("stays quiet under the minimum call floor, then fires once and respects the cooldown", () => {
             expect.assertions(6);
 

@@ -56,6 +56,33 @@ const messages = useQuery(api.messages.list, { channelId });
 const profile = useQuery(api.users.me, signedIn ? {} : "skip");
 ```
 
+Pass `keepWarmMs` in `options` to keep the subscription, and its value, for that many milliseconds after the last component reading the query unmounts. Remounting inside the window shows the value at once, as `complete` for `useQueryProvenance`, with no new subscribe. The longest window any reader of the same query asked for wins, whichever mounted first, and `0` unsubscribes at once. To warm a query before it mounts, call `useLunora().preload(fn, args)`, for example on hover. See [Keeping a query warm](/docs/concepts/offline-first#keeping-a-query-warm).
+
+## `useQueryProvenance(fn, args, options?)`
+
+Reports where the value of a live query comes from: `{ status: "loading" }` when
+the client holds none, `{ status: "cached", cachedAt }` for a saved copy from the
+durable read cache that no server frame has confirmed (`cachedAt` is in epoch
+milliseconds), and `{ status: "complete" }` once a server frame answered this
+session. The client keeps one subscription per `(fn, args, shardKey)`, so mounting
+it beside `useQuery` adds no second one. The first render reads the client
+synchronously, so a cached value never flashes as `loading`. Pass `"skip"` for
+`args` to keep it `loading` with no subscription.
+
+```tsx
+const messages = useQuery(api.messages.list, { channelId });
+const provenance = useQueryProvenance(api.messages.list, { channelId });
+```
+
+The status describes the value, not the connection: it stays `complete` across a
+reconnect, so read `useConnectionStatus` for liveness. The status is the client's
+own answer, not derived from `useQuery`'s data, and that data comes through
+TanStack Query, so the two can disagree. The data arrives a tick after the client
+holds it. TanStack keeps data for five minutes after an unmount, so a remount
+reads `loading` beside it until the client is answered again. A value fetched over
+HTTP (no WebSocket, or a cross-tab follower) never makes the status leave
+`loading`. See [Saved data and live data](/docs/concepts/offline-first#saved-data-and-live-data).
+
 ## `useMutation(fn)`
 
 Returns `{ mutate, pending, data, error, reset, withOptimisticUpdate }`.

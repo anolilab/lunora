@@ -220,6 +220,8 @@ export {
     touchImportManifest,
     touchShardImportSession,
 } from "./import-staging";
+export type { IndexFieldsByTable } from "./index-fields";
+export { describeIndexFields } from "./index-fields";
 export type {
     AdvisoriesResult,
     AdvisorProcedure,
@@ -425,6 +427,7 @@ export {
     validateRemoteWriteSet,
     VECTOR_WRITE_METHODS,
 } from "./remote-writes";
+export { default as declaredColumnRenames } from "./renames";
 export type { ReplicaFollowerHost, ReplicaOwnerHost, ReplicaReadiness, ShardSiblingHost } from "./replica";
 export { createReplicaLink, gateReplicaDispatch, handleReplicaControl, serveReplicaFrame } from "./replica";
 export {

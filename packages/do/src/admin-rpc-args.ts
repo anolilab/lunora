@@ -383,11 +383,12 @@ interface AlertStateArguments {
 
 /** Parse a `setAlertState` write: the incident (`rule` + `subject`) and the state to put it in, else 400. */
 const parseAlertStateArguments = (args: Record<string, unknown>): AlertStateArguments => {
-    const rule = typeof args["rule"] === "string" ? args["rule"].trim() : "";
-    const subject = typeof args["subject"] === "string" ? args["subject"].trim() : "";
+    // Not trimmed: a declared name is its identity, and Studio sends back exactly what the read returned.
+    const rule = typeof args["rule"] === "string" ? args["rule"] : "";
+    const subject = typeof args["subject"] === "string" ? args["subject"] : "";
     const { status } = args;
 
-    if (rule === "" || subject === "") {
+    if (rule.trim() === "" || subject.trim() === "") {
         throw new LunoraError("BAD_REQUEST", "setAlertState: `rule` and `subject` are required");
     }
 

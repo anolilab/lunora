@@ -21,7 +21,7 @@ import { existsSync, readFileSync } from "node:fs";
 import type { CodegenOptions } from "@lunora/codegen";
 
 import join from "../path";
-import type { ApplyFailureReason, SchemaEdit } from "../schema-edit/mutate";
+import type { ApplyFailureReason, DestructiveEdit, SchemaEdit } from "../schema-edit/mutate";
 import { applyAdditiveEdit, classifyEdit } from "../schema-edit/mutate";
 import type { ParseSchemaResult, SchemaTable } from "../schema-edit/parse";
 import { parseSchema } from "../schema-edit/parse";
@@ -111,12 +111,27 @@ const readSchema = (schemaPath: string): { response: SchemaEditResponse } | { ta
     return { tables: parsed.tables };
 };
 
+const MIGRATION_MESSAGE = "This edit changes stored data and must go through a migration. Review the migration before applying.";
+
+/**
+ * Why a rename is refused here and what does it instead. The editor rewrites one declaration and nothing else, but a
+ * rename also moves the name every `ctx.db` call, index, relation and generated type refers to, and a half-applied
+ * rename is the data-losing one; the move itself is declared in the schema (`.renamedFrom()`), then planned by the
+ * migration generator and the runtime, which move the stored rows in place.
+ */
+const renameMessage = (edit: DestructiveEdit): string => {
+    const target = edit.column === undefined ? `table "${edit.table}"` : `column "${edit.table}.${edit.column}"`;
+    const renamed = edit.newName === undefined ? "the new name" : `"${edit.newName}"`;
+
+    return `Renaming ${target} to ${renamed} is not applied from here: it also changes every reference to the old name. Rename it in lunora/schema.ts and declare it with .renamedFrom("${edit.column ?? edit.table}") on the renamed ${edit.column === undefined ? "table" : "column"}, then run \`lunora migrate generate\`; the stored data moves in place instead of being dropped.`;
+};
+
 /** A destructive edit never writes; it hands off to the migrations workflow. */
 const needsMigrationResponse = (edit: SchemaEdit): SchemaEditResponse => {
     return {
         body: {
             edit,
-            message: "This edit changes stored data and must go through a migration. Review the migration before applying.",
+            message: edit.kind === "renameColumn" ? renameMessage(edit) : MIGRATION_MESSAGE,
             needsMigration: true,
             ok: false,
         },

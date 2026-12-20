@@ -96,6 +96,7 @@ const COMMANDS: readonly [
 interface ColumnSnapshot {
     field?: FieldSnapshot;
     nullable: boolean;
+    renamedFrom?: string;
     sqlType: "BLOB" | "INTEGER" | "REAL" | "TEXT";
 }
 ```
@@ -284,7 +285,7 @@ interface DevCommandPlan {
 
 ```ts
 interface DiffEntry {
-    kind: "addColumn" | "createIndex" | "createTable" | "dropIndex" | "dropTable";
+    kind: "addColumn" | "createIndex" | "createTable" | "dropIndex" | "dropTable" | "renameColumn" | "renameTable";
     sql: string;
     summary: string;
 }
@@ -686,6 +687,7 @@ interface TableSnapshot {
     columns: Record<string, ColumnSnapshot>;
     indexes: Record<string, IndexSnapshot>;
     name: string;
+    renamedFrom?: string;
 }
 ```
 
@@ -699,7 +701,7 @@ type Template = "analog" | "astro" | "expo" | "next" | "nuxt" | "rspack-react" |
 
 ```ts
 interface UnsupportedEntry {
-    kind: "columnTypeChange" | "dropColumn" | "indexRename" | "renameColumn";
+    kind: "columnTypeChange" | "dropColumn" | "indexRename";
     summary: string;
 }
 ```

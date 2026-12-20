@@ -127,8 +127,24 @@ type AlertRule = ErrorRateAlertRule | IssueAlertRule | LatencyAlertRule;
 /** Why a rule fired. */
 type AlertFiringReason = "breach" | "new" | "regressed" | "reminder";
 
+/**
+ * Where a firing was routed when it was queued: a channel's declared name and kind, and a digest of where it points,
+ * never the url or recipient itself, so the outbox row holds nothing a reader could send to.
+ */
+interface AlertFiringChannel {
+    /** Changes when the channel is repointed, so a retry can tell it is no longer the recipient that was chosen. */
+    fingerprint: string;
+    kind: string;
+    name: string;
+}
+
 /** One notification-worthy event, as stored in the outbox and handed to a sender. */
 interface AlertFiring {
+    /**
+     * The channels this firing was routed to when it was queued. A sender delivers to these and no others, so a
+     * channel added or repointed afterwards never receives an earlier incident. Absent when the caller supplied no route.
+     */
+    channels?: ReadonlyArray<AlertFiringChannel>;
     /** What the rule saw, one line. */
     detail: string;
     /** Epoch ms the rule fired. */
@@ -420,7 +436,13 @@ const forgetStaleIssueStates = (sql: SqlExec, ruleName: string, states: Readonly
     }
 };
 
-const evaluateIssueRule = (sql: SqlExec, rule: IssueAlertRule, now: number, firings: AlertFiring[]): void => {
+const evaluateIssueRule = (
+    sql: SqlExec,
+    rule: IssueAlertRule,
+    now: number,
+    firings: AlertFiring[],
+    channels: ReadonlyArray<AlertFiringChannel> | undefined,
+): void => {
     const [registered] = runSql<{ baselined_at: number }>(sql, `SELECT baselined_at FROM "${ALERT_RULES_TABLE}" WHERE rule_name = ?`, rule.name).toArray();
     const baselinedAt = registered?.baselined_at ?? now;
 
@@ -454,6 +476,7 @@ const evaluateIssueRule = (sql: SqlExec, rule: IssueAlertRule, now: number, firi
 
         if (reason !== undefined) {
             const firing: AlertFiring = {
+                ...(channels === undefined ? {} : { channels }),
                 detail: `${issue.culprit}: ${issue.sampleMessage}`,
                 firedAt: now,
                 kind: "issue",
@@ -557,7 +580,13 @@ const metricFiringReason = (existing: AlertState | undefined, now: number, coold
     return existing.status === "firing" && !quiet ? "reminder" : undefined;
 };
 
-const evaluateMetricRule = (sql: SqlExec, rule: ErrorRateAlertRule | LatencyAlertRule, now: number, firings: AlertFiring[]): void => {
+const evaluateMetricRule = (
+    sql: SqlExec,
+    rule: ErrorRateAlertRule | LatencyAlertRule,
+    now: number,
+    firings: AlertFiring[],
+    channels: ReadonlyArray<AlertFiringChannel> | undefined,
+): void => {
     const observation = rule.kind === "errorRate" ? observeErrorRate(sql, rule, now) : observeLatency(sql, rule, now);
     const subject = rule.path ?? "*";
     const existing = readState(sql, rule.name, subject);
@@ -575,6 +604,7 @@ const evaluateMetricRule = (sql: SqlExec, rule: ErrorRateAlertRule | LatencyAler
     }
 
     const firing: AlertFiring = {
+        ...(channels === undefined ? {} : { channels }),
         detail: observation.detail,
         firedAt: now,
         kind: rule.kind,
@@ -598,8 +628,16 @@ const evaluateMetricRule = (sql: SqlExec, rule: ErrorRateAlertRule | LatencyAler
  * fires when a breach starts and again only after its cooldown while the breach
  * lasts and is neither acknowledged nor resolved. An `issue` rule records the Issues
  * that predate it (see {@link registerAlertRules}) without notifying.
+ *
+ * `route` names, per rule, the channels its firings go to; each firing is stored with that answer so a
+ * retry delivers to the channels it was queued for, whatever the declaration says by then.
  */
-const evaluateAlerts = (sql: SqlExec, rules: ReadonlyArray<AlertRule>, now: number): AlertFiring[] => {
+const evaluateAlerts = (
+    sql: SqlExec,
+    rules: ReadonlyArray<AlertRule>,
+    now: number,
+    route?: (rule: AlertRule) => ReadonlyArray<AlertFiringChannel>,
+): AlertFiring[] => {
     if (rules.length === 0) {
         return [];
     }
@@ -609,10 +647,12 @@ const evaluateAlerts = (sql: SqlExec, rules: ReadonlyArray<AlertRule>, now: numb
     const firings: AlertFiring[] = [];
 
     for (const rule of rules) {
+        const channels = route?.(rule);
+
         if (rule.kind === "issue") {
-            evaluateIssueRule(sql, rule, now, firings);
+            evaluateIssueRule(sql, rule, now, firings, channels);
         } else {
-            evaluateMetricRule(sql, rule, now, firings);
+            evaluateMetricRule(sql, rule, now, firings, channels);
         }
     }
 
@@ -889,6 +929,7 @@ export type {
     AlertDelivery,
     AlertDeliveryReport,
     AlertFiring,
+    AlertFiringChannel,
     AlertFiringReason,
     AlertRule,
     AlertsResult,

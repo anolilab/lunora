@@ -1,3 +1,11 @@
+## @lunora/codegen [1.0.0-alpha.484](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.483...@lunora/codegen@1.0.0-alpha.484) (2026-12-20)
+
+- feat(advisor): flag masked tables with undeclared index fields (#1977)
+
+## @lunora/codegen [1.0.0-alpha.483](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.482...@lunora/codegen@1.0.0-alpha.483) (2026-12-20)
+
+- feat(schema): rename a table or column in place with .renamedFrom() (#1986)
+
 ## @lunora/codegen [1.0.0-alpha.482](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.481...@lunora/codegen@1.0.0-alpha.482) (2026-12-19)
 
 - feat(live)!: add ctx.live.revoke to end a user's open subscriptions (#1968)

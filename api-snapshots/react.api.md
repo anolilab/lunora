@@ -385,6 +385,10 @@ interface PendingApproval {
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
+### `QueryProvenance` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
 ### `RestrictionError` (class)
 
 Re-exported from `@visulima/storage-client` — signature tracked at its source.
@@ -802,7 +806,16 @@ interface UsePresenceResult<L extends ListPresentReference> {
 
 ```ts
 interface UseQueryOptions {
+    keepWarmMs?: number;
     onError?: SubscriptionErrorCallback;
+    shardKey?: string;
+}
+```
+
+### `UseQueryProvenanceOptions` (interface)
+
+```ts
+interface UseQueryProvenanceOptions {
     shardKey?: string;
 }
 ```
@@ -1160,6 +1173,12 @@ const usePresence: <H extends HeartbeatReference, L extends ListPresentReference
 
 ```ts
 const useQuery: <F extends FunctionReference>(function_: F, args: ArgsOf<F> | "skip", options?: UseQueryOptions) => ReturnOf<F> | undefined;
+```
+
+### `useQueryProvenance` (const)
+
+```ts
+const useQueryProvenance: <F extends FunctionReference>(function_: F, args: ArgsOf<F> | "skip", options?: UseQueryProvenanceOptions) => QueryProvenance;
 ```
 
 ### `useRateLimit` (const)

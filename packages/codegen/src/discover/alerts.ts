@@ -4,7 +4,9 @@ import type { AdvisorAlerts } from "@lunora/advisor";
 import type { CallExpression, Node as TsNode, Project } from "ts-morph";
 import { Node } from "ts-morph";
 
-import { declaresRootModule, defaultExportDeclaration, propertyInitializer, unwrapExpression } from "./ast";
+import { isObservabilityModule } from "../module-specifiers";
+import { declaresRootModule, defaultExportDeclaration, lunoraRelativePath, propertyInitializer, unwrapExpression } from "./ast";
+import { callsPackageFactory } from "./callee";
 import { catalogCallOf } from "./functions/internal/event-catalog";
 import { staticPropertyName } from "./property-name";
 
@@ -20,15 +22,12 @@ const stringOf = (node: TsNode | undefined): string | undefined => {
     return value !== undefined && (Node.isStringLiteral(value) || Node.isNoSubstitutionTemplateLiteral(value)) ? value.getLiteralText() : undefined;
 };
 
-/** Whether `call` is `defineAlerts`, however it was imported (`@lunora/observability`, `lunorash/observability`, an alias). */
-const isDefineAlertsCall = (call: CallExpression): boolean => {
-    const callee = call.getExpression();
-    const symbol = callee.getSymbol();
-    const target = symbol?.isAlias() ? symbol.getAliasedSymbol() : symbol;
-    const name = target?.getName() ?? (Node.isIdentifier(callee) ? callee.getText() : undefined);
-
-    return name === "defineAlerts";
-};
+/**
+ * Whether `call` is `@lunora/observability`'s `defineAlerts`, proven by its import (an alias, a namespace member
+ * and a re-export through the app's own module count). A function of that name declared or imported from anywhere
+ * else is no declaration, and wiring it would hand the shard a value that is not an `AlertsDefinition`.
+ */
+const isDefineAlertsCall = (call: CallExpression): boolean => callsPackageFactory(call, "defineAlerts", isObservabilityModule);
 
 /** The `defineAlerts(...)` call a module's default export is, if it is one. */
 const defineAlertsCallOf = (project: Project, alertsPath: string): CallExpression | undefined => {
@@ -58,6 +57,16 @@ const channelNames = (config: TsNode | undefined): string[] | undefined => {
     }
 
     const property = config.getProperty("channels");
+    const decided = property?.getStart() ?? -1;
+
+    // A spread (or a computed key) written after `channels`, or anywhere when there is none, can supply or replace them.
+    for (const entry of config.getProperties()) {
+        const overrides = Node.isSpreadAssignment(entry) || staticPropertyName(entry.getNameNode()) === undefined;
+
+        if (overrides && entry.getStart() > decided) {
+            return undefined;
+        }
+    }
 
     if (property === undefined) {
         return [];
@@ -126,7 +135,10 @@ const discoverAlerts = (project: Project, lunoraDirectory: string): DiscoveredAl
     const listed = unwrapExpression(propertyInitializer(config, "rules"));
     const rules = listed !== undefined && Node.isArrayLiteralExpression(listed) ? listed.getElements().flatMap((element) => ruleOf(element) ?? []) : [];
 
-    return { channels: channelNames(config), file: ALERTS_FILENAME.slice(0, -".ts".length), rules };
+    // The file that holds the declaration, which is not `alerts.ts` when that only re-exports it: the rule lines are read from it.
+    const file = lunoraRelativePath(lunoraDirectory, call.getSourceFile().getFilePath());
+
+    return { channels: channelNames(config), file, rules };
 };
 
 export { ALERTS_FILENAME, declaresAlerts, discoverAlerts };

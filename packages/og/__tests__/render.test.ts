@@ -11,6 +11,8 @@ import { countLightPixels, decodePng, isPng, pixelAt } from "./png";
 
 const require = createRequire(import.meta.url);
 
+const RASTER_TIMEOUT_MS = 30_000;
+
 const loadGeist = async (): Promise<Buffer> => readFile(require.resolve("@fontsource/geist/files/geist-latin-700-normal.woff"));
 
 const box = (background: string, children?: OgNode): OgNode => {
@@ -85,7 +87,8 @@ describe(renderOgImage, () => {
         expect(loadWasm).not.toHaveBeenCalled();
     });
 
-    it("renders a card of exactly the pixel limit", async () => {
+    // These two rasterise millions of pixels, which takes longer than the default 5 s on a loaded CI runner.
+    it("renders a card of exactly the pixel limit", { timeout: RASTER_TIMEOUT_MS }, async () => {
         expect.assertions(2);
 
         const decoded = await decodePng(await renderOgImage(box("#000000"), { fonts: [], height: 2000, width: 2000 }));
@@ -94,7 +97,7 @@ describe(renderOgImage, () => {
         expect(decoded.height).toBe(2000);
     });
 
-    it("renders a 2x card", async () => {
+    it("renders a 2x card", { timeout: RASTER_TIMEOUT_MS }, async () => {
         expect.assertions(2);
 
         const decoded = await decodePng(await renderOgImage(box("#000000"), { fonts: [], height: 1260, width: 2400 }));

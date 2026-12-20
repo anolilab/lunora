@@ -297,6 +297,10 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
+### `QueryProvenance` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
 ### `ReturnOf` (type)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
@@ -571,7 +575,16 @@ interface UsePresenceResult<L extends ListPresentReference> {
 
 ```ts
 interface UseQueryOptions {
+    keepWarmMs?: number;
     onError?: SubscriptionErrorCallback;
+    shardKey?: string;
+}
+```
+
+### `UseQueryProvenanceOptions` (interface)
+
+```ts
+interface UseQueryProvenanceOptions {
     shardKey?: string;
 }
 ```
@@ -824,6 +837,12 @@ const usePresence: <H extends HeartbeatReference, L extends ListPresentReference
 
 ```ts
 const useQuery: <F extends FunctionReference>(function_: F, args: MaybeRefOrGetter<ArgsOf<F> | "skip">, options?: UseQueryOptions) => Ref<ReturnOf<F> | undefined>;
+```
+
+### `useQueryProvenance` (const)
+
+```ts
+const useQueryProvenance: <F extends FunctionReference>(function_: F, args: MaybeRefOrGetter<ArgsOf<F> | "skip">, options?: UseQueryProvenanceOptions) => Ref<QueryProvenance>;
 ```
 
 ### `useRateLimit` (const)

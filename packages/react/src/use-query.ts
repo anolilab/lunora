@@ -36,7 +36,7 @@ import type { UseQueryOptions } from "./types";
 const useQuery = <F extends FunctionReference>(function_: F, args: ArgsOf<F> | "skip", options: UseQueryOptions = {}): ReturnOf<F> | undefined => {
     const client = useLunora();
     const queryClient = useLunoraQueryClient();
-    const { onError, shardKey } = options;
+    const { keepWarmMs, onError, shardKey } = options;
 
     const skipped = args === "skip";
     const argsRecord = skipped ? {} : (args as Record<string, unknown>);
@@ -112,7 +112,7 @@ const useQuery = <F extends FunctionReference>(function_: F, args: ArgsOf<F> | "
     );
     /* eslint-enable @tanstack/query/exhaustive-deps */
 
-    useQuerySubscription({ args: argsRecord, argsKey, client, function_, onError, queryClient, queryKey, shardKey, skipped });
+    useQuerySubscription({ args: argsRecord, argsKey, client, function_, keepWarmMs, onError, queryClient, queryKey, shardKey, skipped });
 
     // When skipped, the queryKey collapses to `["lunora", ref, {}, null]` — the
     // same key a real `useQuery(fn, {})` uses — and TanStack still hands back

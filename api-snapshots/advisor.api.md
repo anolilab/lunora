@@ -461,6 +461,23 @@ interface AdvisorMap {
 }
 ```
 
+### `AdvisorMaskIndexFields` (interface)
+
+```ts
+interface AdvisorMaskIndexFields {
+    declared: ReadonlyArray<{
+        kind: "geo" | "index" | "rank";
+        name: string;
+        table: string;
+    }>;
+    exportName: string;
+    file: string;
+    line: number;
+    source: "absent" | "literal" | "schema" | "unknown";
+    tables: ReadonlyArray<string>;
+}
+```
+
 ### `AdvisorMaskProcedure` (interface)
 
 ```ts
@@ -1207,6 +1224,7 @@ interface LintContext {
     inserts?: ReadonlyArray<AdvisorInsertWrite>;
     kvKeyAccesses?: ReadonlyArray<AdvisorKvKeyAccess>;
     mailRecipientAccesses?: ReadonlyArray<AdvisorMailRecipientAccess>;
+    maskIndexFields?: ReadonlyArray<AdvisorMaskIndexFields>;
     maskProcedures?: ReadonlyArray<AdvisorMaskProcedure>;
     maskStrategies?: ReadonlyArray<AdvisorMaskStrategy>;
     modules?: ReadonlyArray<AdvisorModule>;
@@ -1784,6 +1802,12 @@ const mailInboundDispatchWithoutVerify: Lint;
 
 ```ts
 const mailRecipientFromRequestInput: Lint;
+```
+
+### `maskIndexFieldsUndeclared` (const)
+
+```ts
+const maskIndexFieldsUndeclared: Lint;
 ```
 
 ### `maskUncoveredPiiColumn` (const)

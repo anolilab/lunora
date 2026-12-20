@@ -15,7 +15,7 @@
  * proves origin, and the security markers (`platformAdmin`, `defineIdentityGuard`)
  * use it for that reason.
  */
-import type { CallExpression, Identifier, Node, SourceFile } from "ts-morph";
+import type { CallExpression, ClassDeclaration, ExportDeclaration, FunctionDeclaration, Identifier, Node, SourceFile } from "ts-morph";
 import { Node as TsNode } from "ts-morph";
 
 import { isServerPackageModule, isServerSurfaceModule } from "../module-specifiers";
@@ -187,4 +187,149 @@ const callsServerFactory = (call: CallExpression, exportName: string): boolean =
         .some((declaration) => declaration.getNamespaceImport()?.getText() === namespace && isServerPackageModule(declaration.getModuleSpecifierValue()));
 };
 
-export { calleeName, callsServerFactory, importAliases, isServerImport, resolveCalleeKind, resolvesToImportedName };
+/** How far a chain of re-exports through the project's own modules is followed. */
+const MAX_REEXPORT_HOPS = 4;
+
+/**
+ * Whether `sourceFile` declares `name` and puts the `export` keyword on that declaration, so it is exported as `name`.
+ * `isExported()` is not that: it is also true for `export default function name` and for `export { name as other }`,
+ * which export the binding under another name and leave a star export of `name` to pass through.
+ */
+const declaresExport = (sourceFile: SourceFile, name: string): boolean => {
+    const exportedAsName = (declaration: ClassDeclaration | FunctionDeclaration | undefined): boolean =>
+        declaration?.hasExportKeyword() === true && !declaration.hasDefaultKeyword();
+
+    return (
+        sourceFile.getVariableDeclaration(name)?.getVariableStatement()?.hasExportKeyword() === true ||
+        exportedAsName(sourceFile.getFunction(name)) ||
+        exportedAsName(sourceFile.getClass(name))
+    );
+};
+
+/**
+ * Whether the module `sourceFile` exports `exportedName` as the factory `exportName` of a module `accepts` names:
+ * by re-exporting it (`export { x } from`, `export * from`), or by exporting an import of it (`import { x } from
+ * "..."; export { x }`), directly or through another of the project's own modules.
+ */
+const exportsFactory = (
+    sourceFile: SourceFile,
+    exportedName: string,
+    exportName: string,
+    accepts: (moduleSpecifier: string) => boolean,
+    hops: number,
+): boolean => {
+    if (hops > MAX_REEXPORT_HOPS) {
+        return false;
+    }
+
+    const reaches = (declaration: ExportDeclaration, name: string): boolean => {
+        const specifier = declaration.getModuleSpecifierValue();
+
+        if (specifier === undefined) {
+            // eslint-disable-next-line @typescript-eslint/no-use-before-define -- mutual recursion with `bindsFactory`: a local export names a binding of this file
+            return bindsFactory(sourceFile, name, exportName, accepts, hops + 1);
+        }
+
+        const forwarded = declaration.getModuleSpecifierSourceFile();
+
+        return accepts(specifier) ? name === exportName : forwarded !== undefined && exportsFactory(forwarded, name, exportName, accepts, hops + 1);
+    };
+    const declarations = sourceFile.getExportDeclarations();
+    let supplied = false;
+
+    for (const declaration of declarations) {
+        for (const exported of declaration.getNamedExports()) {
+            if ((exported.getAliasNode()?.getText() ?? exported.getName()) === exportedName) {
+                supplied = true;
+
+                if (reaches(declaration, exported.getName())) {
+                    return true;
+                }
+            }
+        }
+    }
+
+    // A name this module exports itself, by `export { x }` or by declaring it, shadows a star export of the same name.
+    if (supplied || declaresExport(sourceFile, exportedName)) {
+        return false;
+    }
+
+    // `export * from` passes every name through unchanged.
+    return declarations.some(
+        (declaration) =>
+            declaration.getNamedExports().length === 0 &&
+            declaration.getModuleSpecifierValue() !== undefined &&
+            declaration.getNamespaceExport() === undefined &&
+            reaches(declaration, exportedName),
+    );
+};
+
+/** Whether `localName`, a binding of `sourceFile`, is the factory `exportName` of a module `accepts` names: imported from it, or from one of the project's own modules that re-exports it. */
+const bindsFactory = (sourceFile: SourceFile, localName: string, exportName: string, accepts: (moduleSpecifier: string) => boolean, hops: number): boolean => {
+    if (importAliases(sourceFile, exportName, accepts).has(localName)) {
+        return true;
+    }
+
+    for (const declaration of sourceFile.getImportDeclarations()) {
+        const forwarded = declaration.getModuleSpecifierSourceFile();
+
+        if (forwarded === undefined || accepts(declaration.getModuleSpecifierValue())) {
+            continue;
+        }
+
+        // `import configure from "./barrel"` binds the barrel's `default` export, the one `{ default as configure }` names.
+        if (declaration.getDefaultImport()?.getText() === localName && exportsFactory(forwarded, "default", exportName, accepts, hops + 1)) {
+            return true;
+        }
+
+        for (const specifier of declaration.getNamedImports()) {
+            if (
+                (specifier.getAliasNode()?.getText() ?? specifier.getName()) === localName &&
+                exportsFactory(forwarded, specifier.getName(), exportName, accepts, hops + 1)
+            ) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+};
+
+/**
+ * Whether `call` invokes the factory `exportName` of a module `accepts` names, proven by the imports and never by the
+ * name alone: a named import (an alias counts), a member of a namespace import, or either reached through the
+ * project's own re-export. A same-named function declared locally, or imported from anywhere else, is not one. Read
+ * syntactically like {@link callsServerFactory}, so it answers without type information.
+ */
+const callsPackageFactory = (call: CallExpression, exportName: string, accepts: (moduleSpecifier: string) => boolean): boolean => {
+    const callee = call.getExpression();
+    const sourceFile = call.getSourceFile();
+
+    if (TsNode.isIdentifier(callee)) {
+        return bindsFactory(sourceFile, callee.getText(), exportName, accepts, 0);
+    }
+
+    if (!TsNode.isPropertyAccessExpression(callee)) {
+        return false;
+    }
+
+    const namespace = callee.getExpression().getText();
+    const member = callee.getName();
+
+    return sourceFile.getImportDeclarations().some((declaration) => {
+        if (declaration.getNamespaceImport()?.getText() !== namespace) {
+            return false;
+        }
+
+        // The package itself exports the factory under its own name; the project's barrel may have renamed it.
+        if (accepts(declaration.getModuleSpecifierValue())) {
+            return member === exportName;
+        }
+
+        const forwarded = declaration.getModuleSpecifierSourceFile();
+
+        return forwarded !== undefined && exportsFactory(forwarded, member, exportName, accepts, 1);
+    });
+};
+
+export { calleeName, callsPackageFactory, callsServerFactory, importAliases, isServerImport, resolveCalleeKind, resolvesToImportedName };

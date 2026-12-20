@@ -127,6 +127,180 @@ describe("alerts gating", () => {
         300_000,
     );
 
+    it.each([
+        ["a function declared in the file", 'function defineAlerts() {\n    return { message: "ok" };\n}\n\nexport default defineAlerts();\n', {}],
+        [
+            "a function imported from the app's own module",
+            'import { defineAlerts } from "./helpers.js";\n\nexport default defineAlerts();\n',
+            { "helpers.ts": "export const defineAlerts = () => ({ message: 'ok' });\n" },
+        ],
+        [
+            "a name the barrel exports explicitly and also star-exports from the package",
+            'import { defineAlerts } from "./observe.js";\n\nexport default defineAlerts();\n',
+            {
+                "factory.ts": "export const appFactory = () => ({ message: 'ok' });\n",
+                "observe.ts": 'export * from "@lunora/observability";\nexport { appFactory as defineAlerts } from "./factory.js";\n',
+            },
+        ],
+        [
+            "a name the barrel declares itself and also star-exports from the package",
+            'import { defineAlerts } from "./observe.js";\n\nexport default defineAlerts();\n',
+            { "observe.ts": "export * from \"@lunora/observability\";\nexport const defineAlerts = () => ({ message: 'ok' });\n" },
+        ],
+        [
+            "a default import of a barrel whose default is its own function",
+            'import defineAlerts from "./observe.js";\n\nexport default defineAlerts();\n',
+            { "observe.ts": 'export * from "@lunora/observability";\nexport default function defineAlerts() {\n    return { message: "ok" };\n}\n' },
+        ],
+        [
+            "a namespace member the barrel exports explicitly and also star-exports from the package",
+            'import * as obs from "./observe.js";\n\nexport default obs.defineAlerts();\n',
+            {
+                "factory.ts": "export const appFactory = () => ({ message: 'ok' });\n",
+                "observe.ts": 'export * from "@lunora/observability";\nexport { appFactory as defineAlerts } from "./factory.js";\n',
+            },
+        ],
+    ])(
+        "does not wire a default export that calls %s named defineAlerts",
+        (_label, body, modules) => {
+            expect.assertions(2);
+
+            writeFileSync(join(workdir, "lunora", "alerts.ts"), body, "utf8");
+
+            for (const [name, source] of Object.entries(modules)) {
+                writeFileSync(join(workdir, "lunora", name), source, "utf8");
+            }
+
+            const { shard } = runCodegen({ lint: false, projectRoot: workdir, wranglerQueueProducers: [] }).generated;
+
+            expect(shard).not.toContain("alertsConfig");
+            expect(shard).not.toContain("alertsDefinition");
+        },
+        300_000,
+    );
+
+    it.each([
+        [
+            "a namespace import of the umbrella",
+            'import * as observability from "lunorash/observability";\n\nexport default observability.defineAlerts({ rules: [] });\n',
+            {},
+        ],
+        [
+            "a re-export through the app's own module",
+            'import { defineAlerts } from "./observe.js";\n\nexport default defineAlerts({ rules: [] });\n',
+            { "observe.ts": 'export { defineAlerts } from "@lunora/observability";\n' },
+        ],
+        [
+            "a barrel that imports it and exports it again",
+            'import { defineAlerts } from "./observe.js";\n\nexport default defineAlerts({ rules: [] });\n',
+            { "observe.ts": 'import { defineAlerts } from "@lunora/observability";\n\nexport { defineAlerts };\n' },
+        ],
+        [
+            "a barrel that exports it under another name",
+            'import { alerts } from "./observe.js";\n\nexport default alerts({ rules: [] });\n',
+            { "observe.ts": 'import { defineAlerts as alerts } from "lunorash/observability";\n\nexport { alerts };\n' },
+        ],
+        [
+            "a barrel that only star-exports the package",
+            'import { defineAlerts } from "./observe.js";\n\nexport default defineAlerts({ rules: [] });\n',
+            { "observe.ts": 'export * from "@lunora/observability";\n' },
+        ],
+        [
+            "a barrel whose same-named local function is exported only as its default",
+            'import { defineAlerts } from "./observe.js";\n\nexport default defineAlerts({ rules: [] });\n',
+            { "observe.ts": 'export * from "@lunora/observability";\nexport default function defineAlerts() {\n    return { message: "ok" };\n}\n' },
+        ],
+        [
+            "a barrel whose same-named local function is exported under another name",
+            'import { defineAlerts } from "./observe.js";\n\nexport default defineAlerts({ rules: [] });\n',
+            {
+                "observe.ts":
+                    'export * from "@lunora/observability";\nfunction defineAlerts() {\n    return { message: "ok" };\n}\n\nexport { defineAlerts as other };\n',
+            },
+        ],
+        [
+            "a default import of a barrel that exports it as its default",
+            'import configure from "./observe.js";\n\nexport default configure({ rules: [] });\n',
+            { "observe.ts": 'export { defineAlerts as default } from "@lunora/observability";\n' },
+        ],
+        [
+            "a default import of a barrel that forwards another barrel's default",
+            'import configure from "./observe.js";\n\nexport default configure({ rules: [] });\n',
+            {
+                "inner.ts": 'export { defineAlerts as default } from "@lunora/observability";\n',
+                "observe.ts": 'export { default } from "./inner.js";\n',
+            },
+        ],
+        [
+            "a namespace import of a barrel that renames it",
+            'import * as obs from "./observe.js";\n\nexport default obs.configure({ rules: [] });\n',
+            { "observe.ts": 'export { defineAlerts as configure } from "@lunora/observability";\n' },
+        ],
+    ])(
+        "wires a defineAlerts reached through %s",
+        (_label, body, modules) => {
+            expect.assertions(1);
+
+            writeFileSync(join(workdir, "lunora", "alerts.ts"), body, "utf8");
+
+            for (const [name, source] of Object.entries(modules)) {
+                writeFileSync(join(workdir, "lunora", name), source, "utf8");
+            }
+
+            expect(runCodegen({ lint: false, projectRoot: workdir, wranglerQueueProducers: [] }).generated.shard).toContain(
+                'import alertsConfig from "../alerts.js";',
+            );
+        },
+        300_000,
+    );
+
+    it("makes no channel claim when a spread can supply or override the channels", () => {
+        expect.assertions(2);
+
+        const alertsPath = join(workdir, "lunora", "alerts.ts");
+        const rule = '{ channels: ["pager"], kind: "issue", name: "new-errors", severity: "high" }';
+        const unknownChannels = (): number =>
+            runCodegen({ projectRoot: workdir, wranglerQueueProducers: [] }).advisories.filter((finding) => finding.name === "alert_rule_unknown_reference")
+                .length;
+
+        // The spread supplies the `pager` channel.
+        writeFileSync(
+            alertsPath,
+            `import { defineAlerts } from "@lunora/observability";\n\nconst defaults = { channels: { pager: { kind: "chat" } } } as const;\n\nexport default defineAlerts({ ...defaults, rules: [${rule}] });\n`,
+            "utf8",
+        );
+
+        expect(unknownChannels()).toBe(0);
+
+        // A spread after the explicit channels may replace them.
+        writeFileSync(
+            alertsPath,
+            `import { defineAlerts } from "@lunora/observability";\n\nconst overrides = { channels: { pager: { kind: "chat" } } } as const;\n\nexport default defineAlerts({ channels: { ops: { kind: "chat" } }, ...overrides, rules: [${rule}] });\n`,
+            "utf8",
+        );
+
+        expect(unknownChannels()).toBe(0);
+    }, 300_000);
+
+    it("reports a rule in the file that declares it when alerts.ts re-exports the declaration", () => {
+        expect.assertions(2);
+
+        mkdirSync(join(workdir, "lunora", "ops"), { recursive: true });
+        writeFileSync(
+            join(workdir, "lunora", "ops", "rules.ts"),
+            'import { defineAlerts } from "@lunora/observability";\n\nexport default defineAlerts({\n    channels: { ops: { kind: "chat" } },\n    rules: [{ channels: ["pager"], kind: "issue", name: "new-errors", severity: "high" }],\n});\n',
+            "utf8",
+        );
+        writeFileSync(join(workdir, "lunora", "alerts.ts"), 'import rules from "./ops/rules.js";\n\nexport default rules;\n', "utf8");
+
+        const findings = runCodegen({ projectRoot: workdir, wranglerQueueProducers: [] }).advisories.filter(
+            (finding) => finding.name === "alert_rule_unknown_reference",
+        );
+
+        expect(findings).toHaveLength(1);
+        expect(findings[0]?.metadata?.["file"]).toBe("ops/rules");
+    }, 300_000);
+
     it("does not wire an alerts.ts that codegen.exclude names", () => {
         expect.assertions(2);
 

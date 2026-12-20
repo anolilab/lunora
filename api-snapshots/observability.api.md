@@ -116,6 +116,7 @@ interface AlertDeliveryReport {
 
 ```ts
 interface AlertFiring {
+    channels?: ReadonlyArray<AlertFiringChannel>;
     detail: string;
     firedAt: number;
     kind: AlertRule["kind"];
@@ -124,6 +125,16 @@ interface AlertFiring {
     severity: IssueSeverity;
     subject: string;
     title: string;
+}
+```
+
+### `AlertFiringChannel` (interface)
+
+```ts
+interface AlertFiringChannel {
+    fingerprint: string;
+    kind: string;
+    name: string;
 }
 ```
 
@@ -1366,7 +1377,7 @@ const ensureRequestLogTable: (sql: SqlExec) => void;
 ### `evaluateAlerts` (const)
 
 ```ts
-const evaluateAlerts: (sql: SqlExec, rules: ReadonlyArray<AlertRule>, now: number) => AlertFiring[];
+const evaluateAlerts: (sql: SqlExec, rules: ReadonlyArray<AlertRule>, now: number, route?: (rule: AlertRule) => ReadonlyArray<AlertFiringChannel>) => AlertFiring[];
 ```
 
 ### `explainIssue` (const)

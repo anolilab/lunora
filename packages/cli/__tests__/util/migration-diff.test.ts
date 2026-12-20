@@ -1,3 +1,5 @@
+import { DatabaseSync } from "node:sqlite";
+
 import type { D1DatabaseLike, D1PreparedStatementLike } from "@lunora/d1";
 import { ALLOW_DESTRUCTIVE_MARKER, MigrationRunner } from "@lunora/d1";
 import { describe, expect, it } from "vitest";
@@ -441,5 +443,163 @@ describe("renderMigrationFile", () => {
 
         expect(body).toContain("NOT auto-generated");
         expect(body).toContain("legacy");
+    });
+});
+
+describe("declared renames", () => {
+    const text = { nullable: false, sqlType: "TEXT" } as const;
+    const usersBefore = snapshot({
+        users: { columns: { email: text, name: text }, indexes: { by_email: { fields: ["email"], name: "by_email", unique: false } }, name: "users" },
+    });
+
+    it("renames a column in place when the schema declares the old name", () => {
+        expect.assertions(4);
+
+        const next = snapshot({
+            users: {
+                columns: { mail: { ...text, renamedFrom: "email" }, name: text },
+                indexes: { by_email: { fields: ["mail"], name: "by_email", unique: false } },
+                name: "users",
+            },
+        });
+        const diff = diffSnapshots(usersBefore, next);
+
+        expect(diff.entries.map((entry) => entry.kind)).toStrictEqual(["renameColumn"]);
+        expect(diff.entries[0]?.sql).toBe(`${ALLOW_DESTRUCTIVE_MARKER}\nALTER TABLE "users" RENAME COLUMN "email" TO "mail";`);
+        // SQLite rewrites the index over the renamed column itself, so it is the same index, not a changed one.
+        expect(diff.unsupported).toStrictEqual([]);
+        expect(renderMigrationFile("rename", diff, "2024-01-01T00:00:00.000Z")).not.toContain("DROP COLUMN");
+    });
+
+    it("never pairs a removed name with an added one on its own: no declaration is a drop plus an add", () => {
+        expect.assertions(3);
+
+        const next = snapshot({
+            users: { columns: { mail: text, name: text }, indexes: {}, name: "users" },
+        });
+        const diff = diffSnapshots(usersBefore, next);
+
+        expect(diff.entries.map((entry) => entry.kind)).not.toContain("renameColumn");
+        expect(diff.entries.map((entry) => entry.kind)).toContain("addColumn");
+        expect(diff.unsupported.map((entry) => entry.kind)).toContain("dropColumn");
+    });
+
+    it("ignores a hint whose old name the previous snapshot never held", () => {
+        expect.assertions(2);
+
+        const next = snapshot({
+            users: { columns: { email: text, mail: { ...text, renamedFrom: "ghost" }, name: text }, indexes: usersBefore.tables.users!.indexes, name: "users" },
+        });
+        const diff = diffSnapshots(usersBefore, next);
+
+        expect(diff.entries.map((entry) => entry.kind)).toStrictEqual(["addColumn"]);
+        expect(diff.unsupported).toStrictEqual([]);
+    });
+
+    it("ignores a hint left in the schema after the rename ran", () => {
+        expect.assertions(1);
+
+        const renamed = snapshot({
+            users: { columns: { mail: { ...text, renamedFrom: "email" }, name: text }, indexes: {}, name: "users" },
+        });
+
+        expect(diffSnapshots(renamed, renamed).empty).toBe(true);
+    });
+
+    it("refuses a rename onto a column the previous snapshot already holds", () => {
+        expect.assertions(1);
+
+        const next = snapshot({
+            users: { columns: { name: { ...text, renamedFrom: "email" } }, indexes: {}, name: "users" },
+        });
+
+        expect(() => diffSnapshots(usersBefore, next)).toThrow(/both "email" and "name"/u);
+    });
+
+    it("renames a table in place and re-creates its indexes under the new name", () => {
+        expect.assertions(3);
+
+        const next = snapshot({
+            accounts: {
+                columns: { email: text, name: text },
+                indexes: { by_email: { fields: ["email"], name: "by_email", unique: false } },
+                name: "accounts",
+                renamedFrom: "users",
+            },
+        });
+        const diff = diffSnapshots(usersBefore, next);
+
+        expect(diff.entries.map((entry) => entry.kind)).toStrictEqual(["renameTable", "dropIndex", "createIndex"]);
+        expect(diff.entries[0]?.sql).toBe(`${ALLOW_DESTRUCTIVE_MARKER}\nALTER TABLE "users" RENAME TO "accounts";`);
+        // No drop and no create of the table itself: that is the data-losing reading.
+        expect(diff.entries.map((entry) => entry.kind)).not.toContain("dropTable");
+    });
+
+    it("keeps a renamed-away table a drop plus a create when nothing declares the rename", () => {
+        expect.assertions(1);
+
+        const next = snapshot({ accounts: { columns: { email: text, name: text }, indexes: {}, name: "accounts" } });
+
+        expect(diffSnapshots(usersBefore, next).entries.map((entry) => entry.kind)).toStrictEqual(["createTable", "dropTable"]);
+    });
+
+    it("orders the table rename before the column rename and the index re-creation that name the new column", () => {
+        expect.assertions(1);
+
+        const next = snapshot({
+            accounts: {
+                columns: { mail: { ...text, renamedFrom: "email" }, name: text },
+                indexes: { by_email: { fields: ["mail"], name: "by_email", unique: false } },
+                name: "accounts",
+                renamedFrom: "users",
+            },
+        });
+
+        expect(diffSnapshots(usersBefore, next).entries.map((entry) => entry.kind)).toStrictEqual(["renameTable", "renameColumn", "dropIndex", "createIndex"]);
+    });
+
+    it("keeps every row and the index when the generated SQL runs against a real database", () => {
+        expect.assertions(4);
+
+        const database = new DatabaseSync(":memory:");
+        const run = (statement: string): void => {
+            database.prepare(statement).run();
+        };
+        const next = snapshot({
+            accounts: {
+                columns: { mail: { ...text, renamedFrom: "email" }, name: text },
+                indexes: { by_email: { fields: ["mail"], name: "by_email", unique: false } },
+                name: "accounts",
+                renamedFrom: "users",
+            },
+        });
+
+        run(renderCreateTable(usersBefore.tables.users!));
+        run(renderCreateIndex("users", usersBefore.tables.users!.indexes.by_email!));
+        database.prepare(`INSERT INTO "users" ("id", "_creationTime", "email", "name") VALUES (?, ?, ?, ?)`).run("u1", 1, "a@example.com", "Ada");
+
+        for (const entry of diffSnapshots(usersBefore, next).entries) {
+            run(entry.sql);
+        }
+
+        const tables = database.prepare(`SELECT name FROM sqlite_master WHERE type = 'table'`).all() as { name: string }[];
+        const indexes = database.prepare(`SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'accounts' AND sql IS NOT NULL`).all() as {
+            name: string;
+            sql: string;
+        }[];
+
+        expect(tables.map((row) => row.name)).toStrictEqual(["accounts"]);
+        expect(
+            database
+                .prepare(`SELECT "id", "mail", "name" FROM "accounts"`)
+                .all()
+                .map((row) => {
+                    return { ...row };
+                }),
+        ).toStrictEqual([{ id: "u1", mail: "a@example.com", name: "Ada" }]);
+        expect(indexes.map((row) => row.name)).toStrictEqual(["accounts_by_email"]);
+        expect(indexes[0]?.sql).toContain('"mail"');
+
+        database.close();
     });
 });

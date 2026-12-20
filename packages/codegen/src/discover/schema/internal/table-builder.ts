@@ -62,6 +62,7 @@ const RESERVED_TABLE_NAMES = new Set([
     "findMany",
     "get",
     "groupBy",
+    "indexFields",
     "insert",
     "insertMany",
     "insertManyUnsafe",
@@ -503,6 +504,7 @@ interface TableBuilderAccumulator {
     memory: boolean;
     rankIndexes: RankIndexIR[];
     relations: RelationIR[];
+    renamedFrom?: string;
     searchIndexes: SearchIndexIR[];
     shardMode: TableIR["shardMode"];
     softDelete?: { field: string };
@@ -660,6 +662,23 @@ const applyTableMethod = (accumulator: TableBuilderAccumulator, method: string, 
             if (builder) {
                 accumulator.relations.push(...parseRelations(builder, accumulator.locate));
             }
+
+            break;
+        }
+
+        case "renamedFrom": {
+            const [source] = args;
+
+            // Read from the source text, so only a literal works: a computed name would have codegen guess
+            // which table to rename, and a wrong guess is a dropped table.
+            if (source === undefined || !Node.isStringLiteral(source)) {
+                throw diagnosticAt(
+                    methodNameNode,
+                    "`.renamedFrom()` takes the previous table name as a string literal; codegen cannot evaluate a variable or an expression here.",
+                );
+            }
+
+            accumulator.renamedFrom = source.getLiteralText();
 
             break;
         }
@@ -1047,6 +1066,7 @@ const parseTableBuilder = (expression: Expression, name: string, locate: SiteLoc
         name,
         rankIndexes: accumulator.rankIndexes,
         relations: accumulator.relations,
+        ...(accumulator.renamedFrom === undefined ? {} : { renamedFrom: accumulator.renamedFrom }),
         searchIndexes: accumulator.searchIndexes,
         shape,
         shardMode: accumulator.shardMode,

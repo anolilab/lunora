@@ -13,7 +13,12 @@
  * removed), ALTER TABLE … ADD COLUMN (column added), CREATE INDEX (index added),
  * and DROP INDEX (index removed).
  *
- * Explicitly unsupported in v0.1 (documented as v0.2): column rename, column
+ * Renames are supported only when the schema DECLARES them (`.renamedFrom("old")` on a
+ * table or a column). A removed name next to an added one with no declaration stays a
+ * drop plus an add: the generator never pairs them by similarity, because a wrong guess
+ * drops data.
+ *
+ * Explicitly unsupported in v0.1 (documented as v0.2): column
  * type change, column removal (SQLite has no DROP COLUMN before 3.35; even with
  * it, we'd rather make the user opt in explicitly because it's destructive),
  * and index rename.
@@ -47,6 +52,8 @@ interface TableSnapshot {
     indexes: Record<string, IndexSnapshot>;
     /** Table name (also the JSON key — duplicated for ease of iteration). */
     name: string;
+    /** `.renamedFrom("old")` — the table was stored as this before. Absent when the table declares no rename. */
+    renamedFrom?: string;
 }
 
 interface ColumnSnapshot {
@@ -66,6 +73,8 @@ interface ColumnSnapshot {
     field?: FieldSnapshot;
     /** True when the column accepts NULL (validator wrapped in v.optional). */
     nullable: boolean;
+    /** `.renamedFrom("old")` — the column was stored as this before. Absent when the column declares no rename. */
+    renamedFrom?: string;
     /** SQLite type affinity, derived from the validator. */
     sqlType: "BLOB" | "INTEGER" | "REAL" | "TEXT";
 }
@@ -82,7 +91,7 @@ interface SchemaSnapshot {
 }
 
 interface DiffEntry {
-    kind: "addColumn" | "createIndex" | "createTable" | "dropIndex" | "dropTable";
+    kind: "addColumn" | "createIndex" | "createTable" | "dropIndex" | "dropTable" | "renameColumn" | "renameTable";
     /** Generated SQL for this delta (already terminated with `;`). */
     sql: string;
     /** Human-readable summary, used in migration headers. */
@@ -90,7 +99,7 @@ interface DiffEntry {
 }
 
 interface UnsupportedEntry {
-    kind: "columnTypeChange" | "dropColumn" | "indexRename" | "renameColumn";
+    kind: "columnTypeChange" | "dropColumn" | "indexRename";
     /** Human-readable description, embedded as SQL comments. */
     summary: string;
 }
@@ -187,6 +196,16 @@ const renderDropIndex = (tableName: string, indexName: string): string =>
     `${ALLOW_DESTRUCTIVE_MARKER}\nDROP INDEX IF EXISTS ${physicalIndexName(tableName, indexName)};`;
 
 /**
+ * A rename breaks every reader of the old name, so it carries the same confirmation a drop does (see
+ * {@link renderDropTable}); the data itself moves in place.
+ */
+const renderRenameTable = (from: string, to: string): string =>
+    `${ALLOW_DESTRUCTIVE_MARKER}\nALTER TABLE ${quoteIdentifier(from)} RENAME TO ${quoteIdentifier(to)};`;
+
+const renderRenameColumn = (tableName: string, from: string, to: string): string =>
+    `${ALLOW_DESTRUCTIVE_MARKER}\nALTER TABLE ${quoteIdentifier(tableName)} RENAME COLUMN ${quoteIdentifier(from)} TO ${quoteIdentifier(to)};`;
+
+/**
  * The column's shape with `optional` stripped — that flag is the same fact as
  * {@link ColumnSnapshot.nullable}, which is reported on its own line, so leaving
  * it in would make one nullability edit print twice. `refined` is stripped too: a
@@ -198,7 +217,7 @@ const shapeForm = (column: ColumnSnapshot): string | undefined =>
     // `optional: undefined` drops that key from the JSON without moving any
     // other — `JSON.stringify` omits undefined values and a re-assignment keeps
     // the original key position, so the form stays order-stable.
-    column.field === undefined ? undefined : JSON.stringify({ ...column.field, optional: undefined, refined: undefined });
+    column.field === undefined ? undefined : JSON.stringify({ ...column.field, optional: undefined, refined: undefined, renamedFrom: undefined });
 
 /** Where the D1 table-rebuild recipe for dropping a `NOT NULL` lives. */
 const RELAX_NOT_NULL_DOCS = "https://lunora.sh/docs/concepts/migrations#relaxing-not-null-on-a-d1-table";
@@ -241,15 +260,47 @@ const diffExistingColumn = (tableName: string, columnName: string, old: ColumnSn
     }
 };
 
+/**
+ * The declared column renames that apply to a table, as new name → previous name. A hint counts only when the previous
+ * snapshot holds the old column and the schema no longer declares it, so a hint left behind after the rename ran, or
+ * one naming a column that never existed, matches nothing and stays inert.
+ */
+const resolveColumnRenames = (tableName: string, previous: Record<string, ColumnSnapshot>, next: Record<string, ColumnSnapshot>): Map<string, string> => {
+    const renames = new Map<string, string>();
+
+    for (const [columnName, column] of Object.entries(next)) {
+        const source = column.renamedFrom;
+
+        if (source === undefined || source === columnName || previous[source] === undefined || next[source] !== undefined) {
+            continue;
+        }
+
+        if (previous[columnName] !== undefined) {
+            throw new LunoraError(
+                "VALIDATION_ERROR",
+                `column "${tableName}.${columnName}" is declared .renamedFrom("${source}"), but the previous snapshot holds both "${source}" and "${columnName}" — renaming would overwrite "${columnName}". Drop or rename it first.`,
+            );
+        }
+
+        renames.set(columnName, source);
+    }
+
+    return renames;
+};
+
 const diffColumns = (
     tableName: string,
     previous: Record<string, ColumnSnapshot>,
     next: Record<string, ColumnSnapshot>,
+    renames: ReadonlyMap<string, string>,
     entries: DiffEntry[],
     unsupported: UnsupportedEntry[],
 ): void => {
+    const renamedAway = new Set(renames.values());
+
     for (const [columnName, column] of Object.entries(next)) {
-        const old = previous[columnName];
+        const source = renames.get(columnName);
+        const old = previous[source ?? columnName];
 
         if (old === undefined) {
             entries.push({
@@ -261,11 +312,19 @@ const diffColumns = (
             continue;
         }
 
+        if (source !== undefined) {
+            entries.push({
+                kind: "renameColumn",
+                sql: renderRenameColumn(tableName, source, columnName),
+                summary: `RENAME COLUMN ${tableName}.${source} TO ${columnName}`,
+            });
+        }
+
         diffExistingColumn(tableName, columnName, old, column, unsupported);
     }
 
     for (const columnName of Object.keys(previous)) {
-        if (next[columnName] === undefined) {
+        if (next[columnName] === undefined && !renamedAway.has(columnName)) {
             unsupported.push({
                 kind: "dropColumn",
                 summary: `DROP COLUMN ${tableName}.${columnName} (SQLite drop-column requires careful migration — write SQL manually)`,
@@ -276,11 +335,19 @@ const diffColumns = (
 
 const diffIndexes = (
     tableName: string,
-    previous: Record<string, IndexSnapshot>,
+    previousIndexes: Record<string, IndexSnapshot>,
     next: Record<string, IndexSnapshot>,
+    renames: ReadonlyMap<string, string>,
     entries: DiffEntry[],
     unsupported: UnsupportedEntry[],
 ): void => {
+    // SQLite rewrites an index's column list when the column is renamed, so a renamed column is the same field here,
+    // not an index that changed.
+    const renamedTo = new Map([...renames].map(([to, from]) => [from, to] as const));
+    const previous = Object.fromEntries(
+        Object.entries(previousIndexes).map(([name, index]) => [name, { ...index, fields: index.fields.map((field) => renamedTo.get(field) ?? field) }]),
+    );
+
     for (const [indexName, index] of Object.entries(next)) {
         const old = previous[indexName];
 
@@ -339,17 +406,67 @@ const diffNewTable = (tableName: string, table: TableSnapshot, entries: DiffEntr
 };
 
 /**
+ * The declared table renames that apply, as new name → previous name. Same rule as {@link resolveColumnRenames}: only a
+ * hint whose old table the previous snapshot holds and the schema no longer declares counts.
+ */
+const resolveTableRenames = (previous: Record<string, TableSnapshot>, next: Record<string, TableSnapshot>): Map<string, string> => {
+    const renames = new Map<string, string>();
+
+    for (const [tableName, table] of Object.entries(next)) {
+        const source = table.renamedFrom;
+
+        if (source === undefined || source === tableName || previous[source] === undefined || next[source] !== undefined) {
+            continue;
+        }
+
+        if (previous[tableName] !== undefined) {
+            throw new LunoraError(
+                "VALIDATION_ERROR",
+                `table "${tableName}" is declared .renamedFrom("${source}"), but the previous snapshot holds both "${source}" and "${tableName}" — renaming would overwrite "${tableName}". Drop or rename it first.`,
+            );
+        }
+
+        renames.set(tableName, source);
+    }
+
+    return renames;
+};
+
+/**
+ * Re-create a renamed table's indexes under the new name. SQLite has no `RENAME INDEX` and an index's physical name
+ * embeds the table name (`<table>_<index>`), so each is dropped under the old name and created under the new one; the
+ * runtime provisioner adds the framework's own (default-order and `.unique()`) afterwards. Runs after the column
+ * renames, because the new indexes name the new columns.
+ */
+const recreateRenamedIndexes = (tableName: string, source: string, previous: TableSnapshot, table: TableSnapshot, entries: DiffEntry[]): void => {
+    for (const index of Object.values(previous.indexes)) {
+        entries.push({ kind: "dropIndex", sql: renderDropIndex(source, index.name), summary: `DROP INDEX ${index.name} (renamed with ${source})` });
+    }
+
+    for (const index of Object.values(table.indexes)) {
+        entries.push({ kind: "createIndex", sql: renderCreateIndex(tableName, index), summary: `CREATE INDEX ${index.name} ON ${tableName}` });
+    }
+};
+
+/**
  * Compute a {@link SchemaDiff} from two snapshots. Pure function — no I/O.
+ *
+ * A rename is emitted only for a table or column whose schema declaration names its previous name
+ * (`.renamedFrom()`); everything else keeps the drop-plus-add reading, because pairing a removed name with an added one
+ * by guesswork drops data whenever the guess is wrong.
  */
 
 const diffSnapshots = (previous: SchemaSnapshot | undefined, next: SchemaSnapshot): SchemaDiff => {
     const previousTables = previous?.tables ?? {};
     const entries: DiffEntry[] = [];
     const unsupported: UnsupportedEntry[] = [];
+    const tableRenames = resolveTableRenames(previousTables, next.tables);
+    const renamedAway = new Set(tableRenames.values());
 
     // Tables added or compared in detail.
     for (const [tableName, table] of Object.entries(next.tables)) {
-        const old = previousTables[tableName];
+        const source = tableRenames.get(tableName);
+        const old = previousTables[source ?? tableName];
 
         if (old === undefined) {
             diffNewTable(tableName, table, entries);
@@ -357,13 +474,24 @@ const diffSnapshots = (previous: SchemaSnapshot | undefined, next: SchemaSnapsho
             continue;
         }
 
-        diffColumns(tableName, old.columns, table.columns, entries, unsupported);
-        diffIndexes(tableName, old.indexes, table.indexes, entries, unsupported);
+        const columnRenames = resolveColumnRenames(tableName, old.columns, table.columns);
+
+        if (source !== undefined) {
+            entries.push({ kind: "renameTable", sql: renderRenameTable(source, tableName), summary: `RENAME TABLE ${source} TO ${tableName}` });
+        }
+
+        diffColumns(tableName, old.columns, table.columns, columnRenames, entries, unsupported);
+
+        if (source === undefined) {
+            diffIndexes(tableName, old.indexes, table.indexes, columnRenames, entries, unsupported);
+        } else {
+            recreateRenamedIndexes(tableName, source, old, table, entries);
+        }
     }
 
     // Tables removed.
     for (const tableName of Object.keys(previousTables)) {
-        if (next.tables[tableName] === undefined) {
+        if (next.tables[tableName] === undefined && !renamedAway.has(tableName)) {
             entries.push({
                 kind: "dropTable",
                 sql: renderDropTable(tableName),
@@ -419,4 +547,15 @@ const renderMigrationFile = (name: string, diff: SchemaDiff, generatedAt: string
 };
 
 export type { ColumnSnapshot, DiffEntry, IndexSnapshot, SchemaDiff, SchemaSnapshot, TableSnapshot, UnsupportedEntry };
-export { diffSnapshots, renderAddColumn, renderCreateIndex, renderCreateTable, renderDropIndex, renderDropTable, renderMigrationFile, validatorKindToSqlType };
+export {
+    diffSnapshots,
+    renderAddColumn,
+    renderCreateIndex,
+    renderCreateTable,
+    renderDropIndex,
+    renderDropTable,
+    renderMigrationFile,
+    renderRenameColumn,
+    renderRenameTable,
+    validatorKindToSqlType,
+};

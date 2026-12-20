@@ -202,10 +202,85 @@ This emits `lunora/migrations/<timestamp>_<slug>.sql` and rewrites
 snapshot is what the next `generate` diffs against.
 
 Supported diffs: `CREATE TABLE` (new global table), `DROP TABLE` (removed
-table), `ALTER TABLE … ADD COLUMN` (added column), and `CREATE INDEX` (added
-index). Unsupported deltas (column rename, column type change, dropping a
-column or index) are surfaced as a commented `unsupported` block in the
-generated file with a warning; write that SQL by hand.
+table), `ALTER TABLE … ADD COLUMN` (added column), `CREATE INDEX` (added
+index), and a declared rename (see [Renaming a table or a column](#renaming-a-table-or-a-column)).
+Unsupported deltas (column type change, dropping a column) are surfaced as a
+commented `unsupported` block in the generated file with a warning; write that
+SQL by hand.
+
+### Renaming a table or a column
+
+A renamed name is, to the generator, a removed name plus an added one: a column
+you rename reads as a `DROP COLUMN` and an `ADD COLUMN` that starts empty. It
+never guesses that the two are the same, because a wrong guess deletes data.
+Declare the rename instead, and the data moves in place:
+
+```ts
+import { defineSchema, defineTable } from "@lunora/server";
+import { v } from "@lunora/values";
+
+export default defineSchema({
+    // `articles` was called `posts`; its `headline` column was called `title`.
+    articles: defineTable({
+        headline: v.string().renamedFrom("title"),
+    })
+        .index("by_headline", ["headline"])
+        .renamedFrom("posts"),
+});
+```
+
+Every place a table can live honours the declaration:
+
+- **`.global()` tables on D1**: `lunora migrate generate` writes
+  `ALTER TABLE … RENAME TO` / `RENAME COLUMN`, re-creates the table's indexes under
+  the new name (an index's name embeds its table's), and carries the same
+  `-- lunora:allow-destructive` line a `DROP` does, so `apply` needs
+  `--allow-destructive`. The worker also performs a declared rename itself the first
+  time it touches the table, the way it adds a column; `apply` then finds nothing
+  left to rename and skips the statement.
+- **`.global({ backend: "hyperdrive" })` tables** (Postgres, MySQL, PlanetScale): the
+  worker renames them in place on first use. It refuses, rather than falling back to a
+  drop and an add, when the database rejects the rename, and the error says so.
+- **Root and `.shardBy()` tables**: each Durable Object renames on its next cold
+  start. A table is `ALTER TABLE … RENAME TO` and its indexes are rebuilt under the new
+  name. A column is rewritten in every row's stored document, once, in one statement:
+  that is O(rows) on that shard, and a marker row makes every later start a single
+  lookup. Rows and live subscribers are not notified, so deploy a rename with the
+  client change that uses the new name. An app that wires `.shardRegistry(...)`
+  registers each `.shardBy()` table by name, so after a table rename a shard key is
+  listed for cross-shard reads of the new name only once it has written to it again.
+
+Both names present is refused, never merged: a table or column that already exists
+under the new name stops the rename with an error naming both. A `.renamedFrom()`
+whose old name is already gone changes nothing. On a `.global()` table you can delete
+the call once every database has moved; until then each provisioning pass spends one
+failed probe on it. On a root or `.shardBy()` table keep the call: nothing tells you
+that every Durable Object has woken since the release, and one that slept through it
+still holds the old name, which a later release without the hint would leave behind
+(and the table or column would start empty beside it). For the same reason do not
+chain a second rename of the same table or column onto a shard until every shard has
+run the first. The deploy gate reads a rename as one safe change, not a breaking
+removal plus addition. The hint names a top-level column; one inside a `v.object`
+member is not read.
+
+A rename cannot be rolled back by redeploying the old code: the data already sits
+under the new name, and rows the old code writes land under the old one. Roll
+forward, or declare the reverse rename. The same applies during a gradual rollout: a
+worker still running the old code that provisions a `.global()` table after the new
+code renamed it creates the old name again, empty, and every later start then
+refuses because both names exist. Deploy a rename to all workers at once, not as a
+slow rollout. A refused rename (both names present) stops a Durable Object from
+booting until the conflict is resolved or the hint is removed.
+
+`defineSchema` refuses a rename it cannot honour, at module load: a table with a
+search, aggregate, rank or geo index, a vector index or a `.source()`, and a column
+one of those is built on. Their companion tables are keyed on the name, so
+rename in two releases there: add the new column or table, copy the data with a
+`defineMigration`, then drop the old one.
+
+The Studio schema editor does not apply a rename, because a rename also changes every
+reference to the old name; it tells you to declare `.renamedFrom()` in
+`lunora/schema.ts` and run `lunora migrate generate`.
 
 ### A deploy with no migration step
 
@@ -259,9 +334,9 @@ runs `CREATE TABLE IF NOT EXISTS` for the declared columns and indexes, and
 `ALTER TABLE … ADD COLUMN` for fields the table lacks. That covers every additive
 change, which is most of them, with the schema as the single source of truth.
 
-What it never runs is the rest: a `DROP TABLE`, a `DROP INDEX`, anything the
+What it never runs is the rest (a declared rename is the exception, above): a `DROP TABLE`, a `DROP INDEX`, anything the
 generator flags as `unsupported`, and SQL you add by hand, such as a backfilling
-`UPDATE` or a column rename written as add/copy/drop. Apply those with
+`UPDATE` or a column type change written as add/copy/drop. Apply those with
 `lunora migrate apply`:
 
 ```bash

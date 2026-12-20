@@ -111,6 +111,10 @@ Pass a plain object for static args (resolved once), or a function/`Signal` —
 `() => ({ channelId: channelId() })` — to re-subscribe when it changes, as in the
 Vue/Solid adapters.
 
+`liveQueryProvenance(fn, args)` returns a `Signal` that says whether the value `liveQuery` shows is a saved copy from an earlier session (`cached`) or confirmed by the server this session (`complete`). See [Saved data and live data](/docs/concepts/offline-first#saved-data-and-live-data).
+
+Pass `keepWarmMs` to `liveQuery` to hold its subscription, and value, for a window after the last consumer leaves, and call `injectLunoraClient().preload(fn, args)` to warm a query before it mounts. See [Keeping a query warm](/docs/concepts/offline-first#keeping-a-query-warm).
+
 ## Mutations
 
 `mutate(fn, args, options)` runs a mutation and resolves with the server

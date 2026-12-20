@@ -2937,6 +2937,7 @@ const MESSAGE_IDS: readonly [
     "Apply",
     "Applying…",
     "This edit changes stored data and must go through a migration. Review the migration before applying.",
+    "This edit changes stored data and must go through a migration. A rename is declared with .renamedFrom() in lunora/schema.ts, and `lunora migrate generate` then moves the data in place.",
     "Open Migrations",
     "Schema updated.",
     "Codegen reported diagnostics:",

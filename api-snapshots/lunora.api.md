@@ -379,7 +379,7 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `IndexFieldsByTable` (type)
 
-Re-exported from `@lunora/server` — signature tracked at its source.
+Re-exported from `@lunora/shard-engine` — signature tracked at its source.
 
 ### `IndexRangeBuilder` (interface)
 
@@ -2219,6 +2219,10 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
+### `QueryProvenance` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
 ### `QueuedMutation` (interface)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
@@ -2732,6 +2736,10 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `LunoraQueryOptions` (interface)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `QueryProvenance` (type)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
@@ -3784,6 +3792,10 @@ Re-exported from `@lunora/observability` — signature tracked at its source.
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
 ### `AlertFiring` (interface)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
+### `AlertFiringChannel` (interface)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
@@ -6441,7 +6453,7 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `IndexFieldsByTable` (type)
 
-Re-exported from `@lunora/server` — signature tracked at its source.
+Re-exported from `@lunora/shard-engine` — signature tracked at its source.
 
 ### `IndexRangeBuilder` (interface)
 

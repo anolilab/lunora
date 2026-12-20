@@ -397,7 +397,16 @@ interface CreatePresenceResult<L extends ListPresentReference> {
 
 ```ts
 interface CreateQueryOptions {
+    keepWarmMs?: number;
     onError?: SubscriptionErrorCallback;
+    shardKey?: string;
+}
+```
+
+### `CreateQueryProvenanceOptions` (interface)
+
+```ts
+interface CreateQueryProvenanceOptions {
     shardKey?: string;
 }
 ```
@@ -638,6 +647,10 @@ type PaginatedArgs<F extends FunctionReference> = Omit<ArgsOf<F>, "paginationOpt
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
+### `QueryProvenance` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
 ### `ReturnOf` (type)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
@@ -809,6 +822,12 @@ const createPresence: <H extends HeartbeatReference, L extends ListPresentRefere
 const createQuery: <F extends FunctionReference>(function_: F, args: (ArgsOf<F> | "skip") | Accessor<ArgsOf<F> | "skip">, options?: CreateQueryOptions) => Accessor<ReturnOf<F> | undefined>;
 ```
 
+### `createQueryProvenance` (const)
+
+```ts
+const createQueryProvenance: <F extends FunctionReference>(function_: F, args: (ArgsOf<F> | "skip") | Accessor<ArgsOf<F> | "skip">, options?: CreateQueryProvenanceOptions) => Accessor<QueryProvenance>;
+```
+
 ### `createRateLimit` (const)
 
 ```ts
@@ -825,6 +844,7 @@ const createStream: <F extends FunctionReference<"stream">>(function_: F, args: 
 
 ```ts
 const createSubscription: <F extends FunctionReference>(function_: F, args: ArgsOf<F> | "skip" | Accessor<ArgsOf<F> | "skip">, options?: {
+    keepWarmMs?: number;
     onError?: SubscriptionErrorCallback;
     shardKey?: string;
 }) => CreateSubscriptionResult<ReturnOf<F>>;

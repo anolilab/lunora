@@ -1,6 +1,6 @@
 {
     "name": "@lunora/replica",
-    "version": "1.0.0-alpha.246",
+    "version": "1.0.0-alpha.247",
     "description": "Local-first replica runtime + local SQLite mirror for Lunora",
     "keywords": [
         "cloudflare",
@@ -56,6 +56,14 @@
             "types": "./dist/adapters/sqlite-wasm.d.ts",
             "import": "./dist/adapters/sqlite-wasm.mjs"
         },
+        "./storage": {
+            "types": "./dist/storage/index.d.ts",
+            "import": "./dist/storage/index.mjs"
+        },
+        "./storage/node": {
+            "types": "./dist/storage/node.d.ts",
+            "import": "./dist/storage/node.mjs"
+        },
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -79,7 +87,7 @@
         "@cloudflare/vitest-plugin": "catalog:cloudflare",
         "@cloudflare/workers-types": "catalog:cloudflare",
         "@codspeed/vitest-plugin": "catalog:test",
-        "@lunora/server": "^1.0.0-alpha.291",
+        "@lunora/server": "^1.0.0-alpha.308",
         "@testing-library/dom": "catalog:frontend",
         "@testing-library/react": "catalog:frontend",
         "@types/node": "catalog:types",
@@ -88,6 +96,7 @@
         "@visulima/packem": "catalog:build",
         "@vitest/coverage-v8": "catalog:test",
         "esbuild": "catalog:build",
+        "fake-indexeddb": "catalog:test",
         "jsdom": "catalog:frontend",
         "react": "catalog:frontend",
         "react-dom": "catalog:frontend",

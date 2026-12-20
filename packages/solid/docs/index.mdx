@@ -57,6 +57,7 @@ render(
 | `useLunora`                                         | function  | Read the `LunoraClient` from the nearest `<LunoraProvider>`. Throws if none is mounted.                                                                                                              |
 | `LunoraContext`                                     | context   | The underlying Solid context, for advanced manual `useContext`.                                                                                                                                      |
 | `createQuery`                                       | primitive | Live query as a reactive accessor. Accessor args re-subscribe; `"skip"` short-circuits.                                                                                                              |
+| `createQueryProvenance`                             | primitive | Where a live query's value came from, as an accessor: `loading`, `cached` or `complete`.                                                                                                             |
 | `createMutation`                                    | primitive | Optimistic mutation handle: `{ data, error, pending, mutate, reset }` accessors.                                                                                                                     |
 | `createMutationForClient`                           | primitive | Build a mutation handle bound to an explicit client (test/internal seam).                                                                                                                            |
 | `createAction`                                      | primitive | Action handle: `{ data, error, pending, call, reset }` accessors. No optimistic options.                                                                                                             |
@@ -113,6 +114,11 @@ down (via `onCleanup`), the accessor resets to `undefined`, and a fresh one open
 for the new args. Pass `"skip"` (or
 an accessor returning `"skip"`) to short-circuit: no network call, no socket.
 
+Pass `keepWarmMs` in `options` to keep the subscription, and its value, for that many
+milliseconds after the last consumer goes away, so coming back inside the window shows the
+value at once with no new subscribe. To warm a query before it mounts, call
+`useLunora().preload(fn, args)`. See [Keeping a query warm](/docs/concepts/offline-first#keeping-a-query-warm).
+
 ```tsx
 import { createQuery } from "@lunora/solid";
 import { For, createSignal } from "solid-js";
@@ -132,6 +138,24 @@ function Messages() {
 Pass `{ shardKey }` in `options` to route to a specific shard when the target
 function is `.shardBy(...)`-partitioned. The subscription tears down when the
 owning reactive scope is disposed.
+
+## `createQueryProvenance(fn, args, options?)`
+
+Reports where the value of a live query comes from, as an accessor:
+`{ status: "loading" }` when the client holds none, `{ status: "cached", cachedAt }`
+for a saved copy from the durable read cache that no server frame has confirmed
+(`cachedAt` is in epoch milliseconds), and `{ status: "complete" }` once a server
+frame answered this session. It takes the same `args` as `createQuery` (a value or
+an accessor), joins the subscription `createQuery` opened for the same
+`(fn, args, shardKey)`, and goes back to `loading` when the args change.
+
+```tsx
+const messages = createQuery(api.messages.list, () => ({ channelId: channelId() }));
+const provenance = createQueryProvenance(api.messages.list, () => ({ channelId: channelId() }));
+```
+
+The status describes the value, not the connection: it stays `complete` across a
+reconnect. See [Saved data and live data](/docs/concepts/offline-first#saved-data-and-live-data).
 
 ## `createMutation(fn)`
 

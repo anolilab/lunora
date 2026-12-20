@@ -1,3 +1,4 @@
+import type { IndexFieldsByTable } from "./index-fields";
 import type { IndexKeyEntry } from "./read-write-set";
 import type { RelationWriteMap } from "./relation-writes";
 import type { SystemDatabaseReader } from "./system-reader";
@@ -75,6 +76,9 @@ export interface ColumnMetaLike {
     readonly defaultValue?: unknown;
     readonly notNull?: boolean;
     readonly onUpdateFn?: () => unknown;
+
+    /** `.renamedFrom("old")` — the name this column was stored under before the rename. */
+    readonly renamedFrom?: string;
     readonly serverDefault?: (context: ServerDefaultContextLike) => unknown;
     readonly unique?: boolean;
 }
@@ -244,6 +248,9 @@ export interface TableDefinitionLike {
     readonly memoryMode?: boolean;
     readonly rankIndexes?: ReadonlyArray<RankIndexDefinitionLike>;
     readonly relationMap?: Record<string, RelationDefinitionLike>;
+
+    /** `.renamedFrom("old")` — the name this table was stored under before the rename. */
+    readonly renamedFromTable?: string;
     readonly searchIndexes?: ReadonlyArray<SearchIndexDefinitionLike>;
     readonly shape: Record<string, ValidatorLike>;
     readonly shardMode?: { field?: string; kind: "global" | "root" | "shardBy" };
@@ -983,6 +990,17 @@ export interface DatabaseWriterLike {
     findMany: (tableName: string, args?: QueryArgs) => Promise<QueryPage>;
     get: (table: string, id: string) => Promise<Record<string, unknown> | null>;
     groupBy: (tableName: string, options: GroupByOptions) => Promise<ReadonlyArray<GroupByEntry>>;
+
+    /**
+     * The columns each declared index orders by, per table and per kind (`index` | `rank` | `geo`), derived from the
+     * schema once and shared. Published so `mask()` can tell which index reads would hand back the sort key of a
+     * masked column (a keyset cursor or rank key is that key) without the app restating its schema. Deep-frozen:
+     * every request on the isolate reads the same object. Absent on a writer that has no schema in hand, and a
+     * reader of it must then refuse rather than assume an index is harmless. Metadata only: it names columns and
+     * reaches no row.
+     */
+    indexFields?: IndexFieldsByTable;
+
     insert: (
         tableName: string,
         document: Record<string, unknown>,
@@ -1054,6 +1072,7 @@ export interface DatabaseWriterLike {
      */
     inTransaction?: () => boolean;
     lookupById?: (id: string, expectedTable?: string) => Promise<null | { row: Record<string, unknown>; tableName: string }>;
+
     normalizeId: (tableName: string, id: string) => null | string;
 
     patch: (table: string, id: string, patch: Record<string, unknown>, options?: PatchWriteOptions) => Promise<void>;
@@ -1100,6 +1119,7 @@ export interface DatabaseWriterLike {
     rank: (tableName: string, indexName: string, options: RankOptions) => Promise<null | RankResult>;
     rankBefore?: (tableName: string, indexName: string, options: RankBeforeOptions) => Promise<RankBeforeResult>;
     rankPage: (tableName: string, indexName: string, options?: RankPageOptions) => Promise<RankPage>;
+
     rankPageRows?: (tableName: string, indexName: string, options?: RankPageOptions) => Promise<ShardRankPageResult>;
 
     /**

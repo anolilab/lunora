@@ -1,3 +1,11 @@
+## @lunora/solid [1.0.0-alpha.302](https://github.com/anolilab/lunora/compare/@lunora/solid@1.0.0-alpha.301...@lunora/solid@1.0.0-alpha.302) (2026-12-20)
+
+- feat(client): keep a live query warm after its last consumer leaves (#1995)
+
+## @lunora/solid [1.0.0-alpha.301](https://github.com/anolilab/lunora/compare/@lunora/solid@1.0.0-alpha.300...@lunora/solid@1.0.0-alpha.301) (2026-12-20)
+
+- feat(client): let a live query report loading, cached or complete (#1990)
+
 ## @lunora/solid [1.0.0-alpha.300](https://github.com/anolilab/lunora/compare/@lunora/solid@1.0.0-alpha.299...@lunora/solid@1.0.0-alpha.300) (2026-12-18)
 
 - fix(errors): warn on a custom code with no status (#1947)

@@ -1,3 +1,4 @@
+import type { SnapshotEngine } from "../storage/types";
 import { narrowSafeIntegers } from "./int64";
 import type { SqliteAdapter } from "./types";
 
@@ -71,6 +72,25 @@ export const createSqlJsAdapter = (database: {
 
         close(): void {
             database.close();
+        },
+    };
+};
+
+/**
+ * A {@link SnapshotEngine} over sql.js, for `createSnapshotStorage`: each open
+ * builds a `new SQL.Database(bytes)`, and `export` serialises it back.
+ * @param sql The initialised sql.js module (`await initSqlJs()`).
+ * @param sql.Database The `Database` constructor, optionally given the bytes of an earlier export.
+ * @experimental
+ */
+export const createSqlJsEngine = (sql: {
+    Database: new (data?: Uint8Array) => Parameters<typeof createSqlJsAdapter>[0] & { export: () => Uint8Array };
+}): SnapshotEngine => {
+    return {
+        open(bytes) {
+            const database = new sql.Database(bytes);
+
+            return { adapter: createSqlJsAdapter(database), export: () => database.export() };
         },
     };
 };

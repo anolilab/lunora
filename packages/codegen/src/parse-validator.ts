@@ -50,9 +50,9 @@ const FIELD_NAME_RE = /^[A-Za-z_$][\w$]*$/u;
  * `defineTable`. They unwrap to the base validator's IR with the constraint
  * recorded under `column`, rather than counting as their own validator kind.
  */
-const COLUMN_MODIFIERS = new Set(["$defaultFn", "$onUpdateFn", "$type", "default", "defaultNow", "nullable", "serverDefault", "unique"]);
+const COLUMN_MODIFIERS = new Set(["$defaultFn", "$onUpdateFn", "$type", "default", "defaultNow", "nullable", "renamedFrom", "serverDefault", "unique"]);
 
-const applyColumnModifier = (base: ValidatorIR, modifier: string): ValidatorIR => {
+const applyColumnModifier = (base: ValidatorIR, modifier: string, call: CallExpression): ValidatorIR => {
     const column: ColumnMetaIR = { notNull: true, ...base.column };
 
     switch (modifier) {
@@ -83,6 +83,22 @@ const applyColumnModifier = (base: ValidatorIR, modifier: string): ValidatorIR =
         }
         case "nullable": {
             column.notNull = false;
+
+            break;
+        }
+        case "renamedFrom": {
+            const [source] = call.getArguments();
+
+            // A literal only: a computed name would make codegen guess which column to rename, and a wrong
+            // guess is a dropped column.
+            if (source === undefined || !Node.isStringLiteral(source)) {
+                throw diagnosticAt(
+                    source ?? call,
+                    "`.renamedFrom()` takes the previous column name as a string literal; codegen cannot evaluate a variable or an expression here.",
+                );
+            }
+
+            column.renamedFrom = source.getLiteralText();
 
             break;
         }
@@ -728,7 +744,7 @@ const parseValidatorCall = (call: CallExpression): ValidatorIR => {
         const base = Node.isExpression(receiver) ? parseValidator(receiver) : { kind: "any" };
 
         if (COLUMN_MODIFIERS.has(member)) {
-            return applyColumnModifier(base, member);
+            return applyColumnModifier(base, member, call);
         }
 
         if (!REFINEMENT_MODIFIERS.has(member)) {

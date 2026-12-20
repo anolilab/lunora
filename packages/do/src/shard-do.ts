@@ -3657,6 +3657,9 @@ abstract class ShardDO {
         onFlush: () => {
             this.alertsRunner.markActive();
         },
+        onPending: () => {
+            this.alertsRunner.markActive();
+        },
         sql: () => this.shardHost.sql,
     });
 
@@ -3667,7 +3670,8 @@ abstract class ShardDO {
      */
     private readonly alertsRunner = new AlertsRunner({
         active: () => this.replica === undefined && this.remoteData === undefined,
-        armAt: async (atMs) => this.scheduleBootstrapPoll(atMs),
+        // Rethrown: the runner holds the wake as armed until told otherwise, so a refused arm must reach it to be retried.
+        armAt: async (atMs) => this.scheduleBootstrapPoll(atMs, true),
         changed: () => {
             this.recordChangedTable(ALERT_STATE_TABLE);
         },
@@ -9736,7 +9740,7 @@ abstract class ShardDO {
         // when nothing was queued (non-sourced DOs, or a steady-state tick).
         await this.flushChangedTables();
 
-        // Alert rules share the alarm too. Armed by a metric flush and idle (`undefined`, no SQL) otherwise. They
+        // Alert rules share the alarm too. Armed by activity (see `AlertsRunner.markActive`) and idle (`undefined`, no SQL) otherwise. They
         // run after the flush above because delivery awaits the network: a slow sink must not hold back the pokes
         // for the tables the tiers above just wrote. What the tier changed is flushed on its own.
         const nextAlertsDueAt = await pollTier("alerts:poll", async () => this.pollAlerts());
@@ -13136,7 +13140,8 @@ abstract class ShardDO {
      * both tables, and both are marked changed so a live Alerts or Issues view re-reads. The rule is
      * looked up by name in the app's declaration: a rule removed since the incident was notified
      * answers 404, as does an incident this shard never notified (a baseline row is not one). Admin-gated
-     * by `handleAdminRpc`'s caller like the Issue triage writes.
+     * by `handleAdminRpc`'s caller like the Issue triage writes. The two writes commit together or not
+     * at all, so a failed Issue write leaves the incident as it was.
      */
     private async handleSetAlertState(args: Record<string, unknown>): Promise<Response> {
         const { rule: ruleName, status, subject, updatedBy } = parseAlertStateArguments(args);
@@ -13148,7 +13153,23 @@ abstract class ShardDO {
 
         const sql = this.shardHost.sql as unknown as SqlExec;
 
-        if (!setAlertStatus(sql, rule, subject, status, Date.now(), updatedBy)) {
+        // One boundary for both writes: an incident moved without the Issue it triages (or the reverse) is never persisted,
+        // because the evaluator reads the Issue's state to decide whether the next error is a regression. An admin request
+        // is no part of a dispatch's call chain, so it queues behind a mutation that is mid-transaction rather than failing as nested.
+        // The answer is read inside it too: after the commit another writer may have moved the incident again, and a read then
+        // runs outside the gate, which a node host refuses while a transaction is open.
+        const state = await this.runLocalTransaction(
+            () => {
+                if (!setAlertStatus(sql, rule, subject, status, Date.now(), updatedBy)) {
+                    return undefined;
+                }
+
+                return readAlertStates(sql).find((candidate) => candidate.ruleName === ruleName && candidate.subject === subject);
+            },
+            { independent: true },
+        );
+
+        if (state === undefined) {
             throw new LunoraError("NOT_FOUND", `setAlertState: rule "${ruleName}" has no notified incident for "${subject}"`);
         }
 
@@ -13163,7 +13184,7 @@ abstract class ShardDO {
 
         this.recordAudit(args, "setAlertState", { detail: { rule: ruleName, status, subject } });
 
-        return adminResponse({ state: readAlertStates(sql).find((state) => state.ruleName === ruleName && state.subject === subject) });
+        return adminResponse({ state });
     }
 
     /**
@@ -13393,6 +13414,8 @@ abstract class ShardDO {
             // streams the Logpush event, so a container crash reaches external
             // sinks like every other error (best-effort throughout).
             deferred = this.persistRequestLog(logEntry, this.requestLogConfig());
+            // No function metric flushes for this row, so nothing else would wake the alert tier for it.
+            this.alertsRunner.markActive();
         }
 
         // The buffer entry and a crash row both land outside the change-tracker,
@@ -17743,23 +17766,23 @@ abstract class ShardDO {
      * sourced write, so counting those would spend the budget with no alarm armed.
      * `globalPollArmedAt` lives in memory, so an eviction-driven cold start still counts.
      */
-    private scheduleBootstrapPoll(atMs?: number): Promise<void> {
+    private scheduleBootstrapPoll(atMs?: number, rethrow = false): Promise<void> {
         const pendingAt = this.globalPollArmedAt;
         const now = Date.now();
         const target = atMs ?? now + ShardDO.GLOBAL_SHAPE_POLL_INTERVAL_MS;
 
         if (pendingAt !== undefined && pendingAt <= target) {
-            return this.scheduleGlobalPoll(target);
+            return this.scheduleGlobalPoll(target, rethrow);
         }
 
         // Floor-paced: checked against the window, never recorded. A tripped window still
         // refuses it, which is what stops an eviction-driven loop from re-arming through a
         // fresh instance. A TTL re-arm passes its own target and is paced the same way.
         if (!this.admitAlarmRearm(target, now, false)) {
-            return this.armRecoveryWake();
+            return this.armRecoveryWake(rethrow);
         }
 
-        return this.scheduleGlobalPoll(target);
+        return this.scheduleGlobalPoll(target, rethrow);
     }
 
     /**
@@ -17775,7 +17798,7 @@ abstract class ShardDO {
      * A slot time that is already past is the alarm that just fired, not a pending
      * one, so it does not count: skipping on it would leave the shard idle.
      */
-    private async armRecoveryWake(): Promise<void> {
+    private async armRecoveryWake(rethrow = false): Promise<void> {
         const now = Date.now();
         const target = recoveryWakeAt(now);
         const pending = await Promise.resolve(this.shardHost.alarms.get()).catch((): undefined => undefined);
@@ -17784,7 +17807,7 @@ abstract class ShardDO {
             return;
         }
 
-        await this.scheduleGlobalPoll(target);
+        await this.scheduleGlobalPoll(target, rethrow);
     }
 
     /**

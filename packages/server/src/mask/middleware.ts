@@ -58,14 +58,17 @@
  * rows are sorted by distance from the caller's own query point, which lets a
  * point/radius sweep trilaterate the hidden coordinate — the same shape of
  * oracle, over a `v.geoPoint()` column instead of a scalar), are all closed
- * by `assertIndexDeclarationAllowed` **when the caller supplies
- * `MaskOptions.indexFields`** (build it with the exported
- * `indexFieldsFromSchema(schema)`: `mask(policies, { indexFields:
- * indexFieldsFromSchema(schema) })`). This is OPT-IN and additive —
- * `indexFields` is optional, so a caller that doesn't pass it gets exactly
- * today's (un)protected behaviour; the oracle stays open until it does. Do
- * not rely on this closing for a table with a masked-sorted or masked-geo
- * index unless the mask actually supplies `indexFields`.
+ * by `assertIndexDeclarationAllowed`, which reads an index→fields map. The
+ * engine's writer publishes one derived from its own schema
+ * (`DatabaseWriterLike.indexFields`), so an app passes nothing; `MaskOptions.indexFields`
+ * (`indexFieldsFromSchema(schema)`, or a hand-written map) overrides it. An index
+ * the map does not declare (a writer without a map, or a partial override) cannot be
+ * told from a harmless one, so the guard REFUSES every such index, geo and rank
+ * read of a masked table. A keyset cursor (`continueCursor` /
+ * `splitCursor`, a rank key) is the base64 of the sort-key values, so an
+ * unchecked index over a masked column returns the raw value beside a nulled
+ * cell, and a cursor forged from a guess seeks by it; neither can be closed by
+ * rewriting the output.
  * - `vectorIndexes` and `aggregateIndexes` are deliberately NOT part of this:
  * vector search isn't reachable through the masked reader (`TableReaderLike`
  * has no vector-search method), and an aggregate reduction is already guarded
@@ -191,6 +194,7 @@ interface TableReaderLike {
  */
 interface MaskDatabase {
     aggregate: (tableName: string, options: AggregateArgs) => Promise<null | number>;
+
     count: (tableName: string, whereOrArgs?: unknown) => Promise<number>;
     delete: (table: string, id: string) => Promise<void>;
     deleteMany: (table: string, ids: ReadonlyArray<string>, options?: { limit?: number }) => Promise<{ deleted: number }>;
@@ -201,6 +205,13 @@ interface MaskDatabase {
     findMany: (tableName: string, args?: QueryArgs) => Promise<QueryPage>;
     get: (table: string, id: string) => Promise<Record<string, unknown> | null>;
     groupBy: (tableName: string, options: GroupByArgs) => Promise<ReadonlyArray<{ key: Record<string, unknown>; value: null | number }>>;
+
+    /**
+     * The index→declared-fields map the engine derives from its schema (see `@lunora/shard-engine`'s
+     * `DatabaseWriterLike.indexFields`). `mask()` reads it when `MaskOptions.indexFields` is absent; a writer that
+     * lacks it leaves every index read of a masked table refused.
+     */
+    readonly indexFields?: IndexFieldsByTable;
     insert: (tableName: string, document: Record<string, unknown>) => Promise<string>;
     insertMany: (
         tableName: string,
@@ -552,9 +563,9 @@ const wrapDatabase = <Context>(
      * trilaterates a masked `v.geoPoint()` column to geohash precision.
      *
      * Unlike `assertIndexFieldsAllowed`, this guards the index's DECLARED fields —
-     * it needs `indexFields`, the per-table, per-KIND index→fields map an app
-     * supplies via `mask(policies, { indexFields: indexFieldsFromSchema(schema) })`
-     * ({@link MaskOptions.indexFields}). The caller passes its own `kind` — one of
+     * it needs `indexFields`, the per-table, per-KIND index→fields map: the one the
+     * engine's writer derives from its schema, or the app's
+     * {@link MaskOptions.indexFields} override. The caller passes its own `kind` — one of
      * `"index" | "geo" | "rank"`, the same vocabulary `@lunora/shard-engine`'s
      * `IndexUseHook` already uses — because the engine resolves `withIndex` /
      * `withGeoIndex` / rank reads in THREE SEPARATE namespaces
@@ -562,25 +573,34 @@ const wrapDatabase = <Context>(
      * index NAME can legally denote a different index per kind. Looking up only
      * `[tableName][indexName]` on a flat map would let one kind's fields shadow
      * another's for a colliding name — checking the wrong index's fields instead
-     * of the documented fail-open — which is exactly the bug this kind parameter
-     * closes (plan 258). Fails OPEN (returns without throwing) for the
-     * un-hardenable cases: `indexFields` wasn't supplied, or the table/kind/index
-     * name isn't declared in it (an unknown index name errors downstream anyway,
-     * so there is nothing left to protect by throwing here too). Only a KNOWN
-     * index (of the CALLER'S kind) whose declared fields intersect the masked
-     * column set throws.
+     * of refusing the read — which is exactly the bug this kind parameter
+     * closes. Fails CLOSED whenever the map has no entry for the
+     * table/kind/index being read — no map on the writer, or a partial override —
+     * because an index it cannot see the fields of is one it cannot
+     * clear (a name the schema does not declare cannot be read anyway, so refusing
+     * it here costs nothing). A KNOWN index (of the CALLER'S kind) whose declared
+     * fields intersect the masked column set throws.
      */
     const assertIndexDeclarationAllowed = (tableName: string, indexName: string, method: string, kind: "geo" | "index" | "rank"): void => {
         const columns = perTable.get(tableName);
 
-        if (!columns) {
+        // A policy entry with no columns masks nothing, so no index over the table can carry a hidden value.
+        if (!columns || Object.keys(columns).length === 0) {
             return;
         }
 
         const declaredFields = indexFields?.[tableName]?.[kind]?.[indexName];
 
+        // Refusing here, not passing, is what keeps the cursor leak closed: see the module docblock.
         if (!declaredFields) {
-            return;
+            const indexLabel = kind === "index" ? "index" : `${kind} index`;
+
+            throw new LunoraError(
+                "MASK_UNSUPPORTED",
+                indexFields
+                    ? `${method}() reading masked table "${tableName}" via ${indexLabel} "${indexName}" cannot be checked because the index map has no ${indexLabel} of that name for the table: check the name, and if you pass an indexFields override, build it with indexFieldsFromSchema(schema)`
+                    : `${method}() reading masked table "${tableName}" via index "${indexName}" cannot be checked because mask() has no declaration for it: pass indexFields — mask(policies, { indexFields: indexFieldsFromSchema(schema) })`,
+            );
         }
 
         const offending = declaredFields.find((field) => isMaskedField(columns, field));
@@ -633,22 +653,19 @@ const wrapDatabase = <Context>(
             // `document`'s location masked to `null`, and still receive the EXACT
             // haversine distance from their probe point to the hidden coordinate.
             // Three such probes trilaterate the masked point exactly. This module
-            // has no schema → geo-index-field map to prove the queried index isn't
+            // cannot tell from a geo read's callback whether the queried index is
             // built over a masked column, so — like a throwing `MaskFn` — it fails
             // closed: `distanceMeters` is withheld on every row returned by a
             // masked table's `collectWithScores()`, regardless of which column is
-            // masked. This is the conservative, always-on floor for when the
-            // caller hasn't supplied `MaskOptions.indexFields`; a sibling change
-            // (mask index-oracle) adds a precise `withGeoIndex` declaration guard
-            // that throws `MASK_UNSUPPORTED` when `indexFields` proves the geo
-            // field itself is masked — once both land, the precise guard fires
-            // first for provable cases and this null-out remains the fallback for
-            // everything else. We don't throw here outright: this wrapper can't
-            // tell whether the geo field specifically is masked vs. some unrelated
-            // masked column on the same table, and throwing would break geo
-            // scoring for every masked table rather than just the vulnerable ones.
-            // Nulling `distanceMeters` degrades gracefully instead — the geo query
-            // still runs and returns rows, only the distance is withheld.
+            // masked. The `withGeoIndex` declaration guard refuses the read when
+            // the index map proves the geo field itself is masked; this
+            // null-out is the always-on floor for the reads that guard lets through.
+            // We don't throw here outright: this wrapper can't tell whether the geo
+            // field specifically is masked vs. some unrelated masked column on the
+            // same table, and throwing would break geo scoring for every masked
+            // table rather than just the vulnerable ones. Nulling `distanceMeters`
+            // degrades gracefully instead — the geo query still runs and returns
+            // rows, only the distance is withheld.
             collectWithScores: async () => {
                 const rows = await reader.collectWithScores();
 
@@ -1221,7 +1238,10 @@ const mask = <Context extends MaskContextIn = MaskContextIn>(
             return next();
         }
 
-        const wrapped = wrapDatabase<Context>(context.db, perTable, maskContext, options.indexFields);
+        // An explicit map REPLACES the writer's, never merges with it: a partial override must keep refusing the
+        // indexes it omits. Read per request, because a stacked mask or an RLS wrapper hands this one a copy of the
+        // writer, and the copy still carries the engine's map.
+        const wrapped = wrapDatabase<Context>(context.db, perTable, maskContext, options.indexFields ?? context.db.indexFields);
         const extension: Record<string, unknown> = { db: wrapped };
         const { orm } = context as { orm?: unknown };
 

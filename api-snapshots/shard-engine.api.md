@@ -478,6 +478,7 @@ interface ColumnMetaLike {
     readonly defaultValue?: unknown;
     readonly notNull?: boolean;
     readonly onUpdateFn?: () => unknown;
+    readonly renamedFrom?: string;
     readonly serverDefault?: (context: ServerDefaultContextLike) => unknown;
     readonly unique?: boolean;
 }
@@ -733,6 +734,7 @@ interface DatabaseWriterLike {
     findMany: (tableName: string, args?: QueryArgs) => Promise<QueryPage>;
     get: (table: string, id: string) => Promise<Record<string, unknown> | null>;
     groupBy: (tableName: string, options: GroupByOptions) => Promise<ReadonlyArray<GroupByEntry>>;
+    indexFields?: IndexFieldsByTable;
     insert: (tableName: string, document: Record<string, unknown>, options?: {
         allowExplicitId?: boolean;
         checkForeignKeys?: boolean;
@@ -1423,6 +1425,16 @@ interface IndexDefinitionLike {
     readonly name: string;
     readonly unique?: boolean;
 }
+```
+
+### `IndexFieldsByTable` (type)
+
+```ts
+type IndexFieldsByTable = Readonly<Record<string, {
+    readonly geo?: Readonly<Record<string, ReadonlyArray<string>>>;
+    readonly index?: Readonly<Record<string, ReadonlyArray<string>>>;
+    readonly rank?: Readonly<Record<string, ReadonlyArray<string>>>;
+}>>;
 ```
 
 ### `IndexKeyEntry` (interface)
@@ -3729,6 +3741,7 @@ interface TableDefinitionLike {
     readonly memoryMode?: boolean;
     readonly rankIndexes?: ReadonlyArray<RankIndexDefinitionLike>;
     readonly relationMap?: Record<string, RelationDefinitionLike>;
+    readonly renamedFromTable?: string;
     readonly searchIndexes?: ReadonlyArray<SearchIndexDefinitionLike>;
     readonly shape: Record<string, ValidatorLike>;
     readonly shardMode?: {
@@ -4590,6 +4603,15 @@ const decideDurableAttach: (run: DurableStreamRun | undefined, context: {
 }) => DurableAttachDecision;
 ```
 
+### `declaredColumnRenames` (const)
+
+```ts
+const declaredColumnRenames: (definition: TableDefinitionLike) => ReadonlyArray<readonly [
+    column: string,
+    source: string
+]>;
+```
+
 ### `decodeBigintSqlKey` (const)
 
 ```ts
@@ -4660,6 +4682,12 @@ const depKey: (table: string, idOrScan: string) => string;
 
 ```ts
 const deriveRelationEdges: (schema: SchemaLike) => RelationEdge[];
+```
+
+### `describeIndexFields` (const)
+
+```ts
+const describeIndexFields: (schema: IndexDeclaringSchema) => IndexFieldsByTable;
 ```
 
 ### `describeRelationWrites` (const)
@@ -6553,6 +6581,14 @@ interface GuardableSchema {
             readonly kind?: string;
         };
     }>;
+}
+```
+
+### `IndexDeclaringSchema` (interface)
+
+```ts
+interface IndexDeclaringSchema {
+    readonly tables: Readonly<Record<string, Pick<TableDefinitionLike, "geoIndexes" | "indexes" | "rankIndexes">>>;
 }
 ```
 

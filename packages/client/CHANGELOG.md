@@ -1,3 +1,12 @@
+## @lunora/client [1.0.0-alpha.325](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.324...@lunora/client@1.0.0-alpha.325) (2026-12-20)
+
+- feat(client): keep a live query warm after its last consumer leaves (#1995)
+
+## @lunora/client [1.0.0-alpha.324](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.323...@lunora/client@1.0.0-alpha.324) (2026-12-20)
+
+- feat(client): let a live query report loading, cached or complete (#1990)
+- fix(client): tell the app when offline writes are dropped for a stale version (#1987)
+
 ## @lunora/client [1.0.0-alpha.323](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.322...@lunora/client@1.0.0-alpha.323) (2026-12-20)
 
 - fix(client)!: fail a half-dead route stream with a retryable STREAM_IDLE (#1981)

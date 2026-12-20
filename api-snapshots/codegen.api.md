@@ -286,7 +286,7 @@ interface DriftChange {
     coverage?: DriftCoverage;
     index?: string;
     uniqueOn?: ReadonlyArray<string>;
-    type: "addedFieldConstraint" | "addedIndex" | "addedOptionalField" | "addedRelation" | "addedRequiredField" | "addedTable" | "changedCommitOrdering" | "changedFieldKind" | "changedFieldShape" | "changedIndex" | "changedJurisdiction" | "changedMemoryMode" | "changedShardMode" | "changedTtlPolicy" | "fieldOptionalToRequired" | "fieldRequiredToOptional" | "relaxedFieldConstraint" | "removedField" | "removedIndex" | "removedRelation" | "removedTable" | "widenedFieldShape";
+    type: "addedFieldConstraint" | "addedIndex" | "addedOptionalField" | "addedRelation" | "addedRequiredField" | "addedTable" | "changedCommitOrdering" | "changedFieldKind" | "changedFieldShape" | "changedIndex" | "changedJurisdiction" | "changedMemoryMode" | "changedShardMode" | "changedTtlPolicy" | "fieldOptionalToRequired" | "fieldRequiredToOptional" | "relaxedFieldConstraint" | "removedField" | "removedIndex" | "removedRelation" | "removedTable" | "renamedField" | "renamedTable" | "widenedFieldShape";
 }
 ```
 
@@ -393,6 +393,7 @@ interface FieldSnapshot {
     output?: string;
     optional: boolean;
     ref?: string;
+    renamedFrom?: string;
     refined?: boolean;
     unique?: boolean;
 }
@@ -563,6 +564,7 @@ interface LintSchemaOptions {
     inserts?: ReadonlyArray<InsertWriteIR>;
     kvKeyAccesses?: ReadonlyArray<KvKeyAccessIR>;
     mailRecipientAccesses?: ReadonlyArray<MailRecipientAccessIR>;
+    maskIndexFields?: ReadonlyArray<MaskIndexFieldsIR>;
     maskProcedures?: ReadonlyArray<MaskProcedureIR>;
     maskStrategies?: ReadonlyArray<MaskStrategyIR>;
     modules?: ReadonlyArray<ModuleIR>;
@@ -1141,6 +1143,7 @@ interface TableIR {
     name: string;
     rankIndexes: ReadonlyArray<RankIndexIR>;
     relations: ReadonlyArray<RelationIR>;
+    renamedFrom?: string;
     searchIndexes: ReadonlyArray<SearchIndexIR>;
     shape: Record<string, ValidatorIR>;
     shardMode: "global" | "root" | {
@@ -1166,6 +1169,7 @@ interface TableSnapshot {
     memory?: boolean;
     refinementsRecorded?: true;
     relations: Record<string, RelationSnapshot>;
+    renamedFrom?: string;
     shardMode: string;
     ttl?: TtlSnapshot;
 }
@@ -2666,6 +2670,7 @@ interface ColumnMetaIR {
     hasDefault?: boolean;
     hasOnUpdate?: boolean;
     notNull: boolean;
+    renamedFrom?: string;
     unique?: boolean;
 }
 ```
@@ -3087,6 +3092,23 @@ interface MaskColumnMetadataIR {
     column: string;
     strategy: "custom" | "hash" | "redact";
     table: string;
+}
+```
+
+### `MaskIndexFieldsIR` (interface)
+
+```ts
+interface MaskIndexFieldsIR {
+    declared: {
+        kind: "geo" | "index" | "rank";
+        name: string;
+        table: string;
+    }[];
+    exportName: string;
+    file: string;
+    line: number;
+    source: "absent" | "literal" | "schema" | "unknown";
+    tables: string[];
 }
 ```
 

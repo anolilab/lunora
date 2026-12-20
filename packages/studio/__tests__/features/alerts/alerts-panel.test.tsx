@@ -75,6 +75,18 @@ describe("alertsPanel", () => {
         expect(empty.textContent).toContain("No alert rules declared");
     });
 
+    it("keeps the history of removed rules in view when no rule is declared", async () => {
+        expect.assertions(3);
+
+        render(renderPanel(createClient({ deliveries: [delivery()], rules: [], states: [state()] })));
+
+        const row = await screen.findByTestId("alerts-incident-error-spike-*");
+
+        expect(row.textContent).toContain("Rule removed");
+        expect(screen.queryByTestId("alerts-empty")).toBeNull();
+        expect(screen.getByTestId("alerts-deliveries-table")).toBeInstanceOf(HTMLElement);
+    });
+
     it("lists the incidents and the recent firings with their delivery state", async () => {
         expect.assertions(4);
 
@@ -268,5 +280,83 @@ describe("alertsPanel", () => {
         const failure = await screen.findByTestId("alerts-action-error-error-spike-*");
 
         expect(failure.textContent).toContain("admin token required");
+    });
+
+    describe("an incident of the same rule and subject on two shards", () => {
+        const shardOf = (mock: MockClientHooks, reference: string): (string | undefined)[] =>
+            mock.query.mock.calls
+                .filter(([ref]) => (ref as { __lunoraRef?: string }).__lunoraRef === reference)
+                .map((call) => (call[2] as { shardKey?: string } | undefined)?.shardKey);
+
+        const switchShard = async (mock: MockClientHooks, shard: string): Promise<void> => {
+            fireEvent.change(screen.getByTestId("alerts-shard-input"), { target: { value: shard } });
+            // A thrown error, not an `expect`, so the retries of the wait are not counted as assertions.
+            await waitFor(() => {
+                if (!shardOf(mock, ADMIN_FUNCTIONS.getAlerts).includes(shard)) {
+                    throw new Error(`the read of shard ${shard} has not started`);
+                }
+            });
+        };
+
+        it("does not show a refused write of one shard on the other", async () => {
+            expect.assertions(2);
+
+            const mock = createMockClient({
+                query: (reference): unknown => {
+                    if (reference === ADMIN_FUNCTIONS.getAlerts) {
+                        return { deliveries: [], rules: [errorRate], states: [state()] };
+                    }
+
+                    throw new Error("admin token required");
+                },
+            });
+
+            render(
+                <LunoraProvider client={mock.asClient}>
+                    <AlertsPanel initialShardKey="a" />
+                </LunoraProvider>,
+            );
+            fireEvent.click(await screen.findByTestId("alerts-ack-error-spike-*"));
+
+            const failure = await screen.findByTestId("alerts-action-error-error-spike-*");
+
+            expect(failure.textContent).toContain("admin token required");
+
+            await switchShard(mock, "b");
+
+            expect(screen.queryByTestId("alerts-action-error-error-spike-*")).toBeNull();
+        });
+
+        it("does not disable the row of one shard while a write is pending on the other", async () => {
+            expect.assertions(2);
+
+            const mock = createMockClient({
+                query: (reference): unknown =>
+                    reference === ADMIN_FUNCTIONS.getAlerts
+                        ? { deliveries: [], rules: [errorRate], states: [state()] }
+                        : new Promise(() => {
+                              // A write that never settles.
+                          }),
+            });
+
+            render(
+                <LunoraProvider client={mock.asClient}>
+                    <AlertsPanel initialShardKey="a" />
+                </LunoraProvider>,
+            );
+            fireEvent.click(await screen.findByTestId("alerts-ack-error-spike-*"));
+
+            await waitFor(() => {
+                if (!screen.getByTestId("alerts-ack-error-spike-*").hasAttribute("disabled")) {
+                    throw new Error("the write has not started");
+                }
+            });
+
+            expect(screen.getByTestId("alerts-ack-error-spike-*").hasAttribute("disabled")).toBe(true);
+
+            await switchShard(mock, "b");
+
+            expect(screen.getByTestId("alerts-ack-error-spike-*").hasAttribute("disabled")).toBe(false);
+        });
     });
 });

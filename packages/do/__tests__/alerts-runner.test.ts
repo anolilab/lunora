@@ -1,9 +1,9 @@
 import type { AlertRule, AlertsDefinition } from "@lunora/observability";
-import { appendRequestLogRows, buildRequestLogRow, defineAlerts, readAlertDeliveries, recordFunctionMetric } from "@lunora/observability";
+import { appendRequestLogRows, buildRequestLogRow, defineAlerts, readAlertDeliveries, readAlertStates, recordFunctionMetric } from "@lunora/observability";
 import type { SqlExec } from "@lunora/shard-engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { AlertNotifyLike, AlertNotifyReceipt } from "../src/alerts-runner";
+import type { AlertNotifyLike, AlertNotifyReceipt, AlertsRunnerHost } from "../src/alerts-runner";
 import { ALERTS_DELIVERY_BUDGET_MS, ALERTS_SEND_TIMEOUT_MS, ALERTS_TICK_INTERVAL_MS, AlertsRunner } from "../src/alerts-runner";
 import type { ShardDOState } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
@@ -50,6 +50,16 @@ describe("alerts alarm tier", () => {
     /** The timers the runner started and has neither seen fire nor cancelled; the test fires them in time order. */
     let timers: { at: number; fire: () => void }[];
 
+    const startTimer: AlertsRunnerHost["startTimer"] = (ms, fire) => {
+        const timer = { at: clock + ms, fire };
+
+        timers.push(timer);
+
+        return () => {
+            timers = timers.filter((candidate) => candidate !== timer);
+        };
+    };
+
     const makeRunner = (definitionValue: AlertsDefinition | undefined, notify: AlertNotifyLike | undefined, armed: number[] = []) =>
         new AlertsRunner({
             active: () => true,
@@ -65,20 +75,14 @@ describe("alerts alarm tier", () => {
             now: () => clock,
             shardKey: () => "shard-a",
             sql: spySql,
-            startTimer: (ms, fire) => {
-                const timer = { at: clock + ms, fire };
-
-                timers.push(timer);
-
-                return () => {
-                    timers = timers.filter((candidate) => candidate !== timer);
-                };
-            },
+            startTimer,
         });
 
     const failedCalls = (path = "posts:list"): void => {
         recordFunctionMetric(harness.sql, { calls: 20, durationMs: 5, errored: true, errors: 20, path, ts: clock });
     };
+
+    const readAlertStatuses = (): string[] => readAlertStates(harness.sql).map((state) => state.status);
 
     beforeEach(() => {
         harness = createSqliteExec();
@@ -449,6 +453,102 @@ describe("alerts alarm tier", () => {
         });
     });
 
+    describe("a pending firing keeps the channels it was queued for", () => {
+        /** A runner whose declaration can be swapped while a firing waits in the outbox, with a first channel that refuses it. */
+        const pendingThrough = async (first: AlertsDefinition) => {
+            let current = first;
+            const chat = vi.fn<AlertNotifyLike["chat"]>(async () => refused);
+            const webhook = vi.fn<AlertNotifyLike["webhook"]>(async () => ok);
+            const runner = new AlertsRunner({
+                active: () => true,
+                armAt: async () => {},
+                changed: () => {},
+                definition: () => current,
+                flush: () => {},
+                notify: () => {
+                    return { chat, webhook };
+                },
+                now: () => clock,
+                shardKey: () => "shard-a",
+                sql: spySql,
+                startTimer,
+            });
+
+            failedCalls();
+            clock = T0 + MINUTE;
+            // The firing is queued and refused, so a retry is owed.
+            await runner.poll();
+            chat.mockClear();
+            webhook.mockClear();
+
+            return {
+                chat,
+                redeclare: (next: AlertsDefinition) => {
+                    current = next;
+                },
+                retry: async () => {
+                    clock += 30_000;
+
+                    return runner.poll();
+                },
+                webhook,
+            };
+        };
+
+        it("does not send an earlier incident to a channel declared after it", async () => {
+            expect.assertions(3);
+
+            const { chat, redeclare, retry, webhook } = await pendingThrough(definition([errorRate], { ops: { kind: "chat" } }));
+
+            redeclare(definition([errorRate], { ops: { kind: "chat" }, pager: { kind: "webhook", url: "https://example.test/new" } }));
+            await retry();
+
+            expect(chat).toHaveBeenCalledTimes(1);
+            expect(webhook).not.toHaveBeenCalled();
+            // Nothing the outbox holds names a url.
+            expect(JSON.stringify(readAlertDeliveries(harness.sql))).not.toContain("example.test");
+        });
+
+        it("does not send an earlier incident to a channel repointed after it", async () => {
+            expect.assertions(2);
+
+            const { chat, redeclare, retry } = await pendingThrough(definition([errorRate], { ops: { kind: "chat", to: "#ops" } }));
+
+            redeclare(definition([errorRate], { ops: { kind: "chat", to: "#interns" } }));
+            await retry();
+
+            expect(chat).not.toHaveBeenCalled();
+            expect(readAlertDeliveries(harness.sql)[0]).toMatchObject({ parked: false });
+        });
+
+        it("skips a channel removed after the incident and still sends through the ones that remain", async () => {
+            expect.assertions(2);
+
+            const { chat, redeclare, retry, webhook } = await pendingThrough(
+                definition([errorRate], { ops: { kind: "chat" }, pager: { kind: "webhook", url: "https://example.test/hook" } }),
+            );
+
+            redeclare(definition([errorRate], { ops: { kind: "chat" } }));
+            await retry();
+
+            expect(chat).toHaveBeenCalledTimes(1);
+            expect(webhook).not.toHaveBeenCalled();
+        });
+
+        it("keeps the route off the body a webhook receives", async () => {
+            expect.assertions(1);
+
+            const { notify, webhook } = notifyFake();
+            const runner = makeRunner(definition([errorRate], { pager: { kind: "webhook", url: "https://example.test/hook" } }), notify);
+
+            failedCalls();
+            clock = T0 + MINUTE;
+            await runner.poll();
+
+            expect(webhook.mock.calls[0]?.[0].body).not.toHaveProperty("channels");
+        });
+    });
+
     it("sends a webhook channel with an idempotency key", async () => {
         expect.assertions(2);
 
@@ -465,6 +565,310 @@ describe("alerts alarm tier", () => {
             headers: { "idempotency-key": `shard-a:error-spike:*:${String(clock)}:pager` },
             url: "https://example.test/hook",
         });
+    });
+
+    it("never lets a webhook channel that names its own url inherit the notify config's default headers", async () => {
+        expect.assertions(3);
+
+        const { notify, webhook } = notifyFake();
+        const runner = makeRunner(definition([errorRate], { pager: { kind: "webhook", url: "https://example.test/hook" } }), notify);
+
+        failedCalls();
+        clock = T0 + MINUTE;
+        await runner.poll();
+
+        expect(webhook).toHaveBeenCalledTimes(1);
+        expect(webhook.mock.calls[0]?.[0]).toMatchObject({ omitDefaultHeaders: true, url: "https://example.test/hook" });
+        // The alert never reaches a secret: it signs nothing and carries no header but its own key.
+        expect(Object.keys(webhook.mock.calls[0]?.[0].headers ?? {})).toStrictEqual(["idempotency-key"]);
+    });
+
+    it("sends a webhook channel without a url to the notify default, headers and all, as a POST", async () => {
+        expect.assertions(2);
+
+        const { notify, webhook } = notifyFake();
+        const runner = makeRunner(definition([errorRate], { pager: { kind: "webhook" } }), notify);
+
+        failedCalls();
+        clock = T0 + MINUTE;
+        await runner.poll();
+
+        // The notify default destination and its headers are one pair; only a destination the alert names itself is cut off from them.
+        expect(webhook.mock.calls[0]?.[0]).not.toHaveProperty("omitDefaultHeaders");
+        // A notify default of GET or HEAD would drop the firing's body and still report success.
+        expect(webhook.mock.calls[0]?.[0]).toMatchObject({ method: "POST" });
+    });
+
+    it("gives two channels whose names differ only by a lone surrogate and U+FFFD different idempotency keys", async () => {
+        expect.assertions(2);
+
+        const { notify, webhook } = notifyFake();
+        const runner = makeRunner(
+            definition([errorRate], {
+                "a\uD800": { kind: "webhook", url: "https://example.test/one" },
+                "a\uFFFD": { kind: "webhook", url: "https://example.test/two" },
+            }),
+            notify,
+        );
+
+        failedCalls();
+        clock = T0 + MINUTE;
+        await runner.poll();
+
+        const keys = webhook.mock.calls.map((call) => call[0].headers?.["idempotency-key"]);
+
+        expect(keys).toHaveLength(2);
+        expect(new Set(keys).size).toBe(2);
+    });
+
+    it("keeps a webhook idempotency key a valid header value when a rule name has non-latin1 characters", async () => {
+        expect.assertions(3);
+
+        const { notify, webhook } = notifyFake();
+        const emojiRule: AlertRule = { ...errorRate, name: "latency-🔥" };
+        const runner = makeRunner(definition([emojiRule], { pager: { kind: "webhook", url: "https://example.test/hook" } }), notify);
+
+        failedCalls();
+        clock = T0 + MINUTE;
+        await runner.poll();
+
+        const key = webhook.mock.calls[0]?.[0].headers?.["idempotency-key"] ?? "";
+
+        expect(webhook).toHaveBeenCalledTimes(1);
+        // `new Headers()` rejects a value above U+00FF, which would fail every attempt for the rule.
+        expect(key).toMatch(/^[\u0020-\u00FF]*$/u);
+        expect(key).toBe(`shard-a:latency-%F0%9F%94%A5:*:${String(clock)}:pager`);
+    });
+
+    it("still delivers what is already queued while evaluation keeps failing, and reports the failure", async () => {
+        expect.assertions(4);
+
+        let failing = false;
+        const chat = vi.fn<AlertNotifyLike["chat"]>(async () => refused);
+        const notify: AlertNotifyLike = { chat, webhook: vi.fn<AlertNotifyLike["webhook"]>(async () => ok) };
+        const runner = new AlertsRunner({
+            active: () => true,
+            armAt: async () => {},
+            changed: () => {},
+            definition: () => definition([errorRate]),
+            flush: () => {},
+            notify: () => notify,
+            now: () => clock,
+            shardKey: () => "shard-a",
+            sql: () => {
+                return {
+                    exec: <Row>(query: string, ...parameters: unknown[]) => {
+                        if (failing && query.includes("SUM(calls)")) {
+                            throw new Error("persistent evaluation fault");
+                        }
+
+                        return harness.sql.exec<Row>(query, ...parameters);
+                    },
+                };
+            },
+            startTimer,
+        });
+
+        await runner.poll();
+        failedCalls();
+        runner.markActive();
+        clock = T0 + ALERTS_TICK_INTERVAL_MS;
+        // The firing is queued and its first send is refused, so a retry is owed.
+        await runner.poll();
+
+        expect(chat).toHaveBeenCalledTimes(1);
+
+        failing = true;
+        runner.markActive();
+        clock += 24 * 60 * MINUTE;
+
+        await expect(runner.poll()).rejects.toThrow("persistent evaluation fault");
+
+        // The retry is already durable; a fault in the evaluator must not hold it back.
+        expect(chat).toHaveBeenCalledTimes(2);
+
+        // And the evaluation is still owed on the next wake.
+        failing = false;
+        clock += MINUTE;
+
+        await expect(runner.poll()).resolves.toBeDefined();
+    });
+
+    it("sends to a chat channel for a rule name that cannot be percent-encoded", async () => {
+        expect.assertions(3);
+
+        const { chat, notify } = notifyFake();
+        // A lone surrogate is a valid JS string and makes `encodeURIComponent` throw; only a webhook header needs the key.
+        const loneSurrogate: AlertRule = { ...errorRate, name: "spike-\uD800" };
+        const runner = makeRunner(definition([loneSurrogate]), notify);
+
+        failedCalls();
+        clock = T0 + MINUTE;
+
+        await expect(runner.poll()).resolves.toBeUndefined();
+        expect(chat).toHaveBeenCalledTimes(1);
+        expect(readAlertDeliveries(harness.sql).every((delivery) => delivery.deliveredAt !== undefined)).toBe(true);
+    });
+
+    it("keeps a webhook idempotency key for a rule name that cannot be percent-encoded", async () => {
+        expect.assertions(2);
+
+        const { notify, webhook } = notifyFake();
+        const loneSurrogate: AlertRule = { ...errorRate, name: "spike-\uD800" };
+        const runner = makeRunner(definition([loneSurrogate], { pager: { kind: "webhook", url: "https://example.test/hook" } }), notify);
+
+        failedCalls();
+        clock = T0 + MINUTE;
+
+        await expect(runner.poll()).resolves.toBeUndefined();
+        // A lone surrogate keeps its own code unit, so it cannot collide with the replacement character a real U+FFFD encodes to.
+        expect(webhook.mock.calls[0]?.[0].headers?.["idempotency-key"]).toBe(`shard-a:spike-%uD800:*:${String(clock)}:pager`);
+    });
+
+    it("evaluates a latency rule before the samples that armed it leave a minimum-length window", async () => {
+        expect.assertions(2);
+
+        const armed: number[] = [];
+        const { chat, notify } = notifyFake();
+        const latency: AlertRule = { kind: "latencyP95", minCalls: 8, name: "slow", severity: "high", thresholdMs: 500, windowMs: MINUTE };
+        const runner = makeRunner(definition([latency]), notify, armed);
+
+        await runner.poll();
+        appendRequestLogRows(
+            harness.sql,
+            Array.from({ length: 8 }, () => buildRequestLogRow({ durationMs: 900, functionPath: "posts:list", outcome: "ok", ts: clock })),
+        );
+        runner.markActive();
+
+        // The wake must land inside the window of the calls that armed it, with room for an alarm that runs late.
+        expect(armed[0]! - T0).toBeLessThan(MINUTE - 5000);
+
+        clock = armed[0]! + 500;
+        await runner.poll();
+
+        expect(chat).toHaveBeenCalledTimes(1);
+    });
+
+    it("retries an evaluation that threw on the wake the host schedules, not on the next activity", async () => {
+        expect.assertions(4);
+
+        const { chat, notify } = notifyFake();
+        let failing = false;
+        const runner = new AlertsRunner({
+            active: () => true,
+            armAt: async () => {},
+            changed: () => {},
+            definition: () => definition([errorRate]),
+            flush: () => {},
+            notify: () => notify,
+            now: () => clock,
+            shardKey: () => "shard-a",
+            sql: () => {
+                return {
+                    exec: <Row>(query: string, ...parameters: unknown[]) => {
+                        if (failing && query.includes("SUM(calls)")) {
+                            throw new Error("transient storage error");
+                        }
+
+                        return harness.sql.exec<Row>(query, ...parameters);
+                    },
+                };
+            },
+            startTimer,
+        });
+
+        await runner.poll();
+        failedCalls();
+        runner.markActive();
+        failing = true;
+        clock = T0 + ALERTS_TICK_INTERVAL_MS;
+
+        await expect(runner.poll()).rejects.toThrow("transient storage error");
+
+        // The host re-runs the tier later; with no new activity that retry must still evaluate.
+        failing = false;
+        clock += 30_000;
+
+        expect(chat).not.toHaveBeenCalled();
+
+        await runner.poll();
+
+        expect(chat).toHaveBeenCalledTimes(1);
+        await expect(runner.poll()).resolves.toBeUndefined();
+    });
+
+    it("retries a delivery whose storage read failed after the shard had gone idle, on the wake the host schedules", async () => {
+        expect.assertions(4);
+
+        const { chat, notify } = notifyFake();
+        let failing = false;
+        const runner = new AlertsRunner({
+            active: () => true,
+            armAt: async () => {},
+            changed: () => {},
+            definition: () => definition([errorRate]),
+            flush: () => {},
+            notify: () => notify,
+            now: () => clock,
+            shardKey: () => "shard-a",
+            sql: () => {
+                return {
+                    exec: <Row>(query: string, ...parameters: unknown[]) => {
+                        if (failing && query.includes("parked = 0 AND next_attempt_at <=")) {
+                            throw new Error("transient storage error");
+                        }
+
+                        return harness.sql.exec<Row>(query, ...parameters);
+                    },
+                };
+            },
+            startTimer,
+        });
+
+        // An idle poll memoises "nothing owed": no evaluation due, no delivery queued.
+        await expect(runner.poll()).resolves.toBeUndefined();
+
+        failedCalls();
+        runner.markActive();
+        failing = true;
+        clock = T0 + ALERTS_TICK_INTERVAL_MS;
+
+        // The evaluation queues the firing and clears the dirty flag; the delivery read then throws.
+        await expect(runner.poll()).rejects.toThrow("transient storage error");
+
+        failing = false;
+        clock += 30_000;
+
+        expect(chat).not.toHaveBeenCalled();
+
+        // Nothing but the host's retry wake is left to deliver the queued firing.
+        await runner.poll();
+
+        expect(chat).toHaveBeenCalledTimes(1);
+    });
+
+    it("tells a live reader when an evaluation clears an incident without firing anything", async () => {
+        expect.assertions(2);
+
+        const { notify } = notifyFake();
+        const runner = makeRunner(definition([errorRate]), notify);
+
+        await runner.poll();
+        failedCalls();
+        runner.markActive();
+        clock = T0 + ALERTS_TICK_INTERVAL_MS;
+        await runner.poll();
+
+        const settled = changes;
+
+        // The failed calls age out of the window; the next activity finds the breach over.
+        clock += 10 * MINUTE;
+        runner.markActive();
+        clock += ALERTS_TICK_INTERVAL_MS;
+        await runner.poll();
+
+        expect(readAlertStatuses()).toStrictEqual(["cleared"]);
+        expect(changes).toBe(settled + 1);
     });
 
     it("drops a queued firing whose rule was removed before it was delivered", async () => {

@@ -13,6 +13,14 @@ export type ReactiveArgs<F extends FunctionReference> = ArgsOf<F> | "skip" | Rea
 
 /** Options accepted by {@link query}. */
 export interface QueryStoreOptions {
+    /**
+     * How long (ms) the query stays subscribed, holding its latest value, after the last consumer of
+     * it goes away. Attaching again inside the window shows the held value at once, as `complete`, with
+     * no new subscribe. Overrides the client's `keepWarmMs`; the longest window any consumer of the
+     * same query asked for wins. `0` unsubscribes at once.
+     */
+    keepWarmMs?: number;
+
     /** Called when the underlying subscription reports an error. */
     onError?: SubscriptionErrorCallback;
 
@@ -109,7 +117,7 @@ export function query<F extends FunctionReference>(
                         set(undefined);
                     },
                 },
-                { shardKey: options.shardKey },
+                { keepWarmMs: options.keepWarmMs, shardKey: options.shardKey },
             );
         };
 
