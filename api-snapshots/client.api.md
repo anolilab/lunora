@@ -783,6 +783,9 @@ interface LunoraClientOptions {
     keepWarmMs?: number;
     maxWarmQueries?: number;
     offlineQueue?: OfflineQueueOptions;
+    onQueryCacheUnreadable?: (event: {
+        reason: "plaintext" | "undecryptable";
+    }) => void;
     outbox?: OutboxSink;
     persistence?: false | PersistenceAdapter;
     persistenceVersion?: string;

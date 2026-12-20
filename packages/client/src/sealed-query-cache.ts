@@ -1,7 +1,7 @@
 import { decodeWire, encodeWire } from "@lunora/wire";
 
 import { digestStorageKey, isSealedEnvelope, openText, resolveEncryptionKey, sealText } from "./record-cipher";
-import type { PersistenceEncryption, QueryCacheAdapter, StoredQuery } from "./types";
+import type { LunoraClientOptions, PersistenceEncryption, QueryCacheAdapter, StoredQuery } from "./types";
 
 /**
  * Wrap a {@link QueryCacheAdapter} so every row it stores is sealed.
@@ -17,8 +17,17 @@ import type { PersistenceEncryption, QueryCacheAdapter, StoredQuery } from "./ty
  * was on. Both are a cache miss, which the live subscription refills. A row replaced by a `put` while the
  * load was still running is left alone: the adapter has no compare-and-delete, so the removal would take
  * the new value with the unreadable one.
+ *
+ * `onUnreadable` hears of each row that load removes, with the reason and nothing of the row: the key
+ * column is a digest and the rest is ciphertext or, for a plaintext row, exactly what must not leak. It is
+ * called once the removal settled, whether or not the store accepted it, so a row the store refuses to
+ * delete is reported again on the next load, which retries it. A throwing hook is swallowed.
  */
-const sealQueryCache = (adapter: QueryCacheAdapter, encryption: PersistenceEncryption | undefined): QueryCacheAdapter => {
+const sealQueryCache = (
+    adapter: QueryCacheAdapter,
+    encryption: PersistenceEncryption | undefined,
+    onUnreadable?: LunoraClientOptions["onQueryCacheUnreadable"],
+): QueryCacheAdapter => {
     if (!encryption) {
         return adapter;
     }
@@ -45,6 +54,12 @@ const sealQueryCache = (adapter: QueryCacheAdapter, encryption: PersistenceEncry
                 } catch {
                     if (!replaced.has(row.key)) {
                         await adapter.remove(row.key).catch(() => undefined);
+
+                        try {
+                            onUnreadable?.({ reason: isSealedEnvelope(row.sealed) ? "undecryptable" : "plaintext" });
+                        } catch {
+                            // An app hook must not fail the load: the row is already a miss.
+                        }
                     }
 
                     return undefined;

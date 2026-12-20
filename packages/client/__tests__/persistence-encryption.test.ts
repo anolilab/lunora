@@ -647,6 +647,81 @@ describe("query cache encryption", () => {
         expect(remove).toHaveBeenCalledTimes(2);
     });
 
+    it("reports a plaintext row once with its reason and nothing of the row, and again when the store refused the removal", async () => {
+        expect.assertions(4);
+
+        const inner = createInMemoryQueryCache();
+
+        vi.spyOn(inner, "remove").mockRejectedValueOnce(new Error("storage busy"));
+        await inner.put(CACHE_KEY, entry({ value: "private row" }));
+
+        const onUnreadable = vi.fn<(event: { reason: "plaintext" | "undecryptable" }) => void>();
+        const cache = sealQueryCache(inner, encryptionWith(await generateKey()), onUnreadable);
+
+        await cache.load();
+
+        expect(onUnreadable.mock.calls).toStrictEqual([[{ reason: "plaintext" }]]);
+        expect(JSON.stringify(onUnreadable.mock.calls)).not.toMatch(/notes|private row|alice/u);
+
+        await cache.load();
+
+        expect(onUnreadable).toHaveBeenCalledTimes(2);
+
+        await cache.load();
+
+        // The second load removed it, so a clean load is silent.
+        expect(onUnreadable).toHaveBeenCalledTimes(2);
+    });
+
+    it("reports a sealed row that does not open as undecryptable", async () => {
+        expect.assertions(1);
+
+        const inner = createInMemoryQueryCache();
+
+        await sealQueryCache(inner, encryptionWith(await generateKey())).put(CACHE_KEY, entry());
+
+        const onUnreadable = vi.fn<(event: { reason: "plaintext" | "undecryptable" }) => void>();
+
+        await sealQueryCache(inner, encryptionWith(await generateKey()), onUnreadable).load();
+
+        expect(onUnreadable.mock.calls).toStrictEqual([[{ reason: "undecryptable" }]]);
+    });
+
+    it("does not report a load that drops nothing", async () => {
+        expect.assertions(2);
+
+        const key = await generateKey();
+        const inner = createInMemoryQueryCache();
+        const onUnreadable = vi.fn<(event: { reason: "plaintext" | "undecryptable" }) => void>();
+        const cache = sealQueryCache(inner, encryptionWith(key), onUnreadable);
+
+        await cache.load();
+        await cache.put(CACHE_KEY, entry());
+
+        await expect(cache.load()).resolves.toHaveLength(1);
+        expect(onUnreadable).not.toHaveBeenCalled();
+    });
+
+    it("loads the readable rows even when the hook throws", async () => {
+        expect.assertions(3);
+
+        const key = await generateKey();
+        const inner = createInMemoryQueryCache();
+        const onUnreadable = vi.fn<(event: { reason: "plaintext" | "undecryptable" }) => void>(() => {
+            throw new Error("hook failed");
+        });
+        const cache = sealQueryCache(inner, encryptionWith(key), onUnreadable);
+
+        await inner.put("legacy::{}::", entry());
+        await cache.put(CACHE_KEY, entry());
+
+        const rows = await cache.load();
+
+        expect(rows.map((row) => row.key)).toStrictEqual([CACHE_KEY]);
+        expect(onUnreadable).toHaveBeenCalledTimes(1);
+        await expect(inner.load()).resolves.toHaveLength(1);
+    });
+
     it("keeps a replacement written while load was still resolving the key for the row it replaced", async () => {
         expect.assertions(2);
 

@@ -208,7 +208,25 @@ replayed and never kept. A queued write settles as `rejected` with the code
 [`OFFLINE_DECRYPT_FAILED`](/docs/errors#offline_decrypt_failed) on `onMutationSettled` (and a
 `@lunora/db` write through `onWriteRejected`), with an empty function path and arguments for a sealed
 record, since those were inside the ciphertext. A cached read is not hydrated and refills from
-the socket. A write the key cannot seal is not persisted at all: the client never falls back to
+the socket, and the cache row is deleted.
+
+To learn that cached reads were dropped (the first load after you turn `encryption` on finds only
+plaintext rows, and a key rotation leaves only rows that no longer open), pass `onQueryCacheUnreadable`.
+It is called once per deleted row, while the cache loads (with `hydrateOnStart`, before `whenReady()`
+resolves), with `{ reason }`: `"plaintext"` for a row that was never sealed, `"undecryptable"` for a sealed row that
+does not open. It never receives the row's key or value, and a handler that throws is ignored. It is not
+called when nothing was deleted. A row the store refuses to delete stays unreadable and is deleted, and
+reported, again on the next load.
+
+```ts
+new LunoraClient({
+    url,
+    encryption: { getKey },
+    onQueryCacheUnreadable: ({ reason }) => metrics.increment("query_cache_dropped", { reason }),
+});
+```
+
+A write the key cannot seal is not persisted at all: the client never falls back to
 plaintext, and the write stays in the in-memory queue and is reported through `onPersistenceError`.
 Because a provider that is locked at boot drops every queued write, return a key only once it is
 available, or hold the client back until then.
