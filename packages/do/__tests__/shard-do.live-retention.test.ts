@@ -540,7 +540,7 @@ describe("retained live topics", () => {
 
             // A relay holds the socket and stores nothing for a call it has no grant for: it answers every call ok.
             relay.forwardLiveControl = (call): Promise<Response | undefined> => {
-                forwarded.push(call.action);
+                forwarded.push(String(call.action));
 
                 return Promise.resolve(Response.json({ ok: true }));
             };
