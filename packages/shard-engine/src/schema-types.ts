@@ -75,6 +75,9 @@ export interface ColumnMetaLike {
     readonly defaultValue?: unknown;
     readonly notNull?: boolean;
     readonly onUpdateFn?: () => unknown;
+
+    /** `.renamedFrom("old")` — the name this column was stored under before the rename. */
+    readonly renamedFrom?: string;
     readonly serverDefault?: (context: ServerDefaultContextLike) => unknown;
     readonly unique?: boolean;
 }
@@ -244,6 +247,9 @@ export interface TableDefinitionLike {
     readonly memoryMode?: boolean;
     readonly rankIndexes?: ReadonlyArray<RankIndexDefinitionLike>;
     readonly relationMap?: Record<string, RelationDefinitionLike>;
+
+    /** `.renamedFrom("old")` — the name this table was stored under before the rename. */
+    readonly renamedFromTable?: string;
     readonly searchIndexes?: ReadonlyArray<SearchIndexDefinitionLike>;
     readonly shape: Record<string, ValidatorLike>;
     readonly shardMode?: { field?: string; kind: "global" | "root" | "shardBy" };

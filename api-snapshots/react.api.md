@@ -654,6 +654,7 @@ Re-exported from `@visulima/storage-client` — signature tracked at its source.
 
 ```ts
 interface UseHttpStreamOptions {
+    idleTimeoutMs?: number;
     maxBuffer?: number;
 }
 ```

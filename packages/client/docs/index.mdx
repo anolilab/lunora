@@ -427,6 +427,14 @@ route as an async iterable. The iterable ends when the server sends
 `event: complete`. An `event: error` frame, or a transport failure, rejects the
 next `next()` call. Call `.cancel()`, or abort `options.signal`, to stop the fetch.
 
+A connection that delivers nothing, keepalive comments included, for
+`options.idleTimeoutMs` fails with a retryable `STREAM_IDLE` (`error.data.retryable`),
+or reopens when `options.reconnect` is set. It defaults to 75 seconds, three of the
+route's 25 second keepalive intervals. Pass `0` to turn the bound off for a route that
+sends no keepalive. A runtime whose `fetch` has no `response.body` reads the payload with
+one `text()` call, so the bound does not apply there. `client.httpStream` and the React
+`useHttpStream` hook take the same `idleTimeoutMs` option.
+
 ### `getIdentityStore(client)`
 
 **Type:** `(client: LunoraClient) => IdentityStore`. Returns the identity store that

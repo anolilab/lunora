@@ -71,7 +71,9 @@ Both stream kinds deliver the chunks of one call, not shared state.
   instead of failing with `STREAM_DISCONNECTED`.
 - **`httpRoute.get(path).stream()`** runs on an HTTP route and is read with
   `useHttpStream`. A chunk wrapped in `sseEvent` carries an id, and the client
-  replays it as `Last-Event-ID` to resume after a drop.
+  replays it as `Last-Event-ID` to resume after a drop. The route sends a
+  keepalive comment every 25 seconds, and the client fails a connection that
+  delivers nothing for 75 seconds with a retryable `STREAM_IDLE`.
 
 ## Write a row, then tell the page
 

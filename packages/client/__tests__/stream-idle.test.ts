@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { SSE_IDLE_TIMEOUT_MS, SSE_KEEPALIVE_FRAME, SSE_KEEPALIVE_MS } from "../../../shared/sse";
 import { httpStream } from "../src/http-stream";
 import { connectLiveStream } from "../src/live-stream";
+import { LunoraClient } from "../src/lunora-client";
 import type { HttpStreamRef } from "../src/types";
 
 const encoder = new TextEncoder();
@@ -139,7 +141,108 @@ describe("http stream idle watchdog", () => {
         await expect(outcome).resolves.toBe("STREAM_IDLE");
     });
 
-    it("leaves a quiet stream alone by default", async () => {
+    it("fails a silent stream with a retryable STREAM_IDLE after three keepalive intervals by default", async () => {
+        expect.assertions(4);
+
+        vi.useFakeTimers();
+
+        const fetchImpl = vi.fn<typeof fetch>(async () => openResponse().response);
+        const stream = httpStream(route, undefined, { fetch: fetchImpl });
+        let failure: { code?: string; data?: unknown } | undefined;
+
+        stream[Symbol.asyncIterator]()
+            .next()
+            .catch((error: unknown) => {
+                failure = error as { code?: string; data?: unknown };
+            });
+
+        await vi.advanceTimersByTimeAsync(SSE_IDLE_TIMEOUT_MS - 1000);
+
+        expect(failure).toBeUndefined();
+
+        await vi.advanceTimersByTimeAsync(2000);
+
+        expect(failure?.code).toBe("STREAM_IDLE");
+        expect(failure?.data).toStrictEqual({ retryable: true });
+        expect(fetchImpl).toHaveBeenCalledTimes(1);
+    });
+
+    it("stays open past the idle bound while keepalive comments keep arriving", async () => {
+        expect.assertions(2);
+
+        vi.useFakeTimers();
+
+        const body = openResponse();
+        const fetchImpl = vi.fn<typeof fetch>(async () => body.response);
+        const stream = httpStream(route, undefined, { fetch: fetchImpl });
+        let failure: unknown;
+
+        stream[Symbol.asyncIterator]()
+            .next()
+            .catch((error: unknown) => {
+                failure = error;
+            });
+
+        // Ten minutes of a handler that never yields: only the server's comment frames cross the wire,
+        // each one a full keepalive interval apart, which the default bound must outlast.
+        for (let tick = 0; tick < 24; tick += 1) {
+            // eslint-disable-next-line no-await-in-loop -- sequential ticks of fake time
+            await vi.advanceTimersByTimeAsync(SSE_KEEPALIVE_MS);
+            body.push(SSE_KEEPALIVE_FRAME);
+        }
+
+        expect(failure).toBeUndefined();
+        expect(fetchImpl).toHaveBeenCalledTimes(1);
+
+        stream.cancel();
+    });
+
+    it("leaves a quiet stream alone when the bound is switched off", async () => {
+        expect.assertions(1);
+
+        vi.useFakeTimers();
+
+        const fetchImpl = vi.fn<typeof fetch>(async () => openResponse().response);
+        const stream = httpStream(route, undefined, { fetch: fetchImpl, idleTimeoutMs: 0, reconnect: true });
+
+        stream[Symbol.asyncIterator]()
+            .next()
+            .catch(() => undefined);
+
+        await vi.advanceTimersByTimeAsync(600_000);
+
+        expect(fetchImpl).toHaveBeenCalledTimes(1);
+
+        stream.cancel();
+    });
+
+    it("forwards idleTimeoutMs from LunoraClient.httpStream", async () => {
+        expect.assertions(2);
+
+        vi.useFakeTimers();
+
+        const fetchImpl = vi.fn<typeof fetch>(async () => openResponse().response);
+        const client = new LunoraClient({ fetch: fetchImpl, url: "https://app.example" });
+        let failure: { code?: string } | undefined;
+
+        const stream = client.httpStream(route, undefined, { idleTimeoutMs: 1000 });
+
+        stream[Symbol.asyncIterator]()
+            .next()
+            .catch((error: unknown) => {
+                failure = error as { code?: string };
+            });
+
+        await vi.advanceTimersByTimeAsync(1500);
+
+        // Well inside the 75s default, so only the forwarded option can have tripped it.
+        expect(failure?.code).toBe("STREAM_IDLE");
+        expect(fetchImpl).toHaveBeenCalledTimes(1);
+
+        client.close();
+    });
+
+    it("reopens a silent stream under the default bound when it asked to reconnect", async () => {
         expect.assertions(1);
 
         vi.useFakeTimers();
@@ -151,9 +254,9 @@ describe("http stream idle watchdog", () => {
             .next()
             .catch(() => undefined);
 
-        await vi.advanceTimersByTimeAsync(600_000);
+        await vi.advanceTimersByTimeAsync(120_000);
 
-        expect(fetchImpl).toHaveBeenCalledTimes(1);
+        expect(fetchImpl.mock.calls.length).toBeGreaterThan(1);
 
         stream.cancel();
     });

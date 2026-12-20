@@ -13,7 +13,8 @@ import { createFunctionMcpServer } from "./function-server";
  */
 // eslint-disable-next-line sonarjs/deprecation -- see the `Server` import above.
 const connectFunctionStdio = async (options: FunctionMcpServerOptions): Promise<Server> => {
-    const server = await createFunctionMcpServer(options);
+    // One client for the process's whole life, so its person can be asked; `options` may turn it off.
+    const server = await createFunctionMcpServer({ elicitWrites: true, ...options });
 
     await server.connect(new StdioServerTransport());
 

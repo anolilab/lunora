@@ -577,6 +577,8 @@ class LunoraClient {
     constructor(options: LunoraClientOptions);
     setAuthToken(token: string | null, subject: string | null): void;
     getAuthToken(): string | null;
+    writeVersionStamp(): string | undefined;
+    isPersistedVersionStale(stamped: string | undefined): boolean;
     currentIdentity(): string | null;
     writeIdentityStamp(): string | null;
     expectIdentityResolution(): void;
@@ -726,6 +728,7 @@ class LunoraClient {
     }): StreamIterable<ReturnOf<F>>;
     httpStream<Ref extends HttpStreamRef>(route: Ref, args?: HttpStreamArgsOf<Ref>, options?: {
         headers?: Record<string, string>;
+        idleTimeoutMs?: number;
         maxBuffer?: number;
         signal?: AbortSignal;
     }): StreamIterable<HttpStreamChunkOf<Ref>>;
@@ -950,6 +953,7 @@ interface OutboxMutation {
     mutationId: number;
     onRejected?: () => void;
     shardKey?: string;
+    version?: string;
 }
 ```
 

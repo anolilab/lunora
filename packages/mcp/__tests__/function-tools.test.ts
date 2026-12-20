@@ -223,7 +223,9 @@ describe("functionToolsFromOpenRpc", () => {
         const { definitions } = functionToolsFromOpenRpc(spec(documented, documentedWrite), { allowWrites: true });
 
         expect(definitions.find((tool) => tool.name === "messages_list")?.description).toBe("Lists the newest messages in a channel.");
-        expect(definitions.find((tool) => tool.name === "messages_send")?.description).toMatch(/^Posts a message to a channel\. The first call only proposes/);
+        expect(definitions.find((tool) => tool.name === "messages_send")?.description).toMatch(
+            /^Posts a message to a channel\. When the client can prompt the person.*confirmed: true and the actionDigest/,
+        );
     });
 
     it("falls back to the generated sentence when the export has no doc comment", () => {

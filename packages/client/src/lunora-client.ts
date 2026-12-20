@@ -257,7 +257,7 @@ interface SyncStatus {
  * instead of silently dropping a rolled-back optimistic row.
  *
  * `status: "rejected"` carries the failure `code` (e.g. `CONFLICT`,
- * `OFFLINE_QUEUE_OVERFLOW`, `OFFLINE_IDENTITY_CHANGED`) and the `error`.
+ * `OFFLINE_QUEUE_OVERFLOW`, `OFFLINE_IDENTITY_CHANGED`, `OFFLINE_VERSION_STALE`) and the `error`.
  * `hadAwaiter` is `false` for a write whose original `mutation()` Promise is
  * gone (a hydrated/post-reload replay or an eviction), so a listener can tell
  * "the caller already saw this" apart from "nothing else will report this".
@@ -1793,6 +1793,23 @@ class LunoraClient {
 
     public getAuthToken(): string | null {
         return this.authToken;
+    }
+
+    /**
+     * The `persistenceVersion` this client was built with, for a durable store that keeps its own
+     * records (the `@lunora/db` outbox) to stamp each write with. `undefined` = gating is off.
+     */
+    public writeVersionStamp(): string | undefined {
+        return this.persistenceVersion;
+    }
+
+    /**
+     * Whether a durable record stamped `stamped` was written under a different `persistenceVersion`
+     * and so must be dropped, not replayed. The same rule the built-in queue and read cache apply on
+     * hydrate: with gating off nothing is stale, and an unstamped record is stale once it is on.
+     */
+    public isPersistedVersionStale(stamped: string | undefined): boolean {
+        return isStaleVersion(this.persistenceVersion, stamped);
     }
 
     /**
@@ -4148,11 +4165,15 @@ class LunoraClient {
      * returned iterable (or aborting `options.signal`) aborts the fetch, which
      * the server handler observes via its `signal`. The client's bearer token
      * (when set) rides as an `authorization` header.
+     *
+     * A connection that delivers nothing, keepalive comments included, for
+     * `options.idleTimeoutMs` (default 75s) fails with a retryable `STREAM_IDLE`;
+     * `0` disables the bound.
      */
     public httpStream<Ref extends HttpStreamRef>(
         route: Ref,
         args?: HttpStreamArgsOf<Ref>,
-        options: { headers?: Record<string, string>; maxBuffer?: number; signal?: AbortSignal } = {},
+        options: { headers?: Record<string, string>; idleTimeoutMs?: number; maxBuffer?: number; signal?: AbortSignal } = {},
     ): StreamIterable<HttpStreamChunkOf<Ref>> {
         if (this.closed) {
             throw new LunoraError("CLIENT_CLOSED", "LunoraClient is closed");
@@ -4171,6 +4192,7 @@ class LunoraClient {
             baseUrl: this.url,
             fetch: this.fetchImpl,
             headers,
+            idleTimeoutMs: options.idleTimeoutMs,
             maxBuffer: options.maxBuffer,
             signal: options.signal,
         });
@@ -5492,6 +5514,7 @@ class LunoraClient {
                 idempotencyKey: callerMutationId ?? `${this.clientId}:${nextId()}`,
                 identity: issuingIdentity,
                 mutationId: outboxMutationId,
+                ...(this.persistenceVersion === undefined ? {} : { version: this.persistenceVersion }),
                 // The only signal that can take this write's predicted value
                 // back off the screen: the caller's drop leaves it displayed, and
                 // the permanent verdict is reached out of band, in the sink's
