@@ -262,4 +262,4 @@ const subscribeToMirror = (
     };
 };
 
-export { createMirrorFrameSink, subscribeToMirror };
+export { createMirrorFrameSink, deriveTableName, subscribeToMirror };

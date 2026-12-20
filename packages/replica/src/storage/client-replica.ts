@@ -1,3 +1,4 @@
+import { deriveTableName } from "../subscribe-mirror";
 import LocalReplicaNotReadyError from "./local-replica-not-ready-error";
 import type { ReplicaOpenOptions, ReplicaSession } from "./types";
 
@@ -34,7 +35,8 @@ class ClientReplica {
     readonly #open: (identity: string | null, options: ReplicaOpenOptions) => Promise<ReplicaSession>;
     readonly #tables: ReplicaOpenOptions["tables"];
     readonly #version: string | undefined;
-    readonly #keyByFunction = new Map<string, string>();
+    /** The query that owns each mirrored table: two functions can derive one table name, and two argument sets share it. */
+    readonly #keyByTable = new Map<string, string>();
     readonly #listeners = new Set<() => void>();
     readonly #registrations = new Map<string, Registration>();
     readonly #pending = new Map<string, unknown>();
@@ -51,6 +53,12 @@ class ClientReplica {
     #failure: Error | undefined;
     /** The identity whose open failed: asked again only once the identity changes or is retired, not on every frame. */
     #failedFor: string | null | undefined;
+
+    /**
+     * Sessions whose erase failed, by identity: the rows are still on disk. Erased again before that identity is served,
+     * so a retired scope is never read back from a file that was only meant to be gone.
+     */
+    readonly #unerased = new Map<string | null, ReplicaSession>();
     #closed = false;
 
     public constructor(
@@ -77,20 +85,24 @@ class ClientReplica {
 
     /**
      * Opt `key` (a subscription of `functionRef`) into the replica. Idempotent. Refused when `key` would share a table
-     * with a different argument set of the same function. `confirmedValue` is what the query already holds, if anything.
+     * with another mirrored query: a different argument set of the same function, or a different function that derives
+     * the same table name. `confirmedValue` is what the query already holds, if anything.
      */
     public register(key: string, functionRef: { __lunoraRef: string }, confirmedValue?: unknown): void {
-        const existing = this.#keyByFunction.get(functionRef.__lunoraRef);
+        const table = deriveTableName(functionRef.__lunoraRef);
+        const owner = this.#keyByTable.get(table);
 
-        if (existing !== undefined && existing !== key) {
+        if (owner !== undefined && owner !== key) {
             throw new Error(
-                `@lunora/replica: '${functionRef.__lunoraRef}' is already mirrored with other arguments; a mirrored function holds one table, so mirror one argument set per function`,
+                this.#registrations.get(owner)?.functionRef.__lunoraRef === functionRef.__lunoraRef
+                    ? `@lunora/replica: '${functionRef.__lunoraRef}' is already mirrored with other arguments; a mirrored function holds one table, so mirror one argument set per function`
+                    : `@lunora/replica: '${functionRef.__lunoraRef}' derives the table '${table}', which another mirrored function already holds; mirror one of them`,
             );
         }
 
         if (!this.#registrations.has(key)) {
             this.#registrations.set(key, { functionRef });
-            this.#keyByFunction.set(functionRef.__lunoraRef, key);
+            this.#keyByTable.set(table, key);
             this.#attachSink(key);
         }
 
@@ -108,31 +120,37 @@ class ClientReplica {
         this.#pending.delete(key);
 
         if (registration !== undefined) {
-            this.#keyByFunction.delete(registration.functionRef.__lunoraRef);
+            this.#keyByTable.delete(deriveTableName(registration.functionRef.__lunoraRef));
         }
     }
 
-    /** The server confirmed `value` as the full result of `key`. */
+    /**
+     * The server confirmed `value` as the full result of `key`, or `undefined` when the client no longer holds one (the
+     * claims it was read under are gone): the table then holds no rows, so a read never outlives the value it mirrors.
+     */
     public confirmed(key: string, value: unknown): void {
         // The identity may have settled without a `setAuthToken` (a session probe that answered); a frame is the signal.
         this.reconcile();
 
         const registration = this.#registrations.get(key);
 
-        if (registration === undefined || value === undefined || this.#closed || this.#failure !== undefined) {
+        if (registration === undefined || this.#closed || this.#failure !== undefined) {
             return;
         }
+
+        // An empty result is what a withdrawn value leaves: every row of the table goes.
+        const frame = value === undefined ? [] : value;
 
         if (registration.sink !== undefined && this.#readable()) {
             // The write role is the cross-tab leader's, which moves between tabs: asked again on every frame.
             this.#session?.session.setWriter(this.#host.isWriter());
-            ClientReplica.#apply(registration.sink, value);
+            ClientReplica.#apply(registration.sink, frame);
 
             return;
         }
 
         // Latest only: a full frame supersedes every earlier one.
-        this.#pending.set(key, value);
+        this.#pending.set(key, frame);
     }
 
     /**
@@ -184,13 +202,14 @@ class ClientReplica {
 
     /** Run `sql` against the replica of the identity the client holds now. */
     public query<T>(sql: string, params?: ReadonlyArray<unknown>): T[] {
+        // First: the failure on record belongs to an identity, and the client may hold another one by now.
+        this.reconcile();
+
         if (this.#failure !== undefined) {
             throw new LocalReplicaNotReadyError("@lunora/replica: the local replica could not be opened", { cause: this.#failure });
         }
 
         if (!this.#readable() || this.#session === undefined) {
-            this.reconcile();
-
             throw new LocalReplicaNotReadyError("@lunora/replica: the local replica is not ready; await `whenLocalReady()` first");
         }
 
@@ -203,13 +222,14 @@ class ClientReplica {
             throw new LocalReplicaNotReadyError("@lunora/replica: closed");
         }
 
+        // First, as in `query`: a failure on record is only reported for the identity it happened to.
+        this.reconcile();
+
         if (this.#failure !== undefined) {
             throw this.#failure;
         }
 
         if (!this.#readable()) {
-            this.reconcile();
-
             await new Promise<void>((resolve, reject) => {
                 this.#waiters.push({ reject, resolve });
             });
@@ -247,6 +267,8 @@ class ClientReplica {
         }
 
         current?.unsubscribe();
+        // The session is gone: a subscriber re-reads and finds it so, then is forgotten.
+        this.#notify();
         this.#listeners.clear();
 
         const error = new LocalReplicaNotReadyError("@lunora/replica: closed");
@@ -292,9 +314,14 @@ class ClientReplica {
 
         if (current !== undefined) {
             current.unsubscribe();
-            this.#chain = this.#chain.then(async () => ClientReplica.#retire(current.session, true));
+            this.#chain = this.#chain.then(async () => this.#retire(current.identity, current.session, true));
             this.#notify();
         }
+    }
+
+    /** `session` is the one being served: a listener woken while it installed may have retired it since. */
+    #serves(session: ReplicaSession): boolean {
+        return this.#session?.session === session;
     }
 
     /** Whether the open started under `generation` is still the one wanted. Read after an await, where the state may have moved. */
@@ -314,12 +341,21 @@ class ClientReplica {
         }
     }
 
-    /** Erase a session's file (`erase`) or keep it, never rejecting: a failed teardown must not block the next open. */
-    static async #retire(session: ReplicaSession, erase: boolean): Promise<void> {
+    /**
+     * Erase a session's file (`erase`) or keep it, never rejecting: a failed teardown must not block the next open. A
+     * failed erase is remembered, because the file may still hold rows the identity is no longer allowed to read.
+     */
+    async #retire(identity: string | null, session: ReplicaSession, erase: boolean): Promise<void> {
         try {
             await (erase ? session.destroy() : session.close());
+
+            if (erase) {
+                this.#unerased.delete(identity);
+            }
         } catch {
-            // The file may be left behind; the next open under that identity reconciles it.
+            if (erase) {
+                this.#unerased.set(identity, session);
+            }
         }
     }
 
@@ -348,6 +384,9 @@ class ClientReplica {
             this.#attachSink(key);
         }
 
+        // The role may have moved while the file opened, and the held frames below are the first changes it sees.
+        opened.setWriter(this.#host.isWriter());
+
         // Held while the file was opening: applied now, after the persisted rows are in place.
         for (const [key, value] of this.#pending) {
             const sink = this.#registrations.get(key)?.sink;
@@ -359,11 +398,24 @@ class ClientReplica {
 
         this.#pending.clear();
 
-        for (const waiter of this.#waiters.splice(0)) {
-            waiter.resolve();
+        // A listener woken by a held frame may have moved the identity on, which retired this session: its waiters stay
+        // queued for the one that replaces it, so a resolved wait always means `query` can answer.
+        if (this.#serves(opened)) {
+            for (const waiter of this.#waiters.splice(0)) {
+                waiter.resolve();
+            }
         }
 
         this.#notify();
+    }
+
+    async #eraseLeftover(identity: string | null): Promise<void> {
+        const leftover = this.#unerased.get(identity);
+
+        if (leftover !== undefined) {
+            await leftover.destroy();
+            this.#unerased.delete(identity);
+        }
     }
 
     async #run(generation: number, identity: string | null): Promise<void> {
@@ -373,6 +425,9 @@ class ClientReplica {
         }
 
         try {
+            // A partition erased by a failed attempt is erased again first; if that fails too it is not served.
+            await this.#eraseLeftover(identity);
+
             const opened = await this.#open(identity, {
                 tables: this.#tables,
                 version: this.#version,
@@ -381,7 +436,20 @@ class ClientReplica {
 
             if (!this.#current(generation)) {
                 // The identity moved on while the file was opening: it is not the one being served, and its data goes.
-                await ClientReplica.#retire(opened, !this.#closed);
+                await this.#retire(identity, opened, !this.#closed);
+
+                return;
+            }
+
+            const now = this.#identity();
+
+            if (now !== undefined && now !== identity) {
+                // The identity changed with no `identityRetired` (a first sign-in): this open is for the one that was left.
+                await this.#retire(identity, opened, true);
+
+                // Not "still opening": the waiters are for the identity held now, which is opened next.
+                this.#opening = undefined;
+                this.reconcile();
 
                 return;
             }

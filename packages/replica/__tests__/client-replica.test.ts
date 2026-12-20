@@ -239,6 +239,35 @@ describe("clientReplica", () => {
         await expect(pending).rejects.toThrow("closed");
     });
 
+    it("refuses a second function that maps to a table another mirrored query already uses", async () => {
+        expect.assertions(4);
+
+        const replica = connect(loggedStore().store, hostFor());
+
+        // `todos/list` and `todos_list` both derive `fn_todos_list`.
+        replica.register("slash", { __lunoraRef: "todos/list" });
+
+        expect(() => {
+            replica.register("underscore", { __lunoraRef: "todos_list" });
+        }).toThrow("fn_todos_list");
+        // Registering the same subscription again stays valid, and so does a function with a table of its own.
+        expect(() => {
+            replica.register("slash", { __lunoraRef: "todos/list" });
+        }).not.toThrow();
+        expect(() => {
+            replica.register("other", { __lunoraRef: "todos/other" });
+        }).not.toThrow();
+
+        // The refused one left nothing behind: once the first is released the table is free for it.
+        replica.release("slash");
+
+        expect(() => {
+            replica.register("underscore", { __lunoraRef: "todos_list" });
+        }).not.toThrow();
+
+        await replica.close();
+    });
+
     it("refuses a second argument set of one function, and hands over a value the query already holds", async () => {
         expect.assertions(3);
 
@@ -282,9 +311,8 @@ describe("clientReplica frames and listeners", () => {
 
         expect(replica.query("SELECT id, title FROM fn_todos_list")).toStrictEqual([{ id: "1", title: "second" }]);
 
-        // A frame for a query nobody registered, or a missing value, is ignored.
+        // A frame for a query nobody registered is ignored.
         replica.confirmed("unknown", [{ id: "9" }]);
-        replica.confirmed("k", undefined);
 
         expect(replica.query("SELECT id FROM fn_todos_list")).toStrictEqual([{ id: "1" }]);
 
@@ -450,5 +478,341 @@ describe("clientReplica identity edges", () => {
         expect(log.lastIndexOf(`read ${fileOf("subj:a")}`)).toBeGreaterThan(log.indexOf(`remove ${fileOf("subj:a")}`));
 
         await replica.close();
+    });
+});
+
+/** A store holding `rows` of `LIST` for `identity`, as an earlier session left them. */
+const persisted = async (identity: string, rows: Record<string, unknown>[]): Promise<ByteStore> => {
+    const inner = memoryByteStore();
+    const earlier = connect(inner, hostFor({ fingerprint: () => identity }));
+
+    earlier.register("k", LIST);
+    await earlier.whenReady();
+    earlier.confirmed("k", rows);
+    await earlier.close();
+
+    return inner;
+};
+
+describe("clientReplica retracting a confirmed value", () => {
+    it("empties the table of a query whose confirmed value was withdrawn, and keeps it empty on disk", async () => {
+        expect.assertions(3);
+
+        const inner = memoryByteStore();
+        const replica = connect(inner, hostFor());
+
+        replica.register("k", LIST);
+        await replica.whenReady();
+        replica.confirmed("k", [{ id: "1" }, { id: "2" }]);
+        replica.confirmed("k", undefined);
+
+        expect(replica.query("SELECT id FROM fn_todos_list")).toStrictEqual([]);
+
+        await replica.close();
+
+        const reopened = connect(inner, hostFor());
+
+        reopened.register("k", LIST);
+        await reopened.whenReady();
+
+        expect(reopened.query("SELECT id FROM fn_todos_list")).toStrictEqual([]);
+
+        // The value comes back: the table follows it.
+        reopened.confirmed("k", [{ id: "3" }]);
+
+        expect(reopened.query("SELECT id FROM fn_todos_list")).toStrictEqual([{ id: "3" }]);
+
+        await reopened.close();
+    });
+
+    it("drops a held frame and clears the persisted rows when the value is withdrawn while the file opens", async () => {
+        expect.assertions(2);
+
+        const inner = await persisted("subj:a", [{ id: "old" }]);
+        const { hold, store } = loggedStore(inner);
+        const release = hold("read");
+        const replica = connect(store, hostFor());
+
+        replica.reconcile();
+        replica.register("k", LIST);
+        replica.confirmed("k", [{ id: "held" }]);
+        replica.confirmed("k", undefined);
+        release();
+        await replica.whenReady();
+
+        expect(replica.query("SELECT id FROM fn_todos_list")).toStrictEqual([]);
+
+        await replica.close();
+
+        const reopened = connect(inner, hostFor());
+
+        reopened.register("k", LIST);
+        await reopened.whenReady();
+
+        expect(reopened.query("SELECT id FROM fn_todos_list")).toStrictEqual([]);
+
+        await reopened.close();
+    });
+
+    it("keeps the persisted rows of a query that registers with no value yet, for an offline start", async () => {
+        expect.assertions(1);
+
+        const replica = connect(await persisted("subj:a", [{ id: "1" }]), hostFor());
+
+        replica.register("k", LIST);
+        await replica.whenReady();
+
+        expect(replica.query("SELECT id FROM fn_todos_list")).toStrictEqual([{ id: "1" }]);
+
+        await replica.close();
+    });
+});
+
+describe("clientReplica open races", () => {
+    it("takes the writer role as it is when the held frames are applied, not as it was when the open began", async () => {
+        expect.assertions(2);
+
+        let writer = true;
+        const { hold, log, reached, store } = loggedStore(await persisted("subj:a", [{ id: "old" }]));
+        const release = hold("read");
+        const replica = connect(store, hostFor({ isWriter: () => writer }));
+
+        replica.reconcile();
+        // The open has asked for the role (as a writer) once it reads the file.
+        await reached(`read ${fileOf("subj:a")}`);
+        replica.register("k", LIST);
+        replica.confirmed("k", [{ id: "held" }]);
+
+        // This tab lost the lead while its file was opening.
+        writer = false;
+        release();
+        await replica.whenReady();
+        await replica.flush();
+
+        expect(replica.query("SELECT id FROM fn_todos_list")).toStrictEqual([{ id: "held" }]);
+        // A follower never writes the shared file: the held frame must not have scheduled a write.
+        expect(log.filter((entry) => entry.startsWith("write"))).toHaveLength(0);
+
+        await replica.close();
+    });
+
+    it("opens the identity that is current when a stale open finishes, and keeps waiters for it", async () => {
+        expect.assertions(3);
+
+        let id: string | null = "subj:a";
+        const { hold, inner, reached, store } = loggedStore();
+        const release = hold("read");
+        const replica = connect(store, hostFor({ fingerprint: () => id }));
+
+        replica.reconcile();
+        await reached(`read ${fileOf("subj:a")}`);
+
+        const waiting = replica.whenReady();
+
+        // The first sign-in changed the identity with no `identityRetired` and no frame to say so.
+        id = "subj:b";
+        release();
+        await waiting;
+
+        expect(() => replica.query("SELECT 1 AS one")).not.toThrow();
+        expect(replica.query("SELECT 1 AS one")).toStrictEqual([{ one: 1 }]);
+        await expect(inner.read(fileOf("subj:a"))).resolves.toBeUndefined();
+
+        await replica.close();
+    });
+
+    it("keeps the waiters queued when a listener moves the identity while the held frames are applied", async () => {
+        expect.assertions(2);
+
+        let id: string | null = "subj:a";
+        const { hold, store } = loggedStore();
+        const release = hold("read");
+        const replica = connect(store, hostFor({ fingerprint: () => id }));
+        let moved = false;
+
+        replica.subscribe(() => {
+            if (!moved && id === "subj:a") {
+                moved = true;
+                id = "subj:b";
+                replica.identityRetired();
+            }
+        });
+        replica.reconcile();
+        replica.register("k", LIST);
+        replica.confirmed("k", [{ id: "1" }]);
+
+        const waiting = replica.whenReady();
+
+        release();
+        await waiting;
+
+        // Resolved only once the session that serves the identity the client now holds is open.
+        expect(moved).toBe(true);
+        expect(() => replica.query("SELECT 1 AS one")).not.toThrow();
+
+        await replica.close();
+    });
+});
+
+describe("clientReplica failures", () => {
+    it("opens the identity the client holds now instead of replaying the failure of the one it left", async () => {
+        expect.assertions(3);
+
+        let fail = true;
+        let opens = 0;
+        let id: string | null = null;
+        const replica = createSnapshotStorage({
+            engine: {
+                open: async (bytes) => {
+                    opens += 1;
+
+                    if (fail) {
+                        throw new Error("disk unavailable");
+                    }
+
+                    return createBetterSqlite3Engine(Database).open(bytes);
+                },
+            },
+            store: memoryByteStore(),
+        }).connect(hostFor({ fingerprint: () => id }));
+
+        await expect(replica.whenReady()).rejects.toThrow("disk unavailable");
+
+        // Asked again for the same identity: no new attempt.
+        await expect(replica.whenReady()).rejects.toThrow("disk unavailable");
+
+        // A first sign-in: the identity changed with no `identityRetired`, and the new partition can open.
+        fail = false;
+        id = "subj:a";
+
+        await expect(replica.whenReady()).resolves.toBeUndefined();
+
+        await replica.close();
+    });
+
+    it("reads again for the new identity before a read reports the stored failure", async () => {
+        expect.assertions(3);
+
+        let fail = true;
+        let id: string | null = null;
+        const replica = createSnapshotStorage({
+            engine: {
+                open: async (bytes) => {
+                    if (fail) {
+                        throw new Error("disk unavailable");
+                    }
+
+                    return createBetterSqlite3Engine(Database).open(bytes);
+                },
+            },
+            store: memoryByteStore(),
+        }).connect(hostFor({ fingerprint: () => id }));
+
+        await expect(replica.whenReady()).rejects.toThrow("disk unavailable");
+
+        fail = false;
+        id = "subj:a";
+
+        // The failure belongs to the identity that is gone: this read is "not ready yet", with no cause.
+        let thrown: unknown;
+
+        try {
+            replica.query("SELECT 1");
+        } catch (error) {
+            thrown = error;
+        }
+
+        expect(thrown).toBeInstanceOf(LocalReplicaNotReadyError);
+        expect((thrown as Error).cause).toBeUndefined();
+
+        await replica.close();
+    });
+
+    it("tells the subscribers when it closes, before it forgets them", async () => {
+        expect.assertions(2);
+
+        const replica = connect(loggedStore().store, hostFor());
+        const listener = vi.fn<() => void>();
+
+        replica.subscribe(listener);
+        await replica.whenReady();
+        listener.mockClear();
+
+        await replica.close();
+
+        expect(listener).toHaveBeenCalledTimes(1);
+        expect(() => replica.query("SELECT 1")).toThrow(LocalReplicaNotReadyError);
+    });
+});
+
+describe("clientReplica erasing a retired partition", () => {
+    /** A store whose `remove` of `file` rejects `times` times, then works. */
+    const removalFails = (inner: ByteStore, times: number) => {
+        let left = times;
+        const store: ByteStore = {
+            read: async (name) => inner.read(name),
+            remove: async (name) => {
+                if (left > 0) {
+                    left -= 1;
+
+                    throw new Error("storage unavailable");
+                }
+
+                await inner.remove(name);
+            },
+            write: async (name, bytes) => inner.write(name, bytes),
+        };
+
+        return store;
+    };
+
+    it("does not serve the old rows again when erasing them failed once, and erases them before it opens", async () => {
+        expect.assertions(3);
+
+        const inner = await persisted("subj:a", [{ id: "secret" }]);
+        const replica = connect(removalFails(inner, 1), hostFor());
+
+        replica.register("k", LIST);
+        await replica.whenReady();
+
+        expect(replica.query("SELECT id FROM fn_todos_list")).toStrictEqual([{ id: "secret" }]);
+
+        // The same user's claims changed: the rows read under the old ones must go.
+        replica.identityRetired();
+        await replica.whenReady();
+
+        expect(replica.query("SELECT name FROM sqlite_master WHERE name = 'fn_todos_list'")).toStrictEqual([]);
+
+        await replica.close();
+
+        const next = connect(inner, hostFor());
+
+        await next.whenReady();
+
+        expect(next.query("SELECT name FROM sqlite_master WHERE name = 'fn_todos_list'")).toStrictEqual([]);
+
+        await next.close();
+    });
+
+    it("stays closed to the partition when erasing it keeps failing, and says why", async () => {
+        expect.assertions(4);
+
+        const replica = connect(removalFails(await persisted("subj:a", [{ id: "secret" }]), Number.POSITIVE_INFINITY), hostFor());
+
+        replica.register("k", LIST);
+        await replica.whenReady();
+
+        replica.identityRetired();
+
+        await expect(replica.whenReady()).rejects.toThrow("storage unavailable");
+
+        // Nothing reads the retired rows: a read is refused, with the failure as its cause.
+        expect(() => replica.query("SELECT id FROM fn_todos_list")).toThrow(LocalReplicaNotReadyError);
+        expect(() => replica.query("SELECT id FROM fn_todos_list")).toThrow(
+            expect.objectContaining({ cause: expect.objectContaining({ message: "storage unavailable" }) }),
+        );
+
+        // A later retirement tries the erase again.
+        await expect(replica.close()).resolves.toBeUndefined();
     });
 });
