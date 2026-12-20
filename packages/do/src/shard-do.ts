@@ -13145,8 +13145,9 @@ abstract class ShardDO {
         const sql = this.shardHost.sql as unknown as SqlExec;
 
         // One boundary for both writes: an incident moved without the Issue it triages (or the reverse) is never persisted,
-        // because the evaluator reads the Issue's state to decide whether the next error is a regression.
-        const found = await this.runLocalTransaction(() => setAlertStatus(sql, rule, subject, status, Date.now(), updatedBy));
+        // because the evaluator reads the Issue's state to decide whether the next error is a regression. An admin request
+        // is no part of a dispatch's call chain, so it queues behind a mutation that is mid-transaction rather than failing as nested.
+        const found = await this.runLocalTransaction(() => setAlertStatus(sql, rule, subject, status, Date.now(), updatedBy), { independent: true });
 
         if (!found) {
             throw new LunoraError("NOT_FOUND", `setAlertState: rule "${ruleName}" has no notified incident for "${subject}"`);

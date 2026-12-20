@@ -97,8 +97,18 @@ describe("alert admin RPCs", () => {
             },
         };
 
+        // workerd's gate: one callback at a time, so a second writer waits for the first instead of opening a nested `BEGIN`.
+        let gate: Promise<unknown> = Promise.resolve();
+
         return {
             acceptWebSocket() {},
+            blockConcurrencyWhile: async <T>(task: () => Promise<T>): Promise<T> => {
+                const run = gate.then(task);
+
+                gate = run.catch(() => {});
+
+                return run;
+            },
             getWebSockets() {
                 return [];
             },
@@ -327,6 +337,49 @@ describe("alert admin RPCs", () => {
 
     const setNewErrors = async (shard: AlertingShard, hash: string, status: string): Promise<Response> =>
         shard.fetch(adminRequest(ADMIN_FUNCTIONS.setAlertState, { rule: "new-errors", status, subject: hash }, ADMIN_TOKEN));
+
+    it("queues a triage behind a transaction another writer holds open, instead of failing the admin action", async () => {
+        expect.assertions(3);
+
+        const { hash, shard } = await notifiedShard();
+        const internals = shard as unknown as { runLocalTransaction: (handler: () => unknown, options?: { independent: true }) => Promise<unknown> };
+        const runLocalTransaction = internals.runLocalTransaction.bind(shard);
+        let calls = 0;
+        let triageEntered!: () => void;
+        let release!: () => void;
+        const entered = new Promise<void>((resolve) => {
+            triageEntered = resolve;
+        });
+        const gate = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+
+        // The milestone is the triage reaching the transaction boundary while the other writer still holds it.
+        vi.spyOn(internals, "runLocalTransaction").mockImplementation((handler, options) => {
+            calls += 1;
+
+            if (calls === 2) {
+                triageEntered();
+            }
+
+            return runLocalTransaction(handler, options);
+        });
+
+        const writer = internals.runLocalTransaction(async () => {
+            await gate;
+        });
+        const triage = setNewErrors(shard, hash, "resolved");
+
+        await entered;
+        release();
+        await writer;
+
+        const response = await triage;
+
+        expect(response.status).toBe(200);
+        await expect(incidentAndIssue(shard, hash)).resolves.toStrictEqual({ incident: "resolved", issue: "resolved" });
+        expect(calls).toBe(2);
+    });
 
     it("leaves the incident and its Issue as they were when the Issue write of a resolve fails", async () => {
         expect.assertions(3);
