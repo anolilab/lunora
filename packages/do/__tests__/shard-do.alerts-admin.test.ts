@@ -208,6 +208,37 @@ describe("alert admin RPCs", () => {
         expect(harness.raw("SELECT name FROM sqlite_master WHERE name LIKE '%lunora_alert%'")).toHaveLength(0);
     });
 
+    it("keeps the history of a rule that was removed when no rule is left", async () => {
+        expect.assertions(4);
+
+        await notifiedShard();
+
+        // The app was redeployed with its last rule removed.
+        const result = await read(new AlertingShard(stateOf(), undefined));
+
+        expect(result.rules).toStrictEqual([]);
+        expect(result.states).toHaveLength(2);
+        expect(result.deliveries).toHaveLength(2);
+        expect(harness.raw("SELECT name FROM sqlite_master WHERE name LIKE '%lunora_alert%'").length).toBeGreaterThan(0);
+    });
+
+    it("finds an incident by the rule name exactly as declared, surrounding whitespace included", async () => {
+        expect.assertions(2);
+
+        const padded: AlertRule = { ...errorRate, name: " spike " };
+        const shard = new AlertingShard(stateOf(), defineAlerts({ channels: { ops: { kind: "chat" } }, rules: [padded] }));
+
+        await shard.start();
+        recordFunctionMetric(harness.sql, { calls: 20, durationMs: 5, errored: true, errors: 20, path: PATH, ts: T0 + 1000 });
+        vi.setSystemTime(T0 + ALERTS_TICK_INTERVAL_MS);
+        await shard.alarm();
+
+        const response = await shard.fetch(adminRequest(ADMIN_FUNCTIONS.setAlertState, { rule: " spike ", status: "acked", subject: "*" }, ADMIN_TOKEN));
+
+        expect(response.status).toBe(200);
+        await expect(statusOf(shard, " spike ", "*")).resolves.toBe("acked");
+    });
+
     it("refuses setAlertState without the admin bearer and leaves the incident alone", async () => {
         expect.assertions(3);
 

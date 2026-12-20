@@ -14,6 +14,7 @@
  */
 import type { AlertRule, AlertsResult, AuthMetrics, IssuesResult, RequestLogResult } from "@lunora/observability";
 import {
+    ALERT_STATE_TABLE,
     ensureRequestLogTable,
     findDanglingReferences,
     readAlertDeliveries,
@@ -132,11 +133,12 @@ const ALERT_DELIVERIES_READ_LIMIT = 50;
 
 /**
  * Resolve a `getAlerts` admin read: the declared rules, every incident they notified and the recent
- * firings with their delivery state. With no rules it runs no SQL, so a shard that declares none never
- * creates the alert tables just because Studio asked.
+ * firings with their delivery state. A shard that never declared a rule has no alert tables and Studio
+ * asking must not create them; one whose rules were all removed still holds their history, which stays
+ * readable.
  */
 const readAdminAlerts = (sql: SqlExec, rules: ReadonlyArray<AlertRule>): AlertsResult => {
-    if (rules.length === 0) {
+    if (rules.length === 0 && sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", ALERT_STATE_TABLE).toArray().length === 0) {
         return { deliveries: [], rules: [], states: [] };
     }
 
