@@ -594,6 +594,7 @@ interface LocalReplicaPort {
     confirmed: (key: string, value: unknown) => void;
     identityRetired: () => void;
     query: <T = Record<string, unknown>>(sql: string, params?: ReadonlyArray<unknown>) => T[];
+    reconcile: () => void;
     register: (key: string, functionRef: {
         __lunoraRef: string;
     }, confirmedValue?: unknown) => void;

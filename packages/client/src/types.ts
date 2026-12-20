@@ -431,11 +431,13 @@ export interface LocalReplicaHost {
 export interface LocalReplicaPort {
     /** Persist what is pending and close; the file is kept. The client does not wait for it. */
     close: () => void;
-    /** The server confirmed `value` as the full result of `key`. */
+    /** The server confirmed `value` as the full result of `key`. `undefined` withdraws it: the replica then holds no rows for `key`. */
     confirmed: (key: string, value: unknown) => void;
     /** The identity the client held was retired (sign-out, user switch, or a claims change): erase its replica and open the next. */
     identityRetired: () => void;
     query: <T = Record<string, unknown>>(sql: string, params?: ReadonlyArray<unknown>) => T[];
+    /** The identity the client holds may have settled (a session probe answered, a subject was named): open its replica. */
+    reconcile: () => void;
     /** Opt `key` in; throws when it would share a table with a different argument set. `confirmedValue` is the value the query already holds. */
     register: (key: string, functionRef: { __lunoraRef: string }, confirmedValue?: unknown) => void;
     release: (key: string) => void;

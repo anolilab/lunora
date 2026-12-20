@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { LunoraClient } from "../src/lunora-client";
+import { SubscriptionRegistry } from "../src/subscription";
 import type { LocalReplicaHost, LocalReplicaPort, LocalReplicaStorage } from "../src/types";
 import type { HarnessSocket } from "./lib/harness";
 import { createSocketHarness, fnRef, jsonResponse } from "./lib/harness";
@@ -32,6 +33,7 @@ const fakeStorage = (behaviour: { register?: LocalReplicaPort["register"] } = {}
         confirmed: vi.fn<LocalReplicaPort["confirmed"]>(),
         identityRetired: vi.fn<LocalReplicaPort["identityRetired"]>(),
         query: vi.fn<LocalReplicaPort["query"]>(() => [{ answer: 42 }] as never),
+        reconcile: vi.fn<LocalReplicaPort["reconcile"]>(),
         register: vi.fn<LocalReplicaPort["register"]>(behaviour.register),
         release: vi.fn<LocalReplicaPort["release"]>(),
         subscribe: vi.fn<LocalReplicaPort["subscribe"]>(() => () => undefined),
@@ -298,5 +300,194 @@ describe("localReplica port", () => {
         client.close();
 
         expect(port.close).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe("localReplica identity and resume", () => {
+    it("tells the replica when a session probe answers, whatever the answer", async () => {
+        expect.assertions(2);
+
+        const { port, storage } = fakeStorage();
+        // A 403 is no verdict on anyone: nothing is adopted, so only the probe's own settling can say the identity is known.
+        const probe = vi
+            .fn<typeof fetch>()
+            .mockResolvedValueOnce(new Response("{}", { status: 403 }))
+            .mockRejectedValueOnce(new Error("offline"));
+        const { client } = newClient(storage, { fetch: probe });
+
+        port.reconcile.mockClear();
+
+        await client.getCurrentUser();
+
+        expect(port.reconcile).toHaveBeenCalledTimes(1);
+
+        // A probe that cannot reach its endpoint answers nothing, and the replica is told that it stopped waiting too.
+        port.reconcile.mockClear();
+
+        await client.getCurrentUser().catch(() => undefined);
+
+        expect(port.reconcile).toHaveBeenCalledTimes(1);
+    });
+
+    it("tells the replica when a cookie session is named for the first time", () => {
+        expect.assertions(1);
+
+        const { port, storage } = fakeStorage();
+        const { client } = newClient(storage);
+
+        port.reconcile.mockClear();
+        // Named, not changed: the previous identity is not retired, so nothing else would open the named partition.
+        client.setAuthToken(null, "user-a");
+
+        expect(port.reconcile).toHaveBeenCalledTimes(1);
+    });
+
+    it("hands the replica the confirmed value again when the server answers a resume", () => {
+        expect.assertions(2);
+
+        const { port, storage } = fakeStorage();
+        const { client, sockets } = newClient(storage);
+
+        client.subscribe(LIST, {}, () => undefined, { mirror: true });
+
+        const [socket] = sockets as [HarnessSocket];
+
+        serverSends(socket, [{ id: "1" }]);
+
+        const key = SubscriptionRegistry.key("todos.list", {});
+
+        expect(port.confirmed).toHaveBeenLastCalledWith(key, [{ id: "1" }]);
+
+        port.confirmed.mockClear();
+        // A reconnect that resumes from the held cursor is answered with no data: the value it proves current is the base.
+        socket.receive({ cursor: 1, id: socket.frames().find((frame) => frame.type === "subscribe")?.id, type: "resume" });
+
+        expect(port.confirmed).toHaveBeenCalledExactlyOnceWith(key, [{ id: "1" }]);
+    });
+});
+
+describe("localReplica claims on a follower tab", () => {
+    const url = "https://app.example";
+    const rows = [{ id: "1" }];
+    const frame = (key: string, data: unknown, claims?: string): object => {
+        return { ...(claims === undefined ? {} : { claims }), cursor: 1, data, identity: "subj:user-a", key, tabId: "leader-tab", type: "subscription-data" };
+    };
+
+    /** A signed-in follower whose leader (this test, over the channel) sends frames, and whose claims lookup answers `claims.current`. */
+    const follower = (): {
+        claims: { current: string };
+        client: LunoraClient;
+        confirmed: () => Promise<unknown[][]>;
+        key: string;
+        leader: BroadcastChannel;
+        port: Fakes;
+    } => {
+        const claims = { current: "c1" };
+        const { port, storage } = fakeStorage();
+        const { WebSocket } = createSocketHarness();
+        const client = new LunoraClient({
+            crossTabSync: true,
+            fetch: vi.fn<typeof fetch>(async () => jsonResponse({ claims: claims.current })),
+            heartbeatIntervalMs: 0,
+            localReplica: { storage },
+            persistence: false,
+            queryCache: false,
+            url,
+            WebSocket,
+        });
+
+        closers.push(() => {
+            client.close();
+        });
+        client.setAuthToken("tok-1", "user-a");
+        client.subscribe(LIST, {}, () => undefined, { mirror: true });
+
+        const leader = new BroadcastChannel(`lunora-bridge::${url}::${client.currentIdentity() ?? "anon"}`);
+
+        closers.push(() => {
+            leader.close();
+        });
+
+        /** Resolves with every call the replica has had, once the next one lands. */
+        const confirmed = async (): Promise<unknown[][]> =>
+            new Promise((resolve) => {
+                port.confirmed.mockImplementationOnce(() => {
+                    resolve([...port.confirmed.mock.calls]);
+                });
+            });
+
+        return { claims, client, confirmed, key: SubscriptionRegistry.key("todos.list", {}), leader, port };
+    };
+
+    it("empties the replica's rows when the leader withdraws the value with a blank", async () => {
+        expect.assertions(2);
+
+        const { confirmed, key, leader, port } = follower();
+        const shown = confirmed();
+
+        leader.postMessage(frame(key, rows, "c1"));
+
+        const first = await shown;
+
+        expect(first.at(-1)).toStrictEqual([key, rows]);
+
+        // The leader retired the claims: it relays a blank with no claims stamp, which the follower commits as the value.
+        const withdrawn = confirmed();
+
+        leader.postMessage(frame(key, undefined));
+        await withdrawn;
+
+        expect(port.confirmed).toHaveBeenLastCalledWith(key, undefined);
+    });
+
+    it("takes the rows off the replica while this tab's own claims are unknown, and puts back those read under the same ones", async () => {
+        expect.assertions(3);
+
+        const { client, confirmed, key, leader, port } = follower();
+        const shown = confirmed();
+
+        leader.postMessage(frame(key, rows, "c1"));
+        await shown;
+        port.confirmed.mockClear();
+
+        // A credential refresh: this tab's fingerprint is no longer known, so what was read under it is not shown.
+        client.setAuthToken("tok-2", "user-a");
+
+        expect(port.confirmed).toHaveBeenLastCalledWith(key, undefined);
+
+        // The leader speaks again; the lookup answers the same claims, and the suspended value returns before the frame.
+        const back = confirmed();
+
+        leader.postMessage(frame(key, rows, "c1"));
+
+        const calls = await back;
+
+        expect(calls.at(-1)).toStrictEqual([key, rows]);
+        expect(calls.map(([, value]) => value)).toStrictEqual([undefined, rows]);
+    });
+
+    it("keeps the rows off the replica when the claims it finds are not those they were read under", async () => {
+        expect.assertions(2);
+
+        const { claims, client, confirmed, key, leader, port } = follower();
+        const shown = confirmed();
+
+        leader.postMessage(frame(key, rows, "c1"));
+        await shown;
+        port.confirmed.mockClear();
+
+        client.setAuthToken("tok-2", "user-a");
+        claims.current = "c2";
+
+        const narrowed = confirmed();
+        const other = [{ id: "2" }];
+
+        leader.postMessage(frame(key, other, "c2"));
+
+        const calls = await narrowed;
+
+        // Withdrawn, then replaced by what was read under the claims this tab holds: the old rows never come back.
+        expect(calls.map(([, value]) => value)).toStrictEqual([undefined, other]);
+        expect(JSON.stringify(calls)).not.toContain('"id":"1"');
     });
 });

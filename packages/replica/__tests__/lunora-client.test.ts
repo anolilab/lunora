@@ -1,5 +1,5 @@
 import type { FunctionReference, LocalReplicaStorage } from "@lunora/client";
-import { LunoraClient } from "@lunora/client";
+import { LunoraClient, SubscriptionRegistry } from "@lunora/client";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -353,6 +353,78 @@ describe("localReplica", () => {
 
         expect(replica.log.filter((entry) => entry.startsWith("read"))).toStrictEqual([`read ${fileOf("subj:user-a")}`]);
         expect(client.localQuery(`SELECT name FROM sqlite_master WHERE name = '${TABLE}'`)).toStrictEqual([]);
+    });
+
+    it("resumes a whenLocalReady that began while the session probe was pending, when it answers signed out", async () => {
+        expect.assertions(2);
+
+        const replica = recorder();
+        const probe = Promise.withResolvers<Response>();
+        const { client } = newClient(
+            replica,
+            {},
+            vi.fn<typeof fetch>(async () => probe.promise),
+        );
+
+        track(client);
+
+        const probing = client.getCurrentUser();
+        const ready = client.whenLocalReady();
+
+        // Unknown whether a user is coming: nothing is opened yet.
+        expect(replica.log).toStrictEqual([]);
+
+        probe.resolve(jsonResponse(null));
+        await probing;
+
+        // No frame, no read and no second call: the answer alone ends the wait, on the signed-out partition.
+        await expect(ready).resolves.toBeUndefined();
+    }, 2000);
+
+    it("empties the rows a follower tab read when the leader withdraws the value with a blank", async () => {
+        expect.assertions(3);
+
+        const replica = recorder();
+        const { client } = newClient(replica, { crossTabSync: true });
+
+        track(client);
+        client.setAuthToken("tok-a", "user-a");
+        client.subscribe(LIST, {}, () => undefined, { mirror: true });
+
+        const leader = new BroadcastChannel(`lunora-bridge::http://app.test::${client.currentIdentity() ?? "anon"}`);
+
+        closers.push(() => {
+            leader.close();
+        });
+
+        const key = SubscriptionRegistry.key("todos.list", {});
+        const frame = (data: unknown): object => {
+            return { cursor: 1, data, identity: "subj:user-a", key, tabId: "leader-tab", type: "subscription-data" };
+        };
+        const changed = (): Promise<void> =>
+            new Promise((resolve) => {
+                const stop = client.subscribeLocal(() => {
+                    stop();
+                    resolve();
+                });
+            });
+
+        await client.whenLocalReady();
+
+        let seen = changed();
+
+        leader.postMessage(frame([{ id: "1", title: "a" }]));
+        await seen;
+
+        expect(todos(client)).toStrictEqual([{ id: "1", title: "a" }]);
+
+        // The leader retired the claims: the blank it relays has no stamp, and the tab commits it as the value.
+        seen = changed();
+        leader.postMessage(frame(undefined));
+        await seen;
+
+        expect(todos(client)).toStrictEqual([]);
+        expect(client.localQuery(`SELECT name FROM sqlite_master WHERE name = '${TABLE}'`)).toStrictEqual([{ name: TABLE }]);
     });
 
     it("drops a replica written under another persistenceVersion", async () => {

@@ -1749,6 +1749,9 @@ class LunoraClient {
             this.restartTabCoordinatorForIdentity();
         }
 
+        // A subject named for the first time retires nothing, and the replica of the identity it names opens here.
+        this.replica?.reconcile();
+
         // Notify token listeners only on an actual token change (useAuth refetch).
         if (tokenChanged) {
             this.authTokenListeners.emit(token);
@@ -4954,7 +4957,7 @@ class LunoraClient {
             },
             subscription: (key) => this.subscriptions.get(key),
             confirmed: (state) => {
-                this.replica?.confirmed(SubscriptionRegistry.keyOf(state), state.serverBase);
+                this.mirrorBase(state);
             },
         };
 
@@ -8849,7 +8852,7 @@ class LunoraClient {
         const firstPolledValue = snapshotMark !== undefined && !state.valueReceived;
 
         commitDataFrame(state, payload, { claims: this.frameClaims, cursor: message.cursor, epoch: message.epoch });
-        this.replica?.confirmed(SubscriptionRegistry.keyOf(state), state.serverBase);
+        this.mirrorBase(state);
         // A value has landed, so the refusal a late subscriber would be handed is no longer the answer.
         state.refusal = undefined;
 
@@ -8976,6 +8979,7 @@ class LunoraClient {
                 state.serverCursor = undefined;
                 state.serverClaims = undefined;
                 refoldSubscription(state, undefined);
+                this.mirrorBase(state);
             }
         }
     }
@@ -8996,6 +9000,7 @@ class LunoraClient {
                 state.serverEpoch = suspended.epoch;
                 state.serverClaims = claims;
                 refoldSubscription(state, suspended.base);
+                this.mirrorBase(state);
             }
         }
 
@@ -9008,6 +9013,7 @@ class LunoraClient {
                 state.serverCursor = undefined;
                 state.serverClaims = undefined;
                 refoldSubscription(state, undefined);
+                this.mirrorBase(state);
             }
         }
 
@@ -9150,6 +9156,8 @@ class LunoraClient {
         // A resume is only answered when the shard found these claims to be the ones the cursor was read under.
         state.serverClaims = this.frameClaims;
         this.ackAndAdvanceCursor(state, message.cursor, message.epoch);
+        // The value the cursor resumed from (a hydrated one) is confirmed now, and no data frame is coming to say so.
+        this.mirrorBase(state);
 
         // Relayed as a value, because a follower is answered only by one: its held writes are judged against the
         // value this resume just proved current. The base, never `lastValue`, which carries this tab's optimistic layers.
@@ -9679,23 +9687,10 @@ class LunoraClient {
         }
     }
 
-    /**
-     * Stable, non-reversible fingerprint of the current auth identity used to
-     * stamp queued offline writes.
-     *
-     * `null` never matches a bearer-token fingerprint — but it is only an
-     * IDENTITY of its own once this client knows no subject is coming. An app
-     * with no auth at all, and a client the server has answered "no session"
-     * to, both hold a `null` nobody else shares. A client mid-`/get-session`
-     * holds a `null` that may be one round trip from `subj:<id>`, which is
-     * every cookie app's page load: ask {@link identityUnresolved} before
-     * treating it as an identity, or `null === null` matches two different
-     * people. The raw token is never stored;
-     * a length-prefixed FNV-1a hash is enough to detect an identity *change*
-     * without keeping the credential around in the queue map.
-     */
-    // `null` is the distinct "signed out" identity (separate from `undefined`,
-    // which means "not stamped / hydrated"); the two must not be conflated.
+    /** What `state` confirms now, for the replica: its server base, or nothing once the base was withdrawn (claims retired). */
+    private mirrorBase(state: SubscriptionState): void {
+        this.replica?.confirmed(SubscriptionRegistry.keyOf(state), state.serverBase);
+    }
 
     private replicaPort(): LocalReplicaPort {
         if (!this.replica) {
@@ -9716,6 +9711,23 @@ class LunoraClient {
         }
     }
 
+    /**
+     * Stable, non-reversible fingerprint of the current auth identity used to
+     * stamp queued offline writes.
+     *
+     * `null` never matches a bearer-token fingerprint — but it is only an
+     * IDENTITY of its own once this client knows no subject is coming. An app
+     * with no auth at all, and a client the server has answered "no session"
+     * to, both hold a `null` nobody else shares. A client mid-`/get-session`
+     * holds a `null` that may be one round trip from `subj:<id>`, which is
+     * every cookie app's page load: ask {@link identityUnresolved} before
+     * treating it as an identity, or `null === null` matches two different
+     * people. The raw token is never stored;
+     * a length-prefixed FNV-1a hash is enough to detect an identity *change*
+     * without keeping the credential around in the queue map.
+     */
+    // `null` is the distinct "signed out" identity (separate from `undefined`,
+    // which means "not stamped / hydrated"); the two must not be conflated.
     private identityFingerprint(): string | null {
         // The subject `setAuthToken` was given is the identity, so a same-user token refresh keeps the same fingerprint and
         // doesn't discard queued writes. `null` is the signed-out identity, and `undefined` (nothing set yet) reads the same.
@@ -9984,6 +9996,8 @@ class LunoraClient {
      */
     private releaseSessionProbe(): void {
         this.sessionProbesInFlight -= 1;
+        // The answer (or the lack of one) may have settled who this client is, signed out included: a wait on the replica ends.
+        this.replica?.reconcile();
 
         if (this.identityUnresolved() || this.identityFingerprint() !== null) {
             return;
