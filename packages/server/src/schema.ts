@@ -9,6 +9,7 @@ import { globalTtlMessage } from "../../../shared/global-ttl";
 import { globalVectorIndexMessage } from "../../../shared/global-vector-index";
 import type { PrefixedTables, SchemaExtension } from "./plugin";
 import { mergeSchemaExtension } from "./plugin";
+import validateRenames from "./schema-renames";
 import validateThroughRelations from "./schema-through";
 import type {
     AggregateIndexDefinition,
@@ -51,6 +52,9 @@ import type {
  * copy on each side of a package boundary.
  */
 const MAX_SEARCH_FILTER_FIELDS = 16;
+
+/** A bare identifier, the only form `.renamedFrom()` accepts: the name lands in generated SQL. */
+const RENAME_SOURCE_PATTERN = /^[A-Za-z_$][\w$]*$/u;
 
 /** Options for `.vectorize(field, opts)` (DSL Shape A). */
 interface VectorizeOptions<Shape extends Record<string, Validator> = Record<string, Validator>> {
@@ -311,8 +315,23 @@ interface TableBuilder<Shape extends Record<string, Validator> = Record<string, 
      * `rank(row)` / `rankPage()` reads in O(log n). See {@link RankIndexDefinition}.
      */
     rankIndex: (name: string, options: InlineRankIndexOptions<Shape>) => TableBuilder<Shape>;
+
     /** Declare relations to other tables, loaded via `findMany({ with })`. */
     relations: (build: (r: RelationBuilder) => Record<string, RelationDefinition>) => TableBuilder<Shape>;
+
+    /**
+     * Declare that this table was stored as `oldName` before. The next migration renames it in place
+     * (`ALTER TABLE … RENAME TO`, rows and indexes included) instead of dropping `oldName`
+     * and creating this table empty. Nothing infers a rename: without this call a changed table name is
+     * a drop plus a create. Once `oldName` is gone it does nothing. On a `.global()` table you can delete
+     * the call when every database has migrated; on any other table keep it, since a Durable Object that
+     * slept through the release still holds `oldName` when it next wakes.
+     *
+     * Refused by `defineSchema`, with a message naming the declaration, on a table that has a search,
+     * aggregate, rank or geo index, a vector index or a `.source()`: their companion tables are keyed on
+     * the table name and are not renamed in place.
+     */
+    renamedFrom: (oldName: string) => TableBuilder<Shape>;
 
     /**
      * Add a full-text search index over `field`, queried with
@@ -502,6 +521,7 @@ const defineTable = <Shape extends Record<string, Validator>>(inputShape: Shape)
     let dropsStalePatches = false;
     let isExternallyManaged = false;
     let isMemory = false;
+    let renamedFromTable: string | undefined;
     let isPublic = false;
     let ownerField: string | undefined;
     let softDelete: { field: string } | undefined;
@@ -638,6 +658,18 @@ const defineTable = <Shape extends Record<string, Validator>>(inputShape: Shape)
             isPublic = true;
 
             return builder;
+        },
+        renamedFrom(oldName) {
+            if (typeof oldName !== "string" || !RENAME_SOURCE_PATTERN.test(oldName)) {
+                throw new TypeError(`renamedFrom: expected the previous table name as a bare identifier, got ${JSON.stringify(oldName)}`);
+            }
+
+            renamedFromTable = oldName;
+
+            return builder;
+        },
+        get renamedFromTable() {
+            return renamedFromTable;
         },
         rankIndex(name, options) {
             rankIndexes.push({
@@ -1636,6 +1668,7 @@ const defineSchema = <T extends Record<string, TableDefinition>>(
     validateExternalSources(tables);
     validateTableModes(tables);
     validateGlobalVectors(tables, vectorIndexes);
+    validateRenames(tables, vectorIndexes);
     validateIndexFields(tables);
     validateThroughRelations(tables);
 

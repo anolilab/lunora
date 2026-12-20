@@ -237,6 +237,25 @@ describe("handleSchemaEditRequest", () => {
         expect(readFileSync(schemaPath, "utf8")).toBe(before);
     });
 
+    it("explains a refused column rename by what to declare instead, and writes nothing", () => {
+        expect.assertions(4);
+
+        writeSchema(SCHEMA);
+        const before = readFileSync(schemaPath, "utf8");
+
+        const result = handleSchemaEditRequest({
+            body: { column: "text", kind: "renameColumn", newName: "title", table: "todos" },
+            method: "POST",
+            projectRoot,
+        });
+        const body = result.body as { message?: string; needsMigration?: boolean };
+
+        expect(result.status).toBe(409);
+        expect(body.needsMigration).toBe(true);
+        expect(body.message).toContain('.renamedFrom("text")');
+        expect(readFileSync(schemaPath, "utf8")).toBe(before);
+    });
+
     it("rejects a POST body without a kind", () => {
         expect.assertions(1);
 

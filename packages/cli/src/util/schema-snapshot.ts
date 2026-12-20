@@ -66,6 +66,9 @@ const isNullable = (validator: ValidatorIR, field: FieldSnapshot | undefined): b
  */
 const isGlobal = isD1GlobalTable;
 
+/** The `.renamedFrom()` a column declares, on the validator or on the `v.optional(...)` it wraps. */
+const renamedFromOf = (validator: ValidatorIR): string | undefined => validator.column?.renamedFrom ?? validator.inner?.column?.renamedFrom;
+
 const schemaIrToSnapshot = (ir: SchemaIR): SchemaSnapshot => {
     const tables: Record<string, TableSnapshot> = {};
     // The deploy gate's structural snapshot, built once from this same IR. Its
@@ -83,7 +86,12 @@ const schemaIrToSnapshot = (ir: SchemaIR): SchemaSnapshot => {
 
         for (const [columnName, validator] of Object.entries(table.shape)) {
             const field = structural.tables[table.name]?.fields[columnName];
-            const column: ColumnSnapshot = { nullable: isNullable(validator, field), sqlType: sqlTypeOf(validator) };
+            const renamedFrom = renamedFromOf(validator);
+            const column: ColumnSnapshot = {
+                nullable: isNullable(validator, field),
+                ...(renamedFrom === undefined ? {} : { renamedFrom }),
+                sqlType: sqlTypeOf(validator),
+            };
 
             columns[columnName] = field === undefined ? column : { ...column, field };
         }
@@ -102,6 +110,7 @@ const schemaIrToSnapshot = (ir: SchemaIR): SchemaSnapshot => {
             columns,
             indexes,
             name: table.name,
+            ...(table.renamedFrom === undefined ? {} : { renamedFrom: table.renamedFrom }),
         };
     }
 

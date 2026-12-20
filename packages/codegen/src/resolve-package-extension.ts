@@ -63,6 +63,7 @@ interface RuntimeTableBuilder {
     memoryMode?: boolean;
     rankIndexes?: ReadonlyArray<{ name: string; partitionBy?: ReadonlyArray<string>; sortBy: ReadonlyArray<{ direction: "asc" | "desc"; field: string }> }>;
     relationMap?: Record<string, RuntimeRelation>;
+    renamedFromTable?: string;
     searchIndexes?: ReadonlyArray<{
         field: string;
         filterFields?: ReadonlyArray<string>;
@@ -123,6 +124,10 @@ const renderLiteralValue = (value: unknown): string | undefined => {
     }
 };
 
+/** The `.renamedFrom()` a package's table builder declares, as the IR key; nothing for the table that declares none. */
+const renamedFromIR = (builder: { renamedFromTable?: string }): { renamedFrom?: string } =>
+    builder.renamedFromTable === undefined ? {} : { renamedFrom: builder.renamedFromTable };
+
 /** Map a runtime `_meta.column` bag to {@link ColumnMetaIR} (presence-only for function-valued modifiers). */
 const columnMetaToIR = (column: Record<string, unknown> | undefined): ColumnMetaIR => {
     const hasDefault = column?.["defaultValue"] !== undefined || column?.["defaultFn"] !== undefined || column?.["serverDefault"] !== undefined;
@@ -131,6 +136,7 @@ const columnMetaToIR = (column: Record<string, unknown> | undefined): ColumnMeta
         ...(hasDefault ? { hasDefault: true } : {}),
         ...(column?.["onUpdateFn"] === undefined ? {} : { hasOnUpdate: true }),
         notNull: (column?.["notNull"] as boolean | undefined) ?? true,
+        ...(typeof column?.["renamedFrom"] === "string" ? { renamedFrom: column["renamedFrom"] } : {}),
         ...(column?.["unique"] === true ? { unique: true } : {}),
     };
 };
@@ -284,6 +290,7 @@ const runtimeTableToIR = (builder: RuntimeTableBuilder, bareName: string): Table
         indexes,
         ...(builder.memoryMode === true ? { memory: true } : {}),
         name: bareName,
+        ...renamedFromIR(builder),
         rankIndexes: (builder.rankIndexes ?? []).map(({ name, partitionBy, sortBy }) => {
             return {
                 name,

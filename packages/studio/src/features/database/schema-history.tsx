@@ -158,6 +158,8 @@ const CHANGE_SHAPE: Readonly<Record<DriftChange["type"], { action: ChangeAction;
     removedIndex: { action: "removed", kind: "index" },
     removedRelation: { action: "removed", kind: "relation" },
     removedTable: { action: "removed", kind: "table" },
+    renamedField: { action: "changed", kind: "field name" },
+    renamedTable: { action: "changed", kind: "table name" },
     widenedFieldShape: { action: "changed", kind: "field → wider" },
 };
 

@@ -472,6 +472,12 @@ interface TableDefinition<Shape extends Record<string, Validator> = Record<strin
      */
     relationMap: Record<string, RelationDefinition>;
 
+    /**
+     * Set by `.renamedFrom("old")` (named `renamedFromTable` so the data field doesn't collide with the
+     * fluent method). The table was stored as `old` before; the migration planners rename it in place.
+     */
+    renamedFromTable?: string;
+
     searchIndexes: ReadonlyArray<SearchIndexDefinition>;
 
     shape: Shape;

@@ -179,7 +179,12 @@ const tableSnapshotOf = (table: TableIR): TableSnapshot => {
     const fields: Record<string, FieldSnapshot> = {};
 
     for (const [name, validator] of Object.entries(table.shape)) {
-        fields[name] = fieldSnapshotOf(validator);
+        const field = fieldSnapshotOf(validator);
+        // A column's own declaration only: a hint inside a `v.object` member renames nothing, so it is not recorded.
+        // Written only when declared, after every shape key, so a table that renames nothing serializes byte-for-byte as before.
+        const renamedFrom = validator.column?.renamedFrom ?? validator.inner?.column?.renamedFrom;
+
+        fields[name] = renamedFrom === undefined ? field : { ...field, renamedFrom };
     }
 
     const indexes: Record<string, IndexSnapshot> = {};
@@ -217,6 +222,10 @@ const tableSnapshotOf = (table: TableIR): TableSnapshot => {
 
     if (table.extensionFromPackage === true) {
         snapshot.refinementsRecorded = true;
+    }
+
+    if (table.renamedFrom !== undefined) {
+        snapshot.renamedFrom = table.renamedFrom;
     }
 
     if (table.ttl) {
