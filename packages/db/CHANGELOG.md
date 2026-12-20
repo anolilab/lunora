@@ -1,3 +1,7 @@
+## @lunora/db [1.0.0-alpha.289](https://github.com/anolilab/lunora/compare/@lunora/db@1.0.0-alpha.288...@lunora/db@1.0.0-alpha.289) (2026-12-20)
+
+- fix(client): tell the app when offline writes are dropped for a stale version (#1987)
+
 ## @lunora/db [1.0.0-alpha.288](https://github.com/anolilab/lunora/compare/@lunora/db@1.0.0-alpha.287...@lunora/db@1.0.0-alpha.288) (2026-12-01)
 
 - deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)
