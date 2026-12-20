@@ -597,7 +597,7 @@ describe("clientReplica open races", () => {
     });
 
     it("opens the identity that is current when a stale open finishes, and keeps waiters for it", async () => {
-        expect.assertions(3);
+        expect.assertions(2);
 
         let id: string | null = "subj:a";
         const { hold, inner, reached, store } = loggedStore();
@@ -614,7 +614,6 @@ describe("clientReplica open races", () => {
         release();
         await waiting;
 
-        expect(() => replica.query("SELECT 1 AS one")).not.toThrow();
         expect(replica.query("SELECT 1 AS one")).toStrictEqual([{ one: 1 }]);
         await expect(inner.read(fileOf("subj:a"))).resolves.toBeUndefined();
 
