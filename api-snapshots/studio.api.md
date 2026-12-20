@@ -3203,6 +3203,7 @@ const MESSAGE_IDS: readonly [
     "No alert has been sent yet.",
     "Delivery",
     "delivered",
+    "dropped",
     "Alert",
     "Last error"
 ];

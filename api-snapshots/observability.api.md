@@ -93,6 +93,7 @@ type AlertChatProvider = "discord" | "googlechat" | "msteams" | "slack" | "teleg
 interface AlertDelivery {
     attempts: number;
     deliveredAt?: number;
+    dropped: boolean;
     firing: AlertFiring;
     lastError?: string;
     nextAttemptAt: number;
@@ -156,7 +157,7 @@ interface AlertState {
 ### `AlertStatus` (type)
 
 ```ts
-type AlertStatus = "acked" | "cleared" | "firing" | "resolved";
+type AlertStatus = "acked" | "cleared" | "firing" | "removed" | "resolved";
 ```
 
 ### `AlertWebhookChannel` (interface)
@@ -1003,6 +1004,12 @@ interface SensitiveScope {
 }
 ```
 
+### `SettableAlertStatus` (type)
+
+```ts
+type SettableAlertStatus = Exclude<AlertStatus, "cleared" | "removed">;
+```
+
 ### `SpanBuffer` (class)
 
 ```ts
@@ -1207,6 +1214,12 @@ interface TracerDeps {
 }
 ```
 
+### `alertTablesExist` (const)
+
+```ts
+const alertTablesExist: (sql: SqlExec) => boolean;
+```
+
 ### `appendRequestLogRows` (const)
 
 ```ts
@@ -1239,6 +1252,12 @@ const buildRequestLogRow: (entry: AppendRequestLogEntry, captureRaw?: boolean) =
 const buildSecurityAudit: (rawEnv: unknown, options: {
     dev: boolean;
 }) => SecurityAuditResult;
+```
+
+### `closeRemovedAlertRules` (const)
+
+```ts
+const closeRemovedAlertRules: (sql: SqlExec, rules: ReadonlyArray<AlertRule>, now: number) => number;
 ```
 
 ### `createDatabaseTally` (const)
@@ -1583,7 +1602,7 @@ const sensitiveValues: (args: Record<string, unknown>, sensitive: ReadonlySet<st
 ### `setAlertStatus` (const)
 
 ```ts
-const setAlertStatus: (sql: SqlExec, rule: AlertRule, subject: string, status: Exclude<AlertStatus, "cleared">, now: number, updatedBy?: string) => boolean;
+const setAlertStatus: (sql: SqlExec, rule: AlertRule, subject: string, status: SettableAlertStatus, now: number, updatedBy?: string) => boolean;
 ```
 
 ### `setHostSpanAttributes` (const)

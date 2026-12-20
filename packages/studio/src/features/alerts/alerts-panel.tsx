@@ -39,13 +39,13 @@ const alertsOf = (result: AlertsResult | undefined): AlertsResult => {
     };
 };
 
-/** Badge variant per incident state: firing is urgent, acknowledged is being handled, resolved and cleared are calm. */
+/** Badge variant per incident state: firing is urgent, acknowledged is being handled, a removed rule's is only history, resolved and cleared are calm. */
 const statusVariant = (status: AlertStatus): "secondary" | "success" | "warning" => {
     if (status === "firing") {
         return "warning";
     }
 
-    return status === "acked" ? "secondary" : "success";
+    return status === "acked" || status === "removed" ? "secondary" : "success";
 };
 
 /** One line saying what a rule watches and when it fires. */
@@ -62,19 +62,29 @@ const ruleSummary = (rule: AlertRule): string => {
         : `${scope}: p95 ≥ ${String(rule.thresholdMs ?? 0)} ms in ${String(minutes)}m`;
 };
 
-/** Badge variant per delivery state: parked needs a person, retrying is in progress, delivered is done. */
-const deliveryVariant = (state: "delivered" | "parked" | "retrying"): "destructive" | "success" | "warning" => {
+/** Badge variant per delivery state: parked needs a person, retrying is in progress, dropped is only history, delivered is done. */
+const deliveryVariant = (state: DeliveryState): "destructive" | "secondary" | "success" | "warning" => {
     if (state === "parked") {
         return "destructive";
+    }
+
+    if (state === "dropped") {
+        return "secondary";
     }
 
     return state === "retrying" ? "warning" : "success";
 };
 
-/** Where a firing is in its delivery: sent, waiting for a retry, or given up. */
-const deliveryState = (delivery: AlertDelivery): "delivered" | "parked" | "retrying" => {
+type DeliveryState = "delivered" | "dropped" | "parked" | "retrying";
+
+/** Where a firing is in its delivery: sent, waiting for a retry, given up, or closed unsent because its rule was removed. */
+const deliveryState = (delivery: AlertDelivery): DeliveryState => {
     if (delivery.deliveredAt !== undefined) {
         return "delivered";
+    }
+
+    if (delivery.dropped === true) {
+        return "dropped";
     }
 
     return delivery.parked ? "parked" : "retrying";
@@ -173,7 +183,8 @@ const AlertsPanel = ({ initialShardKey }: AlertsPanelProps): ReactElement => {
                 )}
             </p>
 
-            {loaded && rules.length === 0 ? (
+            {/* A shard whose last rule was removed still lists that rule's incidents and firings, so it is empty only when nothing is left to show. */}
+            {loaded && rules.length === 0 && states.length === 0 && deliveries.length === 0 ? (
                 <EmptyState
                     description={t("Declare rules with defineAlerts in lunora/alerts.ts to be told about new errors, error-rate spikes and slow functions.")}
                     testId="alerts-empty"

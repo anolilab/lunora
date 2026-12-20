@@ -39,6 +39,9 @@ describe("alert admin RPCs", () => {
         /** Every table the shard marked changed, which is what wakes a live admin subscription. */
         public readonly changed: string[] = [];
 
+        /** The text of every chat message the tier sent. */
+        public readonly sent: string[] = [];
+
         private readonly declared: AlertsDefinition | undefined;
 
         public constructor(state: ShardDOState, declared: AlertsDefinition | undefined) {
@@ -69,10 +72,11 @@ describe("alert admin RPCs", () => {
             return this.declared;
         }
 
-        // eslint-disable-next-line class-methods-use-this -- test facade that accepts every send
         protected override alertNotify(): AlertNotifyLike | undefined {
             return {
-                chat: vi.fn<AlertNotifyLike["chat"]>(async () => {
+                chat: vi.fn<AlertNotifyLike["chat"]>(async ({ text }) => {
+                    this.sent.push(text);
+
                     return { successful: true };
                 }),
                 webhook: vi.fn<AlertNotifyLike["webhook"]>(async () => {
@@ -325,6 +329,78 @@ describe("alert admin RPCs", () => {
 
             expect(deliveries.every((delivery) => delivery.deliveredAt !== undefined)).toBe(true);
             expect(deliveries.every((delivery) => !delivery.parked)).toBe(true);
+        });
+    });
+
+    describe("a rule removed from the declaration", () => {
+        const stillDeclared = (): AlertsDefinition => defineAlerts({ channels: { ops: { kind: "chat" } }, rules: [issues] });
+
+        /** A restart of the app: a new instance over the same storage, declaring `declared`. */
+        const redeploy = async (declared: AlertsDefinition | undefined): Promise<AlertingShard> => {
+            const shard = new AlertingShard(stateOf(), declared);
+
+            await shard.start();
+
+            return shard;
+        };
+
+        /** `notifiedShard`, with the firing of `error-spike` put back to waiting for its retry. */
+        const withUndeliveredFiring = async (): Promise<void> => {
+            await notifiedShard();
+            harness.raw("UPDATE __lunora_alert_deliveries__ SET delivered_at = NULL, next_attempt_at = 0 WHERE payload LIKE '%error-spike%'");
+        };
+
+        it("closes its incident once, shows it as removed, and sends nothing for it", async () => {
+            expect.assertions(6);
+
+            await withUndeliveredFiring();
+
+            const shard = await redeploy(stillDeclared());
+
+            expect(shard.changed).toContain(ALERT_STATE_TABLE);
+
+            vi.setSystemTime(T0 + 3 * ALERTS_TICK_INTERVAL_MS);
+            await shard.alarm();
+
+            expect(shard.sent).toStrictEqual([]);
+            await expect(statusOf(shard, "error-spike", "*")).resolves.toBe("removed");
+
+            const { deliveries, states } = await read(shard);
+
+            // The rule that is still declared keeps its incident.
+            expect(states.find((state) => state.ruleName === "new-errors")?.status).toBe("firing");
+
+            expect(deliveries.filter((delivery) => delivery.dropped).map((delivery) => delivery.firing.ruleName)).toStrictEqual(["error-spike"]);
+
+            // A later start finds nothing open: it tells no live view and rewrites nothing.
+            const again = await redeploy(stillDeclared());
+            const afterAgain = await read(again);
+
+            expect([again.changed.includes(ALERT_STATE_TABLE), afterAgain.states]).toStrictEqual([false, states]);
+        });
+
+        it("closes the incidents of the last rule too, and still lists them with no rule declared", async () => {
+            expect.assertions(3);
+
+            await withUndeliveredFiring();
+
+            const shard = await redeploy(undefined);
+            const result = await read(shard);
+
+            expect(result.rules).toStrictEqual([]);
+            expect(result.states.map((state) => state.status)).toStrictEqual(["removed", "removed"]);
+            expect(result.deliveries.filter((delivery) => delivery.dropped)).toHaveLength(1);
+        });
+
+        it("refuses to set an incident to removed, which only a rule's removal does", async () => {
+            expect.assertions(1);
+
+            const { shard } = await notifiedShard();
+            const response = await shard.fetch(
+                adminRequest(ADMIN_FUNCTIONS.setAlertState, { rule: "error-spike", status: "removed", subject: "*" }, ADMIN_TOKEN),
+            );
+
+            expect(response.status).toBe(400);
         });
     });
 

@@ -1035,6 +1035,13 @@ attempts. Delivery is at-least-once: when one of several channels refuses, the r
 again. The webhook channel carries an `idempotency-key` header (shard, rule, subject, time and channel) so a
 receiver can drop the repeat.
 
+**Removing a rule.** The next time a shard starts after a deploy that no longer declares a rule, the shard
+closes that rule's open incidents as `removed` (still listed in the Alerts page and the `lunora_get_alerts` tool,
+with no action offered) and drops its firings that were never delivered, so nothing about it notifies again.
+Closed incidents of a removed rule are forgotten after 30 days, and a rule declared again starts fresh. Removing
+the last rule, or deleting `lunora/alerts.ts`, does the same. A shard that has not restarted keeps the rules it
+started with.
+
 A delivery that is parked stays parked until someone puts it back: the Alerts page's **Requeue parked** button
 (or the `__lunora_admin__:requeueParkedAlerts` admin call) gives up to 100 parked deliveries, oldest first, a fresh
 attempt budget and wakes the shard to send them; press it again for more. The admin audit log records who did it.

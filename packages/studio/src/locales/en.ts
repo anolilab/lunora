@@ -1820,6 +1820,7 @@ const MESSAGE_IDS = [
     "No alert has been sent yet.",
     "Delivery",
     "delivered",
+    "dropped",
     "Alert",
     "Last error",
 ] as const;

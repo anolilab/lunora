@@ -4,7 +4,10 @@ import { describe, expect, it } from "vitest";
 import type { AlertFiring, AlertRule, ErrorRateAlertRule, IssueAlertRule, LatencyAlertRule } from "../../src/alerts";
 import {
     ALERT_DELIVERIES_TABLE,
+    ALERT_RULES_TABLE,
     ALERT_STATE_TABLE,
+    alertTablesExist,
+    closeRemovedAlertRules,
     deliverPendingAlerts,
     evaluateAlerts,
     nextAlertDeliveryAt,
@@ -664,6 +667,174 @@ const runAlertsScenarios = (factory: () => SqlHarness): void => {
                 await deliverPendingAlerts(sql, async () => {}, T0 + 2 * MINUTE);
 
                 expect(nextAlertDeliveryAt(sql)).toBeUndefined();
+            } finally {
+                close();
+            }
+        });
+    });
+
+    describe(closeRemovedAlertRules, () => {
+        const scoped: ErrorRateAlertRule = { ...errorRate, name: "scoped", path: "posts:list" };
+
+        /** Both rules fired once; only `errors` was delivered, the firing of `scoped` still waits for its retry. */
+        const firedAndPartlyDelivered = async (sql: SqlExec): Promise<void> => {
+            record(sql, T0, 20, 20);
+            evaluateAlerts(sql, [errorRate, scoped], T0 + MINUTE);
+            await deliverPendingAlerts(
+                sql,
+                async (firing) => {
+                    if (firing.ruleName === "scoped") {
+                        throw new Error("sink down");
+                    }
+                },
+                T0 + MINUTE,
+            );
+        };
+
+        it("closes the open incident of a rule that is no longer declared exactly once, and sends nothing for it", async () => {
+            expect.assertions(9);
+
+            const { close, sql } = createHarness();
+
+            try {
+                await firedAndPartlyDelivered(sql);
+
+                expect(closeRemovedAlertRules(sql, [errorRate], T0 + HOUR)).toBe(1);
+                expect(readAlertStates(sql).map((state) => `${state.ruleName}:${state.status}`)).toStrictEqual(["scoped:removed", "errors:firing"]);
+
+                const sent: string[] = [];
+
+                // The firing of the removed rule was still waiting for a retry; it is closed, not sent.
+                await expect(
+                    deliverPendingAlerts(
+                        sql,
+                        async (firing) => {
+                            sent.push(firing.ruleName);
+                        },
+                        T0 + 2 * HOUR,
+                    ),
+                ).resolves.toStrictEqual({
+                    delivered: 0,
+                    failed: 0,
+                    parked: 0,
+                });
+                expect(sent).toStrictEqual([]);
+                expect(nextAlertDeliveryAt(sql)).toBeUndefined();
+
+                const dropped = readAlertDeliveries(sql).find((delivery) => delivery.firing.ruleName === "scoped");
+
+                expect(dropped).toMatchObject({ dropped: true, parked: false });
+                expect(dropped).not.toHaveProperty("deliveredAt");
+
+                // A second pass finds nothing open: it closes nothing and rewrites nothing.
+                expect(closeRemovedAlertRules(sql, [errorRate], T0 + 3 * HOUR)).toBe(0);
+                expect(readAlertStates(sql).find((state) => state.ruleName === "scoped")?.updatedAt).toBe(T0 + HOUR);
+            } finally {
+                close();
+            }
+        });
+
+        it("drops a parked firing of a removed rule instead of leaving it to be requeued", async () => {
+            expect.assertions(3);
+
+            const { close, sql } = createHarness();
+
+            try {
+                await firedAndPartlyDelivered(sql);
+                sql.exec(`UPDATE "${ALERT_DELIVERIES_TABLE}" SET parked = 1 WHERE delivered_at IS NULL`);
+                closeRemovedAlertRules(sql, [errorRate], T0 + HOUR);
+
+                expect(requeueParkedAlertDeliveries(sql, T0 + 2 * HOUR)).toBe(0);
+                expect(readAlertDeliveries(sql).filter((delivery) => delivery.dropped)).toHaveLength(1);
+                // The delivered firing of a removed rule is history, not undelivered work.
+                expect(readAlertDeliveries(sql).filter((delivery) => delivery.deliveredAt !== undefined)).toHaveLength(1);
+            } finally {
+                close();
+            }
+        });
+
+        it("leaves incidents a person already closed alone until the retention window passes, then forgets them", async () => {
+            expect.assertions(4);
+
+            const { close, sql } = createHarness();
+
+            try {
+                await firedAndPartlyDelivered(sql);
+                setAlertStatus(sql, scoped, "posts:list", "resolved", T0 + 2 * MINUTE);
+                closeRemovedAlertRules(sql, [errorRate], T0 + HOUR);
+
+                // Resolved by a person: not re-labelled `removed`.
+                expect(readAlertStates(sql).find((state) => state.ruleName === "scoped")?.status).toBe("resolved");
+
+                closeRemovedAlertRules(sql, [], T0 + 29 * DAY);
+
+                expect(readAlertStates(sql).map((state) => state.ruleName)).toStrictEqual(["errors", "scoped"]);
+
+                closeRemovedAlertRules(sql, [], T0 + 31 * DAY);
+
+                // `errors` was closed as removed at T0 + 29 days, so it is still inside its own window.
+                expect(readAlertStates(sql).map((state) => `${state.ruleName}:${state.status}`)).toStrictEqual(["errors:removed"]);
+
+                closeRemovedAlertRules(sql, [], T0 + 61 * DAY);
+
+                expect(readAlertStates(sql)).toStrictEqual([]);
+            } finally {
+                close();
+            }
+        });
+
+        it("forgets what a removed issue rule had recorded silently, so adding it back baselines again", () => {
+            expect.assertions(3);
+
+            const { close, sql } = createHarness();
+
+            try {
+                logError(sql, T0 - HOUR, "old failure");
+                registerAlertRules(sql, [issues], T0);
+                evaluateAlerts(sql, [issues], T0 + MINUTE);
+
+                expect(stateRows(sql)).toBe(1);
+
+                closeRemovedAlertRules(sql, [], T0 + 2 * MINUTE);
+
+                expect(stateRows(sql)).toBe(0);
+                expect(countRows(sql, ALERT_RULES_TABLE)).toBe(0);
+            } finally {
+                close();
+            }
+        });
+
+        it("treats a rule that is declared again as new: its removed incident is dropped and the breach notifies", () => {
+            expect.assertions(3);
+
+            const { close, sql } = createHarness();
+
+            try {
+                record(sql, T0, 20, 20);
+                evaluateAlerts(sql, [errorRate], T0 + MINUTE);
+                closeRemovedAlertRules(sql, [], T0 + 2 * MINUTE);
+
+                expect(readAlertStates(sql)[0]?.status).toBe("removed");
+
+                closeRemovedAlertRules(sql, [errorRate], T0 + 3 * MINUTE);
+
+                expect(readAlertStates(sql)).toStrictEqual([]);
+                // Still breached, and a `removed` row left behind would have silenced it for the whole breach.
+                expect(fired(evaluateAlerts(sql, [errorRate], T0 + 4 * MINUTE))).toStrictEqual(["errors:breach"]);
+            } finally {
+                close();
+            }
+        });
+
+        it("creates nothing on a shard that never had alert tables", () => {
+            expect.assertions(3);
+
+            const { close, sql, statements } = spy();
+
+            try {
+                expect(closeRemovedAlertRules(sql, [], T0)).toBe(0);
+                expect(statements.every((statement) => /^\s*SELECT/iu.test(statement))).toBe(true);
+                expect(alertTablesExist(sql)).toBe(false);
             } finally {
                 close();
             }

@@ -270,7 +270,8 @@ Operational streams and per-shard signal from a running deployment.
   Acknowledge, resolve or reopen an incident; resolving an issue alert also
   resolves the issue (see [alerts](/docs/concepts/observability#alerts)).
   **Requeue parked** puts deliveries whose retries ran out (up to 100 per press)
-  back in the queue.
+  back in the queue. The incidents of a rule that was removed are listed as
+  `removed`, read-only.
 - **Traces**: _Recent `ctx.trace` waterfalls for this shard_, the drill-down
   from a log line (see [observability](/docs/concepts/observability)).
 - **Evals**: _Each eval's headline score, its trend, and recent graded runs._

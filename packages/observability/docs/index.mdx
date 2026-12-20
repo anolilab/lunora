@@ -179,6 +179,16 @@ be counted as backlog.
 `nextAlertDeliveryAt(sql)` returns when the earliest waiting outbox row is due, or
 `undefined` when nothing waits.
 
+`closeRemovedAlertRules(sql, rules, now)` is the pass for a rule that is no longer
+declared: a shard calls it once as it starts, with the rules it declares (an empty
+list when the last one was removed). The rule's open incidents become `removed`, and
+its firings that were never delivered, waiting or parked, are dropped (`dropped` on
+the delivery), so nothing notifies about a rule that is gone and a requeue cannot
+bring them back. It forgets the rule's silent baseline, so declaring the rule again
+starts fresh, and forgets incidents closed more than 30 days ago. It returns how many
+incidents it closed, does nothing the second time, and creates no table on a shard
+that never had any (`alertTablesExist` is the probe for that).
+
 ### `defineAlerts(config)`
 
 **Type:** `(config: { channels?: Record<string, AlertChannel>; rules: ReadonlyArray<AlertRule> }) => AlertsDefinition`

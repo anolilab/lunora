@@ -226,6 +226,29 @@ describe("alertsPanel", () => {
         expect(failure.textContent).toContain("admin token required");
     });
 
+    it("still lists the incidents and deliveries of rules that were removed when no rule is declared any more", async () => {
+        expect.assertions(5);
+
+        render(
+            renderPanel(
+                createClient({
+                    deliveries: [delivery({ deliveredAt: undefined, dropped: true, seq: 4 })],
+                    rules: [],
+                    states: [state({ ruleName: "gone", status: "removed" })],
+                }),
+            ),
+        );
+
+        const status = await screen.findByTestId("alerts-status-gone-*");
+
+        expect(status.textContent).toBe("removed");
+        expect(screen.getByTestId("alerts-incident-gone-*").textContent).toContain("Rule removed");
+        expect(screen.getByTestId("alerts-delivery-state-4").textContent).toBe("dropped");
+        // Nothing to act on: the rule is gone, so no write is offered.
+        expect(screen.queryByTestId("alerts-resolve-gone-*")).toBeNull();
+        expect(screen.queryByTestId("alerts-empty")).toBeNull();
+    });
+
     it("shows a refused write inline on its row", async () => {
         expect.assertions(1);
 

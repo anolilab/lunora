@@ -45,8 +45,8 @@ const INSIGHT_RANGES = ["1m", "5m", "15m", "1h"] as const;
 /** Triage states `getIssues` filters on. */
 const ISSUE_STATUSES = ["open", "resolved", "ignored"] as const;
 
-/** Incident states `getAlerts` reports; `cleared` is the evaluator closing a breach that ended. */
-const ALERT_STATUSES = ["acked", "cleared", "firing", "resolved"] as const;
+/** Incident states `getAlerts` reports; `cleared` is the evaluator closing a breach that ended, `removed` closing the incident of a rule that is no longer declared. */
+const ALERT_STATUSES = ["acked", "cleared", "firing", "removed", "resolved"] as const;
 
 /** Log severities `ctx.log.*` records. */
 const LOG_LEVELS = ["trace", "debug", "log", "info", "warn", "error", "fatal"] as const;
@@ -175,7 +175,8 @@ const ISSUES_OUTPUT_SCHEMA: ToolInputSchema = {
 const ALERTS_OUTPUT_SCHEMA: ToolInputSchema = {
     properties: {
         deliveries: {
-            description: "Recent firings, newest first, with their delivery state: { firing, attempts, deliveredAt?, parked, lastError?, … }.",
+            description:
+                "Recent firings, newest first, with their delivery state: { firing, attempts, deliveredAt?, parked, dropped, lastError?, … }; `dropped` means its rule was removed before it was sent.",
             type: "array",
         },
         incidents: { description: "Incidents the rules notified, newest first: { ruleName, subject, status, firedCount, lastNotifiedAt, … }.", type: "array" },
@@ -257,7 +258,7 @@ const OBSERVABILITY_TOOL_DEFINITIONS: ReadonlyArray<ToolDefinition> = [
     {
         annotations: { ...READ_ONLY_ANNOTATIONS, title: "List alert rules and incidents" },
         description:
-            "List the alert rules the app declares, the incidents they notified (firing, acknowledged, resolved) and whether each firing was delivered, to find out whether anyone was told about a failure and why a notification never arrived.",
+            "List the alert rules the app declares, the incidents they notified (firing, acknowledged, resolved, or removed with their rule) and whether each firing was delivered, to find out whether anyone was told about a failure and why a notification never arrived.",
         inputSchema: ALERTS_INPUT_SCHEMA,
         name: "lunora_get_alerts",
         outputSchema: withErrorShape(ALERTS_OUTPUT_SCHEMA),

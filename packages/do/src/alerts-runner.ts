@@ -12,7 +12,7 @@
  * Reaches the shard only through {@link AlertsRunnerHost}, so it is exercised without a Durable Object.
  */
 import type { AlertChannel, AlertChatProvider, AlertFiring, AlertRule, AlertsDefinition } from "@lunora/observability";
-import { deliverPendingAlerts, evaluateAlerts, nextAlertDeliveryAt, registerAlertRules } from "@lunora/observability";
+import { closeRemovedAlertRules, deliverPendingAlerts, evaluateAlerts, nextAlertDeliveryAt, registerAlertRules } from "@lunora/observability";
 import type { SqlExec } from "@lunora/shard-engine";
 
 /** How long after activity the tier evaluates: one metric bucket, so each tick sees a whole new minute of data. */
@@ -91,12 +91,23 @@ class AlertsRunner {
     }
 
     /**
-     * Record when each `issue` rule came to exist on this shard. Runs once at shard start, before the
-     * first dispatch is served: taken later, a fresh shard's very first error would already be logged and
-     * be swallowed as backlog.
+     * Close what belongs to rules the app no longer declares, then record when each `issue` rule came to
+     * exist on this shard. Runs once at shard start, before the first dispatch is served: taken later, a
+     * fresh shard's very first error would already be logged and be swallowed as backlog. The rules of
+     * an instance never change, so closing here is closing before the next evaluation.
      */
     public register(): void {
-        const rules = this.rules();
+        if (!this.host.active()) {
+            return;
+        }
+
+        const rules = this.host.definition()?.rules ?? [];
+
+        // Before the baselines below: a rule removed in a deploy is closed here, so no evaluation ever sees it. Runs with
+        // no rules too (the last one was removed), where it reads once and writes nothing unless alert tables exist.
+        if (closeRemovedAlertRules(this.host.sql(), rules, this.host.now()) > 0) {
+            this.host.changed();
+        }
 
         if (rules.length === 0) {
             return;
