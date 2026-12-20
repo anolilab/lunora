@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createBetterSqlite3Engine } from "../src/adapters/better-sqlite3";
 import { memoryByteStore } from "../src/storage/byte-stores";
+import type { ClientReplica } from "../src/storage/client-replica";
 import { createSnapshotStorage } from "../src/storage/snapshot-storage";
 import { deriveTableName } from "../src/subscribe-mirror";
 import type { HarnessSocket } from "./_helpers/socket-harness";
@@ -26,11 +27,23 @@ const closers: (() => void)[] = [];
 
 const connect = (store = memoryByteStore(), options: { keepWarmMs?: number } = {}) => {
     const { sockets, WebSocket } = createSocketHarness();
+    const storage = createSnapshotStorage({ engine: createBetterSqlite3Engine(Database), store });
+    const replicas: ClientReplica[] = [];
     const client = new LunoraClient({
         fetch: async () => jsonResponse({ result: null }),
         heartbeatIntervalMs: 0,
         keepWarmMs: options.keepWarmMs,
-        localReplica: { storage: createSnapshotStorage({ engine: createBetterSqlite3Engine(Database), store }) },
+        localReplica: {
+            storage: {
+                connect: (host, connectOptions) => {
+                    const replica = storage.connect(host, connectOptions);
+
+                    replicas.push(replica);
+
+                    return replica;
+                },
+            },
+        },
         persistence: false,
         queryCache: false,
         url: "http://app.test",
@@ -42,7 +55,7 @@ const connect = (store = memoryByteStore(), options: { keepWarmMs?: number } = {
     });
     client.setAuthToken("tok", "user-a");
 
-    return { client, socket: sockets[0], sockets, store };
+    return { client, replicas, socket: sockets[0], sockets, store };
 };
 
 describe("local source rows over the real replica", () => {
@@ -282,17 +295,16 @@ describe("local source rows over the real replica", () => {
         expect.assertions(3);
 
         const store = memoryByteStore();
-        const { client, sockets } = connect(store);
+        const { client, replicas, sockets } = connect(store);
         const first = createLocalRows(client, { args: { list: 1 }, fn: LIST });
         const stop = first.subscribe(() => undefined);
 
         answer(sockets[0] as HarnessSocket, [{ id: "a", title: "list one" }]);
         await client.whenLocalReady();
         stop();
+        // Closing starts a flush it does not await: wait until the rows are on disk, as a reload finds them.
+        await replicas.at(-1)?.flush();
         client.close();
-        await new Promise<void>((resolve) => {
-            queueMicrotask(resolve);
-        });
 
         // The page was reloaded with no network: the file is all there is.
         const { client: reloaded } = connect(store);

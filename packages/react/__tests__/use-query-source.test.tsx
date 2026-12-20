@@ -170,6 +170,8 @@ describe("useQuery source", () => {
                 mock.replica.setRows("todos:list", LOCAL_ROWS);
             });
 
+            expect(text()).toBe(JSON.stringify(LOCAL_ROWS));
+
             // The network read is off: only the subscription that feeds the replica is open, and it opted in.
             expect(mock.query).not.toHaveBeenCalled();
             expect(mock.replica.optIns.map((entry) => entry.ref)).toStrictEqual(["todos:list"]);
@@ -467,6 +469,8 @@ describe("useQuery source", () => {
                 [LIST_TWO, undefined],
             ]);
             expect(mock.replica.optIns.map((entry) => entry.active)).toStrictEqual([false, false, false, true]);
+            // The rows are read for the query that is mirrored now, not for the first args or shard.
+            expect(mock.localRows).toHaveBeenLastCalledWith(LIST, LIST_TWO, undefined);
         });
 
         it("reports a refusal to the onError of the render that changed the args, not the first one", () => {

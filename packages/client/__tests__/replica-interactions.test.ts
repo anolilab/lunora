@@ -64,7 +64,7 @@ describe("local replica beside query provenance", () => {
     });
 
     it("hands the replica a frame before the subscription's provenance reports it", () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         const log: string[] = [];
         const { storage } = fakePort(log);
@@ -80,14 +80,13 @@ describe("local replica beside query provenance", () => {
         fixture.open();
         fixture.answer(["row"]);
 
-        expect(log).toContain("provenance:complete");
-        expect(log.indexOf("confirmed")).toBeLessThan(log.indexOf("provenance:complete"));
+        expect(log).toStrictEqual(["confirmed", "provenance:complete"]);
 
         client.close();
     });
 
     it("hands the replica the value a resume proves current before provenance reports complete", async () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         const log: string[] = [];
         const { storage } = fakePort(log);
@@ -105,8 +104,7 @@ describe("local replica beside query provenance", () => {
         log.length = 0;
         fixture.socket()?.receive({ cursor: 4, epoch: "e1", id: fixture.subscribeId(), type: "resume" });
 
-        expect(log).toContain("provenance:complete");
-        expect(log.indexOf("confirmed")).toBeLessThan(log.indexOf("provenance:complete"));
+        expect(log).toStrictEqual(["confirmed", "provenance:complete"]);
 
         client.close();
     });
