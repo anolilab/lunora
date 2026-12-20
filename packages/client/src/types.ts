@@ -511,6 +511,8 @@ export interface LocalReplicaPort {
     /** Opt `key` in; throws when it would share a table with a different argument set. `confirmedValue` is the value the query already holds. */
     register: (key: string, functionRef: { __lunoraRef: string }, confirmedValue?: unknown) => void;
     release: (key: string) => void;
+    /** The rows confirmed for exactly the query `key` (a function plus its arguments and shard), or `undefined` when the replica holds none for it. */
+    rows: (key: string, functionRef: { __lunoraRef: string }) => unknown[] | undefined;
     subscribe: (listener: () => void) => () => void;
     whenReady: () => Promise<void>;
 }

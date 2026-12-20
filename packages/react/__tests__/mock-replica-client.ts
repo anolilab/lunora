@@ -14,7 +14,7 @@ interface FakeReplica {
 }
 
 interface ReplicaMock extends MockClientHooks {
-    localQuery: ReturnType<typeof vi.fn<(sql: string) => unknown[]>>;
+    localRows: ReturnType<typeof vi.fn<(reference: { __lunoraRef: string }) => unknown[]>>;
     replica: FakeReplica;
     subscribeLocal: ReturnType<typeof vi.fn<(listener: () => void) => () => void>>;
 }
@@ -30,7 +30,7 @@ class NotReady extends Error {
 
 /**
  * A mock client that also behaves like one built with a `localReplica`: `subscribe(..., { mirror: true })` opts the
- * query in, `localQuery` reads `SELECT * FROM <table>` from rows the test sets, and `subscribeLocal` fires on `open` / `setRows`.
+ * query in, `localRows` reads the table of the function from rows the test sets, and `subscribeLocal` fires on `open` / `setRows`.
  * `withReplica: false` models a client without the option, whose two local methods throw `TypeError`.
  */
 const createReplicaMock = ({
@@ -75,7 +75,7 @@ const createReplicaMock = ({
         };
     });
 
-    const localQuery = vi.fn<(sql: string) => unknown[]>((sql) => {
+    const localRows = vi.fn<(reference: { __lunoraRef: string }) => unknown[]>((reference) => {
         if (!withReplica) {
             throw new TypeError("no `localReplica` option");
         }
@@ -84,7 +84,7 @@ const createReplicaMock = ({
             throw new NotReady();
         }
 
-        const table = /FROM `([^`]+)`/.exec(sql)?.[1] ?? "";
+        const table = tableOf(reference.__lunoraRef);
         const rows = tables.get(table);
 
         if (rows === undefined) {
@@ -105,12 +105,12 @@ const createReplicaMock = ({
         };
     });
 
-    client.localQuery = localQuery;
+    client.localRows = localRows;
     client.subscribeLocal = subscribeLocal;
 
     return {
         ...mock,
-        localQuery,
+        localRows,
         replica: {
             open: () => {
                 opened = true;

@@ -65,7 +65,7 @@ type QueryValue<T, S extends QuerySource> = S extends "network" ? T : S extends 
  * read below turns that into "no rows".
  */
 interface LocalSourceClient {
-    localQuery: (sql: string) => unknown[];
+    localRows: (functionRef: { __lunoraRef: string }, args: Record<string, unknown>, shardKey?: string) => unknown[] | undefined;
     subscribe: (
         functionRef: { __lunoraRef: string },
         args: Record<string, unknown>,
@@ -109,11 +109,12 @@ const resolveSourceValue = <N, L>(source: QuerySource, network: N | undefined, l
 
 /**
  * "Cannot know" is `undefined`, never an empty list: the replica is still opening, the identity is not known, the
- * table is not created yet, or the client has no `localReplica`. A real "no rows" is the empty array.
+ * table is not created yet, it holds only another query's rows (another argument set or shard of the function), or the
+ * client has no `localReplica`. A real "no rows" is the empty array.
  */
-const readRows = (client: LocalSourceClient, { fn }: LocalQuery): unknown[] | undefined => {
+const readRows = (client: LocalSourceClient, { args, fn, shardKey }: LocalQuery): unknown[] | undefined => {
     try {
-        return client.localQuery(`SELECT * FROM \`${localTableName(fn.__lunoraRef)}\``);
+        return client.localRows(fn, args, shardKey);
     } catch {
         return undefined;
     }

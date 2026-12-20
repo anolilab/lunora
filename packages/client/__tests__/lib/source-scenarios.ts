@@ -57,7 +57,7 @@ interface SourceClient {
 
 const tableOf = (ref: string): string => `fn_${ref.replaceAll(/[/:.]/g, "_")}`;
 
-/** What `localQuery` throws while the replica cannot answer. */
+/** What `localRows` throws while the replica cannot answer. */
 class NotReady extends Error {
     public constructor() {
         super("the local replica is not open yet");
@@ -82,7 +82,7 @@ const createSourceClient = ({ withReplica = true }: { withReplica?: boolean } = 
     };
 
     const client = {
-        localQuery: (sql: string): unknown[] => {
+        localRows: (ref: FakeRef): unknown[] => {
             reads += 1;
 
             if (!withReplica) {
@@ -93,7 +93,7 @@ const createSourceClient = ({ withReplica = true }: { withReplica?: boolean } = 
                 throw new NotReady();
             }
 
-            const table = /FROM `([^`]+)`/.exec(sql)?.[1] ?? "";
+            const table = tableOf(ref.__lunoraRef);
             const rows = tables.get(table);
 
             if (rows === undefined) {

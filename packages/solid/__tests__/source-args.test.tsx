@@ -17,7 +17,7 @@ interface Call {
 const recordingClient = (): { calls: Call[]; client: LunoraClient } => {
     const calls: Call[] = [];
     const client = {
-        localQuery: vi.fn<() => unknown[]>(() => []),
+        localRows: vi.fn<() => unknown[]>(() => []),
         subscribe: (_ref: unknown, args: Record<string, unknown>, _callback: unknown, options?: { mirror?: boolean }) => {
             calls.push({ args, mirror: options?.mirror === true });
 

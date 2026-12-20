@@ -28,6 +28,7 @@ const fakePort = (log: string[] = []): { connects: unknown[]; port: Fakes; stora
         reconcile: vi.fn<LocalReplicaPort["reconcile"]>(),
         register: vi.fn<LocalReplicaPort["register"]>(),
         release: vi.fn<LocalReplicaPort["release"]>(),
+        rows: vi.fn<LocalReplicaPort["rows"]>(),
         subscribe: vi.fn<LocalReplicaPort["subscribe"]>(() => () => undefined),
         whenReady: vi.fn<LocalReplicaPort["whenReady"]>(async () => undefined),
     };

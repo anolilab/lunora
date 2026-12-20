@@ -4370,8 +4370,9 @@ class LunoraClient {
     }
 
     /**
-     * Run SQL against the local replica (see {@link LunoraClientOptions.localReplica}) and return the rows,
-     * synchronously. Rows are what the server has **confirmed** for the queries opted in with
+     * Run one read-only statement (`SELECT`, `WITH` or `VALUES`) against the local replica (see
+     * {@link LunoraClientOptions.localReplica}) and return the rows, synchronously. Anything else is refused: the replica
+     * changes only with the server's confirmed frames. Rows are what the server has **confirmed** for the queries opted in with
      * `subscribe(..., { mirror: true })`: an optimistic write shows up after the frame that confirms it,
      * and a write made offline not until reconnect.
      *
@@ -4382,6 +4383,16 @@ class LunoraClient {
      */
     public localQuery<T = Record<string, unknown>>(sql: string, params?: ReadonlyArray<unknown>): T[] {
         return this.replicaPort().query<T>(sql, params);
+    }
+
+    /**
+     * The rows the local replica holds for exactly this query (function, arguments and shard), or `undefined` when it holds
+     * none for it: a function keeps one table, so the rows retained from another argument set are not this query's. Throws
+     * like {@link localQuery} while the replica cannot be read. This is what a hook's `source: "local"` reads.
+     * @experimental
+     */
+    public localRows(function_: FunctionReference, args: Record<string, unknown>, shardKey?: string): unknown[] | undefined {
+        return this.replicaPort().rows(SubscriptionRegistry.key(function_.__lunoraRef, args, shardKey), function_);
     }
 
     /**

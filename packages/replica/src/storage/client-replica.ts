@@ -1,3 +1,5 @@
+import { escapeIdentifier } from "../diff-applier";
+import type { LocalMirror } from "../local-mirror";
 import { deriveTableName } from "../subscribe-mirror";
 import LocalReplicaNotReadyError from "./local-replica-not-ready-error";
 import type { ReplicaOpenOptions, ReplicaSession } from "./types";
@@ -96,6 +98,21 @@ class ClientReplica {
      * the same table name. `confirmedValue` is what the query already holds, if anything.
      */
     public register(key: string, functionRef: { __lunoraRef: string }, confirmedValue?: unknown): void {
+        this.#assertFree(key, functionRef);
+
+        if (!this.#registrations.has(key)) {
+            this.#registrations.set(key, { functionRef });
+            this.#keyByTable.set(ownershipKey(deriveTableName(functionRef.__lunoraRef)), key);
+            this.#attachSink(key);
+        }
+
+        if (confirmedValue !== undefined) {
+            this.confirmed(key, confirmedValue);
+        }
+    }
+
+    /** Throws when `key` would share a table with a query that is mirrored now: another argument set, or another function with the same table name. */
+    #assertFree(key: string, functionRef: { __lunoraRef: string }): void {
         const table = deriveTableName(functionRef.__lunoraRef);
         const owner = this.#keyByTable.get(ownershipKey(table));
 
@@ -105,16 +122,6 @@ class ClientReplica {
                     ? `@lunora/replica: '${functionRef.__lunoraRef}' is already mirrored with other arguments; a mirrored function holds one table, so mirror one argument set per function`
                     : `@lunora/replica: '${functionRef.__lunoraRef}' derives the table '${table}', which another mirrored function already holds; mirror one of them`,
             );
-        }
-
-        if (!this.#registrations.has(key)) {
-            this.#registrations.set(key, { functionRef });
-            this.#keyByTable.set(ownershipKey(table), key);
-            this.#attachSink(key);
-        }
-
-        if (confirmedValue !== undefined) {
-            this.confirmed(key, confirmedValue);
         }
     }
 
@@ -152,7 +159,7 @@ class ClientReplica {
         if (registration.sink !== undefined && this.#readable()) {
             // The write role is the cross-tab leader's, which moves between tabs: asked again on every frame.
             this.#session?.session.setWriter(this.#host.isWriter());
-            ClientReplica.#guard(() => {
+            this.#write(key, registration, value !== undefined, () => {
                 if (value === undefined) {
                     // Not an empty frame: the sink cannot name the un-keyed rows an earlier frame inserted.
                     registration.sink?.clear();
@@ -251,20 +258,24 @@ class ClientReplica {
         this.reconcile();
     }
 
-    /** Run `sql` against the replica of the identity the client holds now. */
+    /** Run `sql`, one read-only statement, against the replica of the identity the client holds now. */
     public query<T>(sql: string, params?: ReadonlyArray<unknown>): T[] {
-        // First: the failure on record belongs to an identity, and the client may hold another one by now.
-        this.reconcile();
+        return this.#readableMirror().readOnlyQuery<T>(sql, params);
+    }
 
-        if (this.#failure !== undefined) {
-            throw new LocalReplicaNotReadyError("@lunora/replica: the local replica could not be opened", { cause: this.#failure });
-        }
+    /**
+     * The rows the server confirmed for exactly the query `key`, or `undefined` when the replica holds none for it: another
+     * argument set's rows are retained in the same table, and are not this query's. Throws like {@link ClientReplica.query}
+     * while the replica cannot be read, and when the table is held by a query mirrored now that is not `key`.
+     */
+    public rows(key: string, functionRef: { __lunoraRef: string }): unknown[] | undefined {
+        const table = deriveTableName(functionRef.__lunoraRef);
 
-        if (!this.#readable() || this.#session === undefined) {
-            throw new LocalReplicaNotReadyError("@lunora/replica: the local replica is not ready; await `whenLocalReady()` first");
-        }
+        this.#assertFree(key, functionRef);
 
-        return this.#session.session.mirror.readOnlyQuery<T>(sql, params);
+        const mirror = this.#readableMirror();
+
+        return mirror.ownerOf(table) === key ? mirror.query(`SELECT * FROM ${escapeIdentifier(table)}`) : undefined;
     }
 
     /** Resolves once a replica is open for the current identity; rejects when storage failed to open. */
@@ -332,6 +343,55 @@ class ClientReplica {
 
         // An open still in flight finishes its teardown too: a retired partition is erased before the page can go away.
         await this.#chain;
+    }
+
+    /** The mirror of the open session, once it is the identity the client holds now's. */
+    #readableMirror(): LocalMirror {
+        // First: the failure on record belongs to an identity, and the client may hold another one by now.
+        this.reconcile();
+
+        if (this.#failure !== undefined) {
+            throw new LocalReplicaNotReadyError("@lunora/replica: the local replica could not be opened", { cause: this.#failure });
+        }
+
+        if (!this.#readable() || this.#session === undefined) {
+            throw new LocalReplicaNotReadyError("@lunora/replica: the local replica is not ready; await `whenLocalReady()` first");
+        }
+
+        return this.#session.session.mirror;
+    }
+
+    /**
+     * Write one frame of `key` to its table, recording whose rows they are. The table is `key`'s before the frame is
+     * written, so the readers the frame wakes already find it so, and is nobody's again if the mirror cannot take the
+     * frame: the rows left are another query's, and nobody reads them as its own. A withdrawal empties the table and
+     * claims nothing.
+     */
+    #write(key: string, registration: Registration, claim: boolean, write: () => void): void {
+        const mirror = this.#session?.session.mirror;
+
+        if (mirror === undefined) {
+            return;
+        }
+
+        ClientReplica.#guard(() => {
+            const table = deriveTableName(registration.functionRef.__lunoraRef);
+            const owned = mirror.ownerOf(table) === key;
+
+            if (!owned) {
+                mirror.setOwner(table, claim ? key : undefined);
+            }
+
+            try {
+                write();
+            } catch (error) {
+                if (!owned) {
+                    mirror.setOwner(table, undefined);
+                }
+
+                throw error;
+            }
+        });
     }
 
     /** The identity the client holds now, or `undefined` while a `null` fingerprint may still become a user. */
@@ -474,11 +534,11 @@ class ClientReplica {
         this.#pending.clear();
 
         for (const [key, value] of held) {
-            const sink = this.#registrations.get(key)?.sink;
+            const registration = this.#registrations.get(key);
 
-            if (sink !== undefined) {
-                ClientReplica.#guard(() => {
-                    sink.apply(value);
+            if (registration?.sink !== undefined) {
+                this.#write(key, registration, true, () => {
+                    registration.sink?.apply(value);
                 });
             }
         }

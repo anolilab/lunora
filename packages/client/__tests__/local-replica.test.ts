@@ -36,6 +36,7 @@ const fakeStorage = (behaviour: { register?: LocalReplicaPort["register"] } = {}
         reconcile: vi.fn<LocalReplicaPort["reconcile"]>(),
         register: vi.fn<LocalReplicaPort["register"]>(behaviour.register),
         release: vi.fn<LocalReplicaPort["release"]>(),
+        rows: vi.fn<LocalReplicaPort["rows"]>(() => [{ answer: 42 }]),
         subscribe: vi.fn<LocalReplicaPort["subscribe"]>(() => () => undefined),
         whenReady: vi.fn<LocalReplicaPort["whenReady"]>(async () => undefined),
     };
@@ -112,12 +113,13 @@ describe("localReplica port contract", () => {
 
 describe("localReplica option absent", () => {
     it("changes nothing: mirror and the local reads are refused with a clear error", () => {
-        expect.assertions(3);
+        expect.assertions(4);
 
         const { client } = newClient(undefined);
 
         expect(() => client.subscribe(LIST, {}, () => undefined, { mirror: true })).toThrow("`localReplica` option");
         expect(() => client.localQuery("SELECT 1")).toThrow("`localReplica` option");
+        expect(() => client.localRows(LIST, {})).toThrow("`localReplica` option");
         expect(() => client.subscribeLocal(() => undefined)).toThrow("`localReplica` option");
     });
 
@@ -342,7 +344,7 @@ describe("localReplica port", () => {
     });
 
     it("delegates the local reads and closes the replica with the client", async () => {
-        expect.assertions(5);
+        expect.assertions(7);
 
         const { port, storage } = fakeStorage();
         const { client } = newClient(storage);
@@ -350,6 +352,10 @@ describe("localReplica port", () => {
 
         expect(client.localQuery("SELECT 42 AS answer", [1])).toStrictEqual([{ answer: 42 }]);
         expect(port.query).toHaveBeenCalledWith("SELECT 42 AS answer", [1]);
+
+        // A hook's read names the query, not a SQL string: the port gets the registry key of function, arguments and shard.
+        expect(client.localRows(LIST, { list: "a" }, "tenant")).toStrictEqual([{ answer: 42 }]);
+        expect(port.rows).toHaveBeenCalledWith(SubscriptionRegistry.key("todos.list", { list: "a" }, "tenant"), LIST);
 
         client.subscribeLocal(listener);
 

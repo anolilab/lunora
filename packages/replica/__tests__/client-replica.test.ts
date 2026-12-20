@@ -2,6 +2,7 @@ import Database from "better-sqlite3";
 import { describe, expect, it, vi } from "vitest";
 
 import { createBetterSqlite3Engine } from "../src/adapters/better-sqlite3";
+import { LocalMirror } from "../src/local-mirror";
 import { memoryByteStore } from "../src/storage/byte-stores";
 import type { ClientReplicaHost } from "../src/storage/client-replica";
 import LocalReplicaNotReadyError from "../src/storage/local-replica-not-ready-error";
@@ -227,6 +228,38 @@ describe("clientReplica", () => {
             replica.confirmed("k", [{ id: "1" }, null]);
         }).not.toThrow();
         expect(replica.query("SELECT id FROM fn_todos_list")).toStrictEqual([{ id: "1" }]);
+
+        await replica.close();
+    });
+
+    it("reads another query's retained rows as nobody's when the frame that would replace them could not be taken", async () => {
+        expect.assertions(3);
+
+        const replica = connect(loggedStore().store, hostFor());
+
+        replica.register("a", LIST);
+        await replica.whenReady();
+        replica.confirmed("a", [{ id: "1" }]);
+
+        expect(replica.rows("a", LIST)).toStrictEqual([{ id: "1" }]);
+
+        // Another argument set of the function takes the table over, and its first frame fails to land.
+        replica.release("a");
+        replica.register("b", LIST);
+
+        const applyDiff = vi.spyOn(LocalMirror.prototype, "applyDiff").mockImplementationOnce(() => {
+            throw new Error("storage unavailable");
+        });
+
+        replica.confirmed("b", [{ id: "2" }]);
+
+        // The rows still in the table are the first set's: they are no answer for `b`.
+        expect(replica.rows("b", LIST)).toBeUndefined();
+
+        applyDiff.mockRestore();
+        replica.confirmed("b", [{ id: "2" }]);
+
+        expect(replica.rows("b", LIST)).toStrictEqual([{ id: "2" }]);
 
         await replica.close();
     });

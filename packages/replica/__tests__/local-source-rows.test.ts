@@ -158,7 +158,13 @@ describe("local source rows over the real replica", () => {
         stop();
     });
 
-    it("keeps serving the previous argument set's rows until the new set's first frame: the replica holds one table per function", async () => {
+    /** Open `socket` and answer its latest `subscribe` frame with `rows`. */
+    const answer = (socket: HarnessSocket, rows: Record<string, unknown>[], cursor = 1): void => {
+        socket.open();
+        socket.receive({ cursor, data: rows, id: socket.frames().findLast((frame) => frame.type === "subscribe")?.id, type: "data" });
+    };
+
+    it("reads nothing for another argument set until its own first frame: the table holds one set's rows", async () => {
         expect.assertions(4);
 
         const { client, sockets } = connect();
@@ -166,11 +172,7 @@ describe("local source rows over the real replica", () => {
         const stopFirst = first.subscribe(() => undefined);
         const socket = sockets[0] as HarnessSocket;
 
-        socket.open();
-
-        const subscribe = socket.frames().find((frame) => frame.type === "subscribe");
-
-        socket.receive({ cursor: 1, data: [{ id: "a", title: "list one" }], id: subscribe?.id, type: "data" });
+        answer(socket, [{ id: "a", title: "list one" }]);
         await client.whenLocalReady();
 
         expect(first.getSnapshot()).toStrictEqual([{ id: "a", title: "list one" }]);
@@ -181,18 +183,86 @@ describe("local source rows over the real replica", () => {
         const second = createLocalRows(client, { args: { list: 2 }, fn: LIST });
         const stopSecond = second.subscribe(() => undefined);
 
-        // Nothing has arrived for `{ list: 2 }` yet, and the table is still the first set's: the rows read are not this query's.
-        expect(second.getSnapshot()).toStrictEqual([{ id: "a", title: "list one" }]);
+        // The table still holds `{ list: 1 }`'s rows: none of them is an answer for `{ list: 2 }`.
+        expect(second.getSnapshot()).toBeUndefined();
 
-        const resubscribe = socket.frames().findLast((frame) => frame.type === "subscribe");
-
-        socket.receive({ cursor: 1, data: [{ id: "b", title: "list two" }], id: resubscribe?.id, type: "data" });
+        answer(socket, [{ id: "b", title: "list two" }]);
 
         // Its first frame replaces the table.
         expect(second.getSnapshot()).toStrictEqual([{ id: "b", title: "list two" }]);
         expect(second.getSnapshot()).toBe(second.getSnapshot());
 
         stopSecond();
+    });
+
+    it("reads the rows a query confirmed again after it was released, with the network down", async () => {
+        expect.assertions(2);
+
+        const { client, sockets } = connect();
+        const first = createLocalRows(client, { args: { list: 1 }, fn: LIST });
+        const stop = first.subscribe(() => undefined);
+
+        answer(sockets[0] as HarnessSocket, [{ id: "a", title: "list one" }]);
+        await client.whenLocalReady();
+        stop();
+
+        // A remount of the same query: no frame is needed, the retained rows are its own.
+        const again = createLocalRows(client, { args: { list: 1 }, fn: LIST });
+
+        expect(again.getSnapshot()).toStrictEqual([{ id: "a", title: "list one" }]);
+
+        // Another set reads nothing from them, before it subscribes or after.
+        const other = createLocalRows(client, { args: { list: 2 }, fn: LIST });
+
+        expect(other.getSnapshot()).toBeUndefined();
+    });
+
+    it("keeps each query's retained rows apart across a reload", async () => {
+        expect.assertions(3);
+
+        const store = memoryByteStore();
+        const { client, sockets } = connect(store);
+        const first = createLocalRows(client, { args: { list: 1 }, fn: LIST });
+        const stop = first.subscribe(() => undefined);
+
+        answer(sockets[0] as HarnessSocket, [{ id: "a", title: "list one" }]);
+        await client.whenLocalReady();
+        stop();
+        client.close();
+        await new Promise<void>((resolve) => {
+            queueMicrotask(resolve);
+        });
+
+        // The page was reloaded with no network: the file is all there is.
+        const { client: reloaded } = connect(store);
+
+        await reloaded.whenLocalReady();
+
+        expect(createLocalRows(reloaded, { args: { list: 1 }, fn: LIST }).getSnapshot()).toStrictEqual([{ id: "a", title: "list one" }]);
+        expect(createLocalRows(reloaded, { args: { list: 2 }, fn: LIST }).getSnapshot()).toBeUndefined();
+        expect(createLocalRows(reloaded, { args: { list: 1 }, fn: LIST, shardKey: "other" }).getSnapshot()).toBeUndefined();
+    });
+
+    it("gives a binding the replica will refuse nothing to read before it subscribes", async () => {
+        expect.assertions(3);
+
+        const { client, sockets } = connect();
+        const first = createLocalRows(client, { args: { list: 1 }, fn: LIST });
+        const stop = first.subscribe(() => undefined);
+
+        answer(sockets[0] as HarnessSocket, [{ id: "a", title: "list one" }]);
+        await client.whenLocalReady();
+
+        const refused = createLocalRows(client, { args: { list: 2 }, fn: LIST });
+
+        // The first render of a second binding reads before its `subscribe` is refused: the live owner's rows are not its own.
+        expect(refused.getSnapshot()).toBeUndefined();
+        expect(first.getSnapshot()).toStrictEqual([{ id: "a", title: "list one" }]);
+
+        // A different function whose name derives the same table is no owner either.
+        expect(createLocalRows(client, { args: { list: 1 }, fn: fnRef("todos:list") }).getSnapshot()).toBeUndefined();
+
+        stop();
     });
 
     it("reads no rows from a client built without a replica instead of throwing", () => {

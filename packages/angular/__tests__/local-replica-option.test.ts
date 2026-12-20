@@ -15,6 +15,7 @@ const fakePort = (): LocalReplicaPort => {
         reconcile: vi.fn<() => void>(),
         register: vi.fn<(key: string, functionRef: { __lunoraRef: string }, confirmedValue?: unknown) => void>(),
         release: vi.fn<(key: string) => void>(),
+        rows: vi.fn<LocalReplicaPort["rows"]>(),
         subscribe: vi.fn<(listener: () => void) => () => void>(() => () => undefined),
         whenReady: vi.fn<() => Promise<void>>(async () => undefined),
     };

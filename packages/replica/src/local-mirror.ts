@@ -79,6 +79,8 @@ const ensureMetaTable = (database: SqliteAdapter): void => {
 
 const SCHEMA_VERSION_META_KEY = "schema_version";
 const STAMP_META_KEY = "stamp";
+/** `owner:<table>` holds the key of the query whose confirmed frame the table's rows are. */
+const OWNER_META_PREFIX = "owner:";
 
 /**
  * Bump this when a change to `#ensureTableSchema`'s type-mapping makes
@@ -329,6 +331,26 @@ class LocalMirror {
     }
 
     /**
+     * The key of the query whose confirmed frame the rows of `table` are, or `undefined` when no frame has been
+     * applied to it, or one was interrupted. Stored in the mirror's meta table, so it persists with the rows.
+     */
+    public ownerOf(table: string): string | undefined {
+        return this.#db.query<{ value: string }>(`SELECT value FROM ${MIRROR_META_TABLE} WHERE key = ?`, [OWNER_META_PREFIX + table])[0]?.value;
+    }
+
+    /**
+     * Record whose frames the rows of `table` are (`undefined`: nobody's). Silent: the frame that changes the rows
+     * notifies `onChange` subscribers, and a reader woken by it must already find the owner it belongs to.
+     */
+    public setOwner(table: string, owner: string | undefined): void {
+        if (owner === undefined) {
+            this.#db.exec(`DELETE FROM ${MIRROR_META_TABLE} WHERE key = ?`, [OWNER_META_PREFIX + table]);
+        } else {
+            this.#db.exec(`INSERT OR REPLACE INTO ${MIRROR_META_TABLE} (key, value) VALUES (?, ?)`, [OWNER_META_PREFIX + table, owner]);
+        }
+    }
+
+    /**
      * Runs a query for a caller that must not change the mirror (the client's `localQuery`): one `SELECT`,
      * `WITH` or `VALUES` statement, run with the database held read-only. The statement check cannot see what a `WITH`
      * ends in (`WITH … DELETE`), `query_only` makes the engine refuse that, and no later statement can lift it because
@@ -481,6 +503,8 @@ class LocalMirror {
                 this.#db.exec(`DROP TABLE IF EXISTS ${escapeIdentifier_(name)}`);
             }
 
+            // The rows these named are gone with the tables.
+            this.#db.exec(`DELETE FROM ${MIRROR_META_TABLE} WHERE key LIKE ?`, [`${OWNER_META_PREFIX}%`]);
             this.#db.exec(`INSERT OR REPLACE INTO ${MIRROR_META_TABLE} (key, value) VALUES (?, ?)`, [SCHEMA_VERSION_META_KEY, String(MIRROR_SCHEMA_VERSION)]);
 
             if (stamp !== undefined) {

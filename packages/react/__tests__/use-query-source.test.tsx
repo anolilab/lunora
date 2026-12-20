@@ -68,7 +68,7 @@ describe("useQuery source", () => {
                 expect(text()).toBe(JSON.stringify(SERVER_ROWS));
             });
 
-            expect(mock.localQuery).not.toHaveBeenCalled();
+            expect(mock.localRows).not.toHaveBeenCalled();
             expect(mock.subscribeLocal).not.toHaveBeenCalled();
             expect(mock.replica.optIns).toHaveLength(0);
 
@@ -309,7 +309,7 @@ describe("useQuery source", () => {
                 expect(view).toContain("loading");
             }
 
-            expect(mock.localQuery).not.toHaveBeenCalled();
+            expect(mock.localRows).not.toHaveBeenCalled();
             expect(mock.subscribeLocal).not.toHaveBeenCalled();
             expect(mock.replica.optIns).toHaveLength(0);
         });
@@ -388,7 +388,7 @@ describe("useQuery source", () => {
                 </LunoraProvider>,
             );
 
-            const reads = mock.localQuery.mock.calls.length;
+            const reads = mock.localRows.mock.calls.length;
 
             // Unrelated re-renders, one of them a transition: the snapshot is cached until the replica notifies.
             view.rerender(
@@ -407,14 +407,14 @@ describe("useQuery source", () => {
                 });
             });
 
-            expect(mock.localQuery).toHaveBeenCalledTimes(reads);
+            expect(mock.localRows).toHaveBeenCalledTimes(reads);
 
             act(() => {
                 mock.replica.setRows("todos:list", [{ ...LOCAL_ROWS[0], title: "later" }]);
             });
 
             expect(text()).toContain("later");
-            expect(mock.localQuery).toHaveBeenCalledTimes(reads + 1);
+            expect(mock.localRows).toHaveBeenCalledTimes(reads + 1);
         });
 
         it("opts the new query in and releases the old one when the args change", () => {
@@ -539,7 +539,7 @@ describe("useQuery source", () => {
 
             expect(text()).toBe("loading");
             expect(mock.subscribe).not.toHaveBeenCalled();
-            expect(mock.localQuery).not.toHaveBeenCalled();
+            expect(mock.localRows).not.toHaveBeenCalled();
         });
     });
 });
