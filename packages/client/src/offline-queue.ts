@@ -377,9 +377,6 @@ class OfflineQueue {
 
         const restored: QueuedMutation[] = [];
         const dropped: { code: string; entry: QueuedMutation; message: string }[] = [];
-        // Ids already queued or already restored — a Set keeps the dedupe O(n)
-        // over durable stores that legitimately exceed `maxItems`.
-        const seen = new Set(this.items.map((item) => item.id));
         const droppedIds = new Set<string>();
         const drop = (mutation: PersistedMutation, code: string, message: string): void => {
             const { persistence } = this;
@@ -409,7 +406,14 @@ class OfflineQueue {
             }
         };
 
-        for (const { mutation, readable } of await this.unseal(persisted)) {
+        const queuedBefore = this.items.map((item) => item.id);
+        const unsealed = await this.unseal(persisted);
+        // Ids this session already holds, read only now: a write enqueued while the key was resolving is
+        // among them, and so is one a flush has since drained into `replayingIds`. A Set keeps the dedupe
+        // O(n) over durable stores that legitimately exceed `maxItems`.
+        const seen = new Set([...queuedBefore, ...this.items.map((item) => item.id), ...this.replayingIds.keys(), ...this.unsettled.keys()]);
+
+        for (const { mutation, readable } of unsealed) {
             if (seen.has(mutation.id)) {
                 continue;
             }

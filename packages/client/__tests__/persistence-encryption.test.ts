@@ -323,6 +323,44 @@ describe("offline queue encryption", () => {
         await expect(second.load()).resolves.toStrictEqual([]);
     });
 
+    it("restores a stored write once when the session enqueued the same id while the key was resolving", async () => {
+        expect.assertions(1);
+
+        const key = await generateKey();
+        const { store } = await writeThrough(key, mutation({ id: "m1" }));
+        let release!: () => void;
+        const slow = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        let keyAsked!: () => void;
+        const asked = new Promise<void>((resolve) => {
+            keyAsked = resolve;
+        });
+        const queue = new OfflineQueue(
+            {},
+            {
+                encryption: {
+                    getKey: async () => {
+                        keyAsked();
+                        await slow;
+
+                        return key;
+                    },
+                },
+                // Reads the sealed store; the live write's own append is swallowed so it cannot collide with the stored row.
+                persistence: { ...store, append: async () => undefined },
+            },
+        );
+        const restoring = queue.hydrate();
+
+        await asked;
+        queue.enqueue({ ...mutation({ id: "m1" }), reject: () => undefined, resolve: () => undefined });
+        release();
+        await restoring;
+
+        expect(queue.drain().map((item) => item.id)).toStrictEqual(["m1"]);
+    });
+
     it("asks the key provider once per hydrate, however many records it opens", async () => {
         expect.assertions(1);
 
