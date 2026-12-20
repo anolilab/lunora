@@ -1,3 +1,7 @@
+## @lunora/replica [1.0.0-alpha.250](https://github.com/anolilab/lunora/compare/@lunora/replica@1.0.0-alpha.249...@lunora/replica@1.0.0-alpha.250) (2026-12-20)
+
+- fix(replica): erase a retired partition through the byte store, not a session (#2003)
+
 ## @lunora/replica [1.0.0-alpha.249](https://github.com/anolilab/lunora/compare/@lunora/replica@1.0.0-alpha.248...@lunora/replica@1.0.0-alpha.249) (2026-12-20)
 
 - feat(client)!: read a persisted local replica through localQuery (#1984)
