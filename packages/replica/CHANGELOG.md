@@ -1,3 +1,7 @@
+## @lunora/replica [1.0.0-alpha.251](https://github.com/anolilab/lunora/compare/@lunora/replica@1.0.0-alpha.250...@lunora/replica@1.0.0-alpha.251) (2026-12-20)
+
+- fix(replica)!: stop a retired partition's rows surviving an erase, a failed open or a changed query (#2004)
+
 ## @lunora/replica [1.0.0-alpha.250](https://github.com/anolilab/lunora/compare/@lunora/replica@1.0.0-alpha.249...@lunora/replica@1.0.0-alpha.250) (2026-12-20)
 
 - fix(replica): erase a retired partition through the byte store, not a session (#2003)

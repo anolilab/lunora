@@ -1,3 +1,7 @@
+## @lunora/client [1.0.0-alpha.330](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.329...@lunora/client@1.0.0-alpha.330) (2026-12-20)
+
+- fix(replica)!: stop a retired partition's rows surviving an erase, a failed open or a changed query (#2004)
+
 ## @lunora/client [1.0.0-alpha.329](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.328...@lunora/client@1.0.0-alpha.329) (2026-12-20)
 
 - feat(client)!: read a persisted local replica through localQuery (#1984)
