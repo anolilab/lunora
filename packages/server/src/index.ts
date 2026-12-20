@@ -198,6 +198,7 @@ export type {
     OneRelation,
     RankIndexOptions,
     RelationBuilder,
+    SchemaColumns,
     TableBuilder,
     VectorIndexOptions,
     VectorizeOptions,

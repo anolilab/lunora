@@ -14,6 +14,7 @@ import { applyAdvisorPolicy } from "./advisor-floor";
 import { applySuppressions } from "./advisor-suppressions";
 import type { CallSites } from "./architecture";
 import { buildArchitecture, emitArchitectureModule } from "./architecture";
+import assertMaskPoliciesMatchSchema from "./assert-mask-policies-match-schema";
 import assertNoNamespaceCollisions from "./assert-namespace-collisions";
 import { createCodegenProject } from "./codegen-project";
 import { COMPANION_FILES } from "./companion";
@@ -656,6 +657,9 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
     // `maskMetadata()` override. Statically discovered from every
     // `.use(mask(...))` chain — never the masking closure.
     const maskMetadata = discoverMaskMetadata(project, lunoraDirectory);
+
+    // A mask keyed on a table or column the schema no longer holds covers nothing — the shape a rename leaves behind.
+    assertMaskPoliciesMatchSchema(schema, maskMetadata);
 
     // Fail closed (plan 208, Phase 1): a `defineShape` runs no procedure, so
     // masking never applies to its replicated rows — reject the combination

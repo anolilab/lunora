@@ -110,7 +110,7 @@ import type { ExplainLayer } from "../rls/explain-layers";
 import { tagExplainLayers } from "../rls/explain-layers";
 import type { AuthLike } from "../rls/middleware";
 import { indexRolePermissions, resolvePolicyAuth } from "../rls/middleware";
-import type { IndexFieldsByTable } from "../schema";
+import type { IndexFieldsByTable, SchemaColumns } from "../schema";
 import { tagMaskMiddleware } from "./policy-tag";
 import type { MaskColumns, MaskContext, MaskOptions, MaskPolicies } from "./types";
 
@@ -255,7 +255,15 @@ interface MaskDatabase {
     ) => Promise<{ continueCursor: null | string; isDone: boolean; nodes: { document: Record<string, unknown> }[] }>;
 
     relationWrites?: Readonly<Record<string, RelationWriteInfosLike>>;
+
     replace: (table: string, id: string, document: Record<string, unknown>) => Promise<void>;
+
+    /**
+     * The columns each table currently declares (see `@lunora/shard-engine`'s `DatabaseWriterLike.schemaColumns`).
+     * `mask()` refuses a policy naming a table or column that is not in it; a writer that lacks it leaves the policy
+     * names unchecked.
+     */
+    readonly schemaColumns?: SchemaColumns;
 }
 
 interface MaskContextIn {
@@ -1208,18 +1216,60 @@ const wrapDatabase = <Context>(
  * IMPORTANT: a mask is in scope only for procedures whose builder chain
  * includes this middleware — opt-in, never global (the same invariant as RLS).
  */
+
+/** Columns the engine adds to every row; they are not in a table's declared shape and are never renamed. */
+const SYSTEM_COLUMNS: ReadonlySet<string> = new Set(["_commitSeq", "_creationTime", "_id"]);
+
+/**
+ * SECURITY: a policy keyed on a name the schema does not hold covers nothing. After a `.renamedFrom()` rename the stored
+ * values moved to the new name, so a mask still written for the old one would return every value in the clear under the
+ * new one, with no error anywhere. Naming the unknown table or column here turns that silence into a refusal. The
+ * engine's own columns are not part of a table's shape and are never renamed, so they pass; a user column that merely
+ * starts with an underscore does not.
+ */
+const assertPoliciesMatchSchema = <Context>(perTable: ReadonlyMap<string, MaskColumns<Context>>, schemaColumns: SchemaColumns): void => {
+    for (const [tableName, columns] of perTable) {
+        const known = Object.hasOwn(schemaColumns, tableName) ? schemaColumns[tableName] : undefined;
+
+        if (known === undefined) {
+            throw new LunoraError(
+                "MASK_UNSUPPORTED",
+                `mask() has a policy for table "${tableName}", which the schema does not declare: values the policy was written for would be returned unmasked. If the table was renamed (\`.renamedFrom()\`), key the policy on its new name.`,
+            );
+        }
+
+        for (const column of Object.keys(columns)) {
+            if (!SYSTEM_COLUMNS.has(column) && !known.includes(column)) {
+                throw new LunoraError(
+                    "MASK_UNSUPPORTED",
+                    `mask() has a policy for column "${tableName}.${column}", which the schema does not declare: values the policy was written for would be returned unmasked. If the column was renamed (\`.renamedFrom()\`), key the policy on its new name.`,
+                );
+            }
+        }
+    }
+};
+
 const mask = <Context extends MaskContextIn = MaskContextIn>(
     policies: MaskPolicies<Context>,
     options: MaskOptions<Context> = {},
 ): PolicyMiddleware<Omit<Context, "db">> => {
     const perTable = new Map<string, MaskColumns<Context>>(Object.entries(policies));
     const rolePermissions = indexRolePermissions(options.roles);
+    // The writer shares one map per schema, so one successful check covers every later request on it.
+    const checkedAgainst = new WeakSet<object>();
 
     const middleware: PolicyMiddleware<Omit<Context, "db">> = async ({ ctx, next }) => {
         // The policies were typed against their own `Context`; the procedure
         // context is the runtime object they are evaluated with.
         const context = ctx as unknown as Context;
         const maskContext: MaskContext<Context> = { auth: await resolvePolicyAuth(context.auth ?? {}, rolePermissions), ctx: context };
+        const { schemaColumns } = context.db;
+
+        // Before `bypass`: a stale name is a defect whoever the caller is, and the one bypassing it is the one who would not notice.
+        if (schemaColumns !== undefined && !checkedAgainst.has(schemaColumns)) {
+            assertPoliciesMatchSchema(perTable, schemaColumns);
+            checkedAgainst.add(schemaColumns);
+        }
 
         // Procedure-wide escape hatch: a privileged caller sees raw values, so
         // we forward the unwrapped ctx untouched (no wrap, no facade rebind).

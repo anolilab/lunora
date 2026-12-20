@@ -455,6 +455,57 @@ export default defineSchema({
             );
         });
 
+        it("rejects a mask() policy keyed on a column or table the schema does not declare (a rename leaves it covering nothing)", () => {
+            expect.assertions(2);
+
+            writeFileSync(
+                join(workdir, "lunora", "userMask.ts"),
+                `
+                import { mask, query } from "@lunora/server";
+                export const listUsers = query.use(mask({ users: { ssnOld: "redact" } })).query(async ({ ctx }) => ctx.db.findMany("users"));
+            `,
+            );
+
+            expect(() => runCodegen({ projectRoot: workdir, wranglerQueueProducers: [] })).toThrow(
+                /column "users\.ssnOld", which the schema does not declare/u,
+            );
+
+            writeFileSync(
+                join(workdir, "lunora", "userMask.ts"),
+                `
+                import { mask, query } from "@lunora/server";
+                export const listUsers = query.use(mask({ people: { email: "redact" } })).query(async ({ ctx }) => ctx.db.findMany("users"));
+            `,
+            );
+
+            expect(() => runCodegen({ projectRoot: workdir, wranglerQueueProducers: [] })).toThrow(/table "people", which the schema does not declare/u);
+        });
+
+        it("does not reject a mask() on a column that comes from a spread field map", () => {
+            expect.assertions(1);
+
+            writeFileSync(
+                join(workdir, "lunora", "schema.ts"),
+                `import { defineSchema, defineTable, v } from "@lunora/server";
+
+                const audit = { createdBy: v.string() };
+
+                export const schema = defineSchema({ messages: defineTable({ body: v.string() }), users: defineTable({ ...audit, email: v.string() }) });
+
+                export default schema;
+                `,
+            );
+            writeFileSync(
+                join(workdir, "lunora", "userMask.ts"),
+                `
+                import { mask, query } from "@lunora/server";
+                export const listUsers = query.use(mask({ users: { createdBy: "redact" } })).query(async ({ ctx }) => ctx.db.findMany("users"));
+            `,
+            );
+
+            expect(() => runCodegen({ projectRoot: workdir, wranglerQueueProducers: [] })).not.toThrow();
+        });
+
         it("does not throw for a defineShape over a table no mask() chain touches", () => {
             expect.assertions(1);
 
