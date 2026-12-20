@@ -302,8 +302,13 @@ frame the client applies for the id (not one it drops while waiting for a replac
 an `error` for it without a hint, an unsubscribe, a socket close or open, or `close()` cancels it.
 A client that ignores the field delivers the error as before, so the subscription stays on it
 until, after the backoff window, a write lands in the ranges the query read, or the socket
-reconnects. The goldens are `subscriptionRetry` in `protocol/fixtures/ws-frames.json`; it is not
-yet required by `conformance-cases.json`: the Go, Ruby, Kotlin and Dart ports were written without
+reconnects. The same frame also answers a `subscribe` or `shape_subscribe` refused with
+`TOO_MANY_REQUESTS` for sending those frames faster than the socket's budget (protocol/README.md
+§5.1); that subscription is not registered on the shard, so a client that ignores the hint holds
+it dead until the socket reconnects. None of the eight ports retries a refused `shape_subscribe`
+(a shape view is never a query re-run), so a refused shape reports `onError` once and stays down
+until the socket reconnects. The goldens are
+`subscriptionRetry` in `protocol/fixtures/ws-frames.json`; it is not yet required by `conformance-cases.json`: the Go, Ruby, Kotlin and Dart ports were written without
 their toolchains, so the name is added once CI has run all eight suites green. Python, Ruby, Go,
 Rust, Java, Kotlin, Swift and Dart honour it through a pulled deadline: the client records one per
 subscription, `retry_due_subscriptions(now)` (Python, Ruby and Rust; Java and Kotlin

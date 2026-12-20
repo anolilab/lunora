@@ -493,6 +493,10 @@ const namedAdminFrameAllowed = (envelope: SubscriptionEnvelope): boolean => {
     );
 };
 
+/** The inbound frames that start server work (a handshake, a query run, a shape or stream open), and so draw from the per-socket frame bucket. */
+const isMeteredFrame = (envelope: SubscriptionEnvelope): boolean =>
+    envelope.type === "connect" || envelope.type === "subscribe" || envelope.type === "shape_subscribe" || envelope.type === "stream";
+
 /** An upgrade carrying an admin signal that no credential here accepted. */
 const refusesUnacceptedSignal = (request: Request, admitted: boolean): boolean => !admitted && request.headers.has(ADMIN_SIGNAL_HEADER);
 
@@ -2578,6 +2582,21 @@ abstract class ShardDO {
     protected static readonly WHISPER_RATE_PER_SEC = 25;
 
     /**
+     * Admission bucket for the frames that start server work: `connect`, `subscribe`,
+     * `shape_subscribe` and `stream`. Each `subscribe` runs the query handler, so a socket looping
+     * subscribe/unsubscribe is an unbounded query stream that the per-socket caps (held
+     * subscriptions, held streams) do not bound: they limit what is held, not how fast it churns.
+     * The burst sits above a full resubscribe of a socket at those caps (32 subscriptions, 8 streams,
+     * one connect), so a reconnect or a token change never trips it.
+     */
+    protected static readonly FRAME_RATE_BURST = 100;
+
+    protected static readonly FRAME_RATE_PER_SEC = 50;
+
+    /** The retry hint a refused frame carries. The client re-subscribes once after it, by which time the bucket has refilled. */
+    protected static readonly FRAME_RATE_RETRY_AFTER_MS = 1000;
+
+    /**
      * Set once the very first `__root__` warning has been emitted. Static so
      * a hot DO cannot spam the log on every write; the v0.1 lifetime of a DO
      * exceeds any reasonable cooldown so a single warning is sufficient. The
@@ -3330,6 +3349,9 @@ abstract class ShardDO {
 
     /** The room-join admission bucket, kept apart from `whisperBuckets` so message traffic cannot starve joins. */
     private readonly roomJoinBuckets = new WeakMap<ShardSocketLike, { last: number; tokens: number }>();
+
+    /** The admission bucket for subscribe-type frames (see {@link ShardDO.FRAME_RATE_BURST}); apart from the whisper buckets so neither starves the other. */
+    private readonly frameBuckets = new WeakMap<ShardSocketLike, { last: number; tokens: number }>();
 
     /**
      * The joins per socket and topic still awaiting their authorizer, as one marker until a leave. A leave
@@ -8709,6 +8731,23 @@ abstract class ShardDO {
                     type: "error",
                 }),
                 "control",
+            );
+
+            return;
+        }
+
+        // The frames that start server work are metered per socket, before any of it runs. `unsubscribe` is
+        // never refused: a refused one would leave a subscription held that the client believes is gone, and
+        // a flood of them is bounded because each is only useful after a subscribe that paid a token. A pending
+        // socket is not metered: its first frame proves the credential or closes it.
+        if (inboundAttachment.authenticated !== false && isMeteredFrame(envelope) && !this.allowMeteredFrame(ws)) {
+            this.sendSubscriptionError(
+                ws,
+                envelope.id,
+                "TOO_MANY_REQUESTS",
+                `this socket is sending ${envelope.type} frames faster than ${String(ShardDO.FRAME_RATE_PER_SEC)} per second; retry shortly`,
+                undefined,
+                ShardDO.FRAME_RATE_RETRY_AFTER_MS,
             );
 
             return;
@@ -20556,6 +20595,11 @@ abstract class ShardDO {
      */
     private allowRoomJoin(ws: ShardSocketLike): boolean {
         return takeToken(ws, this.roomJoinBuckets, ShardDO.WHISPER_RATE_BURST, ShardDO.WHISPER_RATE_PER_SEC);
+    }
+
+    /** Admission for a frame {@link isMeteredFrame} names, from its own per-socket bucket. */
+    private allowMeteredFrame(ws: ShardSocketLike): boolean {
+        return takeToken(ws, this.frameBuckets, ShardDO.FRAME_RATE_BURST, ShardDO.FRAME_RATE_PER_SEC);
     }
 
     /** Whether a client's wire-encoded payload is within the whisper size cap, in UTF-8 bytes. */
