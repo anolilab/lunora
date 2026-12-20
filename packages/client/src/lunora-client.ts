@@ -3864,6 +3864,7 @@ class LunoraClient {
 
         state.callbacks.add(subscriptionCallback);
         this.extendWarmWindow(state, options.keepWarmMs);
+        this.countMirror(state, options.mirror, 1);
 
         if (errorCallback) {
             state.errorCallbacks.add(errorCallback);
@@ -3920,6 +3921,8 @@ class LunoraClient {
             if (provenanceCallback) {
                 subscriptionState.provenanceCallbacks.delete(provenanceCallback);
             }
+
+            this.countMirror(subscriptionState, options.mirror, -1);
 
             if (subscriptionState.callbacks.size === 0) {
                 this.retireOrKeepWarm(subscriptionState);
@@ -10059,6 +10062,24 @@ class LunoraClient {
         this.replica?.confirmed(SubscriptionRegistry.keyOf(state), state.serverBase);
 
         return this.retiredIdentities === epoch && !this.closed;
+    }
+
+    /**
+     * A mirrored subscriber joined (`1`) or left (`-1`). The replica's table follows the opt-ins, not the network callbacks:
+     * when the last opt-in leaves while other subscribers stay, it is released so another argument set may mirror. When no
+     * subscriber stays, `dropSubscription` releases it, after the warm window.
+     */
+    private countMirror(state: SubscriptionState, mirror: boolean | undefined, change: 1 | -1): void {
+        if (mirror) {
+            const mirrors = (state.mirrors ?? 0) + change;
+
+            // eslint-disable-next-line no-param-reassign -- the count lives on the shared subscription state, as its other fields do
+            state.mirrors = mirrors;
+
+            if (mirrors === 0 && state.callbacks.size > 0) {
+                this.replica?.release(SubscriptionRegistry.keyOf(state));
+            }
+        }
     }
 
     /** Connect the replica storage to this client, refusing a port that lacks `reconcile` now rather than at its first frame. */

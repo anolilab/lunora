@@ -245,6 +245,34 @@ describe("localReplica port", () => {
         expect(port.release).toHaveBeenCalledWith(key);
     });
 
+    it("releases the replica's table when the last mirror opt-in leaves, though a network subscriber of the query stays", () => {
+        expect.assertions(5);
+
+        const { port, storage } = fakeStorage();
+        const { client, sockets } = newClient(storage);
+        const network = client.subscribe(LIST, {}, () => undefined);
+        const mirror = client.subscribe(LIST, {}, () => undefined, { mirror: true });
+        const key = port.register.mock.calls[0]?.[0] as string;
+
+        serverSends(sockets[0] as HarnessSocket, [{ id: "1" }]);
+        mirror();
+
+        // The table is no longer held for a query nobody reads locally: another argument set may take it.
+        expect(port.release).toHaveBeenCalledTimes(1);
+        expect(port.release).toHaveBeenCalledWith(key);
+
+        // The network subscription is untouched, and a later opt-in is handed the value it already confirmed.
+        client.subscribe(LIST, {}, () => undefined, { mirror: true });
+
+        expect(port.register).toHaveBeenLastCalledWith(key, LIST, [{ id: "1" }]);
+        expect(sockets[0]?.frames().filter((frame) => frame.type === "unsubscribe")).toHaveLength(0);
+
+        network();
+
+        // One release per opt-in that ended; a query the network leaves last is dropped without a second one here.
+        expect(port.release).toHaveBeenCalledTimes(1);
+    });
+
     it("hands over only the server's value: an optimistic write is not a confirmed frame", () => {
         expect.assertions(2);
 
