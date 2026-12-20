@@ -1,4 +1,5 @@
 import type { FunctionReference } from "@lunora/client";
+import type { QuerySource } from "@lunora/client/query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { startTransition, StrictMode, useDeferredValue } from "react";
@@ -6,7 +7,6 @@ import { hydrateRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
-import type { QuerySource } from "../../../shared/local-source";
 import { LunoraProvider } from "../src/lunora-provider";
 import useQuery from "../src/use-query";
 import { createReplicaMock } from "./mock-replica-client";

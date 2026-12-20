@@ -1,7 +1,7 @@
 import type { FunctionReference } from "@lunora/client";
+import type { LocalRowsOf } from "@lunora/client/query";
 import { describe, expect, expectTypeOf, it } from "vitest";
 
-import type { LocalRowsOf } from "../../../shared/local-source";
 import type useQuery from "../src/use-query";
 
 type Row = { done: boolean; id: string; meta: { tag: string }; note: string | null; title: string };

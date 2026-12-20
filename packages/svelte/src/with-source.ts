@@ -1,10 +1,10 @@
 import type { FunctionReference, LunoraClient } from "@lunora/client";
+import type { QuerySource } from "@lunora/client/query";
+import { resolveSourceValue, watchLocalRows } from "@lunora/client/query";
 import type { Readable } from "svelte/store";
 import { derived, readable } from "svelte/store";
 
 import { isBrowser } from "../../../shared/is-browser";
-import type { QuerySource } from "../../../shared/local-source";
-import { resolveSourceValue, watchLocalRows } from "../../../shared/local-source";
 import type { QueryStoreOptions } from "./query";
 import { subscribeReactiveArgs } from "./subscribe-reactive-args";
 

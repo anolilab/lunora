@@ -1,11 +1,11 @@
 "use client";
 
 import type { ArgsOf, FunctionReference, ReturnOf } from "@lunora/client";
+import type { QuerySource, QueryValue } from "@lunora/client/query";
+import { resolveSourceValue } from "@lunora/client/query";
 import { useQuery as useTanStackQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
-import type { QuerySource, QueryValue } from "../../../shared/local-source";
-import { resolveSourceValue } from "../../../shared/local-source";
 import { getSubscriptionRegistry, lunoraQueryKeyFromArgsKey } from "./cache";
 import { useLunora, useLunoraQueryClient } from "./lunora-provider";
 import useQuerySubscription from "./query-core";

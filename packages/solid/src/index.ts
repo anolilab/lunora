@@ -1,4 +1,3 @@
-export type { LocalRow, LocalRowsOf, LocalValue, QuerySource, QueryValue } from "../../../shared/local-source";
 export { LunoraContext, useLunora } from "./context";
 export type { ActionClient, ActionHandle } from "./create-action";
 export { createAction, createActionForClient } from "./create-action";
@@ -101,3 +100,4 @@ export type {
     SubscriptionErrorCallback,
     Unsubscribe,
 } from "@lunora/client";
+export type { LocalRow, LocalRowsOf, LocalValue, QuerySource, QueryValue } from "@lunora/client/query";

@@ -1,8 +1,8 @@
 import type { FunctionReference, LunoraClient } from "@lunora/client";
+import { resolveSourceValue, watchLocalRows } from "@lunora/client/query";
 import type { Accessor } from "solid-js";
 import { createSignal } from "solid-js";
 
-import { resolveSourceValue, watchLocalRows } from "../../../shared/local-source";
 import type { CreateQuerySourceOptions } from "./create-query";
 
 const noop = (): void => {};

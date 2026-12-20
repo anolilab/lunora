@@ -20,3 +20,5 @@ export type { LunoraQueryKey, LunoraQueryOptions } from "./query-options";
 export { lunoraQueryKey, lunoraQueryKeyFromArgsKey, lunoraQueryOptions } from "./query-options";
 export type { QuerySubscriptionOptions, QuerySubscriptionSinks, ResolvedArgs } from "./query-subscription";
 export { createQuerySubscription, SKIP, toSubscriptionError } from "./query-subscription";
+export type { LocalQuery, LocalRow, LocalRowsOf, LocalRowsStore, LocalSourceClient, LocalValue, QuerySource, QueryValue } from "./source";
+export { createLocalRows, INERT_LOCAL_ROWS, resolveSourceValue, watchLocalRows } from "./source";

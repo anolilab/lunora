@@ -1,6 +1,5 @@
 import type { SubscriptionErrorCallback } from "@lunora/client";
-
-import type { QuerySource } from "../../../shared/local-source";
+import type { QuerySource } from "@lunora/client/query";
 
 /** Options shared by the live-query composables. */
 export interface UseQueryOptions {
@@ -43,7 +42,6 @@ export interface UseQueryProvenanceOptions {
     shardKey?: string;
 }
 
-export type { LocalRow, LocalRowsOf, LocalValue, QuerySource, QueryValue } from "../../../shared/local-source";
 export {
     type ArgsOf,
     type FunctionReference,
@@ -60,3 +58,4 @@ export {
     type User,
 } from "@lunora/client";
 export { type PaginationResult, type PaginationStatus } from "@lunora/client/pagination";
+export type { LocalRow, LocalRowsOf, LocalValue, QuerySource, QueryValue } from "@lunora/client/query";

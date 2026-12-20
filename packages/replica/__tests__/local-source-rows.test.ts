@@ -1,10 +1,10 @@
 import type { FunctionReference } from "@lunora/client";
 import { LunoraClient } from "@lunora/client";
+import { createLocalRows } from "@lunora/client/query";
 import { encodeWire } from "@lunora/wire";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { createLocalRows } from "../../../shared/local-source";
 import { createBetterSqlite3Engine } from "../src/adapters/better-sqlite3";
 import { memoryByteStore } from "../src/storage/byte-stores";
 import { createSnapshotStorage } from "../src/storage/snapshot-storage";

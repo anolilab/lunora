@@ -1,10 +1,9 @@
 "use client";
 
 import type { FunctionReference, LunoraClient, SubscriptionErrorCallback } from "@lunora/client";
+import type { LocalRowsStore, QuerySource } from "@lunora/client/query";
+import { createLocalRows, INERT_LOCAL_ROWS } from "@lunora/client/query";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-
-import type { LocalRowsStore, QuerySource } from "../../../shared/local-source";
-import { createLocalRows, INERT_LOCAL_ROWS } from "../../../shared/local-source";
 
 interface LocalRowsHookInput {
     args: Record<string, unknown>;

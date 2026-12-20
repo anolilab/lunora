@@ -1,8 +1,8 @@
 import type { FunctionReference } from "@lunora/client";
+import type { LocalRowsOf } from "@lunora/client/query";
 import type { Readable } from "svelte/store";
 import { describe, expect, expectTypeOf, it } from "vitest";
 
-import type { LocalRowsOf } from "../../../shared/local-source";
 import type { QueryStoreOptions } from "../src/query";
 import { query } from "../src/query";
 import type { SubscriptionStoreOptions } from "../src/subscription";
