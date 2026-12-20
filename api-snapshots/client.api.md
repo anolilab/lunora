@@ -765,8 +765,8 @@ class LunoraClient {
         shardKey?: string;
     }): void;
     subscribe<F extends FunctionReference>(function_: F, args: ArgsOf<F>, callback: (data: ReturnOf<F>) => void, options?: {
-        mirror?: boolean;
         keepWarmMs?: number;
+        mirror?: boolean;
         onCheckpoint?: (watermark: SyncWatermark) => void;
         onError?: SubscriptionErrorCallback;
         onProvenance?: (provenance: QueryProvenance) => void;
@@ -836,8 +836,8 @@ interface LunoraClientOptions {
     fetch?: typeof fetch;
     heartbeatIntervalMs?: number;
     hydrateOnStart?: boolean;
-    localReplica?: LocalReplicaOptions;
     keepWarmMs?: number;
+    localReplica?: LocalReplicaOptions;
     maxWarmQueries?: number;
     offlineQueue?: OfflineQueueOptions;
     outbox?: OutboxSink;
