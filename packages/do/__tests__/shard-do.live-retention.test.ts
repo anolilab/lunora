@@ -635,6 +635,9 @@ describe("retained live topics", () => {
             await expect(statusOf(subscribe(shard, later.connectionId, {}, "alice"))).resolves.toBe(200);
         });
 
+        const revokeTopic = (shard: ShardDO, topic: string): Promise<Response> =>
+            shard.fetch(new Request("https://x/_lunora/live/revoke", { body: JSON.stringify({ stream: "s", topic, userId: "alice" }), method: "POST" }));
+
         it("ends the connection once it holds more revoked topics than a connection may follow", async () => {
             expect.assertions(1);
 
@@ -643,15 +646,71 @@ describe("retained live topics", () => {
 
             for (let topic = 0; topic <= 64; topic += 1) {
                 // eslint-disable-next-line no-await-in-loop -- each revoke lands before the next
-                await shard.fetch(
-                    new Request("https://x/_lunora/live/revoke", {
-                        body: JSON.stringify({ stream: "s", topic: `t${String(topic)}`, userId: "alice" }),
-                        method: "POST",
-                    }),
-                );
+                await revokeTopic(shard, `t${String(topic)}`);
             }
 
             await expect(reader.next()).rejects.toThrow("live stream ended");
+        });
+
+        it("delivers the revoked frame of the subscription that trips the cap before it ends the connection", async () => {
+            expect.assertions(2);
+
+            const shard = makeShard(RetainingShard);
+            const { connectionId, reader } = await connect(shard, "alice");
+
+            await subscribe(shard, connectionId, { subscriptionId: "last", topic: "t64" }, "alice");
+
+            for (let topic = 0; topic < 64; topic += 1) {
+                // eslint-disable-next-line no-await-in-loop -- each revoke lands before the next
+                await revokeTopic(shard, `t${String(topic)}`);
+            }
+
+            // The sixty-fifth revoke is the one that ends the connection, and it also ends a grant the client must be told about.
+            await revokeTopic(shard, "t64");
+
+            await expect(reader.next()).resolves.toMatchObject({ data: { subscriptionIds: ["last"], topic: "t64" }, event: "revoked" });
+            await expect(reader.next()).rejects.toThrow("live stream ended");
+        });
+
+        it("lets the member subscribe again on the same connection once the revoke is old enough that no subscribe it stopped is in flight", async () => {
+            expect.assertions(3);
+
+            const shard = makeShard(RetainingShard);
+
+            await publishAll(shard, ["history"]);
+
+            const { connectionId, reader } = await connect(shard, "alice");
+
+            await revokeFeed(shard, "alice");
+
+            await expect(statusOf(subscribe(shard, connectionId, {}, "alice"))).resolves.toBe(404);
+
+            // A minute is far past any control call the worker admitted before the revoke.
+            vi.setSystemTime(Date.now() + 61_000);
+
+            await expect(statusOf(subscribe(shard, connectionId, {}, "alice"))).resolves.toBe(200);
+            expect(textsOf(await reader.take(1))).toStrictEqual(["history"]);
+        });
+
+        it("counts only the revokes that are still recent toward the cap", async () => {
+            expect.assertions(1);
+
+            const shard = makeShard(RetainingShard);
+            const { connectionId, reader } = await connect(shard, "alice");
+
+            for (let topic = 0; topic < 64; topic += 1) {
+                // eslint-disable-next-line no-await-in-loop -- each revoke lands before the next
+                await revokeTopic(shard, `t${String(topic)}`);
+            }
+
+            vi.setSystemTime(Date.now() + 61_000);
+            await revokeTopic(shard, "t64");
+
+            // The sixty-four earlier marks have lapsed, so this is the connection's first live one and it stays open.
+            await subscribe(shard, connectionId, { subscriptionId: "sub-plain", topic: "plain" }, "alice");
+            await publish(shard, "still-open", "plain");
+
+            expect(textOf(await reader.next())).toBe("still-open");
         });
     });
 
@@ -951,6 +1010,9 @@ describe("retained live topics", () => {
     });
 
     describe("a replay too large for the connection's queue", () => {
+        // A message to another topic, as large as a publish may be, that arrives while the replay sits unread in the queue.
+        const AFTER = `after-${"z".repeat(3800)}`;
+
         // ~3.9 KB each: eighty of them are past the 256 KiB a connection may queue.
         const publishBig = (shard: RetainingShard): Promise<number[]> =>
             publishAll(
@@ -1005,6 +1067,57 @@ describe("retained live topics", () => {
             expect(live.length).toBeLessThan(80);
             // The newest ones, so the topic's newest message is the last one and the replay ends where the topic stands.
             expect(seqs.at(-1)).toBe(positions.at(-1));
+        });
+
+        it("leaves the connection room for what is published right after the replay, before its reader has drained", async () => {
+            expect.assertions(2);
+
+            const shard = makeShard(RetainingShard);
+
+            shard.retention = { maxAgeMs: 60 * 60_000, maxMessages: 200 };
+
+            await publishBig(shard);
+
+            const { connectionId, reader } = await connect(shard);
+
+            await subscribe(shard, connectionId, { subscriptionId: "sub-plain", topic: "plain" });
+            await subscribe(shard, connectionId, { topic: "big" });
+            // Nothing has been read yet: the replay is all in the queue when this lands. A message of an ordinary size must
+            // not end the connection, which a replay that took every free byte would.
+            await publish(shard, AFTER, "plain");
+
+            const seen = await readUntil(reader, AFTER);
+
+            expect(seen.length).toBeGreaterThan(0);
+            expect(seen.at(-1)?.event).toBe("synced");
+        });
+
+        it("still answers a second large retained topic on the same connection, rather than ending the connection", async () => {
+            expect.assertions(3);
+
+            const shard = makeShard(RetainingShard);
+
+            shard.retention = { maxAgeMs: 60 * 60_000, maxMessages: 200 };
+
+            await publishBig(shard);
+            await publishAll(
+                shard,
+                Array.from({ length: 80 }, (_, index) => `${String(index)}-${"y".repeat(3800)}`),
+                "feed",
+            );
+
+            const { connectionId, reader } = await connect(shard);
+
+            await expect(statusOf(subscribe(shard, connectionId, { subscriptionId: "sub-big", topic: "big" }))).resolves.toBe(200);
+            await expect(statusOf(subscribe(shard, connectionId, { subscriptionId: "sub-feed", topic: "feed" }))).resolves.toBe(200);
+
+            await subscribe(shard, connectionId, { subscriptionId: "sub-plain", topic: "plain" });
+            await publish(shard, AFTER, "plain");
+
+            // The connection is still open, and the second topic was replayed too: its newest messages came before the marker.
+            const seen = await readUntil(reader, AFTER);
+
+            expect(seen.filter((block) => block.event === "live" && block.data.topic === "feed").length).toBeGreaterThan(0);
         });
     });
 

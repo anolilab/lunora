@@ -2112,19 +2112,25 @@ interface LiveSubscriber {
     capacity: () => number;
     /** Ends the SSE response; used when the identity behind the connection expires. */
     close: () => void;
-    enqueue: (chunk: Uint8Array) => void;
+
+    /**
+     * Queue a chunk. `"ended"` when the connection could not take it (its queue is full, or it was already closed): it has been
+     * deregistered and closed, so the caller is writing to nothing.
+     */
+    enqueue: (chunk: Uint8Array) => "ended" | "queued";
     /** Epoch ms after which the connection's credential has lapsed, if it carries one. */
     expiresAt?: number;
     /** The client IP the runtime minted for this connection, when it had one; keys the per-client limit. */
     ip?: string;
 
     /**
-     * Topics (`stream` + topic keys) a revoke ended for this connection's user while no grant of this connection held them. An
-     * admitted subscribe still on its way to the shard would otherwise write its grant after the revoke and replay the topic's
-     * retained history; it is answered 404 instead, so the client reconnects and `onSubscribe` decides again. Lives and dies
-     * with the connection, which is what makes a member who is admitted again at ease on a new one.
+     * Topics (`stream` + topic keys) a revoke ended for this connection's user, each with the time its mark lapses. A subscribe that
+     * the worker admitted before the revoke may still be on its way to the shard, where it would write its grant after the revoke and
+     * replay the topic's retained history; while the mark lasts it is answered 404, so the client reconnects and `onSubscribe`
+     * decides again. A control call is in flight for seconds, so a mark lapses after {@link ShardDO.LIVE_REVOKE_MARK_TTL_MS}: a member
+     * who is admitted again is not refused for the rest of the connection.
      */
-    revokedKeys: Set<string>;
+    revokedKeys: Map<string, number>;
     /** The follow each subscription named, so a subscribe for a topic the connection already follows can tell a repeat of that follow from a new one. */
     subscriptionFollows: Map<string, number | undefined>;
     subscriptions: Map<string, string>;
@@ -2143,6 +2149,66 @@ const newestFitting = (frames: Uint8Array[], reserved: number, capacity: number)
     }
 
     return frames.slice(start);
+};
+
+/**
+ * The share of a connection's free queue one replay may fill. A replay that took every free byte would end the connection on the
+ * next frame of any topic, so it leaves room for what is published while its reader catches up; a second replay on the same
+ * connection then gets half of what the first left.
+ */
+const LIVE_REPLAY_QUEUE_SHARE = 0.5;
+
+/**
+ * The frames a replay writes (ending with `synced`, which the caller adds), or `undefined` when it must be a gap instead. A subscriber
+ * with a cursor gets everything after it or nothing; one without gets the newest messages that fit.
+ */
+const planReplay = (all: Uint8Array[], synced: Uint8Array, since: number | undefined, capacity: number): Uint8Array[] | undefined => {
+    const budget = Math.floor(capacity * LIVE_REPLAY_QUEUE_SHARE);
+    const frames = since === undefined ? newestFitting(all, synced.byteLength, budget) : all;
+
+    return frames.reduce((total, frame) => total + frame.byteLength, synced.byteLength) <= budget ? frames : undefined;
+};
+
+/** Whether `subscriber` already holds a subscription to `key` that is this follow, or any follow when the subscribe names none. */
+const isFollowHeld = (subscriber: LiveSubscriber, key: string, follow: number | undefined): boolean =>
+    [...subscriber.subscriptions].some(([id, held]) => held === key && (follow === undefined || subscriber.subscriptionFollows.get(id) === follow));
+
+/** Whether a revoke of `key` on this connection still refuses a subscribe at `now`; a lapsed mark is dropped. */
+const revokeMarkHolds = (subscriber: LiveSubscriber, key: string, now: number): boolean => {
+    const lapsesAt = subscriber.revokedKeys.get(key);
+
+    if (lapsesAt !== undefined && lapsesAt <= now) {
+        subscriber.revokedKeys.delete(key);
+
+        return false;
+    }
+
+    return lapsesAt !== undefined;
+};
+
+/**
+ * Take `key` off an SSE connection of a revoked user: its grants for the topic are removed, and the topic is remembered as revoked
+ * for `markTtlMs` whether or not the connection held one, because the subscribe the revoke has to stop is the one that has none
+ * yet. Marks that have lapsed are dropped here, so only recent revokes count toward the cap `revokeLiveLocal` enforces.
+ * @returns the ids of the subscriptions that were ended
+ */
+const endConnectionLiveGrants = (subscriber: LiveSubscriber, key: string, now: number, markTtlMs: number): string[] => {
+    for (const [markedKey, lapsesAt] of subscriber.revokedKeys) {
+        if (lapsesAt <= now) {
+            subscriber.revokedKeys.delete(markedKey);
+        }
+    }
+
+    subscriber.revokedKeys.set(key, now + markTtlMs);
+
+    const ended = [...subscriber.subscriptions].filter(([, subscribedKey]) => subscribedKey === key).map(([id]) => id);
+
+    for (const id of ended) {
+        subscriber.subscriptions.delete(id);
+        subscriber.subscriptionFollows.delete(id);
+    }
+
+    return ended;
 };
 
 /** A validated live control request, or the 400/404 response that refuses it. */
@@ -2796,6 +2862,9 @@ abstract class ShardDO {
      * one.
      */
     protected static readonly MAX_LIVE_TOPICS_PER_CONNECTION = 64;
+
+    /** How long a revoke refuses a subscribe for its topic on a connection: well past the time a control call the worker admitted can be in flight. */
+    protected static readonly LIVE_REVOKE_MARK_TTL_MS = 60_000;
 
     /**
      * Per-WebSocket cap on live grants. A grant is a `liveGrants` entry in the 16 KiB
@@ -22064,12 +22133,10 @@ abstract class ShardDO {
             close: () => {
                 /* replaced below once the stream controller exists */
             },
-            enqueue: () => {
-                /* replaced below once the stream controller exists */
-            },
+            enqueue: () => "ended",
             ...(expiresAt === undefined ? {} : { expiresAt }),
             ...(ip === undefined ? {} : { ip }),
-            revokedKeys: new Set<string>(),
+            revokedKeys: new Map<string, number>(),
             subscriptionFollows: new Map<string, number | undefined>(),
             subscriptions: new Map<string, string>(),
             userId,
@@ -22111,13 +22178,16 @@ abstract class ShardDO {
                             this.liveSubscribers.delete(connectionId);
                             subscriber.close();
 
-                            return;
+                            return "ended";
                         }
 
                         try {
                             controller.enqueue(chunk);
+
+                            return "queued";
                         } catch {
                             // Stream already closed by a concurrent disconnect.
+                            return "ended";
                         }
                     };
                     // An initial comment flushes the response headers (including the
@@ -22204,15 +22274,23 @@ abstract class ShardDO {
         }
 
         if (action === "subscribe") {
-            return this.grantLiveSubscribe(subscriber, connectionId, {
-                callerExpiry: decodeIdentityExpiryHeader(request.headers.get("x-lunora-identity-exp")),
-                follow,
-                key,
-                retention,
-                since,
-                subscriptionId,
-                topic,
-            });
+            const grant = (): Response =>
+                this.grantLiveSubscribe(subscriber, connectionId, {
+                    callerExpiry: decodeIdentityExpiryHeader(request.headers.get("x-lunora-identity-exp")),
+                    follow,
+                    key,
+                    retention,
+                    since,
+                    subscriptionId,
+                    topic,
+                });
+            const { shardHost } = this;
+
+            // The replay reads the topic's log from SQL: behind the host's read gate on a host without an input gate (see
+            // `publishBehindGate`). The grant checks everything it depends on again inside the gate, since it may have waited.
+            return retention !== undefined && retention !== null && shardHost.runShared !== undefined
+                ? shardHost.runShared(() => Promise.resolve(grant()))
+                : grant();
         }
 
         if (action === "unsubscribe") {
@@ -22244,6 +22322,12 @@ abstract class ShardDO {
         },
     ): Response {
         const { callerExpiry, follow, key, retention, since, subscriptionId, topic } = call;
+
+        // A grant that waited at the read gate may find its connection gone.
+        if (this.liveSubscribers.get(connectionId) !== subscriber) {
+            return jsonResponse({ error: { code: "LIVE_CONNECTION_NOT_FOUND", message: "no such live connection" } }, 404);
+        }
+
         const refusal = refuseLiveSubscribe(subscriber, subscriptionId, key, callerExpiry, ShardDO.MAX_LIVE_TOPICS_PER_CONNECTION);
 
         if (refusal !== undefined) {
@@ -22252,7 +22336,7 @@ abstract class ShardDO {
 
         // Admitted before a revoke of this user and topic, and arriving after it: the revoke found no grant to end, and a replay now
         // would hand the topic's history to a member who no longer has access.
-        if (subscriber.revokedKeys.has(key)) {
+        if (revokeMarkHolds(subscriber, key, Date.now())) {
             return jsonResponse(
                 { error: { code: "LIVE_CONNECTION_NOT_FOUND", message: "access to this topic was revoked; reconnect to subscribe again" } },
                 404,
@@ -22260,12 +22344,16 @@ abstract class ShardDO {
         }
 
         // Caught up before the grant is recorded, so a log that cannot be read fails the subscribe instead of leaving a
-        // registered subscription that was never caught up.
-        this.catchUpLiveSubscriber(subscriber, { follow, key, retention, since, topic });
-
-        // A connection whose queue could not take even the gap frame ended itself and left the map, with neither `synced` nor
-        // `gap` sent. Acknowledging that would tell the client it is caught up; 404 is what it reads as "reconnect and ask again".
-        if (this.liveSubscribers.get(connectionId) !== subscriber) {
+        // registered subscription that was never caught up. Another handle of the follow the connection already holds needs no replay:
+        // the first one's reached every handler. A new follow does, even while the one it replaces is still granted (its unsubscribe may
+        // not have arrived, or may never). A connection whose queue could not take even the gap frame ended itself with neither `synced`
+        // nor `gap` sent: acknowledging that would tell the client it is caught up, and 404 reads as "reconnect and ask again".
+        if (
+            retention !== undefined &&
+            retention !== null &&
+            !isFollowHeld(subscriber, key, follow) &&
+            !this.replayLiveTopic(subscriber, { follow, key, since, topic }, retention)
+        ) {
             return jsonResponse({ error: { code: "LIVE_CONNECTION_NOT_FOUND", message: "no such live connection" } }, 404);
         }
 
@@ -22284,26 +22372,6 @@ abstract class ShardDO {
     }
 
     /**
-     * Replay a retained topic to a connection that is about to follow it. A topic that keeps nothing, and one the connection
-     * already follows (this id again, or another id on it), replay nothing: the client dispatches by topic, so the first
-     * subscription's replay already reached every handler.
-     */
-    private catchUpLiveSubscriber(
-        subscriber: LiveSubscriber,
-        call: { follow: number | undefined; key: string; retention: ResolvedLiveRetention | null | undefined; since: number | undefined; topic: string },
-    ): void {
-        // Another handle of the follow the connection already holds needs no replay: the first one's reached every handler. A new
-        // follow does, even while the one it replaces is still granted (its unsubscribe may not have arrived, or may never).
-        const held = [...subscriber.subscriptions].some(
-            ([id, key]) => key === call.key && (call.follow === undefined || subscriber.subscriptionFollows.get(id) === call.follow),
-        );
-
-        if (call.retention !== undefined && call.retention !== null && !held) {
-            this.replayLiveTopic(subscriber, { follow: call.follow, key: call.key, since: call.since, topic: call.topic }, call.retention);
-        }
-    }
-
-    /**
      * Catch a connection up on a retained topic it has just been subscribed to, from the position `since` or from the
      * start of the window. Runs in the same synchronous step that registered the subscription, so a publish cannot fall
      * between the replay and the live stream: it lands before (and is replayed, not delivered) or after (and is delivered,
@@ -22313,36 +22381,36 @@ abstract class ShardDO {
      * call reached the shard, and the topic's whole retained history goes to whoever it admits. A revoke that ran after that
      * verdict is the one thing the shard knows about: {@link LiveSubscriber.revokedKeys} refuses the subscribe before it gets here.
      *
-     * Overrunning the connection's queue closes the connection, so a replay is sized to it first. A subscriber with a cursor
-     * gets all of what it missed or a gap: a delta that does not fit is a gap, since a client acting on a partial history would
-     * miss messages without knowing. A subscriber with no cursor asked for "what is retained", and gets the newest of it that
-     * fits. A cursor the log cannot continue from is a gap too, and a client told of one refetches state.
+     * Overrunning the connection's queue closes the connection, so a replay is sized to it first (see {@link planReplay}). A
+     * subscriber with a cursor gets all of what it missed or a gap: a delta that does not fit is a gap, since a client acting on a
+     * partial history would miss messages without knowing. A subscriber with no cursor asked for "what is retained", and gets the
+     * newest of it that fits, with no sign that older ones were left out. A cursor the log cannot continue from is a gap too, and a
+     * client told of one refetches state.
+     * @returns `false` when the connection ended while the replay was written, which the caller answers 404
      */
     private replayLiveTopic(
         subscriber: LiveSubscriber,
         { follow, key, since, topic }: { follow: number | undefined; key: string; since: number | undefined; topic: string },
         retention: ResolvedLiveRetention,
-    ): void {
+    ): boolean {
         const encoder = new TextEncoder();
         const replay = this.liveTopicLog.read(key, since, retention);
 
         if (replay.outcome === "ok") {
             const synced = encoder.encode(encodeLiveSyncedFrame(topic, replay.latest, follow));
-            const all = replay.messages.map((message) => encoder.encode(encodeLiveFrame(topic, message.dataJson, message.seq)));
-            const frames = since === undefined ? newestFitting(all, synced.byteLength, subscriber.capacity()) : all;
+            const frames = planReplay(
+                replay.messages.map((message) => encoder.encode(encodeLiveFrame(topic, message.dataJson, message.seq))),
+                synced,
+                since,
+                subscriber.capacity(),
+            );
 
-            if (frames.reduce((total, frame) => total + frame.byteLength, synced.byteLength) <= subscriber.capacity()) {
-                for (const frame of frames) {
-                    subscriber.enqueue(frame);
-                }
-
-                subscriber.enqueue(synced);
-
-                return;
+            if (frames !== undefined) {
+                return [...frames, synced].every((frame) => subscriber.enqueue(frame) === "queued");
             }
         }
 
-        subscriber.enqueue(encoder.encode(encodeLiveGapFrame(topic, replay.latest, follow)));
+        return subscriber.enqueue(encoder.encode(encodeLiveGapFrame(topic, replay.latest, follow))) === "queued";
     }
 
     /**
@@ -22448,7 +22516,20 @@ abstract class ShardDO {
 
         const loading = this.loadLiveStream(stream);
 
-        return loading === undefined ? this.publishLiveEvent(stream, topic, wireData) : loading.then(() => this.publishLiveEvent(stream, topic, wireData));
+        return loading === undefined ? this.publishBehindGate(stream, topic, wireData) : loading.then(() => this.publishBehindGate(stream, topic, wireData));
+    }
+
+    /**
+     * A publish to a topic that keeps messages writes the shard's SQL. A host with no input gate (Node) refuses SQL from another task
+     * while a transaction is open, so the write waits for the host's read gate instead, the way a query does; a host with an input
+     * gate already holds the publish back, and a topic that keeps nothing touches no SQL. Only the gated path yields.
+     */
+    private publishBehindGate(stream: string, topic: string, wireData: unknown): number | Promise<number> {
+        const { shardHost } = this;
+
+        return shardHost.runShared !== undefined && this.liveRetention(stream, topic) !== undefined
+            ? shardHost.runShared(() => Promise.resolve(this.publishLiveEvent(stream, topic, wireData)))
+            : this.publishLiveEvent(stream, topic, wireData);
     }
 
     /**
@@ -22551,34 +22632,9 @@ abstract class ShardDO {
     }
 
     /**
-     * Take `key` off an SSE connection of a revoked user: its grants for the topic are removed, and the topic is remembered as
-     * revoked whether or not the connection held one, because the subscribe the revoke has to stop is the one that has none yet.
-     * A connection that has seen more revokes than it may follow topics ends, so the marks stay bounded: its client reconnects,
-     * and `onSubscribe` decides again for every topic it still wants.
-     * @returns the ids of the subscriptions that were ended
-     */
-    private endConnectionLiveGrants(connectionId: string, subscriber: LiveSubscriber, key: string): string[] {
-        subscriber.revokedKeys.add(key);
-
-        const ended = [...subscriber.subscriptions].filter(([, subscribedKey]) => subscribedKey === key).map(([id]) => id);
-
-        for (const id of ended) {
-            subscriber.subscriptions.delete(id);
-            subscriber.subscriptionFollows.delete(id);
-        }
-
-        if (subscriber.revokedKeys.size > ShardDO.MAX_LIVE_TOPICS_PER_CONNECTION) {
-            this.liveSubscribers.delete(connectionId);
-            subscriber.close();
-        }
-
-        return ended;
-    }
-
-    /**
      * End `userId`'s subscriptions to `call.key` on THIS DO and tell each connection which of its
-     * subscriptions ended; the connection itself stays open for its other topics, until it has seen more revokes than it may
-     * follow topics (see {@link ShardDO.endConnectionLiveGrants}).
+     * subscriptions ended; the connection itself stays open for its other topics, until it has seen more recent revokes than it may
+     * follow topics.
      *
      * Each entry is removed before its frame is queued, so no publish can run between the two and
      * still reach a subscription the caller has already been told ended.
@@ -22596,11 +22652,19 @@ abstract class ShardDO {
                 continue;
             }
 
-            const ended = this.endConnectionLiveGrants(connectionId, subscriber, key);
+            const ended = endConnectionLiveGrants(subscriber, key, Date.now(), ShardDO.LIVE_REVOKE_MARK_TTL_MS);
 
             if (ended.length > 0) {
                 subscriber.enqueue(new TextEncoder().encode(encodeLiveRevokedFrame(revocation(ended))));
                 revoked += ended.length;
+            }
+
+            // After the frame: the client is told which subscriptions ended before the connection does. A connection that has seen
+            // more recent revokes than it may follow topics ends, so the marks stay bounded: its client reconnects, and `onSubscribe`
+            // decides again for every topic it still wants.
+            if (subscriber.revokedKeys.size > ShardDO.MAX_LIVE_TOPICS_PER_CONNECTION) {
+                this.liveSubscribers.delete(connectionId);
+                subscriber.close();
             }
         }
 
