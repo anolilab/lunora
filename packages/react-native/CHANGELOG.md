@@ -1,3 +1,7 @@
+## @lunora/react-native [1.0.0-alpha.265](https://github.com/anolilab/lunora/compare/@lunora/react-native@1.0.0-alpha.264...@lunora/react-native@1.0.0-alpha.265) (2026-12-20)
+
+- feat(client): encrypt the persisted offline outbox and read cache at rest (#1991)
+
 ## @lunora/react-native [1.0.0-alpha.264](https://github.com/anolilab/lunora/compare/@lunora/react-native@1.0.0-alpha.263...@lunora/react-native@1.0.0-alpha.264) (2026-12-20)
 
 - feat(client): let a live query report loading, cached or complete (#1990)
