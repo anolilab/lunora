@@ -15,7 +15,7 @@
  * proves origin, and the security markers (`platformAdmin`, `defineIdentityGuard`)
  * use it for that reason.
  */
-import type { CallExpression, Identifier, Node, SourceFile } from "ts-morph";
+import type { CallExpression, ExportDeclaration, Identifier, Node, SourceFile } from "ts-morph";
 import { Node as TsNode } from "ts-morph";
 
 import { isServerPackageModule, isServerSurfaceModule } from "../module-specifiers";
@@ -190,6 +190,12 @@ const callsServerFactory = (call: CallExpression, exportName: string): boolean =
 /** How far a chain of re-exports through the project's own modules is followed. */
 const MAX_REEXPORT_HOPS = 4;
 
+/** Whether `sourceFile` declares and exports `name` itself (`export const`, `export function`, `export class`), as opposed to re-exporting it. */
+const declaresExport = (sourceFile: SourceFile, name: string): boolean =>
+    sourceFile.getVariableDeclaration(name)?.isExported() === true ||
+    sourceFile.getFunction(name)?.isExported() === true ||
+    sourceFile.getClass(name)?.isExported() === true;
+
 /**
  * Whether the module `sourceFile` exports `exportedName` as the factory `exportName` of a module `accepts` names:
  * by re-exporting it (`export { x } from`, `export * from`), or by exporting an import of it (`import { x } from
@@ -206,26 +212,46 @@ const exportsFactory = (
         return false;
     }
 
-    return sourceFile.getExportDeclarations().some((declaration) => {
+    const reaches = (declaration: ExportDeclaration, name: string): boolean => {
         const specifier = declaration.getModuleSpecifierValue();
-        const forwarded = declaration.getModuleSpecifierSourceFile();
-        const reaches = (name: string): boolean => {
-            if (specifier === undefined) {
-                // eslint-disable-next-line @typescript-eslint/no-use-before-define -- mutual recursion with `bindsFactory`: a local export names a binding of this file
-                return bindsFactory(sourceFile, name, exportName, accepts, hops + 1);
-            }
 
-            return accepts(specifier) ? name === exportName : forwarded !== undefined && exportsFactory(forwarded, name, exportName, accepts, hops + 1);
-        };
-        const named = declaration.getNamedExports();
-
-        // `export * from` passes every name through unchanged.
-        if (named.length === 0) {
-            return specifier !== undefined && declaration.getNamespaceExport() === undefined && reaches(exportedName);
+        if (specifier === undefined) {
+            // eslint-disable-next-line @typescript-eslint/no-use-before-define -- mutual recursion with `bindsFactory`: a local export names a binding of this file
+            return bindsFactory(sourceFile, name, exportName, accepts, hops + 1);
         }
 
-        return named.some((exported) => (exported.getAliasNode()?.getText() ?? exported.getName()) === exportedName && reaches(exported.getName()));
-    });
+        const forwarded = declaration.getModuleSpecifierSourceFile();
+
+        return accepts(specifier) ? name === exportName : forwarded !== undefined && exportsFactory(forwarded, name, exportName, accepts, hops + 1);
+    };
+    const declarations = sourceFile.getExportDeclarations();
+    let supplied = false;
+
+    for (const declaration of declarations) {
+        for (const exported of declaration.getNamedExports()) {
+            if ((exported.getAliasNode()?.getText() ?? exported.getName()) === exportedName) {
+                supplied = true;
+
+                if (reaches(declaration, exported.getName())) {
+                    return true;
+                }
+            }
+        }
+    }
+
+    // A name this module exports itself, by `export { x }` or by declaring it, shadows a star export of the same name.
+    if (supplied || declaresExport(sourceFile, exportedName)) {
+        return false;
+    }
+
+    // `export * from` passes every name through unchanged.
+    return declarations.some(
+        (declaration) =>
+            declaration.getNamedExports().length === 0 &&
+            declaration.getModuleSpecifierValue() !== undefined &&
+            declaration.getNamespaceExport() === undefined &&
+            reaches(declaration, exportedName),
+    );
 };
 
 /** Whether `localName`, a binding of `sourceFile`, is the factory `exportName` of a module `accepts` names: imported from it, or from one of the project's own modules that re-exports it. */
@@ -268,20 +294,26 @@ const callsPackageFactory = (call: CallExpression, exportName: string, accepts: 
         return bindsFactory(sourceFile, callee.getText(), exportName, accepts, 0);
     }
 
-    if (!TsNode.isPropertyAccessExpression(callee) || callee.getName() !== exportName) {
+    if (!TsNode.isPropertyAccessExpression(callee)) {
         return false;
     }
 
     const namespace = callee.getExpression().getText();
+    const member = callee.getName();
 
     return sourceFile.getImportDeclarations().some((declaration) => {
         if (declaration.getNamespaceImport()?.getText() !== namespace) {
             return false;
         }
 
+        // The package itself exports the factory under its own name; the project's barrel may have renamed it.
+        if (accepts(declaration.getModuleSpecifierValue())) {
+            return member === exportName;
+        }
+
         const forwarded = declaration.getModuleSpecifierSourceFile();
 
-        return accepts(declaration.getModuleSpecifierValue()) || (forwarded !== undefined && exportsFactory(forwarded, exportName, exportName, accepts, 1));
+        return forwarded !== undefined && exportsFactory(forwarded, member, exportName, accepts, 1);
     });
 };
 

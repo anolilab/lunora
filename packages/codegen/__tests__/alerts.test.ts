@@ -134,6 +134,27 @@ describe("alerts gating", () => {
             'import { defineAlerts } from "./helpers.js";\n\nexport default defineAlerts();\n',
             { "helpers.ts": "export const defineAlerts = () => ({ message: 'ok' });\n" },
         ],
+        [
+            "a name the barrel exports explicitly and also star-exports from the package",
+            'import { defineAlerts } from "./observe.js";\n\nexport default defineAlerts();\n',
+            {
+                "factory.ts": "export const appFactory = () => ({ message: 'ok' });\n",
+                "observe.ts": 'export * from "@lunora/observability";\nexport { appFactory as defineAlerts } from "./factory.js";\n',
+            },
+        ],
+        [
+            "a name the barrel declares itself and also star-exports from the package",
+            'import { defineAlerts } from "./observe.js";\n\nexport default defineAlerts();\n',
+            { "observe.ts": "export * from \"@lunora/observability\";\nexport const defineAlerts = () => ({ message: 'ok' });\n" },
+        ],
+        [
+            "a namespace member the barrel exports explicitly and also star-exports from the package",
+            'import * as obs from "./observe.js";\n\nexport default obs.defineAlerts();\n',
+            {
+                "factory.ts": "export const appFactory = () => ({ message: 'ok' });\n",
+                "observe.ts": 'export * from "@lunora/observability";\nexport { appFactory as defineAlerts } from "./factory.js";\n',
+            },
+        ],
     ])(
         "does not wire a default export that calls %s named defineAlerts",
         (_label, body, modules) => {
@@ -173,6 +194,16 @@ describe("alerts gating", () => {
             "a barrel that exports it under another name",
             'import { alerts } from "./observe.js";\n\nexport default alerts({ rules: [] });\n',
             { "observe.ts": 'import { defineAlerts as alerts } from "lunorash/observability";\n\nexport { alerts };\n' },
+        ],
+        [
+            "a barrel that only star-exports the package",
+            'import { defineAlerts } from "./observe.js";\n\nexport default defineAlerts({ rules: [] });\n',
+            { "observe.ts": 'export * from "@lunora/observability";\n' },
+        ],
+        [
+            "a namespace import of a barrel that renames it",
+            'import * as obs from "./observe.js";\n\nexport default obs.configure({ rules: [] });\n',
+            { "observe.ts": 'export { defineAlerts as configure } from "@lunora/observability";\n' },
         ],
     ])(
         "wires a defineAlerts reached through %s",
