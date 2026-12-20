@@ -339,17 +339,15 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
     };
 
     const dispatchGap = (topic: string): void => {
-        for (const entry of subscriptions.values()) {
-            if (entry.topic !== topic) {
-                continue;
-            }
+        // A snapshot: a listener that releases its handle and follows the topic again adds a registration to the live map, and
+        // iterating that would visit it, and call it again, forever. A follow made during this dispatch is told nothing.
+        const listeners = [...subscriptions.values()].filter((entry) => entry.topic === topic).flatMap((entry) => [...entry.gaps]);
 
-            for (const listener of entry.gaps) {
-                try {
-                    listener({ topic });
-                } catch {
-                    // A user handler threw; keep telling its siblings.
-                }
+        for (const listener of listeners) {
+            try {
+                listener({ topic });
+            } catch {
+                // A user handler threw; keep telling its siblings.
             }
         }
     };

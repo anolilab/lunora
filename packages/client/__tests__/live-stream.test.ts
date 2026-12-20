@@ -1678,6 +1678,43 @@ describe("connectLiveStream retained topics", () => {
         live.close();
     });
 
+    it("tells each gap listener once, even when one releases its handle and follows the topic again", async () => {
+        expect.assertions(2);
+
+        const { controls, fetchImpl, streams } = setup();
+        const live = connectLiveStream("https://x/live/posts/connect", { fetch: fetchImpl });
+
+        await live.ready;
+
+        let calls = 0;
+        let off = (): void => undefined;
+        const follow = (): void => {
+            off = live.subscribe({
+                id: "s1",
+                onGap: () => {
+                    calls += 1;
+
+                    // Bounded, so a loop that visits the new registration fails here instead of hanging the run.
+                    if (calls < 5) {
+                        off();
+                        follow();
+                    }
+                },
+                topic: "feed",
+            });
+        };
+
+        follow();
+        await flush();
+        streams[0]?.send(positionFrame("gap", "feed", 20));
+        await flush();
+
+        expect(calls).toBe(1);
+        expect(controls.filter((call) => call.action === "subscribe")).toHaveLength(2);
+
+        live.close();
+    });
+
     it("sends no cursor, and delivers as before, for a topic that keeps nothing", async () => {
         expect.assertions(3);
 
