@@ -70,7 +70,8 @@ interface LiveStreamEvent {
 
 /**
  * A retained topic could not catch this subscription up: its cursor is older than what the topic still holds, or newer than
- * anything published, or the replay was too large to send. Messages were missed, so refetch whatever state the topic describes.
+ * anything published, or the replay was too large to send, or it arrived behind a message of the follow before it. Messages were
+ * missed, so refetch whatever state the topic describes.
  * The subscription stays live and continues from the topic's newest message.
  */
 interface LiveStreamGap {

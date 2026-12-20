@@ -192,7 +192,8 @@ What a subscriber receives on joining:
 - **A subscriber that was away too long is told.** If its position is older than what the topic
   still holds (the window moved on, or the messages expired), newer than anything published,
   or what it missed would be too large for one connection to queue, it gets a `gap` instead of
-  a partial replay. Pass `onGap` to refetch the state the topic describes;
+  a partial replay. A subscriber that follows a topic again right after releasing it can also
+  get a `gap`, when a message of its earlier follow reaches it ahead of the new replay. Pass `onGap` to refetch the state the topic describes;
   live delivery continues from the topic's newest message.
 
 ```tsx
