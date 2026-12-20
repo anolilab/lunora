@@ -127,6 +127,108 @@ describe("alerts gating", () => {
         300_000,
     );
 
+    it.each([
+        ["a function declared in the file", 'function defineAlerts() {\n    return { message: "ok" };\n}\n\nexport default defineAlerts();\n', {}],
+        [
+            "a function imported from the app's own module",
+            'import { defineAlerts } from "./helpers.js";\n\nexport default defineAlerts();\n',
+            { "helpers.ts": "export const defineAlerts = () => ({ message: 'ok' });\n" },
+        ],
+    ])(
+        "does not wire a default export that calls %s named defineAlerts",
+        (_label, body, modules) => {
+            expect.assertions(2);
+
+            writeFileSync(join(workdir, "lunora", "alerts.ts"), body, "utf8");
+
+            for (const [name, source] of Object.entries(modules)) {
+                writeFileSync(join(workdir, "lunora", name), source, "utf8");
+            }
+
+            const { shard } = runCodegen({ lint: false, projectRoot: workdir, wranglerQueueProducers: [] }).generated;
+
+            expect(shard).not.toContain("alertsConfig");
+            expect(shard).not.toContain("alertsDefinition");
+        },
+        300_000,
+    );
+
+    it.each([
+        [
+            "a namespace import of the umbrella",
+            'import * as observability from "lunorash/observability";\n\nexport default observability.defineAlerts({ rules: [] });\n',
+            {},
+        ],
+        [
+            "a re-export through the app's own module",
+            'import { defineAlerts } from "./observe.js";\n\nexport default defineAlerts({ rules: [] });\n',
+            { "observe.ts": 'export { defineAlerts } from "@lunora/observability";\n' },
+        ],
+    ])(
+        "wires a defineAlerts reached through %s",
+        (_label, body, modules) => {
+            expect.assertions(1);
+
+            writeFileSync(join(workdir, "lunora", "alerts.ts"), body, "utf8");
+
+            for (const [name, source] of Object.entries(modules)) {
+                writeFileSync(join(workdir, "lunora", name), source, "utf8");
+            }
+
+            expect(runCodegen({ lint: false, projectRoot: workdir, wranglerQueueProducers: [] }).generated.shard).toContain(
+                'import alertsConfig from "../alerts.js";',
+            );
+        },
+        300_000,
+    );
+
+    it("makes no channel claim when a spread can supply or override the channels", () => {
+        expect.assertions(2);
+
+        const alertsPath = join(workdir, "lunora", "alerts.ts");
+        const rule = '{ channels: ["pager"], kind: "issue", name: "new-errors", severity: "high" }';
+        const unknownChannels = (): number =>
+            runCodegen({ projectRoot: workdir, wranglerQueueProducers: [] }).advisories.filter((finding) => finding.name === "alert_rule_unknown_reference")
+                .length;
+
+        // The spread supplies the `pager` channel.
+        writeFileSync(
+            alertsPath,
+            `import { defineAlerts } from "@lunora/observability";\n\nconst defaults = { channels: { pager: { kind: "chat" } } } as const;\n\nexport default defineAlerts({ ...defaults, rules: [${rule}] });\n`,
+            "utf8",
+        );
+
+        expect(unknownChannels()).toBe(0);
+
+        // A spread after the explicit channels may replace them.
+        writeFileSync(
+            alertsPath,
+            `import { defineAlerts } from "@lunora/observability";\n\nconst overrides = { channels: { pager: { kind: "chat" } } } as const;\n\nexport default defineAlerts({ channels: { ops: { kind: "chat" } }, ...overrides, rules: [${rule}] });\n`,
+            "utf8",
+        );
+
+        expect(unknownChannels()).toBe(0);
+    }, 300_000);
+
+    it("reports a rule in the file that declares it when alerts.ts re-exports the declaration", () => {
+        expect.assertions(2);
+
+        mkdirSync(join(workdir, "lunora", "ops"), { recursive: true });
+        writeFileSync(
+            join(workdir, "lunora", "ops", "rules.ts"),
+            'import { defineAlerts } from "@lunora/observability";\n\nexport default defineAlerts({\n    channels: { ops: { kind: "chat" } },\n    rules: [{ channels: ["pager"], kind: "issue", name: "new-errors", severity: "high" }],\n});\n',
+            "utf8",
+        );
+        writeFileSync(join(workdir, "lunora", "alerts.ts"), 'import rules from "./ops/rules.js";\n\nexport default rules;\n', "utf8");
+
+        const findings = runCodegen({ projectRoot: workdir, wranglerQueueProducers: [] }).advisories.filter(
+            (finding) => finding.name === "alert_rule_unknown_reference",
+        );
+
+        expect(findings).toHaveLength(1);
+        expect(findings[0]?.metadata?.["file"]).toBe("ops/rules");
+    }, 300_000);
+
     it("does not wire an alerts.ts that codegen.exclude names", () => {
         expect.assertions(2);
 

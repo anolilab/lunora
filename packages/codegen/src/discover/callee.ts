@@ -187,4 +187,100 @@ const callsServerFactory = (call: CallExpression, exportName: string): boolean =
         .some((declaration) => declaration.getNamespaceImport()?.getText() === namespace && isServerPackageModule(declaration.getModuleSpecifierValue()));
 };
 
-export { calleeName, callsServerFactory, importAliases, isServerImport, resolveCalleeKind, resolvesToImportedName };
+/** How far a chain of re-exports through the project's own modules is followed. */
+const MAX_REEXPORT_HOPS = 4;
+
+/**
+ * Whether the module `sourceFile` exports `exportedName` as the factory `exportName` of a module `accepts` names, by
+ * re-exporting it (`export { x } from`, `export * from`), directly or through another of the project's own modules.
+ */
+const exportsFactory = (
+    sourceFile: SourceFile,
+    exportedName: string,
+    exportName: string,
+    accepts: (moduleSpecifier: string) => boolean,
+    hops: number,
+): boolean => {
+    if (hops > MAX_REEXPORT_HOPS) {
+        return false;
+    }
+
+    return sourceFile.getExportDeclarations().some((declaration) => {
+        const specifier = declaration.getModuleSpecifierValue();
+
+        if (specifier === undefined) {
+            return false;
+        }
+
+        const forwarded = declaration.getModuleSpecifierSourceFile();
+        const reaches = (name: string): boolean =>
+            accepts(specifier) ? name === exportName : forwarded !== undefined && exportsFactory(forwarded, name, exportName, accepts, hops + 1);
+        const named = declaration.getNamedExports();
+
+        // `export * from` passes every name through unchanged.
+        if (named.length === 0) {
+            return declaration.getNamespaceExport() === undefined && reaches(exportedName);
+        }
+
+        return named.some((exported) => (exported.getAliasNode()?.getText() ?? exported.getName()) === exportedName && reaches(exported.getName()));
+    });
+};
+
+/** Whether `localName`, a binding of `sourceFile`, is the factory `exportName` of a module `accepts` names: imported from it, or from one of the project's own modules that re-exports it. */
+const bindsFactory = (sourceFile: SourceFile, localName: string, exportName: string, accepts: (moduleSpecifier: string) => boolean, hops: number): boolean => {
+    if (importAliases(sourceFile, exportName, accepts).has(localName)) {
+        return true;
+    }
+
+    for (const declaration of sourceFile.getImportDeclarations()) {
+        const forwarded = declaration.getModuleSpecifierSourceFile();
+
+        if (forwarded === undefined || accepts(declaration.getModuleSpecifierValue())) {
+            continue;
+        }
+
+        for (const specifier of declaration.getNamedImports()) {
+            if (
+                (specifier.getAliasNode()?.getText() ?? specifier.getName()) === localName &&
+                exportsFactory(forwarded, specifier.getName(), exportName, accepts, hops + 1)
+            ) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+};
+
+/**
+ * Whether `call` invokes the factory `exportName` of a module `accepts` names, proven by the imports and never by the
+ * name alone: a named import (an alias counts), a member of a namespace import, or either reached through the
+ * project's own re-export. A same-named function declared locally, or imported from anywhere else, is not one. Read
+ * syntactically like {@link callsServerFactory}, so it answers without type information.
+ */
+const callsPackageFactory = (call: CallExpression, exportName: string, accepts: (moduleSpecifier: string) => boolean): boolean => {
+    const callee = call.getExpression();
+    const sourceFile = call.getSourceFile();
+
+    if (TsNode.isIdentifier(callee)) {
+        return bindsFactory(sourceFile, callee.getText(), exportName, accepts, 0);
+    }
+
+    if (!TsNode.isPropertyAccessExpression(callee) || callee.getName() !== exportName) {
+        return false;
+    }
+
+    const namespace = callee.getExpression().getText();
+
+    return sourceFile.getImportDeclarations().some((declaration) => {
+        if (declaration.getNamespaceImport()?.getText() !== namespace) {
+            return false;
+        }
+
+        const forwarded = declaration.getModuleSpecifierSourceFile();
+
+        return accepts(declaration.getModuleSpecifierValue()) || (forwarded !== undefined && exportsFactory(forwarded, exportName, exportName, accepts, 1));
+    });
+};
+
+export { calleeName, callsPackageFactory, callsServerFactory, importAliases, isServerImport, resolveCalleeKind, resolvesToImportedName };
