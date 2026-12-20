@@ -477,6 +477,87 @@ describe("localReplica", () => {
         expect(todos(client)).toStrictEqual([]);
     });
 
+    it("does not hand a retired identity's rows back to subscribers when a local listener signs out mid-frame", async () => {
+        expect.assertions(2);
+
+        const replica = recorder();
+        const { client, sockets } = newClient(replica);
+        const seen: unknown[] = [];
+
+        track(client);
+        client.setAuthToken("tok-a", "user-a");
+        client.subscribe(
+            LIST,
+            {},
+            (rows) => {
+                seen.push(rows);
+            },
+            { mirror: true },
+        );
+        await client.whenLocalReady();
+
+        // A listener reacting to the first rows by switching user, from inside the frame that carries them.
+        const stop = client.subscribeLocal(() => {
+            stop();
+            client.setAuthToken("tok-b", "user-b");
+        });
+
+        serverSends(sockets[0] as HarnessSocket, [{ id: "1", title: "a" }]);
+
+        expect(client.currentIdentity()).toContain("user-b");
+        expect(seen).not.toContainEqual([{ id: "1", title: "a" }]);
+    });
+
+    it("does not hand a retired identity's rows back to a follower tab's subscribers when a local listener signs out mid-frame", async () => {
+        expect.assertions(2);
+
+        const replica = recorder();
+        const { client } = newClient(replica, { crossTabSync: true });
+        const seen: unknown[] = [];
+
+        track(client);
+        client.setAuthToken("tok-a", "user-a");
+        client.subscribe(
+            LIST,
+            {},
+            (rows) => {
+                seen.push(rows);
+            },
+            { mirror: true },
+        );
+
+        const leader = new BroadcastChannel(`lunora-bridge::http://app.test::${client.currentIdentity() ?? "anon"}`);
+
+        closers.push(() => {
+            leader.close();
+        });
+
+        await client.whenLocalReady();
+
+        const stop = client.subscribeLocal(() => {
+            stop();
+            client.setAuthToken("tok-b", "user-b");
+        });
+        const switched = new Promise<void>((resolve) => {
+            client.onIdentityChange(resolve);
+        });
+
+        leader.postMessage({
+            cursor: 1,
+            data: [{ id: "1", title: "a" }],
+            identity: "subj:user-a",
+            key: SubscriptionRegistry.key("todos.list", {}),
+            tabId: "leader-tab",
+            type: "subscription-data",
+        });
+        await switched;
+        // The rest of the frame handler runs in the same task as the identity change.
+        await Promise.resolve();
+
+        expect(client.currentIdentity()).toContain("user-b");
+        expect(seen).not.toContainEqual([{ id: "1", title: "a" }]);
+    });
+
     it("drops a replica written under another persistenceVersion", async () => {
         expect.assertions(2);
 

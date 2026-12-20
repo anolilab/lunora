@@ -4955,9 +4955,7 @@ class LunoraClient {
                 this.settleAwaitedAnswer(state, readable);
             },
             subscription: (key) => this.subscriptions.get(key),
-            confirmed: (state) => {
-                this.mirrorBase(state);
-            },
+            confirmed: (state) => this.mirrorBase(state),
         };
 
         return new TabCoordinator({
@@ -8851,7 +8849,11 @@ class LunoraClient {
         const firstPolledValue = snapshotMark !== undefined && !state.valueReceived;
 
         commitDataFrame(state, payload, { claims: this.frameClaims, cursor: message.cursor, epoch: message.epoch });
-        this.mirrorBase(state);
+
+        if (!this.mirrorBase(state)) {
+            return;
+        }
+
         // A value has landed, so the refusal a late subscriber would be handed is no longer the answer.
         state.refusal = undefined;
 
@@ -8886,13 +8888,23 @@ class LunoraClient {
         // a follower gets the watermark only via the `settled` broadcast,
         // which is clientId-scoped (plan 266 S3); relaying a `data` frame's
         // watermark here would reintroduce the same cross-client leak S3 fixed.
-        if (this.tabCoordinator?.isLeader()) {
-            const key = SubscriptionRegistry.keyOf(state);
-
-            this.tabCoordinator.broadcastSubscriptionData(key, payload, state.serverCursor, state.serverEpoch, this.identityFingerprint(), state.serverClaims);
-        }
+        this.relayToFollowers(state, payload);
 
         this.settleAwaitedAnswer(state, true);
+    }
+
+    /** The leader hands its follower tabs `value` as the confirmed result of `state`, with the cursor and claims it was read under. */
+    private relayToFollowers(state: SubscriptionState, value: unknown): void {
+        if (this.tabCoordinator?.isLeader()) {
+            this.tabCoordinator.broadcastSubscriptionData(
+                SubscriptionRegistry.keyOf(state),
+                value,
+                state.serverCursor,
+                state.serverEpoch,
+                this.identityFingerprint(),
+                state.serverClaims,
+            );
+        }
     }
 
     private followerClaims(key: string, retry: () => void, frameClaims?: string): null | string | undefined {
@@ -9163,15 +9175,8 @@ class LunoraClient {
 
         // Relayed as a value, because a follower is answered only by one: its held writes are judged against the
         // value this resume just proved current. The base, never `lastValue`, which carries this tab's optimistic layers.
-        if (this.tabCoordinator?.isLeader() && state.serverBase !== undefined) {
-            this.tabCoordinator.broadcastSubscriptionData(
-                SubscriptionRegistry.keyOf(state),
-                state.serverBase,
-                state.serverCursor,
-                state.serverEpoch,
-                this.identityFingerprint(),
-                state.serverClaims,
-            );
+        if (state.serverBase !== undefined) {
+            this.relayToFollowers(state, state.serverBase);
         }
 
         this.settleAwaitedAnswer(state, true);
@@ -9689,9 +9694,17 @@ class LunoraClient {
         }
     }
 
-    /** What `state` confirms now, for the replica: its server base, or nothing once the base was withdrawn (claims retired). */
-    private mirrorBase(state: SubscriptionState): void {
+    /**
+     * What `state` confirms now, for the replica: its server base, or nothing once the base was withdrawn (claims retired).
+     * `false` when a listener the replica woke retired the identity meanwhile: a caller still holding the frame's payload
+     * must drop it, since refolding it would hand the previous identity's value back to the subscribers.
+     */
+    private mirrorBase(state: SubscriptionState): boolean {
+        const epoch = this.retiredIdentities;
+
         this.replica?.confirmed(SubscriptionRegistry.keyOf(state), state.serverBase);
+
+        return this.retiredIdentities === epoch;
     }
 
     /** Connect the replica storage to this client, refusing a port that lacks `reconcile` now rather than at its first frame. */

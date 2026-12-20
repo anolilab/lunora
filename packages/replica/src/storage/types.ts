@@ -60,9 +60,10 @@ export interface ReplicaOpenOptions {
     /**
      * Whether this session writes the database back. Exactly one session per
      * origin should: the cross-tab leader. Defaults to `true`; change it later
-     * with {@link ReplicaSession.setWriter}.
+     * with {@link ReplicaSession.setWriter}. A function is asked again before every
+     * write, so a tab that lost the lead stops at once instead of finishing its backlog.
      */
-    writer?: boolean;
+    writer?: boolean | (() => boolean);
 }
 
 /**
@@ -95,9 +96,10 @@ export interface ReplicaSession {
 
     /**
      * The write side of one mirrored query: feed each full result frame to
-     * `apply`, call `dispose` when the query stops.
+     * `apply`, call `clear` when the server's value was withdrawn (every row of the table goes, un-keyed ones
+     * included), and `dispose` when the query stops.
      */
-    frameSink: (functionRef: { __lunoraRef: string }) => { apply: (data: unknown) => void; dispose: () => void };
+    frameSink: (functionRef: { __lunoraRef: string }) => { apply: (data: unknown) => void; clear: () => void; dispose: () => void };
 
     readonly mirror: LocalMirror;
 

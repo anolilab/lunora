@@ -41,6 +41,15 @@ export interface SubscriptionClient {
     ) => () => void;
 }
 
+/** How many undisposed sinks write each table of a mirror. */
+interface TableSinks {
+    live: number;
+    /** The persisted keys no frame has reconciled yet, taken by the first sink of the table that applies one. */
+    seed: Map<string, string> | undefined;
+}
+
+const sinksByMirror = new WeakMap<LocalMirror, Map<string, TableSinks>>();
+
 /**
  * The primary keys a persisted table already holds, mapped to an encoding no real
  * row ever produces, so the first frame treats each as "present, content unknown":
@@ -71,10 +80,15 @@ const seedKnown = (mirror: LocalMirror, table: string, pk: string): Map<string, 
  * knows nothing about. They are seeded as "known, content unknown", so the first
  * frame upserts every row it carries and deletes every persisted row the server
  * dropped while this client was away — without the seed a row deleted offline
- * would sit in the file for good.
+ * would sit in the file for good. The seed belongs to the table: it is read when no
+ * sink of the table is live, taken by the first sink that applies a frame, and
+ * dropped with the last sink, because rows a live sink wrote are not a file's.
  * @experimental
  */
-const createMirrorFrameSink = (mirror: LocalMirror, functionRef: { __lunoraRef: string }): { apply: (data: unknown) => void; dispose: () => void } => {
+const createMirrorFrameSink = (
+    mirror: LocalMirror,
+    functionRef: { __lunoraRef: string },
+): { apply: (data: unknown) => void; clear: () => void; dispose: () => void } => {
     // Derive a table name from the function path (e.g. "todos/list" → "fn_todos_list")
     const tableName = deriveTableName(functionRef.__lunoraRef);
 
@@ -84,11 +98,29 @@ const createMirrorFrameSink = (mirror: LocalMirror, functionRef: { __lunoraRef: 
 
     const pk = mirror.primaryKeyOf(tableName);
 
+    // The rows of a table nobody writes are a reopened file's, and the first frame of the table reconciles them. Rows a
+    // live sink wrote are not: another argument set of the same function shares the table, so seeding a second sink from
+    // them would have its first frame delete the first one's. The seed is therefore the table's, not a sink's: the first
+    // sink to apply a frame takes it, even when the sink that read it has stopped, and it is dropped with the last sink.
+    const tables = sinksByMirror.get(mirror) ?? new Map<string, TableSinks>();
+    const shared = tables.get(tableName) ?? { live: 0, seed: undefined };
+
+    sinksByMirror.set(mirror, tables);
+    tables.set(tableName, shared);
+
+    // Before the sink is counted: a read that throws leaves nothing registered.
+    if (shared.live === 0) {
+        shared.seed = seedKnown(mirror, tableName, pk);
+    }
+
+    shared.live += 1;
+
+    let adopted = false;
     // The last APPLIED frame: primary key → stable encoding of the row. Holding
     // the encoding (not the row) keeps this O(rows) and makes "changed?" one
     // string compare. `stableWireKey` covers every value a decoded wire row can
     // carry (bigint, Date, bytes, …), which plain JSON would throw on or alias.
-    let known = seedKnown(mirror, tableName, pk);
+    let known = new Map<string, string>();
     // Bumped by every `clear`. A frame that started before a clear must not
     // publish its `known` afterwards: `clearData()` can fire from another
     // `onChange` listener while this one is mid-frame, and the assignment at the
@@ -103,10 +135,22 @@ const createMirrorFrameSink = (mirror: LocalMirror, functionRef: { __lunoraRef: 
         if (reason === "clear") {
             clearGeneration += 1;
             known = new Map();
+            // The sweep emptied the table: no persisted key is left to reconcile.
+            shared.seed = undefined;
         }
     });
 
     const apply = (data: unknown): void => {
+        // A throw below leaves `known` on what was adopted, so the next frame still reconciles it.
+        if (!adopted) {
+            adopted = true;
+
+            if (shared.seed !== undefined) {
+                known = shared.seed;
+                shared.seed = undefined;
+            }
+        }
+
         // Snapshot the clear counter before any work: `applyDiff` below fans
         // out to every `onChange` listener, and one of them may call
         // `clearData()`, which resets `known`. Publishing this frame's map
@@ -205,7 +249,42 @@ const createMirrorFrameSink = (mirror: LocalMirror, functionRef: { __lunoraRef: 
         }
     };
 
-    return { apply, dispose: unsubscribeMirror };
+    // Every row of the table, whatever wrote it: `known` cannot name an un-keyed row (its key is derived from its
+    // content), so a withdrawal that only replayed an empty frame would leave it behind.
+    const clear = (): void => {
+        const present = [...seedKnown(mirror, tableName, pk).keys()];
+
+        clearGeneration += 1;
+        known = new Map();
+
+        if (present.length > 0) {
+            const changes = present.map((id): RowChange => {
+                return { id, type: "delete" };
+            });
+
+            mirror.applyDiff({ table: tableName, changes, timestamp: Date.now() });
+        }
+    };
+
+    let disposed = false;
+
+    return {
+        apply,
+        clear,
+        dispose: () => {
+            unsubscribeMirror();
+
+            if (!disposed) {
+                disposed = true;
+                shared.live -= 1;
+
+                // The last sink is gone: a new one is a reopen again and reads the file itself.
+                if (shared.live === 0) {
+                    shared.seed = undefined;
+                }
+            }
+        },
+    };
 };
 
 /**
@@ -258,7 +337,16 @@ const subscribeToMirror = (
     shardKey?: string,
 ): (() => void) => {
     const sink = createMirrorFrameSink(mirror, functionRef);
-    const unsubscribeClient = client.subscribe(functionRef, args, sink.apply, { shardKey });
+    let unsubscribeClient: () => void;
+
+    try {
+        unsubscribeClient = client.subscribe(functionRef, args, sink.apply, { shardKey });
+    } catch (error) {
+        // The caller gets no handle to release it with, and a sink left counted would make a retry skip the file's keys.
+        sink.dispose();
+
+        throw error;
+    }
 
     return () => {
         sink.dispose();

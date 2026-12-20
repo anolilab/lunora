@@ -73,8 +73,12 @@ export interface TabLeadershipHost {
     closeConnections: () => void;
 
     computeStatus: () => ConnectionStatus;
-    /** `state` just committed a confirmed value: the local replica takes it if the query is mirrored. */
-    confirmed: (state: SubscriptionState) => void;
+
+    /**
+     * `state` just committed a confirmed value: the local replica takes it if the query is mirrored. `false` when a
+     * listener it woke retired the identity meanwhile, so the frame's value must not be shown.
+     */
+    confirmed: (state: SubscriptionState) => boolean;
 
     /** Forget the cached seed for `key`, since the frame about to land replaces it. */
     dropCacheSeed: (key: string) => void;
@@ -275,7 +279,11 @@ export const onFollowerSubscriptionData = (
 
     state.valueReceived = true;
     commitDataFrame(state, data, cursor === undefined ? { claims } : { claims, cursor, epoch });
-    host.confirmed(state);
+
+    if (!host.confirmed(state)) {
+        return;
+    }
+
     state.refusal = undefined;
 
     if (cursor !== undefined) {

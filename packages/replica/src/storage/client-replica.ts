@@ -16,8 +16,11 @@ interface ClientReplicaHost {
 
 interface Registration {
     functionRef: { __lunoraRef: string };
-    sink?: { apply: (data: unknown) => void; dispose: () => void };
+    sink?: { apply: (data: unknown) => void; clear: () => void; dispose: () => void };
 }
+
+/** SQLite folds ASCII letter case in identifiers, so `fn_Todos` and `fn_todos` are one table: ownership is judged on the folded name. */
+const ownershipKey = (table: string): string => table.replaceAll(/[A-Z]/g, (letter) => letter.toLowerCase());
 
 /**
  * A client's local replica: one {@link ReplicaSession} per identity, fed the confirmed value of every
@@ -60,6 +63,10 @@ class ClientReplica {
      */
     readonly #unerased = new Map<string | null, ReplicaSession>();
     #closed = false;
+    /** A follower's open was told the claims were retired: the file it reads is the writer's, so it is emptied in memory once in. */
+    #clearOnInstall = false;
+    /** Opens superseded by a retirement or an identity change: their file is erased when they finish, even if the client closed since. */
+    readonly #doomed = new Set<number>();
 
     public constructor(
         open: (identity: string | null, options: ReplicaOpenOptions) => Promise<ReplicaSession>,
@@ -90,7 +97,7 @@ class ClientReplica {
      */
     public register(key: string, functionRef: { __lunoraRef: string }, confirmedValue?: unknown): void {
         const table = deriveTableName(functionRef.__lunoraRef);
-        const owner = this.#keyByTable.get(table);
+        const owner = this.#keyByTable.get(ownershipKey(table));
 
         if (owner !== undefined && owner !== key) {
             throw new Error(
@@ -102,7 +109,7 @@ class ClientReplica {
 
         if (!this.#registrations.has(key)) {
             this.#registrations.set(key, { functionRef });
-            this.#keyByTable.set(table, key);
+            this.#keyByTable.set(ownershipKey(table), key);
             this.#attachSink(key);
         }
 
@@ -120,7 +127,7 @@ class ClientReplica {
         this.#pending.delete(key);
 
         if (registration !== undefined) {
-            this.#keyByTable.delete(deriveTableName(registration.functionRef.__lunoraRef));
+            this.#keyByTable.delete(ownershipKey(deriveTableName(registration.functionRef.__lunoraRef)));
         }
     }
 
@@ -138,13 +145,21 @@ class ClientReplica {
             return;
         }
 
-        // An empty result is what a withdrawn value leaves: every row of the table goes.
+        // An empty result is what a withdrawn value leaves: every row of the table goes. Held that way while the file
+        // opens, where the fresh sink seeds every persisted key (un-keyed rows included) and the empty frame deletes them.
         const frame = value === undefined ? [] : value;
 
         if (registration.sink !== undefined && this.#readable()) {
             // The write role is the cross-tab leader's, which moves between tabs: asked again on every frame.
             this.#session?.session.setWriter(this.#host.isWriter());
-            ClientReplica.#apply(registration.sink, frame);
+            ClientReplica.#guard(() => {
+                if (value === undefined) {
+                    // Not an empty frame: the sink cannot name the un-keyed rows an earlier frame inserted.
+                    registration.sink?.clear();
+                } else {
+                    registration.sink?.apply(frame);
+                }
+            });
 
             return;
         }
@@ -169,7 +184,14 @@ class ClientReplica {
             return;
         }
 
-        if (this.#session?.identity === id || (this.#opening?.identity === id && this.#opening.generation === this.#generation)) {
+        if (this.#session?.identity === id) {
+            // The identity a wait was held for (it was unknown when the session installed) is now confirmed as this one.
+            this.#settleWaiters();
+
+            return;
+        }
+
+        if (this.#opening?.identity === id && this.#opening.generation === this.#generation) {
             return;
         }
 
@@ -182,6 +204,7 @@ class ClientReplica {
 
         this.#generation += 1;
         this.#opening = { generation: this.#generation, identity: id };
+        this.#clearOnInstall = false;
         this.#failure = undefined;
 
         const generation = this.#generation;
@@ -203,10 +226,19 @@ class ClientReplica {
 
         const id = this.#identity();
 
-        if (id !== undefined && this.#session?.identity === id && !this.#host.isWriter()) {
-            this.#session.session.mirror.clearData();
+        if (id !== undefined && !this.#host.isWriter()) {
+            if (this.#session?.identity === id) {
+                this.#session.session.mirror.clearData();
 
-            return;
+                return;
+            }
+
+            // Still opening the same identity's file: the open goes on, and what it read is emptied once it is in.
+            if (this.#opening?.identity === id && this.#opening.generation === this.#generation) {
+                this.#clearOnInstall = true;
+
+                return;
+            }
         }
 
         this.#discard();
@@ -291,6 +323,9 @@ class ClientReplica {
         }
 
         await current?.session.close().catch(() => undefined);
+
+        // An open still in flight finishes its teardown too: a retired partition is erased before the page can go away.
+        await this.#chain;
     }
 
     /** The identity the client holds now, or `undefined` while a `null` fingerprint may still become a user. */
@@ -314,6 +349,11 @@ class ClientReplica {
         // Frames held for the identity being left are not the next one's.
         if (current !== undefined || this.#opening !== undefined) {
             this.#pending.clear();
+        }
+
+        // An open still in flight belongs to the identity being left: closing the client before it lands is no reason to keep its file.
+        if (this.#opening !== undefined && this.#opening.generation === this.#generation) {
+            this.#doomed.add(this.#opening.generation);
         }
 
         this.#session = undefined;
@@ -343,12 +383,12 @@ class ClientReplica {
     }
 
     /**
-     * Feed one frame to its sink. The caller is the client committing that same frame, which a replica failure must not
+     * Run one write to a sink. The caller is the client committing that same frame, which a replica failure must not
      * abort: a frame the mirror cannot take is dropped, and the next full frame of the query replaces it.
      */
-    static #apply(sink: { apply: (data: unknown) => void }, value: unknown): void {
+    static #guard(write: () => void): void {
         try {
-            sink.apply(value);
+            write();
         } catch {
             // The sink leaves its frame memory on the last applied frame, so the next frame is diffed against what the mirror holds.
         }
@@ -385,6 +425,13 @@ class ClientReplica {
     /** Make `opened` the served session: sinks first, then the frames held while it opened. */
     #install(identity: string | null, opened: ReplicaSession): void {
         this.#opening = undefined;
+
+        // Before the sinks seed their memory from it: the rows were read under claims the writer has since retired.
+        if (this.#clearOnInstall) {
+            this.#clearOnInstall = false;
+            opened.mirror.clearData();
+        }
+
         this.#session = {
             identity,
             session: opened,
@@ -405,7 +452,9 @@ class ClientReplica {
             const sink = this.#registrations.get(key)?.sink;
 
             if (sink !== undefined) {
-                ClientReplica.#apply(sink, value);
+                ClientReplica.#guard(() => {
+                    sink.apply(value);
+                });
             }
         }
 
@@ -414,12 +463,19 @@ class ClientReplica {
         // A listener woken by a held frame may have moved the identity on, which retired this session: its waiters stay
         // queued for the one that replaces it, so a resolved wait always means `query` can answer.
         if (this.#serves(opened)) {
+            this.#settleWaiters();
+        }
+
+        this.#notify();
+    }
+
+    /** Release the waits once `query` can answer: not while the identity is unknown, where the open session is nobody's yet. */
+    #settleWaiters(): void {
+        if (this.#readable()) {
             for (const waiter of this.#waiters.splice(0)) {
                 waiter.resolve();
             }
         }
-
-        this.#notify();
     }
 
     async #eraseLeftover(identity: string | null): Promise<void> {
@@ -434,6 +490,8 @@ class ClientReplica {
     async #run(generation: number, identity: string | null): Promise<void> {
         // Superseded while it waited its turn: nothing to open.
         if (!this.#current(generation)) {
+            this.#doomed.delete(generation);
+
             return;
         }
 
@@ -444,12 +502,14 @@ class ClientReplica {
             const opened = await this.#open(identity, {
                 tables: this.#tables,
                 version: this.#version,
-                writer: this.#host.isWriter(),
+                // Live: the role moves between tabs with no frame to say so, and the session asks again before each write.
+                writer: () => this.#host.isWriter(),
             });
 
             if (!this.#current(generation)) {
-                // The identity moved on while the file was opening: it is not the one being served, and its data goes.
-                await this.#retire(identity, opened, !this.#closed);
+                // The identity moved on while the file was opening: it is not the one being served, and its data goes. A plain
+                // `close()` of the client is the one reason to keep it, unless the retirement was already decided.
+                await this.#retire(identity, opened, !this.#closed || this.#doomed.has(generation));
 
                 return;
             }
@@ -481,6 +541,8 @@ class ClientReplica {
 
                 this.#notify();
             }
+        } finally {
+            this.#doomed.delete(generation);
         }
     }
 
