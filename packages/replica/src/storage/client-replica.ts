@@ -467,7 +467,13 @@ class ClientReplica {
 
     /** Feed the held frames to the sinks of the open session. */
     #applyPending(): void {
-        for (const [key, value] of this.#pending) {
+        // Taken first: a listener woken by one frame may read (`query` reconciles) or confirm a newer value, and neither
+        // may find the frames still held and apply them again, or apply the older one over the newer.
+        const held = [...this.#pending];
+
+        this.#pending.clear();
+
+        for (const [key, value] of held) {
             const sink = this.#registrations.get(key)?.sink;
 
             if (sink !== undefined) {
@@ -476,8 +482,6 @@ class ClientReplica {
                 });
             }
         }
-
-        this.#pending.clear();
     }
 
     /** Release the waits once `query` can answer: not while the identity is unknown, where the open session is nobody's yet. */
@@ -508,24 +512,43 @@ class ClientReplica {
             return;
         }
 
-        const erase = async (): Promise<void> => {
-            // Never the writer: this session only exists to be erased.
-            const session = await this.#open(identity, { tables: this.#tables, version: this.#version, writer: false });
-
-            await session.destroy();
-        };
+        let session: ReplicaSession;
 
         try {
-            await erase();
+            session = await this.#openToErase(identity);
         } catch {
-            this.#unerased.set(identity, { destroy: erase });
+            // Nothing was opened, so nothing was marked: the next open of the identity opens and erases it first, and is refused if that fails too.
+            this.#unerased.set(identity, {
+                destroy: async () => {
+                    const opened = await this.#openToErase(identity);
+
+                    await opened.destroy();
+                },
+            });
+
+            return;
+        }
+
+        // An opened session is erased like any other, so a failed erase is remembered with its marker check.
+        await this.#retire(identity, session, true);
+    }
+
+    /** A session that only exists to be erased: never the writer. */
+    async #openToErase(identity: string | null): Promise<ReplicaSession> {
+        return this.#open(identity, { tables: this.#tables, version: this.#version, writer: false });
+    }
+
+    /** The open of `generation` was decided to be retired: its partition is erased even though no session of it is served. */
+    async #eraseIfOwed(generation: number, identity: string | null): Promise<void> {
+        if (this.#doomed.delete(generation)) {
+            await this.#eraseUnopened(identity);
         }
     }
 
     async #run(generation: number, identity: string | null): Promise<void> {
-        // Superseded while it waited its turn: nothing to open.
+        // Superseded while it waited its turn: nothing to open. A retirement that decided it still owes the partition its erase.
         if (!this.#current(generation)) {
-            this.#doomed.delete(generation);
+            await this.#eraseIfOwed(generation, identity);
 
             return;
         }
@@ -575,8 +598,8 @@ class ClientReplica {
                 }
 
                 this.#notify();
-            } else if (this.#doomed.has(generation)) {
-                await this.#eraseUnopened(identity);
+            } else {
+                await this.#eraseIfOwed(generation, identity);
             }
         } finally {
             this.#doomed.delete(generation);

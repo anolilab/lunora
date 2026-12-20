@@ -1009,6 +1009,94 @@ describe("clientReplica erasing a retired partition", () => {
         await replica.close();
     });
 
+    it("refuses the identity while the partition of a failed open cannot be erased, and erases it before serving it once storage is back", async () => {
+        expect.assertions(4);
+
+        const inner = await persisted("subj:a", [{ id: "secret" }]);
+        let down = true;
+        let opening!: () => void;
+        let release!: () => void;
+        const reading = new Promise<void>((resolve) => {
+            opening = resolve;
+        });
+        const gate = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        let reads = 0;
+        // Every read of the partition fails while storage is down, so the erase's own open fails too.
+        const store: ByteStore = {
+            read: async (name) => {
+                if (down && name === fileOf("subj:a")) {
+                    reads += 1;
+
+                    if (reads === 1) {
+                        opening();
+                        await gate;
+                    }
+
+                    throw new Error("storage unavailable");
+                }
+
+                return inner.read(name);
+            },
+            remove: async (name) => inner.remove(name),
+            write: async (name, bytes) => inner.write(name, bytes),
+        };
+        const replica = connect(store, hostFor());
+
+        replica.register("k", LIST);
+        replica.reconcile();
+        await reading;
+        replica.identityRetired();
+        release();
+
+        await expect(replica.whenReady()).rejects.toThrow("storage unavailable");
+        expect(() => replica.query("SELECT id FROM fn_todos_list")).toThrow(LocalReplicaNotReadyError);
+
+        // Storage is back: the next retirement erases the partition before it opens, and serves it empty.
+        down = false;
+        replica.identityRetired();
+        await replica.whenReady();
+
+        expect(replica.query("SELECT name FROM sqlite_master WHERE name = 'fn_todos_list'")).toStrictEqual([]);
+
+        await replica.flush();
+
+        expect(Buffer.from((await inner.read(fileOf("subj:a"))) ?? []).toString("latin1")).not.toContain("secret");
+
+        await replica.close();
+    });
+
+    it("erases the partition of an identity retired while its open still waited its turn", async () => {
+        expect.assertions(2);
+
+        const inner = await persisted("subj:b", [{ id: "secret" }]);
+        let id: string | null = "subj:a";
+        const { hold, store } = loggedStore(inner);
+        const replica = connect(store, hostFor({ fingerprint: () => id }));
+
+        replica.register("k", LIST);
+        await replica.whenReady();
+
+        // The previous identity's erase is held, so the next identity's open waits behind it.
+        const release = hold("remove");
+
+        id = "subj:b";
+        replica.reconcile();
+        // Its claims are retired before the open ever started.
+        replica.identityRetired();
+        release();
+        await replica.whenReady();
+
+        expect(replica.query("SELECT name FROM sqlite_master WHERE name = 'fn_todos_list'")).toStrictEqual([]);
+
+        await replica.flush();
+
+        expect(Buffer.from((await inner.read(fileOf("subj:b"))) ?? []).toString("latin1")).not.toContain("secret");
+
+        await replica.close();
+    });
+
     it("does not remove a fresh snapshot another session published after it finished the erase this one left unfinished", async () => {
         expect.assertions(3);
 
@@ -1251,6 +1339,80 @@ describe("clientReplica frames held while the identity is unknown", () => {
         await replica.whenReady();
 
         expect(replica.query("SELECT name FROM sqlite_master WHERE name = 'fn_todos_list'")).toStrictEqual([]);
+
+        await replica.close();
+    });
+});
+
+describe("clientReplica listeners that read while held frames are applied", () => {
+    const DONE = { __lunoraRef: "todos:done" };
+
+    it("applies each held frame once when a listener reads the replica as the open installs", async () => {
+        expect.assertions(3);
+
+        const { hold, reached, store } = loggedStore();
+        const release = hold("read");
+        const replica = connect(store, hostFor());
+        const reads: number[] = [];
+
+        replica.subscribe(() => {
+            try {
+                reads.push(replica.query("SELECT id FROM fn_todos_list").length);
+            } catch {
+                // Not readable yet: the listener woken before the session is served reads nothing.
+            }
+        });
+        replica.register("a", LIST);
+        replica.register("b", DONE);
+        replica.reconcile();
+        await reached(`read ${fileOf("subj:a")}`);
+        replica.confirmed("a", [{ id: "1" }]);
+        replica.confirmed("b", [{ id: "2" }]);
+        release();
+        await replica.whenReady();
+
+        expect(replica.query("SELECT id FROM fn_todos_list")).toStrictEqual([{ id: "1" }]);
+        expect(replica.query("SELECT id FROM fn_todos_done")).toStrictEqual([{ id: "2" }]);
+        // One notification for each held frame and one for the open: a read inside the listener applies nothing again.
+        expect(reads.filter((count) => count > 0)).toHaveLength(3);
+
+        await replica.close();
+    });
+
+    it("applies each frame held during a session probe once when a listener reads the replica", async () => {
+        expect.assertions(3);
+
+        let unresolved = false;
+        const replica = connect(loggedStore().store, hostFor({ fingerprint: () => null, unresolved: () => unresolved }));
+        let reading = false;
+
+        replica.register("a", LIST);
+        replica.register("b", DONE);
+        await replica.whenReady();
+
+        unresolved = true;
+        replica.confirmed("a", [{ id: "1" }]);
+        replica.confirmed("b", [{ id: "2" }]);
+
+        const changes = vi.fn<() => void>();
+
+        replica.subscribe(() => {
+            changes();
+
+            if (!reading) {
+                reading = true;
+                // `query` reconciles first: it must not apply the frames this listener was woken by a second time.
+                replica.query("SELECT 1 AS one");
+                reading = false;
+            }
+        });
+
+        unresolved = false;
+        replica.reconcile();
+
+        expect(replica.query("SELECT id FROM fn_todos_list")).toStrictEqual([{ id: "1" }]);
+        expect(replica.query("SELECT id FROM fn_todos_done")).toStrictEqual([{ id: "2" }]);
+        expect(changes).toHaveBeenCalledTimes(2);
 
         await replica.close();
     });
