@@ -287,6 +287,12 @@ export const onFollowerSubscriptionData = (
         return;
     }
 
+    // A listener the replica woke may have suspended this tab's values (a credential refresh for the same subject), which
+    // withdrew the base this frame committed: refolding `data` would show subscribers a value read under claims it no longer holds.
+    if (state.serverBase !== data) {
+        return;
+    }
+
     state.refusal = undefined;
 
     if (cursor !== undefined) {

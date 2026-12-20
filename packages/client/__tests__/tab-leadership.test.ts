@@ -357,6 +357,29 @@ describe("onFollowerSubscriptionData", () => {
         expect(host.settleAwaitedAnswer).not.toHaveBeenCalled();
     });
 
+    it("shows the subscribers nothing when a listener the replica woke withdrew the value this frame just committed", () => {
+        expect.assertions(3);
+
+        const seen: unknown[] = [];
+        const state = liveSubscription({ callbacks: new Set<SubscriptionCallback>([(value) => seen.push(value)]) });
+        // A credential refresh for the same subject suspends the follower's values: the base is gone before the frame is refolded.
+        const { host } = fakeHost({
+            confirmed: vi.fn<(state: SubscriptionState) => boolean>(() => {
+                state.serverBase = undefined;
+                state.serverClaims = undefined;
+
+                return true;
+            }),
+            subscription: () => state,
+        });
+
+        onFollowerSubscriptionData(host, "s1", [{ id: "a" }], 5, "e1", "subj:a");
+
+        expect(seen).toStrictEqual([]);
+        expect(host.emitConnectionStatus).not.toHaveBeenCalled();
+        expect(host.settleAwaitedAnswer).not.toHaveBeenCalled();
+    });
+
     it("keeps the leader's claims fingerprint with the cursor it commits, so a promoted follower can still resume", () => {
         expect.assertions(2);
 

@@ -276,6 +276,26 @@ describe("localReplica port", () => {
         expect(port.confirmed).toHaveBeenCalledWith(expect.any(String), [{ id: "1" }, { id: "2" }]);
     });
 
+    it("delivers nothing to the subscribers when a local listener closes the client while the replica takes the frame", () => {
+        expect.assertions(2);
+
+        const { port, storage } = fakeStorage();
+        const { client, sockets } = newClient(storage);
+        const seen: unknown[] = [];
+
+        client.subscribe(LIST, {}, (value) => seen.push(value), { mirror: true });
+        // The replica wakes `subscribeLocal` listeners as it takes the frame; one of them closes the client.
+        port.confirmed.mockImplementationOnce(() => {
+            client.close();
+        });
+
+        serverSends(sockets[0] as HarnessSocket, [{ id: "1" }]);
+
+        expect(port.confirmed).toHaveBeenCalledTimes(1);
+        // A closed client shows its subscribers nothing more: the frame was dropped, not refolded.
+        expect(seen).toStrictEqual([]);
+    });
+
     it("answers for the cross-tab role: not the writer until this tab leads", async () => {
         expect.assertions(2);
 

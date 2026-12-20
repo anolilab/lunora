@@ -9762,15 +9762,16 @@ class LunoraClient {
 
     /**
      * What `state` confirms now, for the replica: its server base, or nothing once the base was withdrawn (claims retired).
-     * `false` when a listener the replica woke retired the identity meanwhile: a caller still holding the frame's payload
-     * must drop it, since refolding it would hand the previous identity's value back to the subscribers.
+     * `false` when a listener the replica woke retired the identity or closed the client meanwhile: a caller still holding
+     * the frame's payload must drop it, since refolding it would hand the previous identity's value back to the subscribers,
+     * or deliver a frame to a client that is closed.
      */
     private mirrorBase(state: SubscriptionState): boolean {
         const epoch = this.retiredIdentities;
 
         this.replica?.confirmed(SubscriptionRegistry.keyOf(state), state.serverBase);
 
-        return this.retiredIdentities === epoch;
+        return this.retiredIdentities === epoch && !this.closed;
     }
 
     /** Connect the replica storage to this client, refusing a port that lacks `reconcile` now rather than at its first frame. */
