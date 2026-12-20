@@ -398,7 +398,15 @@ describe(defineCollections, () => {
 
         // `@lunora/client` releases before `persistenceVersion` gating have neither method; the
         // declared range still admits them, so a missing method means "no gating", not a TypeError.
-        const { client, mutation } = makeClient();
+        let sent!: () => void;
+        const replayed = new Promise<void>((resolve) => {
+            sent = resolve;
+        });
+        const { client, mutation } = makeClient(async () => {
+            sent();
+
+            return "server-id";
+        });
         const legacy = client as unknown as Record<string, unknown>;
 
         delete legacy.writeVersionStamp;
@@ -413,11 +421,7 @@ describe(defineCollections, () => {
 
         const { id } = database.actions.messages({ channelId: "c1", text: "hi" });
 
-        await vi.waitFor(() => {
-            if (mutation.mock.calls.length === 0) {
-                throw new Error("write not replayed yet");
-            }
-        });
+        await replayed;
 
         expect(id).toBeTypeOf("string");
         expect(mutation).toHaveBeenCalledTimes(1);
