@@ -15,6 +15,12 @@ here is a public-API change and must be reviewed as one (SemVer applies).
 const ALERT_DELIVERIES_TABLE = "__lunora_alert_deliveries__";
 ```
 
+### `ALERT_ISSUE_FIRINGS_PER_TICK` (const)
+
+```ts
+const ALERT_ISSUE_FIRINGS_PER_TICK = 10;
+```
+
 ### `ALERT_RULES_TABLE` (const)
 
 ```ts
@@ -31,6 +37,12 @@ const ALERT_STATE_TABLE = "__lunora_alert_state__";
 
 ```ts
 const ALERT_STATUSES: ReadonlyArray<AlertStatus>;
+```
+
+### `ALERT_UNDELIVERABLE` (const)
+
+```ts
+const ALERT_UNDELIVERABLE = "undeliverable";
 ```
 
 ### `AUTH_METRICS_BUCKETS_TABLE` (const)
@@ -99,6 +111,7 @@ interface AlertDelivery {
     nextAttemptAt: number;
     parked: boolean;
     seq: number;
+    undeliverable: boolean;
 }
 ```
 
@@ -109,6 +122,7 @@ interface AlertDeliveryReport {
     delivered: number;
     failed: number;
     parked: number;
+    undeliverable: number;
 }
 ```
 
@@ -148,6 +162,12 @@ type AlertFiringReason = "breach" | "new" | "regressed" | "reminder";
 
 ```ts
 type AlertRule = ErrorRateAlertRule | IssueAlertRule | LatencyAlertRule;
+```
+
+### `AlertSendOutcome` (type)
+
+```ts
+type AlertSendOutcome = typeof ALERT_UNDELIVERABLE | undefined;
 ```
 
 ### `AlertState` (interface)
@@ -579,6 +599,7 @@ type IssueSeverity = "critical" | "high" | "low" | "medium";
 interface IssueState {
     assignee?: string;
     hash: string;
+    resolvedAt?: number;
     severity?: IssueSeverity;
     status: IssueStatus;
     updatedAt: number;
@@ -591,6 +612,7 @@ interface IssueState {
 ```ts
 interface IssueStatePatch {
     assignee?: null | string;
+    forgetResolve?: boolean;
     severity?: IssueSeverity | null;
     status?: IssueStatus;
 }
@@ -1328,7 +1350,7 @@ const defineAlerts: (config: AlertsConfig) => AlertsDefinition;
 ### `deliverPendingAlerts` (const)
 
 ```ts
-const deliverPendingAlerts: (sql: SqlExec, send: (firing: AlertFiring) => Promise<void> | void, now: number, hasTime?: () => boolean) => Promise<AlertDeliveryReport>;
+const deliverPendingAlerts: (sql: SqlExec, send: (firing: AlertFiring) => AlertSendResult | Promise<AlertSendResult>, now: number, hasTime?: () => boolean) => Promise<AlertDeliveryReport>;
 ```
 
 ### `dispatchRootSpan` (const)
@@ -1661,6 +1683,12 @@ interface AlertRuleBase {
     name: string;
     severity: IssueSeverity;
 }
+```
+
+### `AlertSendResult` (type)
+
+```ts
+type AlertSendResult = AlertSendOutcome | void;
 ```
 
 ### `ErrorDetail` (interface)

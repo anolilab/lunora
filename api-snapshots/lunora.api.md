@@ -3795,6 +3795,10 @@ Re-exported from `@cloudflare/flagship` — signature tracked at its source.
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
+### `ALERT_ISSUE_FIRINGS_PER_TICK` (const)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
 ### `ALERT_RULES_TABLE` (const)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
@@ -3804,6 +3808,10 @@ Re-exported from `@lunora/observability` — signature tracked at its source.
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
 ### `ALERT_STATUSES` (const)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
+### `ALERT_UNDELIVERABLE` (const)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
@@ -3860,6 +3868,10 @@ Re-exported from `@lunora/observability` — signature tracked at its source.
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
 ### `AlertRule` (type)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
+### `AlertSendOutcome` (type)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
