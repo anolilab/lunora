@@ -4,11 +4,14 @@ import type { ArgsOf, FunctionReference, ReturnOf } from "@lunora/client";
 import { useQuery as useTanStackQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
+import type { QuerySource, QueryValue } from "../../../shared/local-source";
+import { resolveSourceValue } from "../../../shared/local-source";
 import { getSubscriptionRegistry, lunoraQueryKeyFromArgsKey } from "./cache";
 import { useLunora, useLunoraQueryClient } from "./lunora-provider";
 import useQuerySubscription from "./query-core";
 import { stableWireKey } from "./query-key";
-import type { UseQueryOptions } from "./types";
+import type { UseQuerySourceOptions } from "./types";
+import useLocalRows from "./use-local-rows";
 
 /**
  * Subscribe to a server query.
@@ -32,14 +35,28 @@ import type { UseQueryOptions } from "./types";
  * Pass `onError` to surface a subscription-scoped error the server pushes (an RLS
  * denial, a query that starts failing server-side). Without it such an error is
  * dropped and the returned value just freezes at its last good result.
+ *
+ * `source` picks where the value comes from. `"network"` (the default) is everything above. `"local"` returns the
+ * rows the client's local replica holds for the query and never the network value; `"local-then-network"` returns
+ * those rows until the network value arrives, then the network value. Both need the `localReplica` client option
+ * and show **confirmed server state only** (a write appears after the frame that confirms it, offline not until
+ * reconnect); without a replica, and during a server render, there are no local rows. The subscription stays open
+ * so the replica keeps up with the server. The rows are typed as `LocalRowsOf` of the result: in no guaranteed order, a
+ * boolean as `0`/`1`, a nested object or array as JSON text. The replica holds one argument set per function, and a query that has only ever returned no rows has no table yet, which reads as `undefined`.
  */
-const useQuery = <F extends FunctionReference>(function_: F, args: ArgsOf<F> | "skip", options: UseQueryOptions = {}): ReturnOf<F> | undefined => {
+const useQuery = <F extends FunctionReference, S extends QuerySource = "network">(
+    function_: F,
+    args: ArgsOf<F> | "skip",
+    options: UseQuerySourceOptions<S> = {},
+): QueryValue<ReturnOf<F>, S> | undefined => {
     const client = useLunora();
     const queryClient = useLunoraQueryClient();
-    const { onError, shardKey } = options;
+    const { onError, shardKey, source = "network" } = options;
 
     const skipped = args === "skip";
     const argsRecord = skipped ? {} : (args as Record<string, unknown>);
+    // `"local"` never returns the network value, so the TanStack read is off; the subscription that feeds the replica is `useLocalRows`'.
+    const networkOff = skipped || source === "local";
 
     // Canonicalise the args once per render: the queryKey, the hydrated-cache
     // peek and the effect dependency below all reuse this string. A skipped hook
@@ -80,7 +97,7 @@ const useQuery = <F extends FunctionReference>(function_: F, args: ArgsOf<F> | "
     // `??` is wrong here: a hydrated `null` is a real result, not a missing entry.
     let cachedData: ReturnOf<F> | undefined;
 
-    if (!skipped) {
+    if (!networkOff) {
         const hydratedValue = client.peekHydratedQueryByKey(function_.__lunoraRef, argsKey, shardKey);
 
         cachedData = (hydratedValue === undefined ? client.peekActiveQuerySnapshot(function_.__lunoraRef, argsRecord, shardKey).value : hydratedValue) as
@@ -93,7 +110,7 @@ const useQuery = <F extends FunctionReference>(function_: F, args: ArgsOf<F> | "
     /* eslint-disable @tanstack/query/exhaustive-deps -- client and queryClient are provider-stable and not serializable, so neither can be a queryKey member; queryKey is this key */
     const { data } = useTanStackQuery<ReturnOf<F>>(
         {
-            enabled: !skipped && hydrated,
+            enabled: !networkOff && hydrated,
             initialData: cachedData,
             // One execution per mount: the value comes from the subscription the
             // effect below attaches (its first frame is a full snapshot), and the
@@ -112,14 +129,16 @@ const useQuery = <F extends FunctionReference>(function_: F, args: ArgsOf<F> | "
     );
     /* eslint-enable @tanstack/query/exhaustive-deps */
 
-    useQuerySubscription({ args: argsRecord, argsKey, client, function_, onError, queryClient, queryKey, shardKey, skipped });
+    useQuerySubscription({ args: argsRecord, argsKey, client, function_, onError, queryClient, queryKey, shardKey, skipped: networkOff });
+
+    const localRows = useLocalRows({ args: argsRecord, argsKey, client, function_, onError, shardKey, skipped, source });
 
     // When skipped, the queryKey collapses to `["lunora", ref, {}, null]` — the
     // same key a real `useQuery(fn, {})` uses — and TanStack still hands back
     // that key's cached `data` for a disabled query. Return `undefined`
     // explicitly so a skipped read never surfaces another consumer's data,
     // matching the documented "no network call, no subscription" contract.
-    return skipped ? undefined : data;
+    return (skipped ? undefined : resolveSourceValue(source, data, localRows)) as QueryValue<ReturnOf<F>, S> | undefined;
 };
 
 export default useQuery;

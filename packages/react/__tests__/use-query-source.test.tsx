@@ -1,0 +1,459 @@
+import type { FunctionReference } from "@lunora/client";
+import { act, render, screen, waitFor } from "@testing-library/react";
+import type { ReactElement } from "react";
+import { startTransition, StrictMode, useDeferredValue } from "react";
+import { hydrateRoot } from "react-dom/client";
+import { renderToString } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+
+import type { QuerySource } from "../../../shared/local-source";
+import { LunoraProvider } from "../src/lunora-provider";
+import useQuery from "../src/use-query";
+import { createReplicaMock } from "./mock-replica-client";
+
+const LIST: FunctionReference = { __lunoraRef: "todos:list" };
+const NO_ARGS: Record<string, unknown> = {};
+const LIST_ONE: Record<string, unknown> = { list: 1 };
+const LIST_TWO: Record<string, unknown> = { list: 2 };
+// Two distinct objects with the same content: what a re-render that rebuilds its args produces.
+const LIST_ONE_AGAIN: Record<string, unknown> = { list: 1 };
+
+// What the server returns, and what the replica holds for the same rows: a boolean is `0`/`1` and a nested object JSON text,
+// so a fixture of flat strings would pass for the wrong reason.
+const SERVER_ROWS = [{ done: true, id: "a", meta: { tag: "x" }, title: "network" }];
+const LOCAL_ROWS = [{ done: 1, id: "a", meta: '{"tag":"x"}', title: "local" }];
+
+const Display = ({
+    args = NO_ARGS,
+    onError,
+    source,
+}: {
+    args?: Record<string, unknown> | "skip";
+    onError?: (error: { message: string }) => void;
+    source?: QuerySource;
+}): ReactElement => {
+    const data = useQuery(LIST, args, { onError, source });
+
+    return <div data-testid="display">{data === undefined ? "loading" : JSON.stringify(data)}</div>;
+};
+
+const text = (): string | null => screen.getByTestId("display").textContent;
+
+describe("useQuery source", () => {
+    describe("default", () => {
+        it.each([undefined, "network"] as const)("with source %s never opts into the replica or touches it", async (source) => {
+            expect.hasAssertions();
+
+            const mock = createReplicaMock({ queryImpl: () => SERVER_ROWS });
+
+            render(
+                <LunoraProvider client={mock.asClient}>
+                    <Display source={source} />
+                </LunoraProvider>,
+            );
+
+            await waitFor(() => {
+                expect(text()).toBe(JSON.stringify(SERVER_ROWS));
+            });
+
+            expect(mock.localQuery).not.toHaveBeenCalled();
+            expect(mock.subscribeLocal).not.toHaveBeenCalled();
+            expect(mock.replica.optIns).toHaveLength(0);
+
+            for (const call of mock.subscribe.mock.calls) {
+                expect((call[3] as { mirror?: boolean } | undefined)?.mirror).toBeUndefined();
+            }
+        });
+    });
+
+    describe("the three modes on one query", () => {
+        // The same query, the same rows on both sides, under each mode: the replica is open and holds its rows when the hook mounts.
+        const mountWithBoth = (source: QuerySource): ReturnType<typeof render> => {
+            const mock = createReplicaMock({ queryImpl: () => SERVER_ROWS });
+
+            mock.replica.open();
+            mock.replica.setRows("todos:list", LOCAL_ROWS);
+
+            return render(
+                <LunoraProvider client={mock.asClient}>
+                    <Display source={source} />
+                </LunoraProvider>,
+            );
+        };
+
+        it('"network" renders the network value', async () => {
+            expect.hasAssertions();
+
+            mountWithBoth("network");
+
+            await waitFor(() => {
+                expect(text()).toBe(JSON.stringify(SERVER_ROWS));
+            });
+        });
+
+        it('"local" renders the local rows and never the network value', async () => {
+            expect.hasAssertions();
+
+            const view = mountWithBoth("local");
+
+            expect(text()).toBe(JSON.stringify(LOCAL_ROWS));
+
+            // Let a network read have every chance to land: it is off, so the rows stay.
+            await act(async () => {
+                await Promise.resolve();
+            });
+
+            expect(text()).toBe(JSON.stringify(LOCAL_ROWS));
+
+            view.unmount();
+        });
+
+        it('"local-then-network" renders the local rows first, then the network value', async () => {
+            expect.hasAssertions();
+
+            mountWithBoth("local-then-network");
+
+            expect(text()).toBe(JSON.stringify(LOCAL_ROWS));
+
+            await waitFor(() => {
+                expect(text()).toBe(JSON.stringify(SERVER_ROWS));
+            });
+        });
+    });
+
+    describe("local", () => {
+        it("is undefined until the replica is open and holds the table, then the rows, and ignores the network value", async () => {
+            expect.hasAssertions();
+
+            const mock = createReplicaMock({ queryImpl: () => SERVER_ROWS });
+
+            render(
+                <LunoraProvider client={mock.asClient}>
+                    <Display source="local" />
+                </LunoraProvider>,
+            );
+
+            expect(text()).toBe("loading");
+
+            act(() => {
+                mock.replica.open();
+            });
+
+            // Open, but nothing mirrored yet: not an empty table.
+            expect(text()).toBe("loading");
+
+            act(() => {
+                mock.replica.setRows("todos:list", LOCAL_ROWS);
+            });
+
+            expect(text()).toBe(JSON.stringify(LOCAL_ROWS));
+            // The network read is off: the subscription that feeds the replica is the only one, and it opted in.
+            expect(mock.query).not.toHaveBeenCalled();
+            expect(mock.replica.optIns.map((entry) => entry.ref)).toStrictEqual(["todos:list"]);
+        });
+
+        it("shows an empty table as an empty list, not as loading", () => {
+            expect.hasAssertions();
+
+            const mock = createReplicaMock();
+
+            mock.replica.open();
+            mock.replica.setRows("todos:list", []);
+
+            render(
+                <LunoraProvider client={mock.asClient}>
+                    <Display source="local" />
+                </LunoraProvider>,
+            );
+
+            expect(text()).toBe("[]");
+        });
+
+        it("reports a subscription error the server pushes, which no network hook is there to report", () => {
+            expect.hasAssertions();
+
+            const mock = createReplicaMock();
+            const onError = vi.fn<(error: { message: string }) => void>();
+
+            render(
+                <LunoraProvider client={mock.asClient}>
+                    <Display onError={onError} source="local" />
+                </LunoraProvider>,
+            );
+
+            mock.emitError("todos:list", { message: "denied" });
+
+            expect(onError).toHaveBeenCalledExactlyOnceWith({ message: "denied" });
+        });
+    });
+
+    describe("local-then-network", () => {
+        it("reports a server error once: the network read already does", async () => {
+            expect.hasAssertions();
+
+            const mock = createReplicaMock({ queryImpl: () => SERVER_ROWS });
+            const onError = vi.fn<(error: { message: string }) => void>();
+
+            render(
+                <LunoraProvider client={mock.asClient}>
+                    <Display onError={onError} source="local-then-network" />
+                </LunoraProvider>,
+            );
+
+            await waitFor(() => {
+                expect(text()).toBe(JSON.stringify(SERVER_ROWS));
+            });
+
+            mock.emitError("todos:list", { message: "denied" });
+
+            expect(onError).toHaveBeenCalledExactlyOnceWith({ message: "denied" });
+        });
+
+        it("tells onError when the replica refuses the query and keeps serving the network value", async () => {
+            expect.hasAssertions();
+
+            const mock = createReplicaMock({ queryImpl: () => SERVER_ROWS });
+            const onError = vi.fn<(error: { message: string }) => void>();
+            const original = mock.subscribe.getMockImplementation() as (...input: unknown[]) => () => void;
+
+            // The replica allows one argument set per function: the second `subscribe(..., { mirror: true })` throws.
+            mock.subscribe.mockImplementation((reference, args, callback, options) => {
+                if ((options as { mirror?: boolean } | undefined)?.mirror) {
+                    throw new Error("'todos:list' is already mirrored with other arguments");
+                }
+
+                return original(reference, args, callback, options);
+            });
+
+            render(
+                <LunoraProvider client={mock.asClient}>
+                    <Display onError={onError} source="local-then-network" />
+                </LunoraProvider>,
+            );
+
+            await waitFor(() => {
+                expect(text()).toBe(JSON.stringify(SERVER_ROWS));
+            });
+
+            expect(onError).toHaveBeenCalledExactlyOnceWith({ message: "'todos:list' is already mirrored with other arguments" });
+        });
+    });
+
+    describe("a client without a replica", () => {
+        it('reads no local rows: "local" stays empty and "local-then-network" falls back to the network value', async () => {
+            expect.hasAssertions();
+
+            const mock = createReplicaMock({ queryImpl: () => SERVER_ROWS, withReplica: false });
+
+            const view = render(
+                <LunoraProvider client={mock.asClient}>
+                    <Display source="local" />
+                </LunoraProvider>,
+            );
+
+            expect(text()).toBe("loading");
+
+            view.unmount();
+
+            render(
+                <LunoraProvider client={mock.asClient}>
+                    <Display source="local-then-network" />
+                </LunoraProvider>,
+            );
+
+            await waitFor(() => {
+                expect(text()).toBe(JSON.stringify(SERVER_ROWS));
+            });
+        });
+    });
+
+    describe("server rendering", () => {
+        it("never reads the replica during a server render, whatever the mode", () => {
+            expect.hasAssertions();
+
+            const mock = createReplicaMock({ queryImpl: () => SERVER_ROWS });
+
+            mock.replica.open();
+            mock.replica.setRows("todos:list", LOCAL_ROWS);
+
+            for (const source of ["local", "local-then-network"] as const) {
+                const view = renderToString(
+                    <LunoraProvider client={mock.asClient}>
+                        <Display source={source} />
+                    </LunoraProvider>,
+                );
+
+                expect(view).toContain("loading");
+            }
+
+            expect(mock.localQuery).not.toHaveBeenCalled();
+            expect(mock.subscribeLocal).not.toHaveBeenCalled();
+            expect(mock.replica.optIns).toHaveLength(0);
+        });
+
+        it("hydrates over server markup without a mismatch and then shows the local rows", async () => {
+            expect.hasAssertions();
+
+            const mock = createReplicaMock();
+
+            mock.replica.open();
+            mock.replica.setRows("todos:list", LOCAL_ROWS);
+
+            const tree = (): ReactElement => (
+                <LunoraProvider client={mock.asClient}>
+                    <Display source="local" />
+                </LunoraProvider>
+            );
+            const container = document.createElement("div");
+
+            document.body.append(container);
+            container.innerHTML = renderToString(tree());
+
+            const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+            await act(async () => {
+                hydrateRoot(container, tree());
+            });
+
+            expect(errors).not.toHaveBeenCalled();
+            expect(container.textContent).toBe(JSON.stringify(LOCAL_ROWS));
+
+            errors.mockRestore();
+            container.remove();
+        });
+    });
+
+    describe("rendering modes", () => {
+        it("opts in once under strict mode's double mount and releases on unmount", () => {
+            expect.hasAssertions();
+
+            const mock = createReplicaMock();
+
+            const view = render(
+                <StrictMode>
+                    <LunoraProvider client={mock.asClient}>
+                        <Display source="local" />
+                    </LunoraProvider>
+                </StrictMode>,
+            );
+
+            // Strict mode mounts, unmounts and mounts again: whatever it opened first is released, one opt-in is live.
+            expect(mock.replica.optIns.filter((entry) => entry.active)).toHaveLength(1);
+
+            view.unmount();
+
+            expect(mock.replica.optIns.filter((entry) => entry.active)).toHaveLength(0);
+        });
+
+        it("reads the replica once per change, not once per render, so concurrent re-renders see one snapshot", () => {
+            expect.hasAssertions();
+
+            const mock = createReplicaMock();
+
+            mock.replica.open();
+            mock.replica.setRows("todos:list", LOCAL_ROWS);
+
+            const Deferred = (): ReactElement => {
+                const data = useDeferredValue(useQuery(LIST, NO_ARGS, { source: "local" }));
+
+                return <div data-testid="display">{data === undefined ? "loading" : JSON.stringify(data)}</div>;
+            };
+
+            const view = render(
+                <LunoraProvider client={mock.asClient}>
+                    <Deferred />
+                </LunoraProvider>,
+            );
+
+            const reads = mock.localQuery.mock.calls.length;
+
+            // Unrelated re-renders, one of them a transition: the snapshot is cached until the replica notifies.
+            view.rerender(
+                <LunoraProvider client={mock.asClient}>
+                    <Deferred />
+                </LunoraProvider>,
+            );
+
+            act(() => {
+                startTransition(() => {
+                    view.rerender(
+                        <LunoraProvider client={mock.asClient}>
+                            <Deferred />
+                        </LunoraProvider>,
+                    );
+                });
+            });
+
+            expect(mock.localQuery).toHaveBeenCalledTimes(reads);
+
+            act(() => {
+                mock.replica.setRows("todos:list", [{ ...LOCAL_ROWS[0], title: "later" }]);
+            });
+
+            expect(text()).toContain("later");
+            expect(mock.localQuery).toHaveBeenCalledTimes(reads + 1);
+        });
+
+        it("opts the new query in and releases the old one when the args change", () => {
+            expect.hasAssertions();
+
+            const mock = createReplicaMock();
+
+            const view = render(
+                <LunoraProvider client={mock.asClient}>
+                    <Display args={LIST_ONE} source="local" />
+                </LunoraProvider>,
+            );
+
+            view.rerender(
+                <LunoraProvider client={mock.asClient}>
+                    <Display args={LIST_TWO} source="local" />
+                </LunoraProvider>,
+            );
+
+            expect(mock.replica.optIns).toHaveLength(2);
+            expect(mock.replica.optIns.map((entry) => entry.active)).toStrictEqual([false, true]);
+        });
+
+        it("does not rebuild the replica binding for an equal args object on every render", () => {
+            expect.hasAssertions();
+
+            const mock = createReplicaMock();
+
+            const view = render(
+                <LunoraProvider client={mock.asClient}>
+                    <Display args={LIST_ONE} source="local" />
+                </LunoraProvider>,
+            );
+
+            for (let index = 0; index < 3; index += 1) {
+                view.rerender(
+                    <LunoraProvider client={mock.asClient}>
+                        <Display args={LIST_ONE_AGAIN} source="local" />
+                    </LunoraProvider>,
+                );
+            }
+
+            expect(mock.replica.optIns).toHaveLength(1);
+        });
+
+        it('keeps "skip" as a skip in every mode', () => {
+            expect.hasAssertions();
+
+            const mock = createReplicaMock();
+
+            mock.replica.open();
+            mock.replica.setRows("todos:list", LOCAL_ROWS);
+
+            render(
+                <LunoraProvider client={mock.asClient}>
+                    <Display args="skip" source="local" />
+                </LunoraProvider>,
+            );
+
+            expect(text()).toBe("loading");
+            expect(mock.subscribe).not.toHaveBeenCalled();
+            expect(mock.localQuery).not.toHaveBeenCalled();
+        });
+    });
+});
