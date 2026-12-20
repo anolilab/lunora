@@ -328,6 +328,30 @@ describe("alert admin RPCs", () => {
         await expect(statusOf(shard, "new-errors", hash)).resolves.toBe("resolved");
     });
 
+    it("answers with the state its own transaction wrote, not whatever another writer left after the commit", async () => {
+        expect.assertions(2);
+
+        const { shard } = await notifiedShard();
+        let rival = false;
+
+        // Another writer lands between the commit and the response, which is where a read after the transaction would see it.
+        const changed = vi.spyOn(shard as unknown as { recordChangedTable: (table: string) => void }, "recordChangedTable").mockImplementation((table) => {
+            if (rival && table === ALERT_STATE_TABLE) {
+                harness.sql.exec(`UPDATE "${ALERT_STATE_TABLE}" SET status = 'resolved' WHERE rule_name = ?`, "error-spike");
+            }
+        });
+
+        rival = true;
+
+        const response = await shard.fetch(adminRequest(ADMIN_FUNCTIONS.setAlertState, { rule: "error-spike", status: "acked", subject: "*" }, ADMIN_TOKEN));
+        const body: { result: { state?: { status: string } } } = await response.json();
+
+        changed.mockRestore();
+
+        expect(response.status).toBe(200);
+        expect(body.result.state?.status).toBe("acked");
+    });
+
     /** The `new-errors` incident's status and the status of the Issue it triages, as the admin reads report them. */
     const incidentAndIssue = async (shard: AlertingShard, hash: string): Promise<{ incident: string | undefined; issue: string | undefined }> => {
         const { issues: triaged } = await adminResult<IssuesResult>(shard, ADMIN_FUNCTIONS.getIssues);

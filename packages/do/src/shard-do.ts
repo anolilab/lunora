@@ -13147,9 +13147,20 @@ abstract class ShardDO {
         // One boundary for both writes: an incident moved without the Issue it triages (or the reverse) is never persisted,
         // because the evaluator reads the Issue's state to decide whether the next error is a regression. An admin request
         // is no part of a dispatch's call chain, so it queues behind a mutation that is mid-transaction rather than failing as nested.
-        const found = await this.runLocalTransaction(() => setAlertStatus(sql, rule, subject, status, Date.now(), updatedBy), { independent: true });
+        // The answer is read inside it too: after the commit another writer may have moved the incident again, and a read then
+        // runs outside the gate, which a node host refuses while a transaction is open.
+        const state = await this.runLocalTransaction(
+            () => {
+                if (!setAlertStatus(sql, rule, subject, status, Date.now(), updatedBy)) {
+                    return undefined;
+                }
 
-        if (!found) {
+                return readAlertStates(sql).find((candidate) => candidate.ruleName === ruleName && candidate.subject === subject);
+            },
+            { independent: true },
+        );
+
+        if (state === undefined) {
             throw new LunoraError("NOT_FOUND", `setAlertState: rule "${ruleName}" has no notified incident for "${subject}"`);
         }
 
@@ -13164,7 +13175,7 @@ abstract class ShardDO {
 
         this.recordAudit(args, "setAlertState", { detail: { rule: ruleName, status, subject } });
 
-        return adminResponse({ state: readAlertStates(sql).find((state) => state.ruleName === ruleName && state.subject === subject) });
+        return adminResponse({ state });
     }
 
     /**
