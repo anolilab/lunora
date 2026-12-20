@@ -1,5 +1,6 @@
 import type { SqliteAdapter } from "../adapters/types";
 import type { LocalMirror, LocalMirrorOptions } from "../local-mirror";
+import type { MirrorFrameSink } from "../subscribe-mirror";
 import type { ClientReplica, ClientReplicaHost } from "./client-replica";
 
 /**
@@ -117,7 +118,7 @@ export interface ReplicaSession {
      * `apply`, call `clear` when the server's value was withdrawn (every row of the table goes, un-keyed ones
      * included), and `dispose` when the query stops.
      */
-    frameSink: (functionRef: { __lunoraRef: string }) => { apply: (data: unknown) => void; clear: () => void; dispose: () => void };
+    frameSink: (functionRef: { __lunoraRef: string }) => MirrorFrameSink;
 
     readonly mirror: LocalMirror;
 
@@ -130,6 +131,15 @@ export interface ReplicaSession {
 }
 
 /**
+ * The erase of one identity's partition through the byte store alone, with no session to open: what a retirement can
+ * still do when the engine or the store's reads are down.
+ */
+export interface PartitionEraser {
+    /** Marker down, partition removed, marker cleared; rejects when the store cannot remove it. A repeat is a no-op once another session finished the erase. */
+    erase: () => Promise<void>;
+}
+
+/**
  * Durable storage for the local replica, partitioned by identity. Build one with
  * `createSnapshotStorage`.
  * @experimental
@@ -139,7 +149,7 @@ export interface ReplicaStorage {
      * Wire this storage into a client: the object `LunoraClient`'s `localReplica` option calls to feed the replica,
      * partition it by the client's identity, erase it on sign-out and leave the writing to the cross-tab leader.
      */
-    connect: (host: ClientReplicaHost, options?: { tables?: ReplicaOpenOptions["tables"]; version?: string }) => ClientReplica;
+    connect: (host: ClientReplicaHost, options?: Pick<ReplicaOpenOptions, "tables" | "version">) => ClientReplica;
 
     /**
      * Open the replica of `identity` (`null` is the signed-out partition),

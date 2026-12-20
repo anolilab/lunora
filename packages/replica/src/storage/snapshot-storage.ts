@@ -1,8 +1,7 @@
 import { LocalMirror } from "../local-mirror";
 import { createMirrorFrameSink } from "../subscribe-mirror";
-import type { PartitionEraser } from "./client-replica";
 import { ClientReplica } from "./client-replica";
-import type { ByteStore, ReplicaOpenOptions, ReplicaSession, ReplicaStorage, SnapshotDatabase, SnapshotEngine } from "./types";
+import type { ByteStore, PartitionEraser, ReplicaOpenOptions, ReplicaSession, ReplicaStorage, SnapshotDatabase, SnapshotEngine } from "./types";
 
 /** File name of an identity's partition. `encodeURIComponent` keeps it valid on a file system and in OPFS. */
 const partitionName = (identity: string | null): string => `lunora-replica-${identity === null ? "anon" : `u-${encodeURIComponent(identity)}`}.sqlite`;
