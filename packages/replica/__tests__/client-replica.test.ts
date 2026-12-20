@@ -5,9 +5,10 @@ import { createBetterSqlite3Engine } from "../src/adapters/better-sqlite3";
 import { LocalMirror } from "../src/local-mirror";
 import { memoryByteStore } from "../src/storage/byte-stores";
 import type { ClientReplicaHost } from "../src/storage/client-replica";
+import { ClientReplica } from "../src/storage/client-replica";
 import LocalReplicaNotReadyError from "../src/storage/local-replica-not-ready-error";
 import { createSnapshotStorage } from "../src/storage/snapshot-storage";
-import type { ByteStore } from "../src/storage/types";
+import type { ByteStore, ReplicaSession } from "../src/storage/types";
 
 const LIST = { __lunoraRef: "todos:list" };
 const fileOf = (identity: string): string => `lunora-replica-u-${encodeURIComponent(identity)}.sqlite`;
@@ -1038,6 +1039,73 @@ describe("clientReplica erasing a retired partition", () => {
 
         expect(Buffer.from((await inner.read(fileOf("subj:a"))) ?? []).toString("latin1")).not.toContain("secret");
         await expect(inner.read(`${fileOf("subj:a")}.retired`)).resolves.toBeUndefined();
+
+        await replica.close();
+    });
+
+    /** A replica whose open of `subj:a` fails after the retirement of that identity was decided: only the eraser can still act on it. */
+    const retiredWhileOpening = async (eraserOf: ConstructorParameters<typeof ClientReplica>[1]): Promise<ClientReplica> => {
+        let opening!: () => void;
+        let fail!: () => void;
+        const reading = new Promise<void>((resolve) => {
+            opening = resolve;
+        });
+        const gate = new Promise<ReplicaSession>((_resolve, reject) => {
+            fail = () => {
+                reject(new Error("storage unavailable"));
+            };
+        });
+        const replica = new ClientReplica(
+            async () => {
+                opening();
+
+                return gate;
+            },
+            eraserOf,
+            hostFor(),
+        );
+
+        replica.register("k", LIST);
+        replica.reconcile();
+        await reading;
+        replica.identityRetired();
+        fail();
+
+        return replica;
+    };
+
+    it("erases through the eraser it was given, so one that relies on its receiver still works", async () => {
+        expect.assertions(1);
+
+        class ReceiverBoundEraser {
+            public readonly erased: string[] = [];
+
+            private readonly owner = "partition-store";
+
+            public async erase(): Promise<void> {
+                this.erased.push(this.owner);
+            }
+        }
+
+        const eraser = new ReceiverBoundEraser();
+        const replica = await retiredWhileOpening(() => eraser);
+
+        await replica.flush();
+
+        expect(eraser.erased).toStrictEqual(["partition-store"]);
+
+        await replica.close();
+    });
+
+    it("keeps working when the eraser for an identity cannot even be built", async () => {
+        expect.assertions(1);
+
+        // An identity with a lone surrogate cannot be encoded into a file name, so the factory throws for it.
+        const replica = await retiredWhileOpening(() => {
+            throw new URIError("URI malformed");
+        });
+
+        await expect(replica.flush()).resolves.toBeUndefined();
 
         await replica.close();
     });

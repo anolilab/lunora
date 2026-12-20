@@ -585,16 +585,24 @@ class ClientReplica {
             return;
         }
 
-        // Recorded before the attempt: a retry runs on this eraser, which knows it marked the partition.
-        const owed = { destroy: this.#eraserOf(identity).erase };
-
-        this.#unerased.set(identity, owed);
-
         try {
+            // Built inside the guard: the factory throws for an identity that cannot be named in a file, and that must not
+            // reject the operation chain the next identity's open waits on.
+            const eraser = this.#eraserOf(identity);
+            // Recorded before the attempt: a retry runs on this eraser, which knows it marked the partition. Called as a
+            // method of it, so one that relies on its receiver keeps it on the retry too.
+            const owed = {
+                destroy: async (): Promise<void> => {
+                    await eraser.erase();
+                },
+            };
+
+            this.#unerased.set(identity, owed);
+
             await owed.destroy();
             this.#unerased.delete(identity);
         } catch {
-            // Stays in `#unerased`: the next open of the identity erases it again first, and is refused if that fails too.
+            // A recorded erase stays in `#unerased`: the next open of the identity erases it again first, and is refused if that fails too.
         }
     }
 
