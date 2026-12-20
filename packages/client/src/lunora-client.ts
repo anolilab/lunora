@@ -5114,6 +5114,8 @@ class LunoraClient {
             claimsRetired: () => {
                 // A warm query holds a value read under the claims just retired and has no consumer to withdraw it from; a remount reads it as complete.
                 this.dropWarmQueries();
+                // Dropping it handed its seed back here, and no blank can name an entry nothing subscribes to: what was read under the retired claims must not seed the next consumer.
+                this.hydratedQueryCache.clear();
                 this.replica?.identityRetired();
             },
             computeStatus: () => this.computeStatus(),
