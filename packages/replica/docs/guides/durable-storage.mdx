@@ -26,14 +26,14 @@ await session.destroy(); // sign-out: delete the file and close
 
 ## Contract
 
-| Call                         | Meaning                                                                                                                                                                  |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `open(identity, options?)`   | Read what an earlier session persisted for `identity` (`null` is the signed-out partition). Two identities never share a database.                                       |
-| `session.flush()`            | Resolves once every change so far is written. Rejects with the store's error when a write failed; the next change retries.                                               |
-| `session.close()`            | `flush()`, then close the database.                                                                                                                                      |
-| `session.destroy()`          | Delete the persisted file and close. Never throws for a missing file. This is what sign-out and a user switch call.                                                      |
-| `session.setWriter(boolean)` | Only the writer persists. Turning it on writes the current state at once, so a tab that just became the cross-tab leader saves what it received as a follower.           |
-| `open(…, { version })`       | A file written under another `version` — or by another identity — is dropped on open, never read. The emptied file is written back, so the old rows do not stay on disk. |
+| Call                         | Meaning                                                                                                                                                                                                             |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `open(identity, options?)`   | Read what an earlier session persisted for `identity` (`null` is the signed-out partition). Two identities never share a database.                                                                                  |
+| `session.flush()`            | Resolves once every change so far is written. Rejects with the store's error when a write failed; the next change retries.                                                                                          |
+| `session.close()`            | `flush()`, then close the database.                                                                                                                                                                                 |
+| `session.destroy()`          | Delete the persisted file and close. Never throws for a missing file; rejects when the store cannot delete it, leaving a `.retired` marker so `open` erases it first. This is what sign-out and a user switch call. |
+| `session.setWriter(boolean)` | Only the writer persists. Turning it on writes the current state at once, so a tab that just became the cross-tab leader saves what it received as a follower.                                                      |
+| `open(…, { version })`       | A file written under another `version` — or by another identity — is dropped on open, never read. The emptied file is written back, so the old rows do not stay on disk.                                            |
 
 A file that is not a database (a crashed write, foreign bytes) opens as an empty one; it costs a
 refetch, never the session.
@@ -71,7 +71,9 @@ one write per burst of changes.
 
 A `ByteStore` is three functions: `read(name)`, `write(name, bytes)`, `remove(name)`. `write` must
 replace the file in one step, so a reader never sees half of one; `opfsByteStore` and `fileByteStore`
-do, and `indexedDbByteStore` does in one transaction.
+do, and `indexedDbByteStore` does in one transaction. Besides each partition's file the store holds a
+one-byte `<name>.retired` marker while an erase of it is unfinished (`destroy()` writes it first and
+removes it last), so an erase that failed is not forgotten by a reload.
 
 ## Security
 

@@ -7,6 +7,15 @@ import type { ByteStore, ReplicaOpenOptions, ReplicaSession, ReplicaStorage, Sna
 const partitionName = (identity: string | null): string => `lunora-replica-${identity === null ? "anon" : `u-${encodeURIComponent(identity)}`}.sqlite`;
 
 /**
+ * Name of the marker that says a partition was retired and its erase may not have finished. A second, tiny name in the
+ * same store: it is written before the erase starts, so it survives the failure of the erase itself, and cleared only
+ * after the erase succeeded.
+ */
+const retiredName = (name: string): string => `${name}.retired`;
+
+const RETIRED_MARK = new Uint8Array([1]);
+
+/**
  * Open the engine on what the store holds, or on nothing when there is no file or
  * it is not a database any more (truncated by a crashed write, or foreign bytes).
  * A bad file costs a refetch, never the session.
@@ -58,6 +67,15 @@ const createSnapshotStorage = (options: { engine: SnapshotEngine; store: ByteSto
 
     const open = async (identity: string | null, openOptions: ReplicaOpenOptions = {}): Promise<ReplicaSession> => {
         const name = partitionName(identity);
+        const retired = retiredName(name);
+
+        // A partition retired by an earlier page whose erase did not finish is erased before a single byte of it is read. A
+        // failure here rejects the open: the partition stays unreadable rather than serving what it may still hold.
+        if ((await store.read(retired)) !== undefined) {
+            await store.remove(name);
+            await store.remove(retired);
+        }
+
         const { database, fresh } = await openDatabase(engine, await store.read(name));
         const stamp = JSON.stringify({ identity, version: openOptions.version });
         // The stamp ties the file to its owner and to the app build: a file for another identity, or one written by
@@ -157,6 +175,10 @@ const createSnapshotStorage = (options: { engine: SnapshotEngine; store: ByteSto
             async destroy(): Promise<void> {
                 ended = true;
 
+                // First, so a failed erase leaves a durable record of it. If this write fails too the erase is still attempted:
+                // only the page's own memory then remembers it, which `ClientReplica` does until the page is gone.
+                await store.write(retired, RETIRED_MARK).catch(() => undefined);
+
                 while (writing !== undefined) {
                     // `drain` records a failed write instead of throwing it, so this never rejects.
                     // eslint-disable-next-line no-await-in-loop -- a write in flight must land before the file is removed, or it would recreate it
@@ -165,6 +187,7 @@ const createSnapshotStorage = (options: { engine: SnapshotEngine; store: ByteSto
 
                 mirror.close();
                 await store.remove(name);
+                await store.remove(retired);
             },
             flush,
             frameSink: (functionRef) => createMirrorFrameSink(mirror, functionRef),

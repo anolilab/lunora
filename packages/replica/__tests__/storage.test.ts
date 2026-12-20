@@ -179,6 +179,52 @@ describe.each(combos)("replica storage contract (%s)", (_name, makeEngine, makeS
         await second.close();
     });
 
+    it("keeps a partition whose erase failed unreadable across a reopen, until an erase succeeds", async () => {
+        expect.assertions(5);
+
+        const { store } = await fresh();
+        const file = "lunora-replica-u-subj%3Aa.sqlite";
+        const reads: string[] = [];
+        let failing = true;
+        const flaky: ByteStore = {
+            read: async (name) => {
+                reads.push(name);
+
+                return store.read(name);
+            },
+            remove: async (name) => {
+                if (failing && name === file) {
+                    throw new Error("storage unavailable");
+                }
+
+                await store.remove(name);
+            },
+            write: async (name, bytes) => store.write(name, bytes),
+        };
+        const first = await createSnapshotStorage({ engine: makeEngine(), store: flaky }).open("subj:a");
+
+        first.mirror.applyDiff(todos("1"));
+        await first.flush();
+
+        await expect(first.destroy()).rejects.toThrow("storage unavailable");
+
+        // A reload: nothing in memory remembers the failure, and the bytes are still on disk.
+        reads.length = 0;
+
+        await expect(createSnapshotStorage({ engine: makeEngine(), store: flaky }).open("subj:a")).rejects.toThrow("storage unavailable");
+        // The rows were never read, not even to be thrown away.
+        expect(reads).not.toContain(file);
+
+        failing = false;
+
+        const reopened = await createSnapshotStorage({ engine: makeEngine(), store: flaky }).open("subj:a");
+
+        expect(reopened.mirror.query("SELECT name FROM sqlite_master WHERE name = 'todos'")).toStrictEqual([]);
+        await expect(store.read(`${file}.retired`)).resolves.toBeUndefined();
+
+        await reopened.close();
+    });
+
     it("never shows one identity's rows to another", async () => {
         expect.assertions(3);
 

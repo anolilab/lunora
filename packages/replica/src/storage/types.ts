@@ -4,8 +4,9 @@ import type { ClientReplica, ClientReplicaHost } from "./client-replica";
 
 /**
  * Where a database's bytes live between sessions. One named blob per partition
- * (identity): the browser byte stores keep it in OPFS or IndexedDB, the Node one
- * in a file, and a React Native app supplies its own over its file-system module.
+ * (identity), plus a one-byte `<name>.retired` marker while an erase of it is
+ * unfinished: the browser byte stores keep them in OPFS or IndexedDB, the Node one
+ * in files, and a React Native app supplies its own over its file-system module.
  * @experimental
  */
 export interface ByteStore {
@@ -76,6 +77,12 @@ export interface ReplicaSession {
     /**
      * Delete the persisted database and close the session. This is what sign-out
      * and a user switch call. Never throws for a missing file.
+     *
+     * A `<name>.retired` marker is written first and removed after the delete, so
+     * an erase that fails (it rejects) leaves the partition marked: the next
+     * `open` of that identity, in this page or after a reload, erases it again
+     * before reading and rejects if it cannot. When the marker cannot be written
+     * either, only the page's own memory remembers the failure.
      */
     destroy: () => Promise<void>;
 

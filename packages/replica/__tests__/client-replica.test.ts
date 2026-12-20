@@ -53,21 +53,34 @@ const loggedStore = (inner: ByteStore = memoryByteStore()) => {
         };
     };
 
+    // The retirement marker of a partition rides the same store: it is neither logged nor held, so these tests keep
+    // watching the partition's own file.
+    const isMarker = (name: string): boolean => name.endsWith(".retired");
     const store: ByteStore = {
         read: async (name) => {
+            if (isMarker(name)) {
+                return inner.read(name);
+            }
+
             record(`read ${name}`);
             await gates.get("read");
 
             return inner.read(name);
         },
         remove: async (name) => {
-            record(`remove ${name}`);
-            await gates.get("remove");
+            if (!isMarker(name)) {
+                record(`remove ${name}`);
+                await gates.get("remove");
+            }
+
             await inner.remove(name);
         },
         write: async (name, bytes) => {
-            record(`write ${name}`);
-            await gates.get("write");
+            if (!isMarker(name)) {
+                record(`write ${name}`);
+                await gates.get("write");
+            }
+
             await inner.write(name, bytes);
         },
     };
@@ -791,6 +804,124 @@ describe("clientReplica erasing a retired partition", () => {
         expect(next.query("SELECT name FROM sqlite_master WHERE name = 'fn_todos_list'")).toStrictEqual([]);
 
         await next.close();
+    });
+
+    /** A store whose `remove` and, separately, `write` of a retirement marker fail while the matching switch is on. */
+    const switchable = (inner: ByteStore) => {
+        const state = { markerWrites: false, removes: false };
+        const reads: string[] = [];
+        const store: ByteStore = {
+            read: async (name) => {
+                reads.push(name);
+
+                return inner.read(name);
+            },
+            remove: async (name) => {
+                if (state.removes) {
+                    throw new Error("storage unavailable");
+                }
+
+                await inner.remove(name);
+            },
+            write: async (name, bytes) => {
+                if (state.markerWrites && name.endsWith(".retired")) {
+                    throw new Error("marker unavailable");
+                }
+
+                await inner.write(name, bytes);
+            },
+        };
+
+        return { reads, state, store };
+    };
+
+    it("does not read a retired partition again after a reload when its erase had failed", async () => {
+        expect.assertions(7);
+
+        const inner = await persisted("subj:a", [{ id: "secret" }]);
+        const before = switchable(inner);
+        const replica = connect(before.store, hostFor());
+
+        replica.register("k", LIST);
+        await replica.whenReady();
+
+        before.state.removes = true;
+        replica.identityRetired();
+
+        await expect(replica.whenReady()).rejects.toThrow("storage unavailable");
+
+        await replica.close();
+
+        // The page was reloaded and storage is still failing: nothing remembers the failure but the store.
+        const after = switchable(inner);
+
+        after.state.removes = true;
+
+        const reloaded = connect(after.store, hostFor());
+
+        reloaded.register("k", LIST);
+
+        await expect(reloaded.whenReady()).rejects.toThrow("storage unavailable");
+        expect(() => reloaded.query("SELECT id FROM fn_todos_list")).toThrow(LocalReplicaNotReadyError);
+        expect(after.reads).not.toContain(fileOf("subj:a"));
+
+        // Storage came back: the next retirement of that identity erases the partition, clears the marker and serves it empty.
+        after.state.removes = false;
+        reloaded.identityRetired();
+        await reloaded.whenReady();
+
+        expect(reloaded.query("SELECT name FROM sqlite_master WHERE name = 'fn_todos_list'")).toStrictEqual([]);
+
+        await reloaded.flush();
+
+        await expect(inner.read(`${fileOf("subj:a")}.retired`)).resolves.toBeUndefined();
+        // The fresh file written after the erase holds nothing of the old rows.
+        expect(Buffer.from((await inner.read(fileOf("subj:a"))) ?? []).toString("latin1")).not.toContain("secret");
+
+        await reloaded.close();
+    });
+
+    it("refuses the partition for the page when neither the erase nor the marker could be written", async () => {
+        expect.assertions(3);
+
+        const inner = await persisted("subj:a", [{ id: "secret" }]);
+        const { state, store } = switchable(inner);
+        const replica = connect(store, hostFor());
+
+        replica.register("k", LIST);
+        await replica.whenReady();
+
+        state.removes = true;
+        state.markerWrites = true;
+        replica.identityRetired();
+
+        await expect(replica.whenReady()).rejects.toThrow("storage unavailable");
+        expect(() => replica.query("SELECT id FROM fn_todos_list")).toThrow(LocalReplicaNotReadyError);
+
+        // Nothing durable could be written, so only the page's memory holds the refusal: the rows are still on disk.
+        await expect(inner.read(`${fileOf("subj:a")}.retired`)).resolves.toBeUndefined();
+    });
+
+    it("erases the partition when only the marker could not be written", async () => {
+        expect.assertions(2);
+
+        const inner = await persisted("subj:a", [{ id: "secret" }]);
+        const { state, store } = switchable(inner);
+        const replica = connect(store, hostFor());
+
+        replica.register("k", LIST);
+        await replica.whenReady();
+
+        state.markerWrites = true;
+        replica.identityRetired();
+        await replica.whenReady();
+
+        await replica.flush();
+
+        expect(replica.query("SELECT name FROM sqlite_master WHERE name = 'fn_todos_list'")).toStrictEqual([]);
+        expect(Buffer.from((await inner.read(fileOf("subj:a"))) ?? []).toString("latin1")).not.toContain("secret");
+
+        await replica.close();
     });
 
     it("stays closed to the partition when erasing it keeps failing, and says why", async () => {
