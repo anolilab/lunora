@@ -352,7 +352,11 @@ class OfflineQueue {
             // Version gate: a write persisted by a different app/schema version is
             // dropped and purged rather than replayed against the current schema.
             if (isStaleVersion(this.version, mutation.version)) {
-                this.persistence.remove(mutation.id).catch((error: unknown) => {
+                // The async wrapper turns a synchronous throw from a custom adapter into a
+                // rejection, so a failed purge cannot abort the pass before this write is reported.
+                const { persistence } = this;
+
+                (async () => persistence.remove(mutation.id))().catch((error: unknown) => {
                     reportPersistenceError(this.onPersistenceError, "remove", error, mutation.id);
                 });
 
