@@ -89,6 +89,8 @@ describe("a retained live topic (workerd e2e)", () => {
         const subscribed = await post(shardName, LIVE_CONTROL_PATH, {
             action: "subscribe",
             connectionId,
+            // What the worker sends for `kept`'s `feed`, which the stream's declaration retains (see `keptStream` in the test worker).
+            retention: { maxAgeMs: 60 * 60_000, maxMessages: 3 },
             stream: "kept",
             subscriptionId: "sub-1",
             ...(since === undefined ? {} : { since }),

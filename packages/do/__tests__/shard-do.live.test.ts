@@ -205,8 +205,15 @@ const connect = async (shard: LiveShard): Promise<{ connectionId: string; respon
     return { connectionId, response };
 };
 
+/**
+ * A control body as the worker forwards it: a subscribe carries the topic's retention, and the streams these tests declare keep
+ * nothing, so it is `null`. A test that needs another value, or none, names `retention` itself.
+ */
+const forwarded = (body: Record<string, unknown>): Record<string, unknown> =>
+    body.action === "subscribe" && !("retention" in body) ? { ...body, retention: null } : body;
+
 const control = async (shard: LiveShard, body: Record<string, unknown>): Promise<Response> =>
-    shard.fetch(new Request("https://x/_lunora/live/control", { body: JSON.stringify(body), method: "POST" }));
+    shard.fetch(new Request("https://x/_lunora/live/control", { body: JSON.stringify(forwarded(body)), method: "POST" }));
 
 const publish = async (shard: LiveShard, body: Record<string, unknown>): Promise<Response> =>
     shard.fetch(new Request("https://x/_lunora/live/publish", { body: JSON.stringify(body), method: "POST" }));
@@ -233,7 +240,9 @@ const connectUser = async (shard: LiveShard, userId: string): Promise<{ connecti
 
 /** A control call as `userId`, the caller the worker stamps on it. */
 const controlAs = async (shard: LiveShard, userId: string, body: Record<string, unknown>): Promise<Response> =>
-    shard.fetch(new Request("https://x/_lunora/live/control", { body: JSON.stringify(body), headers: { "x-lunora-userid": userId }, method: "POST" }));
+    shard.fetch(
+        new Request("https://x/_lunora/live/control", { body: JSON.stringify(forwarded(body)), headers: { "x-lunora-userid": userId }, method: "POST" }),
+    );
 
 const joinWhisper = async (shard: LiveShard, socket: FakeSocket, topic: string): Promise<void> => {
     await shard.webSocketMessage(socket as unknown as WebSocket, JSON.stringify({ topic, type: "whisper_subscribe" }));
@@ -873,14 +882,14 @@ describe("shardDO live streams", () => {
         const connectionId = owned.headers.get("x-lunora-live-connection") ?? "";
         const intruder = await shard.fetch(
             new Request("https://x/_lunora/live/control", {
-                body: JSON.stringify({ action: "subscribe", stream: "s", connectionId, subscriptionId: "s1", topic: "t" }),
+                body: JSON.stringify(forwarded({ action: "subscribe", stream: "s", connectionId, subscriptionId: "s1", topic: "t" })),
                 headers: { "x-lunora-userid": "user-b" },
                 method: "POST",
             }),
         );
         const owner = await shard.fetch(
             new Request("https://x/_lunora/live/control", {
-                body: JSON.stringify({ action: "subscribe", stream: "s", connectionId, subscriptionId: "s1", topic: "t" }),
+                body: JSON.stringify(forwarded({ action: "subscribe", stream: "s", connectionId, subscriptionId: "s1", topic: "t" })),
                 headers: { "x-lunora-userid": "user-a" },
                 method: "POST",
             }),

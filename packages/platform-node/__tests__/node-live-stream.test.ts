@@ -20,6 +20,12 @@ import { createNodeShardState } from "../src/node-shard-state";
  * `defineLiveStream`'s `connect` and `control` handlers call into.
  */
 
+/** The declaration `defineLiveStream` would hand the shard: `kept` keeps its recent messages, every other topic nothing. */
+const feedStream = {
+    retention: (topic: string) => (topic === "kept" ? { maxAgeMs: 60_000, maxMessages: 10 } : undefined),
+    validatePublish: (_topic: string, payload: unknown): unknown => payload,
+};
+
 /** The `ShardDO` subclass codegen would emit; only the dispatch table is stubbed. */
 class LiveTestShardDO extends ShardDO {
     // eslint-disable-next-line class-methods-use-this -- a dispatch stub has no instance state to reach for
@@ -27,15 +33,9 @@ class LiveTestShardDO extends ShardDO {
         return Promise.resolve({ functionPath });
     }
 
-    /** The declaration `defineLiveStream` would hand the shard: `kept` keeps its recent messages, every other topic nothing. */
     // eslint-disable-next-line class-methods-use-this -- base-class override hook: the generated subclass returns its declared streams
     protected override liveStreams() {
-        return {
-            feed: {
-                retention: (topic: string) => (topic === "kept" ? { maxAgeMs: 60_000, maxMessages: 10 } : undefined),
-                validatePublish: (_topic: string, payload: unknown): unknown => payload,
-            },
-        };
+        return { feed: feedStream };
     }
 }
 
@@ -80,9 +80,12 @@ const startApp = async () => {
                 }
 
                 if (pathname === "/live/feed/control" && request.method === "POST") {
-                    const body: Record<string, unknown> = await request.json();
+                    const body: Record<string, unknown> & { action?: unknown; topic?: unknown } = await request.json();
+                    // As `defineLiveStream`'s control route does: the worker's declaration says what a subscribed topic keeps.
 
-                    return lunora.fetchShard(undefined, LIVE_CONTROL_PATH, { body: JSON.stringify({ ...body, stream: "feed" }), method: "POST" });
+                    const retention = body.action === "subscribe" ? (feedStream.retention(String(body.topic)) ?? null) : undefined;
+
+                    return lunora.fetchShard(undefined, LIVE_CONTROL_PATH, { body: JSON.stringify({ ...body, retention, stream: "feed" }), method: "POST" });
                 }
 
                 if (pathname === "/news/publish" && request.method === "POST") {

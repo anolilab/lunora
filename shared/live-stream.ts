@@ -97,6 +97,9 @@ export const LIVE_RETENTION_SSE_ONLY_CODE = "LIVE_RETENTION_SSE_ONLY";
  */
 export const MAX_LIVE_RETAIN_AGE_MS: number = 7 * 24 * 60 * 60 * 1000;
 
+/** Hard ceiling on the messages one retained topic keeps, so one declaration cannot take the shard's storage. */
+export const MAX_LIVE_RETAIN_MESSAGES: number = 1000;
+
 /** A topic's retention as declared: both bounds are optional, and an omitted one is its ceiling (1000 messages, seven days). */
 export interface LiveTopicRetention {
     /** How long a message is kept, in milliseconds. A positive integer up to {@link MAX_LIVE_RETAIN_AGE_MS}. */
