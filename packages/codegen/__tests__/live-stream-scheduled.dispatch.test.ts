@@ -165,7 +165,7 @@ describe("live-stream fixture: a scheduled job's ctx.live.publish", () => {
 
         await shard.fetch(
             new Request("https://shard.internal/_lunora/live/control", {
-                body: JSON.stringify({ action: "subscribe", connectionId, stream: "feed", subscriptionId: "s1", topic: "news" }),
+                body: JSON.stringify({ action: "subscribe", connectionId, retention: null, stream: "feed", subscriptionId: "s1", topic: "news" }),
                 method: "POST",
             }),
         );
@@ -198,7 +198,7 @@ describe("live-stream fixture: a scheduled job's ctx.live.publish", () => {
 
         await shard.fetch(
             new Request("https://shard.internal/_lunora/live/control", {
-                body: JSON.stringify({ action: "subscribe", connectionId, stream: "feed", subscriptionId: "s1", topic: "news" }),
+                body: JSON.stringify({ action: "subscribe", connectionId, retention: null, stream: "feed", subscriptionId: "s1", topic: "news" }),
                 method: "POST",
             }),
         );
@@ -227,7 +227,7 @@ describe("live-stream fixture: a scheduled job's ctx.live.publish", () => {
 
         const subscribed = await shard.fetch(
             new Request("https://shard.internal/_lunora/live/control", {
-                body: JSON.stringify({ action: "subscribe", connectionId, stream: "feed", subscriptionId: "s1", topic: "news" }),
+                body: JSON.stringify({ action: "subscribe", connectionId, retention: null, stream: "feed", subscriptionId: "s1", topic: "news" }),
                 headers: { "x-lunora-userid": "u1" },
                 method: "POST",
             }),

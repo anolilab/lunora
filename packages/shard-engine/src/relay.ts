@@ -18,6 +18,7 @@
 
 import { LunoraError } from "@lunora/errors";
 
+import type { ResolvedLiveRetention } from "../../../shared/live-stream";
 import { stableWireKey } from "./reactive-cache";
 import type { ShapeRowOp } from "./shape-global-diff";
 import type { SocketAttachment } from "./types";
@@ -306,6 +307,9 @@ interface RelayRoomVerdict {
  * A live subscribe/unsubscribe the owner could not place on a local socket, forwarded so the
  * relay holding `connectionId` applies it. The owner has already run the worker's `onSubscribe`
  * for the call, so the relay only repeats the socket ownership and grant checks.
+ *
+ * A subscribe carries the topic's retention as the worker declared it, so the relay answers without loading the stream's module:
+ * `null` for a topic that keeps nothing, and absent only on a call that is not a subscribe. A relay refuses a subscribe without it.
  */
 interface LiveSocketControlCall {
     action: unknown;
@@ -318,6 +322,7 @@ interface LiveSocketControlCall {
     identity?: Record<string, unknown>;
     identityExpiry?: number;
     key: string;
+    retention?: ResolvedLiveRetention | null;
     /** Stamped by the owner when it forwards the call; a later call on the same subscription supersedes an earlier one. Absent on a call sent before sequencing. */
     seq?: number;
     subscriptionId: string;

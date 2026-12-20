@@ -163,6 +163,9 @@ class AlertsRunner {
 
     private polled = false;
 
+    /** When the start-up registration was first attempted, while it has not succeeded. In memory: lost with an eviction, which registers afresh. */
+    private registrationOwedFrom: number | undefined;
+
     private ticking = false;
 
     public constructor(host: AlertsRunnerHost) {
@@ -180,22 +183,19 @@ class AlertsRunner {
             return;
         }
 
-        const rules = this.host.definition()?.rules ?? [];
+        // A failed attempt is owed again by the next tick, which must record the start it was meant to: a baseline taken
+        // at the retry would swallow, as backlog, every error logged in between.
+        const startedAt = this.registrationOwedFrom ?? this.host.now();
 
-        // Before the baselines below: a rule removed in a deploy is closed here, so no evaluation ever sees it. Runs with
-        // no rules too (the last one was removed), where it reads once and writes nothing unless alert tables exist.
-        if (closeRemovedAlertRules(this.host.sql(), rules, this.host.now()) > 0) {
-            this.host.changed();
+        try {
+            this.registerAt(startedAt);
+        } catch (error) {
+            this.registrationOwedFrom = startedAt;
+
+            throw error;
         }
 
-        if (rules.length === 0) {
-            return;
-        }
-
-        registerAlertRules(this.host.sql(), rules, this.host.now());
-
-        // A cold start owes the retries an eviction interrupted: nothing else would wake the shard for them.
-        this.outboxChanged();
+        this.registrationOwedFrom = undefined;
     }
 
     /**
@@ -335,8 +335,33 @@ class AlertsRunner {
         return this.wakeAt();
     }
 
+    private registerAt(startedAt: number): void {
+        const rules = this.host.definition()?.rules ?? [];
+
+        // Before the baselines below: a rule removed in a deploy is closed here, so no evaluation ever sees it. Runs with
+        // no rules too (the last one was removed), where it reads once and writes nothing unless alert tables exist.
+        if (closeRemovedAlertRules(this.host.sql(), rules, startedAt) > 0) {
+            this.host.changed();
+        }
+
+        if (rules.length === 0) {
+            return;
+        }
+
+        registerAlertRules(this.host.sql(), rules, startedAt);
+
+        // A cold start owes the retries an eviction interrupted: nothing else would wake the shard for them.
+        this.outboxChanged();
+    }
+
     /** Evaluate every rule, and tell a live reader when that changed an incident, a firing being only one way it can. */
     private evaluate(sql: SqlExec, rules: ReadonlyArray<AlertRule>, now: number): void {
+        // Never with the registration owed: an `issue` rule unrecorded at evaluation is baselined at that moment, and a
+        // later registration cannot move it back.
+        if (this.registrationOwedFrom !== undefined) {
+            this.register();
+        }
+
         const before = JSON.stringify(readAlertStates(sql));
         const fired = evaluateAlerts(sql, rules, now, (rule) => this.routeOf(rule)).length > 0;
 

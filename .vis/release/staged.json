@@ -3,6 +3,22 @@
   "recentlyNotified": [],
   "recentlyWalked": [
     {
+      "at": "2026-12-20T18:11:51.506Z",
+      "key": "@lunora/errors@1.0.0-alpha.111"
+    },
+    {
+      "at": "2026-12-20T18:11:51.506Z",
+      "key": "@lunora/client@1.0.0-alpha.327"
+    },
+    {
+      "at": "2026-12-20T18:11:51.506Z",
+      "key": "@lunora/db@1.0.0-alpha.290"
+    },
+    {
+      "at": "2026-12-20T18:11:51.506Z",
+      "key": "@lunora/react-native@1.0.0-alpha.265"
+    },
+    {
       "at": "2026-12-20T17:43:35.299Z",
       "key": "@lunora/shard-engine@1.0.0-alpha.238"
     },
@@ -385,24 +401,8 @@
     {
       "at": "2026-12-18T22:59:33.210Z",
       "key": "@lunora/studio@1.0.0-alpha.404"
-    },
-    {
-      "at": "2026-12-18T22:59:33.210Z",
-      "key": "@lunora/config@1.0.0-alpha.499"
-    },
-    {
-      "at": "2026-12-18T22:50:22.881Z",
-      "key": "@lunora/config@1.0.0-alpha.498"
-    },
-    {
-      "at": "2026-12-18T22:50:22.881Z",
-      "key": "@lunora/vite@1.0.0-alpha.444"
-    },
-    {
-      "at": "2026-12-18T22:09:42.322Z",
-      "key": "@lunora/container@1.0.0-alpha.115"
     }
   ],
-  "updatedAt": "2026-12-20T17:43:35.299Z",
+  "updatedAt": "2026-12-20T18:11:51.507Z",
   "version": 1
 }

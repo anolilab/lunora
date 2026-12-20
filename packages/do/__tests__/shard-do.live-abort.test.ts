@@ -14,7 +14,7 @@ const makeShard = (): LiveShard => new LiveShard({ acceptWebSocket() {}, getWebS
 const control = (shard: LiveShard, connectionId: string): Promise<Response> =>
     shard.fetch(
         new Request("https://x/_lunora/live/control", {
-            body: JSON.stringify({ action: "subscribe", connectionId, stream: "s", subscriptionId: "s1", topic: "feed" }),
+            body: JSON.stringify({ action: "subscribe", connectionId, retention: null, stream: "s", subscriptionId: "s1", topic: "feed" }),
             method: "POST",
         }),
     );

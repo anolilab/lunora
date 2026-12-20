@@ -171,6 +171,12 @@ interface AlertState {
 type AlertStatus = "acked" | "cleared" | "firing" | "removed" | "resolved";
 ```
 
+### `AlertStatusWrite` (type)
+
+```ts
+type AlertStatusWrite = "missing" | "stale" | "updated";
+```
+
 ### `AlertWebhookChannel` (interface)
 
 ```ts
@@ -1619,7 +1625,7 @@ const sensitiveValues: (args: Record<string, unknown>, sensitive: ReadonlySet<st
 ### `setAlertStatus` (const)
 
 ```ts
-const setAlertStatus: (sql: SqlExec, rule: AlertRule, subject: string, status: SettableAlertStatus, now: number, updatedBy?: string) => boolean;
+const setAlertStatus: (sql: SqlExec, rule: AlertRule, subject: string, revision: number, status: SettableAlertStatus, now: number, updatedBy?: string) => AlertStatusWrite;
 ```
 
 ### `setHostSpanAttributes` (const)

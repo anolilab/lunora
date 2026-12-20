@@ -180,6 +180,33 @@ describe("durable read cache under encryption", () => {
         });
     });
 
+    it("reports the rows it purged through onQueryCacheUnreadable, before whenReady resolves under hydrateOnStart", async () => {
+        expect.assertions(3);
+
+        const inner = createInMemoryQueryCache();
+
+        await writeCache(inner, undefined);
+
+        const onQueryCacheUnreadable = vi.fn<(event: { reason: "plaintext" | "undecryptable" }) => void>();
+        const client = new LunoraClient({
+            encryption: encryptionWith(await generateKey()),
+            fetch: async () => Response.json({}),
+            heartbeatIntervalMs: 0,
+            hydrateOnStart: true,
+            onQueryCacheUnreadable,
+            persistence: false,
+            queryCache: inner,
+            url: "http://app.test",
+            WebSocket: createMockWebSocket(),
+        });
+
+        await client.whenReady();
+        client.close();
+
+        expect(onQueryCacheUnreadable.mock.calls).toStrictEqual([[{ reason: "plaintext" }]]);
+        await expect(inner.load()).resolves.toStrictEqual([]);
+    });
+
     it("stores the value in the clear when no key is configured, as before", async () => {
         expect.hasAssertions();
 

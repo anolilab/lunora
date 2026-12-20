@@ -72,7 +72,7 @@ describe("relay live topics (workerd e2e)", () => {
 
         const control = (body: Record<string, unknown>): Promise<Response> =>
             owner.fetch(`https://room-live.internal${LIVE_CONTROL_PATH}`, {
-                body: JSON.stringify({ action: "subscribe", connectionId, stream: STREAM, subscriptionId: "sub-1", topic: TOPIC, ...body }),
+                body: JSON.stringify({ action: "subscribe", connectionId, retention: null, stream: STREAM, subscriptionId: "sub-1", topic: TOPIC, ...body }),
                 headers: { "content-type": "application/json", "x-lunora-shard-binding": BINDING },
                 method: "POST",
             });
@@ -137,6 +137,8 @@ describe("relay live topics (workerd e2e)", () => {
         const granted = await post(LIVE_CONTROL_PATH, {
             action: "subscribe",
             connectionId: identity?.connectionId ?? "",
+
+            retention: null,
             stream: STREAM,
             subscriptionId: "sub-1",
             topic: TOPIC,

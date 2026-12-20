@@ -792,14 +792,18 @@ const refuseUnnamedToken = (token: unknown, subject: unknown): void => {
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
 
 /** The durable read cache, sealed when `encryption` is set; an unsupported runtime is refused before the cache is touched. */
-const openQueryCache = (option: LunoraClientOptions["queryCache"], encryption: PersistenceEncryption | undefined): QueryCacheAdapter | undefined => {
+const openQueryCache = (
+    option: LunoraClientOptions["queryCache"],
+    encryption: PersistenceEncryption | undefined,
+    onUnreadable: LunoraClientOptions["onQueryCacheUnreadable"],
+): QueryCacheAdapter | undefined => {
     if (encryption) {
         assertEncryptionSupported(encryption);
     }
 
     const durable = resolveQueryCacheAdapter(option);
 
-    return durable && sealQueryCache(durable, encryption);
+    return durable && sealQueryCache(durable, encryption, onUnreadable);
 };
 
 /** Whether the tab is hidden. `false` where there is no page (SSR, workers, React Native). */
@@ -1565,7 +1569,7 @@ class LunoraClient {
         this.persistenceVersion = options.persistenceVersion;
 
         this.encryption = options.encryption;
-        this.queryCache = openQueryCache(options.queryCache, options.encryption);
+        this.queryCache = openQueryCache(options.queryCache, options.encryption, options.onQueryCacheUnreadable);
         this.clientQueryStore = new ClientQueryStore();
 
         // Before the tab coordinator starts: a port that is refused below must leave nothing running.

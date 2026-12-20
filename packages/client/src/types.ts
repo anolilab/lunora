@@ -637,7 +637,7 @@ export interface LunoraClientOptions {
      * user's key, tampering) or that was written before encryption was on is dropped, never replayed,
      * and a queued write settles as `rejected` with the code `OFFLINE_DECRYPT_FAILED` on
      * `onMutationSettled` (and on `onWriteRejected` for the `@lunora/db` outbox); a cached read is
-     * simply not hydrated. A write the key cannot seal is not written at all.
+     * not hydrated, and `onQueryCacheUnreadable` hears of its removal. A write the key cannot seal is not written at all.
      *
      * Protects against reading the device profile off disk. It does not protect against code running
      * in the page or app, which can call `getKey` itself. The replica SQLite mirror is not encrypted.
@@ -713,6 +713,18 @@ export interface LunoraClientOptions {
     maxWarmQueries?: number;
 
     offlineQueue?: OfflineQueueOptions;
+
+    /**
+     * Called once for each read-cache row that was removed because it could not be used under
+     * {@link LunoraClientOptions.encryption}: `"plaintext"` for a row that is not a sealed record (written
+     * before encryption was on) and `"undecryptable"` for a sealed one that does not open (rotated or
+     * another user's key, tampering, a `getKey` that rejects). It carries the reason only, never the row's
+     * key or value. Runs while the cache loads (with `hydrateOnStart`, before `whenReady()` resolves), and a throw is swallowed.
+     * A row the store refuses to delete is reported again on the next load. Never called without
+     * `encryption`, or when nothing was removed. A dropped offline write is reported through
+     * `onMutationSettled` instead.
+     */
+    onQueryCacheUnreadable?: (event: { reason: "plaintext" | "undecryptable" }) => void;
 
     /**
      * Durable outbox seam for offline writes. When supplied (the `@lunora/db`

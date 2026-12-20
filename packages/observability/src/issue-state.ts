@@ -52,7 +52,7 @@ interface IssueState {
     severity?: IssueSeverity;
     /** Current triage status. */
     status: IssueStatus;
-    /** Wall-clock millis the state was last changed — compared against an Issue's `lastSeen` to detect a regression. */
+    /** Wall-clock millis the status was last changed — compared against an Issue's `lastSeen` to detect a regression. */
     updatedAt: number;
     /** Acting userId that last changed the state, when known. */
     updatedBy?: string;
@@ -183,7 +183,7 @@ const upsertIssueState = (sql: SqlExec, hash: string, patch: IssueStatePatch, up
             status = COALESCE(?, status),
             assignee = CASE WHEN ? = 1 THEN NULL ELSE COALESCE(?, assignee) END,
             severity = CASE WHEN ? = 1 THEN NULL ELSE COALESCE(?, severity) END,
-            updated_at = ?,
+            updated_at = COALESCE(?, updated_at),
             updated_by = ?`,
         hash,
         status,
@@ -196,7 +196,9 @@ const upsertIssueState = (sql: SqlExec, hash: string, patch: IssueStatePatch, up
         assignee,
         clearSeverity,
         severity,
-        updatedAt,
+        // `updated_at` dates the status: an error logged after a resolve is a regression, so a severity or assignee edit
+        // that leaves the status alone must not move it past that error.
+        patch.status === undefined ? SQL_NULL : updatedAt,
         actor,
     );
 

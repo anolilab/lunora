@@ -27,6 +27,7 @@ export type {
     AlertsResult,
     AlertState,
     AlertStatus,
+    AlertStatusWrite,
     ErrorRateAlertRule,
     IssueAlertRule,
     LatencyAlertRule,

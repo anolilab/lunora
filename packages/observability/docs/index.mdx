@@ -157,7 +157,10 @@ hovers at the threshold does not notify on every crossing; the next breach notif
 once the cooldown has passed since the last notification, or at once when a person
 had resolved the incident. `setAlertStatus` acknowledges,
 resolves or reopens an incident; for an `issue` rule it also changes the issue's
-triage state, so a later error regresses it and fires again.
+triage state, so a later error regresses it and fires again. A decision names the
+incident's `updatedAt` as it was read (its revision); an incident that changed since
+answers `stale` and changes nothing, so a decision taken on an old state never lands on a
+newer one under the same rule and subject.
 
 `route` names the channels a rule's firings go to (a name, a kind and a digest of the
 destination, never the url). Each firing is stored with that answer in `firing.channels`, and a
