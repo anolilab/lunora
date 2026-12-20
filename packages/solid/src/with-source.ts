@@ -30,11 +30,13 @@ const withSource = (
     const [local, setLocal] = createSignal<unknown[] | undefined>(undefined);
 
     // Content-keyed like the network subscription, and idle during SSR: there is no replica on a server to read.
-    trackedArgsEffect(resolveArgs, (current) =>
-        watchLocalRows(client, { args: current, fn: function_, onError, shardKey }, (rows) => {
+    trackedArgsEffect(resolveArgs, (current) => {
+        const onRows = (rows: unknown[] | undefined): void => {
             setLocal(() => rows);
-        }),
-    );
+        };
+
+        return watchLocalRows(client, { args: current, fn: function_, onError, shardKey }, onRows);
+    });
 
     return () => resolveSourceValue(source, network(), local());
 };
