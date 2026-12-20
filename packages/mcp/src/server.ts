@@ -5,6 +5,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
 
 import pkg from "../package.json";
 import { agentToolDefinitions, callAgentTool, isAgentToolName } from "./agent-tools";
+import { humanApprovalFor } from "./elicitation";
 import type { LunoraMcpServerOptions } from "./server-options";
 import { resolveClient } from "./server-options";
 import { callTool, toolDefinitions } from "./tools";
@@ -33,6 +34,7 @@ const createLunoraMcpServer = async (options: LunoraMcpServerOptions): Promise<S
     const client = resolveClient(options);
     const allowWrites = options.allowWrites ?? false;
     const allowAgents = options.allowAgents ?? false;
+    const elicitWrites = options.elicitWrites === true;
     const agents = options.agents ?? [];
     // The observability tools' gate: BOTH an explicit opt-in and a resolved admin
     // bearer. The bearer alone is not enough — every tool already needs it, so
@@ -52,7 +54,7 @@ const createLunoraMcpServer = async (options: LunoraMcpServerOptions): Promise<S
         return { tools: [...toolDefinitions(allowWrites, allowObservability, allowDataReads), ...agentToolDefinitions(agents, allowAgents)] };
     });
 
-    server.setRequestHandler(CallToolRequestSchema, async (request): Promise<CallToolResult> => {
+    server.setRequestHandler(CallToolRequestSchema, async (request, extra): Promise<CallToolResult> => {
         const { arguments: rawArguments, name } = request.params;
         const input = rawArguments ?? {};
         // ToolResult is structurally a CallToolResult; the assertion bridges the
@@ -65,7 +67,7 @@ const createLunoraMcpServer = async (options: LunoraMcpServerOptions): Promise<S
                   ...(options.agentMaxWaitMs === undefined ? {} : { maxWaitMs: options.agentMaxWaitMs }),
                   ...(options.agentPollIntervalMs === undefined ? {} : { pollIntervalMs: options.agentPollIntervalMs }),
               })
-            : await callTool(client, name, input, allowWrites, allowObservability, allowDataReads);
+            : await callTool(client, name, input, allowWrites, allowObservability, allowDataReads, humanApprovalFor(server, extra, elicitWrites));
 
         return result;
     });

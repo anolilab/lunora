@@ -447,12 +447,15 @@ abstract class ShardDO {
     protected static readonly MAX_LIVE_TOPICS_PER_CONNECTION = 64;
     protected static readonly MAX_LIVE_TOPICS_PER_SOCKET = 8;
     protected static readonly MAX_LIVE_CONNECTIONS = 1024;
-    protected static readonly LIVE_KEEPALIVE_MS = 25e3;
+    protected static readonly LIVE_KEEPALIVE_MS: number;
     protected static readonly MAX_LIVE_CONNECTIONS_PER_CALLER = 32;
     protected static readonly MAX_LIVE_CONNECTIONS_ANONYMOUS_SHARED = 256;
     protected static readonly MAX_LIVE_QUEUED_BYTES: number;
     protected static readonly WHISPER_RATE_BURST = 50;
     protected static readonly WHISPER_RATE_PER_SEC = 25;
+    protected static readonly FRAME_RATE_BURST = 100;
+    protected static readonly FRAME_RATE_PER_SEC = 50;
+    protected static readonly FRAME_RATE_RETRY_AFTER_MS = 1e3;
     static resetRootSizeWarning(): void;
     protected state: ShardDOState;
     protected env: unknown;

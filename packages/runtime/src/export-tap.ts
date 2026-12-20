@@ -20,6 +20,7 @@
  * un-advanced so the next pass re-delivers, while other shards (and the shard's
  * own writes) proceed unaffected.
  */
+import { signWebhookBody } from "../../../shared/webhook-signature";
 import { shardCdcPageSize } from "./connector-cdc";
 import { toPortableDocument } from "./portable-json";
 import type { QueryCoordinator } from "./query-coordinator";
@@ -80,7 +81,7 @@ interface ExportTapFailure {
 interface ExportTapResult {
     /** The persisted per-shard cursor map after this pass. */
     cursors: Record<string, number>;
-    /** Total changes acknowledged by the sink this pass. */
+    /** Total changes handed to a sink and acknowledged this pass. A sink that filters changes out still acknowledges them, so they count here. */
     delivered: number;
     /** Shards left un-advanced (retry pending). Their presence does not stall other shards or the shard's writes. */
     failures: ReadonlyArray<ExportTapFailure>;
@@ -303,25 +304,159 @@ const encodeNdjson = (changes: ReadonlyArray<ExportChange>): string => `${change
 /** `fetch`-like signature so the webhook sink is testable without a real network. */
 type FetchLike = (input: string, init: { body: string; headers: Record<string, string>; method: string }) => Promise<{ ok: boolean; status: number }>;
 
+/** Data-change actions a webhook sink can subscribe to. */
+type WebhookExportAction = "delete" | "insert" | "update";
+
+/** Subset of the change feed a webhook sink delivers. A change must satisfy every list that is given. */
+interface WebhookExportFilter {
+    actions?: ReadonlyArray<WebhookExportAction>;
+    tables?: ReadonlyArray<string>;
+}
+
+/** Config for {@link webhookExportSink}. */
+interface WebhookExportSinkConfig {
+    fetchImpl?: FetchLike;
+    /** Subscribe to a subset of tables and actions; filtered-out changes still advance the shard cursor. */
+    filter?: WebhookExportFilter;
+    headers?: Record<string, string>;
+    name: string;
+    /** Injected clock (ms since epoch) for the signing timestamp; tests only. */
+    now?: () => number;
+    /** Signs every delivery (HMAC-SHA256) so the receiver can authenticate the sender and reject a replay. */
+    secret?: string;
+    url: string;
+}
+
+/** Header names are case-insensitive: lowercased, so a custom `X-Lunora-Signature` cannot sit next to the signing header and be merged into it by `fetch`. */
+const lowercaseKeys = (headers: Record<string, string> | undefined): Record<string, string> =>
+    Object.fromEntries(Object.entries(headers ?? {}).map(([name, value]) => [name.toLowerCase(), value]));
+
+const WEBHOOK_ACTIONS: ReadonlySet<string> = new Set<WebhookExportAction>(["delete", "insert", "update"]);
+
+/** Reject filter shapes that would silently subscribe to nothing. */
+const assertWebhookFilter = (filter: WebhookExportFilter): void => {
+    for (const [key, values] of [
+        ["tables", filter.tables],
+        ["actions", filter.actions],
+    ] as const) {
+        if (values?.length === 0) {
+            throw new Error(`webhookExportSink: \`filter.${key}\` must not be empty (it would deliver nothing); omit it to receive everything`);
+        }
+    }
+
+    for (const action of filter.actions ?? []) {
+        if (!WEBHOOK_ACTIONS.has(action)) {
+            throw new Error(`webhookExportSink: unknown \`filter.actions\` entry "${action}"`);
+        }
+    }
+};
+
+/**
+ * Whether a change passes the filter. The tap maps an op it does not recognise to
+ * `upsert`, which may be either an insert or an update, so it passes whenever one
+ * of those two is subscribed.
+ */
+const matchesWebhookFilter = (change: ExportChange, filter: WebhookExportFilter): boolean => {
+    if (filter.tables && !filter.tables.includes(change.table)) {
+        return false;
+    }
+
+    if (!filter.actions) {
+        return true;
+    }
+
+    return change.op === "upsert" ? filter.actions.includes("insert") || filter.actions.includes("update") : filter.actions.includes(change.op);
+};
+
+/** Orders by UTF-16 code unit; `localeCompare` would differ between runtimes. */
+const byCodeUnit = (a: string, b: string): number => {
+    if (a === b) {
+        return 0;
+    }
+
+    return a < b ? -1 : 1;
+};
+
+/**
+ * Canonical, order-independent text for a filter, so the same subscription always yields the same identity.
+ * Entries are percent-encoded (a table name may contain `,` or `;`, which would otherwise make two different
+ * subscriptions spell the same text, and a header value must stay ASCII) and sorted by code unit rather than
+ * by locale, so every runtime agrees on the order.
+ */
+const webhookFilterId = (filter: WebhookExportFilter): string => {
+    const list = (values: ReadonlyArray<string> | undefined): string =>
+        values
+            ? values
+                  .map((value) => encodeURIComponent(value))
+                  .toSorted(byCodeUnit)
+                  .join(",")
+            : "";
+
+    return `tables=${list(filter.tables)};actions=${list(filter.actions)}`;
+};
+
 /**
  * Built-in webhook sink: POST the shard's changes as an NDJSON body to `url`. A
  * non-2xx response rejects, so the tap retries + applies backpressure. Idempotency
  * headers (`x-lunora-sink`, `x-lunora-shard`, `x-lunora-cursor`) let the receiver
- * dedupe an at-least-once replay.
+ * dedupe an at-least-once replay. With `filter`, `x-lunora-filter` names the
+ * subscription and belongs in that dedupe key: the same cursor under a different
+ * filter carries different rows.
+ *
+ * With `secret`, each attempt also carries one `x-lunora-signature`
+ * (`t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">`, the format `@lunora/notify` signs
+ * its webhooks with) and a `x-lunora-delivery-id` that is stable across retries;
+ * verify with `verifyWebhookSignature`. The shard, cursor and delivery-id headers sit
+ * outside the signed payload, so dedupe on authenticated content. With `filter`, a
+ * batch whose changes are all filtered out sends no request and resolves, which
+ * advances the cursor past them.
  */
-const webhookExportSink = (config: { fetchImpl?: FetchLike; headers?: Record<string, string>; name: string; url: string }): ExportSink => {
+const webhookExportSink = (config: WebhookExportSinkConfig): ExportSink => {
     const fetchImpl: FetchLike = config.fetchImpl ?? ((input, init) => fetch(input, init));
+    const { filter, secret } = config;
+    const now = config.now ?? Date.now;
+
+    if (secret?.length === 0) {
+        throw new Error(`webhookExportSink "${config.name}": \`secret\` must be a non-empty string when provided`);
+    }
+
+    if (filter) {
+        assertWebhookFilter(filter);
+    }
+
+    // A batch's (sink, shard, cursor) names a page of the op-log, not the rows a filtered sink sent from it, so the
+    // filter is part of the identity: a receiver that dedupes on the triple alone would acknowledge a retry under a
+    // changed filter without importing the rows the earlier send left out.
+    const filterId = filter ? webhookFilterId(filter) : undefined;
 
     return defineExportSink({
         deliver: async (batch) => {
+            const changes = filter ? batch.changes.filter((change) => matchesWebhookFilter(change, filter)) : batch.changes;
+
+            if (changes.length === 0) {
+                return;
+            }
+
+            const body = encodeNdjson(changes);
+            const signingHeaders: Record<string, string> = {};
+
+            if (secret !== undefined) {
+                signingHeaders["x-lunora-delivery-id"] =
+                    `${batch.sink}:${batch.shardKey}:${String(batch.cursor)}${filterId === undefined ? "" : `:${filterId}`}`;
+                signingHeaders["x-lunora-signature"] = await signWebhookBody(secret, body, Math.floor(now() / 1000));
+            }
+
             const response = await fetchImpl(config.url, {
-                body: encodeNdjson(batch.changes),
+                body,
                 headers: {
                     "content-type": "application/x-ndjson",
                     "x-lunora-cursor": String(batch.cursor),
                     "x-lunora-shard": batch.shardKey,
                     "x-lunora-sink": batch.sink,
-                    ...config.headers,
+                    ...lowercaseKeys(config.headers),
+                    // After the custom headers: a caller-supplied header must not override the identity of the rows sent.
+                    ...(filterId === undefined ? {} : { "x-lunora-filter": filterId }),
+                    ...signingHeaders,
                 },
                 method: "POST",
             });
@@ -419,5 +554,18 @@ const createKvCursorStore = (kv: KvLike, options?: { keyPrefix?: string }): Expo
     };
 };
 
-export type { ExportBatch, ExportChange, ExportCursorStore, ExportSink, ExportTapFailure, ExportTapResult, RunExportTapOptions };
+export type {
+    ExportBatch,
+    ExportChange,
+    ExportCursorStore,
+    ExportSink,
+    ExportTapFailure,
+    ExportTapResult,
+    RunExportTapOptions,
+    WebhookExportAction,
+    WebhookExportFilter,
+    WebhookExportSinkConfig,
+};
 export { createKvCursorStore, createMemoryCursorStore, defineExportSink, r2Sink, runExportTap, sanitizeChange, webhookExportSink };
+export type { VerifyWebhookSignatureOptions } from "../../../shared/webhook-signature";
+export { verifyWebhookSignature } from "../../../shared/webhook-signature";

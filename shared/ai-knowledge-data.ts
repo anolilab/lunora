@@ -691,6 +691,7 @@ export const DOC_TOPICS: ReadonlyArray<{
             "Hibernation",
             "How an update reaches a subscriber",
             "When a re-run fails",
+            "Frame rate limit",
             "Reconnect",
             "Hidden tabs",
             "When WebSockets are blocked",

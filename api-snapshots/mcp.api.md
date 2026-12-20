@@ -52,6 +52,7 @@ const DEFAULT_MAX_REQUEST_BYTES: number;
 ```ts
 interface FunctionMcpServerOptions {
     allowWrites?: boolean;
+    elicitWrites?: boolean;
     fetch?: typeof fetch;
     name?: string;
     onReloadError?: (error: unknown) => void;
@@ -61,6 +62,12 @@ interface FunctionMcpServerOptions {
     version?: string;
     WebSocket?: typeof WebSocket;
 }
+```
+
+### `HumanApproval` (type)
+
+```ts
+type HumanApproval = (message: string) => Promise<"accept" | "cancel" | "decline">;
 ```
 
 ### `LOCAL_SERVER_NAME` (const)
@@ -91,6 +98,7 @@ interface LunoraMcpServerOptions {
     allowObservability?: boolean;
     allowWrites?: boolean;
     client?: LunoraAdminClient;
+    elicitWrites?: boolean;
     fetch?: typeof fetch;
     token?: string;
     url?: string;
@@ -140,7 +148,15 @@ interface McpServerInfo {
 ```ts
 interface McpTool {
     definition: ToolDefinition;
-    handle: (input: Record<string, unknown>) => Promise<ToolResult>;
+    handle: (input: Record<string, unknown>, context?: McpToolContext) => Promise<ToolResult>;
+}
+```
+
+### `McpToolContext` (interface)
+
+```ts
+interface McpToolContext {
+    approve?: HumanApproval;
 }
 ```
 
@@ -306,7 +322,9 @@ Re-exported from `@lunora/mcp/worker` — signature tracked in that section.
 ### `createToolServer` (const)
 
 ```ts
-const createToolServer: (info: McpServerInfo, tools: ReadonlyArray<McpTool>, resources?: McpResourceProvider) => Promise<Server>;
+const createToolServer: (info: McpServerInfo, tools: ReadonlyArray<McpTool>, resources?: McpResourceProvider, options?: {
+    elicitWrites?: boolean;
+}) => Promise<Server>;
 ```
 
 ### `localTools` (const)
@@ -574,6 +592,7 @@ interface LocalMcpServerOptions {
     docs?: false | {
         baseUrl?: string;
     };
+    elicitWrites?: boolean;
     extraTools?: ReadonlyArray<McpTool>;
     fetch?: typeof fetch;
     version?: string;
@@ -653,7 +672,7 @@ interface AuthedMcpFetchHandlerOptions {
 ### `AuthedMcpServerOptions` (type)
 
 ```ts
-type AuthedMcpServerOptions = ((claims: McpAccessTokenClaims) => LunoraMcpServerOptions | Promise<LunoraMcpServerOptions>) | LunoraMcpServerOptions;
+type AuthedMcpServerOptions = ((claims: McpAccessTokenClaims) => Omit<LunoraMcpServerOptions, "elicitWrites"> | Promise<Omit<LunoraMcpServerOptions, "elicitWrites">>) | Omit<LunoraMcpServerOptions, "elicitWrites">;
 ```
 
 ### `CallAgentToolOptions` (interface)
@@ -665,6 +684,10 @@ Re-exported from `@lunora/mcp` — signature tracked in that section.
 Re-exported from `@lunora/mcp` — signature tracked in that section.
 
 ### `FunctionMcpServerOptions` (interface)
+
+Re-exported from `@lunora/mcp` — signature tracked in that section.
+
+### `HumanApproval` (type)
 
 Re-exported from `@lunora/mcp` — signature tracked in that section.
 
@@ -695,7 +718,7 @@ Re-exported from `@lunora/mcp` — signature tracked in that section.
 ### `McpFetchHandlerOptions` (interface)
 
 ```ts
-interface McpFetchHandlerOptions extends LunoraMcpServerOptions {
+interface McpFetchHandlerOptions extends Omit<LunoraMcpServerOptions, "elicitWrites"> {
     maxRequestBytes?: number;
 }
 ```
@@ -705,6 +728,10 @@ interface McpFetchHandlerOptions extends LunoraMcpServerOptions {
 Re-exported from `@lunora/mcp` — signature tracked in that section.
 
 ### `McpTool` (interface)
+
+Re-exported from `@lunora/mcp` — signature tracked in that section.
+
+### `McpToolContext` (interface)
 
 Re-exported from `@lunora/mcp` — signature tracked in that section.
 
@@ -821,7 +848,7 @@ Re-exported from `@lunora/mcp` — signature tracked in that section.
 ### `callTool` (const)
 
 ```ts
-const callTool: (client: LunoraAdminClient, name: string, input: Record<string, unknown>, allowWrites?: boolean, allowObservability?: boolean, allowDataReads?: boolean) => Promise<ToolResult>;
+const callTool: (client: LunoraAdminClient, name: string, input: Record<string, unknown>, allowWrites?: boolean, allowObservability?: boolean, allowDataReads?: boolean, approve?: HumanApproval) => Promise<ToolResult>;
 ```
 
 ### `createAuthedMcpFetchHandler` (const)

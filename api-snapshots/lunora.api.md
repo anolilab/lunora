@@ -5649,6 +5649,22 @@ Re-exported from `@lunora/runtime` — signature tracked at its source.
 
 Re-exported from `@lunora/runtime` — signature tracked at its source.
 
+### `VerifyWebhookSignatureOptions` (interface)
+
+Re-exported from `@lunora/runtime` — signature tracked at its source.
+
+### `WebhookExportAction` (type)
+
+Re-exported from `@lunora/runtime` — signature tracked at its source.
+
+### `WebhookExportFilter` (interface)
+
+Re-exported from `@lunora/runtime` — signature tracked at its source.
+
+### `WebhookExportSinkConfig` (interface)
+
+Re-exported from `@lunora/runtime` — signature tracked at its source.
+
 ### `WebhookSinkOptions` (interface)
 
 Re-exported from `@lunora/runtime` — signature tracked at its source.
@@ -5902,6 +5918,10 @@ Re-exported from `@lunora/runtime` — signature tracked at its source.
 Re-exported from `@lunora/runtime` — signature tracked at its source.
 
 ### `toFivetranResponse` (const)
+
+Re-exported from `@lunora/runtime` — signature tracked at its source.
+
+### `verifyWebhookSignature` (const)
 
 Re-exported from `@lunora/runtime` — signature tracked at its source.
 

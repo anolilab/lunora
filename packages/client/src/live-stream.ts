@@ -31,6 +31,7 @@ import {
     LIVE_REVOKED_EVENT_NAME,
     LIVE_SYNCED_EVENT_NAME,
 } from "../../../shared/live-stream";
+import { SSE_IDLE_TIMEOUT_MS } from "../../../shared/sse";
 import { RESUBSCRIBE_CONCURRENCY, SOCKET_STABLE_MS } from "./client-tuning";
 import onNetworkWake from "./network-wake";
 import { createReconnect } from "./reconnect";
@@ -193,7 +194,7 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
     const fetchImpl = options.fetch ?? fetch;
     const controlUrl = controlUrlFor(url);
     const maxDelayMs = options.maxDelayMs ?? 30_000;
-    const idleTimeoutMs = options.idleTimeoutMs ?? 75_000;
+    const idleTimeoutMs = options.idleTimeoutMs ?? SSE_IDLE_TIMEOUT_MS;
     const reconnect = createReconnect({ initialDelayMs: options.retryDelay ?? 1000, maxDelayMs });
     const credentials: RequestCredentials = options.withCredentials === true ? "include" : "same-origin";
     // A `?shard=` connect is served by that shard's DO, so its control calls must
