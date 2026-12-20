@@ -733,6 +733,7 @@ class LunoraClient {
     peekHydratedQueryByKey(functionPath: string, argsKey: string, shardKey?: string): unknown;
     peekActiveQuerySnapshot(functionPath: string, args: Record<string, unknown>, shardKey?: string): {
         answered: boolean;
+        awaitingSnapshot: boolean;
         present: boolean;
         value: unknown;
     };
