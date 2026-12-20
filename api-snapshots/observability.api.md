@@ -9,6 +9,30 @@ here is a public-API change and must be reviewed as one (SemVer applies).
 
 ## `@lunora/observability`
 
+### `ALERT_DELIVERIES_TABLE` (const)
+
+```ts
+const ALERT_DELIVERIES_TABLE = "__lunora_alert_deliveries__";
+```
+
+### `ALERT_RULES_TABLE` (const)
+
+```ts
+const ALERT_RULES_TABLE = "__lunora_alert_rules__";
+```
+
+### `ALERT_STATE_TABLE` (const)
+
+```ts
+const ALERT_STATE_TABLE = "__lunora_alert_state__";
+```
+
+### `ALERT_STATUSES` (const)
+
+```ts
+const ALERT_STATUSES: ReadonlyArray<AlertStatus>;
+```
+
 ### `AUTH_METRICS_BUCKETS_TABLE` (const)
 
 ```ts
@@ -39,6 +63,78 @@ const AUTH_METRICS_TABLE = "__lunora_auth_metrics";
 interface AiRunBinding {
     run: (model: string, inputs: Record<string, unknown>, options?: Record<string, unknown>) => Promise<unknown>;
 }
+```
+
+### `AlertDelivery` (interface)
+
+```ts
+interface AlertDelivery {
+    attempts: number;
+    deliveredAt?: number;
+    firing: AlertFiring;
+    lastError?: string;
+    nextAttemptAt: number;
+    parked: boolean;
+    seq: number;
+}
+```
+
+### `AlertDeliveryReport` (interface)
+
+```ts
+interface AlertDeliveryReport {
+    delivered: number;
+    failed: number;
+    parked: number;
+}
+```
+
+### `AlertFiring` (interface)
+
+```ts
+interface AlertFiring {
+    detail: string;
+    firedAt: number;
+    kind: AlertRule["kind"];
+    reason: AlertFiringReason;
+    ruleName: string;
+    severity: IssueSeverity;
+    subject: string;
+    title: string;
+}
+```
+
+### `AlertFiringReason` (type)
+
+```ts
+type AlertFiringReason = "breach" | "new" | "regressed" | "reminder";
+```
+
+### `AlertRule` (type)
+
+```ts
+type AlertRule = ErrorRateAlertRule | IssueAlertRule | LatencyAlertRule;
+```
+
+### `AlertState` (interface)
+
+```ts
+interface AlertState {
+    firedCount: number;
+    firstFiredAt: number;
+    lastNotifiedAt: number;
+    ruleName: string;
+    status: AlertStatus;
+    subject: string;
+    updatedAt: number;
+    updatedBy?: string;
+}
+```
+
+### `AlertStatus` (type)
+
+```ts
+type AlertStatus = "acked" | "cleared" | "firing" | "resolved";
 ```
 
 ### `AppendRequestLogEntry` (interface)
@@ -193,6 +289,18 @@ interface ErrorIssue {
     stateUpdatedAt?: number;
     status: IssueStatus;
     title: string;
+}
+```
+
+### `ErrorRateAlertRule` (interface)
+
+```ts
+interface ErrorRateAlertRule extends AlertRuleBase {
+    kind: "errorRate";
+    minCalls?: number;
+    path?: string;
+    threshold: number;
+    windowMs: number;
 }
 ```
 
@@ -375,6 +483,14 @@ interface IndexHit {
 }
 ```
 
+### `IssueAlertRule` (interface)
+
+```ts
+interface IssueAlertRule extends AlertRuleBase {
+    kind: "issue";
+}
+```
+
 ### `IssueSeverity` (type)
 
 ```ts
@@ -415,6 +531,18 @@ type IssueStatus = "ignored" | "open" | "resolved";
 ```ts
 interface IssuesResult {
     issues: ErrorIssue[];
+}
+```
+
+### `LatencyAlertRule` (interface)
+
+```ts
+interface LatencyAlertRule extends AlertRuleBase {
+    kind: "latencyP95";
+    minCalls?: number;
+    path?: string;
+    thresholdMs: number;
+    windowMs: number;
 }
 ```
 
@@ -1091,6 +1219,12 @@ const createTracedFetch: (deps: TracedFetchDeps, base: ContextFetch) => ContextF
 const createTracer: (deps: TracerDeps) => ContextTracer;
 ```
 
+### `deliverPendingAlerts` (const)
+
+```ts
+const deliverPendingAlerts: (sql: SqlExec, send: (firing: AlertFiring) => Promise<void> | void, now: number) => Promise<AlertDeliveryReport>;
+```
+
 ### `dispatchRootSpan` (const)
 
 ```ts
@@ -1138,6 +1272,12 @@ const ensureFunctionMetricsTables: (sql: SqlExec) => void;
 
 ```ts
 const ensureRequestLogTable: (sql: SqlExec) => void;
+```
+
+### `evaluateAlerts` (const)
+
+```ts
+const evaluateAlerts: (sql: SqlExec, rules: ReadonlyArray<AlertRule>, now: number) => AlertFiring[];
 ```
 
 ### `explainIssue` (const)
@@ -1209,6 +1349,18 @@ const parseLogArgs: (args: unknown[], boundFields?: LogFields) => {
     fields?: LogFields;
     message: string;
 };
+```
+
+### `readAlertDeliveries` (const)
+
+```ts
+const readAlertDeliveries: (sql: SqlExec, limit?: number) => AlertDelivery[];
+```
+
+### `readAlertStates` (const)
+
+```ts
+const readAlertStates: (sql: SqlExec) => AlertState[];
 ```
 
 ### `readAuthMetrics` (const)
@@ -1320,6 +1472,12 @@ const redactArgs: (value: unknown, captureRaw?: boolean) => unknown;
 const redactCredentials: (value: unknown, captureRaw?: boolean) => unknown;
 ```
 
+### `requeueParkedAlertDeliveries` (const)
+
+```ts
+const requeueParkedAlertDeliveries: (sql: SqlExec, now: number) => number;
+```
+
 ### `resolveTraceAnchor` (const)
 
 ```ts
@@ -1340,6 +1498,12 @@ const sensitiveNames: (args: Record<string, unknown>, sensitive: ReadonlySet<str
 const sensitiveValues: (args: Record<string, unknown>, sensitive: ReadonlySet<string>) => string[];
 ```
 
+### `setAlertStatus` (const)
+
+```ts
+const setAlertStatus: (sql: SqlExec, rule: AlertRule, subject: string, status: Exclude<AlertStatus, "cleared">, now: number, updatedBy?: string) => boolean;
+```
+
 ### `setHostSpanAttributes` (const)
 
 ```ts
@@ -1352,11 +1516,27 @@ const setHostSpanAttributes: (span: HostSpanLike, attributes: Record<string, Log
 const upsertIssueState: (sql: SqlExec, hash: string, patch: IssueStatePatch, updatedAt: number, updatedBy?: string) => IssueState;
 ```
 
+### `validateAlertRules` (const)
+
+```ts
+const validateAlertRules: (rules: ReadonlyArray<AlertRule>) => void;
+```
+
 ## Referenced internal declarations
 
 Not exported, and reachable only through a signature above. Their members
 are part of that signature's meaning, so a change here is a change to the
 public API and is gated as one. Listed once per package, sorted by name.
+
+### `AlertRuleBase` (interface)
+
+```ts
+interface AlertRuleBase {
+    cooldownMs?: number;
+    name: string;
+    severity: IssueSeverity;
+}
+```
 
 ### `ErrorDetail` (interface)
 
