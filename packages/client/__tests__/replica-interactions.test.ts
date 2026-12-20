@@ -211,7 +211,7 @@ describe("local replica beside keep-warm", () => {
 
         expect(port.release).toHaveBeenCalledExactlyOnceWith(port.register.mock.calls[0]?.[0]);
 
-        // Coming back inside the window of a second query: the held value is what the replica is handed again.
+        // The window is over and the query is gone, so a new subscribe has no confirmed value to hand the replica.
         const again = client.subscribe(QUERY, {}, () => undefined, { mirror: true });
 
         expect(port.register).toHaveBeenCalledTimes(2);
