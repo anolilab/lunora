@@ -4,7 +4,7 @@
  *
  * `@lunora/observability` owns the rules, the evaluator and the delivery outbox; this module owns the
  * schedule. The tier is armed by activity: a metric flush marks the shard dirty and arms the shared poll
- * alarm one metric bucket out, and the tick that wakes evaluates and delivers. An idle shard (nothing
+ * alarm one metric bucket out (see {@link AlertsRunner.markActive}), and the tick that wakes evaluates and delivers. An idle shard (nothing
  * dirty, nothing queued) answers `undefined`, so it arms nothing and runs no SQL. A rule that is still
  * breached once traffic stops stays `firing` until the next tick that activity arms; that tick is also
  * what observes the clear.
@@ -12,7 +12,7 @@
  * Reaches the shard only through {@link AlertsRunnerHost}, so it is exercised without a Durable Object.
  */
 import type { AlertChannel, AlertChatProvider, AlertFiring, AlertRule, AlertsDefinition } from "@lunora/observability";
-import { deliverPendingAlerts, evaluateAlerts, nextAlertDeliveryAt, registerAlertRules } from "@lunora/observability";
+import { deliverPendingAlerts, evaluateAlerts, nextAlertDeliveryAt, readAlertStates, registerAlertRules } from "@lunora/observability";
 import type { SqlExec } from "@lunora/shard-engine";
 
 /** How long after activity the tier evaluates: one metric bucket, so each tick sees a whole new minute of data. */
@@ -47,6 +47,10 @@ interface AlertsRunnerHost {
     shardKey: () => string;
     sql: () => SqlExec;
 }
+
+/** Each part is percent-encoded: a rule name or subject can hold characters a header value cannot (anything above U+00FF throws), and `:` stays the separator. */
+const keyFor = (shard: string, firing: AlertFiring, channel: string): string =>
+    [shard, firing.ruleName, firing.subject, String(firing.firedAt), channel].map((part) => encodeURIComponent(part)).join(":");
 
 /** One send through a channel; a refused receipt becomes a thrown error so the outbox retries it. */
 const sendThrough = async (notify: AlertNotifyLike, channel: AlertChannel, firing: AlertFiring, idempotencyKey: string, shard: string): Promise<void> => {
@@ -119,7 +123,8 @@ class AlertsRunner {
     }
 
     /**
-     * A metric flush landed. Marks the shard dirty and arms one evaluation a bucket out; a no-op with no
+     * Activity landed (a metric flush, a persisted error). Marks the shard dirty and arms one evaluation
+     * a bucket out, or half a latency window out when that is shorter; a no-op with no
      * rules, so a shard without alerts pays nothing. Never throws: it runs on the dispatch path.
      */
     public markActive(): void {
@@ -130,13 +135,14 @@ class AlertsRunner {
         this.dirty = true;
 
         const now = this.host.now();
+        const delay = this.evaluationDelay();
 
         // A wake a full interval overdue was lost (the host swallows a failed arm and answers as if it had armed), so it no longer counts as armed.
-        if (this.ticking || (this.armedAt !== undefined && this.armedAt + ALERTS_TICK_INTERVAL_MS > now)) {
+        if (this.ticking || (this.armedAt !== undefined && this.armedAt + delay > now)) {
             return;
         }
 
-        const target = now + ALERTS_TICK_INTERVAL_MS;
+        const target = now + delay;
 
         this.armedAt = target;
         this.host.armAt(target).catch(() => {
@@ -183,8 +189,13 @@ class AlertsRunner {
                 this.host.flush();
                 this.dirty = false;
 
-                if (evaluateAlerts(sql, rules, now).length > 0) {
-                    this.host.changed();
+                try {
+                    this.evaluate(sql, rules, now);
+                } catch (error) {
+                    // The host retries a throwing tier on its own schedule; that retry must still find the evaluation owed.
+                    this.dirty = true;
+
+                    throw error;
                 }
             }
 
@@ -202,10 +213,38 @@ class AlertsRunner {
 
         // Activity that landed while this tick awaited its sends is owed its own evaluation.
         if (this.dirty && this.armedAt === undefined) {
-            this.armedAt = this.host.now() + ALERTS_TICK_INTERVAL_MS;
+            this.armedAt = this.host.now() + this.evaluationDelay();
         }
 
         return this.wakeAt();
+    }
+
+    /** Evaluate every rule, and tell a live reader when that changed an incident, a firing being only one way it can. */
+    private evaluate(sql: SqlExec, rules: ReadonlyArray<AlertRule>, now: number): void {
+        const before = JSON.stringify(readAlertStates(sql));
+        const fired = evaluateAlerts(sql, rules, now).length > 0;
+
+        // An incident that cleared fires nothing, yet the Alerts view still shows it as firing.
+        if (fired || JSON.stringify(readAlertStates(sql)) !== before) {
+            this.host.changed();
+        }
+    }
+
+    /**
+     * How long after activity to evaluate. A bucket, so each tick sees a whole new minute; but never past
+     * half of a latency window, which counts the call samples that arrived with the activity that armed
+     * it and would otherwise age out of a minimum-length window before the tick ran.
+     */
+    private evaluationDelay(): number {
+        let delay = ALERTS_TICK_INTERVAL_MS;
+
+        for (const rule of this.rules()) {
+            if (rule.kind === "latencyP95") {
+                delay = Math.min(delay, rule.windowMs / 2);
+            }
+        }
+
+        return delay;
     }
 
     private rules(): ReadonlyArray<AlertRule> {
@@ -252,7 +291,7 @@ class AlertsRunner {
             if (channel !== undefined) {
                 try {
                     // eslint-disable-next-line no-await-in-loop -- one channel at a time, in order: a sink that is down is not hit by a burst
-                    await sendThrough(notify, channel, firing, `${shard}:${firing.ruleName}:${firing.subject}:${String(firing.firedAt)}:${name}`, shard);
+                    await sendThrough(notify, channel, firing, keyFor(shard, firing, name), shard);
                 } catch (error) {
                     failures.push(`channel "${name}": ${error instanceof Error ? error.message : String(error)}`);
                 }

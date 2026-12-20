@@ -1,5 +1,5 @@
 import type { AlertRule, AlertsDefinition } from "@lunora/observability";
-import { appendRequestLogRows, buildRequestLogRow, defineAlerts, readAlertDeliveries, recordFunctionMetric } from "@lunora/observability";
+import { appendRequestLogRows, buildRequestLogRow, defineAlerts, readAlertDeliveries, readAlertStates, recordFunctionMetric } from "@lunora/observability";
 import type { SqlExec } from "@lunora/shard-engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -67,6 +67,8 @@ describe("alerts alarm tier", () => {
     const failedCalls = (path = "posts:list"): void => {
         recordFunctionMetric(harness.sql, { calls: 20, durationMs: 5, errored: true, errors: 20, path, ts: clock });
     };
+
+    const readAlertStatuses = (): string[] => readAlertStates(harness.sql).map((state) => state.status);
 
     beforeEach(() => {
         harness = createSqliteExec();
@@ -258,6 +260,120 @@ describe("alerts alarm tier", () => {
             headers: { "idempotency-key": `shard-a:error-spike:*:${String(clock)}:pager` },
             url: "https://example.test/hook",
         });
+    });
+
+    it("keeps a webhook idempotency key a valid header value when a rule name has non-latin1 characters", async () => {
+        expect.assertions(3);
+
+        const { notify, webhook } = notifyFake();
+        const emojiRule: AlertRule = { ...errorRate, name: "latency-🔥" };
+        const runner = makeRunner(definition([emojiRule], { pager: { kind: "webhook", url: "https://example.test/hook" } }), notify);
+
+        failedCalls();
+        clock = T0 + MINUTE;
+        await runner.poll();
+
+        const key = webhook.mock.calls[0]?.[0].headers?.["idempotency-key"] ?? "";
+
+        expect(webhook).toHaveBeenCalledTimes(1);
+        // `new Headers()` rejects a value above U+00FF, which would fail every attempt for the rule.
+        expect(key).toMatch(/^[\u0020-\u00FF]*$/u);
+        expect(key).toBe(`shard-a:latency-%F0%9F%94%A5:*:${String(clock)}:pager`);
+    });
+
+    it("evaluates a latency rule before the samples that armed it leave a minimum-length window", async () => {
+        expect.assertions(2);
+
+        const armed: number[] = [];
+        const { chat, notify } = notifyFake();
+        const latency: AlertRule = { kind: "latencyP95", minCalls: 8, name: "slow", severity: "high", thresholdMs: 500, windowMs: MINUTE };
+        const runner = makeRunner(definition([latency]), notify, armed);
+
+        await runner.poll();
+        appendRequestLogRows(
+            harness.sql,
+            Array.from({ length: 8 }, () => buildRequestLogRow({ durationMs: 900, functionPath: "posts:list", outcome: "ok", ts: clock })),
+        );
+        runner.markActive();
+
+        // The wake must land inside the window of the calls that armed it, with room for an alarm that runs late.
+        expect(armed[0]! - T0).toBeLessThan(MINUTE - 5000);
+
+        clock = armed[0]! + 500;
+        await runner.poll();
+
+        expect(chat).toHaveBeenCalledTimes(1);
+    });
+
+    it("retries an evaluation that threw on the wake the host schedules, not on the next activity", async () => {
+        expect.assertions(4);
+
+        const { chat, notify } = notifyFake();
+        let failing = false;
+        const runner = new AlertsRunner({
+            active: () => true,
+            armAt: async () => {},
+            changed: () => {},
+            definition: () => definition([errorRate]),
+            flush: () => {},
+            notify: () => notify,
+            now: () => clock,
+            shardKey: () => "shard-a",
+            sql: () => {
+                return {
+                    exec: <Row>(query: string, ...parameters: unknown[]) => {
+                        if (failing && query.includes("SUM(calls)")) {
+                            throw new Error("transient storage error");
+                        }
+
+                        return harness.sql.exec<Row>(query, ...parameters);
+                    },
+                };
+            },
+        });
+
+        await runner.poll();
+        failedCalls();
+        runner.markActive();
+        failing = true;
+        clock = T0 + ALERTS_TICK_INTERVAL_MS;
+
+        await expect(runner.poll()).rejects.toThrow("transient storage error");
+
+        // The host re-runs the tier later; with no new activity that retry must still evaluate.
+        failing = false;
+        clock += 30_000;
+
+        expect(chat).not.toHaveBeenCalled();
+
+        await runner.poll();
+
+        expect(chat).toHaveBeenCalledTimes(1);
+        await expect(runner.poll()).resolves.toBeUndefined();
+    });
+
+    it("tells a live reader when an evaluation clears an incident without firing anything", async () => {
+        expect.assertions(2);
+
+        const { notify } = notifyFake();
+        const runner = makeRunner(definition([errorRate]), notify);
+
+        await runner.poll();
+        failedCalls();
+        runner.markActive();
+        clock = T0 + ALERTS_TICK_INTERVAL_MS;
+        await runner.poll();
+
+        const settled = changes;
+
+        // The failed calls age out of the window; the next activity finds the breach over.
+        clock += 10 * MINUTE;
+        runner.markActive();
+        clock += ALERTS_TICK_INTERVAL_MS;
+        await runner.poll();
+
+        expect(readAlertStatuses()).toStrictEqual(["cleared"]);
+        expect(changes).toBe(settled + 1);
     });
 
     it("drops a queued firing whose rule was removed before it was delivered", async () => {
