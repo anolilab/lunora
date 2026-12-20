@@ -15,7 +15,7 @@ const ignore = (): void => {};
  * `LiveQueryProvenanceOptions` is part of the experimental `@lunora/angular` API and may change without a major version bump.
  * @experimental
  */
-export type LiveQueryProvenanceOptions = Omit<LiveQueryOptions, "onError">;
+export type LiveQueryProvenanceOptions = Omit<LiveQueryOptions, "keepWarmMs" | "onError">;
 
 /**
  * Where the value of a live query comes from, as an Angular `signal`: `loading` (nothing held
@@ -25,7 +25,8 @@ export type LiveQueryProvenanceOptions = Omit<LiveQueryOptions, "onError">;
  *
  * A sibling of `liveQuery` for the same `(function, args, shardKey)`: the client keeps
  * one subscription per key, so mounting both adds no second one, and both read the client's own state.
- * It takes `liveQuery`'s arguments and options: `args` may be a
+ * It takes `liveQuery`'s arguments and options, except `keepWarmMs`: it holds nothing to keep warm and
+ * never lengthens the window of the `liveQuery` beside it. `args` may be a
  * plain value or a function/`Signal`, new args reset it to `loading` until the client answers for
  * them, and `"skip"` keeps it `loading` with no subscription.
  *
