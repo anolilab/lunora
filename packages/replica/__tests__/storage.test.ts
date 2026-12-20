@@ -225,6 +225,55 @@ describe.each(combos)("replica storage contract (%s)", (_name, makeEngine, makeS
         await reopened.close();
     });
 
+    it("erases a partition whose retirement marker holds anything at all, never reading it", async () => {
+        expect.assertions(4);
+
+        const { storage, store } = await fresh();
+        const file = "lunora-replica-u-subj%3Aa.sqlite";
+        const first = await storage.open("subj:a");
+
+        first.mirror.applyDiff(todos("1"));
+        await first.close();
+
+        // The marker's presence is the record: whatever bytes a crashed or foreign writer left in it still owe the erase.
+        await store.write(`${file}.retired`, new Uint8Array([0xff, 0x00, 0x7f, 0xfe, 0x01]));
+
+        const reopened = await storage.open("subj:a");
+
+        expect(reopened.mirror.query("SELECT name FROM sqlite_master WHERE name = 'todos'")).toStrictEqual([]);
+        await expect(store.read(`${file}.retired`)).resolves.toBeUndefined();
+
+        await reopened.close();
+
+        // Persisted once more by the fresh session, with nothing of the old rows.
+        expect(Buffer.from((await store.read(file)) ?? []).toString("latin1")).not.toContain("todo");
+        await expect(store.read(`${file}.retired`)).resolves.toBeUndefined();
+    });
+
+    it("refuses to open a partition whose retirement marker cannot be read, without reading the partition", async () => {
+        expect.assertions(2);
+
+        const { store } = await fresh();
+        const file = "lunora-replica-u-subj%3Aa.sqlite";
+        const reads: string[] = [];
+        const flaky: ByteStore = {
+            read: async (name) => {
+                reads.push(name);
+
+                if (name === `${file}.retired`) {
+                    throw new Error("marker unreadable");
+                }
+
+                return store.read(name);
+            },
+            remove: async (name) => store.remove(name),
+            write: async (name, bytes) => store.write(name, bytes),
+        };
+
+        await expect(createSnapshotStorage({ engine: makeEngine(), store: flaky }).open("subj:a")).rejects.toThrow("marker unreadable");
+        expect(reads).not.toContain(file);
+    });
+
     it("never shows one identity's rows to another", async () => {
         expect.assertions(3);
 

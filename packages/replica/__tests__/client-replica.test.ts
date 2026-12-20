@@ -5,9 +5,10 @@ import { createBetterSqlite3Engine } from "../src/adapters/better-sqlite3";
 import { LocalMirror } from "../src/local-mirror";
 import { memoryByteStore } from "../src/storage/byte-stores";
 import type { ClientReplicaHost } from "../src/storage/client-replica";
+import { ClientReplica } from "../src/storage/client-replica";
 import LocalReplicaNotReadyError from "../src/storage/local-replica-not-ready-error";
 import { createSnapshotStorage } from "../src/storage/snapshot-storage";
-import type { ByteStore } from "../src/storage/types";
+import type { ByteStore, ReplicaSession } from "../src/storage/types";
 
 const LIST = { __lunoraRef: "todos:list" };
 const fileOf = (identity: string): string => `lunora-replica-u-${encodeURIComponent(identity)}.sqlite`;
@@ -1042,27 +1043,97 @@ describe("clientReplica erasing a retired partition", () => {
         await replica.close();
     });
 
-    it("refuses the identity while the partition of a failed open cannot be erased, and erases it before serving it once storage is back", async () => {
-        expect.assertions(4);
+    /** A replica whose open of `subj:a` fails after the retirement of that identity was decided: only the eraser can still act on it. */
+    const retiredWhileOpening = async (eraserOf: ConstructorParameters<typeof ClientReplica>[1]): Promise<ClientReplica> => {
+        let opening!: () => void;
+        let fail!: () => void;
+        const reading = new Promise<void>((resolve) => {
+            opening = resolve;
+        });
+        const gate = new Promise<ReplicaSession>((_resolve, reject) => {
+            fail = () => {
+                reject(new Error("storage unavailable"));
+            };
+        });
+        const replica = new ClientReplica(
+            async () => {
+                opening();
 
-        const inner = await persisted("subj:a", [{ id: "secret" }]);
-        let down = true;
+                return gate;
+            },
+            eraserOf,
+            hostFor(),
+        );
+
+        replica.register("k", LIST);
+        replica.reconcile();
+        await reading;
+        replica.identityRetired();
+        fail();
+
+        return replica;
+    };
+
+    it("erases through the eraser it was given, so one that relies on its receiver still works", async () => {
+        expect.assertions(1);
+
+        class ReceiverBoundEraser {
+            public readonly erased: string[] = [];
+
+            private readonly owner = "partition-store";
+
+            public async erase(): Promise<void> {
+                this.erased.push(this.owner);
+            }
+        }
+
+        const eraser = new ReceiverBoundEraser();
+        const replica = await retiredWhileOpening(() => eraser);
+
+        await replica.flush();
+
+        expect(eraser.erased).toStrictEqual(["partition-store"]);
+
+        await replica.close();
+    });
+
+    it("keeps working when the eraser for an identity cannot even be built", async () => {
+        expect.assertions(1);
+
+        // An identity with a lone surrogate cannot be encoded into a file name, so the factory throws for it.
+        const replica = await retiredWhileOpening(() => {
+            throw new URIError("URI malformed");
+        });
+
+        await expect(replica.flush()).resolves.toBeUndefined();
+
+        await replica.close();
+    });
+
+    /**
+     * A store whose reads of `file` fail while `down.reads` is on and whose removes of it fail while `down.removes` is on:
+     * the byte store is unavailable, so neither the open of the partition nor the erase can get through. The first read
+     * waits on `gate` so a retirement can be decided while that open is in flight.
+     */
+    const unavailable = (inner: ByteStore, file: string) => {
+        const down = { markerWrites: false, reads: true, removes: true };
+        const reads: string[] = [];
         let opening!: () => void;
         let release!: () => void;
-        const reading = new Promise<void>((resolve) => {
+        const inFlight = new Promise<void>((resolve) => {
             opening = resolve;
         });
         const gate = new Promise<void>((resolve) => {
             release = resolve;
         });
-        let reads = 0;
-        // Every read of the partition fails while storage is down, so the erase's own open fails too.
+        let first = true;
         const store: ByteStore = {
             read: async (name) => {
-                if (down && name === fileOf("subj:a")) {
-                    reads += 1;
+                reads.push(name);
 
-                    if (reads === 1) {
+                if (down.reads && name === file) {
+                    if (first) {
+                        first = false;
                         opening();
                         await gate;
                     }
@@ -1072,14 +1143,35 @@ describe("clientReplica erasing a retired partition", () => {
 
                 return inner.read(name);
             },
-            remove: async (name) => inner.remove(name),
-            write: async (name, bytes) => inner.write(name, bytes),
+            remove: async (name) => {
+                if (down.removes && name === file) {
+                    throw new Error("storage unavailable");
+                }
+
+                await inner.remove(name);
+            },
+            write: async (name, bytes) => {
+                if (down.markerWrites && name.endsWith(".retired")) {
+                    throw new Error("marker unavailable");
+                }
+
+                await inner.write(name, bytes);
+            },
         };
+
+        return { down, inFlight, reads, release, store };
+    };
+
+    it("refuses the identity while the partition of a failed open cannot be erased, and erases it before serving it once storage is back", async () => {
+        expect.assertions(4);
+
+        const inner = await persisted("subj:a", [{ id: "secret" }]);
+        const { down, inFlight, release, store } = unavailable(inner, fileOf("subj:a"));
         const replica = connect(store, hostFor());
 
         replica.register("k", LIST);
         replica.reconcile();
-        await reading;
+        await inFlight;
         replica.identityRetired();
         release();
 
@@ -1087,7 +1179,115 @@ describe("clientReplica erasing a retired partition", () => {
         expect(() => replica.query("SELECT id FROM fn_todos_list")).toThrow(LocalReplicaNotReadyError);
 
         // Storage is back: the next retirement erases the partition before it opens, and serves it empty.
-        down = false;
+        down.reads = false;
+        down.removes = false;
+        replica.identityRetired();
+        await replica.whenReady();
+
+        expect(replica.query("SELECT name FROM sqlite_master WHERE name = 'fn_todos_list'")).toStrictEqual([]);
+
+        await replica.flush();
+
+        expect(Buffer.from((await inner.read(fileOf("subj:a"))) ?? []).toString("latin1")).not.toContain("secret");
+
+        await replica.close();
+    });
+
+    it("does not read a partition again after a reload when its open and its erase both failed", async () => {
+        expect.assertions(8);
+
+        const inner = await persisted("subj:a", [{ id: "secret" }]);
+        const before = unavailable(inner, fileOf("subj:a"));
+        const replica = connect(before.store, hostFor());
+
+        replica.register("k", LIST);
+        replica.reconcile();
+        await before.inFlight;
+        replica.identityRetired();
+        before.release();
+
+        await expect(replica.whenReady()).rejects.toThrow("storage unavailable");
+
+        await replica.close();
+
+        // The obligation reached the store, not only this page: the partition is marked although no session ever opened.
+        await expect(inner.read(`${fileOf("subj:a")}.retired`)).resolves.toBeDefined();
+
+        // The page reloaded and the store still cannot remove: the old rows are not read, and the open says why.
+        const still = unavailable(inner, fileOf("subj:a"));
+
+        still.down.reads = false;
+
+        const reloaded = connect(still.store, hostFor());
+
+        reloaded.register("k", LIST);
+
+        await expect(reloaded.whenReady()).rejects.toThrow("storage unavailable");
+        expect(still.reads).not.toContain(fileOf("subj:a"));
+        expect(() => reloaded.query("SELECT id FROM fn_todos_list")).toThrow(LocalReplicaNotReadyError);
+
+        // The store recovered: a later page erases the partition first, serves it empty and clears the marker.
+        still.down.removes = false;
+        reloaded.identityRetired();
+        await reloaded.whenReady();
+
+        expect(reloaded.query("SELECT name FROM sqlite_master WHERE name = 'fn_todos_list'")).toStrictEqual([]);
+
+        await reloaded.flush();
+
+        await expect(inner.read(`${fileOf("subj:a")}.retired`)).resolves.toBeUndefined();
+        expect(Buffer.from((await inner.read(fileOf("subj:a"))) ?? []).toString("latin1")).not.toContain("secret");
+
+        await reloaded.close();
+    });
+
+    it("erases through the store alone while every read of the partition still fails", async () => {
+        expect.assertions(4);
+
+        const inner = await persisted("subj:a", [{ id: "secret" }]);
+        const { down, inFlight, release, store } = unavailable(inner, fileOf("subj:a"));
+        const replica = connect(store, hostFor());
+
+        replica.register("k", LIST);
+        replica.reconcile();
+        await inFlight;
+
+        // Reads of the partition are down for good: only the removal works, and the erase must not depend on a read.
+        down.removes = false;
+        replica.identityRetired();
+        release();
+
+        // The identity's next open fails like the first one, which is after the erase has run.
+        await expect(replica.whenReady()).rejects.toThrow("storage unavailable");
+
+        await expect(inner.read(fileOf("subj:a"))).resolves.toBeUndefined();
+        await expect(inner.read(`${fileOf("subj:a")}.retired`)).resolves.toBeUndefined();
+        expect(() => replica.query("SELECT id FROM fn_todos_list")).toThrow(LocalReplicaNotReadyError);
+
+        await replica.close();
+    });
+
+    it("keeps the obligation in memory when neither the marker nor the erase could be written, and erases once storage is back", async () => {
+        expect.assertions(4);
+
+        const inner = await persisted("subj:a", [{ id: "secret" }]);
+        const { down, inFlight, release, store } = unavailable(inner, fileOf("subj:a"));
+        const replica = connect(store, hostFor());
+
+        down.markerWrites = true;
+        replica.register("k", LIST);
+        replica.reconcile();
+        await inFlight;
+        replica.identityRetired();
+        release();
+
+        await expect(replica.whenReady()).rejects.toThrow("storage unavailable");
+        // Nothing durable could be written: only this page remembers.
+        await expect(inner.read(`${fileOf("subj:a")}.retired`)).resolves.toBeUndefined();
+
+        down.reads = false;
+        down.removes = false;
+        down.markerWrites = false;
         replica.identityRetired();
         await replica.whenReady();
 
@@ -1170,64 +1370,28 @@ describe("clientReplica erasing a retired partition", () => {
         await Promise.all([first.close(), second.close()]);
     });
 
-    it("does not remove a fresh snapshot when the deferred erase of an unopened partition had already marked it and failed", async () => {
+    it("does not remove a fresh snapshot when the erase of an unopened partition had already marked it and failed", async () => {
         expect.assertions(4);
 
         const inner = await persisted("subj:a", [{ id: "secret" }]);
-        const flags = { down: true, removes: false };
-        let opening!: () => void;
-        let release!: () => void;
-        const reading = new Promise<void>((resolve) => {
-            opening = resolve;
-        });
-        const gate = new Promise<void>((resolve) => {
-            release = resolve;
-        });
-        let reads = 0;
-        const store: ByteStore = {
-            read: async (name) => {
-                if (flags.down && name === fileOf("subj:a")) {
-                    reads += 1;
-
-                    if (reads === 1) {
-                        opening();
-                        await gate;
-                    }
-
-                    throw new Error("storage unavailable");
-                }
-
-                return inner.read(name);
-            },
-            remove: async (name) => {
-                if (flags.removes && name === fileOf("subj:a")) {
-                    throw new Error("storage unavailable");
-                }
-
-                await inner.remove(name);
-            },
-            write: async (name, bytes) => inner.write(name, bytes),
-        };
+        const { down, inFlight, release, store } = unavailable(inner, fileOf("subj:a"));
         const first = connect(store, hostFor());
 
         first.register("k", LIST);
         first.reconcile();
-        await reading;
+        await inFlight;
 
-        // The open fails after the retirement was decided, and so does the erase's own open: the erase is deferred.
+        // The open fails after the retirement was decided, and the erase marks the partition but cannot remove it.
         first.identityRetired();
         release();
 
         await expect(first.whenReady()).rejects.toThrow("storage unavailable");
-
-        // Storage reads again but cannot remove: the deferred erase opens the partition, marks it, and fails to delete it.
-        flags.down = false;
-        flags.removes = true;
-        first.identityRetired();
-
-        await expect(first.whenReady()).rejects.toThrow("storage unavailable");
+        await expect(inner.read(`${fileOf("subj:a")}.retired`)).resolves.toBeDefined();
 
         // Another tab opens the marked partition: it finishes the erase and publishes rows read under the new claims.
+        down.reads = false;
+        down.removes = false;
+
         const second = connect(inner, hostFor());
 
         second.register("k", LIST);
@@ -1235,8 +1399,7 @@ describe("clientReplica erasing a retired partition", () => {
         second.confirmed("k", [{ id: "fresh" }]);
         await second.flush();
 
-        // Storage works again: the retry is for a retirement another session finished, and the snapshot is not its to remove.
-        flags.removes = false;
+        // This client retries: that retirement was finished by another session, and the snapshot is not its to remove.
         first.identityRetired();
         await first.whenReady();
 

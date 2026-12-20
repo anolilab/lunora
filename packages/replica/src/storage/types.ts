@@ -5,7 +5,9 @@ import type { ClientReplica, ClientReplicaHost } from "./client-replica";
 /**
  * Where a database's bytes live between sessions. One named blob per partition
  * (identity), plus a one-byte `<name>.retired` marker while an erase of it is
- * unfinished: the browser byte stores keep them in OPFS or IndexedDB, the Node one
+ * unfinished. The marker goes through this same `read` / `write` / `remove` and needs no open session, so a retirement
+ * is recorded even when the partition cannot be read; a store has no `list`, so it is acted on when that identity is
+ * next opened. The browser byte stores keep them in OPFS or IndexedDB, the Node one
  * in files, and a React Native app supplies its own over its file-system module.
  * @experimental
  */

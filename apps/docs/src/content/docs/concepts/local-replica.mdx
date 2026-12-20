@@ -172,7 +172,8 @@ other's rows:
   follower tab empties a query's rows the moment its value is withdrawn, so a read never outlives the claims the rows
   were read under. If a file cannot be erased, the partition is not opened again in that session:
   `whenLocalReady()` rejects and `localQuery` throws until the erase succeeds. The retirement is also recorded in the
-  byte store (a `<name>.retired` marker next to the file, written before the erase and removed after it), so a reload does
+  byte store (a `<name>.retired` marker next to the file, written before the erase and removed after it, also when the
+  session never opened), so a reload does
   not read the file either: opening that identity erases it first and fails closed when the store still cannot. Only when
   the marker itself cannot be written is the refusal remembered in memory alone, and a reload then reads the file again;
   the store is where an erase that keeps failing must be fixed. A follower tab empties every table of

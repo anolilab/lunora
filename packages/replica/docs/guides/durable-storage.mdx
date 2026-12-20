@@ -76,8 +76,22 @@ one write per burst of changes.
 A `ByteStore` is three functions: `read(name)`, `write(name, bytes)`, `remove(name)`. `write` must
 replace the file in one step, so a reader never sees half of one; `opfsByteStore` and `fileByteStore`
 do, and `indexedDbByteStore` does in one transaction. Besides each partition's file the store holds a
-one-byte `<name>.retired` marker while an erase of it is unfinished (`destroy()` writes it first and
-removes it last), so an erase that failed is not forgotten by a reload.
+one-byte `<name>.retired` marker while an erase of it is unfinished. The client writes it first and
+removes it last, through the same three functions, with no session open: a retirement whose session
+failed to open is recorded and erased the same way, so neither a failed erase nor a failed open is
+forgotten by a reload. Only its presence counts, never its content, and it holds no data. There is no
+`list`, so a marked partition is erased when that identity is next opened, before a byte of it is read.
+
+What remains:
+
+- When the store cannot take the marker either, only the page's memory owes the erase, and a reload while
+  the store is still down forgets it.
+- A retirement is decided before its marker is written: while an open is still in flight, or an erase is
+  queued behind another, a reload writes no marker.
+- A marked partition is erased when that identity is next opened, not at start-up: the store has no
+  `list`, so a partition whose identity never returns stays on disk, refused but present.
+- Two tabs can race on the marker (it is checked and written without a compare-and-delete), and a
+  previous leader's write still in flight can recreate a partition just erased.
 
 ## Security
 
