@@ -6,6 +6,7 @@ import {
     ALERT_DELIVERIES_TABLE,
     ALERT_RULES_TABLE,
     ALERT_STATE_TABLE,
+    ALERT_UNDELIVERABLE,
     alertTablesExist,
     closeRemovedAlertRules,
     deliverPendingAlerts,
@@ -771,23 +772,23 @@ const runAlertsScenarios = (factory: () => SqlHarness): void => {
                 };
                 const at = T0 + MINUTE;
 
-                await expect(deliverPendingAlerts(sql, send, at)).resolves.toStrictEqual({ delivered: 0, failed: 1, parked: 0 });
+                await expect(deliverPendingAlerts(sql, send, at)).resolves.toStrictEqual({ delivered: 0, failed: 1, parked: 0, undeliverable: 0 });
 
                 const [pending] = readAlertDeliveries(sql);
 
                 expect(pending).toMatchObject({ attempts: 1, lastError: "sink unreachable", nextAttemptAt: at + 30_000, parked: false });
 
                 // Not due yet: the sender is not even called.
-                await expect(deliverPendingAlerts(sql, send, at + 10_000)).resolves.toStrictEqual({ delivered: 0, failed: 0, parked: 0 });
+                await expect(deliverPendingAlerts(sql, send, at + 10_000)).resolves.toStrictEqual({ delivered: 0, failed: 0, parked: 0, undeliverable: 0 });
 
                 down = false;
 
-                await expect(deliverPendingAlerts(sql, send, at + 30_000)).resolves.toStrictEqual({ delivered: 1, failed: 0, parked: 0 });
+                await expect(deliverPendingAlerts(sql, send, at + 30_000)).resolves.toStrictEqual({ delivered: 1, failed: 0, parked: 0, undeliverable: 0 });
                 expect(sent).toHaveLength(1);
                 expect(readAlertDeliveries(sql)[0]?.deliveredAt).toBe(at + 30_000);
 
                 // Delivered rows are not sent twice.
-                await expect(deliverPendingAlerts(sql, send, at + HOUR)).resolves.toStrictEqual({ delivered: 0, failed: 0, parked: 0 });
+                await expect(deliverPendingAlerts(sql, send, at + HOUR)).resolves.toStrictEqual({ delivered: 0, failed: 0, parked: 0, undeliverable: 0 });
                 expect(sent).toHaveLength(1);
             } finally {
                 close();
@@ -807,7 +808,7 @@ const runAlertsScenarios = (factory: () => SqlHarness): void => {
                     throw new Error("down");
                 };
                 let now = T0 + MINUTE;
-                let report = { delivered: 0, failed: 0, parked: 0 };
+                let report = { delivered: 0, failed: 0, parked: 0, undeliverable: 0 };
 
                 for (let attempt = 0; attempt < 8; attempt += 1) {
                     // Far enough apart to be due every time (the longest backoff is 30 minutes).
@@ -816,14 +817,95 @@ const runAlertsScenarios = (factory: () => SqlHarness): void => {
                     report = await deliverPendingAlerts(sql, failing, now);
                 }
 
-                expect(report).toStrictEqual({ delivered: 0, failed: 1, parked: 1 });
+                expect(report).toStrictEqual({ delivered: 0, failed: 1, parked: 1, undeliverable: 0 });
                 expect(readAlertDeliveries(sql)[0]).toMatchObject({ attempts: 8, parked: true });
-                await expect(deliverPendingAlerts(sql, failing, now + HOUR)).resolves.toStrictEqual({ delivered: 0, failed: 0, parked: 0 });
+                await expect(deliverPendingAlerts(sql, failing, now + HOUR)).resolves.toStrictEqual({ delivered: 0, failed: 0, parked: 0, undeliverable: 0 });
 
                 expect(requeueParkedAlertDeliveries(sql, now + HOUR)).toBe(1);
                 // A requeued row has a fresh attempt budget and is due again.
-                await expect(deliverPendingAlerts(sql, failing, now + HOUR)).resolves.toStrictEqual({ delivered: 0, failed: 1, parked: 0 });
+                await expect(deliverPendingAlerts(sql, failing, now + HOUR)).resolves.toStrictEqual({ delivered: 0, failed: 1, parked: 0, undeliverable: 0 });
                 expect(requeueParkedAlertDeliveries(sql, now + HOUR)).toBe(0);
+            } finally {
+                close();
+            }
+        });
+
+        it("closes a firing the sender had no recipient for as undeliverable, and requeues it without its stored route", async () => {
+            expect.assertions(7);
+
+            const { close, sql } = createHarness();
+
+            try {
+                record(sql, T0, 20, 20);
+                evaluateAlerts(sql, [errorRate], T0 + MINUTE, () => [{ fingerprint: "gone", kind: "chat", name: "ops" }]);
+
+                const report = await deliverPendingAlerts(sql, () => ALERT_UNDELIVERABLE, T0 + MINUTE);
+                const [row] = readAlertDeliveries(sql);
+
+                expect(report).toStrictEqual({ delivered: 0, failed: 0, parked: 0, undeliverable: 1 });
+                expect(row).toMatchObject({ attempts: 0, dropped: false, parked: false, undeliverable: true });
+                expect(row?.deliveredAt).toBeUndefined();
+                expect(row?.lastError).toMatch(/no channel/u);
+                // Closed: nothing is due, so the outbox does not wake for it.
+                expect(nextAlertDeliveryAt(sql)).toBeUndefined();
+
+                expect(requeueParkedAlertDeliveries(sql, T0 + HOUR)).toBe(1);
+                // Its route named channels that no longer exist: a retry resolves the declaration as it stands.
+                expect(readAlertDeliveries(sql)[0]?.firing).not.toHaveProperty("channels");
+            } finally {
+                close();
+            }
+        });
+
+        it("keeps the route of a parked firing when it is requeued, and drops an undeliverable one of a removed rule", async () => {
+            expect.assertions(3);
+
+            const { close, sql } = createHarness();
+
+            try {
+                record(sql, T0, 20, 20);
+                evaluateAlerts(sql, [errorRate], T0 + MINUTE, () => [{ fingerprint: "f1", kind: "chat", name: "ops" }]);
+
+                await deliverPendingAlerts(
+                    sql,
+                    () => {
+                        throw new Error("down");
+                    },
+                    T0 + MINUTE,
+                );
+                sql.exec(`UPDATE "${ALERT_DELIVERIES_TABLE}" SET parked = 1`);
+
+                expect(requeueParkedAlertDeliveries(sql, T0 + HOUR)).toBe(1);
+                expect(readAlertDeliveries(sql)[0]?.firing.channels).toStrictEqual([{ fingerprint: "f1", kind: "chat", name: "ops" }]);
+
+                await deliverPendingAlerts(sql, () => ALERT_UNDELIVERABLE, T0 + HOUR);
+                closeRemovedAlertRules(sql, [], T0 + 2 * HOUR);
+
+                // A removed rule's firing is dropped, never requeued, whatever state it was in.
+                expect(requeueParkedAlertDeliveries(sql, T0 + 3 * HOUR)).toBe(0);
+            } finally {
+                close();
+            }
+        });
+
+        it("requeues parked firings before undeliverable ones, so rows that come straight back cannot keep them out of the batch", () => {
+            expect.assertions(3);
+
+            const { close, sql } = createHarness();
+
+            try {
+                readAlertDeliveries(sql);
+
+                // A hundred older rows nobody can send (a rule that routes to nothing) and one newer row that ran out of retries.
+                for (let index = 0; index < 100; index += 1) {
+                    sql.exec(`INSERT INTO "${ALERT_DELIVERIES_TABLE}" (payload, next_attempt_at, parked) VALUES ('{}', ?, 3)`, index);
+                }
+
+                sql.exec(`INSERT INTO "${ALERT_DELIVERIES_TABLE}" (payload, next_attempt_at, attempts, parked) VALUES ('{}', 0, 8, 1)`);
+
+                expect(requeueParkedAlertDeliveries(sql, T0 + HOUR)).toBe(100);
+                expect(readAlertDeliveries(sql, 500).filter((delivery) => delivery.parked)).toHaveLength(0);
+                expect(readAlertDeliveries(sql, 500).filter((delivery) => delivery.undeliverable)).toHaveLength(1);
             } finally {
                 close();
             }
@@ -891,11 +973,16 @@ const runAlertsScenarios = (factory: () => SqlHarness): void => {
                     () => sends === 0,
                 );
 
-                expect(report).toStrictEqual({ delivered: 1, failed: 0, parked: 0 });
+                expect(report).toStrictEqual({ delivered: 1, failed: 0, parked: 0, undeliverable: 0 });
                 expect(readAlertDeliveries(sql).filter((delivery) => delivery.attempts === 0)).toHaveLength(2);
                 // Not started is not failed: no backoff, so the next pass finds them due at once.
                 expect(nextAlertDeliveryAt(sql)).toBe(T0 + MINUTE);
-                await expect(deliverPendingAlerts(sql, async () => {}, T0 + MINUTE)).resolves.toStrictEqual({ delivered: 2, failed: 0, parked: 0 });
+                await expect(deliverPendingAlerts(sql, async () => {}, T0 + MINUTE)).resolves.toStrictEqual({
+                    delivered: 2,
+                    failed: 0,
+                    parked: 0,
+                    undeliverable: 0,
+                });
             } finally {
                 close();
             }
@@ -1028,6 +1115,7 @@ const runAlertsScenarios = (factory: () => SqlHarness): void => {
                     delivered: 0,
                     failed: 0,
                     parked: 0,
+                    undeliverable: 0,
                 });
                 expect(sent).toStrictEqual([]);
                 expect(nextAlertDeliveryAt(sql)).toBeUndefined();

@@ -69,13 +69,21 @@ const ALERT_DELIVERY_ERROR_MAX_LENGTH = 300;
 const ALERT_DELIVERY_BATCH = 20;
 
 /**
- * The `parked` column is a three-way state, not a flag: still sendable, retries exhausted (a person can
- * requeue it), or closed unsent because its rule was removed. Every reader that means "waiting" asks for
- * `PENDING`, and the retention trim keeps whatever is not.
+ * The `parked` column is a state, not a flag: still sendable, retries exhausted (a person can requeue it),
+ * closed unsent because its rule was removed, or closed unsent because no channel it was queued for is left
+ * (a person can requeue it once one is declared). Every reader that means "waiting" asks for `PENDING`, and
+ * the retention trim keeps whatever is not.
  */
 const DELIVERY_PENDING = 0;
 const DELIVERY_PARKED = 1;
 const DELIVERY_DROPPED = 2;
+const DELIVERY_UNDELIVERABLE = 3;
+
+/** What a sender answers when the firing has no recipient: nothing failed, and nothing can be sent. */
+const ALERT_UNDELIVERABLE = "undeliverable";
+
+/** Stored with an undeliverable row so a reader can tell it from a failed send. */
+const UNDELIVERABLE_REASON = "no channel to send to: every channel it was queued for was removed or repointed, or the rule has none";
 
 /** Parked rows one {@link requeueParkedAlertDeliveries} call puts back; an operator calls again for more. */
 const ALERT_REQUEUE_BATCH = 100;
@@ -197,6 +205,8 @@ interface AlertDelivery {
     /** Retries exhausted; {@link requeueParkedAlertDeliveries} puts it back. */
     parked: boolean;
     seq: number;
+    /** Closed unsent because no channel it was queued for is left; {@link requeueParkedAlertDeliveries} puts it back, re-routed to the declared channels. */
+    undeliverable: boolean;
 }
 
 /** What Studio and the MCP read tool show: the declared rules, every notified incident and the recent firings. */
@@ -211,7 +221,15 @@ interface AlertDeliveryReport {
     delivered: number;
     failed: number;
     parked: number;
+    undeliverable: number;
 }
+
+/** What a sender can answer besides success: {@link ALERT_UNDELIVERABLE}, for a firing with no recipient left. A throw is a failed attempt. */
+type AlertSendOutcome = typeof ALERT_UNDELIVERABLE | undefined;
+
+/** A sender that has nothing to answer returns nothing, which is a success: `void` is what its callers write, `undefined` what they get. */
+// eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- a plain `(firing) => { … }` sender returns void, not undefined
+type AlertSendResult = AlertSendOutcome | void;
 
 const ALERT_STATUSES: ReadonlyArray<AlertStatus> = ["acked", "cleared", "firing", "removed", "resolved"];
 
@@ -753,6 +771,7 @@ const hydrateDelivery = (row: AlertDeliveryRow): AlertDelivery => {
         nextAttemptAt: row.next_attempt_at,
         parked: row.parked === DELIVERY_PARKED,
         seq: row.seq,
+        undeliverable: row.parked === DELIVERY_UNDELIVERABLE,
     };
 };
 
@@ -771,11 +790,43 @@ const readAlertDeliveries = (sql: SqlExec, limit = 50): AlertDelivery[] => {
         .map((row) => hydrateDelivery(row));
 };
 
+/** The row went out: stamp it delivered and clear whatever a failed attempt left. */
+const markDelivered = (sql: SqlExec, seq: number, now: number): void => {
+    runSql(sql, `UPDATE "${ALERT_DELIVERIES_TABLE}" SET delivered_at = ?, attempts = attempts + 1, last_error = ? WHERE seq = ?`, now, SQL_NULL, seq);
+};
+
+/** The row had no recipient: close it without a delivery stamp or an attempt, for a person to requeue. */
+const closeUndeliverable = (sql: SqlExec, seq: number): void => {
+    runSql(sql, `UPDATE "${ALERT_DELIVERIES_TABLE}" SET parked = ${String(DELIVERY_UNDELIVERABLE)}, last_error = ? WHERE seq = ?`, UNDELIVERABLE_REASON, seq);
+};
+
+/** Count a failed attempt: back off, or park the row once it has used its attempts. Returns whether it parked. */
+const recordFailedAttempt = (sql: SqlExec, row: AlertDeliveryRow, error: unknown, now: number): boolean => {
+    const attempts = row.attempts + 1;
+    const exhausted = attempts >= ALERT_DELIVERY_MAX_ATTEMPTS;
+    const delay = Math.min(ALERT_DELIVERY_MAX_DELAY_MS, ALERT_DELIVERY_BASE_DELAY_MS * 2 ** (attempts - 1));
+
+    runSql(
+        sql,
+        `UPDATE "${ALERT_DELIVERIES_TABLE}" SET attempts = ?, next_attempt_at = ?, last_error = ?, parked = ? WHERE seq = ?`,
+        attempts,
+        now + delay,
+        (error instanceof Error ? error.message : String(error)).slice(0, ALERT_DELIVERY_ERROR_MAX_LENGTH),
+        exhausted ? DELIVERY_PARKED : DELIVERY_PENDING,
+        row.seq,
+    );
+
+    return exhausted;
+};
+
 /**
  * Send the outbox rows that are due through `send`. A rejected or throwing `send`
  * is contained: the row is retried after an exponential backoff (30 s, doubling,
  * capped at 30 min) and parked after 8 attempts. Never throws for a sender failure,
  * so it is safe on a tick that must not fail anything else.
+ *
+ * A `send` that answers {@link ALERT_UNDELIVERABLE} had no recipient for the firing: the row is closed as
+ * `undeliverable` (not delivered, no attempt spent) and stays visible until a person requeues it.
  *
  * `hasTime` is asked before each row: once it answers `false` no further row is started, and the rest stay
  * untouched (no attempt counted, still due) for the next pass. `now` is only the instant the pass began, for
@@ -783,7 +834,7 @@ const readAlertDeliveries = (sql: SqlExec, limit = 50): AlertDelivery[] => {
  */
 const deliverPendingAlerts = async (
     sql: SqlExec,
-    send: (firing: AlertFiring) => Promise<void> | void,
+    send: (firing: AlertFiring) => AlertSendResult | Promise<AlertSendResult>,
     now: number,
     hasTime: () => boolean = (): boolean => true,
 ): Promise<AlertDeliveryReport> => {
@@ -795,7 +846,7 @@ const deliverPendingAlerts = async (
         now,
         ALERT_DELIVERY_BATCH,
     ).toArray();
-    const report: AlertDeliveryReport = { delivered: 0, failed: 0, parked: 0 };
+    const report: AlertDeliveryReport = { delivered: 0, failed: 0, parked: 0, undeliverable: 0 };
 
     for (const row of due) {
         if (!hasTime()) {
@@ -804,29 +855,18 @@ const deliverPendingAlerts = async (
 
         try {
             // eslint-disable-next-line no-await-in-loop -- in order, one at a time: a sink that is down is not hit by a burst
-            await send(JSON.parse(row.payload) as AlertFiring);
-            runSql(
-                sql,
-                `UPDATE "${ALERT_DELIVERIES_TABLE}" SET delivered_at = ?, attempts = attempts + 1, last_error = ? WHERE seq = ?`,
-                now,
-                SQL_NULL,
-                row.seq,
-            );
-            report.delivered += 1;
-        } catch (error) {
-            const attempts = row.attempts + 1;
-            const exhausted = attempts >= ALERT_DELIVERY_MAX_ATTEMPTS;
-            const delay = Math.min(ALERT_DELIVERY_MAX_DELAY_MS, ALERT_DELIVERY_BASE_DELAY_MS * 2 ** (attempts - 1));
+            const outcome = await send(JSON.parse(row.payload) as AlertFiring);
 
-            runSql(
-                sql,
-                `UPDATE "${ALERT_DELIVERIES_TABLE}" SET attempts = ?, next_attempt_at = ?, last_error = ?, parked = ? WHERE seq = ?`,
-                attempts,
-                now + delay,
-                (error instanceof Error ? error.message : String(error)).slice(0, ALERT_DELIVERY_ERROR_MAX_LENGTH),
-                exhausted ? DELIVERY_PARKED : DELIVERY_PENDING,
-                row.seq,
-            );
+            if (outcome === ALERT_UNDELIVERABLE) {
+                closeUndeliverable(sql, row.seq);
+                report.undeliverable += 1;
+            } else {
+                markDelivered(sql, row.seq, now);
+                report.delivered += 1;
+            }
+        } catch (error) {
+            const exhausted = recordFailedAttempt(sql, row, error, now);
+
             report.failed += 1;
             report.parked += exhausted ? 1 : 0;
         }
@@ -922,17 +962,24 @@ const closeRemovedAlertRules = (sql: SqlExec, rules: ReadonlyArray<AlertRule>, n
 };
 
 /**
- * Put up to {@link ALERT_REQUEUE_BATCH} parked firings back in the queue, oldest first, with a fresh attempt
- * budget. Returns how many rows changed, counted from the rows the update itself returns. Bounded because a
- * requeued batch is delivered by the next ticks: an unbounded requeue of a long outage would queue every parked row at once.
+ * Put up to {@link ALERT_REQUEUE_BATCH} parked and undeliverable firings back in the queue, parked first and oldest first, with a
+ * fresh attempt budget. Returns how many rows changed, counted from the rows the update itself returns. Bounded
+ * because a requeued batch is delivered by the next ticks: an unbounded requeue of a long outage would queue every
+ * parked row at once. Parked ones go first: an undeliverable row of a rule that routes to nothing comes straight back, and must
+ * not keep the rows behind it out of the batch.
+ *
+ * An undeliverable firing also loses its stored route, so the sender re-resolves it against the channels declared now:
+ * the channels it was queued for are gone, and "retry once a channel exists" has nothing to retry otherwise. A parked
+ * one keeps its route, so a channel declared after it still never receives it.
  */
 const requeueParkedAlertDeliveries = (sql: SqlExec, now: number): number => {
     ensureAlertTables(sql);
 
     return runSql(
         sql,
-        `UPDATE "${ALERT_DELIVERIES_TABLE}" SET parked = ${String(DELIVERY_PENDING)}, attempts = 0, next_attempt_at = ?
-         WHERE seq IN (SELECT seq FROM "${ALERT_DELIVERIES_TABLE}" WHERE parked = ${String(DELIVERY_PARKED)} ORDER BY seq ASC LIMIT ?) RETURNING seq`,
+        `UPDATE "${ALERT_DELIVERIES_TABLE}" SET payload = CASE WHEN parked = ${String(DELIVERY_UNDELIVERABLE)} THEN json_remove(payload, '$.channels') ELSE payload END,
+            parked = ${String(DELIVERY_PENDING)}, attempts = 0, next_attempt_at = ?
+         WHERE seq IN (SELECT seq FROM "${ALERT_DELIVERIES_TABLE}" WHERE parked IN (${String(DELIVERY_PARKED)}, ${String(DELIVERY_UNDELIVERABLE)}) ORDER BY parked ASC, seq ASC LIMIT ?) RETURNING seq`,
         now,
         ALERT_REQUEUE_BATCH,
     ).toArray().length;
@@ -943,6 +990,7 @@ export {
     ALERT_RULES_TABLE,
     ALERT_STATE_TABLE,
     ALERT_STATUSES,
+    ALERT_UNDELIVERABLE,
     alertTablesExist,
     closeRemovedAlertRules,
     deliverPendingAlerts,
@@ -963,6 +1011,7 @@ export type {
     AlertFiringChannel,
     AlertFiringReason,
     AlertRule,
+    AlertSendOutcome,
     AlertsResult,
     AlertState,
     AlertStatus,

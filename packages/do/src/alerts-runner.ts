@@ -12,8 +12,16 @@
  *
  * Reaches the shard only through {@link AlertsRunnerHost}, so it is exercised without a Durable Object.
  */
-import type { AlertChannel, AlertChatProvider, AlertFiring, AlertFiringChannel, AlertRule, AlertsDefinition } from "@lunora/observability";
-import { closeRemovedAlertRules, deliverPendingAlerts, evaluateAlerts, nextAlertDeliveryAt, readAlertStates, registerAlertRules } from "@lunora/observability";
+import type { AlertChannel, AlertChatProvider, AlertFiring, AlertFiringChannel, AlertRule, AlertsDefinition, AlertSendOutcome } from "@lunora/observability";
+import {
+    ALERT_UNDELIVERABLE,
+    closeRemovedAlertRules,
+    deliverPendingAlerts,
+    evaluateAlerts,
+    nextAlertDeliveryAt,
+    readAlertStates,
+    registerAlertRules,
+} from "@lunora/observability";
 import type { SqlExec } from "@lunora/shard-engine";
 
 import { fnv1a64Hex } from "../../../shared/fnv1a";
@@ -306,7 +314,7 @@ class AlertsRunner {
                 () => this.host.now() + ALERTS_SEND_TIMEOUT_MS <= deadline,
             );
 
-            if (report.delivered + report.failed > 0) {
+            if (report.delivered + report.failed + report.undeliverable > 0) {
                 this.host.changed();
             }
 
@@ -419,11 +427,12 @@ class AlertsRunner {
      * ends within one {@link ALERTS_SEND_TIMEOUT_MS} however many channels it has, which is what keeps the tick
      * inside its budget. Throws when any channel did not take it, which is what makes the outbox retry; the retry
      * re-sends to every channel of the firing's stored route, so delivery is at-least-once and the webhook carries an
-     * `idempotency-key`. A
+     * `idempotency-key`. A firing with no channel left to send to (every stored one was removed or repointed, or the rule
+     * routes to none) is answered {@link ALERT_UNDELIVERABLE}, which the outbox records as such rather than as delivered. A
      * firing whose rule is gone is normally closed when the shard starts; one that gets here anyway is not
      * sent, and fails until the next start closes it.
      */
-    private async send(firing: AlertFiring): Promise<void> {
+    private async send(firing: AlertFiring): Promise<AlertSendOutcome> {
         const definition = this.host.definition();
         const rule = definition?.rules.find((candidate) => candidate.name === firing.ruleName);
 
@@ -447,6 +456,11 @@ class AlertsRunner {
 
             return channel !== undefined && fingerprintOf(channel) === fingerprint ? [{ channel, name }] : [];
         });
+
+        if (targets.length === 0) {
+            return ALERT_UNDELIVERABLE;
+        }
+
         const outcomes = await Promise.all(
             targets.map(async ({ channel, name }) => {
                 try {
@@ -463,6 +477,8 @@ class AlertsRunner {
         if (failures.length > 0) {
             throw new Error(failures.join("; "));
         }
+
+        return undefined;
     }
 }
 

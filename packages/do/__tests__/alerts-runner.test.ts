@@ -1,5 +1,13 @@
 import type { AlertRule, AlertsDefinition } from "@lunora/observability";
-import { appendRequestLogRows, buildRequestLogRow, defineAlerts, readAlertDeliveries, readAlertStates, recordFunctionMetric } from "@lunora/observability";
+import {
+    appendRequestLogRows,
+    buildRequestLogRow,
+    defineAlerts,
+    readAlertDeliveries,
+    readAlertStates,
+    recordFunctionMetric,
+    requeueParkedAlertDeliveries,
+} from "@lunora/observability";
 import type { SqlExec } from "@lunora/shard-engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -470,7 +478,9 @@ describe("alerts alarm tier", () => {
             const runner = new AlertsRunner({
                 active: () => true,
                 armAt: async () => {},
-                changed: () => {},
+                changed: () => {
+                    changes += 1;
+                },
                 definition: () => current,
                 flush: () => {},
                 notify: () => {
@@ -499,6 +509,7 @@ describe("alerts alarm tier", () => {
 
                     return runner.poll();
                 },
+                runner,
                 webhook,
             };
         };
@@ -526,7 +537,77 @@ describe("alerts alarm tier", () => {
             await retry();
 
             expect(chat).not.toHaveBeenCalled();
-            expect(readAlertDeliveries(harness.sql)[0]).toMatchObject({ parked: false });
+            // Nothing was sent, so the row must not read as delivered: it is closed for a person to requeue.
+            expect(readAlertDeliveries(harness.sql)[0]).toMatchObject({ parked: false, undeliverable: true });
+        });
+
+        it("records a firing whose every channel was removed as undeliverable, never as delivered", async () => {
+            expect.assertions(4);
+
+            const { chat, redeclare, retry, webhook } = await pendingThrough(definition([errorRate], { ops: { kind: "chat" } }));
+
+            redeclare(definition([errorRate], { pager: { kind: "webhook", url: "https://example.test/new" } }));
+            await retry();
+
+            const [row] = readAlertDeliveries(harness.sql);
+
+            expect(chat).not.toHaveBeenCalled();
+            expect(webhook).not.toHaveBeenCalled();
+            expect(row?.deliveredAt).toBeUndefined();
+            expect(row).toMatchObject({ undeliverable: true });
+        });
+
+        it("records a firing of a rule that routes to no channel as undeliverable", async () => {
+            expect.assertions(3);
+
+            const { chat, notify } = notifyFake();
+            const runner = makeRunner(definition([{ ...errorRate, channels: [] }]), notify);
+
+            failedCalls();
+            clock = T0 + MINUTE;
+            await runner.poll();
+
+            const [row] = readAlertDeliveries(harness.sql);
+
+            expect(chat).not.toHaveBeenCalled();
+            expect(row?.deliveredAt).toBeUndefined();
+            expect(row).toMatchObject({ undeliverable: true });
+        });
+
+        it("tells a live reader when a firing turned out to have no recipient", async () => {
+            expect.assertions(1);
+
+            const { redeclare, retry } = await pendingThrough(definition([errorRate], { ops: { kind: "chat", to: "#ops" } }));
+
+            redeclare(definition([errorRate], { ops: { kind: "chat", to: "#interns" } }));
+
+            const before = changes;
+
+            await retry();
+
+            expect(changes).toBeGreaterThan(before);
+        });
+
+        it("sends an undeliverable firing to the channel now declared once a person requeues it", async () => {
+            expect.assertions(4);
+
+            const { chat, redeclare, retry, runner } = await pendingThrough(definition([errorRate], { ops: { kind: "chat", to: "#ops" } }));
+
+            redeclare(definition([errorRate], { ops: { kind: "chat", to: "#interns" } }));
+            await retry();
+
+            expect(readAlertDeliveries(harness.sql)[0]).toMatchObject({ undeliverable: true });
+
+            chat.mockResolvedValue(ok);
+            clock += MINUTE;
+
+            expect(requeueParkedAlertDeliveries(harness.sql, clock)).toBe(1);
+
+            runner.outboxChanged();
+            await runner.poll();
+
+            expect(chat).toHaveBeenCalledWith(expect.objectContaining({ to: "#interns" }));
+            expect(readAlertDeliveries(harness.sql)[0]).toMatchObject({ undeliverable: false });
         });
 
         it("skips a channel removed after the incident and still sends through the ones that remain", async () => {
