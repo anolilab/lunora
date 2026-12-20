@@ -973,7 +973,7 @@ describe("claims change and follower tabs", () => {
     });
 
     it("tells follower tabs to drop the values read under the old claims, so a refused query leaves them nothing", async () => {
-        expect.assertions(2);
+        expect.assertions(3);
 
         vi.spyOn(TabCoordinator.prototype, "isLeader").mockReturnValue(true);
 
@@ -1002,9 +1002,10 @@ describe("claims change and follower tabs", () => {
         broadcast.mockClear();
         await vi.advanceTimersByTimeAsync(30_000);
 
-        // A blank for the subscription, with no cursor: followers commit it as the value, and the leader's reseed refills it.
+        // A blank for the subscription, marked as one: followers withdraw the value without confirming it, and the leader's reseed refills it.
         expect(broadcast).toHaveBeenCalledTimes(1);
         expect(broadcast.mock.calls[0]?.[1]).toBeUndefined();
+        expect(broadcast.mock.calls[0]?.[6]).toBe(true);
 
         client.close();
     });

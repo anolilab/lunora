@@ -35,8 +35,9 @@ import { migrateRelayShapes } from "./ctx-db-relay-shapes";
 import { migrateScheduleOutbox } from "./ctx-db-schedule-outbox";
 import { migrateSearchState } from "./ctx-db-search-state";
 import { migrateShapePokeCursor } from "./ctx-db-shape-poke-cursor";
+import { applyShardRenames } from "./declared-renames";
 import { runAll, runDrizzle } from "./do-exec";
-import { DOC_COLUMN, geoTableName, isFtsAvailable, tableColumns } from "./do-sql";
+import { BY_CREATION_INDEX_SUFFIX, DOC_COLUMN, geoTableName, INDEX_LEDGER_TABLE, isFtsAvailable, tableColumns, TTL_INDEX_SUFFIX } from "./do-sql";
 import { AGG_COUNT, AGG_KEY, AGG_VALUE, createIndexSql, jsonPathSql } from "./do-sql-drizzle";
 import { renderSql } from "./drizzle";
 import { migrateDurableStreams } from "./durable-stream";
@@ -72,27 +73,8 @@ import { recordSchemaVersion } from "./schema-history";
  */
 const INDEX_SORT_KEYS = dsql`_creationTime, id`;
 
-/**
- * Suffix of the default-order index on a table. It is the only framework index on
- * the table itself: the rank, geo, aggregate and search companions (`__rank_`,
- * `__geo_`, `__agg_`, `__fts_`) index their own companion tables, so a lookup by
- * `tbl_name` never sees them. A declared index named `_x` is `<table>__x`, which
- * is why the exclusion is this exact name and not the whole `<table>__` prefix.
- */
-const BY_CREATION_INDEX_SUFFIX = "__by_creation";
-
-/** Suffix of the framework index behind a `.ttl()` table's expiry sweep. */
-const TTL_INDEX_SUFFIX = "__ttl";
-
 /** How a sort-keyed index's `CREATE INDEX` statement ends, rendered from {@link INDEX_SORT_KEYS}. */
 const INDEX_SORT_KEYS_TAIL = `, ${renderSql("sqlite", INDEX_SORT_KEYS).sql})`;
-
-/**
- * Reserved table recording the secondary and `.unique()` indexes this module created, by name. It is what decides which
- * index {@link dropUndeclaredIndexes} may drop: an index someone made by hand is not in it, however closely its name and
- * SQL resemble ours. `name` compares case-insensitively because SQLite does for an index name.
- */
-const INDEX_LEDGER_TABLE = "__lunora_framework_indexes";
 
 /** An identifier as SQLite compares it: ASCII letters folded, everything else untouched. Not `toLowerCase()`, which also equates `ä` and `Ä`. */
 const foldIdentifier = (name: string): string => name.replaceAll(/[A-Z]/gu, (letter) => letter.toLowerCase());
@@ -780,11 +762,16 @@ export const runShardMigrations = (
         recordSchemaVersion(sql, options.schemaSnapshot.hash, options.schemaSnapshot.json);
     }
 
+    const shardTableEntries = Object.entries(schema.tables).filter(([, definition]) => definition.shardMode?.kind !== "global");
+
+    // Before the catalog is read and before any table is created: a declared rename has to move the old name first,
+    // or the new one is created empty beside it.
+    applyShardRenames(sql, shardTableEntries, looksFrameworkCreated);
+
     // Read `sqlite_master` once for the pass so per-index shape checks,
     // uniqueness guards, and ledger adoption do not scan the catalog O(indexes)
     // times on every cold start.
     const migrationCatalog = loadMigrationCatalog(sql);
-    const shardTableEntries = Object.entries(schema.tables).filter(([, definition]) => definition.shardMode?.kind !== "global");
 
     // Before any table: the search backfill records its progress here, and it
     // runs inside the per-table pass below.

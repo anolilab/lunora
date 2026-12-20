@@ -118,8 +118,10 @@ interface McpAccessTokenClaims {
  */
 type McpAuthProtect = (handler: (request: Request, claims: McpAccessTokenClaims) => Promise<Response>) => McpFetchHandler;
 
-/** Server options, or a function deriving them from the request's verified claims. */
-type AuthedMcpServerOptions = ((claims: McpAccessTokenClaims) => LunoraMcpServerOptions | Promise<LunoraMcpServerOptions>) | LunoraMcpServerOptions;
+/** Server options, or a function deriving them from the request's verified claims. No `elicitWrites`: a stateless request has no session to ask. */
+type AuthedMcpServerOptions =
+    | ((claims: McpAccessTokenClaims) => Omit<LunoraMcpServerOptions, "elicitWrites"> | Promise<Omit<LunoraMcpServerOptions, "elicitWrites">>)
+    | Omit<LunoraMcpServerOptions, "elicitWrites">;
 
 interface AuthedMcpFetchHandlerOptions {
     /**
@@ -329,7 +331,8 @@ const createAuthedMcpFetchHandler = (options: AuthedMcpFetchHandlerOptions): Mcp
         // `import()`ed here, not at module scope: see `createMcpFetchHandler`.
         const { createLunoraMcpServer } = await import("./server");
 
-        return await serveStateless(await createLunoraMcpServer(resolved), request, { maxRequestBytes, parsedBody });
+        // Forced off: a stateless request carries no session, so there is no client to ask, whatever `server` returned.
+        return await serveStateless(await createLunoraMcpServer({ ...resolved, elicitWrites: false }), request, { maxRequestBytes, parsedBody });
     });
 };
 

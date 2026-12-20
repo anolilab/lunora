@@ -8,7 +8,7 @@ import { MESSAGE_MATCHER_IS_ALREADY_BUILT } from "hono/router";
 
 import type { LiveTopicRef } from "../../../shared/live-stream";
 import { isHeaderName } from "../../../shared/rest-surface";
-import { isSafeHeaderValue, SSE_HEADERS, sseFrame } from "../../../shared/sse";
+import { isSafeHeaderValue, SSE_HEADERS, SSE_KEEPALIVE_FRAME, SSE_KEEPALIVE_MS, sseFrame } from "../../../shared/sse";
 import applyOutput from "./apply-output";
 import type { EmptyArgs } from "./builder/index";
 import routeCacheControl from "./cache-control";
@@ -1019,6 +1019,26 @@ const buildStreamHandler =
             // (see the post-loop re-check). Do it when a real stream is observed
             // outrunning its reader; the fix is internal and does not move the public surface.
             async start(controller) {
+                // A handler may stay silent for as long as it works, which a reader cannot tell
+                // from a dead connection; the comment frame is the proof of life its idle bound
+                // reads. It carries no id or data, so replay and `Last-Event-ID` never see it.
+                const keepaliveFrame = encoder.encode(SSE_KEEPALIVE_FRAME);
+                const keepalive = setInterval(() => {
+                    controller.enqueue(keepaliveFrame);
+                }, SSE_KEEPALIVE_MS);
+
+                // A handler that ignores `signal` never leaves the loop below, so `finally` alone
+                // would leave this timer running after a disconnect. Every abort path (consumer
+                // cancel, request abort) runs this listener synchronously, so a tick never sees a
+                // closed controller.
+                ac.signal.addEventListener(
+                    "abort",
+                    () => {
+                        clearInterval(keepalive);
+                    },
+                    { once: true },
+                );
+
                 try {
                     const iterator = userHandler({ ctx: context, params, request, searchParams, signal: ac.signal });
 
@@ -1080,6 +1100,7 @@ const buildStreamHandler =
                         );
                     }
                 } finally {
+                    clearInterval(keepalive);
                     request.signal.removeEventListener("abort", onAbort);
 
                     // `close()` throws on an already-closed/errored controller

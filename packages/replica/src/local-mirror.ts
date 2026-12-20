@@ -39,6 +39,15 @@ interface LocalMirrorOptions {
     readonly maxEventLogEntries?: number;
 
     /**
+     * Opaque label the persisted database was written under (an app version, an
+     * identity, or both). When the database already holds a different stamp every
+     * mirrored table is dropped and the new stamp stored, so a file written by an
+     * older app build — or for another user — is discarded rather than read.
+     * Omit it for a database that is not persisted.
+     */
+    readonly stamp?: string;
+
+    /**
      * Table schemas the mirror should manage.
      *
      * On first use the mirror creates any missing tables automatically
@@ -68,6 +77,7 @@ const ensureMetaTable = (database: SqliteAdapter): void => {
 };
 
 const SCHEMA_VERSION_META_KEY = "schema_version";
+const STAMP_META_KEY = "stamp";
 
 /**
  * Bump this when a change to `#ensureTableSchema`'s type-mapping makes
@@ -193,6 +203,7 @@ class LocalMirror {
      * re-render after a clear; `version` changes on both operations.
      */
     #version = 0;
+    #resetOnOpen = false;
 
     /**
      * Convenience factory that creates a {@link LocalMirror} backed by a
@@ -230,7 +241,15 @@ class LocalMirror {
         this.#eventLog = new EventLog({ maxEntries: options.maxEventLogEntries ?? DEFAULT_MAX_EVENT_LOG_ENTRIES });
 
         ensureMetaTable(this.#db);
-        this.#reconcileSchemaVersion();
+        this.#reconcileSchemaVersion(options.stamp);
+    }
+
+    /**
+     * Whether opening dropped the mirrored tables: the database was new, or it held another
+     * schema version or another stamp. A persisted copy of it is out of date until rewritten.
+     */
+    public get resetOnOpen(): boolean {
+        return this.#resetOnOpen;
     }
 
     /**
@@ -420,16 +439,23 @@ class LocalMirror {
      * a brand-new adapter (nothing stored yet) and a stale one (an older
      * version stored) both take the drop path once; a mirror already on the
      * current version returns immediately without touching any table.
+     *
+     * A caller-supplied `stamp` (a persisted file's owner and app version) takes
+     * the same path when it differs from the stored one.
      */
-    #reconcileSchemaVersion(): void {
+    #reconcileSchemaVersion(stamp: string | undefined): void {
         const rows = this.#db.query<{ key: string; value: string }>(`SELECT key, value FROM ${MIRROR_META_TABLE}`);
         const stored = rows.find((row) => row.key === SCHEMA_VERSION_META_KEY)?.value;
+        const storedStamp = rows.find((row) => row.key === STAMP_META_KEY)?.value;
 
-        if (stored === String(MIRROR_SCHEMA_VERSION)) {
+        // A stamp is only compared when the caller supplies one: an in-memory mirror has nothing persisted to be stale.
+        if (stored === String(MIRROR_SCHEMA_VERSION) && (stamp === undefined || storedStamp === stamp)) {
             return;
         }
 
         const tables = this.#nonReservedTables();
+
+        this.#resetOnOpen = true;
 
         this.#db.transaction(() => {
             for (const { name } of tables) {
@@ -437,6 +463,10 @@ class LocalMirror {
             }
 
             this.#db.exec(`INSERT OR REPLACE INTO ${MIRROR_META_TABLE} (key, value) VALUES (?, ?)`, [SCHEMA_VERSION_META_KEY, String(MIRROR_SCHEMA_VERSION)]);
+
+            if (stamp !== undefined) {
+                this.#db.exec(`INSERT OR REPLACE INTO ${MIRROR_META_TABLE} (key, value) VALUES (?, ?)`, [STAMP_META_KEY, stamp]);
+            }
         });
     }
 

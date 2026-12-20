@@ -213,6 +213,8 @@ queries, mutations, and actions.
     a development deployment before you point it at production.
 </Callout>
 
+Each write is confirmed before it runs. Over stdio, a client that supports MCP elicitation is asked to prompt you directly, and the write runs only if you accept. Over HTTP, or from a client without elicitation, the agent gets a proposal and a digest to relay back. The [MCP package docs](/docs/packages/mcp#write-confirmation) cover both.
+
 See [@lunora/mcp](/docs/packages/mcp) for the full tool list, the
 `createLunoraMcpServer` API for other transports, and how to front durable
 [`@lunora/agent`](/docs/packages/agent) runs.

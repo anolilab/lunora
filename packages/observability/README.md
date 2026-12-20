@@ -10,6 +10,7 @@ Host-neutral telemetry storage and read models for Lunora — the data behind th
 | **Traces**      | `context-telemetry` (`ctx.trace` / span creation), `span-buffer` (ring + waterfall folding), `trace-context` (W3C traceparent) |
 | **Metrics**     | `function-metrics`, `query-metrics`, `auth-metrics`, `database-telemetry`, `metric-buffer`, `metric-history`                   |
 | **Issues**      | `issue-state` (grouping + status), `issue-explainer` (AI explanation of a grouped issue)                                       |
+| **Alerts**      | `alerts` (new/regressed issue, error-rate and p95 latency rules over the data above, with a retried delivery outbox)           |
 | **Audit**       | `security-audit` (configuration findings)                                                                                      |
 | **Correlation** | `storage-correlation`                                                                                                          |
 

@@ -104,8 +104,29 @@ export { parseStackFrames, toError } from "./error-reporting";
 export type { LunoraErrorBody } from "./errors";
 export { LunoraError, toErrorResponse } from "./errors";
 export type { AuthDataPort } from "./export-sections";
-export type { ExportBatch, ExportChange, ExportCursorStore, ExportSink, ExportTapFailure, ExportTapResult, RunExportTapOptions } from "./export-tap";
-export { createKvCursorStore, createMemoryCursorStore, defineExportSink, r2Sink, runExportTap, sanitizeChange, webhookExportSink } from "./export-tap";
+export type {
+    ExportBatch,
+    ExportChange,
+    ExportCursorStore,
+    ExportSink,
+    ExportTapFailure,
+    ExportTapResult,
+    RunExportTapOptions,
+    VerifyWebhookSignatureOptions,
+    WebhookExportAction,
+    WebhookExportFilter,
+    WebhookExportSinkConfig,
+} from "./export-tap";
+export {
+    createKvCursorStore,
+    createMemoryCursorStore,
+    defineExportSink,
+    r2Sink,
+    runExportTap,
+    sanitizeChange,
+    verifyWebhookSignature,
+    webhookExportSink,
+} from "./export-tap";
 export type { HealthAuthPosture, HealthBody, HealthCheckReport, HealthProbe, HealthProbeKind, HealthProbeResult, HealthRouteDeps } from "./health-routes";
 export { buildHealthRoutes, d1Probe, durableObjectProbe, HEALTH_PATH, HEALTH_READY_PATH, presenceProbe } from "./health-routes";
 export type { LogArchiveConfig } from "./log-archive-admin-routes";

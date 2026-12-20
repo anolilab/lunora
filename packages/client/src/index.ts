@@ -123,6 +123,7 @@ export type {
     PipelineLogRow,
     Preloaded,
     QueryCacheAdapter,
+    QueryProvenance,
     ReconnectOptions,
     ReturnOf,
     RoomRef,

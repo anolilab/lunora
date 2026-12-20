@@ -46,6 +46,7 @@ import {
     recordIndexStatement,
     undeclaredFrameworkIndexes,
 } from "./ctx-db-migrations";
+import applyGlobalRenames from "./declared-renames";
 import type { SqlDialect } from "./dialect-types";
 import type { SqlCtxExec } from "./sql-exec";
 import { queryAll, runInOrder } from "./sql-exec";
@@ -367,6 +368,10 @@ const predatesLedger = (schema: SchemaLike, catalog: Catalog): boolean =>
  * atomic batches; otherwise, and for any table that needs more than additive DDL, it runs the original sequence.
  */
 const runSqlGlobalTableMigrations = async (exec: SqlCtxExec, schema: SchemaLike, dialect: SqlDialect): Promise<void> => {
+    // Before anything reads the catalog or creates a table: a declared rename has to move the old name first, or the
+    // new one is created empty beside it.
+    await applyGlobalRenames(exec, schema, dialect);
+
     if (!exec.batch || dialect.name !== "sqlite") {
         await provisionGlobalTablesSequentially(exec, schema, dialect);
 

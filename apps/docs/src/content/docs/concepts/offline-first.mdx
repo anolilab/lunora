@@ -275,6 +275,58 @@ const off = client.onPendingChange((n) => setBadge(n === 0 ? "Synced" : `Syncing
 A `@lunora/db` app reads `db.pendingCount()` (its writes ride the unified outbox,
 not the built-in queue).
 
+## Saved data and live data
+
+A query rendered from the durable read cache looks the same as one the server has just answered. To tell them apart, read the query's provenance. Each framework adapter ships a function that reports it for a query you already run with `useQuery` (or its equivalent), and the two share one subscription.
+
+| `status`     | Meaning                                                                                                                |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| `"loading"`  | The client holds no value yet.                                                                                         |
+| `"cached"`   | The value is a saved copy from an earlier session that no server frame has confirmed. `cachedAt` is when it was saved. |
+| `"complete"` | A server frame answered the query this session.                                                                        |
+
+`cachedAt` is the time the cache entry was written, in epoch milliseconds.
+
+```tsx
+import { useQuery, useQueryProvenance } from "@lunora/react";
+
+import { api } from "@/lunora/_generated/api";
+
+function Messages({ channelId }: { channelId: string }) {
+    const messages = useQuery(api.messages.list, { channelId });
+    const provenance = useQueryProvenance(api.messages.list, { channelId });
+
+    return (
+        <>
+            {provenance.status === "cached" && <p>Saved copy from {new Date(provenance.cachedAt ?? 0).toLocaleString()}</p>}
+            <ul>
+                {messages?.map((m) => (
+                    <li key={m._id}>{m.text}</li>
+                ))}
+            </ul>
+        </>
+    );
+}
+```
+
+| Adapter             | Function                | Returns               |
+| ------------------- | ----------------------- | --------------------- |
+| React, React Native | `useQueryProvenance`    | the provenance object |
+| Vue                 | `useQueryProvenance`    | a `ref`               |
+| Solid               | `createQueryProvenance` | an accessor           |
+| Svelte              | `queryProvenance`       | a readable store      |
+| Angular             | `liveQueryProvenance`   | a `Signal`            |
+
+Without an adapter, pass `onProvenance` to `client.subscribe`. It receives the current answer when it attaches and every change after. `client.peekQueryProvenance(functionPath, args, shardKey?)` reads the answer without subscribing; it takes the function's path string (`fn.__lunoraRef`), not the reference.
+
+How the status moves:
+
+- A fresh page load starts at `loading`, becomes `cached` when the read cache seeds the query, and becomes `complete` on the first server frame. A frame equal to the saved copy completes it too, as does a `resume`, where the server confirms the saved copy is current without sending it again.
+- The status describes the value, not the connection. A reconnect leaves `complete` in place, so read [connection status](#connection-status-ui) for liveness.
+- It returns to `loading` when the value is dropped: a sign-out, an account switch, or a credential change that restarts the socket.
+- The React status is the client's own answer, not derived from the data `useQuery` returns, which comes through TanStack Query. A remount within TanStack's five-minute retention reads `loading` beside the retained data until the socket answers, and a value fetched over HTTP (no WebSocket, or a cross-tab follower) never leaves `loading`.
+- Paginated hooks and queries seeded from an SSR `Preloaded` token do not report provenance.
+
 ## Connection status UI
 
 Show the user when they're working offline. Every framework adapter exposes the

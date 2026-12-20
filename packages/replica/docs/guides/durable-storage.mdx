@@ -1,0 +1,71 @@
+---
+title: "Durable replica storage"
+description: Keep the local SQLite mirror across reloads and restarts, one database per identity, with the platform support matrix.
+---
+
+`LocalMirror` is a SQLite database. On its own it lives as long as the page. `createSnapshotStorage`
+(from `@lunora/replica/storage`) keeps it: each identity's database is held in memory and written
+back, whole, to a byte store when it changes.
+
+```ts
+import { createSqlJsEngine } from "@lunora/replica/adapters/sqljs";
+import { createSnapshotStorage, opfsByteStore } from "@lunora/replica/storage";
+import initSqlJs from "sql.js";
+
+const storage = createSnapshotStorage({
+    engine: createSqlJsEngine(await initSqlJs()),
+    store: opfsByteStore(),
+});
+
+const session = await storage.open("subj:user-1", { version: "7" });
+
+session.mirror.query("SELECT id FROM fn_todos_list");
+await session.flush(); // everything changed so far is written
+await session.destroy(); // sign-out: delete the file and close
+```
+
+## Contract
+
+| Call                         | Meaning                                                                                                                                                                  |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `open(identity, options?)`   | Read what an earlier session persisted for `identity` (`null` is the signed-out partition). Two identities never share a database.                                       |
+| `session.flush()`            | Resolves once every change so far is written. Rejects with the store's error when a write failed; the next change retries.                                               |
+| `session.close()`            | `flush()`, then close the database.                                                                                                                                      |
+| `session.destroy()`          | Delete the persisted file and close. Never throws for a missing file. This is what sign-out and a user switch call.                                                      |
+| `session.setWriter(boolean)` | Only the writer persists. Turning it on writes the current state at once, so a tab that just became the cross-tab leader saves what it received as a follower.           |
+| `open(…, { version })`       | A file written under another `version` — or by another identity — is dropped on open, never read. The emptied file is written back, so the old rows do not stay on disk. |
+
+A file that is not a database (a crashed write, foreign bytes) opens as an empty one; it costs a
+refetch, never the session.
+
+`destroy()` stops this session's own writes only. Another session of the same identity (a second tab,
+or a second `open` of the same name) that is still the writer can write its rows back, so sign-out
+should reach every open session of that identity.
+
+## Why a snapshot and not an OPFS database
+
+The SQLite builds that talk to OPFS directly (the OPFS VFS of `@sqlite.org/sqlite-wasm`) run only in a
+Worker, and `LocalMirror.query` is synchronous, so a main-thread read cannot wait on one. Each tab
+therefore holds its own in-memory database, kept current by the frames it receives, and **one** tab
+(the cross-tab leader) writes it back. The cost: every write persists the whole database, coalesced to
+one write per burst of changes.
+
+## Platforms
+
+| Target                              | Engine                      | Byte store                                  | Status                               |
+| ----------------------------------- | --------------------------- | ------------------------------------------- | ------------------------------------ |
+| Browser, OPFS with `createWritable` | `createSqliteWasmEngine`    | `opfsByteStore()`                           | native                               |
+| Browser, no OPFS                    | `createSqlJsEngine`         | `indexedDbByteStore()`                      | emulated (a full snapshot per flush) |
+| React Native                        | `createSqlJsEngine`         | your `ByteStore` over the app's file module | emulated, pending a device test      |
+| Node client                         | `createBetterSqlite3Engine` | `fileByteStore(dir)` (`/storage/node`)      | native                               |
+| Workers (server)                    | not a client target         | —                                           | unsupported                          |
+
+A `ByteStore` is three functions: `read(name)`, `write(name, bytes)`, `remove(name)`. `write` must
+replace the file in one step, so a reader never sees half of one; `opfsByteStore` and `fileByteStore`
+do, and `indexedDbByteStore` does in one transaction.
+
+## Security
+
+The persisted file is plain SQLite and is **not encrypted**. Anything the app mirrors is readable by
+anyone with access to the browser profile or the device storage. Do not mirror a query whose rows the
+signed-in user may see but the device may not keep.

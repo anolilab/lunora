@@ -17,6 +17,31 @@
  * core. What is exported here is what a consumer actually needs.
  */
 
+export type {
+    AlertDelivery,
+    AlertDeliveryReport,
+    AlertFiring,
+    AlertFiringReason,
+    AlertRule,
+    AlertState,
+    AlertStatus,
+    ErrorRateAlertRule,
+    IssueAlertRule,
+    LatencyAlertRule,
+} from "./alerts";
+export {
+    ALERT_DELIVERIES_TABLE,
+    ALERT_RULES_TABLE,
+    ALERT_STATE_TABLE,
+    ALERT_STATUSES,
+    deliverPendingAlerts,
+    evaluateAlerts,
+    readAlertDeliveries,
+    readAlertStates,
+    requeueParkedAlertDeliveries,
+    setAlertStatus,
+    validateAlertRules,
+} from "./alerts";
 export type { AuthMetrics, AuthMetricsBucket, RecordAuthEventInput } from "./auth-metrics";
 export {
     AUTH_METRICS_BUCKET_MS,

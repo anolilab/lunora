@@ -46,6 +46,7 @@ interface ColumnMeta {
     defaultValue?: unknown;
     notNull: boolean;
     onUpdateFn?: () => unknown;
+    renamedFrom?: string;
     serverDefault?: (context: ServerDefaultContext) => unknown;
     unique?: boolean;
 }
@@ -62,6 +63,7 @@ interface ColumnValidator<TSelect, TInsert, TInput = TSelect> extends Column<TSe
     default: (value: TSelect) => ColumnValidator<TSelect, TInsert | undefined, TInput>;
     meta: (options: MetaOptions) => ColumnValidator<TSelect, TInsert, TInput>;
     nullable: () => ColumnValidator<null | TSelect, null | TInsert, null | TInput>;
+    renamedFrom: (oldName: string) => ColumnValidator<TSelect, TInsert, TInput>;
     serverDefault: (function_: (context: ServerDefaultContext) => TSelect) => ColumnValidator<TSelect, TInsert | undefined, TInput>;
     unique: () => ColumnValidator<TSelect, TInsert, TInput>;
 }
