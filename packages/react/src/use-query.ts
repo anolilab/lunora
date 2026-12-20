@@ -51,7 +51,7 @@ const useQuery = <F extends FunctionReference, S extends QuerySource = "network"
 ): QueryValue<ReturnOf<F>, S> | undefined => {
     const client = useLunora();
     const queryClient = useLunoraQueryClient();
-    const { onError, shardKey, source = "network" } = options;
+    const { keepWarmMs, onError, shardKey, source = "network" } = options;
 
     const skipped = args === "skip";
     const argsRecord = skipped ? {} : (args as Record<string, unknown>);
@@ -130,7 +130,7 @@ const useQuery = <F extends FunctionReference, S extends QuerySource = "network"
     );
     /* eslint-enable @tanstack/query/exhaustive-deps */
 
-    useQuerySubscription({ args: argsRecord, argsKey, client, function_, onError, queryClient, queryKey, shardKey, skipped });
+    useQuerySubscription({ args: argsRecord, argsKey, client, function_, keepWarmMs, onError, queryClient, queryKey, shardKey, skipped });
 
     const localRows = useLocalRows({ args: argsRecord, argsKey, client, function_, onError, shardKey, skipped, source });
 

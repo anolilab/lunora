@@ -1,6 +1,6 @@
 {
     "name": "@lunora/cli",
-    "version": "1.0.0-alpha.549",
+    "version": "1.0.0-alpha.550",
     "description": "The Lunora CLI: init, dev, deploy, codegen, migrate, seed, doctor, insights, logs, registry, and the rest of the project commands",
     "keywords": [
         "agent-skills",
@@ -71,7 +71,7 @@
         "@bomb.sh/tab": "catalog:cli",
         "@lunora/advisor": "^1.0.0-alpha.304",
         "@lunora/bindings": "^1.0.0-alpha.154",
-        "@lunora/codegen": "^1.0.0-alpha.483",
+        "@lunora/codegen": "^1.0.0-alpha.487",
         "@lunora/config": "^1.0.0-alpha.500",
         "@lunora/container": "^1.0.0-alpha.114",
         "@lunora/d1": "^1.0.0-alpha.247",
@@ -102,11 +102,11 @@
     },
     "devDependencies": {
         "@codspeed/vitest-plugin": "catalog:test",
-        "@lunora/do": "^1.0.0-alpha.329",
+        "@lunora/do": "^1.0.0-alpha.331",
         "@lunora/payment": "^1.0.0-alpha.288",
-        "@lunora/platform-node": "^1.0.0-alpha.239",
+        "@lunora/platform-node": "^1.0.0-alpha.241",
         "@lunora/scheduler": "^1.0.0-alpha.181",
-        "@lunora/server": "^1.0.0-alpha.308",
+        "@lunora/server": "^1.0.0-alpha.310",
         "@lunora/testing": "^1.0.0-alpha.348",
         "@lunora/values": "^1.0.0-alpha.101",
         "@types/node": "catalog:types",

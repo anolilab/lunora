@@ -102,16 +102,19 @@ mask({
   turns the mask into a value oracle, so it is rejected. You can't filter or
   sort by a value the mask hides. The server-injected RLS filter is exempt: it
   is server-trusted, not a caller-supplied oracle.
-- **A masked table is read through an index only when `mask()` knows what the
-  index covers.** A page cursor and a rank key are the sort-key values of the
-  last row, so an index over a masked column would hand the raw value back next
-  to a nulled cell, and a cursor built from a guess would seek by it. Pass the
-  schema's index map and `mask()` refuses exactly the indexes that cover a masked
-  column (`MASK_UNSUPPORTED`). An index the map does not list (no map, a partial
-  one, or one built from an older schema) is refused too, because `mask()` cannot
-  tell it from a masked one. That covers every `withIndex`, `withGeoIndex`,
-  `rank`, `rankBefore`, `rankPage` and `rankPageRows` read of a masked table.
-  Tables with no mask policy are unaffected.
+- **An index over a masked column is refused.** A page cursor and a rank key are
+  the sort-key values of the last row, so an index over a masked column would hand
+  the raw value back next to a nulled cell, and a cursor built from a guess would
+  seek by it. `mask()` reads which columns each index covers from the app's own
+  schema (the writer publishes it), so you pass nothing: a read of a masked table
+  through an index that covers a masked column throws `MASK_UNSUPPORTED`, and an
+  index over unmasked columns pages normally. That covers every `withIndex`,
+  `withGeoIndex`, `rank`, `rankBefore`, `rankPage` and `rankPageRows` read. Tables
+  with no mask policy are unaffected.
+
+    A writer that has no schema to publish refuses every index read of a masked
+    table, because `mask()` cannot tell a harmless index from a masked one. To
+    supply the map yourself, or to override the derived one, pass `indexFields`:
 
     ```ts
     import { indexFieldsFromSchema, mask } from "lunorash/server";
@@ -120,6 +123,9 @@ mask({
 
     mask({ users: { ssn: "redact" } }, { indexFields: indexFieldsFromSchema(schema) });
     ```
+
+    An `indexFields` you pass **replaces** the derived map, it is not merged with
+    it, so an index the override omits is refused.
 
 - **Plain counts still work.** A `count` that returns a count of rows (no column
   value, no masked-column `where`) passes through; only a `count` whose `where`
@@ -176,6 +182,12 @@ the arguments as the subscription sent them.
   warns when a **public** procedure reads a table whose columns are masked
   elsewhere but the procedure has no `.use(mask(...))`, the opt-in gap that
   would return PII in the clear.
+- **Advisor**: the [`mask_index_fields_undeclared`](/docs/concepts/advisors) lint
+  warns at codegen time when a `mask()` call passes a hand-written `indexFields`
+  that omits one of the masked table's indexes, so the `MASK_UNSUPPORTED` on the
+  first read through it shows up before the app runs. Leaving `indexFields` out
+  entirely is never flagged. It checks declarations, not columns: an index over a
+  masked column stays refused even when declared. Static analysis only.
 
 ## See also
 

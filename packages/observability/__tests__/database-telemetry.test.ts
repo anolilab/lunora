@@ -59,6 +59,20 @@ describe("instrumentDatabase", () => {
         ).toBe(database);
     });
 
+    it("forwards a published, non-method member such as the writer's index map", () => {
+        expect.assertions(2);
+
+        const indexFields = Object.freeze({ users: Object.freeze({ index: Object.freeze({ by_name: Object.freeze(["name"]) }) }) });
+        const database = Object.assign(fakeDatabase(), { indexFields });
+        const instrumented = instrumentDatabase(
+            database,
+            deps("summary", createDatabaseTally(), () => undefined),
+        );
+
+        expect((instrumented as unknown as { indexFields: unknown }).indexFields).toBe(indexFields);
+        expect(Object.keys(instrumented)).toContain("indexFields");
+    });
+
     it("folds aggregate counters onto the wide event in summary mode", async () => {
         expect.assertions(4);
 

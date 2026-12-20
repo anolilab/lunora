@@ -76,6 +76,20 @@
  *   names its stream and reaches only that stream's subscribers, so a public stream cannot
  *   tap a topic a private stream granted.
  *
+ * # Retention is opt-in, per topic, and not a second authorizer
+ *
+ * A topic with `retain` keeps its recent messages in the shard's SQLite. A subscriber that connects, or
+ * reconnects with the position of the last message it saw, is replayed what it is owed, in order, and the
+ * live stream continues from the same point with no gap and no repeat. A position older than what the topic
+ * still holds is reported as a `gap` instead of being replayed in part, so the client can refetch.
+ *
+ * Replay runs behind the same `onSubscribe` as live delivery: a subscribe it denies never reaches the shard,
+ * `since` or not. But `onSubscribe` decides per TOPIC, once, at connect time. Every retained message of the
+ * topic is shown to any caller it admits, including messages published before that caller had access. So a
+ * topic whose history must not reach a newly admitted caller must not declare `retain`: scope it with a key
+ * (`post:<id>`) so that admission to the topic is admission to its whole history. A WebSocket grant for a
+ * retained topic is refused, because replay is served to SSE connections only.
+ *
  * # The subscriber registry is a single hot object
  *
  * Subscriber state lives in ONE shard Durable Object per shard key, so a very
@@ -112,6 +126,7 @@ import { isStringValidator, parseValidatorMap } from "@lunora/values";
 import type { ExecutionContext } from "hono";
 import { Hono } from "hono";
 
+import type { LiveTopicRetention, ResolvedLiveRetention } from "../../../shared/live-stream";
 import {
     isLiveIdentifier,
     isReservedLiveTopicName,
@@ -119,6 +134,7 @@ import {
     LIVE_CONTROL_PATH,
     liveConnectPath,
     liveControlPath,
+    MAX_LIVE_RETAIN_AGE_MS,
     parseLiveTopic,
 } from "../../../shared/live-stream";
 import type { HttpActionCtx as HttpActionContext, LunoraRouteHandler } from "./http";
@@ -132,6 +148,14 @@ interface LiveTopicDeclaration {
      */
     key?: Readonly<Record<string, Validator<string>>>;
     payload: Validator;
+
+    /**
+     * Keep this topic's recent messages, so a subscriber that joins late or reconnects after a gap is caught up
+     * instead of starting empty. Absent, the topic is fire-and-forget as it always was. Both bounds are optional
+     * and capped (1000 messages, 7 days), and an omitted one takes its cap, so a retained topic can never grow
+     * without limit. See the module docblock for what replay does and does not authorize.
+     */
+    retain?: LiveTopicRetention;
 }
 
 /** The `topics` map of a {@link LiveStreamConfig}. */
@@ -202,6 +226,13 @@ interface LiveStream<Topics extends LiveTopics = LiveTopics> {
     /** `POST` path for subscribe / unsubscribe control. */
     controlPath: string;
     id: string;
+
+    /**
+     * The retention the wire `topic` declares, with both bounds settled, or `undefined` when the topic keeps
+     * nothing (or is not one of this stream's). The shard reads it on a publish, to store the message, and on a
+     * subscribe, to replay.
+     */
+    retention: (topic: string) => ResolvedLiveRetention | undefined;
     readonly topics: Topics;
 
     /**
@@ -228,6 +259,47 @@ const forbidden = (topic: string): Response => Response.json({ code: "FORBIDDEN_
 
 const badRequest = (message: string): Response => Response.json({ code: "BAD_REQUEST", error: message }, { status: 400 });
 
+/** Hard ceiling on the messages one retained topic keeps, so one declaration cannot take the shard's storage. */
+const MAX_LIVE_RETAIN_MESSAGES = 1000;
+
+/** Settle a declared retention: an omitted bound takes its ceiling. {@link retentionProblem} has already vetted the declaration. */
+const resolveRetention = (retain: LiveTopicRetention): ResolvedLiveRetention => {
+    return { maxAgeMs: retain.maxAgeMs ?? MAX_LIVE_RETAIN_AGE_MS, maxMessages: retain.maxMessages ?? MAX_LIVE_RETAIN_MESSAGES };
+};
+
+/**
+ * Why a declared retention is unusable, or `undefined` when it is fine. Each bound must be a positive
+ * integer within its ceiling: zero keeps nothing, and a fraction or a ceiling-breaker is a typo.
+ */
+const retentionProblem = (retain: LiveTopicRetention): string | undefined => {
+    for (const [field, ceiling] of [
+        ["maxMessages", MAX_LIVE_RETAIN_MESSAGES],
+        ["maxAgeMs", MAX_LIVE_RETAIN_AGE_MS],
+    ] as const) {
+        const value = retain[field];
+
+        if (value !== undefined && (!Number.isSafeInteger(value) || value < 1 || value > ceiling)) {
+            return `retain.${field} must be a whole number from 1 to ${String(ceiling)}`;
+        }
+    }
+
+    return undefined;
+};
+
+/** Reject a key a subscribe could never match: a field that is not an identifier, or whose value is not a string on the wire. */
+const assertKey = (id: string, name: string, key: Readonly<Record<string, Validator<string>>>): void => {
+    for (const [field, validator] of Object.entries(key)) {
+        if (!isLiveIdentifier(field)) {
+            throw new TypeError(`defineLiveStream("${id}"): key field "${name}.${field}" must be a plain identifier`);
+        }
+
+        // A key segment is a string on the wire. A validator of another kind would deny every subscribe, silently.
+        if (!isStringValidator(validator)) {
+            throw new TypeError(`defineLiveStream("${id}"): key field "${name}.${field}" must be a string validator (v.string(), v.id(), v.literal(…))`);
+        }
+    }
+};
+
 /** Reject a declaration whose topics could not be told apart on the wire, or could never be published. */
 const assertDeclaration = (id: string, topics: LiveTopics): void => {
     for (const [name, topic] of Object.entries(topics)) {
@@ -241,16 +313,13 @@ const assertDeclaration = (id: string, topics: LiveTopics): void => {
             throw new TypeError(`defineLiveStream("${id}"): topic name "${name}" would encode into a reserved topic prefix`);
         }
 
-        for (const [field, validator] of Object.entries(topic.key ?? {})) {
-            if (!isLiveIdentifier(field)) {
-                throw new TypeError(`defineLiveStream("${id}"): key field "${name}.${field}" must be a plain identifier`);
-            }
+        const problem = topic.retain === undefined ? undefined : retentionProblem(topic.retain);
 
-            // A key segment is a string on the wire. A validator of another kind would deny every subscribe, silently.
-            if (!isStringValidator(validator)) {
-                throw new TypeError(`defineLiveStream("${id}"): key field "${name}.${field}" must be a string validator (v.string(), v.id(), v.literal(…))`);
-            }
+        if (problem !== undefined) {
+            throw new TypeError(`defineLiveStream("${id}"): topic "${name}": ${problem}`);
         }
+
+        assertKey(id, name, topic.key ?? {});
     }
 };
 
@@ -311,6 +380,12 @@ const defineLiveStream = <const Topics extends LiveTopics>(config: LiveStreamCon
         } catch (error) {
             throw badPayload(topic, error);
         }
+    };
+
+    const retention = (topic: string): ResolvedLiveRetention | undefined => {
+        const retain = parseTopic(topic)?.declaration.retain;
+
+        return retain === undefined ? undefined : resolveRetention(retain);
     };
 
     const authorize = async (context: HttpActionContext, raw: string): Promise<boolean> => {
@@ -408,7 +483,7 @@ const defineLiveStream = <const Topics extends LiveTopics>(config: LiveStreamCon
         }
     });
 
-    return { connect, connectPath, control, controlPath, id: config.id, topics: config.topics, validatePublish };
+    return { connect, connectPath, control, controlPath, id: config.id, retention, topics: config.topics, validatePublish };
 };
 
 /** A declared stream {@link liveStreamRouter} serves. `load` runs on the first request that reaches the stream. */
@@ -550,4 +625,4 @@ export type {
     LiveTopics,
 };
 
-export { type LiveTopicRef } from "../../../shared/live-stream";
+export { type LiveTopicRef, type LiveTopicRetention } from "../../../shared/live-stream";

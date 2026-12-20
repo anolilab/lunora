@@ -4,7 +4,7 @@ import { decodeWire, encodeWire, stableWireKey } from "@lunora/wire";
 import { MAX_BATCH_ENTRIES } from "../../../shared/batch-wire";
 import { evictOldestEntry } from "../../../shared/evict-oldest";
 import { encodeExpectedSubjectHeader, EXPECT_SUBJECT_HEADER } from "../../../shared/identity-header";
-import { LIVE_REVOKED_CODE } from "../../../shared/live-stream";
+import { LIVE_RETENTION_SSE_ONLY_CODE, LIVE_REVOKED_CODE } from "../../../shared/live-stream";
 import { PAGE_DELTA_CAPABILITY } from "../../../shared/page-result";
 import { REFRESH_BATCH_CAPABILITY } from "../../../shared/refresh-batch";
 import { onSessionChanged, sessionSourceDeclared } from "../../../shared/session-change";
@@ -24,10 +24,12 @@ import {
     DEFAULT_HEARTBEAT_INTERVAL_MS,
     DEFAULT_POLLING_FALLBACK_AFTER_FAILED_ATTEMPTS,
     DEFAULT_POLLING_FALLBACK_INTERVAL_MS,
+    DEFAULT_PRELOAD_KEEP_WARM_MS,
     DEFAULT_RPC_TIMEOUT_MS,
     IDLE_SHARD_CLOSE_MS,
     MAX_AMBIGUOUS_SEND_ATTEMPTS,
     MAX_PENDING_STREAMS,
+    MAX_SUBSCRIPTIONS_PER_SOCKET,
     MAX_WATERMARK_IDENTITIES,
     QUERY_CACHE_DEBOUNCE_MS,
     RESUBSCRIBE_ACK_TIMEOUT_MS,
@@ -76,6 +78,7 @@ import { createPollingFallback, withinPollTimeout } from "./polling-fallback";
 import { queryCacheKey, resolveQueryCacheAdapter } from "./query-cache";
 import { attachProvenance, cachedProvenance, LOADING, provenanceOf } from "./query-provenance";
 import { createReconnect } from "./reconnect";
+import { assertEncryptionSupported } from "./record-cipher";
 import type { RpcEnvelopeBody } from "./replay";
 import {
     defaultReplayRetryDelayMs,
@@ -91,6 +94,7 @@ import {
     utf8ByteLength,
 } from "./replay";
 import { abortReason, raceAbort, withinRpcDeadline } from "./rpc-deadline";
+import sealQueryCache from "./sealed-query-cache";
 import type { PokeBuffer, ShapeCallback, ShapeSubscriptionState } from "./shape-state";
 import { commitPokeSlice, emitShapeRows, failUndecodableShapes, PokeAssembler } from "./shape-state";
 import { isOrdered, ShardOrderStreams } from "./shard-order-streams";
@@ -136,6 +140,7 @@ import type {
     OnlineOnlyOption,
     OutboxSink,
     PersistenceAdapter,
+    PersistenceEncryption,
     QueryCacheAdapter,
     QueryProvenance,
     ReconnectOptions,
@@ -156,6 +161,7 @@ import type {
     User,
     WsTokenProvider,
 } from "./types";
+import { WarmQueries, warmQueryCap, warmWindow } from "./warm-queries";
 import {
     buildStreamError,
     buildSubscriptionError,
@@ -256,7 +262,9 @@ interface SyncStatus {
  * instead of silently dropping a rolled-back optimistic row.
  *
  * `status: "rejected"` carries the failure `code` (e.g. `CONFLICT`,
- * `OFFLINE_QUEUE_OVERFLOW`, `OFFLINE_IDENTITY_CHANGED`, `OFFLINE_VERSION_STALE`) and the `error`.
+ * `OFFLINE_QUEUE_OVERFLOW`, `OFFLINE_IDENTITY_CHANGED`, `OFFLINE_VERSION_STALE`, `OFFLINE_DECRYPT_FAILED`) and
+ * the `error`. A write dropped as `OFFLINE_DECRYPT_FAILED` has an empty `functionPath` and `args`: they were
+ * inside the ciphertext that would not open (a plaintext leftover from before encryption keeps its own).
  * `hadAwaiter` is `false` for a write whose original `mutation()` Promise is
  * gone (a hydrated/post-reload replay or an eviction), so a listener can tell
  * "the caller already saw this" apart from "nothing else will report this".
@@ -306,6 +314,13 @@ interface ActionCallOptions {
      */
     signal?: AbortSignal;
 }
+
+/** Whether a subscription rides the same shard socket as `shardKey`. */
+const onSameSocket = (shardKey: string | undefined): ((state: { shardKey?: string }) => boolean) => {
+    const key = connectionKey(shardKey);
+
+    return (state) => connectionKey(state.shardKey) === key;
+};
 
 /**
  * True when `function_` is a reference to a function with a `v.sensitive`
@@ -613,6 +628,20 @@ const reauthPath = (shardKey: string | undefined, ticket: string | undefined): s
 const resolveWsCredential = async (credential: WsCredentialSource): Promise<string | undefined> =>
     typeof credential === "function" ? await credential() : credential;
 
+/** The `code` and `message` a control refusal's JSON body carries, or nothing when it is not one the shard writes. */
+const controlRefusalOf = (text: string): { code?: string; message?: string } => {
+    try {
+        const { error } = JSON.parse(text) as { error?: { code?: unknown; message?: unknown } };
+
+        return {
+            ...(typeof error?.code === "string" ? { code: error.code } : {}),
+            ...(typeof error?.message === "string" ? { message: error.message } : {}),
+        };
+    } catch {
+        return {};
+    }
+};
+
 /**
  * One control POST (a live grant, a socket re-auth), bounded by {@link LIVE_CONTROL_TIMEOUT_MS}.
  * The clock starts when the POST is sent, not when it was queued, and covers the body read too: a
@@ -761,6 +790,17 @@ const refuseUnnamedToken = (token: unknown, subject: unknown): void => {
 
 /** The longest delay `setTimeout` holds: a larger one overflows and fires at once, so such an option is read as off. */
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
+
+/** The durable read cache, sealed when `encryption` is set; an unsupported runtime is refused before the cache is touched. */
+const openQueryCache = (option: LunoraClientOptions["queryCache"], encryption: PersistenceEncryption | undefined): QueryCacheAdapter | undefined => {
+    if (encryption) {
+        assertEncryptionSupported(encryption);
+    }
+
+    const durable = resolveQueryCacheAdapter(option);
+
+    return durable && sealQueryCache(durable, encryption);
+};
 
 /** Whether the tab is hidden. `false` where there is no page (SSR, workers, React Native). */
 const isPageHidden = (): boolean => (globalThis as { document?: { visibilityState?: string } }).document?.visibilityState === "hidden";
@@ -984,6 +1024,8 @@ class LunoraClient {
     /** App/schema version stamped on persisted writes + cached reads; mismatches are purged. */
     private readonly persistenceVersion: string | undefined;
 
+    private readonly encryption: PersistenceEncryption | undefined;
+
     /** Removes the page-hide flush listeners on close (see `installPageHideFlush`). */
     private releasePageHideFlush: (() => void) | undefined;
 
@@ -1046,6 +1088,22 @@ class LunoraClient {
     private cacheFlushTimer: ReturnType<typeof setTimeout> | undefined;
 
     private readonly subscriptions = new SubscriptionRegistry();
+
+    /**
+     * Subscriptions held open past their last consumer (see {@link LunoraClientOptions.keepWarmMs}).
+     * Each is still in `subscriptions`, so it keeps receiving frames and resubscribing on a
+     * reconnect; the timers are cleared by {@link close} and every one is dropped on an identity change.
+     */
+    private readonly warmQueries = new WarmQueries();
+
+    /** Subscriptions a `preload` opened and no consumer has taken since: the only ones its cancel may retire. */
+    private readonly preloadOwned = new WeakSet<SubscriptionState>();
+
+    /** Default window (ms) a query stays warm after its last consumer; `0` unsubscribes at once. */
+    private readonly keepWarmMs: number;
+
+    /** The most warm queries one shard socket holds. */
+    private readonly maxWarmQueries: number;
 
     /** The re-subscribe a server retry hint asked for, per subscription id, until any frame for it shows the server has answered. */
     private readonly pendingSubscriptionRetries = new Map<string, ReturnType<typeof setTimeout>>();
@@ -1483,6 +1541,8 @@ class LunoraClient {
         this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS;
         this.connectTimeoutMs = options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
         this.rpcTimeoutMs = options.rpcTimeoutMs ?? DEFAULT_RPC_TIMEOUT_MS;
+        this.keepWarmMs = warmWindow(options.keepWarmMs);
+        this.maxWarmQueries = warmQueryCap(options.maxWarmQueries);
         this.managedSocketOptions = {
             connectTimeoutMs: this.connectTimeoutMs,
             heartbeatIntervalMs: this.heartbeatIntervalMs,
@@ -1503,7 +1563,9 @@ class LunoraClient {
         // path) owns the durable write path, so we never persist a second copy.
         this.persistence = resolvePersistenceAdapter(options.persistence, options.outbox === undefined);
         this.persistenceVersion = options.persistenceVersion;
-        this.queryCache = resolveQueryCacheAdapter(options.queryCache);
+
+        this.encryption = options.encryption;
+        this.queryCache = openQueryCache(options.queryCache, options.encryption);
         this.clientQueryStore = new ClientQueryStore();
 
         // Before the tab coordinator starts: a port that is refused below must leave nothing running.
@@ -1531,6 +1593,7 @@ class LunoraClient {
             this.readyPromise = RESOLVED_PROMISE;
         }
         this.offlineQueue = new OfflineQueue(options.offlineQueue, {
+            encryption: options.encryption,
             onEvict: (entry, error) => {
                 this.emitItemSettled(entry, "rejected", error);
                 // The evicted write may have been what held its shard's socket open.
@@ -1786,6 +1849,15 @@ class LunoraClient {
      */
     public writeVersionStamp(): string | undefined {
         return this.persistenceVersion;
+    }
+
+    /**
+     * The `encryption` option this client was built with, for a durable store that keeps its own
+     * records (the `@lunora/db` outbox) to seal them with the same key provider. `undefined` = not
+     * encrypted.
+     */
+    public persistenceEncryption(): PersistenceEncryption | undefined {
+        return this.encryption;
     }
 
     /**
@@ -2955,6 +3027,11 @@ class LunoraClient {
         let pendingSubscriptions = 0;
 
         for (const state of this.subscriptions.all()) {
+            // Nobody waits on a warm query's answer.
+            if (this.warmQueries.has(state)) {
+                continue;
+            }
+
             // Neither the polling fallback nor a follower tab sees a server `ack`; a delivered value is the evidence
             // there is. Judged per shard: one shard may poll while another holds an open socket.
             const ackless = follower || this.connectionGateState(state.shardKey).polling;
@@ -3689,6 +3766,9 @@ class LunoraClient {
         args: ArgsOf<F>,
         callback: (data: ReturnOf<F>) => void,
         options: {
+            /** See {@link LunoraClientOptions.keepWarmMs}. The longest window any consumer of this query asked for wins. */
+            keepWarmMs?: number;
+
             /**
              * Mirror this query's confirmed result into the local replica (`localReplica` option) so `localQuery` can
              * read it with SQL. One argument set per function: the replica keeps one table per function.
@@ -3719,7 +3799,7 @@ class LunoraClient {
         const argsRecord = (args ?? {}) as Record<string, unknown>;
         const key = SubscriptionRegistry.key(function_.__lunoraRef, argsRecord, options.shardKey);
 
-        let state = this.subscriptions.get(key);
+        let state = this.claimWarmState(this.subscriptions.get(key));
 
         this.mirrorSubscription(options.mirror, key, function_, state);
 
@@ -3766,6 +3846,7 @@ class LunoraClient {
                 wireArgs: encodeCallArgs(argsRecord, `args for '${function_.__lunoraRef}'`) as Record<string, unknown>,
                 ...(cached?.serverEpoch === undefined ? {} : { serverEpoch: cached.serverEpoch }),
             };
+            this.makeRoomOnSocket(options.shardKey);
             this.subscriptions.add(state);
             this.emitSyncStatus();
 
@@ -3782,6 +3863,7 @@ class LunoraClient {
         }
 
         state.callbacks.add(subscriptionCallback);
+        this.extendWarmWindow(state, options.keepWarmMs);
 
         if (errorCallback) {
             state.errorCallbacks.add(errorCallback);
@@ -3840,21 +3922,7 @@ class LunoraClient {
             }
 
             if (subscriptionState.callbacks.size === 0) {
-                this.sendOrQueueUnsubscribe(subscriptionState.shardKey, subscriptionState.id, "unsubscribe");
-                this.returnCacheSeed(SubscriptionRegistry.keyOf(subscriptionState));
-                this.replica?.release(SubscriptionRegistry.keyOf(subscriptionState));
-                this.subscriptions.remove(subscriptionState);
-                this.cancelSubscriptionRetry(subscriptionState.id);
-
-                // Its frame will never be answered now: stand the watchdog down and free the pacing slot it holds.
-                const conn = this.getConnection(subscriptionState.shardKey);
-
-                if (conn) {
-                    this.settleSubscribeWatchdog(conn, subscriptionState.id);
-                }
-
-                this.releaseIdleShard(subscriptionState.shardKey);
-                this.emitSyncStatus();
+                this.retireOrKeepWarm(subscriptionState);
                 // Unwatched, a guard has no subscription to wait for.
                 this.settleAwaitedAnswer(subscriptionState, true);
             }
@@ -3868,6 +3936,58 @@ class LunoraClient {
         }
 
         return unsubscribe;
+    }
+
+    /**
+     * Subscribe to a live query with no consumer and hold it warm, so the screen that reads it
+     * later finds the value already there: a route warms its data on hover or intent. The first
+     * consumer to attach within the window is handed the held value at once, with provenance
+     * `complete`; until the server has answered, one that attaches meanwhile reads `loading`.
+     *
+     * The window is `options.keepWarmMs`, else the client's {@link LunoraClientOptions.keepWarmMs}
+     * when that is set, else 30 seconds. On a query that already has consumers it only lengthens the
+     * window they leave behind; on one already warm it restarts it. The returned function drops a
+     * query this call opened that is still waiting with no consumer; it does nothing once a consumer has attached,
+     * and on a query that already existed.
+     *
+     * It is a live subscription, unlike the one-shot `preloadQuery` an SSR render embeds, and it
+     * is subject to the same warm bound ({@link LunoraClientOptions.maxWarmQueries}).
+     */
+    public preload<F extends FunctionReference>(function_: F, args: ArgsOf<F>, options: { keepWarmMs?: number; shardKey?: string } = {}): Unsubscribe {
+        this.assertOpen();
+
+        const ms = warmWindow(options.keepWarmMs ?? (this.keepWarmMs > 0 ? this.keepWarmMs : DEFAULT_PRELOAD_KEEP_WARM_MS));
+
+        if (ms === 0) {
+            return () => undefined;
+        }
+
+        const key = SubscriptionRegistry.key(function_.__lunoraRef, args ?? {}, options.shardKey);
+        let state = this.subscriptions.get(key);
+
+        if (state === undefined) {
+            // Attach and let go at once: the same path a consumer leaving takes, so it parks warm.
+            this.subscribe(function_, args, () => undefined, { keepWarmMs: ms, shardKey: options.shardKey })();
+            state = this.subscriptions.get(key);
+
+            if (state !== undefined) {
+                this.preloadOwned.add(state);
+            }
+        } else {
+            this.extendWarmWindow(state, ms);
+
+            if (this.warmQueries.has(state)) {
+                this.parkWarm(state);
+            }
+        }
+
+        const preloaded = state;
+
+        return () => {
+            if (preloaded !== undefined && this.preloadOwned.has(preloaded) && this.warmQueries.has(preloaded)) {
+                this.unwarm(preloaded);
+            }
+        };
     }
 
     /**
@@ -3945,6 +4065,7 @@ class LunoraClient {
             wireArgs: shape.args === undefined ? undefined : (encodeCallArgs(shape.args, `shape args for '${shape.name}'`) as Record<string, unknown>),
         };
 
+        this.makeRoomOnSocket(options.shardKey);
         this.shapeSubscriptions.set(id, state);
         this.emitSyncStatus();
         this.ensureSocket(options.shardKey);
@@ -4402,6 +4523,7 @@ class LunoraClient {
         // for as long as the client object stayed reachable — which, for a
         // client held in a module-level singleton or a React context, is the
         // lifetime of the page.
+        this.warmQueries.drain();
         this.subscriptions.clear();
         this.clientQueryStore.clear();
         this.hydratedQueryCache.clear();
@@ -4420,6 +4542,10 @@ class LunoraClient {
     private retirePreviousIdentity(previousIdentity: string | null, wasKnownNobody: boolean, previousToken: string | null, token: string | null): boolean {
         // Every identity change reaches here except a same-credential relabel.
         this.orderEpoch += 1;
+
+        // Before anything else, and whether or not a session is left behind: what a warm query holds was read as the
+        // outgoing identity, and a sign-in from signed-out must not be handed the anonymous session's value as `complete`.
+        this.dropWarmQueries();
 
         const leaving = leavesSessionBehind(previousIdentity, wasKnownNobody, token);
 
@@ -5797,6 +5923,14 @@ class LunoraClient {
             }
 
             for (const { key, ...entry } of entries) {
+                // A sealed row found with no key configured is a stub (placeholder identity and value),
+                // not a value: hydrating it would seed `null` for an unauthenticated client.
+                if (entry.sealed !== undefined) {
+                    this.queryCache.remove(key).catch(() => undefined);
+
+                    continue;
+                }
+
                 // Version gate: a value persisted under a different app/schema
                 // version is dropped and purged rather than hydrated.
                 if (isStaleVersion(this.persistenceVersion, entry.version)) {
@@ -6552,6 +6686,139 @@ class LunoraClient {
 
     private getConnection(shardKey: string | undefined): ShardConnection | undefined {
         return this.connections.get(connectionKey(shardKey));
+    }
+
+    /**
+     * What a subscription's last consumer leaving does: unsubscribe at once, or, when a window was asked
+     * for, keep it registered and warm. A refused subscription is never kept: it holds nothing worth
+     * reusing, and a re-attach must ask again.
+     */
+    private retireOrKeepWarm(state: SubscriptionState): void {
+        if (this.closed || (state.keepWarmMs ?? 0) <= 0 || state.refusal !== undefined) {
+            this.dropSubscription(state);
+
+            return;
+        }
+
+        this.parkWarm(state);
+        this.emitSyncStatus();
+    }
+
+    /** Hold `state` for its window, then retire it; make room on its socket by retiring the oldest warm ones past the bound. */
+    private parkWarm(state: SubscriptionState): void {
+        this.warmQueries.park(state, state.keepWarmMs ?? 0, () => {
+            this.dropSubscription(state);
+        });
+
+        const onSocket = onSameSocket(state.shardKey);
+
+        while (this.warmQueries.count(onSocket) > this.maxWarmQueries) {
+            const oldest = this.warmQueries.oldest(onSocket);
+
+            if (oldest === undefined) {
+                break;
+            }
+
+            this.unwarm(oldest);
+        }
+    }
+
+    /** Take a warm subscription off the warm list and retire it. */
+    private unwarm(state: SubscriptionState): void {
+        this.warmQueries.take(state);
+        this.dropSubscription(state);
+    }
+
+    /** Retire every warm subscription: its value belongs to the identity that is going away. */
+    private dropWarmQueries(): void {
+        for (const state of this.warmQueries.drain()) {
+            this.dropSubscription(state);
+        }
+    }
+
+    /**
+     * Free a warm entry's slot when a new subscription or shape would take its socket past what the
+     * server allows. The unsubscribe goes out before the new subscribe, so the server never counts both.
+     */
+    private makeRoomOnSocket(shardKey: string | undefined): void {
+        const onSocket = onSameSocket(shardKey);
+        let used =
+            this.subscriptions.all().filter((state) => onSocket(state)).length +
+            [...this.shapeSubscriptions.values()].filter((state) => onSocket(state)).length;
+
+        while (used >= MAX_SUBSCRIPTIONS_PER_SOCKET) {
+            const oldest = this.warmQueries.oldest(onSocket);
+
+            if (oldest === undefined) {
+                return;
+            }
+
+            this.unwarm(oldest);
+            used -= 1;
+        }
+    }
+
+    /**
+     * A consumer is about to join `state`: a warm one stops being warm. A refused one is retired instead
+     * and `undefined` returned, because a refusal sends no frame for a joiner, which would be replayed
+     * the refusal and never retry; a fresh subscription asks again, as a remount always has.
+     */
+    private claimWarmState(state: SubscriptionState | undefined): SubscriptionState | undefined {
+        if (state === undefined || !this.warmQueries.has(state)) {
+            return state;
+        }
+
+        if (state.refusal !== undefined) {
+            this.unwarm(state);
+
+            return undefined;
+        }
+
+        this.warmQueries.take(state);
+        this.preloadOwned.delete(state);
+        this.emitSyncStatus();
+
+        return state;
+    }
+
+    /**
+     * Lengthen the window `state` stays warm for to what a consumer asked for; one that named none counts as the
+     * client's own. Only ever longer, so a consumer that asked for less cannot cut a sibling's short.
+     */
+    private extendWarmWindow(state: SubscriptionState, ms: number | undefined): void {
+        // eslint-disable-next-line no-param-reassign -- the shared subscription state is advanced in place
+        state.keepWarmMs = Math.max(state.keepWarmMs ?? 0, ms === undefined ? this.keepWarmMs : warmWindow(ms));
+    }
+
+    /**
+     * Tell the server a query has no consumer left, and forget it. A subscription some consumer has
+     * since taken back, or one already replaced under its key, is left alone: the expiry timer and the
+     * eviction paths race with a re-attach.
+     */
+    private dropSubscription(state: SubscriptionState): void {
+        if (this.subscriptions.getById(state.id) !== state || state.callbacks.size > 0) {
+            return;
+        }
+
+        this.warmQueries.take(state);
+        this.sendOrQueueUnsubscribe(state.shardKey, state.id, "unsubscribe");
+        this.returnCacheSeed(SubscriptionRegistry.keyOf(state));
+        // Only here, not when the last consumer detaches: a warm query keeps its replica table for the window.
+        this.replica?.release(SubscriptionRegistry.keyOf(state));
+        this.subscriptions.remove(state);
+        this.cancelSubscriptionRetry(state.id);
+
+        // Its frame will never be answered now: stand the watchdog down and free the pacing slot it holds.
+        const conn = this.getConnection(state.shardKey);
+
+        if (conn) {
+            this.settleSubscribeWatchdog(conn, state.id);
+        }
+
+        this.releaseIdleShard(state.shardKey);
+        this.emitSyncStatus();
+        // Nothing watches it now, so no answer is worth waiting for; a reconnect or a leader change may have armed the wait while it was warm.
+        this.settleAwaitedAnswer(state, true);
     }
 
     /**
@@ -9411,8 +9678,8 @@ class LunoraClient {
                 return;
             }
 
-            this.postLiveControl(`/live/${stream}/control`, shardKey, { action: "subscribe", connectionId, stream, subscriptionId, topic }, (status) => {
-                this.refuseLiveGrant(shardKey, subscriptionId, status, connectionId);
+            this.postLiveControl(`/live/${stream}/control`, shardKey, { action: "subscribe", connectionId, stream, subscriptionId, topic }, (status, reply) => {
+                this.refuseLiveGrant(shardKey, subscriptionId, status, connectionId, reply);
             });
         };
 
@@ -9560,7 +9827,13 @@ class LunoraClient {
      * for a socket that has since been replaced is ignored too: the new socket posts the grant
      * again and hears its own answer, and releasing now would strip the new socket's membership.
      */
-    private refuseLiveGrant(shardKey: string | undefined, subscriptionId: string, status: number, connectionId: string): void {
+    private refuseLiveGrant(
+        shardKey: string | undefined,
+        subscriptionId: string,
+        status: number,
+        connectionId: string,
+        reply: { code?: string; message?: string } = {},
+    ): void {
         const key = connectionKey(shardKey);
         const grants = this.liveSocketGrants.get(key);
         const grant = grants?.get(subscriptionId);
@@ -9577,7 +9850,16 @@ class LunoraClient {
 
         // A refused grant is final, so its join goes too: an idle socket with a no-op membership would otherwise stay open.
         grant.release();
-        grant.onError?.({ status, topic: grant.topic });
+
+        // Only this refusal says more than its status: it names what to follow the topic with. Any other reply's text stays server-side.
+        const retained = reply.code === LIVE_RETENTION_SSE_ONLY_CODE;
+
+        grant.onError?.({
+            ...(retained ? { code: LIVE_RETENTION_SSE_ONLY_CODE } : {}),
+            ...(retained && reply.message !== undefined ? { message: reply.message } : {}),
+            status,
+            topic: grant.topic,
+        });
     }
 
     /**
@@ -9586,7 +9868,12 @@ class LunoraClient {
      * than 404 and 401) is handed to `onRefused`. Failures are swallowed: a denied grant must
      * never surface as an unhandled rejection.
      */
-    private postLiveControl(controlPath: string, shardKey: string | undefined, body: Record<string, unknown>, onRefused?: (status: number) => void): void {
+    private postLiveControl(
+        controlPath: string,
+        shardKey: string | undefined,
+        body: Record<string, unknown>,
+        onRefused?: (status: number, reply: { code?: string; message?: string }) => void,
+    ): void {
         const { fetchImpl } = this;
 
         if (!fetchImpl) {
@@ -9598,10 +9885,10 @@ class LunoraClient {
 
         this.liveControlChain = this.liveControlChain
             .then(() => sendControl(fetchImpl, joinUrl(this.url, controlPath), payload, headers))
-            .then(({ status }) => {
+            .then(({ status, text }) => {
                 // 404 and 401 are transient: a reconnect registers the grant again.
                 if (status >= 400 && status < 500 && status !== 404 && status !== 401) {
-                    onRefused?.(status);
+                    onRefused?.(status, controlRefusalOf(text));
                 }
 
                 return undefined;
@@ -9804,11 +10091,12 @@ class LunoraClient {
     /**
      * `subscribe(..., { mirror: true })`: opt the query into the replica, which refuses it when the option is absent or the
      * function is already mirrored with other arguments. Run before the subscription is created, so a refusal changes nothing.
-     * A query already holding a confirmed value hands it over now.
+     * A query already holding a confirmed value hands it over now; a read-cache seed is a saved copy, not a confirmation,
+     * so it never reaches the replica (the sealed cache's plaintext would otherwise land there unsealed).
      */
     private mirrorSubscription(mirror: boolean | undefined, key: string, functionRef: FunctionReference, state: SubscriptionState | undefined): void {
         if (mirror) {
-            this.replicaPort().register(key, functionRef, state?.serverBase);
+            this.replicaPort().register(key, functionRef, state?.confirmed === true ? state.serverBase : undefined);
         }
     }
 
@@ -10620,6 +10908,9 @@ class LunoraClient {
      * would splice a diff onto rows that identity was never shown.
      */
     private reconnectCold(): void {
+        // A warm query has no consumer to re-seed it, and its value was read under the credential this reconnect retires.
+        this.dropWarmQueries();
+
         for (const state of this.subscriptions.all()) {
             state.serverBase = undefined;
             state.serverBaseCommitted = false;

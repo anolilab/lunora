@@ -305,6 +305,7 @@ const REMOTE_DATA_ADMIN_READS: ReadonlySet<string> = new Set([
     ADMIN_FUNCTIONS.facetColumn,
     ADMIN_FUNCTIONS.findRelated,
     ADMIN_FUNCTIONS.getAdvisories,
+    ADMIN_FUNCTIONS.getAlerts,
     ADMIN_FUNCTIONS.getAuditLog,
     ADMIN_FUNCTIONS.getAuthMetrics,
     ADMIN_FUNCTIONS.getCapturedMail,

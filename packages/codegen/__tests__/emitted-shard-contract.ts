@@ -25,7 +25,7 @@
  *
  * When the emitter starts using a new base member, add it here.
  */
-import type { SubscriptionIdentity, TraceRefLike } from "@lunora/do";
+import type { LiveStreamDeclaration, SubscriptionIdentity, TraceRefLike } from "@lunora/do";
 import { ShardDO } from "@lunora/do";
 import { beginDeferredDeletes, beginDeferredSchedules, flushDeferredDeletes, withDeferredSchedules } from "@lunora/server";
 import type { SchedulerLike } from "@lunora/shard-engine";
@@ -159,8 +159,8 @@ class EmittedShardContract extends ShardDO {
     }
 
     // eslint-disable-next-line class-methods-use-this -- mirrors the emitted override, which returns module constants
-    protected override liveStreams(): Readonly<Record<string, { validatePublish: (topic: string, payload: unknown) => unknown }>> {
-        return { s: { validatePublish: (_topic: string, payload: unknown) => payload } };
+    protected override liveStreams(): Readonly<Record<string, LiveStreamDeclaration>> {
+        return { s: { retention: () => undefined, validatePublish: (_topic: string, payload: unknown) => payload } };
     }
 
     /**

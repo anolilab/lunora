@@ -42,6 +42,7 @@ const ADMIN_FUNCTIONS: {
     readonly facetColumn: "__lunora_admin__:facetColumn";
     readonly findRelated: "__lunora_admin__:findRelated";
     readonly getAdvisories: "__lunora_admin__:getAdvisories";
+    readonly getAlerts: "__lunora_admin__:getAlerts";
     readonly getAuditLog: "__lunora_admin__:getAuditLog";
     readonly getAuthMetrics: "__lunora_admin__:getAuthMetrics";
     readonly getCapturedMail: "__lunora_admin__:getCapturedMail";
@@ -94,6 +95,7 @@ const ADMIN_FUNCTIONS: {
     readonly releaseShardRegistration: "__lunora_admin__:releaseShardRegistration";
     readonly replayQueueMessage: "__lunora_admin__:replayQueueMessage";
     readonly replicaFrame: "__lunora_admin__:replicaFrame";
+    readonly requeueParkedAlerts: "__lunora_admin__:requeueParkedAlerts";
     readonly retryOutboxEntry: "__lunora_admin__:retryOutboxEntry";
     readonly resolveIssue: "__lunora_admin__:resolveIssue";
     readonly revokeAdminToken: "__lunora_admin__:revokeAdminToken";
@@ -106,6 +108,7 @@ const ADMIN_FUNCTIONS: {
     readonly sendQueueMessage: "__lunora_admin__:sendQueueMessage";
     readonly sendTestMail: "__lunora_admin__:sendTestMail";
     readonly sendWorkflowEvent: "__lunora_admin__:sendWorkflowEvent";
+    readonly setAlertState: "__lunora_admin__:setAlertState";
     readonly setIssueSeverity: "__lunora_admin__:setIssueSeverity";
     readonly storageOrphans: "__lunora_admin__:storageOrphans";
     readonly storageReferences: "__lunora_admin__:storageReferences";
@@ -731,6 +734,7 @@ interface DatabaseWriterLike {
     findMany: (tableName: string, args?: QueryArgs) => Promise<QueryPage>;
     get: (table: string, id: string) => Promise<Record<string, unknown> | null>;
     groupBy: (tableName: string, options: GroupByOptions) => Promise<ReadonlyArray<GroupByEntry>>;
+    indexFields?: IndexFieldsByTable;
     insert: (tableName: string, document: Record<string, unknown>, options?: {
         allowExplicitId?: boolean;
         checkForeignKeys?: boolean;
@@ -1423,6 +1427,16 @@ interface IndexDefinitionLike {
 }
 ```
 
+### `IndexFieldsByTable` (type)
+
+```ts
+type IndexFieldsByTable = Readonly<Record<string, {
+    readonly geo?: Readonly<Record<string, ReadonlyArray<string>>>;
+    readonly index?: Readonly<Record<string, ReadonlyArray<string>>>;
+    readonly rank?: Readonly<Record<string, ReadonlyArray<string>>>;
+}>>;
+```
+
 ### `IndexKeyEntry` (interface)
 
 ```ts
@@ -1513,6 +1527,41 @@ interface LiveSocketControlCall {
     seq?: number;
     subscriptionId: string;
 }
+```
+
+### `LiveTopicLog` (class)
+
+```ts
+class LiveTopicLog {
+    constructor(dependencies: {
+        now?: () => number;
+        sql: () => SqlExec;
+    });
+    append(key: string, dataJson: string, retention: ResolvedLiveRetention): number;
+    read(key: string, since: number | undefined, retention: ResolvedLiveRetention): LiveTopicReplay;
+}
+```
+
+### `LiveTopicMessage` (interface)
+
+```ts
+interface LiveTopicMessage {
+    dataJson: string;
+    seq: number;
+}
+```
+
+### `LiveTopicReplay` (type)
+
+```ts
+type LiveTopicReplay = {
+    latest: number;
+    outcome: "gap";
+} | {
+    latest: number;
+    messages: LiveTopicMessage[];
+    outcome: "ok";
+};
 ```
 
 ### `MAIL_RETENTION` (const)
@@ -4670,6 +4719,12 @@ const depKey: (table: string, idOrScan: string) => string;
 const deriveRelationEdges: (schema: SchemaLike) => RelationEdge[];
 ```
 
+### `describeIndexFields` (const)
+
+```ts
+const describeIndexFields: (schema: IndexDeclaringSchema) => IndexFieldsByTable;
+```
+
 ### `describeRelationWrites` (const)
 
 ```ts
@@ -6564,6 +6619,14 @@ interface GuardableSchema {
 }
 ```
 
+### `IndexDeclaringSchema` (interface)
+
+```ts
+interface IndexDeclaringSchema {
+    readonly tables: Readonly<Record<string, Pick<TableDefinitionLike, "geoIndexes" | "indexes" | "rankIndexes">>>;
+}
+```
+
 ### `IndexUseHook` (type)
 
 ```ts
@@ -6822,6 +6885,15 @@ interface ResolveContext {
     schema: {
         readonly tables: Record<string, TableDefinitionLike>;
     };
+}
+```
+
+### `ResolvedLiveRetention` (interface)
+
+```ts
+interface ResolvedLiveRetention {
+    maxAgeMs: number;
+    maxMessages: number;
 }
 ```
 

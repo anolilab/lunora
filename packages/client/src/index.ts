@@ -29,7 +29,7 @@ export {
 } from "./errors";
 export type { HttpStreamOptions } from "./http-stream";
 export { httpStream } from "./http-stream";
-export type { ConnectLiveStreamOptions, LiveStream, LiveStreamEvent, LiveStreamSubscribeError, LiveStreamSubscribeOptions } from "./live-stream";
+export type { ConnectLiveStreamOptions, LiveStream, LiveStreamEvent, LiveStreamGap, LiveStreamSubscribeError, LiveStreamSubscribeOptions } from "./live-stream";
 export { connectLiveStream } from "./live-stream";
 export type { LiveTopicOptions, LiveTopicRef, SubscribeLiveTopicOptions } from "./live-topic";
 export { liveTopicSubscription, subscribeLiveTopic } from "./live-topic";
@@ -59,6 +59,8 @@ export type { IndexedDbQueryCacheOptions } from "./query-cache";
 export { createIndexedDbQueryCache, createInMemoryQueryCache, queryCacheKey } from "./query-cache";
 export type { ReconnectCalculator } from "./reconnect";
 export { createReconnect } from "./reconnect";
+export type { SealScope } from "./record-cipher";
+export { isSealedEnvelope, openText, resolveEncryptionKey, sealText } from "./record-cipher";
 export { default as createSnapshotPrecondition } from "./snapshot-precondition";
 export type { StreamHandle, StreamIterable } from "./stream";
 export { createStream, DEFAULT_MAX_BUFFER } from "./stream";
@@ -116,6 +118,7 @@ export type {
     OutboxSink,
     PersistedMutation,
     PersistenceAdapter,
+    PersistenceEncryption,
     PipelineLogColumnMap,
     PipelineLogCursor,
     PipelineLogField,
@@ -138,6 +141,7 @@ export type {
     ScheduleRetryPolicy,
     SchedulerPoolStatus,
     SchedulerStatus,
+    SealedEnvelope,
     ServerMessage,
     ServerPokeEndMessage,
     ServerPokePartMessage,

@@ -379,7 +379,7 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `IndexFieldsByTable` (type)
 
-Re-exported from `@lunora/server` — signature tracked at its source.
+Re-exported from `@lunora/shard-engine` — signature tracked at its source.
 
 ### `IndexRangeBuilder` (interface)
 
@@ -538,6 +538,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `LiveTopicRef` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `LiveTopicRetention` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
@@ -2087,6 +2091,10 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
+### `LiveStreamGap` (interface)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
 ### `LiveStreamSubscribeError` (interface)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
@@ -2203,6 +2211,10 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
+### `PersistenceEncryption` (interface)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
 ### `PipelineLogColumnMap` (type)
 
 Re-exported from `@lunora/runtime` — signature tracked at its source.
@@ -2312,6 +2324,14 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `SchedulerStatus` (interface)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `SealScope` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `SealedEnvelope` (interface)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
@@ -2543,6 +2563,10 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
+### `isSealedEnvelope` (const)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
 ### `isUnauthorizedError` (const)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
@@ -2552,6 +2576,10 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `maxSeq` (const)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `openText` (const)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
@@ -2568,6 +2596,14 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `reconcileOptimistic` (const)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `resolveEncryptionKey` (const)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `sealText` (const)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
@@ -3090,6 +3126,10 @@ Re-exported from `@lunora/shard-engine` — signature tracked at its source.
 ### `KeyRange` (interface)
 
 Re-exported from `@lunora/shard-engine` — signature tracked at its source.
+
+### `LiveStreamDeclaration` (interface)
+
+Re-exported from `@lunora/do` — signature tracked at its source.
 
 ### `MERGED_ROLES` (const)
 
@@ -3787,6 +3827,18 @@ Re-exported from `@lunora/observability` — signature tracked at its source.
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
+### `AlertChannel` (type)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
+### `AlertChatChannel` (interface)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
+### `AlertChatProvider` (type)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
 ### `AlertDelivery` (interface)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
@@ -3796,6 +3848,10 @@ Re-exported from `@lunora/observability` — signature tracked at its source.
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
 ### `AlertFiring` (interface)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
+### `AlertFiringChannel` (interface)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
@@ -3812,6 +3868,22 @@ Re-exported from `@lunora/observability` — signature tracked at its source.
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
 ### `AlertStatus` (type)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
+### `AlertWebhookChannel` (interface)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
+### `AlertsConfig` (interface)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
+### `AlertsDefinition` (interface)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
+### `AlertsResult` (interface)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
@@ -4123,6 +4195,10 @@ Re-exported from `@lunora/observability` — signature tracked at its source.
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
+### `SETTABLE_ALERT_STATUSES` (const)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
 ### `SecurityAuditResult` (interface)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
@@ -4140,6 +4216,10 @@ Re-exported from `@lunora/observability` — signature tracked at its source.
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
 ### `SensitiveScope` (interface)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
+### `SettableAlertStatus` (type)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
@@ -4207,6 +4287,10 @@ Re-exported from `@lunora/observability` — signature tracked at its source.
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
+### `alertTablesExist` (const)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
 ### `appendRequestLogRows` (const)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
@@ -4220,6 +4304,10 @@ Re-exported from `@lunora/observability` — signature tracked at its source.
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
 ### `buildSecurityAudit` (const)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
+### `closeRemovedAlertRules` (const)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
@@ -4244,6 +4332,10 @@ Re-exported from `@lunora/observability` — signature tracked at its source.
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
 ### `createTracer` (const)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
+### `defineAlerts` (const)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
@@ -4303,6 +4395,10 @@ Re-exported from `@lunora/observability` — signature tracked at its source.
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
+### `isAlertsDefinition` (const)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
 ### `latencyBucketIndex` (const)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
@@ -4312,6 +4408,10 @@ Re-exported from `@lunora/observability` — signature tracked at its source.
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
 ### `mergeScanAttribution` (const)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
+### `nextAlertDeliveryAt` (const)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
@@ -4396,6 +4496,10 @@ Re-exported from `@lunora/observability` — signature tracked at its source.
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
 ### `redactCredentials` (const)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
+### `registerAlertRules` (const)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
@@ -6405,7 +6509,7 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `IndexFieldsByTable` (type)
 
-Re-exported from `@lunora/server` — signature tracked at its source.
+Re-exported from `@lunora/shard-engine` — signature tracked at its source.
 
 ### `IndexRangeBuilder` (interface)
 
@@ -6564,6 +6668,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `LiveTopicRef` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `LiveTopicRetention` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 

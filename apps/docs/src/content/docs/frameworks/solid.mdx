@@ -141,6 +141,8 @@ scope is disposed.
 
 `createQueryProvenance(fn, args)` returns an accessor that says whether the value `createQuery` shows is a saved copy from an earlier session (`cached`) or confirmed by the server this session (`complete`). See [Saved data and live data](/docs/concepts/offline-first#saved-data-and-live-data).
 
+Pass `keepWarmMs` to `createQuery` to hold its subscription, and value, for a window after the last consumer leaves, and call `useLunora().preload(fn, args)` to warm a query before it mounts. See [Keeping a query warm](/docs/concepts/offline-first#keeping-a-query-warm).
+
 ## Mutations
 
 `createMutation(fn)` returns a `MutationHandle` of accessors:

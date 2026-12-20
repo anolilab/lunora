@@ -123,23 +123,25 @@ Read the durable per-minute series for `ctx.metrics.*`. Each bucket is 60 second
 
 Read the error issues that the request log groups by fingerprint.
 
-### `evaluateAlerts(sql, rules, now)` and `deliverPendingAlerts(sql, send, now)`
+### `evaluateAlerts(sql, rules, now, route?)` and `deliverPendingAlerts(sql, send, now)`
 
-**Type:** `(sql: SqlExec, rules: ReadonlyArray<AlertRule>, now: number) => AlertFiring[]`
+**Type:** `(sql: SqlExec, rules: ReadonlyArray<AlertRule>, now: number, route?: (rule: AlertRule) => ReadonlyArray<AlertFiringChannel>) => AlertFiring[]`
 
-Alert rules over data the shard already records. Call `validateAlertRules` once
-when the rules load, then `evaluateAlerts` from a periodic background tick, not
-from a request. It is a plain read of error issues, the minute buckets behind
-function metrics and the request log, and with no rules it runs no SQL. Each firing
-is written to a durable outbox and returned.
+Alert rules over data the shard already records. An app declares them with
+`defineAlerts` (below) and the shard runs these functions on its background alarm,
+delivering through `ctx.notify`; see [Alerts](/docs/concepts/observability#alerts).
+`validateAlertRules` checks the list when it loads, and `evaluateAlerts` never runs
+on a request. It is a plain read of error issues, the minute buckets behind function
+metrics and the request log, and with no rules it runs no SQL. Each firing is
+written to a durable outbox and returned.
 
 There are three rule kinds, each with a `name` and a `severity`
 (`low | medium | high | critical`):
 
 - `issue` fires for an error issue that is new, or that regressed after someone
-  resolved it. It never fires for an ignored issue. Issues that already exist at
-  the rule's first evaluation are recorded without a notification, so adding the
-  rule does not announce the backlog.
+  resolved it. It never fires for an ignored issue. Issues that already existed
+  when the rule came to exist on the shard are recorded without a notification, so
+  adding the rule does not announce the backlog.
 - `errorRate` fires when failed calls divided by calls over the last `windowMs` is
   at least `threshold` (a fraction in `(0, 1]`). The window must hold `minCalls`
   calls (default 10), so one failure in a quiet minute is not a 100% error rate.
@@ -157,10 +159,17 @@ had resolved the incident. `setAlertStatus` acknowledges,
 resolves or reopens an incident; for an `issue` rule it also changes the issue's
 triage state, so a later error regresses it and fires again.
 
-`deliverPendingAlerts` sends the due outbox rows through your `send` function. A
+`route` names the channels a rule's firings go to (a name, a kind and a digest of the
+destination, never the url). Each firing is stored with that answer in `firing.channels`, and a
+sender should deliver to those channels only: one declared after the incident, or repointed
+since, must not receive it on a retry.
+
+`deliverPendingAlerts(sql, send, now, hasTime?)` sends the due outbox rows through your `send` function. It
+asks `hasTime()` before each row and, once that answers `false`, starts no more: the rest stay due and
+untouched, with no attempt counted, so the caller can bound a tick with its own clock. A
 `send` that throws is contained: the row is retried after 30 seconds, doubling up
-to 30 minutes, and parked after 8 attempts (`requeueParkedAlertDeliveries` puts
-parked rows back). It never throws for a sender failure, so it cannot fail a
+to 30 minutes, and parked after 8 attempts (`requeueParkedAlertDeliveries(sql, now)` puts
+up to 100 parked rows back, oldest first, and returns how many it changed). It never throws for a sender failure, so it cannot fail a
 request or the tick that calls it. The outbox keeps the newest 500 rows that are
 delivered or parked and never trims one still waiting to be sent; the error text of
 a failing sender is cut to 300 characters. An issue incident whose issue left the request log
@@ -169,6 +178,34 @@ list the incidents and the recent firings.
 
 Each shard evaluates its own data, so one incident that spans several shards
 notifies once per shard.
+
+`registerAlertRules(sql, rules, now)` records when each `issue` rule came to exist,
+so a shard calls it once as it starts. Without it the rule is registered at its
+first evaluation, and a fresh shard's first error, already logged by then, would
+be counted as backlog.
+`nextAlertDeliveryAt(sql)` returns when the earliest waiting outbox row is due, or
+`undefined` when nothing waits.
+
+`closeRemovedAlertRules(sql, rules, now)` is the pass for a rule that is no longer
+declared: a shard calls it once as it starts, with the rules it declares (an empty
+list when the last one was removed). The rule's open incidents become `removed`, and
+its firings that were never delivered, waiting or parked, are dropped (`dropped` on
+the delivery), so nothing notifies about a rule that is gone and a requeue cannot
+bring them back. It forgets the rule's silent baseline, so declaring the rule again
+starts fresh, and forgets incidents closed more than 30 days ago. It returns how many
+incidents it closed, does nothing the second time, and creates no table on a shard
+that never had any (`alertTablesExist` is the probe for that).
+
+### `defineAlerts(config)`
+
+**Type:** `(config: { channels?: Record<string, AlertChannel>; rules: ReadonlyArray<AlertRule> }) => AlertsDefinition`
+
+Declare an app's alert rules and the channels that carry them, as the default export of
+`lunora/alerts.ts`. It validates the rules (see `validateAlertRules`), requires at least
+one channel when there are rules, and rejects a rule that names a channel the file does not
+declare. A channel is `{ kind: "chat", provider?, to? }` or `{ kind: "webhook", url? }`, and
+sends through `ctx.notify`, so `lunora/notify.ts` supplies the credentials and defaults. A
+rule's optional `channels` list picks which channels carry it; the default is all of them.
 
 ### `explainIssue(binding, args, options?)`
 

@@ -111,7 +111,10 @@ Subscribes to a server query and mirrors its value into an Angular `signal`.
 Reads `undefined` until the first server frame lands, then updates on every
 delta the WebSocket pushes. The subscription tears down automatically when the
 owning `DestroyRef` fires (`DestroyRef.onDestroy`), by default the calling
-component/service's own `DestroyRef`, resolved via `inject(DestroyRef)`.
+component/service's own `DestroyRef`, resolved via `inject(DestroyRef)`. Pass `keepWarmMs` in
+the options to keep the subscription, and its value, for that many milliseconds after it is
+destroyed, so coming back inside the window shows the value at once with no new subscribe. To warm
+a query before it is created, call `injectLunoraClient().preload(fn, args)`. See [Keeping a query warm](/docs/concepts/offline-first#keeping-a-query-warm).
 
 Call it from an injection context so the default `DestroyRef` resolves the
 caller's lifetime:

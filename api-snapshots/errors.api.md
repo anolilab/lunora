@@ -237,6 +237,10 @@ const ERROR_CATALOG: {
         readonly status: 409;
         readonly title: "Offline write dropped, persistence version changed";
     };
+    readonly OFFLINE_DECRYPT_FAILED: {
+        readonly status: 409;
+        readonly title: "Offline write dropped, stored record could not be decrypted";
+    };
     readonly OFFLINE_NOT_QUEUED: {
         readonly status: 503;
         readonly title: "Offline, write not queued";
@@ -976,6 +980,10 @@ const ERROR_CATALOG: {
         readonly status: 404;
         readonly title: "Live connection not found";
     };
+    readonly LIVE_RETENTION_SSE_ONLY: {
+        readonly status: 400;
+        readonly title: "Retained live topic needs an SSE connection";
+    };
     readonly LIVE_REVOKE_INCOMPLETE: {
         readonly status: 502;
         readonly title: "Live revoke did not reach every relay";
@@ -983,6 +991,10 @@ const ERROR_CATALOG: {
     readonly LIVE_STREAMS_UNSUPPORTED: {
         readonly status: 501;
         readonly title: "Live streams are not served by this worker";
+    };
+    readonly LIVE_SUBSCRIBE_REVOKED: {
+        readonly status: 403;
+        readonly title: "Live topic access was revoked";
     };
     readonly NESTED_TRANSACTION: {
         readonly internal: true;

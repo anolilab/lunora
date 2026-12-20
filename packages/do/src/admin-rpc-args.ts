@@ -15,8 +15,8 @@
  */
 
 import { LunoraError } from "@lunora/errors";
-import type { IndexHit, IssueSeverity, IssueStatus, LogEntry, TraceAnchor } from "@lunora/observability";
-import { ISSUE_SEVERITIES, ISSUE_STATUSES } from "@lunora/observability";
+import type { IndexHit, IssueSeverity, IssueStatus, LogEntry, SettableAlertStatus, TraceAnchor } from "@lunora/observability";
+import { ISSUE_SEVERITIES, ISSUE_STATUSES, SETTABLE_ALERT_STATUSES } from "@lunora/observability";
 import type {
     CdcChange,
     FilterClause,
@@ -369,6 +369,34 @@ const parseIssueHash = (args: Record<string, unknown>): string => {
     }
 
     return hash;
+};
+
+const isSettableAlertStatus = (value: unknown): value is SettableAlertStatus => (SETTABLE_ALERT_STATUSES as ReadonlyArray<unknown>).includes(value);
+
+/** The validated args of a `setAlertState` write. */
+interface AlertStateArguments {
+    rule: string;
+    status: SettableAlertStatus;
+    subject: string;
+    updatedBy?: string;
+}
+
+/** Parse a `setAlertState` write: the incident (`rule` + `subject`) and the state to put it in, else 400. */
+const parseAlertStateArguments = (args: Record<string, unknown>): AlertStateArguments => {
+    // Not trimmed: a declared name is its identity, and Studio sends back exactly what the read returned.
+    const rule = typeof args["rule"] === "string" ? args["rule"] : "";
+    const subject = typeof args["subject"] === "string" ? args["subject"] : "";
+    const { status } = args;
+
+    if (rule.trim() === "" || subject.trim() === "") {
+        throw new LunoraError("BAD_REQUEST", "setAlertState: `rule` and `subject` are required");
+    }
+
+    if (!isSettableAlertStatus(status)) {
+        throw new LunoraError("BAD_REQUEST", `setAlertState: \`status\` must be one of ${SETTABLE_ALERT_STATUSES.join("|")}`);
+    }
+
+    return { rule, status, subject, ...(typeof args["updatedBy"] === "string" ? { updatedBy: args["updatedBy"] } : {}) };
 };
 
 /** Parse the `assignee` arg of an `assignIssue` write: a non-empty string assigns, `null` clears, anything else is a 400. */
@@ -1759,6 +1787,7 @@ export {
     dispatchSpanKey,
     extractBearerToken,
     isIssueStatus,
+    parseAlertStateArguments,
     parseApplyCdcArgs,
     parseAssigneeArgument,
     parseBaselineSeqHeader,

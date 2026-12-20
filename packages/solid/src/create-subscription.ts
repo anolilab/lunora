@@ -84,7 +84,7 @@ const createSubscription = <F extends FunctionReference, S extends QuerySource =
                     setData(() => undefined);
                 },
             },
-            { shardKey: options.shardKey },
+            { keepWarmMs: options.keepWarmMs, shardKey: options.shardKey },
         );
 
         return unsubscribe;

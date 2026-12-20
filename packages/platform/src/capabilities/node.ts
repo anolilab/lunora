@@ -120,6 +120,10 @@ const NODE_CAPABILITIES: PlatformCapabilities = {
             level: "emulated",
             note: "Lunora's own counter, not a platform primitive: the poll alarm's re-arms that are due sooner than the 2 s floor are counted in one row of the shard's SQL (ShardHost.sql) over a sliding window, and a re-arm past the budget is refused, leaves one recovery wake a window out, and is logged once per trip. Re-arms at or beyond the floor are checked against that row and never written to it, so a poll at 2 s or slower costs no SQL write. The arm it gates is ShardHost.alarms, so it runs wherever the shard has durable SQL and alarms",
         },
+        alertRules: {
+            level: "emulated",
+            note: "Lunora's own evaluator, not a platform primitive: a metric flush marks the shard dirty and arms the shared poll alarm one metric bucket out, and that alarm tick flushes the buffered metrics and request log, evaluates the rules against the shard's own SQL (ShardHost.sql) and sends the firings through ctx.notify (fetch under the destination guard). With no rules, or an idle shard with nothing queued, the tick runs no SQL. The wake is ShardHost.alarms, so it runs wherever the shard has durable SQL and alarms. Each shard evaluates its own data, so one incident seen by N shards notifies N times. Delivery is at-least-once as everywhere on this host: the retry is the outbox row's own backoff, not the host's alarm redelivery",
+        },
         deploymentPause: {
             level: "unsupported",
             note: "No SchedulerDO on this host, which is where the pause flag lives and what holds scheduled jobs while paused: the admin route answers PAUSE_NOT_CONFIGURED and GET reports supported: false. The router, cron and queue checks are host-neutral runtime code and would apply unchanged given a durable home for the flag",

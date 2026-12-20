@@ -1,6 +1,7 @@
 import type { AdvisorAdminRoute } from "./admin-routes";
 import type { AdvisorAiRawRun } from "./ai-raw-runs";
 import type { AdvisorAiToolSideEffect } from "./ai-tool-side-effects";
+import type { AdvisorAlerts } from "./alerts";
 import type { AdvisorArgumentDerivedFetch } from "./argument-derived-fetches";
 import type { AdvisorArgumentValidator } from "./argument-validators";
 import type { AdvisorAuthConfig } from "./auth-config";
@@ -27,6 +28,7 @@ import type { AdvisorIndexHit, AdvisorTableScan } from "./index-usage";
 import type { AdvisorInsertWrite, AdvisorTableWrite } from "./inserts";
 import type { AdvisorKvKeyAccess } from "./kv-key-accesses";
 import type { AdvisorMailRecipientAccess } from "./mail-recipient-accesses";
+import type { AdvisorMaskIndexFields } from "./mask-index-fields";
 import type { AdvisorMaskProcedure } from "./mask-procedures";
 import type { AdvisorMaskStrategy } from "./mask-strategies";
 import type { AdvisorMutatorDeclaration } from "./mutator-declarations";
@@ -188,6 +190,13 @@ export interface LintContext {
      * runtime callers, where the lint finds nothing.
      */
     aiToolSideEffects?: ReadonlyArray<AdvisorAiToolSideEffect>;
+
+    /**
+     * The app's `defineAlerts` declaration with the function paths it can reference — the
+     * `alert_rule_unknown_reference` input. Supplied by the codegen feeder; absent for runtime callers,
+     * where the lint finds nothing.
+     */
+    alerts?: AdvisorAlerts;
 
     /**
      * `ctx.fetch(url, …)` calls inside actions whose URL argument is derived from
@@ -442,6 +451,14 @@ export interface LintContext {
      * the codegen feeder; absent for runtime callers, where the lint finds nothing.
      */
     mailRecipientAccesses?: ReadonlyArray<AdvisorMailRecipientAccess>;
+
+    /**
+     * One row per `.use(mask(policies, options))` call: the tables its policy
+     * masks and what its `indexFields` option declares (the
+     * `mask_index_fields_undeclared` input). Supplied by the codegen feeder;
+     * absent for runtime callers, where the lint finds nothing.
+     */
+    maskIndexFields?: ReadonlyArray<AdvisorMaskIndexFields>;
 
     /**
      * Per-procedure column-masking usage discovered in function bodies (the

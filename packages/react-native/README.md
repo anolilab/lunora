@@ -233,6 +233,12 @@ Everything on `LunoraClientOptions` (`url`, `wsUrl`, `authBasePath`,
 An explicit `persistence`, `queryCache`, `fetch`, or `WebSocket` always takes precedence over
 the convenience derived from `storage` / `getAuthHeaders`.
 
+`encryption: { getKey }` passes through to the client and seals what `storage` holds (the offline
+queue and the read cache) with AES-GCM under a key your app supplies. It needs `crypto.subtle` with
+AES-GCM and SHA-256, which Hermes does not ship: install a Web Crypto implementation first, or
+`createLunoraClient` throws instead of writing in the clear. Keep the key in the platform keystore, not
+in `AsyncStorage`.
+
 ### Re-exported `@lunora/react` surface
 
 Every hook, provider, and auth gate from [`@lunora/react`](../react) is

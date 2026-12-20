@@ -10,7 +10,8 @@ import { internalAction, v } from "./_generated/server.js";
 export const feed = defineLiveStream({ id: "feed", onSubscribe: () => true, topics: {
         // Keyed: the wire topic is `item:<id>:<kind>`, with the key fields in this order whatever order a caller writes them.
         item: { key: { id: v.id("notes"), kind: v.string() }, payload: v.object({ done: v.boolean() }) },
-        news: { payload: v.object({ text: v.string() }) },
+        // Keeps its recent messages: codegen reads topics from their literals and must not choke on, or change its output for, `retain`.
+        news: { payload: v.object({ text: v.string() }), retain: { maxAgeMs: 60_000, maxMessages: 20 } },
     },
 });
 

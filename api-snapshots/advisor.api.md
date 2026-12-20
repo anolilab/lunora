@@ -51,6 +51,29 @@ interface AdvisorAiToolSideEffect {
 }
 ```
 
+### `AdvisorAlertRule` (interface)
+
+```ts
+interface AdvisorAlertRule {
+    channels?: string[];
+    line: number;
+    name: string;
+    path?: string;
+}
+```
+
+### `AdvisorAlerts` (interface)
+
+```ts
+interface AdvisorAlerts {
+    channels: string[] | undefined;
+    file: string;
+    functionPaths: string[];
+    hasNotify: boolean;
+    rules: AdvisorAlertRule[];
+}
+```
+
 ### `AdvisorArgumentDerivedFetch` (interface)
 
 ```ts
@@ -435,6 +458,23 @@ interface AdvisorMap {
     score: number;
     summary: MapSummary;
     version: number;
+}
+```
+
+### `AdvisorMaskIndexFields` (interface)
+
+```ts
+interface AdvisorMaskIndexFields {
+    declared: ReadonlyArray<{
+        kind: "geo" | "index" | "rank";
+        name: string;
+        table: string;
+    }>;
+    exportName: string;
+    file: string;
+    line: number;
+    source: "absent" | "literal" | "schema" | "unknown";
+    tables: ReadonlyArray<string>;
 }
 ```
 
@@ -1156,6 +1196,7 @@ interface LintContext {
     adminRoutes?: ReadonlyArray<AdvisorAdminRoute>;
     aiRawRuns?: ReadonlyArray<AdvisorAiRawRun>;
     aiToolSideEffects?: ReadonlyArray<AdvisorAiToolSideEffect>;
+    alerts?: AdvisorAlerts;
     argumentDerivedFetches?: ReadonlyArray<AdvisorArgumentDerivedFetch>;
     argValidators?: ReadonlyArray<AdvisorArgumentValidator>;
     authApiCalls?: ReadonlyArray<AdvisorAuthApiCall>;
@@ -1183,6 +1224,7 @@ interface LintContext {
     inserts?: ReadonlyArray<AdvisorInsertWrite>;
     kvKeyAccesses?: ReadonlyArray<AdvisorKvKeyAccess>;
     mailRecipientAccesses?: ReadonlyArray<AdvisorMailRecipientAccess>;
+    maskIndexFields?: ReadonlyArray<AdvisorMaskIndexFields>;
     maskProcedures?: ReadonlyArray<AdvisorMaskProcedure>;
     maskStrategies?: ReadonlyArray<AdvisorMaskStrategy>;
     modules?: ReadonlyArray<AdvisorModule>;
@@ -1374,6 +1416,12 @@ const aiToolSideEffectPromptInjection: Lint;
 
 ```ts
 const aiUnboundedGenerationPublic: Lint;
+```
+
+### `alertRuleUnknownReference` (const)
+
+```ts
+const alertRuleUnknownReference: Lint;
 ```
 
 ### `allowUnauthenticatedShardAccessEnabled` (const)
@@ -1754,6 +1802,12 @@ const mailInboundDispatchWithoutVerify: Lint;
 
 ```ts
 const mailRecipientFromRequestInput: Lint;
+```
+
+### `maskIndexFieldsUndeclared` (const)
+
+```ts
+const maskIndexFieldsUndeclared: Lint;
 ```
 
 ### `maskUncoveredPiiColumn` (const)

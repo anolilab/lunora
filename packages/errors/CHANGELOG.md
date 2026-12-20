@@ -1,3 +1,7 @@
+## @lunora/errors [1.0.0-alpha.110](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.109...@lunora/errors@1.0.0-alpha.110) (2026-12-20)
+
+- feat(live): keep recent messages on opt-in topics (#1988)
+
 ## @lunora/errors [1.0.0-alpha.109](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.108...@lunora/errors@1.0.0-alpha.109) (2026-12-20)
 
 - fix(client): tell the app when offline writes are dropped for a stale version (#1987)

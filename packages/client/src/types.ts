@@ -137,6 +137,35 @@ export interface OfflineQueueOptions {
 }
 
 /**
+ * Encryption for persisted records ({@link LunoraClientOptions.encryption}). The app owns the key:
+ * where it comes from (a passkey-wrapped key, a platform keystore, a key derived from a user secret)
+ * is its decision, and so is rotating or discarding it.
+ */
+export interface PersistenceEncryption {
+    /**
+     * Resolve the AES-GCM `CryptoKey` (usages `encrypt` and `decrypt`). Called once per hydrate and once
+     * per persisted write, never cached by the client, so a rotated key takes effect on the next write.
+     * A rejection, or a key that does not open a stored record, drops that record. Return a key that is
+     * specific to the signed-in user when several people share a device profile, so a previous user's
+     * leftovers fail to open.
+     */
+    getKey: () => CryptoKey | Promise<CryptoKey>;
+}
+
+/**
+ * One AES-GCM sealed record. The ciphertext is bound, through the authenticated data, to its storage
+ * key, its store and its `persistenceVersion`, so it opens only where and as it was written.
+ */
+export interface SealedEnvelope {
+    /** Ciphertext with the 128-bit tag appended, base64. */
+    ct: string;
+    /** Format marker, `lunora.enc.v1`. */
+    fmt: string;
+    /** The fresh random 96-bit IV of this write, base64. */
+    iv: string;
+}
+
+/**
  * Serializable shape of an offline mutation, durably stored by a
  * {@link PersistenceAdapter} so queued writes survive a reload/crash. The live
  * `resolve`/`reject` callbacks of an in-flight `QueuedMutation` are *not*
@@ -180,6 +209,14 @@ export interface PersistedMutation {
      * the ambient identity for back-compat.
      */
     identity?: string | null;
+
+    /**
+     * Set only by the encryption layer ({@link LunoraClientOptions.encryption}). The sensitive fields
+     * (function path, arguments, shard key, identity, client id, baseline) are inside it, and
+     * `functionPath` / `args` here are empty placeholders. An adapter stores it verbatim and keeps
+     * `id` and `version` readable.
+     */
+    sealed?: SealedEnvelope;
     shardKey?: string;
 
     /**
@@ -361,6 +398,13 @@ export interface CachedQuery {
      * unidentified session would match it.
      */
     identity: string | null;
+
+    /**
+     * Set only by the encryption layer ({@link LunoraClientOptions.encryption}): the whole entry is
+     * inside it, and `identity` / `value` here are placeholders. `ts` and `version` stay readable for
+     * the LRU index and the version gate.
+     */
+    sealed?: SealedEnvelope;
 
     /**
      * The `cursor` high-watermark this value reflects, replayed as `sinceSeq`
@@ -581,6 +625,24 @@ export interface LunoraClientOptions {
      */
     crossTabSync?: boolean;
 
+    /**
+     * Encrypt what the client persists: the offline write queue, the read cache, and the
+     * `@lunora/db` outbox when `defineCollections` is given this client. Opt-in; omitted, records
+     * are stored as before.
+     *
+     * The app supplies the key (see {@link PersistenceEncryption}); the framework never generates,
+     * stores or derives one. With it set, a record that cannot be decrypted (a rotated key, another
+     * user's key, tampering) or that was written before encryption was on is dropped, never replayed,
+     * and a queued write settles as `rejected` with the code `OFFLINE_DECRYPT_FAILED` on
+     * `onMutationSettled` (and on `onWriteRejected` for the `@lunora/db` outbox); a cached read is
+     * simply not hydrated. A write the key cannot seal is not written at all.
+     *
+     * Protects against reading the device profile off disk. It does not protect against code running
+     * in the page or app, which can call `getKey` itself. The replica SQLite mirror is not encrypted.
+     * Needs `crypto.subtle` with AES-GCM and SHA-256, which React Native's Hermes does not ship.
+     */
+    encryption?: PersistenceEncryption;
+
     fetch?: typeof fetch;
 
     /**
@@ -610,6 +672,25 @@ export interface LunoraClientOptions {
     hydrateOnStart?: boolean;
 
     /**
+     * How long (ms) a live query stays subscribed, holding its latest value, after its last
+     * consumer detaches, before the client sends `unsubscribe`. A consumer that attaches again
+     * inside the window is handed the held value at once, with provenance `complete`, and no new
+     * `subscribe` frame goes out: leaving a screen and coming back no longer shows `loading` or
+     * `cached` and no longer re-seeds from the network. A per-call `keepWarmMs` on `subscribe`
+     * (and on each framework hook) overrides it, and the longest window any consumer asked for wins.
+     *
+     * Defaults to `0`, which unsubscribes at once. Each warm query keeps one of its socket's
+     * subscription slots, so the window is bounded by {@link LunoraClientOptions.maxWarmQueries}
+     * per socket, and a warm query yields its slot to a new subscribe once the socket is full.
+     * A warm query is dropped when the identity changes and when the client closes.
+     *
+     * Roughly 30000 suits an app whose users move between a few screens; it is not the default
+     * because a held subscription keeps its server work running, and an app that mounts many
+     * distinct queries should size it with that in mind.
+     */
+    keepWarmMs?: number;
+
+    /**
      * A local SQLite replica of the queries that opt in with `subscribe(..., { mirror: true })`, kept per
      * signed-in identity and readable with `LunoraClient.localQuery` while offline. Omit it and the
      * client behaves as before, and imports nothing of the replica.
@@ -621,6 +702,13 @@ export interface LunoraClientOptions {
      * @experimental
      */
     localReplica?: LocalReplicaOptions;
+
+    /**
+     * How many warm queries ({@link LunoraClientOptions.keepWarmMs}) one shard socket holds. A
+     * query warmed past it evicts the one that has been warm the longest. Defaults to `8`; the
+     * socket allows 32 subscriptions in all, so this leaves the rest to mounted queries.
+     */
+    maxWarmQueries?: number;
 
     offlineQueue?: OfflineQueueOptions;
 
@@ -1110,11 +1198,18 @@ export interface ServerLiveMessage {
     type: "live";
 }
 
-/** The error a WebSocket live subscription's `onError` receives: a grant the shard refused (`status` 403, 409, 429…) or ended (`code` `"REVOKED"`). */
+/**
+ * The error a WebSocket live subscription's `onError` receives: a grant the shard refused (`status` 403, 409, 429…) or ended
+ * (`code` `"REVOKED"`), or a topic that keeps its recent messages (`code` `"LIVE_RETENTION_SSE_ONLY"`).
+ */
 export interface LiveSocketSubscribeError {
-    /** `"REVOKED"` when the server ended a grant that was open (`ctx.live.revoke`), with `status` `403`. Absent on a refusal at subscribe time. */
-    code?: "REVOKED";
-    /** The reason the server gave for a revocation, when it gave one. */
+    /**
+     * `"REVOKED"` when the server ended a grant that was open (`ctx.live.revoke`), with `status` `403`.
+     * `"LIVE_RETENTION_SSE_ONLY"` when the topic keeps its recent messages, which an SSE connection replays and a socket cannot, with `status` `400`.
+     * Absent on any other refusal at subscribe time.
+     */
+    code?: "LIVE_RETENTION_SSE_ONLY" | "REVOKED";
+    /** The reason the server gave for a revocation, or what to follow a retained topic with instead, when it gave one. */
     message?: string;
     status: number;
     topic: string;

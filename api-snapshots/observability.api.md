@@ -65,12 +65,35 @@ interface AiRunBinding {
 }
 ```
 
+### `AlertChannel` (type)
+
+```ts
+type AlertChannel = AlertChatChannel | AlertWebhookChannel;
+```
+
+### `AlertChatChannel` (interface)
+
+```ts
+interface AlertChatChannel {
+    kind: "chat";
+    provider?: AlertChatProvider;
+    to?: string;
+}
+```
+
+### `AlertChatProvider` (type)
+
+```ts
+type AlertChatProvider = "discord" | "googlechat" | "msteams" | "slack" | "telegram";
+```
+
 ### `AlertDelivery` (interface)
 
 ```ts
 interface AlertDelivery {
     attempts: number;
     deliveredAt?: number;
+    dropped: boolean;
     firing: AlertFiring;
     lastError?: string;
     nextAttemptAt: number;
@@ -93,6 +116,7 @@ interface AlertDeliveryReport {
 
 ```ts
 interface AlertFiring {
+    channels?: ReadonlyArray<AlertFiringChannel>;
     detail: string;
     firedAt: number;
     kind: AlertRule["kind"];
@@ -101,6 +125,16 @@ interface AlertFiring {
     severity: IssueSeverity;
     subject: string;
     title: string;
+}
+```
+
+### `AlertFiringChannel` (interface)
+
+```ts
+interface AlertFiringChannel {
+    fingerprint: string;
+    kind: string;
+    name: string;
 }
 ```
 
@@ -134,7 +168,43 @@ interface AlertState {
 ### `AlertStatus` (type)
 
 ```ts
-type AlertStatus = "acked" | "cleared" | "firing" | "resolved";
+type AlertStatus = "acked" | "cleared" | "firing" | "removed" | "resolved";
+```
+
+### `AlertWebhookChannel` (interface)
+
+```ts
+interface AlertWebhookChannel {
+    kind: "webhook";
+    url?: string;
+}
+```
+
+### `AlertsConfig` (interface)
+
+```ts
+interface AlertsConfig {
+    channels?: Record<string, AlertChannel>;
+    rules: ReadonlyArray<AlertRule>;
+}
+```
+
+### `AlertsDefinition` (interface)
+
+```ts
+interface AlertsDefinition extends AlertsConfig {
+    isLunoraAlerts: true;
+}
+```
+
+### `AlertsResult` (interface)
+
+```ts
+interface AlertsResult {
+    deliveries: AlertDelivery[];
+    rules: AlertRule[];
+    states: AlertState[];
+}
 ```
 
 ### `AppendRequestLogEntry` (interface)
@@ -901,6 +971,12 @@ type RequestOutcome = "error" | "ok";
 const SENSITIVE_ARG_MASK = "«sensitive»";
 ```
 
+### `SETTABLE_ALERT_STATUSES` (const)
+
+```ts
+const SETTABLE_ALERT_STATUSES: ReadonlyArray<SettableAlertStatus>;
+```
+
 ### `SecurityAuditResult` (interface)
 
 ```ts
@@ -943,6 +1019,12 @@ interface SensitiveScope {
     text: (text: string) => string;
     value: <T>(value: T) => T;
 }
+```
+
+### `SettableAlertStatus` (type)
+
+```ts
+type SettableAlertStatus = Exclude<AlertStatus, "cleared" | "removed">;
 ```
 
 ### `SpanBuffer` (class)
@@ -1149,6 +1231,12 @@ interface TracerDeps {
 }
 ```
 
+### `alertTablesExist` (const)
+
+```ts
+const alertTablesExist: (sql: SqlExec) => boolean;
+```
+
 ### `appendRequestLogRows` (const)
 
 ```ts
@@ -1181,6 +1269,12 @@ const buildRequestLogRow: (entry: AppendRequestLogEntry, captureRaw?: boolean) =
 const buildSecurityAudit: (rawEnv: unknown, options: {
     dev: boolean;
 }) => SecurityAuditResult;
+```
+
+### `closeRemovedAlertRules` (const)
+
+```ts
+const closeRemovedAlertRules: (sql: SqlExec, rules: ReadonlyArray<AlertRule>, now: number) => number;
 ```
 
 ### `createDatabaseTally` (const)
@@ -1219,10 +1313,16 @@ const createTracedFetch: (deps: TracedFetchDeps, base: ContextFetch) => ContextF
 const createTracer: (deps: TracerDeps) => ContextTracer;
 ```
 
+### `defineAlerts` (const)
+
+```ts
+const defineAlerts: (config: AlertsConfig) => AlertsDefinition;
+```
+
 ### `deliverPendingAlerts` (const)
 
 ```ts
-const deliverPendingAlerts: (sql: SqlExec, send: (firing: AlertFiring) => Promise<void> | void, now: number) => Promise<AlertDeliveryReport>;
+const deliverPendingAlerts: (sql: SqlExec, send: (firing: AlertFiring) => Promise<void> | void, now: number, hasTime?: () => boolean) => Promise<AlertDeliveryReport>;
 ```
 
 ### `dispatchRootSpan` (const)
@@ -1277,7 +1377,7 @@ const ensureRequestLogTable: (sql: SqlExec) => void;
 ### `evaluateAlerts` (const)
 
 ```ts
-const evaluateAlerts: (sql: SqlExec, rules: ReadonlyArray<AlertRule>, now: number) => AlertFiring[];
+const evaluateAlerts: (sql: SqlExec, rules: ReadonlyArray<AlertRule>, now: number, route?: (rule: AlertRule) => ReadonlyArray<AlertFiringChannel>) => AlertFiring[];
 ```
 
 ### `explainIssue` (const)
@@ -1318,6 +1418,12 @@ const instrumentDatabase: <T extends object>(database: T, deps: DatabaseTelemetr
 const instrumentSqlClient: <T extends SqlClientLike>(client: T, deps: DatabaseTelemetryDeps) => T;
 ```
 
+### `isAlertsDefinition` (const)
+
+```ts
+const isAlertsDefinition: (value: unknown) => value is AlertsDefinition;
+```
+
 ### `latencyBucketIndex` (const)
 
 ```ts
@@ -1334,6 +1440,12 @@ const maskSensitiveArgs: (args: Record<string, unknown>, sensitive: ReadonlySet<
 
 ```ts
 const mergeScanAttribution: (into: FunctionScanAttribution[], scanned: ReadonlyArray<string>) => FunctionScanAttribution[];
+```
+
+### `nextAlertDeliveryAt` (const)
+
+```ts
+const nextAlertDeliveryAt: (sql: SqlExec) => number | undefined;
 ```
 
 ### `parseExplainIssueArgs` (const)
@@ -1472,6 +1584,12 @@ const redactArgs: (value: unknown, captureRaw?: boolean) => unknown;
 const redactCredentials: (value: unknown, captureRaw?: boolean) => unknown;
 ```
 
+### `registerAlertRules` (const)
+
+```ts
+const registerAlertRules: (sql: SqlExec, rules: ReadonlyArray<AlertRule>, now: number) => void;
+```
+
 ### `requeueParkedAlertDeliveries` (const)
 
 ```ts
@@ -1501,7 +1619,7 @@ const sensitiveValues: (args: Record<string, unknown>, sensitive: ReadonlySet<st
 ### `setAlertStatus` (const)
 
 ```ts
-const setAlertStatus: (sql: SqlExec, rule: AlertRule, subject: string, status: Exclude<AlertStatus, "cleared">, now: number, updatedBy?: string) => boolean;
+const setAlertStatus: (sql: SqlExec, rule: AlertRule, subject: string, status: SettableAlertStatus, now: number, updatedBy?: string) => boolean;
 ```
 
 ### `setHostSpanAttributes` (const)
@@ -1532,6 +1650,7 @@ public API and is gated as one. Listed once per package, sorted by name.
 
 ```ts
 interface AlertRuleBase {
+    channels?: string[];
     cooldownMs?: number;
     name: string;
     severity: IssueSeverity;

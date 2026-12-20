@@ -541,7 +541,7 @@ interface UseInfiniteQueryResult<T> {
 ### `UseLiveTopicOptions` (type)
 
 ```ts
-type UseLiveTopicOptions<Payload = unknown> = Pick<LiveTopicOptions<Payload>, "onError" | "onEvent"> & {
+type UseLiveTopicOptions<Payload = unknown> = Pick<LiveTopicOptions<Payload>, CallbackField> & {
     [K in keyof ConnectionFields]: MaybeRefOrGetter<ConnectionFields[K]>;
 };
 ```
@@ -607,6 +607,7 @@ interface UsePresenceResult<L extends ListPresentReference> {
 
 ```ts
 interface UseQueryOptions {
+    keepWarmMs?: number;
     onError?: SubscriptionErrorCallback;
     shardKey?: string;
 }
@@ -1169,10 +1170,26 @@ type AgentTokenStreamReference = FunctionReference<"stream", {
 }, AgentLiveEvent>;
 ```
 
+### `CALLBACK_FIELDS` (const)
+
+```ts
+const CALLBACK_FIELDS: readonly [
+    "onError",
+    "onEvent",
+    "onGap"
+];
+```
+
+### `CallbackField` (type)
+
+```ts
+type CallbackField = (typeof CALLBACK_FIELDS)[number];
+```
+
 ### `ConnectionFields` (type)
 
 ```ts
-type ConnectionFields = Omit<LiveTopicOptions, "onError" | "onEvent">;
+type ConnectionFields = Omit<LiveTopicOptions, CallbackField>;
 ```
 
 ### `CreateMicrophone` (type)

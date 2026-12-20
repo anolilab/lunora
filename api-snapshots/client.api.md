@@ -137,6 +137,7 @@ interface CachedQuery {
     claims?: string;
     credential?: string;
     identity: string | null;
+    sealed?: SealedEnvelope;
     serverCursor?: number;
     serverEpoch?: string;
     ts: number;
@@ -495,7 +496,7 @@ Re-exported from `@lunora/runtime` — signature tracked at its source.
 
 ```ts
 interface LiveSocketSubscribeError {
-    code?: "REVOKED";
+    code?: "LIVE_RETENTION_SSE_ONLY" | "REVOKED";
     message?: string;
     status: number;
     topic: string;
@@ -523,6 +524,14 @@ interface LiveStreamEvent {
 }
 ```
 
+### `LiveStreamGap` (interface)
+
+```ts
+interface LiveStreamGap {
+    topic: string;
+}
+```
+
 ### `LiveStreamSubscribeError` (interface)
 
 ```ts
@@ -542,6 +551,7 @@ interface LiveStreamSubscribeOptions {
     id?: string;
     onError?: (error: LiveStreamSubscribeError) => void;
     onEvent?: (payload: unknown) => void;
+    onGap?: (gap: LiveStreamGap) => void;
     topic: string;
 }
 ```
@@ -630,6 +640,7 @@ class LunoraClient {
     setAuthToken(token: string | null, subject: string | null): void;
     getAuthToken(): string | null;
     writeVersionStamp(): string | undefined;
+    persistenceEncryption(): PersistenceEncryption | undefined;
     isPersistedVersionStale(stamped: string | undefined): boolean;
     currentIdentity(): string | null;
     writeIdentityStamp(): string | null;
@@ -755,11 +766,16 @@ class LunoraClient {
     }): void;
     subscribe<F extends FunctionReference>(function_: F, args: ArgsOf<F>, callback: (data: ReturnOf<F>) => void, options?: {
         mirror?: boolean;
+        keepWarmMs?: number;
         onCheckpoint?: (watermark: SyncWatermark) => void;
         onError?: SubscriptionErrorCallback;
         onProvenance?: (provenance: QueryProvenance) => void;
         shardKey?: string;
         signal?: AbortSignal;
+    }): Unsubscribe;
+    preload<F extends FunctionReference>(function_: F, args: ArgsOf<F>, options?: {
+        keepWarmMs?: number;
+        shardKey?: string;
     }): Unsubscribe;
     subscribeShape(shape: {
         args?: Record<string, unknown>;
@@ -816,10 +832,13 @@ interface LunoraClientOptions {
     connectionContext?: Record<string, unknown>;
     connectTimeoutMs?: number;
     crossTabSync?: boolean;
+    encryption?: PersistenceEncryption;
     fetch?: typeof fetch;
     heartbeatIntervalMs?: number;
     hydrateOnStart?: boolean;
     localReplica?: LocalReplicaOptions;
+    keepWarmMs?: number;
+    maxWarmQueries?: number;
     offlineQueue?: OfflineQueueOptions;
     outbox?: OutboxSink;
     persistence?: false | PersistenceAdapter;
@@ -1026,6 +1045,7 @@ interface PersistedMutation {
     functionPath: string;
     id: string;
     identity?: string | null;
+    sealed?: SealedEnvelope;
     shardKey?: string;
     version?: string;
 }
@@ -1040,6 +1060,14 @@ interface PersistenceAdapter {
     load: () => Promise<PersistedMutation[]>;
     remove: (id: string) => Promise<void>;
     replace: (mutation: PersistedMutation) => Promise<void>;
+}
+```
+
+### `PersistenceEncryption` (interface)
+
+```ts
+interface PersistenceEncryption {
+    getKey: () => CryptoKey | Promise<CryptoKey>;
 }
 ```
 
@@ -1315,6 +1343,22 @@ interface SchedulerStatus {
 }
 ```
 
+### `SealScope` (type)
+
+```ts
+type SealScope = "mutation" | "outbox" | "query";
+```
+
+### `SealedEnvelope` (interface)
+
+```ts
+interface SealedEnvelope {
+    ct: string;
+    fmt: string;
+    iv: string;
+}
+```
+
 ### `ServerMessage` (type)
 
 ```ts
@@ -1432,6 +1476,7 @@ interface StreamIterable<T> extends AsyncIterable<T> {
 interface SubscribeLiveTopicOptions extends ConnectLiveStreamOptions {
     onError?: (error: LiveStreamSubscribeError) => void;
     onEvent?: (payload: unknown) => void;
+    onGap?: (gap: LiveStreamGap) => void;
     sessionKey?: string;
     topic: string;
     url: string;
@@ -1493,6 +1538,7 @@ interface SubscriptionState {
     readonly errorCallbacks: Set<SubscriptionErrorCallback>;
     readonly fn: FunctionReference;
     readonly id: string;
+    keepWarmMs?: number;
     lastMutationId?: number;
     lastValue: unknown;
     optimisticLayers: OptimisticLayer[];
@@ -1834,6 +1880,12 @@ const isRateLimitedError: (error: unknown) => error is Error & {
 };
 ```
 
+### `isSealedEnvelope` (const)
+
+```ts
+const isSealedEnvelope: (value: unknown) => value is SealedEnvelope;
+```
+
 ### `isUnauthorizedError` (const)
 
 ```ts
@@ -1857,6 +1909,12 @@ const liveTopicSubscription: <Payload>(client: {
 const maxSeq: (messages: ReadonlyArray<{
     seq: number;
 }>) => number;
+```
+
+### `openText` (const)
+
+```ts
+const openText: (key: CryptoKey, envelope: SealedEnvelope, scope: SealScope, storageKey: string, version: string | undefined) => Promise<string>;
 ```
 
 ### `preloadQuery` (const)
@@ -1883,6 +1941,18 @@ const queryCacheKey: (functionPath: string, argsKey: string, shardKey?: string) 
 
 ```ts
 const reconcileOptimistic: (optimistic: ReadonlyArray<OptimisticMessage>, durable: ReadonlyArray<ReconcileDurableMessage>) => OptimisticMessage[];
+```
+
+### `resolveEncryptionKey` (const)
+
+```ts
+const resolveEncryptionKey: (encryption: PersistenceEncryption) => Promise<CryptoKey>;
+```
+
+### `sealText` (const)
+
+```ts
+const sealText: (key: CryptoKey, plaintext: string, scope: SealScope, storageKey: string, version: string | undefined) => Promise<SealedEnvelope>;
 ```
 
 ### `setAuthTokenProvider` (const)
@@ -2547,6 +2617,7 @@ Re-exported from `@lunora/client` — signature tracked in that section.
 
 ```ts
 interface QuerySubscriptionOptions {
+    keepWarmMs?: number;
     shardKey?: string;
 }
 ```
@@ -3030,6 +3101,7 @@ type NullableTimestamp = null | number | string;
 
 ```ts
 interface OfflineQueueDeps {
+    encryption?: PersistenceEncryption;
     onEvict?: EvictHandler;
     onReplayingChange?: () => void;
     onSizeChange?: (size: number) => void;

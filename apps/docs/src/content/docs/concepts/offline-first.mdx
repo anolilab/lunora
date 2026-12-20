@@ -168,6 +168,77 @@ constructed and the event is not buffered, so register `onMutationSettled` in th
 place you create the client, not in a framework effect that runs after the first render: a
 listener added once hydrate has finished never hears about the write.
 
+## Encrypting what is stored
+
+Queued writes and cached reads sit in IndexedDB, AsyncStorage or `localStorage` as plain
+data: function names, arguments and query results, readable by anyone with the device profile on
+disk. Set `encryption` and the client stores ciphertext instead. You supply the key; Lunora never
+generates, stores or derives one.
+
+```ts
+new LunoraClient({
+    url,
+    encryption: {
+        // An AES-GCM CryptoKey (usages "encrypt" and "decrypt"): from a passkey-wrapped key, a
+        // platform keystore, a key derived from a user secret. Called once per hydrate and once
+        // per persisted write, never cached, so a rotated key applies to the next write.
+        getKey: async () => await loadKeyForSignedInUser(),
+    },
+});
+```
+
+The same option covers the offline write queue and the read cache, and a `@lunora/db` app that
+passes this client to `defineCollections` gets its durable outbox sealed with it. It does not cover
+the `@lunora/replica` SQLite mirror.
+
+**What is stored.** Each record is encrypted on its own with AES-GCM and a fresh random 96-bit IV,
+then authenticated: the ciphertext is bound to the key it is stored under, to which store it belongs
+to, and to its `persistenceVersion`, so a record copied to another key or relabelled with another
+version fails to open. Left readable: the write's id, its version stamp, the envelope (format marker,
+IV) and, for the read cache, the entry's timestamp (the LRU index orders by it) and a SHA-256 digest
+of its key. The function path, arguments, shard key, identity, client id and, for a cached read,
+the query key and value are inside the ciphertext. The digest is unkeyed, so it hides the key from a
+reader but lets someone who already guesses a function path and its arguments confirm the guess.
+Record counts and sizes remain visible.
+
+**What happens when a record does not open.** A rotated key, another user's key, a record altered on
+disk, a plaintext record written before you turned `encryption` on, a sealed record found after you
+turned it off, and a `getKey` that rejects all end the same way: the record is dropped, never
+replayed and never kept. A queued write settles as `rejected` with the code
+[`OFFLINE_DECRYPT_FAILED`](/docs/errors#offline_decrypt_failed) on `onMutationSettled` (and a
+`@lunora/db` write through `onWriteRejected`), with an empty function path and arguments for a sealed
+record, since those were inside the ciphertext. A cached read is not hydrated and refills from
+the socket. A write the key cannot seal is not persisted at all: the client never falls back to
+plaintext, and the write stays in the in-memory queue and is reported through `onPersistenceError`.
+Because a provider that is locked at boot drops every queued write, return a key only once it is
+available, or hold the client back until then.
+A `@lunora/db` write that the executor is still retrying keeps its stored row when the key stops opening
+it mid-session (a rotated key, a provider that rejects once); it is judged again on the next boot.
+
+Turning `encryption` on is a clean slate for what is already stored. Records written before it carry
+no envelope and are dropped on the first boot, reported as `OFFLINE_DECRYPT_FAILED`. Turning it off
+again does the same to sealed queue records and cached reads. A cached read that does not open is
+never served, and a delete the store refuses is retried on the next boot. Sealed `@lunora/db` rows
+stay in storage, which the executor warns about and never replays.
+
+**Identity.** Encryption sits under the identity fingerprint partitioning and does not replace it:
+signing out or changing user still clears the cache and refuses another user's queued write. On a
+profile several people share, return a key specific to the signed-in user, so one user's leftovers
+fail to open for the next and are dropped.
+
+**What it protects.** It protects against someone reading the stored data off the disk of a device
+without the key: a stolen laptop's profile directory, a backup, a forensic image. It does not protect
+against code running in your page or app, which can call `getKey` itself, nor against a device that
+is compromised while the key is held in memory. The key's strength is the strength of wherever you
+keep it.
+
+**Runtime.** It needs Web Crypto: `crypto.subtle` with AES-GCM and SHA-256, and
+`crypto.getRandomValues`. Node and Workers have them, and a browser has them in a secure context
+(HTTPS or `localhost`), so a page served over plain HTTP throws at construction. React Native's Hermes engine
+does not ship `crypto.subtle`, so a React Native app installs a Web Crypto implementation that provides
+AES-GCM and SHA-256 before it constructs the client. The client throws at construction when
+`encryption` is set and Web Crypto is missing, instead of persisting in the clear.
+
 ## Multiple tabs
 
 The durable outbox is shared across a profile's tabs. To avoid every tab
@@ -256,6 +327,30 @@ How the status moves:
 - It returns to `loading` when the value is dropped: a sign-out, an account switch, or a credential change that restarts the socket.
 - The React status is the client's own answer, not derived from the data `useQuery` returns, which comes through TanStack Query. A remount within TanStack's five-minute retention reads `loading` beside the retained data until the socket answers, and a value fetched over HTTP (no WebSocket, or a cross-tab follower) never leaves `loading`.
 - Paginated hooks and queries seeded from an SSR `Preloaded` token do not report provenance.
+
+## Keeping a query warm
+
+By default a live query is unsubscribed the moment its last consumer detaches, so leaving a screen and coming back shows `loading` (or `cached`) again and seeds from the network. Set `keepWarmMs` to hold the subscription, and its latest value, for a window after the last consumer leaves. A consumer that attaches inside the window is handed the held value at once with provenance `complete`, and no new `subscribe` frame is sent.
+
+```ts
+const client = new LunoraClient({ url, keepWarmMs: 30_000 });
+```
+
+Every adapter's live-query function takes the same `keepWarmMs` option to override the client's window for one query (`0` unsubscribes at once), and the longest window any consumer of the same query asked for wins:
+
+```tsx
+const messages = useQuery(api.messages.list, { channelId }, { keepWarmMs: 60_000 });
+```
+
+`client.preload(fn, args, options?)` subscribes with no consumer and holds the query for the window, so a route can warm its data on hover or intent. It returns a function that drops the query early. Without a `keepWarmMs` of its own or on the client it holds for 30 seconds. Until the server has answered, a consumer that arrives reads `loading`. This is a live subscription; `preloadQuery` (see the client package docs) is a one-shot server read that embeds a value in HTML, and the two do not share state.
+
+```tsx
+const client = useLunora();
+
+<Link to="/inbox" onMouseEnter={() => client.preload(api.messages.list, { channelId })} />;
+```
+
+A warm query still occupies one of its socket's subscription slots (a socket allows 32 in all), so the client holds at most `maxWarmQueries` per socket (default 8) and evicts the one that has been warm the longest first. It also gives a warm slot up before a new subscribe would be refused for want of one. A warm query is dropped when the identity changes, as a sign-in, sign-out or account switch, so it is never shown to another user, and every window is cleared when the client closes. The window defaults to `0`: a held subscription keeps its server work running, so it is opt-in. It applies to live queries only, not to paginated hooks, shapes or `@lunora/db` collections beyond the client's own default.
 
 ## Connection status UI
 

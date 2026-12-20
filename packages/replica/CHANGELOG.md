@@ -1,3 +1,7 @@
+## @lunora/replica [1.0.0-alpha.248](https://github.com/anolilab/lunora/compare/@lunora/replica@1.0.0-alpha.247...@lunora/replica@1.0.0-alpha.248) (2026-12-20)
+
+- feat(shard-engine)!: derive mask index fields from the writer's schema (#1980)
+
 ## @lunora/replica [1.0.0-alpha.247](https://github.com/anolilab/lunora/compare/@lunora/replica@1.0.0-alpha.246...@lunora/replica@1.0.0-alpha.247) (2026-12-20)
 
 - feat(replica): persist the local mirror per identity (#1982)

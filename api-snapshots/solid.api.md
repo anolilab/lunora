@@ -397,6 +397,7 @@ interface CreatePresenceResult<L extends ListPresentReference> {
 
 ```ts
 interface CreateQueryOptions {
+    keepWarmMs?: number;
     onError?: SubscriptionErrorCallback;
     shardKey?: string;
 }

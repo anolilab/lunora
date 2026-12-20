@@ -4012,6 +4012,12 @@ importers:
       '@lunora/do':
         specifier: workspace:*
         version: link:../do
+      '@lunora/notify':
+        specifier: workspace:*
+        version: link:../notify
+      '@lunora/observability':
+        specifier: workspace:*
+        version: link:../observability
       '@lunora/payment':
         specifier: workspace:*
         version: link:../payment

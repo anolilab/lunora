@@ -1,3 +1,11 @@
+## @lunora/platform-node [1.0.0-alpha.241](https://github.com/anolilab/lunora/compare/@lunora/platform-node@1.0.0-alpha.240...@lunora/platform-node@1.0.0-alpha.241) (2026-12-20)
+
+- feat(live): keep recent messages on opt-in topics (#1988)
+
+## @lunora/platform-node [1.0.0-alpha.240](https://github.com/anolilab/lunora/compare/@lunora/platform-node@1.0.0-alpha.239...@lunora/platform-node@1.0.0-alpha.240) (2026-12-20)
+
+- feat(do): evaluate alert rules on the shard alarm and list them in Studio (#1993)
+
 ## @lunora/platform-node [1.0.0-alpha.239](https://github.com/anolilab/lunora/compare/@lunora/platform-node@1.0.0-alpha.238...@lunora/platform-node@1.0.0-alpha.239) (2026-12-19)
 
 - feat(live)!: add ctx.live.revoke to end a user's open subscriptions (#1968)

@@ -4,18 +4,23 @@ import { describe, expect, it } from "vitest";
 import type { AlertFiring, AlertRule, ErrorRateAlertRule, IssueAlertRule, LatencyAlertRule } from "../../src/alerts";
 import {
     ALERT_DELIVERIES_TABLE,
+    ALERT_RULES_TABLE,
     ALERT_STATE_TABLE,
+    alertTablesExist,
+    closeRemovedAlertRules,
     deliverPendingAlerts,
     evaluateAlerts,
+    nextAlertDeliveryAt,
     readAlertDeliveries,
     readAlertStates,
+    registerAlertRules,
     requeueParkedAlertDeliveries,
     setAlertStatus,
     validateAlertRules,
 } from "../../src/alerts";
 import { recordFunctionMetric } from "../../src/function-metrics";
 import { readIssueStates, upsertIssueState } from "../../src/issue-state";
-import { appendRequestLogRows, buildRequestLogRow, REQUEST_LOG_TABLE } from "../../src/request-log";
+import { appendRequestLogRows, buildRequestLogRow, readErrorIssues, REQUEST_LOG_TABLE } from "../../src/request-log";
 import type { SqlHarness } from "../_helpers/sql-harness";
 
 const MINUTE = 60_000;
@@ -110,6 +115,26 @@ const runAlertsScenarios = (factory: () => SqlHarness): void => {
     });
 
     describe("error rate rule", () => {
+        it("stores the route a firing was queued with, and none when the caller names no route", () => {
+            expect.assertions(2);
+
+            const { close, sql } = createHarness();
+
+            try {
+                record(sql, T0, 20, 20);
+                evaluateAlerts(sql, [errorRate], T0 + MINUTE, () => [{ fingerprint: "f1", kind: "chat", name: "ops" }]);
+                record(sql, T0 + 2 * HOUR, 20, 20);
+                evaluateAlerts(sql, [errorRate], T0 + 2 * HOUR + MINUTE);
+
+                const [unrouted, routed] = readAlertDeliveries(sql);
+
+                expect(routed?.firing.channels).toStrictEqual([{ fingerprint: "f1", kind: "chat", name: "ops" }]);
+                expect(unrouted?.firing).not.toHaveProperty("channels");
+            } finally {
+                close();
+            }
+        });
+
         it("stays quiet under the minimum call floor, then fires once and respects the cooldown", () => {
             expect.assertions(6);
 
@@ -313,6 +338,76 @@ const runAlertsScenarios = (factory: () => SqlHarness): void => {
             }
         });
 
+        it("treats an issue first seen after the rule was registered as news even on the first evaluation", () => {
+            expect.assertions(3);
+
+            const { close, sql } = createHarness();
+
+            try {
+                logError(sql, T0 - MINUTE, "old failure");
+                registerAlertRules(sql, [issues], T0);
+                logError(sql, T0 + MINUTE, "first error since start", "posts:create");
+
+                // Registered at start, evaluated four minutes later: only what predates the start is backlog.
+                const firings = evaluateAlerts(sql, [issues], T0 + 5 * MINUTE);
+
+                expect(firings).toHaveLength(1);
+                expect(firings[0]).toMatchObject({ detail: expect.stringContaining("first error since start"), reason: "new" });
+                expect(readAlertStates(sql)).toHaveLength(1);
+            } finally {
+                close();
+            }
+        });
+
+        it("treats an issue that was resolved and came back before the rule existed as backlog", () => {
+            expect.assertions(3);
+
+            const { close, sql } = createHarness();
+
+            try {
+                logError(sql, T0 - 5 * MINUTE, "flaky upstream");
+
+                const [issue] = readErrorIssues(sql);
+
+                upsertIssueState(sql, issue!.hash, { status: "resolved" }, T0 - 4 * MINUTE);
+                // It errored again while nobody was listening: a regression, but one that predates the rule.
+                logError(sql, T0 - 2 * MINUTE, "flaky upstream");
+                registerAlertRules(sql, [issues], T0);
+
+                expect(evaluateAlerts(sql, [issues], T0 + MINUTE)).toHaveLength(0);
+
+                // The next error after the rule existed, on an Issue already seen, is still the same incident.
+                logError(sql, T0 + 2 * MINUTE, "flaky upstream");
+
+                expect(evaluateAlerts(sql, [issues], T0 + 3 * MINUTE)).toHaveLength(0);
+                expect(readAlertStates(sql)).toHaveLength(0);
+            } finally {
+                close();
+            }
+        });
+
+        it("notifies a regression whose first error predates the rule but whose latest error came after it", () => {
+            expect.assertions(2);
+
+            const { close, sql } = createHarness();
+
+            try {
+                logError(sql, T0 - 5 * MINUTE, "flaky upstream");
+
+                const [issue] = readErrorIssues(sql);
+
+                upsertIssueState(sql, issue!.hash, { status: "resolved" }, T0 - 4 * MINUTE);
+                registerAlertRules(sql, [issues], T0);
+                // Resolved before the rule existed, errored again after it: news, though the Issue's first error is older than the rule.
+                logError(sql, T0 + MINUTE, "flaky upstream");
+
+                expect(fired(evaluateAlerts(sql, [issues], T0 + 2 * MINUTE))).toStrictEqual(["issues:regressed"]);
+                expect(readAlertStates(sql)).toHaveLength(1);
+            } finally {
+                close();
+            }
+        });
+
         it("fires again when a resolved issue errors, and never for an ignored one", () => {
             expect.assertions(7);
 
@@ -349,12 +444,20 @@ const runAlertsScenarios = (factory: () => SqlHarness): void => {
             }
         });
 
-        it("refuses to change an incident the rule never saw", () => {
-            expect.assertions(2);
+        it("refuses to change an incident the rule never notified, including a silent baseline", () => {
+            expect.assertions(4);
 
             const { close, sql } = createHarness();
 
             try {
+                logError(sql, T0, "old failure one");
+                evaluateAlerts(sql, [issues], T0 + MINUTE);
+
+                const [baselined] = readErrorIssues(sql);
+
+                // The backlog issue has a bookkeeping row, but nothing was ever notified about it.
+                expect(setAlertStatus(sql, issues, baselined!.hash, "resolved", T0 + 2 * MINUTE, "alice")).toBe(false);
+                expect(readIssueStates(sql, [baselined!.hash]).size).toBe(0);
                 expect(setAlertStatus(sql, issues, "not-a-hash", "resolved", T0, "alice")).toBe(false);
                 expect(readIssueStates(sql, ["not-a-hash"]).size).toBe(0);
             } finally {
@@ -467,6 +570,78 @@ const runAlertsScenarios = (factory: () => SqlHarness): void => {
             }
         });
 
+        it("requeues at most one batch of parked firings, oldest first, and counts only the rows it changed", () => {
+            expect.assertions(6);
+
+            const { close, sql } = createHarness();
+
+            try {
+                // 105 parked firings and one delivered row, which a requeue must not touch.
+                readAlertDeliveries(sql);
+
+                for (let index = 0; index < 105; index += 1) {
+                    sql.exec(`INSERT INTO "${ALERT_DELIVERIES_TABLE}" (payload, next_attempt_at, attempts, parked) VALUES ('{}', ?, 8, 1)`, index);
+                }
+
+                sql.exec(`INSERT INTO "${ALERT_DELIVERIES_TABLE}" (payload, next_attempt_at, delivered_at) VALUES ('{}', 0, 1)`);
+
+                const parkedSeqs = (): number[] =>
+                    readAlertDeliveries(sql, 500)
+                        .filter((delivery) => delivery.parked)
+                        .map((delivery) => delivery.seq)
+                        .toSorted((left, right) => left - right);
+                const before = parkedSeqs();
+
+                expect(requeueParkedAlertDeliveries(sql, T0 + HOUR)).toBe(100);
+                // The oldest hundred went back with a fresh budget; the newest five and the delivered row were not touched.
+                expect(parkedSeqs()).toStrictEqual(before.slice(100));
+                expect(readAlertDeliveries(sql, 500).filter((delivery) => !delivery.parked && delivery.deliveredAt === undefined)).toHaveLength(100);
+                expect(readAlertDeliveries(sql, 500).filter((delivery) => delivery.attempts === 0 && delivery.deliveredAt === undefined)).toHaveLength(100);
+                expect(requeueParkedAlertDeliveries(sql, T0 + HOUR)).toBe(5);
+                expect(requeueParkedAlertDeliveries(sql, T0 + HOUR)).toBe(0);
+            } finally {
+                close();
+            }
+        });
+
+        it("stops before the next row once the caller is out of time, leaving the rest untouched and still due", async () => {
+            expect.assertions(4);
+
+            const { close, sql } = createHarness();
+
+            try {
+                const rules = Array.from({ length: 3 }, (_, index): ErrorRateAlertRule => {
+                    const path = `posts:list${String(index)}`;
+
+                    record(sql, T0, 20, 20, path);
+
+                    return { ...errorRate, name: `errors-${String(index)}`, path };
+                });
+
+                evaluateAlerts(sql, rules, T0 + MINUTE);
+
+                let sends = 0;
+
+                // Time runs out after the first row: one send, then no row is started.
+                const report = await deliverPendingAlerts(
+                    sql,
+                    async () => {
+                        sends += 1;
+                    },
+                    T0 + MINUTE,
+                    () => sends === 0,
+                );
+
+                expect(report).toStrictEqual({ delivered: 1, failed: 0, parked: 0 });
+                expect(readAlertDeliveries(sql).filter((delivery) => delivery.attempts === 0)).toHaveLength(2);
+                // Not started is not failed: no backoff, so the next pass finds them due at once.
+                expect(nextAlertDeliveryAt(sql)).toBe(T0 + MINUTE);
+                await expect(deliverPendingAlerts(sql, async () => {}, T0 + MINUTE)).resolves.toStrictEqual({ delivered: 2, failed: 0, parked: 0 });
+            } finally {
+                close();
+            }
+        });
+
         it("keeps a bounded sender error", async () => {
             expect.assertions(1);
 
@@ -510,6 +685,208 @@ const runAlertsScenarios = (factory: () => SqlHarness): void => {
                 evaluateAlerts(sql, [...rules, { ...errorRate, name: "one-more", path: "posts:list" }], T0 + 2 * MINUTE);
 
                 expect(countRows(sql, ALERT_DELIVERIES_TABLE)).toBe(500);
+            } finally {
+                close();
+            }
+        });
+    });
+
+    describe(nextAlertDeliveryAt, () => {
+        it("reports the earliest waiting row and nothing once delivered or parked", async () => {
+            expect.assertions(4);
+
+            const { close, sql } = createHarness();
+
+            try {
+                expect(nextAlertDeliveryAt(sql)).toBeUndefined();
+
+                record(sql, T0, 20, 20);
+                evaluateAlerts(sql, [errorRate], T0 + MINUTE);
+
+                expect(nextAlertDeliveryAt(sql)).toBe(T0 + MINUTE);
+
+                await deliverPendingAlerts(
+                    sql,
+                    async () => {
+                        throw new Error("down");
+                    },
+                    T0 + MINUTE,
+                );
+
+                // Backoff: the retry is the next wake.
+                expect(nextAlertDeliveryAt(sql)).toBe(T0 + MINUTE + 30_000);
+
+                await deliverPendingAlerts(sql, async () => {}, T0 + 2 * MINUTE);
+
+                expect(nextAlertDeliveryAt(sql)).toBeUndefined();
+            } finally {
+                close();
+            }
+        });
+    });
+
+    describe(closeRemovedAlertRules, () => {
+        const scoped: ErrorRateAlertRule = { ...errorRate, name: "scoped", path: "posts:list" };
+
+        /** Both rules fired once; only `errors` was delivered, the firing of `scoped` still waits for its retry. */
+        const firedAndPartlyDelivered = async (sql: SqlExec): Promise<void> => {
+            record(sql, T0, 20, 20);
+            evaluateAlerts(sql, [errorRate, scoped], T0 + MINUTE);
+            await deliverPendingAlerts(
+                sql,
+                async (firing) => {
+                    if (firing.ruleName === "scoped") {
+                        throw new Error("sink down");
+                    }
+                },
+                T0 + MINUTE,
+            );
+        };
+
+        it("closes the open incident of a rule that is no longer declared exactly once, and sends nothing for it", async () => {
+            expect.assertions(9);
+
+            const { close, sql } = createHarness();
+
+            try {
+                await firedAndPartlyDelivered(sql);
+
+                expect(closeRemovedAlertRules(sql, [errorRate], T0 + HOUR)).toBe(1);
+                expect(readAlertStates(sql).map((state) => `${state.ruleName}:${state.status}`)).toStrictEqual(["scoped:removed", "errors:firing"]);
+
+                const sent: string[] = [];
+
+                // The firing of the removed rule was still waiting for a retry; it is closed, not sent.
+                await expect(
+                    deliverPendingAlerts(
+                        sql,
+                        async (firing) => {
+                            sent.push(firing.ruleName);
+                        },
+                        T0 + 2 * HOUR,
+                    ),
+                ).resolves.toStrictEqual({
+                    delivered: 0,
+                    failed: 0,
+                    parked: 0,
+                });
+                expect(sent).toStrictEqual([]);
+                expect(nextAlertDeliveryAt(sql)).toBeUndefined();
+
+                const dropped = readAlertDeliveries(sql).find((delivery) => delivery.firing.ruleName === "scoped");
+
+                expect(dropped).toMatchObject({ dropped: true, parked: false });
+                expect(dropped).not.toHaveProperty("deliveredAt");
+
+                // A second pass finds nothing open: it closes nothing and rewrites nothing.
+                expect(closeRemovedAlertRules(sql, [errorRate], T0 + 3 * HOUR)).toBe(0);
+                expect(readAlertStates(sql).find((state) => state.ruleName === "scoped")?.updatedAt).toBe(T0 + HOUR);
+            } finally {
+                close();
+            }
+        });
+
+        it("drops a parked firing of a removed rule instead of leaving it to be requeued", async () => {
+            expect.assertions(3);
+
+            const { close, sql } = createHarness();
+
+            try {
+                await firedAndPartlyDelivered(sql);
+                sql.exec(`UPDATE "${ALERT_DELIVERIES_TABLE}" SET parked = 1 WHERE delivered_at IS NULL`);
+                closeRemovedAlertRules(sql, [errorRate], T0 + HOUR);
+
+                expect(requeueParkedAlertDeliveries(sql, T0 + 2 * HOUR)).toBe(0);
+                expect(readAlertDeliveries(sql).filter((delivery) => delivery.dropped)).toHaveLength(1);
+                // The delivered firing of a removed rule is history, not undelivered work.
+                expect(readAlertDeliveries(sql).filter((delivery) => delivery.deliveredAt !== undefined)).toHaveLength(1);
+            } finally {
+                close();
+            }
+        });
+
+        it("leaves incidents a person already closed alone until the retention window passes, then forgets them", async () => {
+            expect.assertions(4);
+
+            const { close, sql } = createHarness();
+
+            try {
+                await firedAndPartlyDelivered(sql);
+                setAlertStatus(sql, scoped, "posts:list", "resolved", T0 + 2 * MINUTE);
+                closeRemovedAlertRules(sql, [errorRate], T0 + HOUR);
+
+                // Resolved by a person: not re-labelled `removed`.
+                expect(readAlertStates(sql).find((state) => state.ruleName === "scoped")?.status).toBe("resolved");
+
+                closeRemovedAlertRules(sql, [], T0 + 29 * DAY);
+
+                expect(readAlertStates(sql).map((state) => state.ruleName)).toStrictEqual(["errors", "scoped"]);
+
+                closeRemovedAlertRules(sql, [], T0 + 31 * DAY);
+
+                // `errors` was closed as removed at T0 + 29 days, so it is still inside its own window.
+                expect(readAlertStates(sql).map((state) => `${state.ruleName}:${state.status}`)).toStrictEqual(["errors:removed"]);
+
+                closeRemovedAlertRules(sql, [], T0 + 61 * DAY);
+
+                expect(readAlertStates(sql)).toStrictEqual([]);
+            } finally {
+                close();
+            }
+        });
+
+        it("forgets what a removed issue rule had recorded silently, so adding it back baselines again", () => {
+            expect.assertions(3);
+
+            const { close, sql } = createHarness();
+
+            try {
+                logError(sql, T0 - HOUR, "old failure");
+                registerAlertRules(sql, [issues], T0);
+                evaluateAlerts(sql, [issues], T0 + MINUTE);
+
+                expect(stateRows(sql)).toBe(1);
+
+                closeRemovedAlertRules(sql, [], T0 + 2 * MINUTE);
+
+                expect(stateRows(sql)).toBe(0);
+                expect(countRows(sql, ALERT_RULES_TABLE)).toBe(0);
+            } finally {
+                close();
+            }
+        });
+
+        it("treats a rule that is declared again as new: its removed incident is dropped and the breach notifies", () => {
+            expect.assertions(3);
+
+            const { close, sql } = createHarness();
+
+            try {
+                record(sql, T0, 20, 20);
+                evaluateAlerts(sql, [errorRate], T0 + MINUTE);
+                closeRemovedAlertRules(sql, [], T0 + 2 * MINUTE);
+
+                expect(readAlertStates(sql)[0]?.status).toBe("removed");
+
+                closeRemovedAlertRules(sql, [errorRate], T0 + 3 * MINUTE);
+
+                expect(readAlertStates(sql)).toStrictEqual([]);
+                // Still breached, and a `removed` row left behind would have silenced it for the whole breach.
+                expect(fired(evaluateAlerts(sql, [errorRate], T0 + 4 * MINUTE))).toStrictEqual(["errors:breach"]);
+            } finally {
+                close();
+            }
+        });
+
+        it("creates nothing on a shard that never had alert tables", () => {
+            expect.assertions(3);
+
+            const { close, sql, statements } = spy();
+
+            try {
+                expect(closeRemovedAlertRules(sql, [], T0)).toBe(0);
+                expect(statements.every((statement) => /^\s*SELECT/iu.test(statement))).toBe(true);
+                expect(alertTablesExist(sql)).toBe(false);
             } finally {
                 close();
             }

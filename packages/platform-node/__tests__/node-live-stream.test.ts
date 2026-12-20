@@ -26,6 +26,17 @@ class LiveTestShardDO extends ShardDO {
     public handleRpc(functionPath: string): Promise<unknown> {
         return Promise.resolve({ functionPath });
     }
+
+    /** The declaration `defineLiveStream` would hand the shard: `kept` keeps its recent messages, every other topic nothing. */
+    // eslint-disable-next-line class-methods-use-this -- base-class override hook: the generated subclass returns its declared streams
+    protected override liveStreams() {
+        return {
+            feed: {
+                retention: (topic: string) => (topic === "kept" ? { maxAgeMs: 60_000, maxMessages: 10 } : undefined),
+                validatePublish: (_topic: string, payload: unknown): unknown => payload,
+            },
+        };
+    }
 }
 
 /** The slice of the injected HTTP context these routes use. */
@@ -167,6 +178,53 @@ describe("live topic streams on the node host", () => {
         }
 
         expect(received).toContain('event: live\ndata: {"topic":"news","data":{"headline":"hi"}}');
+
+        await reader.cancel();
+    });
+
+    it("replays a retained topic's messages, from this host's SQLite, to a subscriber that joins after they were published", async () => {
+        expect.assertions(3);
+
+        app = await startApp();
+
+        // Published while nobody follows the topic: only a retained topic keeps these.
+        for (const headline of ["first", "second"]) {
+            // eslint-disable-next-line no-await-in-loop -- the order of the two publishes is what the replay must keep
+            const published = await fetch(`${app.origin}/news/publish`, {
+                body: JSON.stringify({ data: { headline }, topic: "kept" }),
+                headers: { "content-type": "application/json" },
+                method: "POST",
+            });
+
+            expect(published.status).toBe(200);
+        }
+
+        const connect = await fetch(`${app.origin}/live/feed/connect`);
+        const connectionId = connect.headers.get("x-lunora-live-connection");
+        const reader = connect.body!.getReader();
+        const decoder = new TextDecoder();
+        let received = "";
+
+        await fetch(`${app.origin}/live/feed/control`, {
+            body: JSON.stringify({ action: "subscribe", connectionId, subscriptionId: "s1", topic: "kept" }),
+            headers: { "content-type": "application/json" },
+            method: "POST",
+        });
+
+        while (!received.includes("event: synced")) {
+            // eslint-disable-next-line no-await-in-loop -- each frame is read before the next is awaited
+            const { done, value } = await reader.read();
+
+            if (done) {
+                break;
+            }
+
+            received += decoder.decode(value, { stream: true });
+        }
+
+        const headlines = [...received.matchAll(/"headline":"(\w+)"/gu)].map((match) => match[1]);
+
+        expect(headlines).toStrictEqual(["first", "second"]);
 
         await reader.cancel();
     });

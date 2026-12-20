@@ -111,7 +111,7 @@ const useSubscription = <F extends FunctionReference>(
                     });
                 },
             },
-            { shardKey: options.shardKey },
+            { keepWarmMs: options.keepWarmMs, shardKey: options.shardKey },
         );
 
         return () => {
@@ -122,7 +122,7 @@ const useSubscription = <F extends FunctionReference>(
             // key would match it again (and it may predate a sign-out).
             setState(undefined);
         };
-    }, [client, function_.__lunoraRef, key, serialized, options.shardKey, skipped]);
+    }, [client, function_.__lunoraRef, key, serialized, options.keepWarmMs, options.shardKey, skipped]);
 
     return state?.client === client && state.key === key ? state.result : (EMPTY as UseSubscriptionResult<ReturnOf<F>>);
 };

@@ -13,6 +13,14 @@ import { subscribeReactiveArgs } from "./subscribe-reactive-args";
 import withSource from "./with-source";
 
 interface SubscriptionStoreOptions<S extends QuerySource = QuerySource> {
+    /**
+     * How long (ms) the query stays subscribed, holding its latest value, after the last consumer of
+     * it goes away. Attaching again inside the window shows the held value at once, as `complete`, with
+     * no new subscribe. Overrides the client's `keepWarmMs`; the longest window any consumer of the
+     * same query asked for wins. `0` unsubscribes at once.
+     */
+    keepWarmMs?: number;
+
     onError?: SubscriptionErrorCallback;
     shardKey?: string;
 
@@ -68,7 +76,7 @@ function subscription<F extends FunctionReference, S extends QuerySource = "netw
     const args = (hasExplicitClient ? argsOrOptions : functionOrArgs) as ReactiveArgs<F>;
     const options = (hasExplicitClient ? maybeOptions : (argsOrOptions as SubscriptionStoreOptions<S> | undefined)) ?? {};
 
-    const { shardKey, onError } = options;
+    const { keepWarmMs, shardKey, onError } = options;
 
     // A writable error store that the data store's start/stop callback pushes into.
     const errorStore = writable<Error | undefined>();
@@ -121,7 +129,7 @@ function subscription<F extends FunctionReference, S extends QuerySource = "netw
                         set(undefined);
                     },
                 },
-                { shardKey },
+                { keepWarmMs, shardKey },
             );
         };
 

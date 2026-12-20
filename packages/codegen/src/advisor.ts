@@ -1,4 +1,5 @@
 import type {
+    AdvisorAlerts,
     AdvisorExportSink,
     AdvisorGeoIndexUsage,
     AdvisorIndex,
@@ -42,6 +43,7 @@ import type {
     InsertWriteIR,
     KvKeyAccessIR,
     MailRecipientAccessIR,
+    MaskIndexFieldsIR,
     MaskProcedureIR,
     MaskStrategyIR,
     ModuleIR,
@@ -228,6 +230,7 @@ interface LintSchemaOptions {
     adminRoutes?: ReadonlyArray<AdminRouteIR>;
     aiRawRuns?: ReadonlyArray<AiRawRunIR>;
     aiToolSideEffects?: ReadonlyArray<AiToolSideEffectIR>;
+    alerts?: AdvisorAlerts;
     argumentDerivedFetches?: ReadonlyArray<ArgumentDerivedFetchIR>;
     argumentValidators?: ReadonlyArray<ArgumentValidatorIR>;
     authApiCalls?: ReadonlyArray<AuthApiCallIR>;
@@ -254,6 +257,7 @@ interface LintSchemaOptions {
     inserts?: ReadonlyArray<InsertWriteIR>;
     kvKeyAccesses?: ReadonlyArray<KvKeyAccessIR>;
     mailRecipientAccesses?: ReadonlyArray<MailRecipientAccessIR>;
+    maskIndexFields?: ReadonlyArray<MaskIndexFieldsIR>;
     maskProcedures?: ReadonlyArray<MaskProcedureIR>;
     maskStrategies?: ReadonlyArray<MaskStrategyIR>;
     modules?: ReadonlyArray<ModuleIR>;
@@ -328,7 +332,8 @@ const toAdvisorContext = (options: LintSchemaOptions): LintContext => {
  * feed `table_without_insert`, authApi calls feed `auth_api_call_without_headers`,
  * rls procedure snapshots feed `rls_uncovered_table`, mask procedure
  * snapshots feed `mask_uncovered_pii_column`, and per-column mask strategies
- * feed `mask_weak_hash_strategy_on_pii`; declared containers
+ * feed `mask_weak_hash_strategy_on_pii`, and each `mask(...)` call's `indexFields`
+ * feeds `mask_index_fields_undeclared`; declared containers
  * feed the `container_*` lints; declared workflows (with their durable step labels)
  * + `ctx.workflows.get(...)` call sites feed the `workflow_unused` /
  * `workflow_unknown_target` / duplicate-step-name lints; non-deterministic

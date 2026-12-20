@@ -18,6 +18,7 @@ import aiRawRunEscapeHatch from "./lints/static/ai-raw-run-escape-hatch";
 import aiRunWithoutLogging from "./lints/static/ai-run-without-logging";
 import aiToolSideEffectPromptInjection from "./lints/static/ai-tool-side-effect-prompt-injection";
 import aiUnboundedGenerationPublic from "./lints/static/ai-unbounded-generation-public";
+import alertRuleUnknownReference from "./lints/static/alert-rule-unknown-reference";
 import allowUnauthenticatedShardAccessEnabled from "./lints/static/allow-unauthenticated-shard-access-enabled";
 import authApiCallWithoutHeaders from "./lints/static/auth-api-call-without-headers";
 import authCsrfCheckDisabled from "./lints/static/auth-csrf-check-disabled";
@@ -66,6 +67,7 @@ import insertManyUnsafeUserData from "./lints/static/insert-many-unsafe-user-dat
 import kvUnscopedUserKeyIdor from "./lints/static/kv-unscoped-user-key-idor";
 import mailInboundDispatchWithoutVerify from "./lints/static/mail-inbound-dispatch-without-verify";
 import mailRecipientFromRequestInput from "./lints/static/mail-recipient-from-request-input";
+import maskIndexFieldsUndeclared from "./lints/static/mask-index-fields-undeclared";
 import maskUncoveredPiiColumn from "./lints/static/mask-uncovered-pii-column";
 import maskWeakHashStrategyOnPii from "./lints/static/mask-weak-hash-strategy-on-pii";
 import maskedRelationLeakViaWith from "./lints/static/masked-relation-leak-via-with";
@@ -140,6 +142,7 @@ export type { AdvisorAdminRoute } from "./admin-routes";
 export type { AnalyticsMetricsOptions, AnalyticsMetricsSource, AnalyticsRuntimeMetrics } from "./ae-metrics";
 export type { AdvisorAiRawRun } from "./ai-raw-runs";
 export type { AdvisorAiToolSideEffect } from "./ai-tool-side-effects";
+export type { AdvisorAlertRule, AdvisorAlerts } from "./alerts";
 export type { AdvisorArgumentDerivedFetch } from "./argument-derived-fetches";
 export type { AdvisorArgumentValidator } from "./argument-validators";
 export type { AdvisorAuthConfig } from "./auth-config";
@@ -178,6 +181,7 @@ export { default as aiRawRunEscapeHatch } from "./lints/static/ai-raw-run-escape
 export { default as aiRunWithoutLogging } from "./lints/static/ai-run-without-logging";
 export { default as aiToolSideEffectPromptInjection } from "./lints/static/ai-tool-side-effect-prompt-injection";
 export { default as aiUnboundedGenerationPublic } from "./lints/static/ai-unbounded-generation-public";
+export { default as alertRuleUnknownReference } from "./lints/static/alert-rule-unknown-reference";
 export { default as allowUnauthenticatedShardAccessEnabled } from "./lints/static/allow-unauthenticated-shard-access-enabled";
 export { default as authApiCallWithoutHeaders } from "./lints/static/auth-api-call-without-headers";
 export { default as authCsrfCheckDisabled } from "./lints/static/auth-csrf-check-disabled";
@@ -226,6 +230,7 @@ export { default as insertManyUnsafeUserData } from "./lints/static/insert-many-
 export { default as kvUnscopedUserKeyIdor } from "./lints/static/kv-unscoped-user-key-idor";
 export { default as mailInboundDispatchWithoutVerify } from "./lints/static/mail-inbound-dispatch-without-verify";
 export { default as mailRecipientFromRequestInput } from "./lints/static/mail-recipient-from-request-input";
+export { default as maskIndexFieldsUndeclared } from "./lints/static/mask-index-fields-undeclared";
 export { default as maskUncoveredPiiColumn } from "./lints/static/mask-uncovered-pii-column";
 export { default as maskWeakHashStrategyOnPii } from "./lints/static/mask-weak-hash-strategy-on-pii";
 export { default as maskedRelationLeakViaWith } from "./lints/static/masked-relation-leak-via-with";
@@ -296,6 +301,7 @@ export type { ScoreAdvisorOptions } from "./map/score-advisor";
 export { byCodepoint, MAP_VERSION, scoreAdvisor } from "./map/score-advisor";
 export { default as classifySensitivity } from "./map/sensitivity";
 export type { AdvisorMap, CheckResult, Coverage, Grade, MapSummary, ProcedureScore, ProjectScore, Sensitivity, SensitivityLevel } from "./map/types";
+export type { AdvisorMaskIndexFields } from "./mask-index-fields";
 export type { AdvisorMaskProcedure } from "./mask-procedures";
 export type { AdvisorMaskStrategy } from "./mask-strategies";
 export type { AdvisorMutatorDeclaration } from "./mutator-declarations";
@@ -367,6 +373,7 @@ export const STATIC_LINTS: ReadonlyArray<Lint> = [
     workflowUnused,
     queueDispatchCycle,
     queueWithoutDlq,
+    alertRuleUnknownReference,
     cronEveryMinute,
     topicTooManySubscriptions,
     filterOnPrimaryKey,
@@ -389,6 +396,7 @@ export const STATIC_LINTS: ReadonlyArray<Lint> = [
     rlsNotRequired,
     maskUncoveredPiiColumn,
     maskWeakHashStrategyOnPii,
+    maskIndexFieldsUndeclared,
     containerLongSleepAfter,
     containerOversizedInstance,
     containerPublicInternet,

@@ -9,6 +9,7 @@
 /** Identifier for each built-in studio tab. */
 type StudioTab =
     | "agents"
+    | "alerts"
     | "analytics"
     | "api"
     | "architecture"

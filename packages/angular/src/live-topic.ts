@@ -124,6 +124,9 @@ export const liveTopic = <Payload>(
                 error.set(undefined);
                 options.onEvent?.(payload as Payload);
             },
+            onGap: (gap) => {
+                options.onGap?.(gap);
+            },
         });
 
         registerCleanup(unsubscribe);

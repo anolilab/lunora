@@ -27,7 +27,7 @@ import type { UseQueryOptions } from "./types";
 const useSuspenseQuery = <F extends FunctionReference>(function_: F, args: ArgsOf<F>, options: UseQueryOptions = {}): ReturnOf<F> => {
     const client = useLunora();
     const queryClient = useLunoraQueryClient();
-    const { onError, shardKey } = options;
+    const { keepWarmMs, onError, shardKey } = options;
     const argsRecord = args as Record<string, unknown>;
     const argsKey = stableWireKey(argsRecord);
     const queryKey = lunoraQueryKeyFromArgsKey(function_.__lunoraRef, argsKey, shardKey);
@@ -65,7 +65,7 @@ const useSuspenseQuery = <F extends FunctionReference>(function_: F, args: ArgsO
     );
     /* eslint-enable @tanstack/query/exhaustive-deps */
 
-    useQuerySubscription({ args: argsRecord, argsKey, client, function_, onError, queryClient, queryKey, shardKey, skipped: false });
+    useQuerySubscription({ args: argsRecord, argsKey, client, function_, keepWarmMs, onError, queryClient, queryKey, shardKey, skipped: false });
 
     return data;
 };

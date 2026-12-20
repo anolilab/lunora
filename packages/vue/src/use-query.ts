@@ -142,7 +142,7 @@ export const useQuery = <F extends FunctionReference, S extends QuerySource = "n
                         data.value = undefined;
                     },
                 },
-                { shardKey: options.shardKey },
+                { keepWarmMs: options.keepWarmMs, shardKey: options.shardKey },
             );
 
             onCleanup(unsubscribe);
