@@ -22,14 +22,22 @@ const PATH = "posts:list";
 const issues: AlertRule = { kind: "issue", name: "new-errors", severity: "critical" };
 const errorRate: AlertRule = { kind: "errorRate", minCalls: 10, name: "error-spike", severity: "high", threshold: 0.5, windowMs: 5 * 60_000 };
 
+/**
+ * The revision of an incident as the shard's own table holds it, which is what a client names after reading it. Set per test, as it
+ * needs that test's storage; a request that names one itself (`revision` in its args, even `undefined`) is sent as written.
+ */
+const revisions = { of: (_rule: unknown, _subject: unknown): number => 0 };
+
 const adminRequest = (functionPath: string, args: Record<string, unknown>, token?: string): Request => {
+    const sent =
+        functionPath === ADMIN_FUNCTIONS.setAlertState && !("revision" in args) ? { ...args, revision: revisions.of(args["rule"], args["subject"]) } : args;
     const headers: Record<string, string> = { "content-type": "application/json" };
 
     if (token !== undefined) {
         headers.authorization = `Bearer ${token}`;
     }
 
-    return new Request("https://shard.internal/rpc", { body: JSON.stringify({ args, functionPath }), headers, method: "POST" });
+    return new Request("https://shard.internal/rpc", { body: JSON.stringify({ args: sent, functionPath }), headers, method: "POST" });
 };
 
 describe("alert admin RPCs", () => {
@@ -187,6 +195,18 @@ describe("alert admin RPCs", () => {
 
     beforeEach(() => {
         harness = createSqliteExec();
+        revisions.of = (rule, subject) => {
+            try {
+                const [row] = harness.raw(`SELECT updated_at FROM "${ALERT_STATE_TABLE}" WHERE rule_name = ? AND subject = ?`, rule, subject) as {
+                    updated_at: number;
+                }[];
+
+                return row?.updated_at ?? 0;
+            } catch {
+                // No alert table yet: nobody has read an incident.
+                return 0;
+            }
+        };
         issueWritesFail = false;
         vi.useFakeTimers({ toFake: ["Date"] });
         vi.setSystemTime(T0);
@@ -330,6 +350,62 @@ describe("alert admin RPCs", () => {
         expect(response.status).toBe(200);
         expect(triaged.find((issue) => issue.hash === hash)?.status).toBe("resolved");
         await expect(statusOf(shard, "new-errors", hash)).resolves.toBe("resolved");
+    });
+
+    describe("revision binding", () => {
+        it("refuses an action decided on an earlier revision with a conflict, writing, auditing and announcing nothing", async () => {
+            expect.assertions(5);
+
+            const { hash, shard } = await notifiedShard();
+            const seen = revisions.of("new-errors", hash);
+
+            // The incident moved on after the operator read it: every change to it, a clear included, moves `updated_at`.
+            harness.raw(`UPDATE "${ALERT_STATE_TABLE}" SET updated_at = ? WHERE rule_name = ? AND subject = ?`, seen + 5000, "new-errors", hash);
+            shard.changed.length = 0;
+
+            const response = await shard.fetch(
+                adminRequest(ADMIN_FUNCTIONS.setAlertState, { revision: seen, rule: "new-errors", status: "resolved", subject: hash }, ADMIN_TOKEN),
+            );
+            const { issues: triaged } = await adminResult<IssuesResult>(shard, ADMIN_FUNCTIONS.getIssues);
+
+            expect(response.status).toBe(409);
+            await expect(statusOf(shard, "new-errors", hash)).resolves.toBe("firing");
+            expect(triaged.find((issue) => issue.hash === hash)?.status).toBe("open");
+            expect(auditedOps()).toStrictEqual([]);
+            expect(shard.changed).toStrictEqual([]);
+        });
+
+        it("accepts the action once it names the revision that is there now", async () => {
+            expect.assertions(2);
+
+            const { shard } = await notifiedShard();
+            const response = await shard.fetch(
+                adminRequest(
+                    ADMIN_FUNCTIONS.setAlertState,
+                    { revision: revisions.of("error-spike", "*"), rule: "error-spike", status: "acked", subject: "*" },
+                    ADMIN_TOKEN,
+                ),
+            );
+
+            expect(response.status).toBe(200);
+            await expect(statusOf(shard, "error-spike", "*")).resolves.toBe("acked");
+        });
+
+        it.each([
+            { revision: undefined, label: "no revision" },
+            { revision: "1700000000000", label: "a revision that is not a number" },
+            { revision: Number.NaN, label: "a revision that is not finite" },
+        ])("refuses $label as a bad request", async ({ revision }) => {
+            expect.assertions(2);
+
+            const { shard } = await notifiedShard();
+            const response = await shard.fetch(
+                adminRequest(ADMIN_FUNCTIONS.setAlertState, { revision, rule: "error-spike", status: "acked", subject: "*" }, ADMIN_TOKEN),
+            );
+
+            expect(response.status).toBe(400);
+            await expect(statusOf(shard, "error-spike", "*")).resolves.toBe("firing");
+        });
     });
 
     describe("requeueParkedAlerts", () => {

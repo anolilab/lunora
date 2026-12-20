@@ -139,7 +139,8 @@ const AlertsPanel = ({ initialShardKey }: AlertsPanelProps): ReactElement => {
         setBusyKeys((previous) => new Set(previous).add(key));
 
         try {
-            await client.query(SET_ALERT_STATE, { rule: state.ruleName, status, subject: state.subject }, callOptions(shard));
+            // The revision on screen: if the incident changed since this read, the shard refuses rather than act on the newer state.
+            await client.query(SET_ALERT_STATE, { revision: state.updatedAt, rule: state.ruleName, status, subject: state.subject }, callOptions(shard));
         } catch (error_) {
             setActionErrors((previous) => new Map(previous).set(key, errorMessage(error_)));
         }

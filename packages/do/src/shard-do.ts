@@ -13342,12 +13342,14 @@ abstract class ShardDO {
      * Issues panel and the alert agree (see {@link setAlertStatus}); this is the one write that touches
      * both tables, and both are marked changed so a live Alerts or Issues view re-reads. The rule is
      * looked up by name in the app's declaration: a rule removed since the incident was notified
-     * answers 404, as does an incident this shard never notified (a baseline row is not one). Admin-gated
-     * by `handleAdminRpc`'s caller like the Issue triage writes. The two writes commit together or not
-     * at all, so a failed Issue write leaves the incident as it was.
+     * answers 404, as does an incident this shard never notified (a baseline row is not one). The
+     * request names the revision it read (`updatedAt`); an incident that changed since answers 409 and
+     * nothing is written, so a decision taken on an old state never lands on a newer one. Admin-gated
+     * by `handleAdminRpc`'s caller like the Issue triage writes. The two writes commit
+     * together or not at all, so a failed Issue write leaves the incident as it was.
      */
     private async handleSetAlertState(args: Record<string, unknown>): Promise<Response> {
-        const { rule: ruleName, status, subject, updatedBy } = parseAlertStateArguments(args);
+        const { revision, rule: ruleName, status, subject, updatedBy } = parseAlertStateArguments(args);
         const rule = this.alertsDefinition()?.rules.find((candidate) => candidate.name === ruleName);
 
         if (rule === undefined) {
@@ -13361,16 +13363,27 @@ abstract class ShardDO {
         // is no part of a dispatch's call chain, so it queues behind a mutation that is mid-transaction rather than failing as nested.
         // The answer is read inside it too: after the commit another writer may have moved the incident again, and a read then
         // runs outside the gate, which a node host refuses while a transaction is open.
-        const state = await this.runLocalTransaction(
+        const { state, written } = await this.runLocalTransaction(
             () => {
-                if (!setAlertStatus(sql, rule, subject, status, Date.now(), updatedBy)) {
-                    return undefined;
-                }
+                const result = setAlertStatus(sql, rule, subject, revision, status, Date.now(), updatedBy);
 
-                return readAlertStates(sql).find((candidate) => candidate.ruleName === ruleName && candidate.subject === subject);
+                return {
+                    state:
+                        result === "updated"
+                            ? readAlertStates(sql).find((candidate) => candidate.ruleName === ruleName && candidate.subject === subject)
+                            : undefined,
+                    written: result,
+                };
             },
             { independent: true },
         );
+
+        if (written === "stale") {
+            throw new LunoraError(
+                "CONFLICT",
+                `setAlertState: the incident of rule "${ruleName}" for "${subject}" changed since it was read; reload and decide again`,
+            );
+        }
 
         if (state === undefined) {
             throw new LunoraError("NOT_FOUND", `setAlertState: rule "${ruleName}" has no notified incident for "${subject}"`);

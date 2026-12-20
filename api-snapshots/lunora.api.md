@@ -3855,6 +3855,10 @@ Re-exported from `@lunora/observability` — signature tracked at its source.
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
+### `AlertStatusWrite` (type)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
 ### `AlertWebhookChannel` (interface)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
