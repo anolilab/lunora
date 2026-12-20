@@ -1306,6 +1306,37 @@ const runAlertsScenarios = (factory: () => SqlHarness): void => {
             }
         });
 
+        it("never records an incident as notified without queueing its delivery, so a storage fault costs a repeat and not the notification", () => {
+            expect.assertions(4);
+
+            const harness = createHarness();
+            let fault = true;
+            const sql: SqlExec = {
+                exec: <Row>(query: string, ...parameters: unknown[]) => {
+                    if (fault && query.includes(`INSERT INTO "${ALERT_DELIVERIES_TABLE}"`)) {
+                        throw new Error("storage fault");
+                    }
+
+                    return harness.sql.exec<Row>(query, ...parameters);
+                },
+            };
+
+            try {
+                record(harness.sql, T0, 20, 20);
+
+                expect(() => evaluateAlerts(sql, [errorRate], T0 + MINUTE)).toThrow("storage fault");
+                // The fault hit the outbox write: nothing says the incident was announced.
+                expect(readAlertStates(sql)).toHaveLength(0);
+
+                fault = false;
+
+                expect(fired(evaluateAlerts(sql, [errorRate], T0 + 2 * MINUTE))).toStrictEqual(["errors:breach"]);
+                expect(readAlertDeliveries(sql)).toHaveLength(1);
+            } finally {
+                harness.close();
+            }
+        });
+
         it("writes nothing when no rule matches", () => {
             expect.assertions(2);
 

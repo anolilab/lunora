@@ -388,6 +388,10 @@ const readRuleStates = (sql: SqlExec, ruleName: string, subjects: ReadonlyArray<
  * running total of notifications.
  */
 const recordFiring = (sql: SqlExec, firing: AlertFiring): void => {
+    // The outbox row first: two statements are not one transaction on every host, and a fault between them must cost a
+    // duplicate (the incident is not yet recorded, so the next evaluation fires it again), never the notification.
+    runSql(sql, `INSERT INTO "${ALERT_DELIVERIES_TABLE}" (payload, next_attempt_at) VALUES (?, ?)`, JSON.stringify(firing), firing.firedAt);
+
     runSql(
         sql,
         `INSERT INTO "${ALERT_STATE_TABLE}" (${STATE_COLUMNS}) VALUES (?, ?, 'firing', ?, ?, 1, ?, ?)
@@ -403,7 +407,6 @@ const recordFiring = (sql: SqlExec, firing: AlertFiring): void => {
         firing.reason === "reminder" ? 0 : 1,
     );
 
-    runSql(sql, `INSERT INTO "${ALERT_DELIVERIES_TABLE}" (payload, next_attempt_at) VALUES (?, ?)`, JSON.stringify(firing), firing.firedAt);
     runSql(
         sql,
         `DELETE FROM "${ALERT_DELIVERIES_TABLE}" WHERE seq <= (SELECT MAX(seq) - ? FROM "${ALERT_DELIVERIES_TABLE}") AND (delivered_at IS NOT NULL OR parked != ${String(DELIVERY_PENDING)})`,
