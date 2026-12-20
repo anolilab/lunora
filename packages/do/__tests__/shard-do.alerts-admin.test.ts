@@ -1,5 +1,6 @@
 import type { AlertRule, AlertsDefinition, AlertsResult, IssuesResult } from "@lunora/observability";
 import { ALERT_STATE_TABLE, appendRequestLogRows, buildRequestLogRow, defineAlerts, ISSUE_STATE_TABLE, recordFunctionMetric } from "@lunora/observability";
+import type { SqlExec } from "@lunora/shard-engine";
 import { ADMIN_FUNCTIONS, readAuditLog } from "@lunora/shard-engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -82,13 +83,44 @@ describe("alert admin RPCs", () => {
         }
     }
 
+    /** While set, a write to the Issue triage table fails: the second half of a resolve or reopen. */
+    let issueWritesFail: boolean;
+
     const stateOf = (): ShardDOState => {
+        const sql: SqlExec = {
+            exec: <Row>(query: string, ...parameters: unknown[]) => {
+                if (issueWritesFail && query.includes(`INSERT INTO "${ISSUE_STATE_TABLE}"`)) {
+                    throw new Error("issue table unavailable");
+                }
+
+                return harness.sql.exec<Row>(query, ...parameters);
+            },
+        };
+
         return {
             acceptWebSocket() {},
             getWebSockets() {
                 return [];
             },
-            storage: { sql: harness.sql as unknown as ShardDOState["storage"]["sql"] },
+            storage: {
+                sql: sql as unknown as ShardDOState["storage"]["sql"],
+                // The platform's atomic boundary, which the in-memory handle has no equivalent of: roll back when the closure throws.
+                transaction: async <T>(run: () => Promise<T>): Promise<T> => {
+                    harness.raw("BEGIN");
+
+                    try {
+                        const result = await run();
+
+                        harness.raw("COMMIT");
+
+                        return result;
+                    } catch (error) {
+                        harness.raw("ROLLBACK");
+
+                        throw error;
+                    }
+                },
+            } as unknown as ShardDOState["storage"],
         };
     };
 
@@ -141,6 +173,7 @@ describe("alert admin RPCs", () => {
 
     beforeEach(() => {
         harness = createSqliteExec();
+        issueWritesFail = false;
         vi.useFakeTimers({ toFake: ["Date"] });
         vi.setSystemTime(T0);
     });
@@ -283,6 +316,55 @@ describe("alert admin RPCs", () => {
         expect(response.status).toBe(200);
         expect(triaged.find((issue) => issue.hash === hash)?.status).toBe("resolved");
         await expect(statusOf(shard, "new-errors", hash)).resolves.toBe("resolved");
+    });
+
+    /** The `new-errors` incident's status and the status of the Issue it triages, as the admin reads report them. */
+    const incidentAndIssue = async (shard: AlertingShard, hash: string): Promise<{ incident: string | undefined; issue: string | undefined }> => {
+        const { issues: triaged } = await adminResult<IssuesResult>(shard, ADMIN_FUNCTIONS.getIssues);
+
+        return { incident: await statusOf(shard, "new-errors", hash), issue: triaged.find((issue) => issue.hash === hash)?.status };
+    };
+
+    const setNewErrors = async (shard: AlertingShard, hash: string, status: string): Promise<Response> =>
+        shard.fetch(adminRequest(ADMIN_FUNCTIONS.setAlertState, { rule: "new-errors", status, subject: hash }, ADMIN_TOKEN));
+
+    it("leaves the incident and its Issue as they were when the Issue write of a resolve fails", async () => {
+        expect.assertions(3);
+
+        const { hash, shard } = await notifiedShard();
+        const before = await incidentAndIssue(shard, hash);
+
+        issueWritesFail = true;
+
+        const response = await setNewErrors(shard, hash, "resolved");
+
+        issueWritesFail = false;
+
+        expect(response.ok).toBe(false);
+        // The incident and the Issue it triages move together or not at all.
+        await expect(incidentAndIssue(shard, hash)).resolves.toStrictEqual(before);
+        expect(auditedOps()).toStrictEqual([]);
+    });
+
+    it("leaves the incident and its Issue as they were when the Issue write of a reopen fails", async () => {
+        expect.assertions(3);
+
+        const { hash, shard } = await notifiedShard();
+
+        await setNewErrors(shard, hash, "resolved");
+
+        const before = await incidentAndIssue(shard, hash);
+
+        issueWritesFail = true;
+
+        const response = await setNewErrors(shard, hash, "firing");
+
+        issueWritesFail = false;
+
+        expect(response.ok).toBe(false);
+        await expect(incidentAndIssue(shard, hash)).resolves.toStrictEqual(before);
+        // Only the resolve that preceded it was audited.
+        expect(auditedOps()).toHaveLength(1);
     });
 
     it.each([

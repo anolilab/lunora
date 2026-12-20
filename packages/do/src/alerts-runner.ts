@@ -49,12 +49,16 @@ interface AlertsRunnerHost {
     sql: () => SqlExec;
 }
 
-/** Each part is percent-encoded: a rule name or subject can hold characters a header value cannot (anything above U+00FF throws), and `:` stays the separator. */
+/**
+ * Each part is percent-encoded: a rule name or subject can hold characters a header value cannot (anything above U+00FF
+ * throws), and `:` stays the separator. A lone surrogate is a valid string that `encodeURIComponent` refuses, so it is
+ * made well-formed first rather than failing every attempt for the rule.
+ */
 const keyFor = (shard: string, firing: AlertFiring, channel: string): string =>
-    [shard, firing.ruleName, firing.subject, String(firing.firedAt), channel].map((part) => encodeURIComponent(part)).join(":");
+    [shard, firing.ruleName, firing.subject, String(firing.firedAt), channel].map((part) => encodeURIComponent(part.toWellFormed())).join(":");
 
-/** One send through a channel; a refused receipt becomes a thrown error so the outbox retries it. */
-const sendThrough = async (notify: AlertNotifyLike, channel: AlertChannel, firing: AlertFiring, idempotencyKey: string, shard: string): Promise<void> => {
+/** One send through a channel; a refused receipt becomes a thrown error so the outbox retries it. Only a webhook carries the key, so only it computes one. */
+const sendThrough = async (notify: AlertNotifyLike, channel: AlertChannel, firing: AlertFiring, channelName: string, shard: string): Promise<void> => {
     const receipt =
         channel.kind === "chat"
             ? await notify.chat({
@@ -64,7 +68,7 @@ const sendThrough = async (notify: AlertNotifyLike, channel: AlertChannel, firin
               })
             : await notify.webhook({
                   body: { ...firing, shard },
-                  headers: { "idempotency-key": idempotencyKey },
+                  headers: { "idempotency-key": keyFor(shard, firing, channelName) },
                   ...(channel.url === undefined ? {} : { url: channel.url }),
               });
 
@@ -181,6 +185,8 @@ class AlertsRunner {
 
         this.ticking = true;
 
+        let evaluationFailure: { error: unknown } | undefined;
+
         try {
             const sql = this.host.sql();
 
@@ -195,8 +201,8 @@ class AlertsRunner {
                 } catch (error) {
                     // The host retries a throwing tier on its own schedule; that retry must still find the evaluation owed.
                     this.dirty = true;
-
-                    throw error;
+                    // Held, not thrown: what the outbox already owes does not depend on a fresh evaluation succeeding.
+                    evaluationFailure = { error };
                 }
             }
 
@@ -207,9 +213,13 @@ class AlertsRunner {
             }
 
             this.nextDeliveryAt = nextAlertDeliveryAt(sql);
-            this.polled = true;
+            this.polled = evaluationFailure === undefined;
         } finally {
             this.ticking = false;
+        }
+
+        if (evaluationFailure !== undefined) {
+            throw evaluationFailure.error;
         }
 
         // Activity that landed while this tick awaited its sends is owed its own evaluation.
@@ -292,7 +302,7 @@ class AlertsRunner {
             if (channel !== undefined) {
                 try {
                     // eslint-disable-next-line no-await-in-loop -- one channel at a time, in order: a sink that is down is not hit by a burst
-                    await sendThrough(notify, channel, firing, keyFor(shard, firing, name), shard);
+                    await sendThrough(notify, channel, firing, name, shard);
                 } catch (error) {
                     failures.push(`channel "${name}": ${error instanceof Error ? error.message : String(error)}`);
                 }

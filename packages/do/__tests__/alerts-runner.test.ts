@@ -281,6 +281,89 @@ describe("alerts alarm tier", () => {
         expect(key).toBe(`shard-a:latency-%F0%9F%94%A5:*:${String(clock)}:pager`);
     });
 
+    it("still delivers what is already queued while evaluation keeps failing, and reports the failure", async () => {
+        expect.assertions(4);
+
+        let failing = false;
+        const chat = vi.fn<AlertNotifyLike["chat"]>(async () => refused);
+        const notify: AlertNotifyLike = { chat, webhook: vi.fn<AlertNotifyLike["webhook"]>(async () => ok) };
+        const runner = new AlertsRunner({
+            active: () => true,
+            armAt: async () => {},
+            changed: () => {},
+            definition: () => definition([errorRate]),
+            flush: () => {},
+            notify: () => notify,
+            now: () => clock,
+            shardKey: () => "shard-a",
+            sql: () => {
+                return {
+                    exec: <Row>(query: string, ...parameters: unknown[]) => {
+                        if (failing && query.includes("SUM(calls)")) {
+                            throw new Error("persistent evaluation fault");
+                        }
+
+                        return harness.sql.exec<Row>(query, ...parameters);
+                    },
+                };
+            },
+        });
+
+        await runner.poll();
+        failedCalls();
+        runner.markActive();
+        clock = T0 + ALERTS_TICK_INTERVAL_MS;
+        // The firing is queued and its first send is refused, so a retry is owed.
+        await runner.poll();
+
+        expect(chat).toHaveBeenCalledTimes(1);
+
+        failing = true;
+        runner.markActive();
+        clock += 24 * 60 * MINUTE;
+
+        await expect(runner.poll()).rejects.toThrow("persistent evaluation fault");
+
+        // The retry is already durable; a fault in the evaluator must not hold it back.
+        expect(chat).toHaveBeenCalledTimes(2);
+
+        // And the evaluation is still owed on the next wake.
+        failing = false;
+        clock += MINUTE;
+
+        await expect(runner.poll()).resolves.toBeDefined();
+    });
+
+    it("sends to a chat channel for a rule name that cannot be percent-encoded", async () => {
+        expect.assertions(3);
+
+        const { chat, notify } = notifyFake();
+        // A lone surrogate is a valid JS string and makes `encodeURIComponent` throw; only a webhook header needs the key.
+        const loneSurrogate: AlertRule = { ...errorRate, name: "spike-\uD800" };
+        const runner = makeRunner(definition([loneSurrogate]), notify);
+
+        failedCalls();
+        clock = T0 + MINUTE;
+
+        await expect(runner.poll()).resolves.toBeUndefined();
+        expect(chat).toHaveBeenCalledTimes(1);
+        expect(readAlertDeliveries(harness.sql).every((delivery) => delivery.deliveredAt !== undefined)).toBe(true);
+    });
+
+    it("keeps a webhook idempotency key for a rule name that cannot be percent-encoded", async () => {
+        expect.assertions(2);
+
+        const { notify, webhook } = notifyFake();
+        const loneSurrogate: AlertRule = { ...errorRate, name: "spike-\uD800" };
+        const runner = makeRunner(definition([loneSurrogate], { pager: { kind: "webhook", url: "https://example.test/hook" } }), notify);
+
+        failedCalls();
+        clock = T0 + MINUTE;
+
+        await expect(runner.poll()).resolves.toBeUndefined();
+        expect(webhook.mock.calls[0]?.[0].headers?.["idempotency-key"]).toBe(`shard-a:spike-%EF%BF%BD:*:${String(clock)}:pager`);
+    });
+
     it("evaluates a latency rule before the samples that armed it leave a minimum-length window", async () => {
         expect.assertions(2);
 

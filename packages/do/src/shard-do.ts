@@ -3668,7 +3668,8 @@ abstract class ShardDO {
      */
     private readonly alertsRunner = new AlertsRunner({
         active: () => this.replica === undefined && this.remoteData === undefined,
-        armAt: async (atMs) => this.scheduleBootstrapPoll(atMs),
+        // Rethrown: the runner holds the wake as armed until told otherwise, so a refused arm must reach it to be retried.
+        armAt: async (atMs) => this.scheduleBootstrapPoll(atMs, true),
         changed: () => {
             this.recordChangedTable(ALERT_STATE_TABLE);
         },
@@ -13130,7 +13131,8 @@ abstract class ShardDO {
      * both tables, and both are marked changed so a live Alerts or Issues view re-reads. The rule is
      * looked up by name in the app's declaration: a rule removed since the incident was notified
      * answers 404, as does an incident this shard never notified (a baseline row is not one). Admin-gated
-     * by `handleAdminRpc`'s caller like the Issue triage writes.
+     * by `handleAdminRpc`'s caller like the Issue triage writes. The two writes commit together or not
+     * at all, so a failed Issue write leaves the incident as it was.
      */
     private async handleSetAlertState(args: Record<string, unknown>): Promise<Response> {
         const { rule: ruleName, status, subject, updatedBy } = parseAlertStateArguments(args);
@@ -13142,7 +13144,11 @@ abstract class ShardDO {
 
         const sql = this.shardHost.sql as unknown as SqlExec;
 
-        if (!setAlertStatus(sql, rule, subject, status, Date.now(), updatedBy)) {
+        // One boundary for both writes: an incident moved without the Issue it triages (or the reverse) is never persisted,
+        // because the evaluator reads the Issue's state to decide whether the next error is a regression.
+        const found = await this.runLocalTransaction(() => setAlertStatus(sql, rule, subject, status, Date.now(), updatedBy));
+
+        if (!found) {
             throw new LunoraError("NOT_FOUND", `setAlertState: rule "${ruleName}" has no notified incident for "${subject}"`);
         }
 
@@ -17706,23 +17712,23 @@ abstract class ShardDO {
      * sourced write, so counting those would spend the budget with no alarm armed.
      * `globalPollArmedAt` lives in memory, so an eviction-driven cold start still counts.
      */
-    private scheduleBootstrapPoll(atMs?: number): Promise<void> {
+    private scheduleBootstrapPoll(atMs?: number, rethrow = false): Promise<void> {
         const pendingAt = this.globalPollArmedAt;
         const now = Date.now();
         const target = atMs ?? now + ShardDO.GLOBAL_SHAPE_POLL_INTERVAL_MS;
 
         if (pendingAt !== undefined && pendingAt <= target) {
-            return this.scheduleGlobalPoll(target);
+            return this.scheduleGlobalPoll(target, rethrow);
         }
 
         // Floor-paced: checked against the window, never recorded. A tripped window still
         // refuses it, which is what stops an eviction-driven loop from re-arming through a
         // fresh instance. A TTL re-arm passes its own target and is paced the same way.
         if (!this.admitAlarmRearm(target, now, false)) {
-            return this.armRecoveryWake();
+            return this.armRecoveryWake(rethrow);
         }
 
-        return this.scheduleGlobalPoll(target);
+        return this.scheduleGlobalPoll(target, rethrow);
     }
 
     /**
@@ -17738,7 +17744,7 @@ abstract class ShardDO {
      * A slot time that is already past is the alarm that just fired, not a pending
      * one, so it does not count: skipping on it would leave the shard idle.
      */
-    private async armRecoveryWake(): Promise<void> {
+    private async armRecoveryWake(rethrow = false): Promise<void> {
         const now = Date.now();
         const target = recoveryWakeAt(now);
         const pending = await Promise.resolve(this.shardHost.alarms.get()).catch((): undefined => undefined);
@@ -17747,7 +17753,7 @@ abstract class ShardDO {
             return;
         }
 
-        await this.scheduleGlobalPoll(target);
+        await this.scheduleGlobalPoll(target, rethrow);
     }
 
     /**
