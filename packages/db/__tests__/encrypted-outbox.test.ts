@@ -266,6 +266,46 @@ describe("encrypted durable outbox", () => {
         await expect(adapter.get("tx:1")).resolves.toBe(JSON.stringify({ metadata: {} }));
     });
 
+    it("asks the key provider again after a listed row vanished and a lookup was rejected", async () => {
+        const key = await generateKey();
+        let locked = false;
+        const make = () =>
+            createEncryptedOutboxStorage({
+                encryption: {
+                    getKey: async () => {
+                        if (locked) {
+                            throw new Error("keystore locked");
+                        }
+
+                        return key;
+                    },
+                },
+                onUnreadable: () => undefined,
+            });
+        const { leaderElection, storage: adapter } = make();
+        const other = make().storage;
+        const value = JSON.stringify({ metadata: {} });
+
+        await adapter.set("tx:1", value);
+        await adapter.set("tx:2", value);
+        await leaderElection.requestLeadership();
+        await adapter.keys();
+
+        // Another tab sent tx:1 after this listing, so the read of it finds nothing.
+        await other.delete("tx:1");
+
+        await expect(adapter.get("tx:1")).resolves.toBeNull();
+
+        locked = true;
+        await adapter.get("tx:2");
+        locked = false;
+
+        // A row this tab never listed, read once the keystore is back: the earlier rejection must not be reused.
+        await other.set("tx:3", value);
+
+        await expect(adapter.get("tx:3")).resolves.toBe(value);
+    });
+
     it("makes a row deletable only in the listing taken after this tab became leader", async () => {
         const written = createEncryptedOutboxStorage({ encryption: { getKey: async () => generateKey() }, onUnreadable: () => undefined }).storage;
         const onUnreadable = vi.fn<(storageKey: string) => void>();

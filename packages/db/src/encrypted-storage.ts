@@ -249,13 +249,14 @@ const createEncryptedOutboxStorage = (hooks: EncryptedStorageHooks): EncryptedOu
         get: async (key) => {
             const target = await store();
             const raw = await target.get(key);
+            // Before the missing-row return: a listed row that vanished (another tab sent it) must leave the set
+            // too, or `open` never sees it empty and keeps a rejected key lookup cached after the keystore recovers.
+            const listed = unread.delete(key);
 
             if (raw === null) {
                 // eslint-disable-next-line unicorn/no-null -- the executor's StorageAdapter contract reports a missing row as `null`
                 return null;
             }
-
-            const listed = unread.delete(key);
 
             try {
                 return await open(key, raw);
