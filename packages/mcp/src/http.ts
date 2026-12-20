@@ -20,8 +20,8 @@ import { serveStateless } from "./serve-stateless";
 import type { LunoraMcpServerOptions } from "./server-options";
 import { resolveClient } from "./server-options";
 
-/** {@link createMcpFetchHandler} options: the server's, plus this transport's body limit. */
-export interface McpFetchHandlerOptions extends LunoraMcpServerOptions {
+/** {@link createMcpFetchHandler} options: the server's, plus this transport's body limit. No `elicitWrites`: a stateless request has no session to ask. */
+export interface McpFetchHandlerOptions extends Omit<LunoraMcpServerOptions, "elicitWrites"> {
     /**
      * Largest accepted request body, in bytes — enforced while the body streams
      * in, not after it is buffered. Defaults to `DEFAULT_MAX_REQUEST_BYTES`
@@ -53,7 +53,10 @@ export const createMcpFetchHandler = (options: McpFetchHandlerOptions): McpFetch
     return async (request: Request): Promise<Response> => {
         const { createLunoraMcpServer } = await import("./server");
 
-        return await serveStateless(await createLunoraMcpServer({ ...options, client }), request, { maxRequestBytes: options.maxRequestBytes });
+        // Forced off: a stateless request carries no session, so there is no client to ask, whatever `options` says.
+        return await serveStateless(await createLunoraMcpServer({ ...options, client, elicitWrites: false }), request, {
+            maxRequestBytes: options.maxRequestBytes,
+        });
     };
 };
 

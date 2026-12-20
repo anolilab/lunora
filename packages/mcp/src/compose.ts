@@ -15,14 +15,22 @@
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import type { CallToolResult, ListResourcesResult, ReadResourceResult } from "@modelcontextprotocol/sdk/types.js";
 
+import { humanApprovalFor } from "./elicitation";
 import loadMcpSdk from "./sdk";
 import { errorFromThrown, errorResult, withErrorShape } from "./tool-result";
 import type { ToolDefinition, ToolResult } from "./tool-types";
+import type { HumanApproval } from "./write-confirmation";
+
+/** What the server knows about one call, beyond its arguments. */
+interface McpToolContext {
+    /** Asks the person to approve a write. Present only on a session whose client can be asked (see `createToolServer`'s `elicitWrites`). */
+    approve?: HumanApproval;
+}
 
 /** A tool: what to advertise in `ListTools`, and what to run on `CallTool`. */
 interface McpTool {
     definition: ToolDefinition;
-    handle: (input: Record<string, unknown>) => Promise<ToolResult>;
+    handle: (input: Record<string, unknown>, context?: McpToolContext) => Promise<ToolResult>;
 }
 
 /** Name/version pair reported in the MCP `initialize` handshake. */
@@ -65,9 +73,17 @@ interface McpResourceProvider {
  *
  * Async because it loads the MCP SDK (see `./sdk`): building the server is what needs it, so a
  * module that only defines tools stays free of the SDK until the first server is built.
+ *
+ * `options.elicitWrites` hands each tool a `context.approve` when the connected client can be
+ * asked to approve a write; leave it off on a transport with no session.
  */
-// eslint-disable-next-line sonarjs/deprecation -- the SDK deprecates the low-level `Server` but sanctions it for advanced use; it serves our plain-JSON-Schema tools without McpServer's per-tool zod dependency
-const createToolServer = async (info: McpServerInfo, tools: ReadonlyArray<McpTool>, resources?: McpResourceProvider): Promise<Server> => {
+const createToolServer = async (
+    info: McpServerInfo,
+    tools: ReadonlyArray<McpTool>,
+    resources?: McpResourceProvider,
+    options: { elicitWrites?: boolean } = {},
+    // eslint-disable-next-line sonarjs/deprecation -- the SDK deprecates the low-level `Server` but sanctions it for advanced use; it serves our plain-JSON-Schema tools without McpServer's per-tool zod dependency
+): Promise<Server> => {
     const { CallToolRequestSchema, ListResourcesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema, Server } = await loadMcpSdk();
     const dispatch = new Map<string, McpTool>();
 
@@ -91,7 +107,7 @@ const createToolServer = async (info: McpServerInfo, tools: ReadonlyArray<McpToo
         return { tools: definitions };
     });
 
-    server.setRequestHandler(CallToolRequestSchema, async (request): Promise<CallToolResult> => {
+    server.setRequestHandler(CallToolRequestSchema, async (request, extra): Promise<CallToolResult> => {
         const { arguments: rawArguments, name } = request.params;
         const tool = dispatch.get(name);
 
@@ -103,7 +119,9 @@ const createToolServer = async (info: McpServerInfo, tools: ReadonlyArray<McpToo
             // ToolResult is structurally a CallToolResult; the assertion bridges
             // the SDK's open-ended index signature (passthrough zod schema),
             // which a closed interface can't satisfy by inference alone.
-            return await tool.handle(rawArguments ?? {});
+            const approve = humanApprovalFor(server, extra, options.elicitWrites === true);
+
+            return await (approve === undefined ? tool.handle(rawArguments ?? {}) : tool.handle(rawArguments ?? {}, { approve }));
         } catch (error: unknown) {
             return errorFromThrown(error);
         }
@@ -129,5 +147,5 @@ const createToolServer = async (info: McpServerInfo, tools: ReadonlyArray<McpToo
     return server;
 };
 
-export type { McpResourceProvider, McpResourceSummary, McpServerInfo, McpTool };
+export type { McpResourceProvider, McpResourceSummary, McpServerInfo, McpTool, McpToolContext };
 export { createToolServer };

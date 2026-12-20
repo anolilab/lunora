@@ -16,7 +16,7 @@
  */
 import type { SqlExec } from "@lunora/shard-engine";
 
-import { runSql } from "./run-sql";
+import { runSql, SQL_NULL } from "./run-sql";
 
 /** Reserved table holding one triage-state row per Issue fingerprint. Auto-hidden by the `__lunora` prefix. */
 const ISSUE_STATE_TABLE = "__lunora_issue_state__";
@@ -70,10 +70,6 @@ const ISSUE_STATUSES: ReadonlyArray<IssueStatus> = ["ignored", "open", "resolved
 
 /** The valid {@link IssueSeverity} values, for arg validation at the admin boundary. */
 const ISSUE_SEVERITIES: ReadonlyArray<IssueSeverity> = ["critical", "high", "low", "medium"];
-
-// SQL NULL is the correct bind for an absent/cleared column; the codebase otherwise avoids `null`.
-// eslint-disable-next-line unicorn/no-null -- see above
-const SQL_NULL = null;
 
 /** Coalesce an absent value to the SQL-NULL bind (a real `null` clear is preserved). */
 const orNull = <T>(value: null | T | undefined): null | T => value ?? SQL_NULL;

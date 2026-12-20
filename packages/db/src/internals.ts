@@ -89,6 +89,13 @@ interface WriteProvenance extends Record<string, unknown> {
     oneShot?: true;
     /** Captured, not re-read at replay: a queued write follows the shard it was made against even if the app reboots pointed at another. */
     shardKey?: string;
+
+    /**
+     * The client's `persistenceVersion` when the write was composed. A replay under a different one
+     * (or with none, once the client gates) is refused as `OFFLINE_VERSION_STALE`: the function it
+     * names may have changed shape since. Absent when the client does not gate by version.
+     */
+    version?: string;
 }
 
 /** The metadata an outbox-routed transaction carries so its replay can call `client.mutation`. */
@@ -344,6 +351,7 @@ const createExecutorOutboxSink = (executor: OutboxExecutor, options: ExecutorOut
                 identity: mutation.identity,
                 mutationId: mutation.mutationId,
                 shardKey: mutation.shardKey,
+                ...(mutation.version === undefined ? {} : { version: mutation.version }),
             };
 
             const carrier = outboxCarriers.get(executor);

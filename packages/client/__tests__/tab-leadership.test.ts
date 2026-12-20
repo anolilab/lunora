@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { ConnectionStatus } from "../src/connection-state";
+import { provenanceOf } from "../src/query-provenance";
 import type { ShapeSubscriptionState } from "../src/shape-state";
 import type { SubscriptionCallback, SubscriptionState, SyncWatermark } from "../src/subscription";
 import type { LeaderMirror, TabLeadershipHost } from "../src/tab-leadership";
@@ -62,6 +63,7 @@ const liveSubscription = (overrides: Partial<SubscriptionState> = {}): Subscript
         id: "s1",
         lastValue: undefined,
         optimisticLayers: [],
+        provenanceCallbacks: new Map(),
         serverBase: undefined,
         valueReceived: false,
         wireArgs: {},
@@ -369,6 +371,56 @@ describe("onFollowerSubscriptionData", () => {
         onFollowerSubscriptionData(host, "s1", [{ id: "b" }], 6, "e1", "subj:a");
 
         expect(state.serverClaims).toBeUndefined();
+    });
+
+    it("does not confirm the blank a leader posts when it retires the claims its values were read under", () => {
+        expect.assertions(3);
+
+        const state = liveSubscription({ confirmed: true, serverBase: [{ id: "a" }], serverBaseCommitted: true });
+        const { host } = fakeHost({ subscription: () => state });
+
+        onFollowerSubscriptionData(host, "s1", undefined, undefined, undefined, "subj:a", undefined, true);
+
+        expect(provenanceOf(state)).toStrictEqual({ status: "loading" });
+        expect(state.confirmed).toBe(false);
+        expect(state.serverBase).toBeUndefined();
+    });
+
+    it("never hands the replica a marked blank as a confirmed value, and still withdraws the value the subscribers hold", () => {
+        expect.assertions(4);
+
+        const state = liveSubscription({ confirmed: true, serverBase: [{ id: "a" }], serverBaseCommitted: true });
+        const { host } = fakeHost({ subscription: () => state });
+
+        onFollowerSubscriptionData(host, "s1", undefined, undefined, undefined, "subj:a", undefined, true);
+
+        expect(host.confirmed).not.toHaveBeenCalled();
+        expect(provenanceOf(state)).toStrictEqual({ status: "loading" });
+        expect(state.serverBase).toBeUndefined();
+        // The blank is still folded and the awaited answer judged, as before the replica was wired in.
+        expect(host.settleAwaitedAnswer).toHaveBeenCalledWith(state, true);
+    });
+
+    it("hands the replica a query result that is itself undefined, which no marker withdraws", () => {
+        expect.assertions(1);
+
+        const state = liveSubscription();
+        const { host } = fakeHost({ subscription: () => state });
+
+        onFollowerSubscriptionData(host, "s1", undefined, undefined, undefined, "subj:a");
+
+        expect(host.confirmed).toHaveBeenCalledTimes(1);
+    });
+
+    it("still confirms a query result that is itself undefined, with no cursor to tell it from a blank", () => {
+        expect.assertions(1);
+
+        const state = liveSubscription();
+        const { host } = fakeHost({ subscription: () => state });
+
+        onFollowerSubscriptionData(host, "s1", undefined, undefined, undefined, "subj:a");
+
+        expect(provenanceOf(state)).toStrictEqual({ status: "complete" });
     });
 
     describe("a follower's own claims", () => {

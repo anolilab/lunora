@@ -797,6 +797,31 @@ describe("httpStream", () => {
         }
     });
 
+    it("gives up after the reconnect ceiling when every attempt delivers only keepalive comments", async () => {
+        expect.assertions(2);
+
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+        try {
+            // A route that sends a keepalive and is then cut, every time: no frame ever carries an
+            // event, data or id, so nothing resets the attempt counter.
+            const { calls, fetchImpl } = fetchReturning(["retry: 1\n:ka\n\n"]);
+            const outcome = collect(httpStream(tokensRef, {}, { fetch: fetchImpl, reconnect: true })).catch((error_: unknown) => error_ as { code?: string });
+
+            await vi.advanceTimersByTimeAsync(1000);
+
+            // A pending marker rather than `await outcome`, so a reconnect loop that never ends fails
+            // this assertion instead of hanging the test.
+            const settled = await Promise.race([outcome, Promise.resolve("still reconnecting")]);
+
+            expect((settled as { code?: string }).code).toBe("HTTP_STREAM_INTERRUPTED");
+            // The first request plus the ten reconnects the ceiling allows.
+            expect(calls).toHaveLength(11);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it("does not reconnect by default — a bare EOF still fails once with HTTP_STREAM_INTERRUPTED", async () => {
         expect.assertions(2);
 

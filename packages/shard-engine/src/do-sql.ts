@@ -55,6 +55,25 @@ const DOC_COLUMN = "__doc__";
 const DOC_ORIGINALS_KEY = "__originals__";
 
 /**
+ * Suffix of the default-order index on a table. It is the only framework index on
+ * the table itself: the rank, geo, aggregate and search companions (`__rank_`,
+ * `__geo_`, `__agg_`, `__fts_`) index their own companion tables, so a lookup by
+ * `tbl_name` never sees them. A declared index named `_x` is `<table>__x`, which
+ * is why the exclusion is this exact name and not the whole `<table>__` prefix.
+ */
+const BY_CREATION_INDEX_SUFFIX = "__by_creation";
+
+/** Suffix of the framework index behind a `.ttl()` table's expiry sweep. */
+const TTL_INDEX_SUFFIX = "__ttl";
+
+/**
+ * Reserved table recording the secondary and `.unique()` indexes the migration pass created, by name. It decides which
+ * index the pass may drop: an index someone made by hand is not in it, however closely its name and SQL resemble ours.
+ * `name` compares case-insensitively because SQLite does for an index name.
+ */
+const INDEX_LEDGER_TABLE = "__lunora_framework_indexes";
+
+/**
  * Encode a document into the `__doc__` blob's on-disk string form.
  *
  * Two things happen, in this order.
@@ -445,12 +464,14 @@ const isFtsAvailable = (wrapper: SqlExec, existingFtsTable?: string): boolean =>
 };
 export { quoteIdentifier } from "../../../shared/quote-identifier";
 export {
+    BY_CREATION_INDEX_SUFFIX,
     decodeDocJson,
     decodeGroupKeyValue,
     DOC_COLUMN,
     DOC_ORIGINALS_KEY,
     encodeDocJson,
     geoTableName,
+    INDEX_LEDGER_TABLE,
     isFtsAvailable,
     jsonPath,
     jsonTypeGuard,
@@ -458,6 +479,7 @@ export {
     rowToDocument,
     tableColumns,
     tryRowToDocument,
+    TTL_INDEX_SUFFIX,
     unwrapSql,
     WRAPPED_SQL,
 };

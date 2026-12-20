@@ -139,6 +139,8 @@ Pass `{ shardKey }` in `options` to target a specific shard when the function is
 `.shardBy(...)`-partitioned. The subscription tears down when the owning reactive
 scope is disposed.
 
+`createQueryProvenance(fn, args)` returns an accessor that says whether the value `createQuery` shows is a saved copy from an earlier session (`cached`) or confirmed by the server this session (`complete`). See [Saved data and live data](/docs/concepts/offline-first#saved-data-and-live-data).
+
 ## Mutations
 
 `createMutation(fn)` returns a `MutationHandle` of accessors:

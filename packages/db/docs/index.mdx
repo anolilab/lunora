@@ -214,6 +214,10 @@ const db = defineCollections(client, defs, {
         // here too, with `code: "UNKNOWN_MUTATION_FN"`. So does one queued under a
         // user who is no longer signed in — identity is the trust boundary, so it
         // is dropped rather than replayed under whoever holds the bearer now.
+        // A write queued under another client `persistenceVersion` (or by a build
+        // that stamped none, once you set one) arrives with
+        // `code: "OFFLINE_VERSION_STALE"`: the function it names may have changed
+        // shape since, so it is dropped rather than replayed.
         // And so does a raw `client.mutation` write the outbox could not store
         // (storage quota at write time): no `code`, its function path as
         // `collection`, and its predicted value is taken back off the screen.

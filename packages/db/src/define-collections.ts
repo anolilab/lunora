@@ -208,6 +208,41 @@ const replayCredentialFor = (client: LunoraClient, meta: undefined | WriteProven
 };
 
 /**
+ * The version-gating methods of a `@lunora/client`, which an older release lacks while this package's
+ * declared range still admits it. Such a client does not gate by version: it stamps nothing and
+ * nothing it persisted is stale, so a missing method answers that instead of throwing a `TypeError`
+ * that the executor would retry forever.
+ */
+type VersionGating = Partial<Pick<LunoraClient, "isPersistedVersionStale" | "writeVersionStamp">>;
+
+const writeVersionStamp = (client: LunoraClient): string | undefined => (client as VersionGating).writeVersionStamp?.();
+
+const isPersistedVersionStale = (client: LunoraClient, stamped: string | undefined): boolean =>
+    (client as VersionGating).isPersistedVersionStale?.(stamped) ?? false;
+
+/**
+ * Refuse a persisted write stamped under a different `persistenceVersion`.
+ *
+ * A durable write outlives the deploy that queued it, and the function it names may have changed
+ * shape since: replaying it would send arguments the new schema never meant. It is dropped as a
+ * terminal verdict, so it reaches `onWriteRejected` and the optimistic row rolls back. A write with
+ * no stamp (queued by a build that did not stamp) counts as stale once the client gates by version.
+ * Checked before the identity verdict so a stale write after a reload is dropped, not parked behind
+ * "no identity yet".
+ */
+const assertVersionCurrent = (client: LunoraClient, meta: undefined | WriteProvenance): void => {
+    if (!isPersistedVersionStale(client, meta?.version)) {
+        return;
+    }
+
+    const error = new NonRetriableError("outbox write dropped: it was persisted under a different persistenceVersion");
+
+    (error as Error & { code?: string }).code = "OFFLINE_VERSION_STALE";
+
+    throw error;
+};
+
+/**
  * How long a write refused for its credential waits for a fresh token before it
  * is rejected. Long enough for an app to refresh when `onTokenExpired` fires;
  * short enough that an app which never refreshes learns the write failed, and
@@ -261,8 +296,10 @@ const holdGate = (hold: CredentialHold, token: null | string, now: number): "exp
 interface WriteRejectedEvent {
     /**
      * The machine-readable reason — the server's error `code` (e.g. `CONFLICT`,
-     * `FORBIDDEN`), or `UNKNOWN_MUTATION_FN` when the write referenced a collection
-     * that no longer exists (removed in a deploy). Mirrors the client's
+     * `FORBIDDEN`), `UNKNOWN_MUTATION_FN` when the write referenced a collection
+     * that no longer exists (removed in a deploy), or `OFFLINE_VERSION_STALE` when it was
+     * queued under a different client `persistenceVersion` (an unstamped write counts, once
+     * the client gates by version). Mirrors the client's
      * `MutationSettledEvent.code` so a consumer can branch on the verdict.
      */
     code?: string;
@@ -530,6 +567,8 @@ const defineCollections = <D extends Record<string, AnyDef>>(client: LunoraClien
                                 sendAndAwaitOutboxWrite(mutationId, async () => client.mutation(insert.mutation, insert.toArgs(row), { mutationId, shardKey })),
                             );
                         } else {
+                            assertVersionCurrent(client, meta);
+
                             // Re-checked per mutation, not once per transaction: a batched
                             // transaction awaits between its writes, which is exactly where a
                             // `setAuthToken` can slip in. Inside the try so the drop reaches
@@ -587,6 +626,8 @@ const defineCollections = <D extends Record<string, AnyDef>>(client: LunoraClien
         noteOutboxReplayStarted(meta);
 
         try {
+            assertVersionCurrent(client, meta);
+
             // Replay under the *original* idempotency key (not a fresh one), so a
             // committed-but-unacked write that the executor retries is deduped by the
             // server instead of applied twice.
@@ -706,12 +747,14 @@ const defineCollections = <D extends Record<string, AnyDef>>(client: LunoraClien
             // restored with it, so a replay after a reload still knows them.
             // Captured HERE, with identity and shard, because this is the composing
             // moment — see `WriteProvenance.baselineSeq`.
+            const version = writeVersionStamp(client);
             const metadata: WriteProvenance = {
                 baselineSeq: client.currentBaseline(shardKey),
                 identity: client.writeIdentityStamp(),
                 // Read in the same tick as `createOfflineTransaction`, which branches on it.
                 ...(executor.isOfflineEnabled ? {} : { oneShot: true }),
                 shardKey,
+                ...(version === undefined ? {} : { version }),
             };
             const offline = executor.createOfflineTransaction({ autoCommit: false, metadata, mutationFnName: name });
             const transaction = offline.mutate(() => {

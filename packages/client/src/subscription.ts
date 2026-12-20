@@ -1,7 +1,7 @@
 import type { LunoraErrorCodeInput } from "@lunora/errors";
 import { stableWireKey } from "@lunora/wire";
 
-import type { FunctionReference } from "./types";
+import type { FunctionReference, QueryProvenance } from "./types";
 
 export type SubscriptionCallback = (data: unknown) => void;
 
@@ -112,6 +112,12 @@ export interface SubscriptionState {
      */
     baseIncomplete?: boolean;
 
+    /**
+     * When the read-cache entry that seeded `serverBase` was written (epoch millis). Meaningful
+     * only while the value is unconfirmed; absent when nothing seeded it or the seed has no stamp.
+     */
+    cachedAt?: number;
+
     readonly callbacks: Set<SubscriptionCallback>;
 
     /**
@@ -128,6 +134,15 @@ export interface SubscriptionState {
      * `useQuery` consumers register nothing, leaving the set empty.
      */
     readonly checkpointCallbacks: Set<(watermark: SyncWatermark) => void>;
+
+    /**
+     * Whether a server frame has answered this subscription: a committed `data` frame (a polled
+     * or leader-relayed one included) or a `resume`. `ack` is no evidence, a bare `ack` and a
+     * mirrored `settled` set it without delivering anything. Not cleared by a plain reconnect,
+     * which only re-arms the subscribe. Read only while a value is held (`serverBase` says whether
+     * one is), so a blank need not clear it; a cache seed and a cold reconnect reset it.
+     */
+    confirmed?: boolean;
     /** Notified when the server rejects this subscription (e.g. admin auth). */
     readonly errorCallbacks: Set<SubscriptionErrorCallback>;
 
@@ -161,6 +176,12 @@ export interface SubscriptionState {
      * supersedes the run.
      */
     pendingDeltaRun?: { payload: unknown };
+
+    /** The last provenance emitted, so a listener hears only a change and a derivation can reuse the object. */
+    provenance?: QueryProvenance;
+
+    /** Listeners for {@link QueryProvenance}, one per `subscribe` that asked, each with the last status it was told. */
+    readonly provenanceCallbacks: Map<(provenance: QueryProvenance) => void, QueryProvenance | undefined>;
 
     /**
      * The refusal the server answered this subscription with, handed to a subscriber

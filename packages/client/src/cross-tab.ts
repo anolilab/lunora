@@ -85,7 +85,7 @@ interface TabCoordinatorOptions {
      * `onConnectionStatus`'s docblock for the full rationale and the
      * absent-field mixed-version rule — identical here).
      */
-    onSubscriptionData?: (key: string, data: unknown, cursor?: number, epoch?: string, identity?: string | null, claims?: string) => void;
+    onSubscriptionData?: (key: string, data: unknown, cursor?: number, epoch?: string, identity?: string | null, claims?: string, blank?: boolean) => void;
     onSubscriptionError?: (key: string, error: SubscriptionError, identity?: string | null, claims?: string) => void;
 
     /**
@@ -133,6 +133,7 @@ type WsFollowerMessage =
  * as it lands, as before.
  */
 type SubscriptionDataMessage = {
+    blank?: true;
     claims?: string;
     cursor?: number;
     data: unknown;
@@ -216,7 +217,7 @@ class TabCoordinator {
     private readonly onStopBeingLeader: (() => void) | undefined;
     private readonly onConnectionStatus: ((status: ConnectionStatus, identity?: string | null, shards?: Record<string, ConnectionStatus>) => void) | undefined;
     private readonly onSubscriptionData:
-        | ((key: string, data: unknown, cursor?: number, epoch?: string, identity?: string | null, claims?: string) => void)
+        | ((key: string, data: unknown, cursor?: number, epoch?: string, identity?: string | null, claims?: string, blank?: boolean) => void)
         | undefined;
     private readonly onLeaderClaimAnswered: (() => void) | undefined;
     private readonly onSubscriptionError: ((key: string, error: SubscriptionError, identity?: string | null, claims?: string) => void) | undefined;
@@ -394,8 +395,19 @@ class TabCoordinator {
      * (see the `onSubscriptionData` docblock); spread-included whenever
      * supplied, since a fixed leader always knows its own identity (never
      * omits it) and `null` must round-trip distinctly from "field absent".
+     *
+     * `blank` marks the leader withdrawing what the follower holds (no value, no cursor), as against a
+     * query result that is itself `undefined`: only the latter is an answer.
      */
-    public broadcastSubscriptionData(key: string, data: unknown, cursor?: number, epoch?: string, identity?: string | null, claims?: string): void {
+    public broadcastSubscriptionData(
+        key: string,
+        data: unknown,
+        cursor?: number,
+        epoch?: string,
+        identity?: string | null,
+        claims?: string,
+        blank?: boolean,
+    ): void {
         if (!this.leader) {
             return;
         }
@@ -415,6 +427,7 @@ class TabCoordinator {
             ...(epoch === undefined ? {} : { epoch }),
             ...(identity === undefined ? {} : { identity }),
             ...(claims === undefined ? {} : { claims }),
+            ...(blank === true && { blank }),
         });
     }
 
@@ -563,7 +576,7 @@ class TabCoordinator {
         withDeferredNotifications(
             () => {
                 for (const frame of held) {
-                    this.onSubscriptionData?.(frame.key, frame.data, frame.cursor, frame.epoch, frame.identity, frame.claims);
+                    this.onSubscriptionData?.(frame.key, frame.data, frame.cursor, frame.epoch, frame.identity, frame.claims, frame.blank);
                 }
             },
             () => this.running,

@@ -368,6 +368,27 @@ read cache, capped at `maxEntries` rows. It does not survive a reload.
 read cache stored in the `lunora-query-cache` IndexedDB database. It throws when no
 `IDBFactory` exists, so use `createInMemoryQueryCache` outside a browser.
 
+### `QueryProvenance`
+
+**Type:** `{ status: "loading" } | { status: "cached"; cachedAt?: number } | { status: "complete" }`.
+Where a live query's value came from: nothing held yet, a saved copy from the
+durable read cache that no server frame has confirmed (`cachedAt` is when the cache
+entry was written, in epoch milliseconds), or a value a server frame answered this
+session. Pass `onProvenance` in the options of `client.subscribe` to receive it:
+the callback runs once on attach with the current answer, then on every change.
+`client.peekQueryProvenance(functionPath, args, shardKey?)` reads the answer
+without subscribing. The status describes the value, not the connection: a
+reconnect leaves `complete` in place, and it returns to `loading` only when the
+value is dropped (a credential change or an account switch).
+
+```ts
+client.subscribe(api.messages.list, { channelId }, render, {
+    onProvenance: (provenance) => {
+        showSavedCopyBanner(provenance.status === "cached");
+    },
+});
+```
+
 ### `subscribeLiveTopic(options)`
 
 **Type:** `(options: SubscribeLiveTopicOptions) => () => void`. Follows a live topic
@@ -380,6 +401,14 @@ unsubscribe closes the connection.
 route as an async iterable. The iterable ends when the server sends
 `event: complete`. An `event: error` frame, or a transport failure, rejects the
 next `next()` call. Call `.cancel()`, or abort `options.signal`, to stop the fetch.
+
+A connection that delivers nothing, keepalive comments included, for
+`options.idleTimeoutMs` fails with a retryable `STREAM_IDLE` (`error.data.retryable`),
+or reopens when `options.reconnect` is set. It defaults to 75 seconds, three of the
+route's 25 second keepalive intervals. Pass `0` to turn the bound off for a route that
+sends no keepalive. A runtime whose `fetch` has no `response.body` reads the payload with
+one `text()` call, so the bound does not apply there. `client.httpStream` and the React
+`useHttpStream` hook take the same `idleTimeoutMs` option.
 
 ### `getIdentityStore(client)`
 
