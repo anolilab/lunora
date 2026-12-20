@@ -13174,7 +13174,7 @@ abstract class ShardDO {
      * The answer counts the rows the update changed, not the rows that were parked. The alert tier is woken
      * for them (its next-due time lives in memory), the table is marked changed so a live Alerts view
      * re-reads, and the audit entry records who asked (the admin token's name, `root` for the environment bearer,
-     * plus `updatedBy` when given) only when something was requeued. Admin-gated by `handleAdminRpc`'s caller like the other alert write.
+     * plus `updatedBy` when given) only when something was requeued. Admin-gated like the other alert write.
      */
     private async handleRequeueParkedAlerts(args: Record<string, unknown>): Promise<Response> {
         // A shard that never had alert rules has no tables, and asking to requeue must not create them.
