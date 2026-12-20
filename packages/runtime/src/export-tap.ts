@@ -368,12 +368,7 @@ const matchesWebhookFilter = (change: ExportChange, filter: WebhookExportFilter)
     return change.op === "upsert" ? filter.actions.includes("insert") || filter.actions.includes("update") : filter.actions.includes(change.op);
 };
 
-/**
- * Canonical, order-independent text for a filter, so the same subscription always yields the same identity.
- * Entries are percent-encoded (a table name may contain `,` or `;`, which would otherwise make two different
- * subscriptions spell the same text, and a header value must stay ASCII) and sorted by code unit rather than
- * by locale, so every runtime agrees on the order.
- */
+/** Orders by UTF-16 code unit; `localeCompare` would differ between runtimes. */
 const byCodeUnit = (a: string, b: string): number => {
     if (a === b) {
         return 0;
@@ -382,6 +377,12 @@ const byCodeUnit = (a: string, b: string): number => {
     return a < b ? -1 : 1;
 };
 
+/**
+ * Canonical, order-independent text for a filter, so the same subscription always yields the same identity.
+ * Entries are percent-encoded (a table name may contain `,` or `;`, which would otherwise make two different
+ * subscriptions spell the same text, and a header value must stay ASCII) and sorted by code unit rather than
+ * by locale, so every runtime agrees on the order.
+ */
 const webhookFilterId = (filter: WebhookExportFilter): string => {
     const list = (values: ReadonlyArray<string> | undefined): string =>
         values
