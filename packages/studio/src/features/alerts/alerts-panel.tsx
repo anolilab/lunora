@@ -25,8 +25,8 @@ interface AlertsPanelProps {
 /** Pre-resolved admin ref for the one write (module-level so it is stable across renders). */
 const SET_ALERT_STATE = adminRef(ADMIN_FUNCTIONS.setAlertState);
 
-/** The key one incident is busy under: a rule name can repeat across subjects, a subject across rules. */
-const incidentKey = (ruleName: string, subject: string): string => `${ruleName}\u0000${subject}`;
+/** The key one incident is busy under: its shard too, since several shards can hold an incident of the same rule and subject. */
+const incidentKey = (shard: string, ruleName: string, subject: string): string => `${shard}\u0000${ruleName}\u0000${subject}`;
 
 /** Coerce a (possibly partial) `getAlerts` result: a payload that predates a field yields empty lists, not `undefined` rows. */
 const alertsOf = (result: AlertsResult | undefined): AlertsResult => {
@@ -95,7 +95,7 @@ const AlertsPanel = ({ initialShardKey }: AlertsPanelProps): ReactElement => {
     const client = useStudioClient();
 
     const { queryShardKey, setShardKey, shardKey } = useShardKey(initialShardKey);
-    // Busy and error state are keyed by incident, not global, so two overlapping writes disable only their own row.
+    // Busy and error state are keyed by shard and incident, not global, so two overlapping writes disable only their own row.
     const [busyKeys, setBusyKeys] = useState<ReadonlySet<string>>(() => new Set<string>());
     const [actionErrors, setActionErrors] = useState<ReadonlyMap<string, string>>(() => new Map<string, string>());
 
@@ -107,7 +107,9 @@ const AlertsPanel = ({ initialShardKey }: AlertsPanelProps): ReactElement => {
 
     /** Put one incident in a new state. The busy flag clears when the write settles; the live read shows the result. */
     const setState = async (state: AlertState, status: SettableAlertStatus): Promise<void> => {
-        const key = incidentKey(state.ruleName, state.subject);
+        // The shard the write goes to, fixed now: the input may move on before it settles.
+        const shard = queryShardKey;
+        const key = incidentKey(shard, state.ruleName, state.subject);
 
         setActionErrors((previous) => {
             if (!previous.has(key)) {
@@ -123,7 +125,7 @@ const AlertsPanel = ({ initialShardKey }: AlertsPanelProps): ReactElement => {
         setBusyKeys((previous) => new Set(previous).add(key));
 
         try {
-            await client.query(SET_ALERT_STATE, { rule: state.ruleName, status, subject: state.subject }, callOptions(queryShardKey));
+            await client.query(SET_ALERT_STATE, { rule: state.ruleName, status, subject: state.subject }, callOptions(shard));
         } catch (error_) {
             setActionErrors((previous) => new Map(previous).set(key, errorMessage(error_)));
         }
@@ -156,7 +158,7 @@ const AlertsPanel = ({ initialShardKey }: AlertsPanelProps): ReactElement => {
                 )}
             </p>
 
-            {loaded && rules.length === 0 ? (
+            {loaded && rules.length === 0 && states.length === 0 && deliveries.length === 0 ? (
                 <EmptyState
                     description={t("Declare rules with defineAlerts in lunora/alerts.ts to be told about new errors, error-rate spikes and slow functions.")}
                     testId="alerts-empty"
@@ -218,7 +220,7 @@ const AlertsPanel = ({ initialShardKey }: AlertsPanelProps): ReactElement => {
                                         </TableHeader>
                                         <TableBody>
                                             {states.map((state) => {
-                                                const key = incidentKey(state.ruleName, state.subject);
+                                                const key = incidentKey(queryShardKey, state.ruleName, state.subject);
                                                 const busy = busyKeys.has(key);
                                                 const rowError = actionErrors.get(key);
                                                 // An incident of a rule that is no longer declared can only be read: the write needs the rule.
