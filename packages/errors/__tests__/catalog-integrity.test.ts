@@ -124,7 +124,9 @@ describe("error catalog integrity", () => {
         // A persisted write may already have committed: a direct send whose response was lost is queued again under the same id.
         expect.assertions(1);
 
-        const claims = ["OFFLINE_VERSION_STALE"].filter((code) => /never sent/iu.test(flattenHint(ERROR_HINTS[code as keyof typeof ERROR_HINTS])));
+        const claims = ["OFFLINE_DECRYPT_FAILED", "OFFLINE_VERSION_STALE"].filter((code) =>
+            /never sent/iu.test(flattenHint(ERROR_HINTS[code as keyof typeof ERROR_HINTS])),
+        );
 
         expect(claims).toStrictEqual([]);
     });
