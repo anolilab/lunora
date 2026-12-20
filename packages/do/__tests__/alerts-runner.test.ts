@@ -35,10 +35,17 @@ describe("alerts alarm tier", () => {
     /** Every statement the runner ran, so an idle tick can be shown to run none. */
     let statements: string[];
 
+    /** A storage fault: any statement matching it throws until the test clears it. */
+    let fault: RegExp | undefined;
+
     const spySql = (): SqlExec => {
         return {
             exec: <Row>(query: string, ...parameters: unknown[]) => {
                 statements.push(query);
+
+                if (fault?.test(query) === true) {
+                    throw new Error("storage fault");
+                }
 
                 return harness.sql.exec<Row>(query, ...parameters);
             },
@@ -90,6 +97,7 @@ describe("alerts alarm tier", () => {
         changes = 0;
         statements = [];
         timers = [];
+        fault = undefined;
     });
 
     afterEach(() => {
@@ -942,6 +950,58 @@ describe("alerts alarm tier", () => {
         expect(chat).toHaveBeenCalledTimes(1);
         expect(chat.mock.calls[0]?.[0]).toMatchObject({ text: expect.stringContaining("brand new failure") });
         expect(chat.mock.calls[0]?.[0]).not.toMatchObject({ text: expect.stringContaining("old failure") });
+    });
+
+    it("registers an issue rule on the next tick after the start-up registration failed, keeping the original start time", async () => {
+        expect.assertions(4);
+
+        const { chat, notify } = notifyFake();
+        const runner = makeRunner(definition([issues]), notify);
+
+        fault = /INSERT OR IGNORE INTO/;
+
+        expect(() => {
+            runner.register();
+        }).toThrow("storage fault");
+
+        // Storage recovers; the shard has been serving requests, and its first error is logged before any evaluation.
+        fault = undefined;
+        clock = T0 + MINUTE;
+        appendRequestLogRows(harness.sql, [
+            buildRequestLogRow({ durationMs: 1, errorMessage: "first failure after start", functionPath: "posts:create", outcome: "error", ts: clock }),
+        ]);
+        runner.markActive();
+        clock += ALERTS_TICK_INTERVAL_MS;
+        await runner.poll();
+
+        expect(chat).toHaveBeenCalledTimes(1);
+        expect(chat.mock.calls[0]?.[0]).toMatchObject({ text: expect.stringContaining("first failure after start") });
+        expect(harness.raw(`SELECT baselined_at FROM "__lunora_alert_rules__"`)).toEqual([{ baselined_at: T0 }]);
+    });
+
+    it("keeps retrying the registration on each tick while storage still fails, and does not evaluate meanwhile", async () => {
+        expect.assertions(3);
+
+        const { notify } = notifyFake();
+        const runner = makeRunner(definition([issues]), notify);
+
+        fault = /INSERT OR IGNORE INTO/;
+
+        expect(() => {
+            runner.register();
+        }).toThrow("storage fault");
+
+        runner.markActive();
+        clock += ALERTS_TICK_INTERVAL_MS;
+
+        // The tick reports the failure to the host, which retries it on its own schedule.
+        await expect(runner.poll()).rejects.toThrow("storage fault");
+
+        fault = undefined;
+        clock += MINUTE;
+        await runner.poll();
+
+        expect(harness.raw(`SELECT baselined_at FROM "__lunora_alert_rules__"`)).toEqual([{ baselined_at: T0 }]);
     });
 });
 
