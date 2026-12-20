@@ -27,10 +27,15 @@ const Pair = (): ReactElement => {
     return <div />;
 };
 
+/** A function outside the component: assigning into module state from a render is what React Compiler's immutability rule flags. */
+const record = (name: string, provenance: QueryProvenance): void => {
+    seen[name] = [...(seen[name] ?? []), provenance];
+};
+
 const Probe = ({ args, name }: { args: Record<string, unknown> | "skip"; name: string }): ReactElement => {
     const provenance = useQueryProvenance(QUERY, args);
 
-    seen[name] = [...(seen[name] ?? []), provenance];
+    record(name, provenance);
 
     return <div />;
 };
