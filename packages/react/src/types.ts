@@ -14,6 +14,10 @@ export interface UseQueryOptions {
     shardKey?: string;
 }
 
+export interface UseQueryProvenanceOptions {
+    shardKey?: string;
+}
+
 /**
  * {@link UseQueryOptions} plus where `useQuery` reads its value from.
  *
@@ -140,6 +144,7 @@ export {
     type OptimisticLocalStore,
     type OptimisticUpdate,
     type Preloaded,
+    type QueryProvenance,
     type ReturnOf,
     type SubscriptionError,
     type SubscriptionErrorCallback,

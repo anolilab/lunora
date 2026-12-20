@@ -405,6 +405,10 @@ interface PendingApproval {
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
+### `QueryProvenance` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
 ### `QuerySource` (type)
 
 ```ts
@@ -682,6 +686,7 @@ Re-exported from `@visulima/storage-client` — signature tracked at its source.
 
 ```ts
 interface UseHttpStreamOptions {
+    idleTimeoutMs?: number;
     maxBuffer?: number;
 }
 ```
@@ -834,6 +839,14 @@ interface UsePresenceResult<L extends ListPresentReference> {
 ```ts
 interface UseQueryOptions {
     onError?: SubscriptionErrorCallback;
+    shardKey?: string;
+}
+```
+
+### `UseQueryProvenanceOptions` (interface)
+
+```ts
+interface UseQueryProvenanceOptions {
     shardKey?: string;
 }
 ```
@@ -1199,6 +1212,12 @@ const usePresence: <H extends HeartbeatReference, L extends ListPresentReference
 
 ```ts
 const useQuery: <F extends FunctionReference, S extends QuerySource = "network">(function_: F, args: ArgsOf<F> | "skip", options?: UseQuerySourceOptions<S>) => QueryValue<ReturnOf<F>, S> | undefined;
+```
+
+### `useQueryProvenance` (const)
+
+```ts
+const useQueryProvenance: <F extends FunctionReference>(function_: F, args: ArgsOf<F> | "skip", options?: UseQueryProvenanceOptions) => QueryProvenance;
 ```
 
 ### `useRateLimit` (const)

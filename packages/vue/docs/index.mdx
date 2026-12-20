@@ -52,6 +52,7 @@ createApp(App).use(createLunora(client)).mount("#app");
 | `useLunora`            | composable    | Read the `LunoraClient` from the nearest provider. Throws if none is mounted.                |
 | `LUNORA_INJECTION_KEY` | injection key | The `InjectionKey` the provider uses, for advanced manual `inject()`.                        |
 | `useQuery`             | composable    | Live query as a `ref`. Reactive args re-subscribe; `"skip"` short-circuits.                  |
+| `useQueryProvenance`   | composable    | Where a live query's value came from, as a `ref`: `loading`, `cached` or `complete`.         |
 | `useMutation`          | composable    | Optimistic mutation handle: `{ data, error, pending, mutate, reset }` refs.                  |
 | `useAction`            | composable    | Action handle: `{ data, error, pending, call, reset }` refs. No optimistic options.          |
 | `subscribeToQuery`     | function      | Low-level: subscribe with **fixed** args into a `ref` (the primitive behind hydration).      |
@@ -126,6 +127,24 @@ Pass `{ shardKey }` in `options` to route to a specific shard when the target
 function is `.shardBy(...)`-partitioned. The subscription tears down
 automatically when the owning component unmounts (or its effect scope stops), so
 call `useQuery` inside `setup()` or another active effect scope.
+
+## `useQueryProvenance(fn, args, options?)`
+
+Reports where the value of a live query comes from, as a `ref`:
+`{ status: "loading" }` when the client holds none, `{ status: "cached", cachedAt }`
+for a saved copy from the durable read cache that no server frame has confirmed
+(`cachedAt` is in epoch milliseconds), and `{ status: "complete" }` once a server
+frame answered this session. It takes the same `args` as `useQuery` (a value, a
+`ref` or a getter), joins the subscription `useQuery` opened for the same
+`(fn, args, shardKey)`, and goes back to `loading` when the args change.
+
+```ts
+const messages = useQuery(api.messages.list, () => ({ channelId: channelId.value }));
+const provenance = useQueryProvenance(api.messages.list, () => ({ channelId: channelId.value }));
+```
+
+The status describes the value, not the connection: it stays `complete` across a
+reconnect. See [Saved data and live data](/docs/concepts/offline-first#saved-data-and-live-data).
 
 ## `useMutation(fn)`
 

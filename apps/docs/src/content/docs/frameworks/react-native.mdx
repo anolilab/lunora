@@ -148,6 +148,9 @@ defines no `response.body` stream, so the client reads the whole payload through
 rather than as the handler yields it. Under `react-native-web` a real browser
 `fetch` is in charge, so the chunks stream incrementally there.
 
+That single `text()` read has no per-frame progress, so the `idleTimeoutMs` bound
+does not apply to it: a stalled read waits for `cancel()` or the abort signal.
+
 To render a long route's chunks as they are written — tokens as a model emits
 them — pass a `fetch` that exposes `response.body`; Expo's does:
 

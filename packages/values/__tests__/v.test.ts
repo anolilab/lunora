@@ -1098,4 +1098,29 @@ describe("rejectUnknownKeys diagnostics", () => {
 
         expect(v.object({ a: v.string(), b: v.optional(v.number()) }).parse({ a: "x" }, { rejectUnknownKeys: true })).toStrictEqual({ a: "x" });
     });
+
+    describe("renamedFrom", () => {
+        it("records the previous column name on the column meta and keeps the other modifiers", () => {
+            expect.assertions(3);
+
+            const column = v.string().unique().renamedFrom("email") as unknown as { _meta: { column: { renamedFrom?: string; unique?: boolean } } };
+
+            expect(column._meta.column.renamedFrom).toBe("email");
+            expect(column._meta.column.unique).toBe(true);
+            expect(v.string().safeParse("a")).toMatchObject({ ok: true });
+        });
+
+        it("does not change what the column parses", () => {
+            expect.assertions(2);
+
+            expect(v.string().renamedFrom("old").safeParse("a")).toMatchObject({ ok: true, value: "a" });
+            expect(v.string().renamedFrom("old").safeParse(1)).toMatchObject({ ok: false });
+        });
+
+        it.each(["", "two words", "a.b", "1abc", "x;DROP TABLE y"])("refuses %j, which is not a bare column name", (name) => {
+            expect.assertions(1);
+
+            expect(() => v.string().renamedFrom(name)).toThrow(/bare identifier/u);
+        });
+    });
 });

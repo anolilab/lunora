@@ -466,7 +466,7 @@ describe("localReplica claims on a follower tab", () => {
         return { claims, client, confirmed, key: SubscriptionRegistry.key("todos.list", {}), leader, port };
     };
 
-    it("empties the replica's rows when the leader withdraws the value with a blank", async () => {
+    it("empties the replica's rows when the leader relays a query result that is undefined", async () => {
         expect.assertions(2);
 
         const { confirmed, key, leader, port } = follower();
@@ -478,13 +478,34 @@ describe("localReplica claims on a follower tab", () => {
 
         expect(first.at(-1)).toStrictEqual([key, rows]);
 
-        // The leader retired the claims: it relays a blank with no claims stamp, which the follower commits as the value.
         const withdrawn = confirmed();
 
         leader.postMessage(frame(key, undefined));
         await withdrawn;
 
         expect(port.confirmed).toHaveBeenLastCalledWith(key, undefined);
+    });
+
+    it("never mirrors the marked blank a leader relays when it retires the claims", async () => {
+        expect.assertions(2);
+
+        const { confirmed, key, leader, port } = follower();
+        const shown = confirmed();
+
+        leader.postMessage(frame(key, rows, "c1"));
+        await shown;
+        port.confirmed.mockClear();
+
+        // The marked blank, with no cursor, must add nothing: frames arrive in order, so the next call the replica
+        // takes is the one for the frame sent after it.
+        const next = confirmed();
+
+        leader.postMessage({ blank: true, data: undefined, identity: "subj:user-a", key, tabId: "leader-tab", type: "subscription-data" });
+        leader.postMessage(frame(key, rows, "c1"));
+        await next;
+
+        expect(port.confirmed).toHaveBeenCalledTimes(1);
+        expect(port.confirmed).toHaveBeenLastCalledWith(key, rows);
     });
 
     it("takes the rows off the replica while this tab's own claims are unknown, and puts back those read under the same ones", async () => {

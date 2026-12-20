@@ -1,3 +1,7 @@
+## @lunora/runtime [1.0.0-alpha.324](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.323...@lunora/runtime@1.0.0-alpha.324) (2026-12-20)
+
+- feat(runtime): sign and filter webhook export sink deliveries (#1975)
+
 ## @lunora/runtime [1.0.0-alpha.323](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.322...@lunora/runtime@1.0.0-alpha.323) (2026-12-19)
 
 - feat(server)!: invalidate cached responses and select them by path prefix (#1974)

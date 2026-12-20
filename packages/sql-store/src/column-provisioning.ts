@@ -476,4 +476,4 @@ const relaxNullAcceptingColumns = async (exec: SqlCtxExec, tableName: string, de
     }
 };
 
-export { addColumnIfMissing, alterGlobalTableDrift, globalColumnAffinity, globalColumnBackfill, relaxNullAcceptingColumns, wantedGlobalColumns };
+export { addColumnIfMissing, alterGlobalTableDrift, globalColumnAffinity, globalColumnBackfill, hasColumns, relaxNullAcceptingColumns, wantedGlobalColumns };

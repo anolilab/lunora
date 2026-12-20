@@ -5,6 +5,7 @@ import { notifySubscription } from "../src/optimistic-layers";
 import type { SubscriptionState } from "../src/subscription";
 
 interface Posted {
+    blank?: true;
     cursor?: number;
     data?: unknown;
     key?: string;
@@ -214,6 +215,41 @@ describe("cross-tab fan-out coalescing", () => {
             ["a", undefined],
         ]);
 
+        leader.stop();
+    });
+
+    it("tells a follower a blank from a query result that is itself undefined", async () => {
+        expect.assertions(2);
+
+        const { deliver, posted } = stubBroadcastChannel();
+        const leader = createLeader();
+        const heard: { blank?: boolean; key: string }[] = [];
+        const follower = new TabCoordinator({
+            onSubscriptionData: (key, ...rest) => {
+                // After the value, the cursor, the epoch, the identity and the claims.
+                heard.push({ blank: rest[5], key });
+            },
+        });
+
+        follower.start();
+        leader.broadcastSubscriptionData("withdrawn", undefined, undefined, undefined, null, undefined, true);
+        leader.broadcastSubscriptionData("answer", undefined, undefined, undefined, null);
+        await Promise.resolve();
+
+        for (const frame of dataFrames(posted)) {
+            deliver({ ...frame, tabId: "leader" });
+        }
+
+        expect(dataFrames(posted).map((frame) => [frame.key, frame.blank])).toStrictEqual([
+            ["withdrawn", true],
+            ["answer", undefined],
+        ]);
+        expect(heard.map((entry) => [entry.key, entry.blank])).toStrictEqual([
+            ["withdrawn", true],
+            ["answer", undefined],
+        ]);
+
+        follower.stop();
         leader.stop();
     });
 

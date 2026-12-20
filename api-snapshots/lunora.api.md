@@ -2235,6 +2235,10 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
+### `QueryProvenance` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
 ### `QueuedMutation` (interface)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
@@ -2748,6 +2752,10 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `LunoraQueryOptions` (interface)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `QueryProvenance` (type)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
@@ -3743,6 +3751,22 @@ Re-exported from `@cloudflare/flagship` — signature tracked at its source.
 
 ## `lunorash/observability`
 
+### `ALERT_DELIVERIES_TABLE` (const)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
+### `ALERT_RULES_TABLE` (const)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
+### `ALERT_STATE_TABLE` (const)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
+### `ALERT_STATUSES` (const)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
 ### `AUTH_METRICS_BUCKETS_TABLE` (const)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
@@ -3760,6 +3784,34 @@ Re-exported from `@lunora/observability` — signature tracked at its source.
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
 ### `AiRunBinding` (interface)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
+### `AlertDelivery` (interface)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
+### `AlertDeliveryReport` (interface)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
+### `AlertFiring` (interface)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
+### `AlertFiringReason` (type)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
+### `AlertRule` (type)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
+### `AlertState` (interface)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
+### `AlertStatus` (type)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
@@ -3816,6 +3868,10 @@ Re-exported from `@lunora/observability` — signature tracked at its source.
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
 ### `ErrorIssue` (interface)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
+### `ErrorRateAlertRule` (interface)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
@@ -3911,6 +3967,10 @@ Re-exported from `@lunora/observability` — signature tracked at its source.
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
+### `IssueAlertRule` (interface)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
 ### `IssueSeverity` (type)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
@@ -3928,6 +3988,10 @@ Re-exported from `@lunora/observability` — signature tracked at its source.
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
 ### `IssuesResult` (interface)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
+### `LatencyAlertRule` (interface)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
@@ -4183,6 +4247,10 @@ Re-exported from `@lunora/observability` — signature tracked at its source.
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
+### `deliverPendingAlerts` (const)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
 ### `dispatchRootSpan` (const)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
@@ -4204,6 +4272,10 @@ Re-exported from `@lunora/observability` — signature tracked at its source.
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
 ### `ensureRequestLogTable` (const)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
+### `evaluateAlerts` (const)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
@@ -4248,6 +4320,14 @@ Re-exported from `@lunora/observability` — signature tracked at its source.
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
 ### `parseLogArgs` (const)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
+### `readAlertDeliveries` (const)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
+### `readAlertStates` (const)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
@@ -4319,6 +4399,10 @@ Re-exported from `@lunora/observability` — signature tracked at its source.
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
+### `requeueParkedAlertDeliveries` (const)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
 ### `resolveTraceAnchor` (const)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
@@ -4331,11 +4415,19 @@ Re-exported from `@lunora/observability` — signature tracked at its source.
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
+### `setAlertStatus` (const)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
 ### `setHostSpanAttributes` (const)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
 ### `upsertIssueState` (const)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
+### `validateAlertRules` (const)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
@@ -5653,6 +5745,22 @@ Re-exported from `@lunora/runtime` — signature tracked at its source.
 
 Re-exported from `@lunora/runtime` — signature tracked at its source.
 
+### `VerifyWebhookSignatureOptions` (interface)
+
+Re-exported from `@lunora/runtime` — signature tracked at its source.
+
+### `WebhookExportAction` (type)
+
+Re-exported from `@lunora/runtime` — signature tracked at its source.
+
+### `WebhookExportFilter` (interface)
+
+Re-exported from `@lunora/runtime` — signature tracked at its source.
+
+### `WebhookExportSinkConfig` (interface)
+
+Re-exported from `@lunora/runtime` — signature tracked at its source.
+
 ### `WebhookSinkOptions` (interface)
 
 Re-exported from `@lunora/runtime` — signature tracked at its source.
@@ -5906,6 +6014,10 @@ Re-exported from `@lunora/runtime` — signature tracked at its source.
 Re-exported from `@lunora/runtime` — signature tracked at its source.
 
 ### `toFivetranResponse` (const)
+
+Re-exported from `@lunora/runtime` — signature tracked at its source.
+
+### `verifyWebhookSignature` (const)
 
 Re-exported from `@lunora/runtime` — signature tracked at its source.
 

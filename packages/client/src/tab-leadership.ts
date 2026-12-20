@@ -238,6 +238,7 @@ export const onFollowerSubscriptionData = (
     epoch: string | undefined,
     identity: string | null | undefined,
     claims?: string,
+    blank?: boolean,
 ): void => {
     if (isForeignStamp(identity, host.identityFingerprint())) {
         return;
@@ -257,7 +258,7 @@ export const onFollowerSubscriptionData = (
             key,
             claims,
             () => {
-                onFollowerSubscriptionData(host, key, data, cursor, epoch, identity, claims);
+                onFollowerSubscriptionData(host, key, data, cursor, epoch, identity, claims, blank);
             },
             data !== undefined,
         )
@@ -278,9 +279,11 @@ export const onFollowerSubscriptionData = (
     const firstValue = !state.valueReceived;
 
     state.valueReceived = true;
-    commitDataFrame(state, data, cursor === undefined ? { claims } : { claims, cursor, epoch });
+    commitDataFrame(state, data, cursor === undefined ? { blank, claims } : { claims, cursor, epoch });
 
-    if (!host.confirmed(state)) {
+    // A marked blank withdraws the value without confirming it, so the replica must not be handed it as one:
+    // the retirement frame already emptied the replica, and the leader's reseed refills it.
+    if (blank !== true && !host.confirmed(state)) {
         return;
     }
 

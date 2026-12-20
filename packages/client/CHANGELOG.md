@@ -1,3 +1,7 @@
+## @lunora/client [1.0.0-alpha.323](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.322...@lunora/client@1.0.0-alpha.323) (2026-12-20)
+
+- fix(client)!: fail a half-dead route stream with a retryable STREAM_IDLE (#1981)
+
 ## @lunora/client [1.0.0-alpha.322](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.321...@lunora/client@1.0.0-alpha.322) (2026-12-19)
 
 - feat(live)!: add ctx.live.revoke to end a user's open subscriptions (#1968)

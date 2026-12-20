@@ -1,3 +1,7 @@
+## @lunora/react [1.0.0-alpha.315](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.314...@lunora/react@1.0.0-alpha.315) (2026-12-20)
+
+- fix(client)!: fail a half-dead route stream with a retryable STREAM_IDLE (#1981)
+
 ## @lunora/react [1.0.0-alpha.314](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.313...@lunora/react@1.0.0-alpha.314) (2026-12-18)
 
 - feat(cloudflare-access): sign Access visitors in across the browser and server (#1940)

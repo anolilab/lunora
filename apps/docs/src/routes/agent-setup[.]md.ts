@@ -229,12 +229,18 @@ them at dispatch:
   It reads through the deployment's **admin** writer, so it returns raw table
   rows with RLS policies and column masks **bypassed**.
 
-**Every write is a two-step handshake.** The first \`lunora_run_mutation\` /
-\`lunora_run_action\` call does NOT execute. It returns
-\`status: "action_required"\` with \`proposedAction\`, an \`actionDigest\`, and the
-\`expiresAt\` it is good until (10 minutes). Show the proposal to a human, then
-call the same tool again with the IDENTICAL \`functionPath\`, \`args\` and
-\`shardKey\`, plus \`confirmed: true\` and that digest.
+**Every write is confirmed.** Over stdio, when the client supports MCP
+elicitation, the server asks the person directly: the call returns when they
+answer, runs only on accept, and ignores \`confirmed\` and \`actionDigest\`. A
+decline or cancel is a refusal. Do not retry it unless the person asks again.
+
+Otherwise (a client without elicitation, and every HTTP endpoint) it is a
+two-step handshake. The first \`lunora_run_mutation\` / \`lunora_run_action\` call
+does NOT execute. It returns \`status: "action_required"\` with
+\`proposedAction\`, an \`actionDigest\`, and the \`expiresAt\` it is good until
+(10 minutes). Show the proposal to a human, then call the same tool again with
+the IDENTICAL \`functionPath\`, \`args\` and \`shardKey\`, plus \`confirmed: true\`
+and that digest.
 
 Editing any of it produces a different digest and needs a fresh proposal; an
 expired digest is refused rather than silently re-proposed. The digest binds the

@@ -65,6 +65,17 @@ interface LunoraMcpServerOptions {
      * created from `url`/`token`/`fetch`.
      */
     client?: LunoraAdminClient;
+
+    /**
+     * Confirm a write by asking the person through the client (MCP elicitation)
+     * instead of the digest handshake, when the client declared that capability at
+     * `initialize`. Only meaningful on a transport that carries a session: the stdio
+     * entry points turn it on, the stateless HTTP handlers force it off, and a
+     * session transport you wire yourself opts in here. It changes how a write the
+     * server already allows is confirmed, never what is allowed: `allowWrites` and the
+     * token scopes still decide that first. Defaults to `false`.
+     */
+    elicitWrites?: boolean;
     /** `fetch` implementation; defaults to the ambient global. */
     fetch?: typeof fetch;
 

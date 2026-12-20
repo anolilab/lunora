@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 
 import type { AdapterDriver, Mounted } from "../../client/__tests__/lib/adapter-scenarios";
 import { PRESENCE } from "../../client/__tests__/lib/adapter-scenarios";
-import type { LunoraProvider, useMutation, usePresence, useSubscription } from "../src";
+import type { LunoraProvider, useMutation, usePresence, useQueryProvenance, useSubscription } from "../src";
 
 /** The hooks a driver needs — taken as a parameter so `@lunora/react-native`'s barrel can be driven the same way. */
 interface ReactHooks {
@@ -14,6 +14,7 @@ interface ReactHooks {
     // Structural, not `typeof useQuery`: the barrel of `@lunora/react-native` reads the built declarations, whose `QueryValue` is not
     // the alias this source resolves, and two copies of a conditional type are not assignable to each other.
     useQuery: (function_: FunctionReference, args: Record<string, unknown>, options?: { shardKey?: string }) => unknown;
+    useQueryProvenance: typeof useQueryProvenance;
     useSubscription: typeof useSubscription;
 }
 
@@ -58,6 +59,7 @@ const createReactDriver = (hooks: ReactHooks): AdapterDriver => {
                         sessionId,
                     }).present,
             ),
+        provenance: (client, ref, args) => mount(client, () => hooks.useQueryProvenance(ref, args)),
         query: (client, ref, args, options) => mount(client, () => hooks.useQuery(ref, args, options)),
         subscription: (client, ref, args, { onError }) => mount(client, () => hooks.useSubscription(ref, args, { onError }).data),
     };

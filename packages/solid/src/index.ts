@@ -44,6 +44,8 @@ export type { CreatePresenceOptions, CreatePresenceResult, HeartbeatReference, L
 export { createPresence } from "./create-presence";
 export type { CreateQueryOptions, CreateQuerySourceOptions } from "./create-query";
 export { createQuery } from "./create-query";
+export type { CreateQueryProvenanceOptions } from "./create-query-provenance";
+export { createQueryProvenance } from "./create-query-provenance";
 export type { CreateRateLimitOptions, CreateRateLimitResult } from "./create-rate-limit";
 export { createRateLimit } from "./create-rate-limit";
 export type { CreateStreamOptions, CreateStreamResult, CreateStreamStatus } from "./create-stream";
@@ -93,6 +95,7 @@ export type {
     FunctionReference,
     OptimisticUpdate,
     Preloaded,
+    QueryProvenance,
     ReturnOf,
     SubscriptionError,
     SubscriptionErrorCallback,

@@ -109,7 +109,7 @@ const memoryWebLocks = (): { request: (name: string, options: unknown, callback?
 };
 
 /** A mock `LunoraClient` carrying the identity + mutation surface the outbox replay path uses. */
-const makeClient = (options?: { baseline?: number; identity?: string | null; mutation?: () => Promise<unknown> }) => {
+const makeClient = (options?: { baseline?: number; identity?: string | null; mutation?: () => Promise<unknown>; version?: string }) => {
     const mutation = vi.fn<(reference: { __lunoraRef: string }, args: Record<string, unknown>, options?: Record<string, unknown>) => Promise<unknown>>(
         options?.mutation ?? (async () => "ok"),
     );
@@ -128,6 +128,8 @@ const makeClient = (options?: { baseline?: number; identity?: string | null; mut
         currentBaseline: () => baseline,
         currentIdentity: () => identity,
         getAuthToken: () => null,
+        // Mirrors `LunoraClient.isPersistedVersionStale`: nothing is stale until the client gates by version.
+        isPersistedVersionStale: (stamped: string | undefined) => options?.version !== undefined && stamped !== options.version,
         mutation,
         // Mirrors `LunoraClient.replayIdentityVerdict`: nobody signed in yet is
         // "unknown" (hold the write), a different user is "mismatch" (drop it). A
@@ -142,6 +144,7 @@ const makeClient = (options?: { baseline?: number; identity?: string | null; mut
         },
         subscribe: vi.fn<() => () => void>(() => () => undefined),
         writeIdentityStamp: () => identity,
+        writeVersionStamp: () => options?.version,
     };
 
     const setBaseline = (next: number | undefined): void => {
@@ -416,6 +419,93 @@ describe("durable outbox lifecycle (unified outbox)", () => {
         expect(event.error.message).toContain("identity changed");
     });
 
+    it("refuses a raw outbox write stamped under another persistenceVersion and reports OFFLINE_VERSION_STALE", async () => {
+        const { client, mutation } = makeClient({ version: "v2" });
+        const onWriteRejected = vi.fn<(event: { code?: string; collection: string; error: Error; row?: { _id: string } }) => void>();
+        const database = buildDatabase(client, { onWriteRejected });
+
+        await database.executor.waitForInit();
+
+        const sink = createExecutorOutboxSink(database.executor);
+
+        await sink.enqueue(outboxWrite({ version: "v1" }));
+
+        await vi.waitFor(() => {
+            expect(onWriteRejected).toHaveBeenCalledTimes(1);
+        });
+
+        const event = onWriteRejected.mock.calls[0]![0];
+
+        expect(event.code).toBe("OFFLINE_VERSION_STALE");
+        expect(event.collection).toBe("messages:send");
+        expect(mutation).not.toHaveBeenCalled();
+
+        await vi.waitFor(() => {
+            expect(database.pendingCount()).toBe(0);
+        });
+    });
+
+    it("refuses an unstamped raw outbox write once the client gates by version", async () => {
+        const { client, mutation } = makeClient({ version: "v2" });
+        const onWriteRejected = vi.fn<(event: { code?: string; collection: string; error: Error }) => void>();
+        const database = buildDatabase(client, { onWriteRejected });
+
+        await database.executor.waitForInit();
+
+        const sink = createExecutorOutboxSink(database.executor);
+
+        await sink.enqueue(outboxWrite());
+
+        await vi.waitFor(() => {
+            expect(onWriteRejected).toHaveBeenCalledTimes(1);
+        });
+
+        expect(onWriteRejected.mock.calls[0]![0].code).toBe("OFFLINE_VERSION_STALE");
+        expect(mutation).not.toHaveBeenCalled();
+    });
+
+    it("drops a stale raw outbox write before the identity verdict, even when nobody is signed in yet", async () => {
+        // Judged by identity first, this write would be held as "unknown" and sit in the queue forever.
+        const { client, mutation } = makeClient({ identity: null, version: "v2" });
+        const onWriteRejected = vi.fn<(event: { code?: string; collection: string; error: Error }) => void>();
+        const database = buildDatabase(client, { onWriteRejected });
+
+        await database.executor.waitForInit();
+
+        const sink = createExecutorOutboxSink(database.executor);
+
+        await sink.enqueue(outboxWrite({ version: "v1" }));
+
+        await vi.waitFor(() => {
+            expect(onWriteRejected).toHaveBeenCalledTimes(1);
+        });
+
+        expect(onWriteRejected.mock.calls[0]![0].code).toBe("OFFLINE_VERSION_STALE");
+        expect(mutation).not.toHaveBeenCalled();
+
+        await vi.waitFor(() => {
+            expect(database.pendingCount()).toBe(0);
+        });
+    });
+
+    it("replays a raw outbox write whose stamp matches the client's persistenceVersion", async () => {
+        const { client, mutation } = makeClient({ version: "v2" });
+        const onWriteRejected = vi.fn<(event: { code?: string; collection: string; error: Error }) => void>();
+        const database = buildDatabase(client, { onWriteRejected });
+
+        await database.executor.waitForInit();
+
+        const sink = createExecutorOutboxSink(database.executor);
+
+        await sink.enqueue(outboxWrite({ version: "v2" }));
+
+        await vi.waitFor(() => {
+            expect(mutation).toHaveBeenCalledTimes(1);
+        });
+
+        expect(onWriteRejected).not.toHaveBeenCalled();
+    });
+
     it("holds a queued write when no identity is established yet, then replays it once one arrives", { timeout: 10_000 }, async () => {
         // The shape every reload has: `startOfflineExecutor` replays from its own
         // constructor, before the app has resolved its session and called
@@ -675,10 +765,11 @@ describe("durable outbox lifecycle (unified outbox)", () => {
      * or (with an `identity`) the session that queued the write ending.
      * @returns The optimistic id the queued write carried.
      */
-    const strandWrite = async (identity?: string, baseline?: number): Promise<string> => {
+    const strandWrite = async (identity?: string, baseline?: number, version?: string): Promise<string> => {
         const { client: oldClient } = makeClient({
             ...(identity === undefined ? {} : { identity }),
             ...(baseline === undefined ? {} : { baseline }),
+            ...(version === undefined ? {} : { version }),
             mutation: () =>
                 new Promise(() => {
                     /* in-flight forever — the write stays persisted */
@@ -744,6 +835,92 @@ describe("durable outbox lifecycle (unified outbox)", () => {
         expect(event.collection).toBe("temp");
         expect(event.error.message).toContain("identity changed");
         expect(event.row?._id).toBe(id);
+    });
+
+    it("drops a queued collection write stamped under another persistenceVersion, reporting OFFLINE_VERSION_STALE", { timeout: 10_000 }, async () => {
+        const id = await strandWrite("alice", undefined, "v1");
+
+        const { client, mutation } = makeClient({ identity: "alice", version: "v2" });
+        const onWriteRejected = vi.fn<(event: { code?: string; collection: string; error: Error; row?: { _id: string } }) => void>();
+        const database = buildWritableReload(client, { onWriteRejected });
+
+        await database.executor.waitForInit();
+
+        await vi.waitFor(
+            () => {
+                expect(database.pendingCount()).toBe(0);
+            },
+            { timeout: 8000 },
+        );
+
+        expect(mutation).not.toHaveBeenCalled();
+        expect(onWriteRejected).toHaveBeenCalledTimes(1);
+
+        const event = onWriteRejected.mock.calls[0]![0];
+
+        expect(event.code).toBe("OFFLINE_VERSION_STALE");
+        expect(event.collection).toBe("temp");
+        expect(event.row?._id).toBe(id);
+    });
+
+    it("drops a stale queued collection write before the identity verdict, even when nobody is signed in yet", { timeout: 10_000 }, async () => {
+        // Judged by identity first, this write would be held as "unknown" and sit in the queue forever.
+        const id = await strandWrite("alice", undefined, "v1");
+
+        const { client, mutation } = makeClient({ identity: null, version: "v2" });
+        const onWriteRejected = vi.fn<(event: { code?: string; collection: string; error: Error; row?: { _id: string } }) => void>();
+        const database = buildWritableReload(client, { onWriteRejected });
+
+        await database.executor.waitForInit();
+
+        await vi.waitFor(
+            () => {
+                expect(database.pendingCount()).toBe(0);
+            },
+            { timeout: 8000 },
+        );
+
+        expect(mutation).not.toHaveBeenCalled();
+        expect(onWriteRejected.mock.calls.map(([event]) => [event.code, event.row?._id])).toStrictEqual([["OFFLINE_VERSION_STALE", id]]);
+    });
+
+    it("drops a queued collection write that carries no stamp once the client gates by version", { timeout: 10_000 }, async () => {
+        // Queued by a client that did not gate, replayed by one that does.
+        await strandWrite("alice");
+
+        const { client, mutation } = makeClient({ identity: "alice", version: "v2" });
+        const onWriteRejected = vi.fn<(event: { code?: string; collection: string; error: Error }) => void>();
+        const database = buildWritableReload(client, { onWriteRejected });
+
+        await database.executor.waitForInit();
+
+        await vi.waitFor(
+            () => {
+                expect(database.pendingCount()).toBe(0);
+            },
+            { timeout: 8000 },
+        );
+
+        expect(mutation).not.toHaveBeenCalled();
+        expect(onWriteRejected.mock.calls.map(([event]) => event.code)).toStrictEqual(["OFFLINE_VERSION_STALE"]);
+    });
+
+    it("replays a queued collection write whose stamp matches the client's persistenceVersion", { timeout: 10_000 }, async () => {
+        await strandWrite("alice", undefined, "v2");
+
+        const { client, mutation } = makeClient({ identity: "alice", version: "v2" });
+        const onWriteRejected = vi.fn<(event: { code?: string; collection: string; error: Error }) => void>();
+
+        buildWritableReload(client, { onWriteRejected });
+
+        await vi.waitFor(
+            () => {
+                expect(mutation).toHaveBeenCalledTimes(1);
+            },
+            { timeout: 8000 },
+        );
+
+        expect(onWriteRejected).not.toHaveBeenCalled();
     });
 
     // `db.actions.*` is a THIRD replay path, alongside the reserved

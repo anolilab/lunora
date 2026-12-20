@@ -29,6 +29,12 @@ export interface UseQuerySourceOptions<S extends QuerySource = QuerySource> exte
     source?: S;
 }
 
+/** Options for `useQueryProvenance`. */
+export interface UseQueryProvenanceOptions {
+    /** Route to a specific shard when the target function is `.shardBy(...)`-partitioned. */
+    shardKey?: string;
+}
+
 export type { LocalRow, LocalRowsOf, LocalValue, QuerySource, QueryValue } from "../../../shared/local-source";
 export {
     type ArgsOf,
@@ -38,6 +44,7 @@ export {
     type OptimisticLocalStore,
     type OptimisticUpdate,
     type Preloaded,
+    type QueryProvenance,
     type ReturnOf,
     type SubscriptionError,
     type SubscriptionErrorCallback,

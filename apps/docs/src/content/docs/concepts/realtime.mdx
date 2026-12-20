@@ -104,6 +104,19 @@ Errors a retry cannot fix (access denied, a result over the size limit) carry no
 the subscription. The non-JS SDKs differ per language; see the capability matrix in
 `sdks/README.md`.
 
+## Frame rate limit
+
+Each subscribe runs its query, so a socket may send `connect`, `subscribe`, `shape_subscribe` and
+`stream` frames at a sustained 50 per second after a burst of 100. A frame past that is refused
+with `TOO_MANY_REQUESTS` and a `retryAfterMs` of one second. For a `subscribe` or `shape_subscribe`
+`@lunora/client` re-subscribes once when it elapses, so the subscriber's `onError` fires instead of
+the query staying loading. A refused `stream` fails with the same error and is not retried, and a
+refused `connect` is dropped by the client, which then receives no `identity` frame. No other frame
+draws from this budget, `unsubscribe` included. A socket holds at most 32 subscriptions and
+8 streams, so the re-subscribe after a reconnect fits the burst. Only a socket that opens and closes
+more than 50 new live queries a second, for example a list scrolled faster than its rows can stay
+mounted, runs out. The budget is per socket and held in memory.
+
 ## Reconnect
 
 The client (`@lunora/client`) uses exponential backoff with jitter and

@@ -102,9 +102,29 @@ mask({
   turns the mask into a value oracle, so it is rejected. You can't filter or
   sort by a value the mask hides. The server-injected RLS filter is exempt: it
   is server-trusted, not a caller-supplied oracle.
-- **Plain counts still work.** A `count`, `rank`, or `rankBefore` that returns a
-  count of rows (no column value, no masked-column `where`) passes through; only
-  a `count` whose `where` references a masked column throws.
+- **A masked table is read through an index only when `mask()` knows what the
+  index covers.** A page cursor and a rank key are the sort-key values of the
+  last row, so an index over a masked column would hand the raw value back next
+  to a nulled cell, and a cursor built from a guess would seek by it. Pass the
+  schema's index map and `mask()` refuses exactly the indexes that cover a masked
+  column (`MASK_UNSUPPORTED`). An index the map does not list (no map, a partial
+  one, or one built from an older schema) is refused too, because `mask()` cannot
+  tell it from a masked one. That covers every `withIndex`, `withGeoIndex`,
+  `rank`, `rankBefore`, `rankPage` and `rankPageRows` read of a masked table.
+  Tables with no mask policy are unaffected.
+
+    ```ts
+    import { indexFieldsFromSchema, mask } from "lunorash/server";
+
+    import schema from "./schema";
+
+    mask({ users: { ssn: "redact" } }, { indexFields: indexFieldsFromSchema(schema) });
+    ```
+
+- **Plain counts still work.** A `count` that returns a count of rows (no column
+  value, no masked-column `where`) passes through; only a `count` whose `where`
+  references a masked column throws. `rank` and `rankBefore` return a row's
+  position, so they follow the index rule above.
 - **A throwing `MaskFn` redacts to `null`.** It never leaks the raw value.
 
 ## Sensitive arguments
