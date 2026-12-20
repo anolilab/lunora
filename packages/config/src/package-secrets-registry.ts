@@ -83,7 +83,7 @@ const SHARD_RELAY_SECRET_KEY = "LUNORA_RELAY_SECRET";
 /** The value a host's `.dev.vars` carries for the relay key until it is generated. A client's line carries its angle-bracket template instead, so it is never generated. */
 const SHARD_RELAY_HOST_PLACEHOLDER = "replace-with-openssl-rand-hex-32";
 /** The sources of the sources that host a relay-secured DO: the host mints the relay key, a client takes its value. */
-const RELAY_HOST_SOURCES: ReadonlySet<string> = new Set(["@lunora/do:shardRegistry", "@lunora/replica:eventLog"]);
+const RELAY_HOST_SOURCES: ReadonlySet<string> = new Set(["@lunora/do:liveStreams", "@lunora/do:shardRegistry", "@lunora/replica:eventLog"]);
 const RELAY_CLIENT_SOURCE = "@lunora/replica:eventLogClient";
 
 /**
@@ -149,6 +149,17 @@ const PACKAGE_SECRETS_REGISTRY: Readonly<Record<string, ReadonlyArray<SecretEntr
             description:
                 "Signs every request to ShardRegistryDO, which refuses unsigned ones, and the shard-to-shard control channel. Set the same value on the worker and every Durable Object. Generate with: openssl rand -hex 32",
             docsUrl: "https://lunora.sh/docs/concepts/sharding#the-shard-registry",
+            key: SHARD_RELAY_SECRET_KEY,
+            placeholderValue: SHARD_RELAY_HOST_PLACEHOLDER,
+        },
+    ],
+    // Keyed `<package>:<detail>` because nothing imports it: a stream is declared with `defineLiveStream`, which
+    // `declaresLiveStreams` reads, and `ShardDO` refuses any subscribe the worker did not sign with a key derived from this.
+    "@lunora/do:liveStreams": [
+        {
+            description:
+                "Signs every live subscribe the worker forwards to a shard, which refuses unsigned ones. Set the same value on the worker and every Durable Object. Generate with: openssl rand -hex 32",
+            docsUrl: "https://lunora.sh/docs/concepts/live-streams",
             key: SHARD_RELAY_SECRET_KEY,
             placeholderValue: SHARD_RELAY_HOST_PLACEHOLDER,
         },

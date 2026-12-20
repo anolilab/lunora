@@ -56,6 +56,7 @@ const baseInferred = (overrides: Partial<InferredBindings> = {}): InferredBindin
         hostsEventLog: false,
         usesEventLogClient: false,
         hostsShardRegistry: false,
+        usesLiveStreams: false,
         usesStorage: false,
         usesWorkerLoader: false,
         usesX402Charge: false,

@@ -2329,6 +2329,46 @@ export const mailer = () => createMailerFromEnv(env, { cloudflareSend });
         expect(secretSourcesFromBindings(result)).not.toContain("@lunora/do:shardRegistry");
     });
 
+    it("keys LUNORA_RELAY_SECRET to an app that declares a live stream, whose subscribes the shard refuses unsigned", async () => {
+        expect.assertions(2);
+
+        write("wrangler.jsonc", WRANGLER);
+        write("src/server/index.ts", ENTRY_SHARD_ONLY);
+        write(
+            "lunora/live.ts",
+            'import { defineLiveStream, v } from "@lunora/server";\n\nexport const posts = defineLiveStream({ id: "posts", topics: { feed: { payload: v.string() } } });\n',
+        );
+
+        const sources = secretSourcesFromBindings(await inferLunoraBindings({ projectRoot: root }));
+
+        expect(sources).toContain("@lunora/do:liveStreams");
+        expect(secretsForPackages(sources).map((entry) => entry.key)).toContain("LUNORA_RELAY_SECRET");
+    });
+
+    it("keys LUNORA_RELAY_SECRET to an app whose live stream declaration codegen cannot read", async () => {
+        expect.assertions(1);
+
+        // A spread `topics` map throws in discovery; the app still declares a stream, so it still needs the secret.
+        write("wrangler.jsonc", WRANGLER);
+        write("src/server/index.ts", ENTRY_SHARD_ONLY);
+        write(
+            "lunora/live.ts",
+            'import { defineLiveStream } from "@lunora/server";\n\nexport const posts = defineLiveStream({ id: "posts", topics: { ...shared } });\n',
+        );
+
+        expect(secretSourcesFromBindings(await inferLunoraBindings({ projectRoot: root }))).toContain("@lunora/do:liveStreams");
+    });
+
+    it("does not key LUNORA_RELAY_SECRET for an app that declares no live stream", async () => {
+        expect.assertions(1);
+
+        write("wrangler.jsonc", WRANGLER);
+        write("src/server/index.ts", ENTRY_SHARD_ONLY);
+        write("lunora/notes.ts", "export const notes = [];\n");
+
+        expect(secretSourcesFromBindings(await inferLunoraBindings({ projectRoot: root }))).not.toContain("@lunora/do:liveStreams");
+    });
+
     it("keys LUNORA_RELAY_SECRET to an app whose worker entry exports EventLogDO", async () => {
         expect.assertions(2);
 

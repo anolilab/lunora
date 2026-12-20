@@ -1411,6 +1411,12 @@ const discoverHyperdriveCalls: (project: Project, lunoraDirectory: string) => Co
 const discoverInserts: (project: Project, lunoraDirectory: string) => InsertWriteIR[];
 ```
 
+### `discoverLiveStreams` (const)
+
+```ts
+const discoverLiveStreams: (project: Project, lunoraDirectory: string) => LiveStreamIR[];
+```
+
 ### `discoverMaskProcedures` (const)
 
 ```ts

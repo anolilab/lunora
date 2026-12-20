@@ -43,6 +43,7 @@ export { default as discoverFunctions } from "./discover/functions";
 export { default as discoverHttpRoutes } from "./discover/http-routes";
 export { default as discoverHyperdriveCalls } from "./discover/hyperdrive-calls";
 export { default as discoverInserts } from "./discover/inserts";
+export { default as discoverLiveStreams } from "./discover/live-streams";
 export { default as discoverMaskProcedures } from "./discover/mask-procedures";
 export { default as discoverMigrations } from "./discover/migrations";
 export { discoverMutators, MUTATORS_FILENAME } from "./discover/mutators";
