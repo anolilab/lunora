@@ -34,6 +34,7 @@ import discoverImageDeliveryUrlAccesses from "./discover/image-delivery-url-acce
 import discoverKvKeyAccesses from "./discover/kv-key-accesses";
 import discoverMailRecipientAccesses from "./discover/mail-recipient-accesses";
 import discoverMaskProcedures from "./discover/mask-procedures";
+import discoverMaskIndexFields from "./discover/mask-procedures/index-fields";
 import discoverMaskStrategies from "./discover/mask-procedures/strategies";
 import discoverMutatorWrites from "./discover/mutator-writes";
 import discoverNondeterministicCalls from "./discover/nondeterministic-calls";
@@ -114,6 +115,7 @@ export const advisorEvidenceOf = (project: Project, lunoraDirectory: string, inp
         inserts: callSites.inserts,
         kvKeyAccesses: discoverKvKeyAccesses(project, lunoraDirectory, functions),
         mailRecipientAccesses: discoverMailRecipientAccesses(project, lunoraDirectory),
+        maskIndexFields: discoverMaskIndexFields(project, lunoraDirectory),
         maskProcedures: discoverMaskProcedures(project, lunoraDirectory),
         maskStrategies: discoverMaskStrategies(project, lunoraDirectory),
         mutatorWrites: discoverMutatorWrites(project, lunoraDirectory),

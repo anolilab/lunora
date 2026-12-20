@@ -102,6 +102,26 @@ export interface MaskMetadataIR {
 }
 
 /**
+ * One `.use(mask(policies, options))` call: the tables its policy masks and how
+ * its `indexFields` option is supplied. The `mask_index_fields_undeclared` lint
+ * input. Structurally identical to `AdvisorMaskIndexFields`.
+ */
+export interface MaskIndexFieldsIR {
+    /** The `(table, kind, name)` triples a hand-written `indexFields` map declares; empty unless `source` is `"literal"`. */
+    declared: { kind: "geo" | "index" | "rank"; name: string; table: string }[];
+    /** Export binding name of the procedure whose builder chain carries the `mask(...)` call. */
+    exportName: string;
+    /** Source file relative to `<projectRoot>/lunora/`, without extension. */
+    file: string;
+    /** 1-based line of the `mask(...)` call. */
+    line: number;
+    /** `"absent"`: no `indexFields`; `"schema"`: `indexFieldsFromSchema(...)`; `"literal"`: a readable map; `"unknown"`: anything else. */
+    source: "absent" | "literal" | "schema" | "unknown";
+    /** The tables the policy masks, from its object-literal keys; empty when the policy is not a literal. */
+    tables: string[];
+}
+
+/**
  * One masked column whose `mask(policies)` strategy is a statically-known
  * literal (`"hash"` or `"redact"`) — the `mask_weak_hash_strategy_on_pii` lint
  * input. Unlike {@link MaskColumnMetadataIR} (app-wide, deduped by `(table,
