@@ -1,4 +1,5 @@
 import { LunoraError } from "@lunora/errors";
+import { OwnerRelay } from "@lunora/shard-engine";
 import { encodeWire } from "@lunora/wire";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -528,6 +529,36 @@ describe("retained live topics", () => {
             await granting;
 
             expect(socket.attachment.liveGrants?.g1).toBeUndefined();
+        });
+
+        it("does not forward the subscribe to the relays once a forwarded unsubscribe withdrew it", async () => {
+            expect.assertions(2);
+
+            const shard = makeShard(GatedRetainingShard);
+            const relay = Object.create(OwnerRelay.prototype) as OwnerRelay;
+            const forwarded: string[] = [];
+
+            // A relay holds the socket and stores nothing for a call it has no grant for: it answers every call ok.
+            relay.forwardLiveControl = (call): Promise<Response | undefined> => {
+                forwarded.push(call.action);
+
+                return Promise.resolve(Response.json({ ok: true }));
+            };
+            (shard as unknown as { relay: unknown }).relay = relay;
+
+            const subscribing = subscribe(shard, "ws-relayed");
+
+            await shard.reached(1);
+
+            await expect(statusOf(unsubscribe(shard, "ws-relayed"))).resolves.toBe(200);
+
+            shard.openAll = true;
+            shard.gates[0]?.();
+            await subscribing;
+
+            // The relay was told to drop the grant and never told to store it: a subscribe stamped after the unsubscribe would
+            // be taken as the later call.
+            expect(forwarded).toStrictEqual(["unsubscribe"]);
         });
 
         it("grants nothing on a socket the owner relays to when the unsubscribe came in first", async () => {

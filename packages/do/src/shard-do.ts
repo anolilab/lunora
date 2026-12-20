@@ -21871,6 +21871,26 @@ abstract class ShardDO {
         };
     }
 
+    /**
+     * Forward a control call for a socket this DO does not hold to the relays, on the owner. A relay that took an unsubscribe
+     * answers ok, and a subscribe of this DO still waiting for its stream's module would otherwise be forwarded after it, stamped
+     * as the later call, and store the grant the client removed.
+     * @returns the holding relay's response, or `undefined` when no relay holds the socket
+     */
+    private async relayLiveControl(call: LiveSocketControlCall): Promise<Response | undefined> {
+        if (!(this.relay instanceof OwnerRelay)) {
+            return undefined;
+        }
+
+        const relayed = await this.relay.forwardLiveControl(call);
+
+        if (call.action === "unsubscribe" && relayed?.ok === true) {
+            this.cancelPendingLiveSubscribe(call.connectionId, call.subscriptionId, call.key);
+        }
+
+        return relayed;
+    }
+
     /** Mark a subscribe still waiting for its stream's module as withdrawn: the grant it would write has just been removed. */
     private cancelPendingLiveSubscribe(connectionId: string, subscriptionId: string, key: string): void {
         const pendingKey = JSON.stringify([connectionId, subscriptionId]);
@@ -21977,8 +21997,8 @@ abstract class ShardDO {
 
         const ws = this.findLiveSocket(connectionId);
 
-        if (ws === undefined && this.relay instanceof OwnerRelay) {
-            const relayed = await this.relay.forwardLiveControl(call);
+        if (ws === undefined) {
+            const relayed = await this.relayLiveControl(call);
 
             if (relayed !== undefined) {
                 return relayed;
