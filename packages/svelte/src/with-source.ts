@@ -3,6 +3,7 @@ import type { Readable } from "svelte/store";
 import { derived, readable } from "svelte/store";
 
 import { isBrowser } from "../../../shared/is-browser";
+import type { QuerySource } from "../../../shared/local-source";
 import { resolveSourceValue, watchLocalRows } from "../../../shared/local-source";
 import type { QueryStoreOptions } from "./query";
 import { subscribeReactiveArgs } from "./subscribe-reactive-args";
@@ -19,7 +20,7 @@ const withSource = (
     client: LunoraClient,
     function_: FunctionReference,
     args: unknown,
-    options: QueryStoreOptions,
+    options: QueryStoreOptions<QuerySource>,
     network: Readable<unknown>,
 ): Readable<unknown> => {
     const { onError, shardKey, source = "network" } = options;

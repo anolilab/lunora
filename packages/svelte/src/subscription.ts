@@ -12,7 +12,7 @@ import type { ReactiveArgs } from "./query";
 import { subscribeReactiveArgs } from "./subscribe-reactive-args";
 import withSource from "./with-source";
 
-interface SubscriptionStoreOptions<S extends QuerySource = QuerySource> {
+interface SubscriptionStoreOptions<S extends QuerySource = "network"> {
     /**
      * How long (ms) the query stays subscribed, holding its latest value, after the last consumer of
      * it goes away. Attaching again inside the window shows the held value at once, as `complete`, with
