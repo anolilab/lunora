@@ -159,11 +159,9 @@ class LiveTopicLog {
         // may read as complete, so the first message names itself as its predecessor: no cursor older than it can satisfy that.
         const predecessor = previous === 0 ? seq : previous;
 
-        // The statements do not commit together: the host offers no synchronous transaction, and each statement is its own commit.
-        // They are ordered so that a failure between two leaves nothing a subscriber would be handed. Pruning goes first, down to
-        // the room the new message needs (a message that merely aged out early is the same as one that expired); the head moves
-        // next, and a head with no message behind it reads as a gap to every cursor, never as a skip; the message is stored last,
-        // so a publish that failed before it never left a message for a later subscriber to replay.
+        // Each statement commits alone (the host has no synchronous transaction), so the order is what keeps a failure harmless:
+        // prune to make room, move the head, store the message last. A head with no message behind it reads as a gap, never a
+        // skip; a message stored before the head or the prune could fail would be replayed though no one was ever sent it.
         pruneLog(sql, key, now, retention.maxMessages - 1);
         runDrizzle(
             sql,
