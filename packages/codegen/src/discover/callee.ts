@@ -277,6 +277,11 @@ const bindsFactory = (sourceFile: SourceFile, localName: string, exportName: str
             continue;
         }
 
+        // `import configure from "./barrel"` binds the barrel's `default` export, the one `{ default as configure }` names.
+        if (declaration.getDefaultImport()?.getText() === localName && exportsFactory(forwarded, "default", exportName, accepts, hops + 1)) {
+            return true;
+        }
+
         for (const specifier of declaration.getNamedImports()) {
             if (
                 (specifier.getAliasNode()?.getText() ?? specifier.getName()) === localName &&

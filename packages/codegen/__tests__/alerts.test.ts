@@ -148,6 +148,11 @@ describe("alerts gating", () => {
             { "observe.ts": "export * from \"@lunora/observability\";\nexport const defineAlerts = () => ({ message: 'ok' });\n" },
         ],
         [
+            "a default import of a barrel whose default is its own function",
+            'import defineAlerts from "./observe.js";\n\nexport default defineAlerts();\n',
+            { "observe.ts": 'export * from "@lunora/observability";\nexport default function defineAlerts() {\n    return { message: "ok" };\n}\n' },
+        ],
+        [
             "a namespace member the barrel exports explicitly and also star-exports from the package",
             'import * as obs from "./observe.js";\n\nexport default obs.defineAlerts();\n',
             {
@@ -211,6 +216,19 @@ describe("alerts gating", () => {
             {
                 "observe.ts":
                     'export * from "@lunora/observability";\nfunction defineAlerts() {\n    return { message: "ok" };\n}\n\nexport { defineAlerts as other };\n',
+            },
+        ],
+        [
+            "a default import of a barrel that exports it as its default",
+            'import configure from "./observe.js";\n\nexport default configure({ rules: [] });\n',
+            { "observe.ts": 'export { defineAlerts as default } from "@lunora/observability";\n' },
+        ],
+        [
+            "a default import of a barrel that forwards another barrel's default",
+            'import configure from "./observe.js";\n\nexport default configure({ rules: [] });\n',
+            {
+                "inner.ts": 'export { defineAlerts as default } from "@lunora/observability";\n',
+                "observe.ts": 'export { default } from "./inner.js";\n',
             },
         ],
         [
