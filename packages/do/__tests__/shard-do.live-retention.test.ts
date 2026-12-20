@@ -859,6 +859,74 @@ describe("retained live topics", () => {
         });
     });
 
+    describe("a revoke that runs while the admitted subscribe is still on its way to the shard", () => {
+        const revokeFeed = (shard: ShardDO, userId: string): Promise<Response> =>
+            shard.fetch(new Request("https://x/_lunora/live/revoke", { body: JSON.stringify({ stream: "s", topic: "feed", userId }), method: "POST" }));
+
+        it("refuses the late subscribe with 404, so the client reconnects and asks again, and replays none of the history", async () => {
+            expect.assertions(3);
+
+            const shard = makeShard(RetainingShard);
+
+            await publishAll(shard, ["secret"]);
+
+            const { connectionId, reader } = await connect(shard, "alice");
+
+            // The worker admitted the subscribe, then the member was removed and revoked before the request reached the shard:
+            // there is no grant for the revoke to end.
+            await expect(revokeFeed(shard, "alice").then((response) => response.json())).resolves.toStrictEqual({ revoked: 0 });
+            await expect(statusOf(subscribe(shard, connectionId, {}, "alice"))).resolves.toBe(404);
+
+            // A topic that keeps nothing answers first when no history was queued for `feed`.
+            await subscribe(shard, connectionId, { subscriptionId: "sub-2", topic: "plain" }, "alice");
+            await publish(shard, "marker", "plain");
+
+            expect(textOf(await reader.next())).toBe("marker");
+        });
+
+        it("leaves another member, another topic and a fresh connection of the same member alone", async () => {
+            expect.assertions(4);
+
+            const shard = makeShard(RetainingShard);
+
+            await publishAll(shard, ["history"]);
+
+            const alice = await connect(shard, "alice");
+            const bob = await connect(shard, "bob");
+
+            await revokeFeed(shard, "alice");
+
+            await expect(statusOf(subscribe(shard, bob.connectionId, {}, "bob"))).resolves.toBe(200);
+            expect(textsOf(await bob.reader.take(1))).toStrictEqual(["history"]);
+
+            // Her other topic is not revoked, and a connection opened after the revoke asks `onSubscribe` afresh.
+            await expect(statusOf(subscribe(shard, alice.connectionId, { subscriptionId: "sub-2", topic: "big" }, "alice"))).resolves.toBe(200);
+
+            const later = await connect(shard, "alice");
+
+            await expect(statusOf(subscribe(shard, later.connectionId, {}, "alice"))).resolves.toBe(200);
+        });
+
+        it("ends the connection once it holds more revoked topics than a connection may follow", async () => {
+            expect.assertions(1);
+
+            const shard = makeShard(RetainingShard);
+            const { reader } = await connect(shard, "alice");
+
+            for (let topic = 0; topic <= 64; topic += 1) {
+                // eslint-disable-next-line no-await-in-loop -- each revoke lands before the next
+                await shard.fetch(
+                    new Request("https://x/_lunora/live/revoke", {
+                        body: JSON.stringify({ stream: "s", topic: `t${String(topic)}`, userId: "alice" }),
+                        method: "POST",
+                    }),
+                );
+            }
+
+            await expect(reader.next()).rejects.toThrow("live stream ended");
+        });
+    });
+
     describe("the follow a subscribe names", () => {
         it("is echoed on the synced that ends the replay, so the client can tell it from one queued for an earlier follow", async () => {
             expect.assertions(1);
@@ -910,6 +978,73 @@ describe("retained live topics", () => {
             const { connectionId } = await connect(shard);
 
             await expect(statusOf(subscribe(shard, connectionId, { follow: "one" }))).resolves.toBe(400);
+        });
+    });
+
+    describe("a fresh follow that reaches the shard before the unsubscribe of the follow it replaces", () => {
+        it("replays to the new follow, which names itself on the synced", async () => {
+            expect.assertions(3);
+
+            const shard = makeShard(RetainingShard);
+
+            await publishAll(shard, ["a"]);
+
+            const { connectionId, reader } = await connect(shard);
+
+            await subscribe(shard, connectionId, { follow: 1 });
+            await reader.take(2);
+
+            // The previous handle released and its unsubscribe is still on the wire: the old grant is installed.
+            await subscribe(shard, connectionId, { follow: 2, subscriptionId: "sub-2" });
+
+            const blocks = await reader.take(2);
+
+            expect(eventsOf(blocks)).toStrictEqual(["live", "synced"]);
+            expect(textOf(blocks[0] as Block)).toBe("a");
+            expect(blocks[1]?.data).toMatchObject({ follow: 2, topic: "feed" });
+        });
+
+        it("keeps the new follow subscribed when the old unsubscribe lands afterwards, and delivers each later message once", async () => {
+            expect.assertions(2);
+
+            const shard = makeShard(RetainingShard);
+            const { connectionId, reader } = await connect(shard);
+
+            await subscribe(shard, connectionId, { follow: 1 });
+            await reader.next();
+            await subscribe(shard, connectionId, { follow: 2, subscriptionId: "sub-2" });
+            await reader.next();
+            await shard.fetch(
+                new Request("https://x/_lunora/live/control", {
+                    body: JSON.stringify({ action: "unsubscribe", connectionId, stream: "s", subscriptionId: "sub-1", topic: "feed" }),
+                    method: "POST",
+                }),
+            );
+            await subscribe(shard, connectionId, { subscriptionId: "sub-3", topic: "plain" });
+            await publish(shard, "later");
+            await publish(shard, "marker", "plain");
+
+            const seen = await readUntil(reader, "marker");
+
+            expect(textsOf(seen).filter((text) => text === "later")).toHaveLength(1);
+            expect(seen.filter((block) => block.event === "synced")).toHaveLength(0);
+        });
+
+        it("does not replay a second handle of the follow the connection already holds", async () => {
+            expect.assertions(1);
+
+            const shard = makeShard(RetainingShard);
+
+            await publishAll(shard, ["a"]);
+
+            const { connectionId, reader } = await connect(shard);
+
+            await subscribe(shard, connectionId, { follow: 1 });
+            await reader.take(2);
+            await subscribe(shard, connectionId, { follow: 1, subscriptionId: "sub-2" });
+            await publish(shard, "b");
+
+            expect(textOf(await reader.next())).toBe("b");
         });
     });
 

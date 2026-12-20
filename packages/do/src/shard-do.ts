@@ -2102,6 +2102,16 @@ interface LiveSubscriber {
     expiresAt?: number;
     /** The client IP the runtime minted for this connection, when it had one; keys the per-client limit. */
     ip?: string;
+
+    /**
+     * Topics (`stream` + topic keys) a revoke ended for this connection's user while no grant of this connection held them. An
+     * admitted subscribe still on its way to the shard would otherwise write its grant after the revoke and replay the topic's
+     * retained history; it is answered 404 instead, so the client reconnects and `onSubscribe` decides again. Lives and dies
+     * with the connection, which is what makes a member who is admitted again at ease on a new one.
+     */
+    revokedKeys: Set<string>;
+    /** The follow each subscription named, so a subscribe for a topic the connection already follows can tell a repeat of that follow from a new one. */
+    subscriptionFollows: Map<string, number | undefined>;
     subscriptions: Map<string, string>;
     /** The caller's user id, or `""` for an anonymous connection; keys the per-caller limit. */
     userId: string;
@@ -21722,6 +21732,8 @@ abstract class ShardDO {
             },
             ...(expiresAt === undefined ? {} : { expiresAt }),
             ...(ip === undefined ? {} : { ip }),
+            revokedKeys: new Set<string>(),
+            subscriptionFollows: new Map<string, number | undefined>(),
             subscriptions: new Map<string, string>(),
             userId,
         };
@@ -21874,6 +21886,7 @@ abstract class ShardDO {
             // call through another stream's route must not cancel it.
             if (subscriber.subscriptions.get(subscriptionId) === key) {
                 subscriber.subscriptions.delete(subscriptionId);
+                subscriber.subscriptionFollows.delete(subscriptionId);
             }
 
             this.cancelPendingLiveSubscribe(connectionId, subscriptionId, key, callerId);
@@ -21905,6 +21918,15 @@ abstract class ShardDO {
             return refusal;
         }
 
+        // Admitted before a revoke of this user and topic, and arriving after it: the revoke found no grant to end, and a replay now
+        // would hand the topic's history to a member who no longer has access.
+        if (subscriber.revokedKeys.has(key)) {
+            return jsonResponse(
+                { error: { code: "LIVE_CONNECTION_NOT_FOUND", message: "access to this topic was revoked; reconnect to subscribe again" } },
+                404,
+            );
+        }
+
         // Caught up before the grant is recorded, so a log that cannot be read fails the subscribe instead of leaving a
         // registered subscription that was never caught up.
         this.catchUpLiveSubscriber(subscriber, { follow, key, since, stream, topic });
@@ -21916,6 +21938,7 @@ abstract class ShardDO {
         }
 
         subscriber.subscriptions.set(subscriptionId, key);
+        subscriber.subscriptionFollows.set(subscriptionId, follow);
 
         return jsonResponse({ ok: true });
     }
@@ -22042,7 +22065,13 @@ abstract class ShardDO {
     ): void {
         const retention = this.liveRetention(call.stream, call.topic);
 
-        if (retention !== undefined && ![...subscriber.subscriptions.values()].includes(call.key)) {
+        // Another handle of the follow the connection already holds needs no replay: the first one's reached every handler. A new
+        // follow does, even while the one it replaces is still granted (its unsubscribe may not have arrived, or may never).
+        const held = [...subscriber.subscriptions].some(
+            ([id, key]) => key === call.key && (call.follow === undefined || subscriber.subscriptionFollows.get(id) === call.follow),
+        );
+
+        if (retention !== undefined && !held) {
             this.replayLiveTopic(subscriber, { follow: call.follow, key: call.key, since: call.since, topic: call.topic }, retention);
         }
     }
@@ -22054,7 +22083,8 @@ abstract class ShardDO {
      * not replayed).
      *
      * Authorization is not decided here. The worker's `onSubscribe` admitted this caller to the topic before the control
-     * call reached the shard, and the topic's whole retained history goes to whoever it admits.
+     * call reached the shard, and the topic's whole retained history goes to whoever it admits. A revoke that ran after that
+     * verdict is the one thing the shard knows about: {@link LiveSubscriber.revokedKeys} refuses the subscribe before it gets here.
      *
      * Overrunning the connection's queue closes the connection, so a replay is sized to it first. A subscriber with a cursor
      * gets all of what it missed or a gap: a delta that does not fit is a gap, since a client acting on a partial history would
@@ -22332,6 +22362,31 @@ abstract class ShardDO {
     }
 
     /**
+     * Take `key` off an SSE connection of a revoked user: its grants for the topic are removed, and the topic is remembered as
+     * revoked whether or not the connection held one, because the subscribe the revoke has to stop is the one that has none yet.
+     * A connection that has seen more revokes than it may follow topics ends, so the marks stay bounded: its client reconnects,
+     * and `onSubscribe` decides again for every topic it still wants.
+     * @returns the ids of the subscriptions that were ended
+     */
+    private endConnectionLiveGrants(connectionId: string, subscriber: LiveSubscriber, key: string): string[] {
+        subscriber.revokedKeys.add(key);
+
+        const ended = [...subscriber.subscriptions].filter(([, subscribedKey]) => subscribedKey === key).map(([id]) => id);
+
+        for (const id of ended) {
+            subscriber.subscriptions.delete(id);
+            subscriber.subscriptionFollows.delete(id);
+        }
+
+        if (subscriber.revokedKeys.size > ShardDO.MAX_LIVE_TOPICS_PER_CONNECTION) {
+            this.liveSubscribers.delete(connectionId);
+            subscriber.close();
+        }
+
+        return ended;
+    }
+
+    /**
      * End `userId`'s subscriptions to `call.key` on THIS DO and tell each connection which of its
      * subscriptions ended; the connection itself stays open for its other topics.
      *
@@ -22349,23 +22404,17 @@ abstract class ShardDO {
         // A subscribe `onSubscribe` admitted that is still waiting for its stream's module has no grant for the loop below to remove.
         this.revokePendingLiveSubscribes(key, userId);
 
-        for (const subscriber of this.liveSubscribers.values()) {
+        for (const [connectionId, subscriber] of this.liveSubscribers) {
             if (subscriber.userId !== userId) {
                 continue;
             }
 
-            const ended = [...subscriber.subscriptions].filter(([, subscribedKey]) => subscribedKey === key).map(([id]) => id);
+            const ended = this.endConnectionLiveGrants(connectionId, subscriber, key);
 
-            if (ended.length === 0) {
-                continue;
+            if (ended.length > 0) {
+                subscriber.enqueue(new TextEncoder().encode(encodeLiveRevokedFrame(revocation(ended))));
+                revoked += ended.length;
             }
-
-            for (const id of ended) {
-                subscriber.subscriptions.delete(id);
-            }
-
-            subscriber.enqueue(new TextEncoder().encode(encodeLiveRevokedFrame(revocation(ended))));
-            revoked += ended.length;
         }
 
         // A woken DO has an empty grant index until it is rebuilt from the sockets' attachments.
