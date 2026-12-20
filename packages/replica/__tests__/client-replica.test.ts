@@ -1565,6 +1565,28 @@ describe("clientReplica erasing a retired partition", () => {
     });
 });
 
+describe("clientReplica opening a file whose table shape drifted", () => {
+    it("opens and mirrors a table whose persisted shape lacks the primary key the build now declares", async () => {
+        expect.assertions(3);
+
+        const inner = await persisted("subj:a", [{ id: "old" }]);
+        const storage = createSnapshotStorage({ engine: createBetterSqlite3Engine(Database), store: inner });
+        // The same `version`, but a build that now keys the table by `uuid`.
+        const replica = storage.connect(hostFor(), { tables: { fn_todos_list: { primaryKey: "uuid" } } });
+
+        replica.register("k", LIST);
+
+        await expect(replica.whenReady()).resolves.toBeUndefined();
+
+        replica.confirmed("k", [{ uuid: "u1" }]);
+
+        expect(replica.rows("k", LIST)).toStrictEqual([{ uuid: "u1" }]);
+        expect(replica.query("SELECT name FROM pragma_table_info('fn_todos_list') ORDER BY name")).toStrictEqual([{ name: "uuid" }]);
+
+        await replica.close();
+    });
+});
+
 describe("clientReplica table ownership", () => {
     it("refuses a function whose table differs from a mirrored one only in letter case, which SQLite folds", () => {
         expect.assertions(2);

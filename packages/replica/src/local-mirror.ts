@@ -398,6 +398,20 @@ class LocalMirror {
         this.#notifyChange("clear");
     }
 
+    /**
+     * Drop one mirrored table and the owner record that names it, for a table whose persisted shape no longer fits the
+     * build (a primary-key column it does not have): the next frame creates it again. Notifies `onChange` subscribers as a
+     * diff, not a sweep: the other tables' rows are untouched, so no sink of theirs forgets what it holds.
+     */
+    public dropTable(table: string): void {
+        this.#db.transaction(() => {
+            this.#db.exec(`DROP TABLE IF EXISTS ${escapeIdentifier_(table)}`);
+            this.#db.exec(`DELETE FROM ${MIRROR_META_TABLE} WHERE key = ?`, [OWNER_META_PREFIX + table]);
+        });
+
+        this.#notifyChange("diff");
+    }
+
     /** Bump {@link LocalMirror.version} and notify `onChange` subscribers (e.g. React hook subscriptions). */
     #notifyChange(reason: MirrorChangeReason): void {
         this.#version += 1;

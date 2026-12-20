@@ -1111,6 +1111,67 @@ describe.each(engines)("mirror frame sink after a reopen (%s)", (_name, makeEngi
         expect(ids()).toStrictEqual(expected);
     });
 
+    // A build that renamed a table's primary key without bumping `version` leaves a file whose table has no such column.
+    it("drops a persisted table that lacks the primary-key column instead of failing to build the sink", async () => {
+        expect.assertions(4);
+
+        const database = await makeEngine().open();
+        const reference = { __lunoraRef: "todos/list" };
+        const before = new LocalMirror({ db: database.adapter });
+        const old = createMirrorFrameSink(before, reference);
+
+        old.apply([{ id: "1", title: "old" }]);
+        before.setOwner("fn_todos_list", "k");
+        old.dispose();
+
+        // The same file, reopened by a build whose primary key for the table is `uuid`.
+        const mirror = new LocalMirror({ db: database.adapter, tables: { fn_todos_list: { primaryKey: "uuid" } } });
+        const sink = createMirrorFrameSink(mirror, reference);
+
+        // The rows of the old shape are gone with their claim, so nothing reads them as the new query's.
+        expect(mirror.query("SELECT name FROM sqlite_master WHERE name = 'fn_todos_list'")).toStrictEqual([]);
+        expect(mirror.ownerOf("fn_todos_list")).toBeUndefined();
+
+        sink.apply([{ title: "new", uuid: "u1" }]);
+
+        expect(mirror.query("SELECT uuid, title FROM fn_todos_list")).toStrictEqual([{ title: "new", uuid: "u1" }]);
+
+        // The next frame is diffed against what was written, not against the old keys.
+        sink.apply([{ title: "new", uuid: "u2" }]);
+
+        expect(mirror.query("SELECT uuid FROM fn_todos_list")).toStrictEqual([{ uuid: "u2" }]);
+    });
+
+    it("drops a persisted table whose keys cannot be read instead of failing to build the sink", async () => {
+        expect.assertions(2);
+
+        const database = await makeEngine().open();
+        const reference = { __lunoraRef: "todos/list" };
+        const before = new LocalMirror({ db: database.adapter });
+        const old = createMirrorFrameSink(before, reference);
+
+        old.apply([{ id: "1" }]);
+        old.dispose();
+
+        const query = vi.spyOn(before, "query");
+
+        query.mockImplementation((sql, params) => {
+            if (sql.includes("AS pk")) {
+                throw new Error("database disk image is malformed");
+            }
+
+            return Reflect.apply(Object.getPrototypeOf(before).query, before, [sql, params]);
+        });
+
+        const sink = createMirrorFrameSink(before, reference);
+
+        query.mockRestore();
+        sink.apply([{ id: "2" }]);
+
+        expect(before.query("SELECT id FROM fn_todos_list")).toStrictEqual([{ id: "2" }]);
+        expect(before.ownerOf("fn_todos_list")).toBeUndefined();
+    });
+
     // The table is named from the function alone, so a second argument set shares it. Seeding the newcomer with every
     // key already in the table would delete the first set's rows on its first frame.
     it("does not seed a sink from rows a live sink of the same table wrote", async () => {
