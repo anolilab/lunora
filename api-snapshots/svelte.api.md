@@ -416,6 +416,26 @@ interface LiveTopicState<Payload = unknown> {
 }
 ```
 
+### `LocalRow` (type)
+
+```ts
+type LocalRow<R> = {
+    [K in keyof R]: LocalValue<R[K]>;
+};
+```
+
+### `LocalRowsOf` (type)
+
+```ts
+type LocalRowsOf<T> = T extends readonly (infer R)[] ? (R extends object ? LocalRow<R>[] : never[]) : T extends object ? LocalRow<T>[] : never[];
+```
+
+### `LocalValue` (type)
+
+```ts
+type LocalValue<V> = V extends bigint ? bigint | number : V extends Uint8Array | number | string ? V : V extends boolean ? number : V extends undefined | null ? null : V extends object ? string : V;
+```
+
 ### `LunoraClient` (class)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
@@ -535,19 +555,32 @@ interface QueryProvenanceOptions {
 }
 ```
 
+### `QuerySource` (type)
+
+```ts
+type QuerySource = "local" | "local-then-network" | "network";
+```
+
 ### `QueryStore` (type)
 
 ```ts
-type QueryStore<F extends FunctionReference> = Readable<ReturnOf<F> | undefined>;
+type QueryStore<F extends FunctionReference, S extends QuerySource = "network"> = Readable<QueryValue<ReturnOf<F>, S> | undefined>;
 ```
 
 ### `QueryStoreOptions` (interface)
 
 ```ts
-interface QueryStoreOptions {
+interface QueryStoreOptions<S extends QuerySource = QuerySource> {
     onError?: SubscriptionErrorCallback;
     shardKey?: string;
+    source?: S;
 }
+```
+
+### `QueryValue` (type)
+
+```ts
+type QueryValue<T, S extends QuerySource> = S extends "network" ? T : S extends "local" ? LocalRowsOf<T> : T | LocalRowsOf<T>;
 ```
 
 ### `RateLimitHandle` (interface)
@@ -629,9 +662,10 @@ interface SubscriptionHandle<T> {
 ### `SubscriptionStoreOptions` (interface)
 
 ```ts
-interface SubscriptionStoreOptions {
+interface SubscriptionStoreOptions<S extends QuerySource = QuerySource> {
     onError?: SubscriptionErrorCallback;
     shardKey?: string;
+    source?: S;
 }
 ```
 
@@ -824,9 +858,9 @@ function presence<H extends HeartbeatReference, L extends ListPresentReference>(
 ### `query` (function)
 
 ```ts
-function query<F extends FunctionReference>(function_: F, args: ReactiveArgs<F>, options?: QueryStoreOptions): QueryStore<F>;
+function query<F extends FunctionReference, S extends QuerySource = "network">(function_: F, args: ReactiveArgs<F>, options?: QueryStoreOptions<S>): QueryStore<F, S>;
 
-function query<F extends FunctionReference>(client: LunoraClient, function_: F, args: ReactiveArgs<F>, options?: QueryStoreOptions): QueryStore<F>;
+function query<F extends FunctionReference, S extends QuerySource = "network">(client: LunoraClient, function_: F, args: ReactiveArgs<F>, options?: QueryStoreOptions<S>): QueryStore<F, S>;
 ```
 
 ### `queryProvenance` (function)
@@ -860,9 +894,9 @@ function stream<F extends FunctionReference<"stream">>(client: LunoraClient, fun
 ### `subscription` (function)
 
 ```ts
-function subscription<F extends FunctionReference>(function_: F, args: ReactiveArgs<F>, options?: SubscriptionStoreOptions): SubscriptionHandle<ReturnOf<F>>;
+function subscription<F extends FunctionReference, S extends QuerySource = "network">(function_: F, args: ReactiveArgs<F>, options?: SubscriptionStoreOptions<S>): SubscriptionHandle<QueryValue<ReturnOf<F>, S>>;
 
-function subscription<F extends FunctionReference>(client: LunoraClient, function_: F, args: ReactiveArgs<F>, options?: SubscriptionStoreOptions): SubscriptionHandle<ReturnOf<F>>;
+function subscription<F extends FunctionReference, S extends QuerySource = "network">(client: LunoraClient, function_: F, args: ReactiveArgs<F>, options?: SubscriptionStoreOptions<S>): SubscriptionHandle<QueryValue<ReturnOf<F>, S>>;
 ```
 
 ### `voiceAgent` (function)

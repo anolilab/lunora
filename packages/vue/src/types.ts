@@ -1,5 +1,7 @@
 import type { SubscriptionErrorCallback } from "@lunora/client";
 
+import type { QuerySource } from "../../../shared/local-source";
+
 /** Options shared by the live-query composables. */
 export interface UseQueryOptions {
     /**
@@ -13,12 +15,27 @@ export interface UseQueryOptions {
     shardKey?: string;
 }
 
+/**
+ * {@link UseQueryOptions} plus where the composable reads its value from.
+ *
+ * `source` is `"network"` (the default: unchanged), `"local"` or `"local-then-network"`, read once in `setup()`. The
+ * local modes read the rows the client mirrored into its local replica (the `localReplica` client option) and show
+ * **confirmed server state only**: an optimistic write appears after the frame that confirms it, and a write made
+ * offline not until reconnect. The subscription stays open in both so the replica keeps up with the server, and the
+ * rows come back in no guaranteed order, with a boolean as `0`/`1` and a nested object or array as JSON text (see
+ * `LocalRowsOf`). A client without a replica, and every server render, read no local rows.
+ */
+export interface UseQuerySourceOptions<S extends QuerySource = QuerySource> extends UseQueryOptions {
+    source?: S;
+}
+
 /** Options for `useQueryProvenance`. */
 export interface UseQueryProvenanceOptions {
     /** Route to a specific shard when the target function is `.shardBy(...)`-partitioned. */
     shardKey?: string;
 }
 
+export type { LocalRow, LocalRowsOf, LocalValue, QuerySource, QueryValue } from "../../../shared/local-source";
 export {
     type ArgsOf,
     type FunctionReference,

@@ -170,12 +170,20 @@ const createLocalRows = (client: LocalSourceClient, query: LocalQuery): LocalRow
     };
 };
 
-/** {@link createLocalRows} for a framework that holds its own state: calls `onRows` now and after every change; returns the teardown. */
-const watchLocalRows = (client: LocalSourceClient, query: LocalQuery, onRows: (rows: unknown[] | undefined) => void): (() => void) => {
+/**
+ * {@link createLocalRows} for a framework that holds its own state: calls `onRows` now and after every change; returns the
+ * teardown. `"skip"` args read nothing: `onRows(undefined)` and no opt-in.
+ */
+const watchLocalRows = (
+    client: LocalSourceClient,
+    query: Omit<LocalQuery, "args"> & { args: LocalQuery["args"] | "skip" },
+    onRows: (rows: unknown[] | undefined) => void,
+): (() => void) => {
+    const mirrored = query as LocalQuery;
     const read = (): void => {
-        onRows(readRows(client, query));
+        onRows(readRows(client, mirrored));
     };
-    const stop = openMirror(client, query, read);
+    const stop = query.args === "skip" ? undefined : openMirror(client, mirrored, read);
 
     if (stop === undefined) {
         onRows(undefined);
