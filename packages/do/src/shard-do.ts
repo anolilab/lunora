@@ -43,6 +43,7 @@ import {
     dispatchRootSpan,
     emitLogEvent,
     emitRequestLogEvent,
+    ensureIssueStateTable,
     explainIssue,
     foldTraces,
     formatTally,
@@ -13357,6 +13358,12 @@ abstract class ShardDO {
         }
 
         const sql = this.shardHost.sql as unknown as SqlExec;
+
+        // Outside the transaction: the table's setup is remembered per connection, and one run inside it would be remembered
+        // even when a later statement rolls it back, leaving every later Issue write on this connection without the column.
+        if (rule.kind === "issue") {
+            ensureIssueStateTable(sql);
+        }
 
         // One boundary for both writes: an incident moved without the Issue it triages (or the reverse) is never persisted,
         // because the evaluator reads the Issue's state to decide whether the next error is a regression. An admin request
