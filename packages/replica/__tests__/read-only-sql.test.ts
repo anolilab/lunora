@@ -38,6 +38,9 @@ describe.each(engines)("a local read cannot change the replica (%s)", (_name, ma
         ["a pragma", "PRAGMA writable_schema = 1", /SELECT, WITH or VALUES/],
         ["an attach", "ATTACH DATABASE ':memory:' AS other", /SELECT, WITH or VALUES/],
         ["an empty statement", "  -- nothing\n ", /needs a statement/],
+        ["a string that never closes", "SELECT id FROM fn_todos_list WHERE id = 'x", /unterminated/],
+        ["a quoted name that never closes", "SELECT id AS [x FROM fn_todos_list", /unterminated/],
+        ["a statement after a trailing semicolon and an open comment", "SELECT 1; /* ok */ DELETE FROM fn_todos_list /* open", /more than one/],
     ])("refuses %s and leaves the rows alone", async (_label, sql, message) => {
         expect.assertions(2);
 
@@ -57,6 +60,10 @@ describe.each(engines)("a local read cannot change the replica (%s)", (_name, ma
         ["a write keyword inside a quoted name", `SELECT id AS "delete; drop" FROM fn_todos_list ORDER BY id`],
         ["a leading comment", "-- all\nSELECT id FROM fn_todos_list ORDER BY id"],
         ["a values list", "VALUES (1), (2)"],
+        ["a quoted name right after the keyword", `SELECT"id"FROM fn_todos_list ORDER BY id`],
+        ["a backtick name right after WITH", "WITH`t`AS (SELECT id FROM fn_todos_list) SELECT id FROM t ORDER BY id"],
+        ["a block comment that never closes", "SELECT id FROM fn_todos_list ORDER BY id /* note"],
+        ["a block comment that never closes after the semicolon", "SELECT id FROM fn_todos_list ORDER BY id; /* note"],
     ])("still answers %s", async (_label, sql) => {
         expect.assertions(1);
 
