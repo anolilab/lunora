@@ -82,7 +82,7 @@ export { InMemorySnapshotStore } from "./snapshot-store";
 
 // ── SQLite adapter ─────────────────────────────────────────────────────────
 
-export type { SubscriptionClient } from "./subscribe-mirror";
+export type { MirrorFrameSink, SubscriptionClient } from "./subscribe-mirror";
 export { createMirrorFrameSink, subscribeToMirror } from "./subscribe-mirror";
 
 // ── LocalMirror ────────────────────────────────────────────────────────────
