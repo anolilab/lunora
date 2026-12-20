@@ -3,14 +3,17 @@ import { OwnerRelay } from "@lunora/shard-engine";
 import { encodeWire } from "@lunora/wire";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { signLiveRetention } from "../../../shared/live-retention-signature";
 import type { ResolvedLiveRetention } from "../../../shared/live-stream";
 import type { ShardDOState } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
+import { LIVE_ENV, LIVE_SECRET, signedControl } from "./_helpers/live-signing";
 import createSqliteExec from "./_helpers/node-sqlite";
 
 /**
  * Retained live topics over the shard DO: a subscriber that joins late, or reconnects with the position of the last message
- * it saw, is caught up in order from the shard's own SQLite and then continues live with no gap and no repeat.
+ * it saw, is caught up in order from the shard's own SQLite and then continues live: a message published during the subscribe is
+ * replayed or delivered live, never both.
  *
  * The worker's `onSubscribe` is not in this file's path: the shard has no authorizer, and a subscribe it denied never reaches
  * it. That half is pinned in `@lunora/server`'s `live-stream.test.ts`; here the shard-side half is that a message kept for one
@@ -193,7 +196,7 @@ let database: ReturnType<typeof createSqliteExec>;
 const makeShard = <Shard extends RetainingShard>(Type: new (state: ShardDOState, env: unknown) => Shard): Shard => {
     const state = { acceptWebSocket() {}, getWebSockets: () => [], storage: { sql: database.sql } } as unknown as ShardDOState;
 
-    return new Type(state, {});
+    return new Type(state, LIVE_ENV);
 };
 
 const connect = async (shard: ShardDO, userId?: string): Promise<{ connectionId: string; reader: SseReader }> => {
@@ -216,27 +219,29 @@ const RETAINED_TOPICS: ReadonlySet<string> = new Set(["big", "feed"]);
  * A subscribe as the worker sends it: the topic's retention comes from the declaration (`null` for a topic that keeps nothing).
  * A test that needs another value, or none, names `retention` itself; `undefined` leaves the field off the wire.
  */
-const subscribe = (
+const subscribe = async (
     shard: ShardDO,
     connectionId: string,
     body: { follow?: unknown; retention?: unknown; since?: number; stream?: string; subscriptionId?: string; topic?: string } = {},
     userId?: string,
 ): Promise<Response> =>
     shard.fetch(
-        new Request("https://x/_lunora/live/control", {
-            body: JSON.stringify({
-                action: "subscribe",
-                connectionId,
+        new Request(
+            "https://x/_lunora/live/control",
+            await signedControl(
+                {
+                    action: "subscribe",
+                    connectionId,
 
-                retention: RETAINED_TOPICS.has(body.topic ?? "feed") ? ((shard as RetainingShard).retention ?? KEEP) : null,
-                stream: "s",
-                subscriptionId: "sub-1",
-                topic: "feed",
-                ...body,
-            }),
-            headers: userId === undefined ? {} : { "x-lunora-userid": userId },
-            method: "POST",
-        }),
+                    retention: RETAINED_TOPICS.has(body.topic ?? "feed") ? ((shard as RetainingShard).retention ?? KEEP) : null,
+                    stream: "s",
+                    subscriptionId: "sub-1",
+                    topic: "feed",
+                    ...body,
+                },
+                userId === undefined ? {} : { "x-lunora-userid": userId },
+            ),
+        ),
     );
 
 const publish = (shard: ShardDO, text: string, topic = "feed", stream = "s"): Promise<Response> =>
@@ -574,7 +579,7 @@ describe("retained live topics", () => {
                 },
             };
             const state = { acceptWebSocket() {}, getWebSockets: () => [socket], storage: { sql: database.sql } } as unknown as ShardDOState;
-            const shard = new RetainingShard(state, {});
+            const shard = new RetainingShard(state, LIVE_ENV);
 
             await expect(statusOf(subscribe(shard, "ws-a", { subscriptionId: "g1", topic: "plain" }, "alice"))).resolves.toBe(200);
 
@@ -631,6 +636,9 @@ describe("retained live topics", () => {
             await expect(statusOf(subscribe(shard, later.connectionId, {}, "alice"))).resolves.toBe(200);
         });
 
+        const revokeTopic = (shard: ShardDO, topic: string): Promise<Response> =>
+            shard.fetch(new Request("https://x/_lunora/live/revoke", { body: JSON.stringify({ stream: "s", topic, userId: "alice" }), method: "POST" }));
+
         it("ends the connection once it holds more revoked topics than a connection may follow", async () => {
             expect.assertions(1);
 
@@ -639,15 +647,71 @@ describe("retained live topics", () => {
 
             for (let topic = 0; topic <= 64; topic += 1) {
                 // eslint-disable-next-line no-await-in-loop -- each revoke lands before the next
-                await shard.fetch(
-                    new Request("https://x/_lunora/live/revoke", {
-                        body: JSON.stringify({ stream: "s", topic: `t${String(topic)}`, userId: "alice" }),
-                        method: "POST",
-                    }),
-                );
+                await revokeTopic(shard, `t${String(topic)}`);
             }
 
             await expect(reader.next()).rejects.toThrow("live stream ended");
+        });
+
+        it("delivers the revoked frame of the subscription that trips the cap before it ends the connection", async () => {
+            expect.assertions(2);
+
+            const shard = makeShard(RetainingShard);
+            const { connectionId, reader } = await connect(shard, "alice");
+
+            await subscribe(shard, connectionId, { subscriptionId: "last", topic: "t64" }, "alice");
+
+            for (let topic = 0; topic < 64; topic += 1) {
+                // eslint-disable-next-line no-await-in-loop -- each revoke lands before the next
+                await revokeTopic(shard, `t${String(topic)}`);
+            }
+
+            // The sixty-fifth revoke is the one that ends the connection, and it also ends a grant the client must be told about.
+            await revokeTopic(shard, "t64");
+
+            await expect(reader.next()).resolves.toMatchObject({ data: { subscriptionIds: ["last"], topic: "t64" }, event: "revoked" });
+            await expect(reader.next()).rejects.toThrow("live stream ended");
+        });
+
+        it("lets the member subscribe again on the same connection once the revoke is old enough that no subscribe it stopped is in flight", async () => {
+            expect.assertions(3);
+
+            const shard = makeShard(RetainingShard);
+
+            await publishAll(shard, ["history"]);
+
+            const { connectionId, reader } = await connect(shard, "alice");
+
+            await revokeFeed(shard, "alice");
+
+            await expect(statusOf(subscribe(shard, connectionId, {}, "alice"))).resolves.toBe(404);
+
+            // A minute is far past any control call the worker admitted before the revoke.
+            vi.setSystemTime(Date.now() + 61_000);
+
+            await expect(statusOf(subscribe(shard, connectionId, {}, "alice"))).resolves.toBe(200);
+            expect(textsOf(await reader.take(1))).toStrictEqual(["history"]);
+        });
+
+        it("counts only the revokes that are still recent toward the cap", async () => {
+            expect.assertions(1);
+
+            const shard = makeShard(RetainingShard);
+            const { connectionId, reader } = await connect(shard, "alice");
+
+            for (let topic = 0; topic < 64; topic += 1) {
+                // eslint-disable-next-line no-await-in-loop -- each revoke lands before the next
+                await revokeTopic(shard, `t${String(topic)}`);
+            }
+
+            vi.setSystemTime(Date.now() + 61_000);
+            await revokeTopic(shard, "t64");
+
+            // The sixty-four earlier marks have lapsed, so this is the connection's first live one and it stays open.
+            await subscribe(shard, connectionId, { subscriptionId: "sub-plain", topic: "plain" }, "alice");
+            await publish(shard, "still-open", "plain");
+
+            expect(textOf(await reader.next())).toBe("still-open");
         });
     });
 
@@ -947,6 +1011,9 @@ describe("retained live topics", () => {
     });
 
     describe("a replay too large for the connection's queue", () => {
+        // A message to another topic, as large as a publish may be, that arrives while the replay sits unread in the queue.
+        const AFTER = `after-${"z".repeat(3800)}`;
+
         // ~3.9 KB each: eighty of them are past the 256 KiB a connection may queue.
         const publishBig = (shard: RetainingShard): Promise<number[]> =>
             publishAll(
@@ -1002,6 +1069,57 @@ describe("retained live topics", () => {
             // The newest ones, so the topic's newest message is the last one and the replay ends where the topic stands.
             expect(seqs.at(-1)).toBe(positions.at(-1));
         });
+
+        it("leaves the connection room for what is published right after the replay, before its reader has drained", async () => {
+            expect.assertions(2);
+
+            const shard = makeShard(RetainingShard);
+
+            shard.retention = { maxAgeMs: 60 * 60_000, maxMessages: 200 };
+
+            await publishBig(shard);
+
+            const { connectionId, reader } = await connect(shard);
+
+            await subscribe(shard, connectionId, { subscriptionId: "sub-plain", topic: "plain" });
+            await subscribe(shard, connectionId, { topic: "big" });
+            // Nothing has been read yet: the replay is all in the queue when this lands. A message of an ordinary size must
+            // not end the connection, which a replay that took every free byte would.
+            await publish(shard, AFTER, "plain");
+
+            const seen = await readUntil(reader, AFTER);
+
+            expect(seen.length).toBeGreaterThan(0);
+            expect(seen.at(-1)?.event).toBe("synced");
+        });
+
+        it("still answers a second large retained topic on the same connection, rather than ending the connection", async () => {
+            expect.assertions(3);
+
+            const shard = makeShard(RetainingShard);
+
+            shard.retention = { maxAgeMs: 60 * 60_000, maxMessages: 200 };
+
+            await publishBig(shard);
+            await publishAll(
+                shard,
+                Array.from({ length: 80 }, (_, index) => `${String(index)}-${"y".repeat(3800)}`),
+                "feed",
+            );
+
+            const { connectionId, reader } = await connect(shard);
+
+            await expect(statusOf(subscribe(shard, connectionId, { subscriptionId: "sub-big", topic: "big" }))).resolves.toBe(200);
+            await expect(statusOf(subscribe(shard, connectionId, { subscriptionId: "sub-feed", topic: "feed" }))).resolves.toBe(200);
+
+            await subscribe(shard, connectionId, { subscriptionId: "sub-plain", topic: "plain" });
+            await publish(shard, AFTER, "plain");
+
+            // The connection is still open, and the second topic was replayed too: its newest messages came before the marker.
+            const seen = await readUntil(reader, AFTER);
+
+            expect(seen.filter((block) => block.event === "live" && block.data.topic === "feed").length).toBeGreaterThan(0);
+        });
     });
 
     it("does not replay a topic again when its connection subscribes to it a second time", async () => {
@@ -1049,7 +1167,7 @@ describe("retained live topics", () => {
                 },
             );
             const state = { acceptWebSocket() {}, getWebSockets: () => [], storage: { sql: untouched } } as unknown as ShardDOState;
-            const shard = new RetainingShard(state, {});
+            const shard = new RetainingShard(state, LIVE_ENV);
             const { connectionId, reader } = await connect(shard);
 
             await expect(statusOf(subscribe(shard, connectionId, { topic: "plain" }))).resolves.toBe(200);
@@ -1081,19 +1199,41 @@ describe("retained live topics", () => {
             const socket = new Socket();
             const state = { acceptWebSocket() {}, getWebSockets: () => [socket], storage: { sql: database.sql } } as unknown as ShardDOState;
 
-            return new Type(state, {});
+            return new Type(state, LIVE_ENV);
         };
 
-        /** A control call as the owner hands it to a relay, which has no HTTP request of its own. */
-        const relayed = (shard: ShardDO, call: Record<string, unknown>): Promise<Response> =>
-            (shard as unknown as { handleLiveSocketControl: (control: unknown) => Promise<Response> }).handleLiveSocketControl({
+        /**
+         * A control call as the owner hands it to a relay, which has no HTTP request of its own. A subscribe that names a retention
+         * carries the Worker's signature over it, as the owner forwards it; a test that names `retentionSignature` sets it itself.
+         */
+        const relayed = async (shard: ShardDO, call: Record<string, unknown>): Promise<Response> => {
+            const control = {
                 action: "subscribe",
                 callerId: "user-a",
                 connectionId: "ws-a",
                 key: JSON.stringify(["s", "feed"]),
                 subscriptionId: "g1",
                 ...call,
+            } as Record<string, unknown> & { connectionId: string; key: string; subscriptionId: string };
+            const [stream, topic] = JSON.parse(control.key) as [string, string];
+            const signed =
+                control.action === "subscribe" && "retention" in control && !("retentionSignature" in control)
+                    ? {
+                          retentionSignature: await signLiveRetention(LIVE_SECRET, {
+                              connectionId: control.connectionId,
+                              retention: control.retention as never,
+                              stream,
+                              subscriptionId: control.subscriptionId,
+                              topic,
+                          }),
+                      }
+                    : {};
+
+            return (shard as unknown as { handleLiveSocketControl: (control: unknown) => Promise<Response> }).handleLiveSocketControl({
+                ...control,
+                ...signed,
             });
+        };
 
         const grant = (shard: ShardDO, connectionId: string, topic: string): Promise<Response> =>
             subscribe(shard, connectionId, { subscriptionId: "g1", topic }, "user-a");

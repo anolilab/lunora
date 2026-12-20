@@ -1318,6 +1318,28 @@ describe("relay hub", () => {
             await owner.forwardLiveControl({ action: "subscribe", callerId: "u1", connectionId, key: "k1", subscriptionId: "s1" });
         };
 
+        it("hands the relay that holds the socket the worker's signature over the subscribe's retention", async () => {
+            expect.assertions(1);
+
+            const relays = new Map<number, RelayDouble>([[0, { down: false, liveStatus: 200, posts: [] }]]);
+            const owner = ownerOf(relays);
+
+            await attach(owner, 0);
+            await owner.forwardLiveControl({
+                action: "subscribe",
+                callerId: "u1",
+                connectionId: "c-alice",
+                key: "k1",
+                retention: null,
+                retentionSignature: "worker-signature",
+                subscriptionId: "s1",
+            });
+
+            expect(relays.get(0)?.posts.find((post) => post["type"] === "relay_live_control")).toMatchObject({
+                control: { retention: null, retentionSignature: "worker-signature" },
+            });
+        });
+
         it("makes no relay call for a publish when no relay has ever held a grant", async () => {
             expect.assertions(4);
 

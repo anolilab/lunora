@@ -80,8 +80,11 @@
  *
  * A topic with `retain` keeps its recent messages in the shard's SQLite. A subscriber that connects, or
  * reconnects with the position of the last message it saw, is replayed what it is owed, in order, and the
- * live stream continues from the same point with no gap and no repeat. A position older than what the topic
- * still holds is reported as a `gap` instead of being replayed in part, so the client can refetch.
+ * live stream continues from the same point: a message published while the subscribe is processed is either
+ * replayed or delivered live, never both. A position older than what the topic still holds, or a missed
+ * stretch too large for one connection to queue, is reported as a `gap` instead of being replayed in part,
+ * so the client can refetch. A subscriber that joins with no position gets the newest retained messages
+ * that fit one connection's queue, and is not told when older ones were left out.
  *
  * Replay runs behind the same `onSubscribe` as live delivery: a subscribe it denies never reaches the shard,
  * `since` or not. But `onSubscribe` decides per TOPIC, once, at connect time. Every retained message of the
@@ -134,6 +137,7 @@ import {
     LIVE_CONTROL_PATH,
     liveConnectPath,
     liveControlPath,
+    liveRetainBoundProblem,
     MAX_LIVE_RETAIN_AGE_MS,
     MAX_LIVE_RETAIN_MESSAGES,
     parseLiveTopic,
@@ -230,8 +234,8 @@ interface LiveStream<Topics extends LiveTopics = LiveTopics> {
 
     /**
      * The retention the wire `topic` declares, with both bounds settled, or `undefined` when the topic keeps
-     * nothing (or is not one of this stream's). The shard reads it on a publish, to store the message, and on a
-     * subscribe, to replay.
+     * nothing (or is not one of this stream's). The shard reads it on a publish, to store the message. A subscribe
+     * gets the same value from the control route, which the runtime signs before it reaches the shard.
      */
     retention: (topic: string) => ResolvedLiveRetention | undefined;
     readonly topics: Topics;
@@ -270,14 +274,11 @@ const resolveRetention = (retain: LiveTopicRetention): ResolvedLiveRetention => 
  * integer within its ceiling: zero keeps nothing, and a fraction or a ceiling-breaker is a typo.
  */
 const retentionProblem = (retain: LiveTopicRetention): string | undefined => {
-    for (const [field, ceiling] of [
-        ["maxMessages", MAX_LIVE_RETAIN_MESSAGES],
-        ["maxAgeMs", MAX_LIVE_RETAIN_AGE_MS],
-    ] as const) {
-        const value = retain[field];
+    for (const field of ["maxMessages", "maxAgeMs"] as const) {
+        const problem = retain[field] === undefined ? undefined : liveRetainBoundProblem(field, retain[field]);
 
-        if (value !== undefined && (!Number.isSafeInteger(value) || value < 1 || value > ceiling)) {
-            return `retain.${field} must be a whole number from 1 to ${String(ceiling)}`;
+        if (problem !== undefined) {
+            return problem;
         }
     }
 

@@ -32,6 +32,7 @@ import {
     createTargetScope,
     DEFAULT_TARGET,
     discoverHttpRoutes,
+    discoverLiveStreams,
     discoverNotifyChannels,
     foldCapabilitySignals,
     mayReadCapabilityContext,
@@ -232,6 +233,8 @@ const SECRET_SOURCE_FLAGS = [
     // `ShardRegistryDO` refuses unsigned requests, so an app with a registry needs
     // `LUNORA_RELAY_SECRET` in `.dev.vars` and on deploy, with no package import to say so.
     ["hostsShardRegistry", "@lunora/do:shardRegistry"],
+    // The shard refuses a live subscribe the worker did not sign, with a key derived from this secret.
+    ["usesLiveStreams", "@lunora/do:liveStreams"],
     // `EventLogDO` refuses every request without the same secret, and the app that exports it hosts the log.
     ["hostsEventLog", "@lunora/replica:eventLog"],
     // A worker that only constructs `EventLogDOClient` takes the host's value, so its line is a template, never minted.
@@ -353,9 +356,9 @@ interface InferredBindings {
      * hint can name the jurisdiction to create it in.
      */
     jurisdiction?: SchemaInfo["jurisdiction"];
+
     /** Schema declares a `.global()` table → needs the `DB` D1 binding. */
     needsD1: boolean;
-
     /** Queues declared in `lunora/queues.ts` → reconciled into `queues.producers[]` / `queues.consumers[]`. */
     queues: InferredQueue[];
 
@@ -365,6 +368,7 @@ interface InferredBindings {
      * reconcile leaves every entry alone rather than removing the owned ones.
      */
     services: ServiceBindingIR[] | undefined;
+
     /** Human-readable provenance for each inferred binding / hint, for logging. */
     signals: string[];
     /** `@lunora/ai` is imported, `ctx.ai` read, or `env.AI` used → needs the `ai` Workers AI binding. */
@@ -373,7 +377,6 @@ interface InferredBindings {
     usesAiSearch: boolean;
     /** `@lunora/bindings/analytics` is imported or `ctx.analytics` read → self-describing `analytics_engine_datasets` binding (auto-writeable). */
     usesAnalytics: boolean;
-
     /** `@lunora/bindings/analytics-sql` is value-imported or `ctx.analyticsSql` read → self-describing `analytics` binding (`{ binding: ANALYTICS_SQL }`; auto-writeable, wrangler >= 4.145.0). */
     usesAnalyticsSql: boolean;
 
@@ -385,6 +388,7 @@ interface InferredBindings {
      * jurisdiction, and stops when it can't.
      */
     usesArtifacts: boolean;
+
     /** `@lunora/auth` is imported (sessions may be D1- or `SessionDO`-backed). */
     usesAuth: boolean;
     /** `@lunora/browser` is imported or `ctx.browser` read → self-describing `browser` binding (auto-writeable). */
@@ -401,6 +405,8 @@ interface InferredBindings {
     usesImages: boolean;
     /** `@lunora/bindings/kv` is imported or `ctx.kv` read (reconcile writes `{ binding: "KV" }` without an id and wrangler creates the namespace on deploy, unless the schema pins a jurisdiction). */
     usesKv: boolean;
+    /** The app declares a `defineLiveStream`, so its worker signs every subscribe with a key derived from `LUNORA_RELAY_SECRET`, which its shard checks. */
+    usesLiveStreams: boolean;
     /** `@lunora/mail` is imported (no binding is written for it; see {@link InferredBindings.usesResend} for its key). No `ctx.mail` helper exists, so only the import counts. */
     usesMail: boolean;
     /** `@lunora/notify` is imported or `ctx.notify` read (no binding; channel secrets ride the `usesNotifyFcm*` / `usesNotifyWebPush` flags). */
@@ -877,6 +883,14 @@ const describeSignals = (
     return signals;
 };
 
+/** Whether the app declares a `defineLiveStream`, which needs the relay secret its shard checks every subscribe against. */
+const declaresLiveStreams = (projectRoot: string, schemaDirectory: string): boolean => {
+    const { error, value } = discoverIr(projectRoot, schemaDirectory, undefined, discoverLiveStreams);
+
+    // A declaration codegen cannot read still declares a stream, and codegen reports why.
+    return error !== undefined || (value ?? []).length > 0;
+};
+
 /**
  * Whether the app hosts `ShardRegistryDO`: it exports or binds the class, or a merged app carries the
  * registry in `LunoraDO`. codegen writes `shardRegistry.ts` for every `.shardBy()` schema, so the file's
@@ -1168,6 +1182,7 @@ const inferBindings = (options: InferOptions): InferredBindings => {
         // An unreadable `lunora/notify.ts` still declares notify: both channels are reported so
         // their secrets are scaffolded and preflighted rather than silently dropped.
         ...notifyChannelFlags(notifyIr.error === undefined ? notifyIr.value : ALL_NOTIFY_CHANNELS),
+        usesLiveStreams: declaresLiveStreams(options.projectRoot, schemaDirectory),
         hostsEventLog: hostsLog,
         hostsShardRegistry: hostsRegistry,
         workerRoutes,

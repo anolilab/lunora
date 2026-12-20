@@ -55,6 +55,19 @@ of yours or an explicit `.route()` at one of those two paths never runs. Any oth
 goes to your router, or to your framework's handler, unchanged. A stream's module is loaded
 on the first request that reaches it.
 
+The worker signs every subscribe it forwards to the shard. The signature covers what the
+topic keeps (its [retention](#keep-recent-messages), or that it keeps nothing), the stream, the
+topic, and the connection and subscription the subscribe is for, so a signature made for one
+topic or subscription is no good for another. The shard checks it before it replays anything and
+answers a subscribe without a valid one with `BAD_REQUEST` (400): a browser cannot name its own
+retention, even through a worker that forwards its request unchanged. The key is derived from
+`LUNORA_RELAY_SECRET`, so set the same value on the worker and on the Durable Object
+namespace (see the [production checklist](/docs/production-checklist)). A shard with no secret
+refuses every subscribe, and the error names it. `lunora env generate` mints it into
+`.dev.vars` for an app that declares a stream, and the deploy pre-flight lists it; set the same
+value as a worker secret in production. On the Node host, put it in the `env` you give the app
+host, which the worker and the shards share.
+
 On an app built with `httpRouter()`, the stream routes are added to your router when the
 worker is built. Middleware you register with `app.use(...)`, such as CORS, runs for them. A
 catch-all on that router, such as `app.all("*", ...)`, is registered before them and answers
@@ -177,18 +190,22 @@ omitted bound takes its cap, and a value that is not a whole number from 1 up to
 What a subscriber receives on joining:
 
 - **A new subscriber** gets the retained messages, oldest first, then continues live. A
-  connection queues about 256 KiB, so a topic whose window is larger than that sends the newest
-  messages that fit, ending at the newest one. This is the first handle on a topic on a
+  connection queues about 256 KiB and a replay may fill at most half of what is left of it, so
+  that what is published right after it still fits. A topic whose window is larger than that
+  sends the newest messages that fit, ending at the newest one, and the subscriber is not told
+  that older ones were left out: refetch if it needs them all. This is the first handle on a topic on a
   connection: a handle added while that connection already follows the topic (a second hook on
   the same topic, mounted later) receives messages from then on, because the replay already went
   to the handlers attached at the time. A fresh follow that reaches the shard before the
   unsubscribe of the follow it replaces is replayed like any new subscriber.
 - **A reconnecting subscriber** gets only the messages after the last one it saw. The client
   tracks that position per topic and sends it on every resubscribe, so there is nothing to
-  wire up.
-- **Nothing is missed or repeated at the handoff.** A message published while a subscriber is
-  joining is either part of the replay or delivered live, never both and never neither. The
-  client also drops any message at or below its position.
+  wire up. A subscriber that joined a topic with no messages holds position zero, and gets a
+  `gap` rather than a replay once the topic has one, even if it missed nothing it was ever sent.
+- **Nothing is missed or repeated at the handoff.** A message published while a subscribe is
+  being processed is either part of the replay or delivered live, never both and never neither.
+  The client also drops any message at or below its position. That is the handoff only: what a
+  replay holds is bounded by the window and by the connection's queue, as above.
 - **A subscriber that was away too long is told.** If its position is older than what the topic
   still holds (the window moved on, or the messages expired), newer than anything published,
   or what it missed would be too large for one connection to queue, it gets a `gap` instead of
@@ -249,8 +266,8 @@ const ended = await ctx.live.revoke(live.posts.post({ postId }), {
 none. It ends them on every transport the shard serves:
 
 - An SSE connection is sent a `revoked` event and stays open for the user's other
-  topics (a connection that has seen more revokes than it may follow topics, 64, is
-  ended, and its client reconnects). A WebSocket subscription made with `LunoraClient.subscribeLiveTopic` has its
+  topics (a connection that has seen more than 64 revokes in the last minute is ended
+  after its `revoked` event, and its client reconnects). A WebSocket subscription made with `LunoraClient.subscribeLiveTopic` has its
   grant removed and is sent a `live_revoked` frame. A socket held by a relay is
   reached through the owner, which asks every relay that holds a grant. If one does
   not confirm, the revoke rejects with `LIVE_REVOKE_INCOMPLETE` (502) after the
@@ -270,10 +287,10 @@ Four things to know:
   open now. A new subscribe on a new connection is not blocked, and the next reconnect
   runs `onSubscribe` again, so `onSubscribe` must read the current membership and deny. A subscribe that was
   already admitted and is still on its way to the shard is answered 404 when it arrives on
-  the connection the revoke found open, so it replays none of a retained topic's history,
-  the client reconnects and `onSubscribe` decides again; the user's other
-  topics resubscribe with it. A member who is admitted again follows the topic on the new
-  connection.
+  the connection the revoke found open within a minute of the revoke, so it replays none of a
+  retained topic's history, the client reconnects and `onSubscribe` decides again; the user's
+  other topics resubscribe with it. A member who is admitted again follows the topic on the new
+  connection, or on the same one once that minute has passed.
 - **It is per shard**, like a publish. A user subscribed on several shards needs one
   call per shard, with `{ shardKey }`. An action revokes on the shard it runs on, and
   naming another shard is refused. An HTTP action may not name a shard the caller

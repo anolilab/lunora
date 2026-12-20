@@ -26,8 +26,11 @@ interface SubscribeLiveTopicOptions extends ConnectLiveStreamOptions {
     onEvent?: (payload: unknown) => void;
 
     /**
-     * Called when `topic` keeps its recent messages and could not replay what this subscription missed (it was away longer
-     * than the topic keeps). Refetch the state the topic describes; live delivery continues from the newest message.
+     * Called when `topic` keeps its recent messages and could not replay what this subscription missed: it was away longer
+     * than the topic keeps, what it missed was too large for one connection to queue, or its position could not be trusted (it
+     * belonged to an earlier follow, or the topic had no messages when it last looked and has one now). Refetch the state the
+     * topic describes; live delivery continues from the newest message. A subscription that joins with no position gets no gap
+     * when the topic holds more than one connection can queue: it receives the newest messages that fit.
      */
     onGap?: (gap: LiveStreamGap) => void;
 

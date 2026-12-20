@@ -1,6 +1,6 @@
 import { ShardDO } from "@lunora/do";
 import { createWorker } from "@lunora/runtime";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { LIVE_CONNECT_PATH, LIVE_CONTROL_PATH } from "../../../shared/live-stream";
 import { createNodeHttpServer } from "../src/node-http-server";
@@ -48,6 +48,9 @@ interface LiveHttpContext {
     };
 }
 
+/** The secret the worker signs a subscribe with and the shard checks it against. */
+const shardEnv = { LUNORA_RELAY_SECRET: "node-live-test-relay-secret" };
+
 const ctx = { passThroughOnException: () => undefined, waitUntil: () => undefined };
 
 const startApp = async () => {
@@ -61,14 +64,24 @@ const startApp = async () => {
             return existing;
         }
 
-        const created = new LiveTestShardDO(createNodeShardState(shard) as never, {});
+        const created = new LiveTestShardDO(createNodeShardState(shard) as never, shardEnv);
 
         shardDos.set(shard, created);
 
         return created;
     };
 
-    const registry = createNodeShardRegistry({ onFetch: (request, shard) => shardDoFor(shard).fetch(request) });
+    /** The shard hosts and the paths that have reached them, in order: what a test waits on instead of a clock. */
+    const hosts: NodeShard["shard"][] = [];
+    const arrivals: string[] = [];
+    const registry = createNodeShardRegistry({
+        onFetch: (request, shard) => {
+            hosts[0] ??= shard.shard;
+            arrivals.push(new URL(request.url).pathname);
+
+            return shardDoFor(shard).fetch(request);
+        },
+    });
     const worker = createWorker({
         httpRouter: {
             fetch: async (request: Request, env: { __lunoraCtx: LiveHttpContext }): Promise<Response> => {
@@ -120,10 +133,10 @@ const startApp = async () => {
     });
 
     const server = await createNodeHttpServer({
-        fetch: (request) => worker.fetch(request, {}, ctx),
+        fetch: (request) => worker.fetch(request, shardEnv, ctx),
     });
 
-    return { close: () => server.close(), origin: server.origin, registry };
+    return { arrivals, close: () => server.close(), host: () => hosts[0], origin: server.origin, registry };
 };
 
 describe("live topic streams on the node host", () => {
@@ -228,6 +241,75 @@ describe("live topic streams on the node host", () => {
         const headlines = [...received.matchAll(/"headline":"(\w+)"/gu)].map((match) => match[1]);
 
         expect(headlines).toStrictEqual(["first", "second"]);
+
+        await reader.cancel();
+    });
+
+    it("serves a retained publish and subscribe that arrive while another request's transaction is open, once it commits", async () => {
+        expect.assertions(5);
+
+        app = await startApp();
+
+        const connect = await fetch(`${app.origin}/live/feed/connect`);
+        const connectionId = connect.headers.get("x-lunora-live-connection");
+        const reader = connect.body!.getReader();
+        const decoder = new TextDecoder();
+        // The host exists once the shard has served a request, which the connect was.
+        const { host, arrivals } = app;
+        let commit!: () => void;
+        let opened!: () => void;
+        const transactionOpen = new Promise<void>((resolve) => {
+            opened = resolve;
+        });
+        const held = new Promise<void>((resolve) => {
+            commit = resolve;
+        });
+        // Another request's mutation, awaiting I/O inside its transaction: on this host nothing else may touch the shard's SQL meanwhile.
+        const mutation = host()!.transaction(async () => {
+            opened();
+            await held;
+        });
+
+        await transactionOpen;
+
+        const reached = arrivals.length;
+        const publishing = fetch(`${app.origin}/news/publish`, {
+            body: JSON.stringify({ data: { headline: "during" }, topic: "kept" }),
+            headers: { "content-type": "application/json" },
+            method: "POST",
+        });
+        const subscribing = fetch(`${app.origin}/live/feed/control`, {
+            body: JSON.stringify({ action: "subscribe", connectionId, subscriptionId: "s1", topic: "kept" }),
+            headers: { "content-type": "application/json" },
+            method: "POST",
+        });
+
+        // Both are at the shard, which has either refused them or parked them behind the transaction.
+        await vi.waitFor(() => {
+            expect(arrivals.slice(reached)).toHaveLength(2);
+        });
+
+        commit();
+        await mutation;
+
+        await expect(publishing.then(({ status }) => status)).resolves.toBe(200);
+        await expect(subscribing.then(({ status }) => status)).resolves.toBe(200);
+
+        let received = "";
+
+        while (!received.includes("event: synced") || !received.includes("during")) {
+            // eslint-disable-next-line no-await-in-loop -- each frame is read before the next is awaited
+            const { done, value } = await reader.read();
+
+            if (done) {
+                break;
+            }
+
+            received += decoder.decode(value, { stream: true });
+        }
+
+        // Replayed or delivered live, never both: one copy of the message.
+        expect(received.match(/"headline":"during"/gu)).toHaveLength(1);
 
         await reader.cancel();
     });

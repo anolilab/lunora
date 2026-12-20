@@ -24,10 +24,24 @@ import { fileURLToPath } from "node:url";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { LIVE_RETENTION_SIGNATURE_HEADER, signLiveRetention } from "../../../shared/live-retention-signature";
 import type { CodegenResult } from "../src/index";
 import { runCodegen } from "../src/index";
 import { createShardDO } from "./fixtures/live-stream/lunora/_generated/shard";
 import { GOLDEN_OUTPUTS, makeFixtureWorkdir } from "./golden-fixtures";
+
+const SECRET = "scheduled-live-test-secret";
+
+/** A subscribe to `news` as the Worker forwards it: signed over the retention it resolved (`null`, since the topic keeps nothing). */
+const subscribeInit = async (connectionId: string | null, headers: Record<string, string> = {}): Promise<RequestInit> => {
+    const claim = { connectionId: connectionId ?? "", retention: null, stream: "feed", subscriptionId: "s1", topic: "news" };
+
+    return {
+        body: JSON.stringify({ action: "subscribe", ...claim }),
+        headers: { ...headers, [LIVE_RETENTION_SIGNATURE_HEADER]: await signLiveRetention(SECRET, claim) },
+        method: "POST",
+    };
+};
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixtureRoot = join(here, "fixtures", "live-stream");
@@ -155,7 +169,7 @@ describe("live-stream fixture: a scheduled job's ctx.live.publish", () => {
         expect.assertions(3);
 
         const ShardClass = createShardDO({});
-        const shard = new (ShardClass as unknown as new (state: unknown, env: unknown) => LiveShard)(createState(), {});
+        const shard = new (ShardClass as unknown as new (state: unknown, env: unknown) => LiveShard)(createState(), { LUNORA_RELAY_SECRET: SECRET });
 
         // A subscriber on the shard, the way the Worker's live connect and control routes reach it.
         const connect = await shard.fetch(new Request("https://shard.internal/_lunora/live/connect", { method: "GET" }));
@@ -163,12 +177,7 @@ describe("live-stream fixture: a scheduled job's ctx.live.publish", () => {
 
         expect(connectionId).not.toBeNull();
 
-        await shard.fetch(
-            new Request("https://shard.internal/_lunora/live/control", {
-                body: JSON.stringify({ action: "subscribe", connectionId, retention: null, stream: "feed", subscriptionId: "s1", topic: "news" }),
-                method: "POST",
-            }),
-        );
+        await shard.fetch(new Request("https://shard.internal/_lunora/live/control", await subscribeInit(connectionId)));
 
         // The scheduler's dispatch, as `dispatchToShard` sends it: a trusted system call
         // with the job's record id as the idempotency key.
@@ -192,16 +201,11 @@ describe("live-stream fixture: a scheduled job's ctx.live.publish", () => {
         expect.assertions(3);
 
         const ShardClass = createShardDO({});
-        const shard = new (ShardClass as unknown as new (state: unknown, env: unknown) => LiveShard)(createState(), {});
+        const shard = new (ShardClass as unknown as new (state: unknown, env: unknown) => LiveShard)(createState(), { LUNORA_RELAY_SECRET: SECRET });
         const connect = await shard.fetch(new Request("https://shard.internal/_lunora/live/connect", { method: "GET" }));
         const connectionId = connect.headers.get("x-lunora-live-connection");
 
-        await shard.fetch(
-            new Request("https://shard.internal/_lunora/live/control", {
-                body: JSON.stringify({ action: "subscribe", connectionId, retention: null, stream: "feed", subscriptionId: "s1", topic: "news" }),
-                method: "POST",
-            }),
-        );
+        await shard.fetch(new Request("https://shard.internal/_lunora/live/control", await subscribeInit(connectionId)));
 
         const dispatched = await shard.fetch(
             new Request("https://shard.internal/rpc", {
@@ -221,16 +225,12 @@ describe("live-stream fixture: a scheduled job's ctx.live.publish", () => {
         expect.assertions(4);
 
         const ShardClass = createShardDO({});
-        const shard = new (ShardClass as unknown as new (state: unknown, env: unknown) => LiveShard)(createState(), {});
+        const shard = new (ShardClass as unknown as new (state: unknown, env: unknown) => LiveShard)(createState(), { LUNORA_RELAY_SECRET: SECRET });
         const connect = await shard.fetch(new Request("https://shard.internal/_lunora/live/connect", { headers: { "x-lunora-userid": "u1" }, method: "GET" }));
         const connectionId = connect.headers.get("x-lunora-live-connection");
 
         const subscribed = await shard.fetch(
-            new Request("https://shard.internal/_lunora/live/control", {
-                body: JSON.stringify({ action: "subscribe", connectionId, retention: null, stream: "feed", subscriptionId: "s1", topic: "news" }),
-                headers: { "x-lunora-userid": "u1" },
-                method: "POST",
-            }),
+            new Request("https://shard.internal/_lunora/live/control", await subscribeInit(connectionId, { "x-lunora-userid": "u1" })),
         );
 
         expect(subscribed.status).toBe(200);

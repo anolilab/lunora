@@ -51,6 +51,7 @@ const inferred = (services: ServiceBindingIR[] | undefined): InferredBindings =>
         hostsEventLog: false,
         usesEventLogClient: false,
         hostsShardRegistry: false,
+        usesLiveStreams: false,
         usesStorage: false,
         usesWorkerLoader: false,
         usesX402Charge: false,

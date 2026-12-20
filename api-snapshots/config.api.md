@@ -924,6 +924,7 @@ interface InferredBindings {
     usesHyperdrive: boolean;
     usesImages: boolean;
     usesKv: boolean;
+    usesLiveStreams: boolean;
     usesMail: boolean;
     usesNotify: boolean;
     usesNotifyFcm: boolean;

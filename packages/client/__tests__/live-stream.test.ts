@@ -1603,6 +1603,40 @@ describe("connectLiveStream retained topics", () => {
         expect(resubscribe).toMatchObject({ since: 21 });
     });
 
+    it("moves its cursor back to where the topic stands when the shard reports a gap behind it", async () => {
+        expect.assertions(2);
+
+        const { controls, fetchImpl, streams, untilControl } = setup();
+        const live = connectLiveStream("https://x/live/posts/connect", { fetch: fetchImpl, maxDelayMs: 5, retryDelay: 5 });
+
+        await live.ready;
+
+        const gaps: unknown[] = [];
+
+        live.subscribe({ id: "s1", onGap: (gap) => gaps.push(gap), topic: "feed" });
+        await untilControl((call) => call.action === "subscribe" && call.connectionId === "c1");
+
+        // The cursor stands at 30, then the shard answers that the topic is at 20: its log was reset behind the client. Raising
+        // the cursor only when the new position is higher, as a `synced` does, would keep 30 and ask for nothing the topic holds.
+        streams[0]?.send(positionFrame("synced", "feed", 30));
+        streams[0]?.send(positionFrame("gap", "feed", 20));
+        await vi.waitFor(() => {
+            if (gaps.length === 0) {
+                throw new Error("gap not reported yet");
+            }
+        });
+
+        const again = untilControl((call) => call.action === "subscribe" && call.connectionId === "c2");
+
+        streams[0]?.end();
+        await again;
+
+        expect(gaps).toEqual([{ topic: "feed" }]);
+        expect(controls.find((call) => call.connectionId === "c2")).toMatchObject({ since: 20 });
+
+        live.close();
+    });
+
     it("forgets a topic's cursor once nothing follows it, so a later subscribe asks for the window and the map does not grow", async () => {
         expect.assertions(2);
 
@@ -1874,16 +1908,17 @@ describe("connectLiveStream retained topics", () => {
         });
 
         it("reports the gap the shard answers it with, and continues from the topic's newest message", async () => {
-            expect.assertions(3);
+            expect.assertions(5);
 
-            const { fetchImpl, streams, untilControl } = setup();
+            const { controls, fetchImpl, streams, untilControl } = setup();
             const live = connectLiveStream("https://x/live/posts/connect", { fetch: fetchImpl, maxDelayMs: 5, retryDelay: 5 });
 
             await live.ready;
 
             const gaps: unknown[] = [];
+            const received: unknown[] = [];
 
-            live.subscribe({ id: "s1", onGap: (gap) => gaps.push(gap), topic: "feed" });
+            live.subscribe({ id: "s1", onEvent: (payload) => received.push(payload), onGap: (gap) => gaps.push(gap), topic: "feed" });
             await flush();
             streams[0]?.send(retainedFrame("feed", 2, { text: "two" }));
             await flush();
@@ -1897,9 +1932,14 @@ describe("connectLiveStream retained topics", () => {
             // What the shard answers a cursor no topic has reached.
             streams[1]?.send(positionFrame("gap", "feed", 7));
             streams[1]?.send(retainedFrame("feed", 8, { text: "eight" }));
-            await flush(60);
+            await vi.waitFor(() => {
+                if (received.length < 2) {
+                    throw new Error("the message after the gap has not arrived yet");
+                }
+            });
 
             expect(gaps).toEqual([{ topic: "feed" }]);
+            expect(received).toEqual([{ text: "two" }, { text: "eight" }]);
 
             const again = untilControl((call) => call.action === "subscribe" && call.connectionId === "c3");
 
@@ -1908,6 +1948,8 @@ describe("connectLiveStream retained topics", () => {
 
             expect(streams).toHaveLength(3);
             expect(gaps).toEqual([{ topic: "feed" }]);
+            // The third connection resumes from the message after the gap, not from the cursor the second one sent and not from none.
+            expect(controls.find((call) => call.connectionId === "c3")).toMatchObject({ since: 8 });
 
             live.close();
         });
