@@ -543,6 +543,18 @@ interface PresenceOptions<H extends HeartbeatReference, L extends ListPresentRef
 }
 ```
 
+### `QueryProvenance` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `QueryProvenanceOptions` (interface)
+
+```ts
+interface QueryProvenanceOptions {
+    shardKey?: string;
+}
+```
+
 ### `QuerySource` (type)
 
 ```ts
@@ -849,6 +861,14 @@ function presence<H extends HeartbeatReference, L extends ListPresentReference>(
 function query<F extends FunctionReference, S extends QuerySource = "network">(function_: F, args: ReactiveArgs<F>, options?: QueryStoreOptions<S>): QueryStore<F, S>;
 
 function query<F extends FunctionReference, S extends QuerySource = "network">(client: LunoraClient, function_: F, args: ReactiveArgs<F>, options?: QueryStoreOptions<S>): QueryStore<F, S>;
+```
+
+### `queryProvenance` (function)
+
+```ts
+function queryProvenance<F extends FunctionReference>(function_: F, args: ReactiveArgs<F>, options?: QueryProvenanceOptions): Readable<QueryProvenance>;
+
+function queryProvenance<F extends FunctionReference>(client: LunoraClient, function_: F, args: ReactiveArgs<F>, options?: QueryProvenanceOptions): Readable<QueryProvenance>;
 ```
 
 ### `rateLimit` (const)

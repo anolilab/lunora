@@ -402,6 +402,14 @@ interface CreateQueryOptions {
 }
 ```
 
+### `CreateQueryProvenanceOptions` (interface)
+
+```ts
+interface CreateQueryProvenanceOptions {
+    shardKey?: string;
+}
+```
+
 ### `CreateQuerySourceOptions` (interface)
 
 ```ts
@@ -666,6 +674,10 @@ type PaginatedArgs<F extends FunctionReference> = Omit<ArgsOf<F>, "paginationOpt
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
+### `QueryProvenance` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
 ### `QuerySource` (type)
 
 ```ts
@@ -847,6 +859,12 @@ const createPresence: <H extends HeartbeatReference, L extends ListPresentRefere
 
 ```ts
 const createQuery: <F extends FunctionReference, S extends QuerySource = "network">(function_: F, args: (ArgsOf<F> | "skip") | Accessor<ArgsOf<F> | "skip">, options?: CreateQuerySourceOptions<S>) => Accessor<QueryValue<ReturnOf<F>, S> | undefined>;
+```
+
+### `createQueryProvenance` (const)
+
+```ts
+const createQueryProvenance: <F extends FunctionReference>(function_: F, args: (ArgsOf<F> | "skip") | Accessor<ArgsOf<F> | "skip">, options?: CreateQueryProvenanceOptions) => Accessor<QueryProvenance>;
 ```
 
 ### `createRateLimit` (const)
