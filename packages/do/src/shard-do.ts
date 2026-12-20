@@ -3655,6 +3655,9 @@ abstract class ShardDO {
         onFlush: () => {
             this.alertsRunner.markActive();
         },
+        onPending: () => {
+            this.alertsRunner.markActive();
+        },
         sql: () => this.shardHost.sql,
     });
 
@@ -13352,6 +13355,8 @@ abstract class ShardDO {
             // streams the Logpush event, so a container crash reaches external
             // sinks like every other error (best-effort throughout).
             deferred = this.persistRequestLog(logEntry, this.requestLogConfig());
+            // No function metric flushes for this row, so nothing else would wake the alert tier for it.
+            this.alertsRunner.markActive();
         }
 
         // The buffer entry and a crash row both land outside the change-tracker,

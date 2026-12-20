@@ -61,6 +61,13 @@ describe("alerts tier wiring on ShardDO", () => {
             metrics.maybeFlushMetrics();
         }
 
+        /** What the `recordContainerEvent` admin RPC does when a container reports a crash. */
+        public containerCrashed(): void {
+            (this as unknown as { handleRecordContainerEvent: (args: Record<string, unknown>) => Response }).handleRecordContainerEvent({
+                event: { container: "api", event: "onError", level: "error", message: "out of memory", ts: Date.now() + 1000 },
+            });
+        }
+
         /** Successful rows the dispatch path buffers and has not yet written to the request log. */
         public bufferRequestLog(durations: number[]): void {
             const buffer = (this as unknown as { pendingRequestLog: { isError: boolean; values: ReturnType<typeof buildRequestLogRow> }[] }).pendingRequestLog;
@@ -144,6 +151,44 @@ describe("alerts tier wiring on ShardDO", () => {
         // Written rows alone hold 9 calls, under the 10-call floor; the buffered success makes the window count.
         expect(chat).toHaveBeenCalledTimes(1);
         expect(chat.mock.calls[0]?.[0].text).toContain("error-spike");
+    });
+
+    it("arms a wake for a successful call that sits in a metric batch that has not filled", async () => {
+        expect.assertions(3);
+
+        const shard = makeShard(slow);
+
+        await shard.start();
+        await shard.alarm();
+        shard.bufferRequestLog(Array.from<number>({ length: 10 }).fill(900));
+        // One success is far from the eight that flush a batch, and nothing else would wake the shard for it.
+        shard.dispatched();
+
+        expect(armed).toStrictEqual([T0 + ALERTS_TICK_INTERVAL_MS]);
+
+        vi.setSystemTime(T0 + ALERTS_TICK_INTERVAL_MS);
+        await shard.alarm();
+
+        expect(chat).toHaveBeenCalledTimes(1);
+        expect(chat.mock.calls[0]?.[0].text).toContain("Latency alert: slow");
+    });
+
+    it("arms a wake when a container crash writes its error row", async () => {
+        expect.assertions(3);
+
+        const shard = makeShard(issues);
+
+        await shard.start();
+        await shard.alarm();
+        shard.containerCrashed();
+
+        expect(armed).toStrictEqual([T0 + ALERTS_TICK_INTERVAL_MS]);
+
+        vi.setSystemTime(T0 + ALERTS_TICK_INTERVAL_MS);
+        await shard.alarm();
+
+        expect(chat).toHaveBeenCalledTimes(1);
+        expect(chat.mock.calls[0]?.[0].text).toContain("out of memory");
     });
 
     it("registers the rules at start, so the first error of a fresh shard notifies", async () => {
