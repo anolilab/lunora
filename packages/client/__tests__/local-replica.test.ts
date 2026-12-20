@@ -96,6 +96,20 @@ afterEach(() => {
     vi.useRealTimers();
 });
 
+describe("localReplica port contract", () => {
+    it("refuses a port without `reconcile` when the client is built, not at its first use", () => {
+        expect.assertions(1);
+
+        const { port } = fakeStorage();
+        const incomplete = Object.fromEntries(Object.entries(port).filter(([name]) => name !== "reconcile"));
+        const storage: LocalReplicaStorage = { connect: () => incomplete as unknown as LocalReplicaPort };
+
+        expect(() => newClient(storage, { crossTabSync: true })).toThrow(
+            new TypeError("LunoraClient: the local replica port has no `reconcile`; update the storage package"),
+        );
+    });
+});
+
 describe("localReplica option absent", () => {
     it("changes nothing: mirror and the local reads are refused with a clear error", () => {
         expect.assertions(3);

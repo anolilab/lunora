@@ -23,6 +23,7 @@ const fakeHost = (overrides: Partial<TabLeadershipHost> = {}, mirror: Partial<Le
         activeSubscriptions: vi.fn<() => SubscriptionState[]>(() => []),
         awaitLeaderAnswers: vi.fn<() => void>(),
         broadcastStatus: vi.fn<(status: ConnectionStatus, identity: string | null) => void>(),
+        claimsRetired: vi.fn<() => void>(),
         clientIdentifier: vi.fn<() => string>(() => "client-a"),
         closeConnections: vi.fn<() => void>(),
         computeStatus: vi.fn<() => ConnectionStatus>(() => "connected"),
@@ -287,6 +288,30 @@ describe("onLeaderClaimAnswered", () => {
 });
 
 describe("onFollowerSubscriptionData", () => {
+    it("tells the replica the claims were retired on a blank, even for a key this tab holds no subscription for", () => {
+        expect.assertions(2);
+
+        const { host } = fakeHost();
+
+        // The leader's blank names a key this tab never subscribed to (or has since dropped).
+        onFollowerSubscriptionData(host, "gone", undefined, undefined, undefined, "subj:a");
+
+        expect(host.claimsRetired).toHaveBeenCalledTimes(1);
+        expect(host.confirmed).not.toHaveBeenCalled();
+    });
+
+    it("does not retire the replica for a value, a frame for another identity, or a blank that carries a cursor", () => {
+        expect.assertions(1);
+
+        const { host } = fakeHost();
+
+        onFollowerSubscriptionData(host, "s1", [{ id: "a" }], 5, "e1", "subj:a");
+        onFollowerSubscriptionData(host, "s1", undefined, undefined, undefined, "subj:other");
+        onFollowerSubscriptionData(host, "s1", undefined, 5, "e1", "subj:a");
+
+        expect(host.claimsRetired).not.toHaveBeenCalled();
+    });
+
     it("commits the leader's value, position and cache drop, then re-folds it to subscribers", () => {
         expect.assertions(4);
 

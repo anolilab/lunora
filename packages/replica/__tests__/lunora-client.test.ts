@@ -49,18 +49,24 @@ const recorder = (store: ByteStore = memoryByteStore()): Recorder => {
         waiting = waiting.filter((candidate) => candidate.entry !== entry);
     };
 
+    // A partition's retirement marker rides the same store; the log follows the partition's own file.
+    const logged = (entry: string, name: string): void => {
+        if (!name.endsWith(".retired")) {
+            record(entry);
+        }
+    };
     const observed: ByteStore = {
         read: async (name) => {
-            record(`read ${name}`);
+            logged(`read ${name}`, name);
 
             return store.read(name);
         },
         remove: async (name) => {
-            record(`remove ${name}`);
+            logged(`remove ${name}`, name);
             await store.remove(name);
         },
         write: async (name, bytes) => {
-            record(`write ${name}`);
+            logged(`write ${name}`, name);
             await store.write(name, bytes);
         },
     };
@@ -143,6 +149,15 @@ const serverSends = (socket: HarnessSocket, rows: unknown[], reference?: Functio
 };
 
 const todos = (client: LunoraClient): unknown[] => client.localQuery(`SELECT id, title FROM ${TABLE} ORDER BY id`);
+
+/** Resolves on the next change to the replica of `client`. */
+const localChanged = async (client: LunoraClient): Promise<void> =>
+    new Promise((resolve) => {
+        const stop = client.subscribeLocal(() => {
+            stop();
+            resolve();
+        });
+    });
 
 const closers: (() => void)[] = [];
 
@@ -401,13 +416,7 @@ describe("localReplica", () => {
         const frame = (data: unknown): object => {
             return { cursor: 1, data, identity: "subj:user-a", key, tabId: "leader-tab", type: "subscription-data" };
         };
-        const changed = (): Promise<void> =>
-            new Promise((resolve) => {
-                const stop = client.subscribeLocal(() => {
-                    stop();
-                    resolve();
-                });
-            });
+        const changed = async (): Promise<void> => localChanged(client);
 
         await client.whenLocalReady();
 
@@ -425,6 +434,61 @@ describe("localReplica", () => {
 
         expect(todos(client)).toStrictEqual([]);
         expect(client.localQuery(`SELECT name FROM sqlite_master WHERE name = '${TABLE}'`)).toStrictEqual([{ name: TABLE }]);
+    });
+
+    it("empties the rows of a function a follower tab no longer subscribes to when the leader retires the claims", async () => {
+        expect.assertions(3);
+
+        const replica = recorder();
+        const { client } = newClient(replica, { crossTabSync: true });
+
+        track(client);
+        client.setAuthToken("tok-a", "user-a");
+
+        const unsubscribe = client.subscribe(LIST, {}, () => undefined, { mirror: true });
+        const leader = new BroadcastChannel(`lunora-bridge::http://app.test::${client.currentIdentity() ?? "anon"}`);
+
+        closers.push(() => {
+            leader.close();
+        });
+
+        const key = SubscriptionRegistry.key("todos.list", {});
+        const frame = (data: unknown, cursor?: number): object => {
+            return { cursor, data, identity: "subj:user-a", key, tabId: "leader-tab", type: "subscription-data" };
+        };
+        const changed = async (): Promise<void> => localChanged(client);
+
+        await client.whenLocalReady();
+
+        const seen = changed();
+
+        leader.postMessage(frame([{ id: "1", title: "a" }], 1));
+        await seen;
+
+        expect(todos(client)).toStrictEqual([{ id: "1", title: "a" }]);
+
+        // The function was unmounted: the tab holds no subscription and no registration for it, only its persisted rows.
+        unsubscribe();
+
+        // The leader retired the claims: it blanks the keys it still holds, and this one is none of this tab's.
+        const retired = changed();
+
+        leader.postMessage(frame(undefined));
+        await retired;
+        await client.whenLocalReady();
+
+        expect(client.localQuery(`SELECT name FROM sqlite_master WHERE name = '${TABLE}'`)).toStrictEqual([]);
+
+        // And on disk: a reload does not bring them back.
+        await replica.replicas.at(-1)?.flush();
+
+        const again = newClient(recorder(replica.store));
+
+        track(again.client);
+        again.client.setAuthToken("tok-a", "user-a");
+        await again.client.whenLocalReady();
+
+        expect(again.client.localQuery(`SELECT name FROM sqlite_master WHERE name = '${TABLE}'`)).toStrictEqual([]);
     });
 
     it("drops a replica written under another persistenceVersion", async () => {

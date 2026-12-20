@@ -127,6 +127,7 @@ import type {
     HttpStreamChunkOf,
     HttpStreamRef,
     LiveSocketSubscribeError,
+    LocalReplicaOptions,
     LocalReplicaPort,
     LunoraClientOptions,
     OnlineOnlyOption,
@@ -1501,6 +1502,11 @@ class LunoraClient {
         this.queryCache = resolveQueryCacheAdapter(options.queryCache);
         this.clientQueryStore = new ClientQueryStore();
 
+        // Before the tab coordinator starts: a port that is refused below must leave nothing running.
+        if (options.localReplica) {
+            this.replica = this.connectReplica(options.localReplica, options.persistenceVersion);
+        }
+
         // Cross-tab coordinator: when `crossTabSync` is set, tabs coordinate
         // via BroadcastChannel so only one tab (the leader) opens WS sockets.
         if (options.crossTabSync) {
@@ -1508,18 +1514,6 @@ class LunoraClient {
             this.tabCoordinator.start();
         } else {
             this.tabCoordinator = undefined;
-        }
-
-        if (options.localReplica) {
-            this.replica = options.localReplica.storage.connect(
-                {
-                    // A `null` fingerprint is an identity only once nothing can still name a user: the same gate the read cache uses.
-                    fingerprint: () => this.identityFingerprint(),
-                    unresolved: () => this.identityUnresolved(),
-                    isWriter: () => this.tabCoordinator?.isLeader() ?? true,
-                },
-                { tables: options.localReplica.tables, version: options.persistenceVersion },
-            );
         }
 
         // `whenReady()` resolved immediately when no durable cache needs loading
@@ -4927,6 +4921,9 @@ class LunoraClient {
                     this.teardownConnection(conn);
                     this.connections.delete(key);
                 }
+            },
+            claimsRetired: () => {
+                this.replica?.identityRetired();
             },
             computeStatus: () => this.computeStatus(),
             emitConnectionStatus: () => {
@@ -9694,6 +9691,25 @@ class LunoraClient {
     /** What `state` confirms now, for the replica: its server base, or nothing once the base was withdrawn (claims retired). */
     private mirrorBase(state: SubscriptionState): void {
         this.replica?.confirmed(SubscriptionRegistry.keyOf(state), state.serverBase);
+    }
+
+    /** Connect the replica storage to this client, refusing a port that lacks `reconcile` now rather than at its first frame. */
+    private connectReplica(replica: LocalReplicaOptions, version: string | undefined): LocalReplicaPort {
+        const port = replica.storage.connect(
+            {
+                // A `null` fingerprint is an identity only once nothing can still name a user: the same gate the read cache uses.
+                fingerprint: () => this.identityFingerprint(),
+                unresolved: () => this.identityUnresolved(),
+                isWriter: () => this.tabCoordinator?.isLeader() ?? true,
+            },
+            { tables: replica.tables, version },
+        );
+
+        if (typeof port.reconcile !== "function") {
+            throw new TypeError("LunoraClient: the local replica port has no `reconcile`; update the storage package");
+        }
+
+        return port;
     }
 
     private replicaPort(): LocalReplicaPort {

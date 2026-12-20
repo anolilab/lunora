@@ -60,6 +60,9 @@ export interface TabLeadershipHost {
 
     broadcastStatus: (status: ConnectionStatus, identity: string | null) => void;
 
+    /** The leader withdrew the values it relayed (it retired the claims): the local replica holds nothing read under them, whatever this tab still subscribes to. */
+    claimsRetired: () => void;
+
     /** This client's id, which a `settled` frame echoes so only its own watermark is advanced. */
     clientIdentifier: () => string;
 
@@ -243,6 +246,12 @@ export const onFollowerSubscriptionData = (
         )
     ) {
         return;
+    }
+
+    // The blank a leader relays when it retires the claims names the keys it subscribes to, not the tables this tab
+    // mirrored for functions it has since dropped: those rows were read under the same claims and go with the rest.
+    if (data === undefined && cursor === undefined) {
+        host.claimsRetired();
     }
 
     const state = host.subscription(key);

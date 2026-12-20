@@ -427,6 +427,10 @@ export interface LocalReplicaHost {
 /**
  * The client's end of a local replica, returned by {@link LocalReplicaStorage.connect}. Declared structurally so
  * `@lunora/client` never imports `@lunora/replica`, whose `ClientReplica` fits it.
+ *
+ * `reconcile` is required: the client calls it when an identity settles without a token change (a session probe, a
+ * named subject), and a port that lacks it is refused with a `TypeError` when the client is constructed. A custom
+ * port written before it existed must add it; there is no fallback.
  */
 export interface LocalReplicaPort {
     /** Persist what is pending and close; the file is kept. The client does not wait for it. */
