@@ -1010,4 +1010,45 @@ describe.each(engines)("mirror frame sink after a reopen (%s)", (_name, makeEngi
 
         expect(ids()).toStrictEqual(expected);
     });
+
+    // The table is named from the function alone, so a second argument set shares it. Seeding the newcomer with every
+    // key already in the table would delete the first set's rows on its first frame.
+    it("does not seed a sink from rows a live sink of the same table wrote", async () => {
+        expect.assertions(3);
+
+        const database = await makeEngine().open();
+        const mirror = new LocalMirror({ db: database.adapter });
+        const reference = { __lunoraRef: "todos/list" };
+        const ids = (): unknown[] => mirror.query<{ id: unknown }>("SELECT id FROM fn_todos_list ORDER BY id").map((row) => Number(row.id));
+        const first = createMirrorFrameSink(mirror, reference);
+
+        first.apply([{ id: 1 }, { id: 2 }]);
+
+        const second = createMirrorFrameSink(mirror, reference);
+
+        second.apply([{ id: 3 }]);
+        first.apply([{ id: 1 }, { id: 2 }]);
+
+        expect(ids()).toStrictEqual([1, 2, 3]);
+
+        // Once every sink of the table is gone, a new one is a reopen again and seeds from the file.
+        first.dispose();
+        second.dispose();
+
+        const reopened = createMirrorFrameSink(mirror, reference);
+
+        reopened.apply([{ id: 3 }]);
+
+        expect(ids()).toStrictEqual([3]);
+
+        // A disposed sink is not counted twice.
+        reopened.dispose();
+        reopened.dispose();
+
+        const again = createMirrorFrameSink(mirror, reference);
+
+        again.apply([]);
+
+        expect(ids()).toStrictEqual([]);
+    });
 });
