@@ -460,9 +460,16 @@ const defineLiveStream = <const Topics extends LiveTopics>(config: LiveStreamCon
             return forbidden(topic);
         }
 
-        // The stream is set here, never taken from the body: a subscription is
-        // scoped to the stream whose `onSubscribe` granted it (see the module docblock).
-        const forwarded = context.fetchShard(shardKey, LIVE_CONTROL_PATH, { body: JSON.stringify({ ...body, stream: config.id }), method: "POST" });
+        // The stream and the retention are set here, never taken from the body: a subscription is scoped to the stream whose
+        // `onSubscribe` granted it (see the module docblock), and a client that could pick its retention could widen the replay
+        // window past what the app declared. The key is written after the spread so a client's own value cannot survive it, and an
+        // unsubscribe's `undefined` is dropped by JSON, so it carries none.
+        // eslint-disable-next-line unicorn/no-null -- wire value: `null` says "this topic keeps nothing", which an absent field must not
+        const declaredRetention = action === "subscribe" ? (retention(topic) ?? null) : undefined;
+        const forwarded = context.fetchShard(shardKey, LIVE_CONTROL_PATH, {
+            body: JSON.stringify({ ...body, retention: declaredRetention, stream: config.id }),
+            method: "POST",
+        });
 
         if (action !== "subscribe") {
             return forwarded;
