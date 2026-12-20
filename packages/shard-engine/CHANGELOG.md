@@ -1,3 +1,7 @@
+## @lunora/shard-engine [1.0.0-alpha.238](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.237...@lunora/shard-engine@1.0.0-alpha.238) (2026-12-20)
+
+- feat(do): requeue parked alerts, close removed rules, bound slow sinks (#1996)
+
 ## @lunora/shard-engine [1.0.0-alpha.237](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.236...@lunora/shard-engine@1.0.0-alpha.237) (2026-12-20)
 
 - feat(live): keep recent messages on opt-in topics (#1988)

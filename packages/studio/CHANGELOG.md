@@ -1,3 +1,7 @@
+## @lunora/studio [1.0.0-alpha.407](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.406...@lunora/studio@1.0.0-alpha.407) (2026-12-20)
+
+- feat(do): requeue parked alerts, close removed rules, bound slow sinks (#1996)
+
 ## @lunora/studio [1.0.0-alpha.406](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.405...@lunora/studio@1.0.0-alpha.406) (2026-12-20)
 
 - feat(do): evaluate alert rules on the shard alarm and list them in Studio (#1993)

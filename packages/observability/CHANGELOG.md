@@ -1,3 +1,7 @@
+## @lunora/observability [1.0.0-alpha.213](https://github.com/anolilab/lunora/compare/@lunora/observability@1.0.0-alpha.212...@lunora/observability@1.0.0-alpha.213) (2026-12-20)
+
+- feat(do): requeue parked alerts, close removed rules, bound slow sinks (#1996)
+
 ## @lunora/observability [1.0.0-alpha.212](https://github.com/anolilab/lunora/compare/@lunora/observability@1.0.0-alpha.211...@lunora/observability@1.0.0-alpha.212) (2026-12-20)
 
 - feat(do): evaluate alert rules on the shard alarm and list them in Studio (#1993)

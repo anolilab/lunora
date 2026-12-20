@@ -1,3 +1,7 @@
+## @lunora/mcp [1.0.0-alpha.302](https://github.com/anolilab/lunora/compare/@lunora/mcp@1.0.0-alpha.301...@lunora/mcp@1.0.0-alpha.302) (2026-12-20)
+
+- feat(do): requeue parked alerts, close removed rules, bound slow sinks (#1996)
+
 ## @lunora/mcp [1.0.0-alpha.301](https://github.com/anolilab/lunora/compare/@lunora/mcp@1.0.0-alpha.300...@lunora/mcp@1.0.0-alpha.301) (2026-12-20)
 
 - feat(do): evaluate alert rules on the shard alarm and list them in Studio (#1993)
