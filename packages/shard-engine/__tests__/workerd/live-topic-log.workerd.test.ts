@@ -1,6 +1,6 @@
 /**
- * The retained live-topic log over a real Durable Object's `state.storage.sql`. The append is a prune, a head upsert and an
- * insert, each its own commit, and the replay rules read them back with `LIMIT`/`OFFSET` and ordering the node suite only
+ * The retained live-topic log over a real Durable Object's `state.storage.sql`. The append is a head upsert, an insert and a
+ * prune, each its own commit, and the replay rules read them back with `LIMIT`/`OFFSET` and ordering the node suite only
  * approximates, so the order and the cursor rules are pinned on the engine that runs them.
  */
 import { aroundEach, beforeEach, describe, expect, it } from "vitest";
@@ -93,6 +93,24 @@ describe("live topic log on workerd SQLite", () => {
         failOn = undefined;
 
         expect(texts(log.read(KEY, undefined, retention))).toStrictEqual(["a"]);
+    });
+
+    it("keeps the earlier messages of a full topic when the replacement cannot be stored", () => {
+        expect.assertions(2);
+
+        const retention = keep(2);
+
+        publish("a", retention);
+        clock += 1;
+        publish("b", retention);
+        clock += 1;
+        failOn = /INSERT INTO "__live_topic_log"/u;
+
+        expect(() => publish("c", retention)).toThrow("SQLITE_FULL");
+
+        failOn = undefined;
+
+        expect(texts(log.read(KEY, undefined, retention))).toStrictEqual(["a", "b"]);
     });
 
     it("tells a cursor a gap, not a skip, when a head moved on but its message was never stored", () => {
