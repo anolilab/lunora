@@ -33,6 +33,8 @@ const makeClient = (mutation: () => Promise<unknown> = async () => "server-id") 
         currentBaseline: () => undefined,
         currentIdentity: () => null,
         getAuthToken: () => null,
+        // Version gating is off in these fixtures: nothing is stamped and nothing is stale.
+        isPersistedVersionStale: () => false,
         mutation: mutationMock,
         // Mirrors `LunoraClient.replayIdentityVerdict`. Both stamp and current are
         // the signed-out sentinel here, so every replay is a "match", carrying the
@@ -45,6 +47,7 @@ const makeClient = (mutation: () => Promise<unknown> = async () => "server-id") 
             return { verdict: "mismatch" as const };
         },
         writeIdentityStamp: () => null,
+        writeVersionStamp: () => undefined,
         subscribe: vi.fn<
             (
                 reference: unknown,
@@ -388,6 +391,41 @@ describe(defineCollections, () => {
         // The user's onError fired and the collection left `loading` (not stuck).
         expect(onError).toHaveBeenCalledWith({ code: "forbidden", message: "denied" });
         expect(database.collections.users.status).not.toBe("loading");
+    });
+
+    it("runs an action and replays it against a client that predates the version-gating methods", async () => {
+        expect.assertions(3);
+
+        // `@lunora/client` releases before `persistenceVersion` gating have neither method; the
+        // declared range still admits them, so a missing method means "no gating", not a TypeError.
+        let sent!: () => void;
+        const replayed = new Promise<void>((resolve) => {
+            sent = resolve;
+        });
+        const { client, mutation } = makeClient(async () => {
+            sent();
+
+            return "server-id";
+        });
+        const legacy = client as unknown as Record<string, unknown>;
+
+        delete legacy.writeVersionStamp;
+        delete legacy.isPersistedVersionStale;
+
+        const database = build(client);
+
+        database.collections.messages.subscribeChanges(() => {});
+        database.scope.messages({ channelId: "c1" });
+        await database.executor.waitForInit();
+        await flush();
+
+        const { id } = database.actions.messages({ channelId: "c1", text: "hi" });
+
+        await replayed;
+
+        expect(id).toBeTypeOf("string");
+        expect(mutation).toHaveBeenCalledTimes(1);
+        expect(mutation.mock.calls[0]?.[1]).toMatchObject({ channelId: "c1", id, text: "hi" });
     });
 
     it("mints an action id in a non-secure context (crypto.randomUUID unavailable)", async () => {

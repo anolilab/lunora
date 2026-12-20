@@ -7,5 +7,8 @@ const runSql = <Row = Record<string, unknown>>(sql: SqlExec, query: string, ...p
     return runner.call(sql, query, ...parameters);
 };
 
-// eslint-disable-next-line import/prefer-default-export -- named export by repo convention (no default exports)
-export { runSql };
+/** SQL NULL is the bind for an absent column; the codebase otherwise avoids `null`. */
+// eslint-disable-next-line unicorn/no-null -- the value is the bind for an absent column
+const SQL_NULL = null;
+
+export { runSql, SQL_NULL };

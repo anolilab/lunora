@@ -1,3 +1,7 @@
+## @lunora/observability [1.0.0-alpha.210](https://github.com/anolilab/lunora/compare/@lunora/observability@1.0.0-alpha.209...@lunora/observability@1.0.0-alpha.210) (2026-12-20)
+
+- feat(observability): add alert rules, evaluator and delivery outbox (#1989)
+
 ## @lunora/observability [1.0.0-alpha.209](https://github.com/anolilab/lunora/compare/@lunora/observability@1.0.0-alpha.208...@lunora/observability@1.0.0-alpha.209) (2026-12-17)
 
 - feat(studio): show remote-data sessions in Studio and run them under vite (#1928)

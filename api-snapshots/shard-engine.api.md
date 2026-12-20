@@ -475,6 +475,7 @@ interface ColumnMetaLike {
     readonly defaultValue?: unknown;
     readonly notNull?: boolean;
     readonly onUpdateFn?: () => unknown;
+    readonly renamedFrom?: string;
     readonly serverDefault?: (context: ServerDefaultContextLike) => unknown;
     readonly unique?: boolean;
 }
@@ -3761,6 +3762,7 @@ interface TableDefinitionLike {
     readonly memoryMode?: boolean;
     readonly rankIndexes?: ReadonlyArray<RankIndexDefinitionLike>;
     readonly relationMap?: Record<string, RelationDefinitionLike>;
+    readonly renamedFromTable?: string;
     readonly searchIndexes?: ReadonlyArray<SearchIndexDefinitionLike>;
     readonly shape: Record<string, ValidatorLike>;
     readonly shardMode?: {
@@ -4620,6 +4622,15 @@ const decideDurableAttach: (run: DurableStreamRun | undefined, context: {
     };
     resuming: boolean;
 }) => DurableAttachDecision;
+```
+
+### `declaredColumnRenames` (const)
+
+```ts
+const declaredColumnRenames: (definition: TableDefinitionLike) => ReadonlyArray<readonly [
+    column: string,
+    source: string
+]>;
 ```
 
 ### `decodeBigintSqlKey` (const)

@@ -15,9 +15,9 @@
 
 // ── Seq types ──────────────────────────────────────────────────────────────
 
-export { createBetterSqlite3Adapter } from "./adapters/better-sqlite3";
-export { createSqliteWasmAdapter } from "./adapters/sqlite-wasm";
-export { createSqlJsAdapter } from "./adapters/sqljs";
+export { createBetterSqlite3Adapter, createBetterSqlite3Engine } from "./adapters/better-sqlite3";
+export { createSqliteWasmAdapter, createSqliteWasmEngine } from "./adapters/sqlite-wasm";
+export { createSqlJsAdapter, createSqlJsEngine } from "./adapters/sqljs";
 export type { SqliteAdapter } from "./adapters/types";
 
 // ── Event DSL ──────────────────────────────────────────────────────────────
@@ -83,7 +83,7 @@ export { InMemorySnapshotStore } from "./snapshot-store";
 // ── SQLite adapter ─────────────────────────────────────────────────────────
 
 export type { SubscriptionClient } from "./subscribe-mirror";
-export { subscribeToMirror } from "./subscribe-mirror";
+export { createMirrorFrameSink, subscribeToMirror } from "./subscribe-mirror";
 
 // ── LocalMirror ────────────────────────────────────────────────────────────
 

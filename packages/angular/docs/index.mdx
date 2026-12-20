@@ -41,15 +41,16 @@ dependency; the host app supplies the Angular runtime.
 
 ## Exports
 
-| Symbol               | Kind             | Role                                                                                                                                                                              |
-| -------------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `provideLunora`      | provider factory | Wires a `LunoraClient` into the application injector. Add to your app config.                                                                                                     |
-| `injectLunoraClient` | function         | Read the `LunoraClient` from the current injector. Throws outside an injection context; inside DI, `LUNORA_CLIENT`'s root-scoped default applies when no provider was registered. |
-| `LUNORA_CLIENT`      | injection token  | The DI token every reactive primitive resolves the client from. Root-scoped default: a same-origin browser client.                                                                |
-| `liveQuery`          | function         | Live query as an Angular `Signal`. Pass a function/`Signal` for reactive args, or `"skip"` to short-circuit.                                                                      |
-| `mutate`             | function         | Run a mutation and resolve with the server result. Optimistic updates + offline queue pass through to the client.                                                                 |
-| `runAction`          | function         | Run an action and resolve with the server result. No optimistic options — an action is not a write.                                                                               |
-| `connectionStatus`   | function         | `Signal` of the aggregate live-socket status across all shard connections.                                                                                                        |
+| Symbol                | Kind             | Role                                                                                                                                                                              |
+| --------------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `provideLunora`       | provider factory | Wires a `LunoraClient` into the application injector. Add to your app config.                                                                                                     |
+| `injectLunoraClient`  | function         | Read the `LunoraClient` from the current injector. Throws outside an injection context; inside DI, `LUNORA_CLIENT`'s root-scoped default applies when no provider was registered. |
+| `LUNORA_CLIENT`       | injection token  | The DI token every reactive primitive resolves the client from. Root-scoped default: a same-origin browser client.                                                                |
+| `liveQuery`           | function         | Live query as an Angular `Signal`. Pass a function/`Signal` for reactive args, or `"skip"` to short-circuit.                                                                      |
+| `liveQueryProvenance` | function         | Where a live query's value came from, as an Angular `Signal`: `loading`, `cached` or `complete`.                                                                                  |
+| `mutate`              | function         | Run a mutation and resolve with the server result. Optimistic updates + offline queue pass through to the client.                                                                 |
+| `runAction`           | function         | Run an action and resolve with the server result. No optimistic options — an action is not a write.                                                                               |
+| `connectionStatus`    | function         | `Signal` of the aggregate live-socket status across all shard connections.                                                                                                        |
 
 Beyond the table: `subscription`, `mutator`, `stream`, `paginatedQuery` /
 `infiniteQuery`, `presence`, `rateLimit`, `flag` / `flags`, `auth` / `authGate`,
@@ -152,6 +153,24 @@ post-attach subscription failure (without it, a failure after the initial
 attach is dropped silently and the signal stops updating). To call
 outside an injection context (e.g. lazily in `ngOnInit`), supply `client` and
 `destroyRef` explicitly via the options object.
+
+## `liveQueryProvenance(fn, args, options?)`
+
+Reports where the value of a live query comes from, as an Angular `Signal`:
+`{ status: "loading" }` when the client holds none, `{ status: "cached", cachedAt }`
+for a saved copy from the durable read cache that no server frame has confirmed
+(`cachedAt` is in epoch milliseconds), and `{ status: "complete" }` once a server
+frame answered this session. It takes the arguments and options of `liveQuery`
+(except `onError`), joins the subscription `liveQuery` opened for the same
+`(fn, args, shardKey)`, and goes back to `loading` when reactive args change.
+
+```ts
+readonly messages = liveQuery(api.messages.list, { channelId: "general" });
+readonly provenance = liveQueryProvenance(api.messages.list, { channelId: "general" });
+```
+
+The status describes the value, not the connection: it stays `complete` across a
+reconnect. See [Saved data and live data](/docs/concepts/offline-first#saved-data-and-live-data).
 
 ## `liveTopic(source, options?)`
 

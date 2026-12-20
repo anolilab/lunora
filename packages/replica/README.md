@@ -249,6 +249,16 @@ const page = await client.getSince(0, 50);
 const size = await client.getSize();
 ```
 
+## Durable storage
+
+`createSnapshotStorage` (`@lunora/replica/storage`) keeps one `LocalMirror` per identity across
+reloads: the database runs in memory and is written back, whole, to a byte store
+(`opfsByteStore`, `indexedDbByteStore`, `fileByteStore` from `@lunora/replica/storage/node`, or your
+own). `open(identity)` reads it, `destroy()` erases it (sign-out), and a file written under another
+`version` or identity is dropped instead of read. The file is plain SQLite and is **not encrypted**.
+See the [durable storage guide](docs/guides/durable-storage.mdx) for the contract and the
+per-platform table.
+
 ## Custom adapters
 
 See the [custom adapter guide](docs/guides/custom-adapter.mdx) for writing

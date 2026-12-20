@@ -1,3 +1,15 @@
+## @lunora/server [1.0.0-alpha.308](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.307...@lunora/server@1.0.0-alpha.308) (2026-12-20)
+
+- feat(schema): rename a table or column in place with .renamedFrom() (#1986)
+
+## @lunora/server [1.0.0-alpha.307](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.306...@lunora/server@1.0.0-alpha.307) (2026-12-20)
+
+- security(server)!: refuse index reads of a masked table without index fields (#1976)
+
+## @lunora/server [1.0.0-alpha.306](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.305...@lunora/server@1.0.0-alpha.306) (2026-12-20)
+
+- fix(client)!: fail a half-dead route stream with a retryable STREAM_IDLE (#1981)
+
 ## @lunora/server [1.0.0-alpha.305](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.304...@lunora/server@1.0.0-alpha.305) (2026-12-19)
 
 - feat(server)!: invalidate cached responses and select them by path prefix (#1974)

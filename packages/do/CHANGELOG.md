@@ -1,3 +1,12 @@
+## @lunora/do [1.0.0-alpha.329](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.328...@lunora/do@1.0.0-alpha.329) (2026-12-20)
+
+- feat(client): let a live query report loading, cached or complete (#1990)
+
+## @lunora/do [1.0.0-alpha.328](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.327...@lunora/do@1.0.0-alpha.328) (2026-12-20)
+
+- fix(client)!: fail a half-dead route stream with a retryable STREAM_IDLE (#1981)
+- fix(do): rate-limit subscribe-type frames per socket (#1979)
+
 ## @lunora/do [1.0.0-alpha.327](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.326...@lunora/do@1.0.0-alpha.327) (2026-12-19)
 
 - feat(live)!: add ctx.live.revoke to end a user's open subscriptions (#1968)

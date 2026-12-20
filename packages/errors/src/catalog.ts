@@ -159,6 +159,8 @@ const ERROR_CATALOG = {
     OFFLINE_IDENTITY_CHANGED: { status: 409, title: "Offline identity changed" },
     /** The offline queue reached `offlineQueue.maxItems`, so its oldest write was dropped. Client-side only. */
     OFFLINE_QUEUE_OVERFLOW: { status: 503, title: "Offline queue full, oldest write dropped" },
+    /** A persisted offline write was queued under a different `persistenceVersion`, so it was dropped rather than replayed. Client-side only. */
+    OFFLINE_VERSION_STALE: { status: 409, title: "Offline write dropped, persistence version changed" },
 
     /**
      * A mutation sent with `onlineOnly: true` found its connection not live, so it

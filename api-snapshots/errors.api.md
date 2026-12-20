@@ -233,6 +233,10 @@ const ERROR_CATALOG: {
         readonly status: 503;
         readonly title: "Offline queue full, oldest write dropped";
     };
+    readonly OFFLINE_VERSION_STALE: {
+        readonly status: 409;
+        readonly title: "Offline write dropped, persistence version changed";
+    };
     readonly OFFLINE_NOT_QUEUED: {
         readonly status: 503;
         readonly title: "Offline, write not queued";

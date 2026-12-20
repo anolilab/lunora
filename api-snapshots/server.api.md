@@ -3217,6 +3217,7 @@ interface TableBuilder<Shape extends Record<string, Validator> = Record<string, 
     public: () => TableBuilder<Shape>;
     rankIndex: (name: string, options: InlineRankIndexOptions<Shape>) => TableBuilder<Shape>;
     relations: (build: (r: RelationBuilder) => Record<string, RelationDefinition>) => TableBuilder<Shape>;
+    renamedFrom: (oldName: string) => TableBuilder<Shape>;
     searchIndex: (name: string, options: {
         field: string;
         filterFields?: ReadonlyArray<string>;
@@ -3257,6 +3258,7 @@ interface TableDefinition<Shape extends Record<string, Validator> = Record<strin
     ownerField?: string;
     rankIndexes: ReadonlyArray<RankIndexDefinition>;
     relationMap: Record<string, RelationDefinition>;
+    renamedFromTable?: string;
     searchIndexes: ReadonlyArray<SearchIndexDefinition>;
     shape: Shape;
     shardMode: ShardMode;
