@@ -45,4 +45,34 @@ describe("useSuspenseQuery over a value the client already holds", () => {
 
         client.close();
     });
+
+    it("does not seed a first mount from a value a pending resnapshot has marked stale", async () => {
+        expect.hasAssertions();
+
+        const fixture = createProvenanceFixture();
+        const fetchMock = vi.fn<typeof fetch>(async () => Response.json({ result: ["fetched"] }));
+        const client = fixture.makeClient(undefined, { client: { keepWarmMs: 600_000 }, fetch: fetchMock }) as unknown as LunoraClient;
+
+        client.preload(QUERY, NO_ARGS);
+        fixture.open();
+
+        await act(async () => {
+            fixture.answer(["stale"]);
+        });
+
+        client.resnapshot(QUERY, NO_ARGS);
+
+        render(
+            <LunoraProvider client={client}>
+                <Suspense fallback={<div data-testid="fallback" />}>
+                    <Rows />
+                </Suspense>
+            </LunoraProvider>,
+        );
+
+        expect(screen.getByTestId("fallback")).toBeDefined();
+        expect(screen.queryByTestId("rows")).toBeNull();
+
+        client.close();
+    });
 });

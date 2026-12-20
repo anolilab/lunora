@@ -19,11 +19,15 @@ const fnRef = (ref: string): FunctionReference => {
     return { __lunoraRef: ref };
 };
 
-type Snapshot = { answered: boolean; present: boolean; value: unknown };
+/** What the precondition reads of a snapshot; `awaitingSnapshot` is not part of it. */
+type Snapshot = Omit<ReturnType<LunoraClient["peekActiveQuerySnapshot"]>, "awaitingSnapshot">;
 
 /** Stub exposing only `peekActiveQuerySnapshot` — the one client method this module calls. */
 const stubClient = (snapshot: Snapshot, current: Snapshot): LunoraClient => {
-    const peekActiveQuerySnapshot = vi.fn<LunoraClient["peekActiveQuerySnapshot"]>().mockReturnValueOnce(snapshot).mockReturnValueOnce(current);
+    const peekActiveQuerySnapshot = vi
+        .fn<LunoraClient["peekActiveQuerySnapshot"]>()
+        .mockReturnValueOnce({ ...snapshot, awaitingSnapshot: false })
+        .mockReturnValueOnce({ ...current, awaitingSnapshot: false });
 
     return { peekActiveQuerySnapshot } as unknown as LunoraClient;
 };

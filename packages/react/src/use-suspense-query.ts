@@ -38,8 +38,9 @@ const useSuspenseQuery = <F extends FunctionReference>(function_: F, args: ArgsO
 
     // A warm or preloaded subscription holds the value in memory, and the hydrated entry was taken when it opened. Only an
     // answered one counts: an open subscription that holds nothing yet is not a value, and this component must still suspend.
+    // Nor is one a `resnapshot` marked stale: a joining consumer waits for its replacement, as on the subscription path.
     const held = hydratedData === undefined ? client.peekActiveQuerySnapshot(function_.__lunoraRef, argsRecord, shardKey) : undefined;
-    const cachedData = held?.answered === true ? (held.value as ReturnOf<F> | undefined) : hydratedData;
+    const cachedData = held?.answered === true && !held.awaitingSnapshot ? (held.value as ReturnOf<F> | undefined) : hydratedData;
 
     /* eslint-disable @tanstack/query/exhaustive-deps -- client and queryClient are provider-stable and not serializable, so neither can be a queryKey member; queryKey is this key */
     const { data } = useTanStackSuspenseQuery<ReturnOf<F>>(

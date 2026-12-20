@@ -3404,13 +3404,15 @@ class LunoraClient {
         functionPath: string,
         args: Record<string, unknown>,
         shardKey?: string,
-    ): { answered: boolean; present: boolean; value: unknown } {
+    ): { answered: boolean; awaitingSnapshot: boolean; present: boolean; value: unknown } {
         const key = SubscriptionRegistry.key(functionPath, args, shardKey);
         const state = this.subscriptions.get(key);
 
         return {
             // False for a subscription holding no answer: never answered, or blanked by a cold reconnect. Its `value` is then absence, not evidence.
             answered: state !== undefined && (state.lastValue !== undefined || state.ack === "acked" || state.valueReceived),
+            // A `resnapshot` marked `value` stale: a new consumer is not handed it (see `replayableValue`), but a write precondition still compares against it.
+            awaitingSnapshot: state?.awaitingSnapshot === true,
             present: state !== undefined,
             value: state?.lastValue,
         };
