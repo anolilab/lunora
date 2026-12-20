@@ -1,3 +1,7 @@
+## @lunora/shard-engine [1.0.0-alpha.235](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.234...@lunora/shard-engine@1.0.0-alpha.235) (2026-12-20)
+
+- feat(shard-engine)!: derive mask index fields from the writer's schema (#1980)
+
 ## @lunora/shard-engine [1.0.0-alpha.234](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.233...@lunora/shard-engine@1.0.0-alpha.234) (2026-12-20)
 
 - feat(schema): rename a table or column in place with .renamedFrom() (#1986)

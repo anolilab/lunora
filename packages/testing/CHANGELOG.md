@@ -1,3 +1,7 @@
+## @lunora/testing [1.0.0-alpha.349](https://github.com/anolilab/lunora/compare/@lunora/testing@1.0.0-alpha.348...@lunora/testing@1.0.0-alpha.349) (2026-12-20)
+
+- feat(shard-engine)!: derive mask index fields from the writer's schema (#1980)
+
 ## @lunora/testing [1.0.0-alpha.348](https://github.com/anolilab/lunora/compare/@lunora/testing@1.0.0-alpha.347...@lunora/testing@1.0.0-alpha.348) (2026-12-16)
 
 - feat(server): add typed application events (#1898)
