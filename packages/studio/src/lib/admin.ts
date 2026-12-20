@@ -1285,6 +1285,8 @@ export interface AlertDelivery {
     /** Retries exhausted: the firing will not be sent again until it is requeued. */
     parked: boolean;
     seq: number;
+    /** Closed unsent because no channel it was queued for is left; a requeue sends it to the channels declared now. */
+    undeliverable?: boolean;
 }
 
 /** Payload of a `__lunora_admin__:getAlerts` call. */

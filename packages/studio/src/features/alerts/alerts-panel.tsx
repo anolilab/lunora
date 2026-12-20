@@ -8,7 +8,7 @@ import { Button } from "../../components/ui/button";
 import { Card, CardContent } from "../../components/ui/card";
 import { EmptyState } from "../../components/ui/empty-state";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table";
-import { useAdminQuery } from "../../hooks/use-admin-query";
+import { useAdminQuery, useInvalidateAdmin } from "../../hooks/use-admin-query";
 import { useShardKey } from "../../hooks/use-shard-key";
 import useStudioClient from "../../hooks/use-studio-client";
 import { useT } from "../../i18n/i18n-context";
@@ -26,6 +26,19 @@ interface AlertsPanelProps {
 const SET_ALERT_STATE = adminRef(ADMIN_FUNCTIONS.setAlertState);
 
 const REQUEUE_PARKED_ALERTS = adminRef(ADMIN_FUNCTIONS.requeueParkedAlerts);
+
+/**
+ * What a person may do to an incident in each status, as the server accepts it: `cleared` and `removed` are the
+ * evaluator's own, and a removed incident answers NOT_FOUND to every write (its rule is gone, or was re-declared and
+ * the incident is about to be forgotten), so it offers nothing.
+ */
+const NEXT_STATUSES: Record<AlertStatus, ReadonlyArray<SettableAlertStatus>> = {
+    acked: ["resolved", "firing"],
+    cleared: ["resolved"],
+    firing: ["acked", "resolved"],
+    removed: [],
+    resolved: ["firing"],
+};
 
 /** The key one incident is busy under: its shard too, since several shards can hold an incident of the same rule and subject. */
 const incidentKey = (shard: string, ruleName: string, subject: string): string => `${shard}\u0000${ruleName}\u0000${subject}`;
@@ -62,9 +75,9 @@ const ruleSummary = (rule: AlertRule): string => {
         : `${scope}: p95 ≥ ${String(rule.thresholdMs ?? 0)} ms in ${String(minutes)}m`;
 };
 
-/** Badge variant per delivery state: parked needs a person, retrying is in progress, dropped is only history, delivered is done. */
+/** Badge variant per delivery state: parked and undeliverable need a person, retrying is in progress, dropped is only history, delivered is done. */
 const deliveryVariant = (state: DeliveryState): "destructive" | "secondary" | "success" | "warning" => {
-    if (state === "parked") {
+    if (state === "parked" || state === "undeliverable") {
         return "destructive";
     }
 
@@ -75,9 +88,9 @@ const deliveryVariant = (state: DeliveryState): "destructive" | "secondary" | "s
     return state === "retrying" ? "warning" : "success";
 };
 
-type DeliveryState = "delivered" | "dropped" | "parked" | "retrying";
+type DeliveryState = "delivered" | "dropped" | "parked" | "retrying" | "undeliverable";
 
-/** Where a firing is in its delivery: sent, waiting for a retry, given up, or closed unsent because its rule was removed. */
+/** Where a firing is in its delivery: sent, waiting for a retry, given up, or closed unsent (its rule was removed, or no channel it was queued for is left). */
 const deliveryState = (delivery: AlertDelivery): DeliveryState => {
     if (delivery.deliveredAt !== undefined) {
         return "delivered";
@@ -85,6 +98,10 @@ const deliveryState = (delivery: AlertDelivery): DeliveryState => {
 
     if (delivery.dropped === true) {
         return "dropped";
+    }
+
+    if (delivery.undeliverable === true) {
+        return "undeliverable";
     }
 
     return delivery.parked ? "parked" : "retrying";
@@ -114,12 +131,18 @@ const AlertsPanel = ({ initialShardKey }: AlertsPanelProps): ReactElement => {
     const [requeue, setRequeue] = useState<{ busy: boolean; error?: string; requeued?: number }>({ busy: false });
 
     const { data, error, liveError } = useAdminQuery<AlertsResult>(ADMIN_FUNCTIONS.getAlerts, {}, { live: true, shardKey: queryShardKey });
+    const invalidateAdmin = useInvalidateAdmin();
 
     const { deliveries, rules, states } = alertsOf(data);
     const loaded = data !== undefined;
     const declared = new Set(rules.map((rule) => rule.name));
 
-    /** Put one incident in a new state. The busy flag clears when the write settles; the live read shows the result. */
+    /** Read the shard's alerts again. The live subscription normally does it, but one that was refused leaves the rows, and the revision a write names, as they were. */
+    const reread = (shard: string): void => {
+        invalidateAdmin(ADMIN_FUNCTIONS.getAlerts, {}, shard);
+    };
+
+    /** Put one incident in a new state. The busy flag clears when the write settles, and the rows are read again whatever the answer: a refusal means the revision on screen is stale. */
     const setState = async (state: AlertState, status: SettableAlertStatus): Promise<void> => {
         // The shard the write goes to, fixed now: the input may move on before it settles.
         const shard = queryShardKey;
@@ -145,6 +168,7 @@ const AlertsPanel = ({ initialShardKey }: AlertsPanelProps): ReactElement => {
             setActionErrors((previous) => new Map(previous).set(key, errorMessage(error_)));
         }
 
+        reread(shard);
         setBusyKeys((previous) => {
             const next = new Set(previous);
 
@@ -154,17 +178,21 @@ const AlertsPanel = ({ initialShardKey }: AlertsPanelProps): ReactElement => {
         });
     };
 
-    /** Put parked deliveries back in the outbox, one bounded batch per click; the live read shows them retrying. */
+    /** Put parked deliveries back in the outbox, one bounded batch per click, and read them again as retrying. */
     const requeueParked = async (): Promise<void> => {
+        const shard = queryShardKey;
+
         setRequeue({ busy: true });
 
         try {
-            const { requeued } = (await client.query(REQUEUE_PARKED_ALERTS, {}, callOptions(queryShardKey))) as { requeued: number };
+            const { requeued } = (await client.query(REQUEUE_PARKED_ALERTS, {}, callOptions(shard))) as { requeued: number };
 
             setRequeue({ busy: false, requeued });
         } catch (error_) {
             setRequeue({ busy: false, error: errorMessage(error_) });
         }
+
+        reread(shard);
     };
 
     return (
@@ -290,7 +318,7 @@ const AlertsPanel = ({ initialShardKey }: AlertsPanelProps): ReactElement => {
                                                         </TableCell>
                                                         <TableCell className="text-right">
                                                             <div className="flex justify-end gap-1">
-                                                                {actionable && state.status === "firing" && (
+                                                                {actionable && NEXT_STATUSES[state.status].includes("acked") && (
                                                                     <Button
                                                                         data-testid={`alerts-ack-${state.ruleName}-${state.subject}`}
                                                                         disabled={busy}
@@ -303,7 +331,7 @@ const AlertsPanel = ({ initialShardKey }: AlertsPanelProps): ReactElement => {
                                                                         {t("Acknowledge")}
                                                                     </Button>
                                                                 )}
-                                                                {actionable && state.status !== "resolved" && (
+                                                                {actionable && NEXT_STATUSES[state.status].includes("resolved") && (
                                                                     <Button
                                                                         data-testid={`alerts-resolve-${state.ruleName}-${state.subject}`}
                                                                         disabled={busy}
@@ -316,7 +344,7 @@ const AlertsPanel = ({ initialShardKey }: AlertsPanelProps): ReactElement => {
                                                                         {t("Resolve")}
                                                                     </Button>
                                                                 )}
-                                                                {actionable && (state.status === "resolved" || state.status === "acked") && (
+                                                                {actionable && NEXT_STATUSES[state.status].includes("firing") && (
                                                                     <Button
                                                                         data-testid={`alerts-reopen-${state.ruleName}-${state.subject}`}
                                                                         disabled={busy}

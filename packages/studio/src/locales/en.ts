@@ -1822,6 +1822,7 @@ const MESSAGE_IDS = [
     "Delivery",
     "delivered",
     "dropped",
+    "undeliverable",
     "Alert",
     "Last error",
 ] as const;
