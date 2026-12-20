@@ -1525,6 +1525,7 @@ interface LiveSocketControlCall {
     identityExpiry?: number;
     key: string;
     retention?: ResolvedLiveRetention | null;
+    retentionSignature?: string;
     seq?: number;
     subscriptionId: string;
 }
