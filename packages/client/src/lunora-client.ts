@@ -1554,7 +1554,7 @@ class LunoraClient {
         this.encryption = options.encryption;
         const durableQueryCache = resolveQueryCacheAdapter(options.queryCache);
 
-        this.queryCache = durableQueryCache && sealQueryCache(durableQueryCache, options.encryption);
+        this.queryCache = durableQueryCache && sealQueryCache(durableQueryCache, options.encryption, options.onQueryCacheUnreadable);
         this.clientQueryStore = new ClientQueryStore();
 
         // Cross-tab coordinator: when `crossTabSync` is set, tabs coordinate
