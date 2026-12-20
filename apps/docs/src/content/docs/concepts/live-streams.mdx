@@ -63,9 +63,10 @@ answers a subscribe without a valid one with `BAD_REQUEST` (400): a browser cann
 retention, even through a worker that forwards its request unchanged. The key is derived from
 `LUNORA_RELAY_SECRET`, so set the same value on the worker and on the Durable Object
 namespace (see the [production checklist](/docs/production-checklist)). A shard with no secret
-refuses every subscribe, and the error names it. Generate one with `openssl rand -hex 32`
-and put it in `.dev.vars` and in the worker's secrets; on the Node host, put it in the `env`
-you give the app host, which the worker and the shards share.
+refuses every subscribe, and the error names it. `lunora env generate` mints it into
+`.dev.vars` for an app that declares a stream, and the deploy pre-flight lists it; set the same
+value as a worker secret in production. On the Node host, put it in the `env` you give the app
+host, which the worker and the shards share.
 
 On an app built with `httpRouter()`, the stream routes are added to your router when the
 worker is built. Middleware you register with `app.use(...)`, such as CORS, runs for them. A
