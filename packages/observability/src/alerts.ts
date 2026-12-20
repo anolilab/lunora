@@ -840,8 +840,15 @@ const markDelivered = (sql: SqlExec, seq: number, now: number): void => {
 };
 
 /** The row had no recipient: close it without a delivery stamp or an attempt, for a person to requeue. */
-const closeUndeliverable = (sql: SqlExec, seq: number): void => {
-    runSql(sql, `UPDATE "${ALERT_DELIVERIES_TABLE}" SET parked = ${String(DELIVERY_UNDELIVERABLE)}, last_error = ? WHERE seq = ?`, UNDELIVERABLE_REASON, seq);
+const closeUndeliverable = (sql: SqlExec, seq: number, now: number): void => {
+    // `next_attempt_at` is no schedule for a closed row; it records when the row was last tried, which is what orders a requeue.
+    runSql(
+        sql,
+        `UPDATE "${ALERT_DELIVERIES_TABLE}" SET parked = ${String(DELIVERY_UNDELIVERABLE)}, next_attempt_at = ?, last_error = ? WHERE seq = ?`,
+        now,
+        UNDELIVERABLE_REASON,
+        seq,
+    );
 };
 
 /** Count a failed attempt: back off, or park the row once it has used its attempts. Returns whether it parked. */
@@ -902,7 +909,7 @@ const deliverPendingAlerts = async (
             const outcome = await send(JSON.parse(row.payload) as AlertFiring);
 
             if (outcome === ALERT_UNDELIVERABLE) {
-                closeUndeliverable(sql, row.seq);
+                closeUndeliverable(sql, row.seq, now);
                 report.undeliverable += 1;
             } else {
                 markDelivered(sql, row.seq, now);
@@ -1010,7 +1017,9 @@ const closeRemovedAlertRules = (sql: SqlExec, rules: ReadonlyArray<AlertRule>, n
  * fresh attempt budget. Returns how many rows changed, counted from the rows the update itself returns. Bounded
  * because a requeued batch is delivered by the next ticks: an unbounded requeue of a long outage would queue every
  * parked row at once. Parked ones go first: an undeliverable row of a rule that routes to nothing comes straight back, and must
- * not keep the rows behind it out of the batch.
+ * not keep the rows behind it out of the batch. Among undeliverable rows the ones tried longest ago go first (a closed row
+ * carries its last try in `next_attempt_at`), so a row whose channel was restored is reached in a later batch instead of
+ * waiting behind a hundred that still have no channel.
  *
  * An undeliverable firing also loses its stored route, so the sender re-resolves it against the channels declared now:
  * the channels it was queued for are gone, and "retry once a channel exists" has nothing to retry otherwise. A parked
@@ -1023,7 +1032,7 @@ const requeueParkedAlertDeliveries = (sql: SqlExec, now: number): number => {
         sql,
         `UPDATE "${ALERT_DELIVERIES_TABLE}" SET payload = CASE WHEN parked = ${String(DELIVERY_UNDELIVERABLE)} THEN json_remove(payload, '$.channels') ELSE payload END,
             parked = ${String(DELIVERY_PENDING)}, attempts = 0, next_attempt_at = ?
-         WHERE seq IN (SELECT seq FROM "${ALERT_DELIVERIES_TABLE}" WHERE parked IN (${String(DELIVERY_PARKED)}, ${String(DELIVERY_UNDELIVERABLE)}) ORDER BY parked ASC, seq ASC LIMIT ?) RETURNING seq`,
+         WHERE seq IN (SELECT seq FROM "${ALERT_DELIVERIES_TABLE}" WHERE parked IN (${String(DELIVERY_PARKED)}, ${String(DELIVERY_UNDELIVERABLE)}) ORDER BY parked ASC, CASE WHEN parked = ${String(DELIVERY_UNDELIVERABLE)} THEN next_attempt_at ELSE 0 END ASC, seq ASC LIMIT ?) RETURNING seq`,
         now,
         ALERT_REQUEUE_BATCH,
     ).toArray().length;

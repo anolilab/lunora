@@ -963,6 +963,54 @@ const runAlertsScenarios = (factory: () => SqlHarness): void => {
             }
         });
 
+        it("rotates undeliverable firings across requeue batches, so a row whose channel came back is not kept out by older ones that still have none", async () => {
+            expect.assertions(3);
+
+            const { close, sql } = createHarness();
+
+            try {
+                readAlertDeliveries(sql);
+
+                // A hundred older firings of a rule that routes to nothing, then a newer one whose channel is declared again.
+                for (let index = 0; index < 100; index += 1) {
+                    sql.exec(`INSERT INTO "${ALERT_DELIVERIES_TABLE}" (payload, next_attempt_at, parked) VALUES ('{"ruleName":"stuck"}', ?, 3)`, index);
+                }
+
+                sql.exec(`INSERT INTO "${ALERT_DELIVERIES_TABLE}" (payload, next_attempt_at, parked) VALUES ('{"ruleName":"restored"}', 1000, 3)`);
+
+                const sent: string[] = [];
+                const send = (firing: AlertFiring): "undeliverable" | undefined => {
+                    if (firing.ruleName === "stuck") {
+                        return ALERT_UNDELIVERABLE;
+                    }
+
+                    sent.push(firing.ruleName);
+
+                    return undefined;
+                };
+                const cycle = async (now: number): Promise<void> => {
+                    requeueParkedAlertDeliveries(sql, now);
+
+                    // One pass delivers at most twenty rows, so a batch of a hundred takes several.
+                    for (let pass = 0; pass < 6; pass += 1) {
+                        // eslint-disable-next-line no-await-in-loop -- each pass starts after the last one's rows are closed
+                        await deliverPendingAlerts(sql, send, now);
+                    }
+                };
+
+                await cycle(T0);
+
+                expect(sent).toStrictEqual([]);
+
+                await cycle(T0 + HOUR);
+
+                expect(sent).toStrictEqual(["restored"]);
+                expect(readAlertDeliveries(sql, 500).filter((delivery) => delivery.undeliverable)).toHaveLength(100);
+            } finally {
+                close();
+            }
+        });
+
         it("requeues at most one batch of parked firings, oldest first, and counts only the rows it changed", () => {
             expect.assertions(6);
 
