@@ -15,7 +15,7 @@
  * proves origin, and the security markers (`platformAdmin`, `defineIdentityGuard`)
  * use it for that reason.
  */
-import type { CallExpression, ExportDeclaration, Identifier, Node, SourceFile } from "ts-morph";
+import type { CallExpression, ClassDeclaration, ExportDeclaration, FunctionDeclaration, Identifier, Node, SourceFile } from "ts-morph";
 import { Node as TsNode } from "ts-morph";
 
 import { isServerPackageModule, isServerSurfaceModule } from "../module-specifiers";
@@ -190,11 +190,21 @@ const callsServerFactory = (call: CallExpression, exportName: string): boolean =
 /** How far a chain of re-exports through the project's own modules is followed. */
 const MAX_REEXPORT_HOPS = 4;
 
-/** Whether `sourceFile` declares and exports `name` itself (`export const`, `export function`, `export class`), as opposed to re-exporting it. */
-const declaresExport = (sourceFile: SourceFile, name: string): boolean =>
-    sourceFile.getVariableDeclaration(name)?.isExported() === true ||
-    sourceFile.getFunction(name)?.isExported() === true ||
-    sourceFile.getClass(name)?.isExported() === true;
+/**
+ * Whether `sourceFile` declares `name` and puts the `export` keyword on that declaration, so it is exported as `name`.
+ * `isExported()` is not that: it is also true for `export default function name` and for `export { name as other }`,
+ * which export the binding under another name and leave a star export of `name` to pass through.
+ */
+const declaresExport = (sourceFile: SourceFile, name: string): boolean => {
+    const exportedAsName = (declaration: ClassDeclaration | FunctionDeclaration | undefined): boolean =>
+        declaration?.hasExportKeyword() === true && !declaration.hasDefaultKeyword();
+
+    return (
+        sourceFile.getVariableDeclaration(name)?.getVariableStatement()?.hasExportKeyword() === true ||
+        exportedAsName(sourceFile.getFunction(name)) ||
+        exportedAsName(sourceFile.getClass(name))
+    );
+};
 
 /**
  * Whether the module `sourceFile` exports `exportedName` as the factory `exportName` of a module `accepts` names:

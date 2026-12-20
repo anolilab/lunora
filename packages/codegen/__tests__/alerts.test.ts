@@ -201,6 +201,19 @@ describe("alerts gating", () => {
             { "observe.ts": 'export * from "@lunora/observability";\n' },
         ],
         [
+            "a barrel whose same-named local function is exported only as its default",
+            'import { defineAlerts } from "./observe.js";\n\nexport default defineAlerts({ rules: [] });\n',
+            { "observe.ts": 'export * from "@lunora/observability";\nexport default function defineAlerts() {\n    return { message: "ok" };\n}\n' },
+        ],
+        [
+            "a barrel whose same-named local function is exported under another name",
+            'import { defineAlerts } from "./observe.js";\n\nexport default defineAlerts({ rules: [] });\n',
+            {
+                "observe.ts":
+                    'export * from "@lunora/observability";\nfunction defineAlerts() {\n    return { message: "ok" };\n}\n\nexport { defineAlerts as other };\n',
+            },
+        ],
+        [
             "a namespace import of a barrel that renames it",
             'import * as obs from "./observe.js";\n\nexport default obs.configure({ rules: [] });\n',
             { "observe.ts": 'export { defineAlerts as configure } from "@lunora/observability";\n' },
