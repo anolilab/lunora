@@ -247,13 +247,13 @@ describe.each(engines)("mirror frame sink after a reopen (%s)", (_name, makeEngi
 
         const { ids, mirror } = await reopenedMirror();
         const reference = { __lunoraRef: "todos/list" };
-        const query = vi.spyOn(mirror, "query").mockImplementationOnce(() => {
+        const persistedKeys = vi.spyOn(mirror, "persistedKeysOf").mockImplementationOnce(() => {
             throw new Error("storage unavailable");
         });
 
         expect(() => createMirrorFrameSink(mirror, reference)).toThrow("storage unavailable");
 
-        query.mockRestore();
+        persistedKeys.mockRestore();
         createMirrorFrameSink(mirror, reference).apply([{ id: "1" }]);
 
         expect(ids()).toStrictEqual(["1"]);

@@ -4,10 +4,11 @@ import { encodeWire } from "@lunora/wire";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { createLocalRows, localTableName } from "../../../shared/local-source";
+import { createLocalRows } from "../../../shared/local-source";
 import { createBetterSqlite3Engine } from "../src/adapters/better-sqlite3";
 import { memoryByteStore } from "../src/storage/byte-stores";
 import { createSnapshotStorage } from "../src/storage/snapshot-storage";
+import { deriveTableName } from "../src/subscribe-mirror";
 import type { HarnessSocket } from "./_helpers/socket-harness";
 import { createSocketHarness, fnRef, jsonResponse } from "./_helpers/socket-harness";
 
@@ -54,9 +55,9 @@ describe("local source rows over the real replica", () => {
     it("derives the table the replica writes", () => {
         expect.assertions(3);
 
-        expect(localTableName("todos.list")).toBe("fn_todos_list");
-        expect(localTableName("todos:list")).toBe("fn_todos_list");
-        expect(localTableName("a/b:c.d")).toBe("fn_a_b_c_d");
+        expect(deriveTableName("todos.list")).toBe("fn_todos_list");
+        expect(deriveTableName("todos:list")).toBe("fn_todos_list");
+        expect(deriveTableName("a/b:c.d")).toBe("fn_a_b_c_d");
     });
 
     it("hands back each cell as SQLite stores it, which is what LocalRowsOf says", async () => {

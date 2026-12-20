@@ -315,9 +315,9 @@ const mirrorDouble = (primaryKey: string = "id"): MirrorDouble => {
             applied.push(diff);
         },
         onChange: () => () => undefined,
-        primaryKeyOf: () => primaryKey,
         // A new mirror, nothing persisted: the sink seeds no known rows.
-        query: () => [],
+        persistedKeysOf: () => [],
+        primaryKeyOf: () => primaryKey,
         registerTable: (name: string) => {
             registered.push(name);
         },
@@ -548,8 +548,8 @@ describe(subscribeToMirror, () => {
                 applied.push(diff);
             },
             onChange: () => () => undefined,
+            persistedKeysOf: () => [],
             primaryKeyOf: () => "id",
-            query: () => [],
             registerTable: () => undefined,
         } as unknown as LocalMirror;
 

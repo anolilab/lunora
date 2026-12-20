@@ -1,7 +1,6 @@
 /**
  * The one definition of a query hook's `source` option, shared by every framework
- * adapter (`@lunora/react`, `@lunora/vue`, `@lunora/solid`, `@lunora/svelte`, and the
- * local replica's own table naming in `@lunora/replica`).
+ * adapter (`@lunora/react`, `@lunora/vue`, `@lunora/solid` and `@lunora/svelte`).
  *
  * `"network"` is the default and never touches this file's runtime: a hook only
  * builds a {@link createLocalRows} store when the caller asked for `"local"` or
@@ -91,9 +90,6 @@ interface LocalRowsStore {
     /** Opts the query into the replica and listens for changes to it; the returned function undoes both. */
     subscribe: (listener: () => void) => () => void;
 }
-
-/** The replica's table for a function: `todos:list` is `fn_todos_list`. */
-const localTableName = (functionRef: string): string => `fn_${functionRef.replaceAll(/[/:.]/g, "_")}`;
 
 const noop = (): void => {};
 
@@ -198,4 +194,4 @@ const watchLocalRows = (
 };
 
 export type { LocalQuery, LocalRow, LocalRowsOf, LocalRowsStore, LocalSourceClient, LocalValue, QuerySource, QueryValue };
-export { createLocalRows, INERT_LOCAL_ROWS, localTableName, resolveSourceValue, watchLocalRows };
+export { createLocalRows, INERT_LOCAL_ROWS, resolveSourceValue, watchLocalRows };
