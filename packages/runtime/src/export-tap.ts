@@ -20,7 +20,8 @@
  * un-advanced so the next pass re-delivers, while other shards (and the shard's
  * own writes) proceed unaffected.
  */
-import { signWebhookBody } from "../../../shared/webhook-signature";
+import type { WebhookDeliveryIdentity } from "../../../shared/webhook-signature";
+import { signWebhookDelivery } from "../../../shared/webhook-signature";
 import { shardCdcPageSize } from "./connector-cdc";
 import { toPortableDocument } from "./portable-json";
 import type { QueryCoordinator } from "./query-coordinator";
@@ -56,6 +57,7 @@ interface ExportBatch {
  */
 interface ExportSink {
     deliver: (batch: ExportBatch) => Promise<void>;
+
     name: string;
 }
 
@@ -404,12 +406,12 @@ const webhookFilterId = (filter: WebhookExportFilter): string => {
  * filter carries different rows.
  *
  * With `secret`, each attempt also carries one `x-lunora-signature`
- * (`t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">`, the format `@lunora/notify` signs
- * its webhooks with) and a `x-lunora-delivery-id` that is stable across retries;
- * verify with `verifyWebhookSignature`. The shard, cursor and delivery-id headers sit
- * outside the signed payload, so dedupe on authenticated content. With `filter`, a
- * batch whose changes are all filtered out sends no request and resolves, which
- * advances the cursor past them.
+ * (`t=<unix seconds>,v2=<hex HMAC-SHA256>`) and a `x-lunora-delivery-id` that is stable across
+ * retries. The signature covers the body AND the sink, shard, cursor, filter and delivery-id
+ * headers, so verify with `verifyWebhookDelivery` and those headers are safe to deduplicate on.
+ * It is a different format from the body-only `v1` one `@lunora/notify` signs its webhooks
+ * with, and neither verifier accepts the other's. With `filter`, a batch whose changes are all
+ * filtered out sends no request and resolves, which advances the cursor past them.
  */
 const webhookExportSink = (config: WebhookExportSinkConfig): ExportSink => {
     const fetchImpl: FetchLike = config.fetchImpl ?? ((input, init) => fetch(input, init));
@@ -438,26 +440,31 @@ const webhookExportSink = (config: WebhookExportSinkConfig): ExportSink => {
             }
 
             const body = encodeNdjson(changes);
-            const signingHeaders: Record<string, string> = {};
+            // The identity a receiver deduplicates on. It goes after the custom headers so none can override it, and it is
+            // exactly what the signature covers: a header the receiver reads is a header that was signed.
+            const identityHeaders: Record<string, string> = {
+                "x-lunora-cursor": String(batch.cursor),
+                "x-lunora-shard": batch.shardKey,
+                "x-lunora-sink": batch.sink,
+                ...(filterId === undefined ? {} : { "x-lunora-filter": filterId }),
+            };
 
             if (secret !== undefined) {
-                signingHeaders["x-lunora-delivery-id"] =
-                    `${batch.sink}:${batch.shardKey}:${String(batch.cursor)}${filterId === undefined ? "" : `:${filterId}`}`;
-                signingHeaders["x-lunora-signature"] = await signWebhookBody(secret, body, Math.floor(now() / 1000));
+                const identity: WebhookDeliveryIdentity = {
+                    cursor: String(batch.cursor),
+                    deliveryId: `${batch.sink}:${batch.shardKey}:${String(batch.cursor)}${filterId === undefined ? "" : `:${filterId}`}`,
+                    filter: filterId,
+                    shard: batch.shardKey,
+                    sink: batch.sink,
+                };
+
+                identityHeaders["x-lunora-delivery-id"] = identity.deliveryId;
+                identityHeaders["x-lunora-signature"] = await signWebhookDelivery(secret, body, identity, Math.floor(now() / 1000));
             }
 
             const response = await fetchImpl(config.url, {
                 body,
-                headers: {
-                    "content-type": "application/x-ndjson",
-                    "x-lunora-cursor": String(batch.cursor),
-                    "x-lunora-shard": batch.shardKey,
-                    "x-lunora-sink": batch.sink,
-                    ...lowercaseKeys(config.headers),
-                    // After the custom headers: a caller-supplied header must not override the identity of the rows sent.
-                    ...(filterId === undefined ? {} : { "x-lunora-filter": filterId }),
-                    ...signingHeaders,
-                },
+                headers: { "content-type": "application/x-ndjson", ...lowercaseKeys(config.headers), ...identityHeaders },
                 method: "POST",
             });
 
@@ -567,5 +574,5 @@ export type {
     WebhookExportSinkConfig,
 };
 export { createKvCursorStore, createMemoryCursorStore, defineExportSink, r2Sink, runExportTap, sanitizeChange, webhookExportSink };
-export type { VerifyWebhookSignatureOptions } from "../../../shared/webhook-signature";
-export { verifyWebhookSignature } from "../../../shared/webhook-signature";
+export type { VerifyWebhookSignatureOptions, WebhookDeliveryIdentity, WebhookHeaderSource } from "../../../shared/webhook-signature";
+export { verifyWebhookDelivery, verifyWebhookSignature } from "../../../shared/webhook-signature";

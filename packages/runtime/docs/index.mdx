@@ -591,7 +591,7 @@ createWorker({
         warehouse: webhookExportSink({
             name: "warehouse",
             url: env.WAREHOUSE_URL,
-            secret: env.WAREHOUSE_SIGNING_SECRET, // sign deliveries; verify with `verifyWebhookSignature`
+            secret: env.WAREHOUSE_SIGNING_SECRET, // sign deliveries; verify with `verifyWebhookDelivery`
             filter: { tables: ["orders"], actions: ["insert", "update"] },
         }),
         archive: r2Sink({ name: "archive", bucket: env.CDC_BUCKET, prefix: "cdc" }),
@@ -1026,12 +1026,15 @@ let the receiver deduplicate a replayed batch.
 
 With `secret`, each attempt also sends `x-lunora-signature` and `x-lunora-delivery-id`
 (`<sink>:<shard>:<cursor>`, plus `:<filter>` when a filter is set; stable across
-retries). The signature is `t=<unix seconds>,v1=<hex>`, where `v1` is the HMAC-SHA256
-of `<t>.<body>`; `t` is fresh per attempt. It is the same format `@lunora/notify`
-signs outbound webhooks with, so one verifier covers both. Without `secret` the headers are unchanged. An empty `secret`
-throws, but an `undefined` one (an unset environment variable) sends unsigned
-deliveries without any error, so check the binding exists. The shard, cursor and delivery-id headers are not part of the signed
-payload, so deduplicate on authenticated content.
+retries). The signature is `t=<unix seconds>,v2=<hex>`, an HMAC-SHA256 over the body
+**and** the sink, shard, cursor, filter and delivery-id headers, so a captured request
+replayed with a different cursor or delivery id fails verification and those headers
+are safe to deduplicate on. `t` is fresh per attempt. This is not the body-only `v1`
+format `@lunora/notify` signs its webhooks with: verify an export delivery with
+`verifyWebhookDelivery`, and neither verifier accepts the other's signature. Without
+`secret` the identity headers are sent unsigned, so they prove nothing about the
+sender. An empty `secret` throws, but an `undefined` one (an unset environment
+variable) sends unsigned deliveries without any error, so check the binding exists.
 
 With `filter`, a change is delivered only when it matches every list you give.
 The same cursor under a different filter carries different rows, so the sink adds
@@ -1045,29 +1048,38 @@ cursor still moves past the filtered-out changes (they still count in the tap's
 whose op the tap does not recognise (reported as `upsert`) matches when `insert`
 or `update` is listed.
 
-#### `verifyWebhookSignature(secret, body, header, options?)`
+#### `verifyWebhookDelivery(secret, body, headers, options?)`
 
-**Type:** `(secret: string, body: string, header: string | null | undefined, options?: { now?: number; toleranceSeconds?: number }) => Promise<boolean>`
+**Type:** `(secret: string, body: string, headers: Headers | Record<string, string | string[] | undefined>, options?: { now?: number; toleranceSeconds?: number }) => Promise<boolean>`
 
-Checks the `x-lunora-signature` header of a delivery from a signing
-`webhookExportSink`, in a Lunora app or any receiver with Web Crypto. It is the same
-function `@lunora/notify` exports. Pass the secret, the raw request body and the
-header value. It resolves `true` only when the timestamp is within `toleranceSeconds`
-of now (in the past or the future) and a `v1` value matches, compared in constant
-time. A header with several `v1` values passes when any one matches, which lets a
+Checks a delivery from a signing `webhookExportSink`, in a Lunora app or any receiver
+with Web Crypto. Pass the secret, the raw request body and the request's headers: it
+reads `x-lunora-signature` and the identity headers (`x-lunora-sink`, `-shard`,
+`-cursor`, `-filter`, `-delivery-id`) from them. It resolves `true` only when the
+timestamp is within `toleranceSeconds` of now (in the past or the future), every
+identity header is present and unchanged, and a `v2` value matches, compared in constant
+time. A header with several `v2` values passes when any one matches, which lets a
 sender roll a secret. A missing or malformed header resolves `false`. It throws for
 an empty `secret` or a negative tolerance. `now` is in milliseconds.
 
 **Default:** `toleranceSeconds` is `300`.
 
 A receiver that does not use Lunora can do the same in any language: parse
-`t=<unix seconds>,v1=<hex>`, compute the hex HMAC-SHA256 of `<t>.<raw body>` with the
-shared secret, compare it in constant time with each `v1` value, and reject a
-timestamp more than a few minutes from now.
+`t=<unix seconds>,v2=<hex>`, build the message
+`lunora-delivery.v2.<t>.<json>.<raw body>` where `<json>` is the JSON array
+`[sink, shard, cursor, filter, deliveryId]` of the header values (`null` when
+`x-lunora-filter` is absent), compute its hex HMAC-SHA256 with the shared secret,
+compare it in constant time with each `v2` value, and reject a timestamp more than a few
+minutes from now.
 
 ```ts
-const ok = await verifyWebhookSignature(env.WEBHOOK_SECRET, await request.text(), request.headers.get("x-lunora-signature"));
+const ok = await verifyWebhookDelivery(env.WEBHOOK_SECRET, await request.text(), request.headers);
 ```
+
+#### `verifyWebhookSignature(secret, body, header, options?)`
+
+The body-only `v1` verifier `@lunora/notify` exports, for webhooks sent with
+`ctx.notify.webhook`. It does not accept an export delivery's signature.
 
 #### `r2Sink(config)`
 

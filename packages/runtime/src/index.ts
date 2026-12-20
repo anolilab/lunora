@@ -113,6 +113,7 @@ export type {
     ExportTapResult,
     RunExportTapOptions,
     VerifyWebhookSignatureOptions,
+    WebhookDeliveryIdentity,
     WebhookExportAction,
     WebhookExportFilter,
     WebhookExportSinkConfig,
@@ -124,6 +125,7 @@ export {
     r2Sink,
     runExportTap,
     sanitizeChange,
+    verifyWebhookDelivery,
     verifyWebhookSignature,
     webhookExportSink,
 } from "./export-tap";

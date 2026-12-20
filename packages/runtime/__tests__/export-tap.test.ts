@@ -3,7 +3,16 @@ import { createHmac } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 
 import type { ExportBatch } from "../src/export-tap";
-import { createMemoryCursorStore, defineExportSink, r2Sink, runExportTap, sanitizeChange, verifyWebhookSignature, webhookExportSink } from "../src/export-tap";
+import {
+    createMemoryCursorStore,
+    defineExportSink,
+    r2Sink,
+    runExportTap,
+    sanitizeChange,
+    verifyWebhookDelivery,
+    verifyWebhookSignature,
+    webhookExportSink,
+} from "../src/export-tap";
 import type { QueryCoordinator } from "../src/query-coordinator";
 import type { ShardNamespaceLike } from "../src/resolve-shard";
 
@@ -369,14 +378,22 @@ describe("webhookExportSink — signing, replay rejection and filters", () => {
         return { changes: changes.map((raw) => sanitizeChange(raw)), cursor: 9, shardKey: "s1", sink: "hook" };
     };
 
-    // The header is computed here with node:crypto, not with the signer under test: the format is the one
-    // `@lunora/notify` documents, `t=<ts>,v1=<HMAC-SHA256 hex of "<ts>.<body>">`.
+    // The headers are computed here with node:crypto, not with the signer under test. `v1` is the body-only format
+    // `@lunora/notify` documents; `v2` is the export delivery format, which also covers the identity headers.
     const referenceHeader = (key: string, body: string, ts: number): string =>
         `t=${String(ts)},v1=${createHmac("sha256", key)
             .update(`${String(ts)}.${body}`)
             .digest("hex")}`;
+    const referenceDeliveryHeader = (key: string, body: string, ts: number, identity: [string, string, string, null | string, string]): string =>
+        `t=${String(ts)},v2=${createHmac("sha256", key)
+            .update(`lunora-delivery.v2.${String(ts)}.${JSON.stringify(identity)}.${body}`)
+            .digest("hex")}`;
 
-    it("signs each delivery in the notify format and the receiver verifies it", async () => {
+    /** Verify a recorded request as a receiver would: from its headers, with `signature` standing in for the signature header when given. */
+    const verifyRecorded = async (request: Sent, options: { now: number; toleranceSeconds?: number }, signature?: string, key = secret): Promise<boolean> =>
+        verifyWebhookDelivery(key, request.body, { ...request.headers, "x-lunora-signature": signature ?? request.headers["x-lunora-signature"] }, options);
+
+    it("signs each delivery over the body and its identity headers, and the receiver verifies it", async () => {
         expect.assertions(5);
 
         const sent: Sent[] = [];
@@ -384,13 +401,90 @@ describe("webhookExportSink — signing, replay rejection and filters", () => {
 
         await sink.deliver(batchOf(change("t", "1", 1)));
 
-        const { body, headers } = sent[0] as Sent;
+        const request = sent[0] as Sent;
+        const { headers } = request;
 
-        expect(headers["x-lunora-timestamp"]).toBeUndefined();
         expect(headers["x-lunora-delivery-id"]).toBe("hook:s1:9");
-        expect(headers["x-lunora-signature"]).toMatch(/^t=\d+,v1=[0-9a-f]{64}$/u);
-        expect(headers["x-lunora-signature"]).toBe(referenceHeader(secret, body, nowMs / 1000));
-        await expect(verifyWebhookSignature(secret, body, headers["x-lunora-signature"], { now: nowMs + 1000 })).resolves.toBe(true);
+        expect(headers["x-lunora-signature"]).toMatch(/^t=\d+,v2=[0-9a-f]{64}$/u);
+        expect(headers["x-lunora-signature"]).toBe(referenceDeliveryHeader(secret, request.body, nowMs / 1000, ["hook", "s1", "9", null, "hook:s1:9"]));
+        await expect(verifyRecorded(request, { now: nowMs + 1000 })).resolves.toBe(true);
+        // A receiver that hands over a `Headers` object verifies the same request.
+        await expect(verifyWebhookDelivery(secret, request.body, new Headers(headers), { now: nowMs + 1000 })).resolves.toBe(true);
+    });
+
+    it("rejects a captured delivery replayed with another cursor, delivery id, shard, sink or filter", async () => {
+        expect.assertions(8);
+
+        const sent: Sent[] = [];
+
+        await webhookExportSink({
+            fetchImpl: recordingFetch(sent),
+            filter: { tables: ["t"] },
+            name: "hook",
+            now: () => nowMs,
+            secret,
+            url: "https://r.example/in",
+        }).deliver(batchOf(change("t", "1", 1)));
+
+        const request = sent[0] as Sent;
+        const options = { now: nowMs };
+        const replayed = async (headers: Record<string, string>, without?: string): Promise<boolean> => {
+            const kept = Object.fromEntries(Object.entries(request.headers).filter(([name]) => name !== without));
+
+            return verifyWebhookDelivery(secret, request.body, { ...kept, ...headers }, options);
+        };
+
+        await expect(replayed({})).resolves.toBe(true);
+        await expect(replayed({ "x-lunora-cursor": "10" })).resolves.toBe(false);
+        await expect(replayed({ "x-lunora-delivery-id": "hook:s1:10:tables=t;actions=" })).resolves.toBe(false);
+        await expect(replayed({ "x-lunora-shard": "s2" })).resolves.toBe(false);
+        await expect(replayed({ "x-lunora-sink": "other" })).resolves.toBe(false);
+        await expect(replayed({ "x-lunora-filter": "tables=u;actions=" })).resolves.toBe(false);
+        // Dropping the filter header is a different identity from the one signed, and so is dropping any identity header.
+        await expect(replayed({}, "x-lunora-filter")).resolves.toBe(false);
+        await expect(replayed({}, "x-lunora-delivery-id")).resolves.toBe(false);
+    });
+
+    it("keeps an absent filter distinct from an empty one, and a colon in a shard key from a field boundary", async () => {
+        expect.assertions(3);
+
+        const sent: Sent[] = [];
+        const sink = webhookExportSink({ fetchImpl: recordingFetch(sent), name: "hook", now: () => nowMs, secret, url: "https://r.example/in" });
+
+        await sink.deliver({ ...batchOf(change("t", "1", 1)), shardKey: "a:b", sink: "hook" });
+
+        const request = sent[0] as Sent;
+
+        await expect(verifyRecorded(request, { now: nowMs })).resolves.toBe(true);
+        // `hook:a` + `b:9` spells the same delivery id text as `hook` + `a:b:9` would, and must not verify as it.
+        await expect(
+            verifyWebhookDelivery(secret, request.body, { ...request.headers, "x-lunora-shard": "b", "x-lunora-sink": "hook:a" }, { now: nowMs }),
+        ).resolves.toBe(false);
+        await expect(verifyWebhookDelivery(secret, request.body, { ...request.headers, "x-lunora-filter": "" }, { now: nowMs })).resolves.toBe(false);
+    });
+
+    it("keeps the body-only format and the delivery format apart, in both directions", async () => {
+        expect.assertions(4);
+
+        const sent: Sent[] = [];
+
+        await webhookExportSink({ fetchImpl: recordingFetch(sent), name: "hook", now: () => nowMs, secret, url: "https://r.example/in" }).deliver(
+            batchOf(change("t", "1", 1)),
+        );
+
+        const request = sent[0] as Sent;
+        const bodyOnly = referenceHeader(secret, request.body, nowMs / 1000);
+
+        // A delivery signature is not a `v1` signature, and a `ctx.notify.webhook` signature carries no identity.
+        await expect(verifyWebhookSignature(secret, request.body, request.headers["x-lunora-signature"], { now: nowMs })).resolves.toBe(false);
+        await expect(verifyRecorded(request, { now: nowMs }, bodyOnly)).resolves.toBe(false);
+
+        // Relabelling the MAC does not turn one into the other either.
+        const mac = (request.headers["x-lunora-signature"] as string).split("v2=")[1] as string;
+
+        await expect(verifyWebhookSignature(secret, request.body, `t=${String(nowMs / 1000)},v1=${mac}`, { now: nowMs })).resolves.toBe(false);
+
+        await expect(verifyRecorded(request, { now: nowMs }, `t=${String(nowMs / 1000)},v2=${bodyOnly.split("v1=")[1] as string}`)).resolves.toBe(false);
     });
 
     it("verifies a header signed by another sender of the same format, and a rotation header with several v1 values", async () => {
@@ -407,6 +501,23 @@ describe("webhookExportSink — signing, replay rejection and filters", () => {
         await expect(verifyWebhookSignature(secret, body, `t=${String(nowMs / 1000)},${stale}`, { now: nowMs })).resolves.toBe(false);
     });
 
+    it("accepts a delivery header with several v2 values, as a secret being rotated sends", async () => {
+        expect.assertions(2);
+
+        const sent: Sent[] = [];
+
+        await webhookExportSink({ fetchImpl: recordingFetch(sent), name: "hook", now: () => nowMs, secret, url: "https://r.example/in" }).deliver(
+            batchOf(change("t", "1", 1)),
+        );
+
+        const request = sent[0] as Sent;
+        const header = request.headers["x-lunora-signature"] as string;
+        const stale = `v2=${"0".repeat(64)}`;
+
+        await expect(verifyRecorded(request, { now: nowMs }, `${header},${stale}`)).resolves.toBe(true);
+        await expect(verifyRecorded(request, { now: nowMs }, header.replace(",v2=", `,${stale},v2=`))).resolves.toBe(true);
+    });
+
     it("rejects a tampered body, a wrong secret and a malformed signature", async () => {
         expect.assertions(8);
 
@@ -416,19 +527,20 @@ describe("webhookExportSink — signing, replay rejection and filters", () => {
             batchOf(change("t", "1", 1)),
         );
 
-        const { body, headers } = sent[0] as Sent;
+        const request = sent[0] as Sent;
+        const { body, headers } = request;
         const header = headers["x-lunora-signature"] as string;
         const options = { now: nowMs };
 
-        await expect(verifyWebhookSignature(secret, body, header, options)).resolves.toBe(true);
-        await expect(verifyWebhookSignature(secret, body.replace('"v":1', '"v":2'), header, options)).resolves.toBe(false);
-        await expect(verifyWebhookSignature("another-secret", body, header, options)).resolves.toBe(false);
-        await expect(verifyWebhookSignature(secret, body, `${header.split(",")[0] as string},v1=zz`, options)).resolves.toBe(false);
+        await expect(verifyRecorded(request, options)).resolves.toBe(true);
+        await expect(verifyWebhookDelivery(secret, body.replace('"v":1', '"v":2'), headers, options)).resolves.toBe(false);
+        await expect(verifyRecorded(request, options, undefined, "another-secret")).resolves.toBe(false);
+        await expect(verifyRecorded(request, options, `${header.split(",")[0] as string},v2=zz`)).resolves.toBe(false);
         // The timestamp is part of the signed payload: moving it forward invalidates the signature.
-        await expect(verifyWebhookSignature(secret, body, header.replace(/^t=\d+/u, `t=${String(nowMs / 1000 + 1)}`), options)).resolves.toBe(false);
-        await expect(verifyWebhookSignature(secret, body, header.replace(/^t=\d+,/u, ""), options)).resolves.toBe(false);
-        await expect(verifyWebhookSignature(secret, body, undefined, options)).resolves.toBe(false);
-        await expect(verifyWebhookSignature("", body, header, options)).rejects.toThrow(TypeError);
+        await expect(verifyRecorded(request, options, header.replace(/^t=\d+/u, `t=${String(nowMs / 1000 + 1)}`))).resolves.toBe(false);
+        await expect(verifyRecorded(request, options, header.replace(/^t=\d+,/u, ""))).resolves.toBe(false);
+        await expect(verifyWebhookDelivery(secret, body, {}, options)).resolves.toBe(false);
+        await expect(verifyWebhookDelivery("", body, headers, options)).rejects.toThrow(TypeError);
     });
 
     it("rejects a replay outside the tolerance window (past and future) and a non-numeric timestamp", async () => {
@@ -440,15 +552,15 @@ describe("webhookExportSink — signing, replay rejection and filters", () => {
             batchOf(change("t", "1", 1)),
         );
 
-        const { body, headers } = sent[0] as Sent;
-        const header = headers["x-lunora-signature"] as string;
+        const request = sent[0] as Sent;
+        const header = request.headers["x-lunora-signature"] as string;
 
-        await expect(verifyWebhookSignature(secret, body, header, { now: nowMs + 299_000 })).resolves.toBe(true);
-        await expect(verifyWebhookSignature(secret, body, header, { now: nowMs + 301_000 })).resolves.toBe(false);
-        await expect(verifyWebhookSignature(secret, body, header, { now: nowMs - 301_000 })).resolves.toBe(false);
-        await expect(verifyWebhookSignature(secret, body, header, { now: nowMs + 301_000, toleranceSeconds: 600 })).resolves.toBe(true);
-        await expect(verifyWebhookSignature(secret, body, header.replace(/^t=\d+/u, "t=1e9"), { now: nowMs })).resolves.toBe(false);
-        await expect(verifyWebhookSignature(secret, body, header, { now: nowMs, toleranceSeconds: -1 })).rejects.toThrow(TypeError);
+        await expect(verifyRecorded(request, { now: nowMs + 299_000 })).resolves.toBe(true);
+        await expect(verifyRecorded(request, { now: nowMs + 301_000 })).resolves.toBe(false);
+        await expect(verifyRecorded(request, { now: nowMs - 301_000 })).resolves.toBe(false);
+        await expect(verifyRecorded(request, { now: nowMs + 301_000, toleranceSeconds: 600 })).resolves.toBe(true);
+        await expect(verifyRecorded(request, { now: nowMs }, header.replace(/^t=\d+/u, "t=1e9"))).resolves.toBe(false);
+        await expect(verifyRecorded(request, { now: nowMs, toleranceSeconds: -1 })).rejects.toThrow(TypeError);
     });
 
     it("takes a fresh timestamp per attempt but keeps the delivery id stable across retries", async () => {
@@ -491,29 +603,38 @@ describe("webhookExportSink — signing, replay rejection and filters", () => {
         expect(() => webhookExportSink({ name: "hook", secret: "", url: "https://r.example/in" })).toThrow(/secret/u);
     });
 
-    it("lets no custom header replace or sit beside a signing header, whatever its case", async () => {
-        expect.assertions(4);
+    it("lets no custom header replace or sit beside an identity or signing header, whatever its case", async () => {
+        expect.assertions(5);
 
         const sent: Sent[] = [];
 
         await webhookExportSink({
             fetchImpl: recordingFetch(sent),
-            headers: { "X-Lunora-Signature": "forged", "X-Lunora-Delivery-Id": "forged", authorization: "Bearer t" },
+            headers: {
+                "X-Lunora-Cursor": "999",
+                "X-Lunora-Delivery-Id": "forged",
+                "X-Lunora-Shard": "forged",
+                "X-Lunora-Signature": "forged",
+                "X-Lunora-Sink": "forged",
+                authorization: "Bearer t",
+            },
             name: "hook",
             now: () => nowMs,
             secret,
             url: "https://r.example/in",
         }).deliver(batchOf(change("t", "1", 1)));
 
-        const { body, headers } = sent[0] as Sent;
+        const request = sent[0] as Sent;
+        const { headers } = request;
 
         expect(Object.keys(headers).filter((name) => name.toLowerCase() === "x-lunora-signature")).toEqual(["x-lunora-signature"]);
         expect(headers["x-lunora-delivery-id"]).toBe("hook:s1:9");
+        expect([headers["x-lunora-cursor"], headers["x-lunora-shard"], headers["x-lunora-sink"]]).toEqual(["9", "s1", "hook"]);
         expect(headers["authorization"]).toBe("Bearer t");
-        await expect(verifyWebhookSignature(secret, body, headers["x-lunora-signature"], { now: nowMs })).resolves.toBe(true);
+        await expect(verifyRecorded(request, { now: nowMs })).resolves.toBe(true);
     });
 
-    it("refuses a signature that carries no `v1` value or no timestamp", async () => {
+    it("refuses a signature that carries no `v2` value or no timestamp", async () => {
         expect.assertions(4);
 
         const sent: Sent[] = [];
@@ -522,15 +643,15 @@ describe("webhookExportSink — signing, replay rejection and filters", () => {
             batchOf(change("t", "1", 1)),
         );
 
-        const { body, headers } = sent[0] as Sent;
-        const [timestampPart, signaturePart] = (headers["x-lunora-signature"] as string).split(",") as [string, string];
+        const request = sent[0] as Sent;
+        const [timestampPart, signaturePart] = (request.headers["x-lunora-signature"] as string).split(",") as [string, string];
         const options = { now: nowMs };
 
-        await expect(verifyWebhookSignature(secret, body, `${timestampPart},${signaturePart}`, options)).resolves.toBe(true);
-        // A valid MAC under another version tag, or with none, is not a `v1` signature.
-        await expect(verifyWebhookSignature(secret, body, `${timestampPart},v2=${signaturePart.slice("v1=".length)}`, options)).resolves.toBe(false);
-        await expect(verifyWebhookSignature(secret, body, `${timestampPart},${signaturePart.slice("v1=".length)}`, options)).resolves.toBe(false);
-        await expect(verifyWebhookSignature(secret, body, signaturePart, options)).resolves.toBe(false);
+        await expect(verifyRecorded(request, options, `${timestampPart},${signaturePart}`)).resolves.toBe(true);
+        // A valid MAC under another version tag, or with none, is not a `v2` signature.
+        await expect(verifyRecorded(request, options, `${timestampPart},v3=${signaturePart.slice("v2=".length)}`)).resolves.toBe(false);
+        await expect(verifyRecorded(request, options, `${timestampPart},${signaturePart.slice("v2=".length)}`)).resolves.toBe(false);
+        await expect(verifyRecorded(request, options, signaturePart)).resolves.toBe(false);
     });
 
     it("delivers only changes matching the table and action filters", async () => {
