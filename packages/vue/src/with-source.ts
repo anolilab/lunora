@@ -34,14 +34,10 @@ const withSource = (
     watch(
         () => stableWireKey(toValue(args)),
         (_key, _previousKey, onCleanup) => {
-            const current = toValue(args) as Record<string, unknown> | "skip";
-
-            local.value = undefined;
-
             // Client-only, like the network subscription: a server render has no replica to read and nothing to tear down.
-            if (current !== "skip" && isBrowser()) {
+            if (isBrowser()) {
                 onCleanup(
-                    watchLocalRows(client, { args: current, fn: function_, onError, shardKey }, (rows) => {
+                    watchLocalRows(client, { args: toValue(args) as Record<string, unknown> | "skip", fn: function_, onError, shardKey }, (rows) => {
                         local.value = rows;
                     }),
                 );

@@ -110,5 +110,7 @@ export const createQuery = <F extends FunctionReference, S extends QuerySource =
         return unsubscribe;
     });
 
-    return withSource(client, function_, args, options, value) as Accessor<QueryValue<ReturnOf<F>, S> | undefined>;
+    return withSource(client, function_, resolveArgs as Accessor<Record<string, unknown> | "skip">, options, value) as Accessor<
+        QueryValue<ReturnOf<F>, S> | undefined
+    >;
 };

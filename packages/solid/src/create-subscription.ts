@@ -90,7 +90,12 @@ const createSubscription = <F extends FunctionReference, S extends QuerySource =
         return unsubscribe;
     });
 
-    return { data: withSource(client, function_, args, options, data) as Accessor<QueryValue<ReturnOf<F>, S> | undefined>, error };
+    return {
+        data: withSource(client, function_, resolveArgs as Accessor<Record<string, unknown> | "skip">, options, data) as Accessor<
+            QueryValue<ReturnOf<F>, S> | undefined
+        >,
+        error,
+    };
 };
 
 export type { CreateSubscriptionResult };

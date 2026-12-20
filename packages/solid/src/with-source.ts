@@ -17,7 +17,7 @@ import { trackedArgsEffect } from "./reactive-args";
 const withSource = (
     client: LunoraClient,
     function_: FunctionReference,
-    args: unknown,
+    resolveArgs: Accessor<Record<string, unknown> | "skip">,
     options: CreateQuerySourceOptions,
     network: Accessor<unknown>,
 ): Accessor<unknown> => {
@@ -30,17 +30,10 @@ const withSource = (
     const [local, setLocal] = createSignal<unknown[] | undefined>(undefined);
 
     // Content-keyed like the network subscription, and idle during SSR: there is no replica on a server to read.
-    trackedArgsEffect(
-        () => (typeof args === "function" ? (args as Accessor<Record<string, unknown> | "skip">)() : (args as Record<string, unknown> | "skip")),
-        (current) => {
-            setLocal(() => undefined);
-
-            return current === "skip"
-                ? undefined
-                : watchLocalRows(client, { args: current, fn: function_, onError, shardKey }, (rows) => {
-                      setLocal(() => rows);
-                  });
-        },
+    trackedArgsEffect(resolveArgs, (current) =>
+        watchLocalRows(client, { args: current, fn: function_, onError, shardKey }, (rows) => {
+            setLocal(() => rows);
+        }),
     );
 
     return () => resolveSourceValue(source, network(), local());

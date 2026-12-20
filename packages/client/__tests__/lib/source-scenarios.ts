@@ -24,7 +24,13 @@ interface SourceDriver {
     /** Run `fn` inside the framework's update batch (React's `act`); a plain call elsewhere. */
     act: (fn: () => Promise<void> | void) => Promise<void>;
     /** Mount the framework's query binding on `ref` with `source` (`undefined` leaves the option out). */
-    query: (client: unknown, ref: FakeRef, args: Record<string, unknown>, source: Source | undefined) => Mounted<unknown>;
+    query: (
+        client: unknown,
+        ref: FakeRef,
+        args: Record<string, unknown> | "skip",
+        source: Source | undefined,
+        onError?: (error: { message: string }) => void,
+    ) => Mounted<unknown>;
 }
 
 interface OptIn {
@@ -267,6 +273,36 @@ const noReplicaReadsNoLocalRows = async (driver: SourceDriver): Promise<void> =>
     fallback.dispose();
 };
 
+const skipReadsNothing = async (driver: SourceDriver): Promise<void> => {
+    for (const source of ["local", "local-then-network"] as const) {
+        const fake = createSourceClient();
+
+        fake.open();
+        fake.setRows("todos:list", LOCAL_ROWS);
+
+        const mounted = driver.query(fake.client, LIST, "skip", source);
+
+        expect(mounted.current()).toBeUndefined();
+        expect(fake.localReads()).toBe(0);
+        expect(fake.optIns).toHaveLength(0);
+
+        mounted.dispose();
+    }
+};
+
+const refusalIsReportedThroughOnError = async (driver: SourceDriver): Promise<void> => {
+    // A client built without the option: the replica refuses the opt-in, and the binding says so instead of staying silent.
+    const fake = createSourceClient({ withReplica: false });
+    const messages: string[] = [];
+    const mounted = driver.query(fake.client, LIST, NO_ARGS, "local", (error) => {
+        messages.push(error.message);
+    });
+
+    expect(messages).toContain("no `localReplica` option");
+
+    mounted.dispose();
+};
+
 const serverRenderReadsNothing = async (driver: SourceDriver, source: "local" | "local-then-network"): Promise<void> => {
     const fake = createSourceClient();
 
@@ -298,6 +334,8 @@ const sourceScenarios: SourceScenario[] = [
     { name: "the default source, spelled network, reads the network and never touches the replica", run: defaultSourceSpelledOut },
     { name: 'source "local" returns the replica rows, opts the query in, and ignores the network value', run: localReadsTheReplica },
     { name: 'source "local-then-network" returns the replica rows first and the network value once it arrives', run: localThenNetworkSwitchesToTheNetwork },
+    { name: 'source "skip" args read nothing in either local mode', run: skipReadsNothing },
+    { name: "a client without a replica reports the refusal through onError", run: refusalIsReportedThroughOnError },
     { name: "a client without a replica reads no local rows: local stays empty, local-then-network falls back to the network", run: noReplicaReadsNoLocalRows },
 ];
 

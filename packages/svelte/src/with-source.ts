@@ -1,10 +1,10 @@
-import type { FunctionReference, LunoraClient, SubscriptionErrorCallback } from "@lunora/client";
+import type { FunctionReference, LunoraClient } from "@lunora/client";
 import type { Readable } from "svelte/store";
 import { derived, readable } from "svelte/store";
 
 import { isBrowser } from "../../../shared/is-browser";
-import type { QuerySource } from "../../../shared/local-source";
 import { resolveSourceValue, watchLocalRows } from "../../../shared/local-source";
+import type { QueryStoreOptions } from "./query";
 import { subscribeReactiveArgs } from "./subscribe-reactive-args";
 
 /**
@@ -19,7 +19,7 @@ const withSource = (
     client: LunoraClient,
     function_: FunctionReference,
     args: unknown,
-    options: { onError?: SubscriptionErrorCallback; shardKey?: string; source?: QuerySource },
+    options: QueryStoreOptions,
     network: Readable<unknown>,
 ): Readable<unknown> => {
     const { onError, shardKey, source = "network" } = options;
@@ -32,11 +32,9 @@ const withSource = (
         // Client-only, like the network subscription: svelte resolves `{$store}` during a server render, which has no
         // replica to read and nothing that would tear a subscription down.
         isBrowser()
-            ? subscribeReactiveArgs<Record<string, unknown> | "skip">(args as Record<string, unknown> | "skip", (current) => {
-                  set(undefined);
-
-                  return current === "skip" ? () => {} : watchLocalRows(client, { args: current, fn: function_, onError, shardKey }, set);
-              })
+            ? subscribeReactiveArgs<Record<string, unknown> | "skip">(args as Record<string, unknown> | "skip", (current) =>
+                  watchLocalRows(client, { args: current, fn: function_, onError, shardKey }, set),
+              )
             : () => {},
     );
 

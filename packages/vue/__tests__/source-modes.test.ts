@@ -29,9 +29,9 @@ const driver = (binding: "query" | "subscription"): SourceDriver => {
         act: async (fn) => {
             await fn();
         },
-        query: (client, ref, args, source) =>
+        query: (client, ref, args, source, onError) =>
             mount(client, () => {
-                const options = source === undefined ? {} : { source };
+                const options = source === undefined ? { onError } : { onError, source };
 
                 if (binding === "query") {
                     const data = useQuery(ref, args, options);

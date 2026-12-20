@@ -106,21 +106,28 @@ function with different arguments in a local mode report an error through `onErr
 function's, not the arguments': a hook whose arguments change reads the previous arguments' rows until the
 first frame for the new ones lands, and offline that is until the app is back online.
 
+A mirror opt-in is released when the last subscriber of the query leaves, not the last local hook: while any other
+hook still subscribes to the same function and arguments (a default-mode `useQuery`, say), a local hook that
+changes to other arguments is refused with the one-table error. A refused hook stays refused until it is
+remounted or its arguments change again.
+
 | Package                                 | Where `source` is accepted                   |
 | --------------------------------------- | -------------------------------------------- |
 | `@lunora/react`, `@lunora/react-native` | `useQuery`                                   |
 | `@lunora/vue`                           | `useQuery`, `useSubscription` (`data`)       |
 | `@lunora/solid`                         | `createQuery`, `createSubscription` (`data`) |
 | `@lunora/svelte`                        | `query`, `subscription` (`data`)             |
-| `@lunora/angular`, `@lunora/nuxt`       | none: pass `localReplica` to the client      |
+| `@lunora/nuxt`                          | the `@lunora/vue` composables above          |
+| `@lunora/angular`                       | none: pass `localReplica` to the client      |
 
 Vue, Solid and Svelte read `source` once, when the composable, primitive or store is created. React reads it
 on every render.
 
 `@lunora/angular` has no `source` option and no hook: `provideLunora({ localReplica })` hands the
-option to the client, and `client.localQuery` and `client.subscribeLocal` do the rest. `@lunora/nuxt` provides no client
-of its own: build the storage in the `LunoraClient` plugin your project owns, and only in the browser
-(`import.meta.client`), because an app without `localReplica` on the server must not open a replica there.
+option to the client, and `client.localQuery` and `client.subscribeLocal` do the rest. `@lunora/nuxt` adds no hooks and
+provides no client of its own: its apps call the `@lunora/vue` composables, which take `source`, and build the storage in
+the `LunoraClient` plugin the project owns, only in the browser (`import.meta.client`), because a server render must not
+open a replica.
 
 `useLocalQuery` (SQL over the replica, from `@lunora/replica/react`) is not re-exported by `@lunora/react`:
 the package is stable and cannot export an experimental hook. `@lunora/react-native` takes the React

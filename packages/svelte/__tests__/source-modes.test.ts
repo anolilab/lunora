@@ -25,8 +25,8 @@ const driver = (binding: "query" | "subscription"): SourceDriver => {
         act: async (fn) => {
             await fn();
         },
-        query: (client, ref, args, source) => {
-            const options = source === undefined ? {} : { source };
+        query: (client, ref, args, source, onError) => {
+            const options = source === undefined ? { onError } : { onError, source };
 
             return mountStore(
                 binding === "query" ? query(client as LunoraClient, ref, args, options) : subscription(client as LunoraClient, ref, args, options).data,
