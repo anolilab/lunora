@@ -104,12 +104,12 @@ const readMessages = (sql: SqlExec, key: string, since: number, now: number, lim
     };
 };
 
-/** Drop what `key` may no longer keep, then a bounded number of expired rows from any topic. */
-const pruneLog = (sql: SqlExec, key: string, now: number, maxMessages: number): void => {
+/** Drop what `key` may no longer keep (all but its newest `keep` messages), then a bounded number of expired rows from any topic. */
+const pruneLog = (sql: SqlExec, key: string, now: number, keep: number): void => {
     // The position of the oldest message this topic may keep; everything at or below the one past it goes.
     const beyond = runDrizzle<{ seq: number }>(
         sql,
-        dsql`SELECT seq FROM ${dsql.identifier(LOG_TABLE)} WHERE k = ${key} ORDER BY seq DESC LIMIT 1 OFFSET ${maxMessages}`,
+        dsql`SELECT seq FROM ${dsql.identifier(LOG_TABLE)} WHERE k = ${key} ORDER BY seq DESC LIMIT 1 OFFSET ${keep}`,
     ).toArray()[0]?.seq;
 
     runDrizzle(
@@ -146,8 +146,8 @@ class LiveTopicLog {
     }
 
     /**
-     * Store one message and prune. Called before the message is delivered to anyone, so nothing a subscriber
-     * saw is missing from the log: a failed write fails the publish.
+     * Prune and store one message. Called before the message is delivered to anyone, so nothing a subscriber
+     * saw is missing from the log: a failed write fails the publish, and leaves no message behind to replay.
      * @returns the message's position
      */
     public append(key: string, dataJson: string, retention: ResolvedLiveRetention): number {
@@ -159,16 +159,21 @@ class LiveTopicLog {
         // may read as complete, so the first message names itself as its predecessor: no cursor older than it can satisfy that.
         const predecessor = previous === 0 ? seq : previous;
 
-        runDrizzle(
-            sql,
-            dsql`INSERT INTO ${dsql.identifier(LOG_TABLE)} (k, seq, prev, expires_at, data_json) VALUES (${key}, ${seq}, ${predecessor}, ${now + retention.maxAgeMs}, ${dataJson})`,
-        );
+        // The statements do not commit together: the host offers no synchronous transaction, and each statement is its own commit.
+        // They are ordered so that a failure between two leaves nothing a subscriber would be handed. Pruning goes first, down to
+        // the room the new message needs (a message that merely aged out early is the same as one that expired); the head moves
+        // next, and a head with no message behind it reads as a gap to every cursor, never as a skip; the message is stored last,
+        // so a publish that failed before it never left a message for a later subscriber to replay.
+        pruneLog(sql, key, now, retention.maxMessages - 1);
         runDrizzle(
             sql,
             dsql`INSERT INTO ${dsql.identifier(HEADS_TABLE)} (k, head, expires_at) VALUES (${key}, ${seq}, ${now + MAX_LIVE_RETAIN_AGE_MS})
                  ON CONFLICT (k) DO UPDATE SET head = excluded.head, expires_at = excluded.expires_at`,
         );
-        pruneLog(sql, key, now, retention.maxMessages);
+        runDrizzle(
+            sql,
+            dsql`INSERT INTO ${dsql.identifier(LOG_TABLE)} (k, seq, prev, expires_at, data_json) VALUES (${key}, ${seq}, ${predecessor}, ${now + retention.maxAgeMs}, ${dataJson})`,
+        );
 
         return seq;
     }

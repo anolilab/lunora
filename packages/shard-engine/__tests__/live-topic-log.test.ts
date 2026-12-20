@@ -283,6 +283,106 @@ describe("liveTopicLog", () => {
         expect(log.read(KEY, held, retention)).toMatchObject({ outcome: "gap" });
     });
 
+    describe("a write that fails part way through an append", () => {
+        let failOn: RegExp | undefined;
+
+        beforeEach(() => {
+            failOn = undefined;
+            log = new LiveTopicLog({
+                now: () => clock,
+                sql: () => {
+                    return {
+                        exec: (text: string, ...params: unknown[]) => {
+                            if (failOn?.test(text) === true) {
+                                throw new Error("SQLITE_FULL");
+                            }
+
+                            return harness.sql.exec(text, ...params);
+                        },
+                    };
+                },
+            });
+        });
+
+        it("leaves no replayable message when the head cannot be written", () => {
+            expect.assertions(2);
+
+            const retention = keep(10);
+
+            publish("a", retention);
+            clock += 1;
+            failOn = /INSERT INTO "__live_topic_heads"/u;
+
+            expect(() => publish("b", retention)).toThrow("SQLITE_FULL");
+
+            failOn = undefined;
+
+            // `b` was never delivered to anyone, so a late subscriber must not be handed it.
+            expect(texts(log.read(KEY, undefined, retention))).toStrictEqual(["a"]);
+        });
+
+        it("leaves no replayable message when a prune cannot run", () => {
+            expect.assertions(2);
+
+            const retention = keep(10);
+
+            publish("a", retention);
+            clock += 1;
+            failOn = /DELETE FROM "__live_topic_log"/u;
+
+            expect(() => publish("b", retention)).toThrow("SQLITE_FULL");
+
+            failOn = undefined;
+
+            expect(texts(log.read(KEY, undefined, retention))).toStrictEqual(["a"]);
+        });
+
+        it("tells a cursor a gap, not a skip, when a head moved on but its message was never stored", () => {
+            expect.assertions(3);
+
+            const retention = keep(10);
+            const held = publish("a", retention);
+
+            clock += 1;
+            failOn = /INSERT INTO "__live_topic_log"/u;
+
+            expect(() => publish("b", retention)).toThrow("SQLITE_FULL");
+
+            failOn = undefined;
+            clock += 1;
+            publish("c", retention);
+
+            // The position the failed publish took is not a message anyone held: the log cannot prove `c` follows the cursor.
+            expect(log.read(KEY, held, retention)).toMatchObject({ outcome: "gap" });
+            expect(texts(log.read(KEY, undefined, retention))).toStrictEqual(["a", "c"]);
+        });
+
+        it("still keeps exactly maxMessages when the topic is full", () => {
+            expect.assertions(1);
+
+            const retention = keep(2);
+
+            for (const text of ["a", "b", "c", "d"]) {
+                publish(text, retention);
+                clock += 1;
+            }
+
+            expect(texts(log.read(KEY, undefined, retention))).toStrictEqual(["c", "d"]);
+        });
+
+        it("keeps the one message a topic that keeps one holds", () => {
+            expect.assertions(1);
+
+            const retention = keep(1);
+
+            publish("a", retention);
+            clock += 1;
+            publish("b", retention);
+
+            expect(texts(log.read(KEY, undefined, retention))).toStrictEqual(["b"]);
+        });
+    });
+
     it("does not reuse a position after the topic's head has been swept", () => {
         expect.assertions(1);
 
