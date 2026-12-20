@@ -1,6 +1,7 @@
 import type { ErrorBody } from "@lunora/errors";
 import { isLunoraError, LunoraError, resolveDocumentationUrl, toErrorBody } from "@lunora/errors";
 import type {
+    AlertsDefinition,
     AppendRequestLogEntry,
     ContextFetch,
     ContextLogLevel,
@@ -27,6 +28,7 @@ import type {
     TraceAnchor,
 } from "@lunora/observability";
 import {
+    ALERT_STATE_TABLE,
     appendRequestLogRows,
     applyHostRootSpan,
     buildRequestLogRow,
@@ -51,6 +53,7 @@ import {
     MetricBuffer,
     NO_SENSITIVE_SCOPE,
     parseLogArgs,
+    readAlertStates,
     readErrorIssues,
     readFunctionMetricBuckets,
     readFunctionMetricIndexHits,
@@ -64,6 +67,7 @@ import {
     resolveTraceAnchor,
     sensitiveNames,
     sensitiveValues,
+    setAlertStatus,
     SpanBuffer,
     upsertIssueState,
 } from "@lunora/observability";
@@ -346,6 +350,7 @@ import { adminSocketBinding, verifyWsAdminToken } from "../../../shared/ws-admin
 import {
     ADMIN_WILDCARD,
     batchedTableLookup,
+    readAdminAlerts,
     readAdminAuditLog,
     readAdminDurableSignal,
     readAdminFacetColumn,
@@ -378,6 +383,7 @@ import {
     cdcSuffix,
     dispatchSpanKey,
     extractBearerToken,
+    parseAlertStateArguments,
     parseApplyCdcArgs,
     parseAssigneeArgument,
     parseBaselineSeqHeader,
@@ -431,6 +437,8 @@ import {
     recoveryWakeAt,
     writeRearmWindow,
 } from "./alarm-rearm-breaker";
+import type { AlertNotifyLike } from "./alerts-runner";
+import { AlertsRunner } from "./alerts-runner";
 import { buildBatchEntryRequest } from "./batch";
 import CdcMeta from "./cdc-meta";
 import { CdcRetentionRunner } from "./cdc-retention";
@@ -2630,13 +2638,14 @@ abstract class ShardDO {
         nextSourceDueAt: number | undefined,
         nextTtlDueAt: number | undefined,
         nextOutboxDueAt: number | undefined,
+        nextAlertsDueAt: number | undefined,
         nowMs: number,
     ): number | undefined {
         const globalTarget = globalShapesRemaining > 0 ? nowMs + ShardDO.GLOBAL_SHAPE_POLL_INTERVAL_MS : undefined;
 
         // The earliest of the tiers that report a pending time; a tier that's
         // already due (past timestamp) is floored to `nowMs` so it arms promptly.
-        const candidates = [globalTarget, nextSourceDueAt, nextTtlDueAt, nextOutboxDueAt]
+        const candidates = [globalTarget, nextSourceDueAt, nextTtlDueAt, nextOutboxDueAt, nextAlertsDueAt]
             .filter((value): value is number => value !== undefined)
             .map((value) => Math.max(value, nowMs));
 
@@ -3643,7 +3652,36 @@ abstract class ShardDO {
      */
     private readonly functionMetrics = new FunctionMetrics({
         env: () => this.env,
+        onFlush: () => {
+            this.alertsRunner.markActive();
+        },
+        onPending: () => {
+            this.alertsRunner.markActive();
+        },
         sql: () => this.shardHost.sql,
+    });
+
+    /**
+     * The alert-rules alarm tier. Built from thunks like {@link ShardDO.scheduleOutboxRunner}; it stays
+     * dormant (no SQL, no alarm) until the generated subclass supplies rules through
+     * {@link ShardDO.alertsDefinition}.
+     */
+    private readonly alertsRunner = new AlertsRunner({
+        active: () => this.replica === undefined && this.remoteData === undefined,
+        // Rethrown: the runner holds the wake as armed until told otherwise, so a refused arm must reach it to be retried.
+        armAt: async (atMs) => this.scheduleBootstrapPoll(atMs, true),
+        changed: () => {
+            this.recordChangedTable(ALERT_STATE_TABLE);
+        },
+        definition: () => this.alertsDefinition(),
+        flush: () => {
+            this.functionMetrics.flushUnwrittenMetrics();
+            this.flushRequestLog();
+        },
+        now: () => Date.now(),
+        notify: () => this.alertNotify(),
+        shardKey: () => this.currentShardKey(),
+        sql: () => this.sql as SqlExec,
     });
 
     /**
@@ -7073,6 +7111,29 @@ abstract class ShardDO {
     }
 
     /**
+     * The app's `defineAlerts` declaration (rules and channels). The base has none, so the alert tier
+     * stays dormant; the codegen subclass overrides it when `lunora/alerts.ts` exists.
+     */
+    // eslint-disable-next-line class-methods-use-this -- base-class override hook: the codegen subclass returns the declared alerts
+    protected alertsDefinition(): AlertsDefinition | undefined {
+        return undefined;
+    }
+
+    /**
+     * The `ctx.notify` facade the alert tier delivers through, built from the worker `env` outside a
+     * request. `undefined` in the base (no notify config), where a firing is retried and then parked.
+     */
+    // eslint-disable-next-line class-methods-use-this -- base-class override hook: the codegen subclass builds it from `lunora/notify.ts`
+    protected alertNotify(): AlertNotifyLike | undefined {
+        return undefined;
+    }
+
+    /** Evaluate the alert rules and deliver what is due; see {@link AlertsRunner.poll}. Reports the next wake, like the other tiers. */
+    protected async pollAlerts(): Promise<number | undefined> {
+        return this.alertsRunner.poll();
+    }
+
+    /**
      * Sweep every `.ttl()` table once: page the rows past their expiry and remove
      * each THROUGH the schema-aware writer (`runShardWrite`) so companions
      * / CDC / live subscriptions stay correct and a `.softDelete()` table soft-deletes
@@ -7390,6 +7451,14 @@ abstract class ShardDO {
             // After init, not instead of it: the probe is a read, and a shard whose
             // init failed is exactly one that may be holding custody.
             this.scheduleOutboxRunner.armScheduleOutboxRetry();
+
+            // Before the first dispatch is served: an `issue` rule's baseline is the shard's start, so a
+            // first error logged later is news. Contained, like init: an alert table fault must not fail a request.
+            try {
+                this.alertsRunner.register();
+            } catch (error: unknown) {
+                this.recordShapeError("alerts:register", error);
+            }
         })();
 
         await this.shardInitOnce;
@@ -9662,7 +9731,14 @@ abstract class ShardDO {
         // when nothing was queued (non-sourced DOs, or a steady-state tick).
         await this.flushChangedTables();
 
-        const nextAlarmAt = ShardDO.nextPollAlarmTarget(globalShapesRemaining, nextSourceDueAt, nextTtlDueAt, nextOutboxDueAt, Date.now());
+        // Alert rules share the alarm too. Armed by activity (see `AlertsRunner.markActive`) and idle (`undefined`, no SQL) otherwise. They
+        // run after the flush above because delivery awaits the network: a slow sink must not hold back the pokes
+        // for the tables the tiers above just wrote. What the tier changed is flushed on its own.
+        const nextAlertsDueAt = await pollTier("alerts:poll", async () => this.pollAlerts());
+
+        await this.flushChangedTables();
+
+        const nextAlarmAt = ShardDO.nextPollAlarmTarget(globalShapesRemaining, nextSourceDueAt, nextTtlDueAt, nextOutboxDueAt, nextAlertsDueAt, Date.now());
 
         // The runaway breaker (see alarm-rearm-breaker.ts). A pending outbox entry is
         // exempt: it is a user job the scheduler has not accepted, and refusing its
@@ -13048,6 +13124,61 @@ abstract class ShardDO {
     }
 
     /**
+     * `__lunora_admin__:setAlertState` — acknowledge, resolve or reopen one alert incident.
+     *
+     * Resolving or reopening an `issue` rule's incident moves the Issue's triage state with it, so the
+     * Issues panel and the alert agree (see {@link setAlertStatus}); this is the one write that touches
+     * both tables, and both are marked changed so a live Alerts or Issues view re-reads. The rule is
+     * looked up by name in the app's declaration: a rule removed since the incident was notified
+     * answers 404, as does an incident this shard never notified (a baseline row is not one). Admin-gated
+     * by `handleAdminRpc`'s caller like the Issue triage writes. The two writes commit together or not
+     * at all, so a failed Issue write leaves the incident as it was.
+     */
+    private async handleSetAlertState(args: Record<string, unknown>): Promise<Response> {
+        const { rule: ruleName, status, subject, updatedBy } = parseAlertStateArguments(args);
+        const rule = this.alertsDefinition()?.rules.find((candidate) => candidate.name === ruleName);
+
+        if (rule === undefined) {
+            throw new LunoraError("NOT_FOUND", `setAlertState: no alert rule named "${ruleName}" is declared`);
+        }
+
+        const sql = this.shardHost.sql as unknown as SqlExec;
+
+        // One boundary for both writes: an incident moved without the Issue it triages (or the reverse) is never persisted,
+        // because the evaluator reads the Issue's state to decide whether the next error is a regression. An admin request
+        // is no part of a dispatch's call chain, so it queues behind a mutation that is mid-transaction rather than failing as nested.
+        // The answer is read inside it too: after the commit another writer may have moved the incident again, and a read then
+        // runs outside the gate, which a node host refuses while a transaction is open.
+        const state = await this.runLocalTransaction(
+            () => {
+                if (!setAlertStatus(sql, rule, subject, status, Date.now(), updatedBy)) {
+                    return undefined;
+                }
+
+                return readAlertStates(sql).find((candidate) => candidate.ruleName === ruleName && candidate.subject === subject);
+            },
+            { independent: true },
+        );
+
+        if (state === undefined) {
+            throw new LunoraError("NOT_FOUND", `setAlertState: rule "${ruleName}" has no notified incident for "${subject}"`);
+        }
+
+        this.recordChangedTable(ALERT_STATE_TABLE);
+
+        // Only a resolve or a reopen writes the Issue's triage state; an acknowledge leaves it alone.
+        if (rule.kind === "issue" && status !== "acked") {
+            this.recordChangedTable(ISSUE_STATE_TABLE);
+        }
+
+        await this.flushChangedTables();
+
+        this.recordAudit(args, "setAlertState", { detail: { rule: ruleName, status, subject } });
+
+        return adminResponse({ state });
+    }
+
+    /**
      * `__lunora_admin__:backfillSearch` — index the rows that predate this
      * shard's `.searchIndex()` declarations, `maxPages` pages at a time.
      *
@@ -13242,6 +13373,8 @@ abstract class ShardDO {
             // streams the Logpush event, so a container crash reaches external
             // sinks like every other error (best-effort throughout).
             deferred = this.persistRequestLog(logEntry, this.requestLogConfig());
+            // No function metric flushes for this row, so nothing else would wake the alert tier for it.
+            this.alertsRunner.markActive();
         }
 
         // The buffer entry and a crash row both land outside the change-tracker,
@@ -14024,6 +14157,7 @@ abstract class ShardDO {
             [ADMIN_FUNCTIONS.sendQueueMessage]: (args) => this.handleSendQueueMessage(args),
             [ADMIN_FUNCTIONS.sendTestMail]: (args) => this.handleSendTestMail(args),
             [ADMIN_FUNCTIONS.sendWorkflowEvent]: (args) => this.handleSendWorkflowEvent(args),
+            [ADMIN_FUNCTIONS.setAlertState]: (args) => this.handleSetAlertState(args),
             [ADMIN_FUNCTIONS.verifyAdminToken]: (args) => this.handleVerifyAdminToken(args),
         };
     }
@@ -14947,6 +15081,10 @@ abstract class ShardDO {
     private readAdminWildcardOp(functionPath: string): unknown {
         if (functionPath === ADMIN_FUNCTIONS.listTables) {
             return listTables(this.shardHost.sql);
+        }
+
+        if (functionPath === ADMIN_FUNCTIONS.getAlerts) {
+            return readAdminAlerts(this.shardHost.sql, this.alertsDefinition()?.rules ?? []);
         }
 
         if (functionPath === ADMIN_FUNCTIONS.getMetrics) {
@@ -17586,23 +17724,23 @@ abstract class ShardDO {
      * sourced write, so counting those would spend the budget with no alarm armed.
      * `globalPollArmedAt` lives in memory, so an eviction-driven cold start still counts.
      */
-    private scheduleBootstrapPoll(atMs?: number): Promise<void> {
+    private scheduleBootstrapPoll(atMs?: number, rethrow = false): Promise<void> {
         const pendingAt = this.globalPollArmedAt;
         const now = Date.now();
         const target = atMs ?? now + ShardDO.GLOBAL_SHAPE_POLL_INTERVAL_MS;
 
         if (pendingAt !== undefined && pendingAt <= target) {
-            return this.scheduleGlobalPoll(target);
+            return this.scheduleGlobalPoll(target, rethrow);
         }
 
         // Floor-paced: checked against the window, never recorded. A tripped window still
         // refuses it, which is what stops an eviction-driven loop from re-arming through a
         // fresh instance. A TTL re-arm passes its own target and is paced the same way.
         if (!this.admitAlarmRearm(target, now, false)) {
-            return this.armRecoveryWake();
+            return this.armRecoveryWake(rethrow);
         }
 
-        return this.scheduleGlobalPoll(target);
+        return this.scheduleGlobalPoll(target, rethrow);
     }
 
     /**
@@ -17618,7 +17756,7 @@ abstract class ShardDO {
      * A slot time that is already past is the alarm that just fired, not a pending
      * one, so it does not count: skipping on it would leave the shard idle.
      */
-    private async armRecoveryWake(): Promise<void> {
+    private async armRecoveryWake(rethrow = false): Promise<void> {
         const now = Date.now();
         const target = recoveryWakeAt(now);
         const pending = await Promise.resolve(this.shardHost.alarms.get()).catch((): undefined => undefined);
@@ -17627,7 +17765,7 @@ abstract class ShardDO {
             return;
         }
 
-        await this.scheduleGlobalPoll(target);
+        await this.scheduleGlobalPoll(target, rethrow);
     }
 
     /**

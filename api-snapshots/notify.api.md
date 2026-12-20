@@ -295,6 +295,7 @@ interface LunoraPush {
 ```ts
 interface LunoraWebhookPayload extends WebhookPayload {
     breakerKey?: string;
+    omitDefaultHeaders?: boolean;
     secret?: string;
 }
 ```

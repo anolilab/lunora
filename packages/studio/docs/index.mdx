@@ -137,17 +137,17 @@ forwards the call. Leave it out to use the origin itself. With `connections` set
 The icon rail has **nine domains**, top to bottom, with Settings pinned to the
 bottom. Each owns a set of pages:
 
-| Domain            | Pages                                                                                                                                             |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Overview**      | Home · Dashboards                                                                                                                                 |
-| **Database**      | Data · SQL editor · Schema · Migrations · Vectors · Time Travel · Export / Import                                                                 |
-| **Functions**     | Functions · API · Architecture · Workflows · Agents · Queues                                                                                      |
-| **Auth**          | Users · Organizations · Sessions · Auth audit · Configuration                                                                                     |
-| **Storage**       | Files · Access Rules · KV                                                                                                                         |
-| **Observability** | Issues · Logs · Traces · Evals · AI usage · Audit · Realtime · Reactors · Fan-out · Containers · Metrics · Analytics · Health · Deployment health |
-| **Advisors**      | Health score · Security · RLS Policies · Permissions · Performance                                                                                |
-| **Operations**    | Scheduled · Mail · Log drains · Notifications · Payments · Flags · Privacy requests                                                               |
-| **Settings**      | Settings                                                                                                                                          |
+| Domain            | Pages                                                                                                                                                      |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Overview**      | Home · Dashboards                                                                                                                                          |
+| **Database**      | Data · SQL editor · Schema · Migrations · Vectors · Time Travel · Export / Import                                                                          |
+| **Functions**     | Functions · API · Architecture · Workflows · Agents · Queues                                                                                               |
+| **Auth**          | Users · Organizations · Sessions · Auth audit · Configuration                                                                                              |
+| **Storage**       | Files · Access Rules · KV                                                                                                                                  |
+| **Observability** | Issues · Alerts · Logs · Traces · Evals · AI usage · Audit · Realtime · Reactors · Fan-out · Containers · Metrics · Analytics · Health · Deployment health |
+| **Advisors**      | Health score · Security · RLS Policies · Permissions · Performance                                                                                         |
+| **Operations**    | Scheduled · Mail · Log drains · Notifications · Payments · Flags · Privacy requests                                                                        |
+| **Settings**      | Settings                                                                                                                                                   |
 
 Most shard-scoped pages share a **shard-key input**: Durable Objects aren't
 enumerable server-side, so you target a shard by key. The data and SQL pages
@@ -265,6 +265,10 @@ Operational streams and per-shard signal from a running deployment.
   buffer). During `lunora dev --remote-data <env>`, each request-log row
   carries an `<env> @<seq>` badge: the deployed environment it read and the
   changelog position the local mirror had reached.
+- **Alerts**: _The alert rules an app declares in `lunora/alerts.ts`, the incidents
+  they notified, and the recent firings with their delivery state_, for one shard.
+  Acknowledge, resolve or reopen an incident; resolving an issue alert also
+  resolves the issue (see [alerts](/docs/concepts/observability#alerts)).
 - **Traces**: _Recent `ctx.trace` waterfalls for this shard_, the drill-down
   from a log line (see [observability](/docs/concepts/observability)).
 - **Evals**: _Each eval's headline score, its trend, and recent graded runs._

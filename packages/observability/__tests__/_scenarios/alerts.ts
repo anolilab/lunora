@@ -7,15 +7,17 @@ import {
     ALERT_STATE_TABLE,
     deliverPendingAlerts,
     evaluateAlerts,
+    nextAlertDeliveryAt,
     readAlertDeliveries,
     readAlertStates,
+    registerAlertRules,
     requeueParkedAlertDeliveries,
     setAlertStatus,
     validateAlertRules,
 } from "../../src/alerts";
 import { recordFunctionMetric } from "../../src/function-metrics";
 import { readIssueStates, upsertIssueState } from "../../src/issue-state";
-import { appendRequestLogRows, buildRequestLogRow, REQUEST_LOG_TABLE } from "../../src/request-log";
+import { appendRequestLogRows, buildRequestLogRow, readErrorIssues, REQUEST_LOG_TABLE } from "../../src/request-log";
 import type { SqlHarness } from "../_helpers/sql-harness";
 
 const MINUTE = 60_000;
@@ -110,6 +112,26 @@ const runAlertsScenarios = (factory: () => SqlHarness): void => {
     });
 
     describe("error rate rule", () => {
+        it("stores the route a firing was queued with, and none when the caller names no route", () => {
+            expect.assertions(2);
+
+            const { close, sql } = createHarness();
+
+            try {
+                record(sql, T0, 20, 20);
+                evaluateAlerts(sql, [errorRate], T0 + MINUTE, () => [{ fingerprint: "f1", kind: "chat", name: "ops" }]);
+                record(sql, T0 + 2 * HOUR, 20, 20);
+                evaluateAlerts(sql, [errorRate], T0 + 2 * HOUR + MINUTE);
+
+                const [unrouted, routed] = readAlertDeliveries(sql);
+
+                expect(routed?.firing.channels).toStrictEqual([{ fingerprint: "f1", kind: "chat", name: "ops" }]);
+                expect(unrouted?.firing).not.toHaveProperty("channels");
+            } finally {
+                close();
+            }
+        });
+
         it("stays quiet under the minimum call floor, then fires once and respects the cooldown", () => {
             expect.assertions(6);
 
@@ -313,6 +335,76 @@ const runAlertsScenarios = (factory: () => SqlHarness): void => {
             }
         });
 
+        it("treats an issue first seen after the rule was registered as news even on the first evaluation", () => {
+            expect.assertions(3);
+
+            const { close, sql } = createHarness();
+
+            try {
+                logError(sql, T0 - MINUTE, "old failure");
+                registerAlertRules(sql, [issues], T0);
+                logError(sql, T0 + MINUTE, "first error since start", "posts:create");
+
+                // Registered at start, evaluated four minutes later: only what predates the start is backlog.
+                const firings = evaluateAlerts(sql, [issues], T0 + 5 * MINUTE);
+
+                expect(firings).toHaveLength(1);
+                expect(firings[0]).toMatchObject({ detail: expect.stringContaining("first error since start"), reason: "new" });
+                expect(readAlertStates(sql)).toHaveLength(1);
+            } finally {
+                close();
+            }
+        });
+
+        it("treats an issue that was resolved and came back before the rule existed as backlog", () => {
+            expect.assertions(3);
+
+            const { close, sql } = createHarness();
+
+            try {
+                logError(sql, T0 - 5 * MINUTE, "flaky upstream");
+
+                const [issue] = readErrorIssues(sql);
+
+                upsertIssueState(sql, issue!.hash, { status: "resolved" }, T0 - 4 * MINUTE);
+                // It errored again while nobody was listening: a regression, but one that predates the rule.
+                logError(sql, T0 - 2 * MINUTE, "flaky upstream");
+                registerAlertRules(sql, [issues], T0);
+
+                expect(evaluateAlerts(sql, [issues], T0 + MINUTE)).toHaveLength(0);
+
+                // The next error after the rule existed, on an Issue already seen, is still the same incident.
+                logError(sql, T0 + 2 * MINUTE, "flaky upstream");
+
+                expect(evaluateAlerts(sql, [issues], T0 + 3 * MINUTE)).toHaveLength(0);
+                expect(readAlertStates(sql)).toHaveLength(0);
+            } finally {
+                close();
+            }
+        });
+
+        it("notifies a regression whose first error predates the rule but whose latest error came after it", () => {
+            expect.assertions(2);
+
+            const { close, sql } = createHarness();
+
+            try {
+                logError(sql, T0 - 5 * MINUTE, "flaky upstream");
+
+                const [issue] = readErrorIssues(sql);
+
+                upsertIssueState(sql, issue!.hash, { status: "resolved" }, T0 - 4 * MINUTE);
+                registerAlertRules(sql, [issues], T0);
+                // Resolved before the rule existed, errored again after it: news, though the Issue's first error is older than the rule.
+                logError(sql, T0 + MINUTE, "flaky upstream");
+
+                expect(fired(evaluateAlerts(sql, [issues], T0 + 2 * MINUTE))).toStrictEqual(["issues:regressed"]);
+                expect(readAlertStates(sql)).toHaveLength(1);
+            } finally {
+                close();
+            }
+        });
+
         it("fires again when a resolved issue errors, and never for an ignored one", () => {
             expect.assertions(7);
 
@@ -349,12 +441,20 @@ const runAlertsScenarios = (factory: () => SqlHarness): void => {
             }
         });
 
-        it("refuses to change an incident the rule never saw", () => {
-            expect.assertions(2);
+        it("refuses to change an incident the rule never notified, including a silent baseline", () => {
+            expect.assertions(4);
 
             const { close, sql } = createHarness();
 
             try {
+                logError(sql, T0, "old failure one");
+                evaluateAlerts(sql, [issues], T0 + MINUTE);
+
+                const [baselined] = readErrorIssues(sql);
+
+                // The backlog issue has a bookkeeping row, but nothing was ever notified about it.
+                expect(setAlertStatus(sql, issues, baselined!.hash, "resolved", T0 + 2 * MINUTE, "alice")).toBe(false);
+                expect(readIssueStates(sql, [baselined!.hash]).size).toBe(0);
                 expect(setAlertStatus(sql, issues, "not-a-hash", "resolved", T0, "alice")).toBe(false);
                 expect(readIssueStates(sql, ["not-a-hash"]).size).toBe(0);
             } finally {
@@ -510,6 +610,40 @@ const runAlertsScenarios = (factory: () => SqlHarness): void => {
                 evaluateAlerts(sql, [...rules, { ...errorRate, name: "one-more", path: "posts:list" }], T0 + 2 * MINUTE);
 
                 expect(countRows(sql, ALERT_DELIVERIES_TABLE)).toBe(500);
+            } finally {
+                close();
+            }
+        });
+    });
+
+    describe(nextAlertDeliveryAt, () => {
+        it("reports the earliest waiting row and nothing once delivered or parked", async () => {
+            expect.assertions(4);
+
+            const { close, sql } = createHarness();
+
+            try {
+                expect(nextAlertDeliveryAt(sql)).toBeUndefined();
+
+                record(sql, T0, 20, 20);
+                evaluateAlerts(sql, [errorRate], T0 + MINUTE);
+
+                expect(nextAlertDeliveryAt(sql)).toBe(T0 + MINUTE);
+
+                await deliverPendingAlerts(
+                    sql,
+                    async () => {
+                        throw new Error("down");
+                    },
+                    T0 + MINUTE,
+                );
+
+                // Backoff: the retry is the next wake.
+                expect(nextAlertDeliveryAt(sql)).toBe(T0 + MINUTE + 30_000);
+
+                await deliverPendingAlerts(sql, async () => {}, T0 + 2 * MINUTE);
+
+                expect(nextAlertDeliveryAt(sql)).toBeUndefined();
             } finally {
                 close();
             }

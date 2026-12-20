@@ -603,6 +603,7 @@ export const DOC_TOPICS: ReadonlyArray<{
             "Trace sampling",
             "Source maps",
             "Application metrics with ctx.metrics",
+            "Alerts",
             "Container telemetry",
             "The wire contract",
             "Privacy",

@@ -45,6 +45,9 @@ const INSIGHT_RANGES = ["1m", "5m", "15m", "1h"] as const;
 /** Triage states `getIssues` filters on. */
 const ISSUE_STATUSES = ["open", "resolved", "ignored"] as const;
 
+/** Incident states `getAlerts` reports; `cleared` is the evaluator closing a breach that ended. */
+const ALERT_STATUSES = ["acked", "cleared", "firing", "resolved"] as const;
+
 /** Log severities `ctx.log.*` records. */
 const LOG_LEVELS = ["trace", "debug", "log", "info", "warn", "error", "fatal"] as const;
 
@@ -97,6 +100,15 @@ const ISSUES_INPUT_SCHEMA: ToolInputSchema = {
         limit: LIMIT_PROPERTY,
         shardKey: SHARD_KEY_PROPERTY,
         status: { description: `Triage status to keep. One of: ${ISSUE_STATUSES.join(", ")}. Default: all.`, type: "string" },
+    },
+    type: "object",
+};
+
+const ALERTS_INPUT_SCHEMA: ToolInputSchema = {
+    properties: {
+        limit: LIMIT_PROPERTY,
+        shardKey: SHARD_KEY_PROPERTY,
+        status: { description: `Keep only incidents in this state. One of: ${ALERT_STATUSES.join(", ")}. Default: all.`, type: "string" },
     },
     type: "object",
 };
@@ -157,6 +169,20 @@ const ISSUES_OUTPUT_SCHEMA: ToolInputSchema = {
         issues: { description: "Grouped error Issues, newest first: { hash, title, count, status, functionPath, lastSeen, … }.", type: "array" },
     },
     required: ["issues"],
+    type: "object",
+};
+
+const ALERTS_OUTPUT_SCHEMA: ToolInputSchema = {
+    properties: {
+        deliveries: {
+            description: "Recent firings, newest first, with their delivery state: { firing, attempts, deliveredAt?, parked, lastError?, … }.",
+            type: "array",
+        },
+        incidents: { description: "Incidents the rules notified, newest first: { ruleName, subject, status, firedCount, lastNotifiedAt, … }.", type: "array" },
+        rules: { description: "The alert rules the app declares in lunora/alerts.ts.", type: "array" },
+        total: { description: "Incidents matching `status`, before `limit` cut the list.", type: "number" },
+    },
+    required: ["deliveries", "incidents", "rules", "total"],
     type: "object",
 };
 
@@ -227,6 +253,14 @@ const OBSERVABILITY_TOOL_DEFINITIONS: ReadonlyArray<ToolDefinition> = [
         inputSchema: ISSUES_INPUT_SCHEMA,
         name: "lunora_get_issues",
         outputSchema: withErrorShape(ISSUES_OUTPUT_SCHEMA),
+    },
+    {
+        annotations: { ...READ_ONLY_ANNOTATIONS, title: "List alert rules and incidents" },
+        description:
+            "List the alert rules the app declares, the incidents they notified (firing, acknowledged, resolved) and whether each firing was delivered, to find out whether anyone was told about a failure and why a notification never arrived.",
+        inputSchema: ALERTS_INPUT_SCHEMA,
+        name: "lunora_get_alerts",
+        outputSchema: withErrorShape(ALERTS_OUTPUT_SCHEMA),
     },
     {
         annotations: { ...READ_ONLY_ANNOTATIONS, title: "List schema and query advisories" },
@@ -302,6 +336,18 @@ const callObservabilityTool = async (client: LunoraClient, name: string, input: 
             const advisories = rowsOf(result, "advisories");
 
             return okStructured({ advisories: advisories.slice(0, limit), total: advisories.length });
+        }
+        case "lunora_get_alerts": {
+            const status = readEnum(input.status, ALERT_STATUSES);
+            const result = await adminRead(client, ADMIN_FUNCTIONS.getAlerts, {}, shardKey);
+            const incidents = rowsOf(result, "states").filter((row) => status === undefined || (row as { status?: unknown }).status === status);
+
+            return okStructured({
+                deliveries: rowsOf(result, "deliveries").slice(0, limit),
+                incidents: incidents.slice(0, limit),
+                rules: rowsOf(result, "rules"),
+                total: incidents.length,
+            });
         }
         case "lunora_get_issues": {
             const status = readEnum(input.status, ISSUE_STATUSES);

@@ -234,6 +234,26 @@ describe("chat and webhook destinations", () => {
             expect(Object.keys(calls[0]?.headers ?? {}).filter((name) => name.toLowerCase() === "content-type")).toHaveLength(1);
         });
 
+        it("keeps the configured default headers off a send that opts out of them, whatever its destination", async () => {
+            expect.hasAssertions();
+
+            stubFetch();
+
+            const notify = makeNotify({
+                webhook: { headers: { authorization: "configured-default", "x-api-key": "configured-key" }, url: "https://default.example.com/hook" },
+            });
+
+            await notify.webhook({ body: {}, headers: { "idempotency-key": "one" }, omitDefaultHeaders: true, url: "https://other.example.com/hook" });
+            await notify.webhook({ body: {}, headers: { "idempotency-key": "two" }, url: "https://default.example.com/hook" });
+
+            expect(calls[0]?.url).toBe("https://other.example.com/hook");
+            expect(calls[0]?.headers).toMatchObject({ "idempotency-key": "one" });
+            expect(calls[0]?.headers).not.toHaveProperty("authorization");
+            expect(calls[0]?.headers).not.toHaveProperty("x-api-key");
+            // Without the opt-out the defaults still ride along, so this guards the test against passing for the wrong reason.
+            expect(calls[1]?.headers).toMatchObject({ authorization: "configured-default", "x-api-key": "configured-key" });
+        });
+
         it("signs an empty body when the method sends none, so the receiver can verify it", async () => {
             expect.hasAssertions();
 

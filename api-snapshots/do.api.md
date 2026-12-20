@@ -616,6 +616,9 @@ abstract class ShardDO {
     protected pollExternalSources(_trace?: TraceRefLike): Promise<number | undefined>;
     protected scheduleSourcePoll(): Promise<void>;
     protected ttlSweeps(): ReadonlyArray<TtlSweepSpec>;
+    protected alertsDefinition(): AlertsDefinition | undefined;
+    protected alertNotify(): AlertNotifyLike | undefined;
+    protected pollAlerts(): Promise<number | undefined>;
     protected pollTtlSweeps(trace?: TraceRefLike): Promise<number | undefined>;
     protected scheduleTtlSweep(): Promise<void>;
     protected scheduleOutbox(): ScheduleOutbox;
@@ -1081,6 +1084,34 @@ interface AdminRevocationDOState {
         get: <T = unknown>(key: string) => Promise<T | undefined>;
         put: (entries: Record<string, unknown>) => Promise<void>;
     };
+}
+```
+
+### `AlertNotifyLike` (interface)
+
+```ts
+interface AlertNotifyLike {
+    chat: (payload: {
+        provider?: AlertChatProvider;
+        text: string;
+        to?: string;
+    }) => Promise<AlertNotifyReceipt>;
+    webhook: (payload: {
+        body: unknown;
+        headers?: Record<string, string>;
+        method?: string;
+        omitDefaultHeaders?: boolean;
+        url?: string;
+    }) => Promise<AlertNotifyReceipt>;
+}
+```
+
+### `AlertNotifyReceipt` (interface)
+
+```ts
+interface AlertNotifyReceipt {
+    errorMessages?: string[];
+    successful: boolean;
 }
 ```
 

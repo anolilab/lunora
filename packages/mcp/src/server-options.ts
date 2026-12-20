@@ -38,7 +38,7 @@ interface LunoraMcpServerOptions {
 
     /**
      * Expose the observability tools (`lunora_get_logs`, `lunora_get_issues`,
-     * `lunora_get_advisories`, `lunora_get_query_insights`,
+     * `lunora_get_alerts`, `lunora_get_advisories`, `lunora_get_query_insights`,
      * `lunora_get_migration_status`). Defaults to `false`, mirroring
      * `allowWrites`: they are read-only, but every row they return — log lines,
      * request metadata, grouped error messages — is production user data that

@@ -39,6 +39,7 @@ import { assertRequiredPackages } from "./assert-required-packages";
 import type { CapabilityKey } from "./capabilities";
 import { usedCapabilities } from "./capabilities";
 import { discoverAgents } from "./discover/agents";
+import { declaresAlerts } from "./discover/alerts";
 import { declaresRootModule, defaultExportDeclaration } from "./discover/ast";
 import type { AuthClaim } from "./discover/auth-claims";
 import discoverAuthClaims from "./discover/auth-claims";
@@ -179,6 +180,13 @@ interface DeclarationSurface {
      * through a local alias — the alias layer was pure restatement.
      */
     featureUsage: FeatureUsage;
+
+    /**
+     * Alert rules. Gated on the project declaring `lunora/alerts.ts`: the ShardDO imports its default
+     * export (`defineAlerts(...)`) to evaluate the rules on its alarm. No `ctx` surface rides on it, and
+     * delivery goes through `ctx.notify`'s `lunora/notify.ts` when that exists.
+     */
+    hasAlerts: boolean;
 
     /**
      * `ctx.events` and the typed `defineListener`. Gated on the project declaring
@@ -418,6 +426,7 @@ const buildDeclarationSurface = (options: DeclarationSurfaceOptions): Declaratio
         usage: featureUsage,
     });
 
+    const hasAlerts = declaresAlerts(project, lunoraDirectory);
     const hasFlags = declaresRootModule(lunoraDirectory, "flags.ts");
     const hasNotify = declaresRootModule(lunoraDirectory, "notify.ts");
 
@@ -434,6 +443,7 @@ const buildDeclarationSurface = (options: DeclarationSurfaceOptions): Declaratio
         env,
         declaresEvents,
         featureUsage,
+        hasAlerts,
         hasEvents,
         hasFlags,
         hasNotify,
