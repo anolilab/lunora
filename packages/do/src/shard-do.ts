@@ -29,6 +29,7 @@ import type {
 } from "@lunora/observability";
 import {
     ALERT_STATE_TABLE,
+    alertTablesExist,
     appendRequestLogRows,
     applyHostRootSpan,
     buildRequestLogRow,
@@ -13172,11 +13173,12 @@ abstract class ShardDO {
      *
      * The answer counts the rows the update changed, not the rows that were parked. The alert tier is woken
      * for them (its next-due time lives in memory), the table is marked changed so a live Alerts view
-     * re-reads, and the audit entry records who asked (the admin token's name, plus `updatedBy` when given)
-     * only when something was requeued. Admin-gated by `handleAdminRpc`'s caller like the other alert write.
+     * re-reads, and the audit entry records who asked (the admin token's name, `root` for the environment bearer,
+     * plus `updatedBy` when given) only when something was requeued. Admin-gated by `handleAdminRpc`'s caller like the other alert write.
      */
     private async handleRequeueParkedAlerts(args: Record<string, unknown>): Promise<Response> {
-        const requeued = requeueParkedAlertDeliveries(this.shardHost.sql, Date.now());
+        // A shard that never had alert rules has no tables, and asking to requeue must not create them.
+        const requeued = alertTablesExist(this.shardHost.sql) ? requeueParkedAlertDeliveries(this.shardHost.sql, Date.now()) : 0;
 
         if (requeued > 0) {
             this.alertsRunner.outboxChanged();
@@ -13184,7 +13186,12 @@ abstract class ShardDO {
             await this.flushChangedTables();
 
             this.recordAudit(args, "requeueParkedAlerts", {
-                detail: { requeued, ...(typeof args["updatedBy"] === "string" ? { updatedBy: args["updatedBy"].slice(0, 200) } : {}) },
+                detail: {
+                    // `recordAudit` adds the name of a named admin token; the environment bearer has none, so say so.
+                    ...(this.adminCallTokens.has(args) ? {} : { adminToken: "root" }),
+                    requeued,
+                    ...(typeof args["updatedBy"] === "string" ? { updatedBy: args["updatedBy"].slice(0, 200) } : {}),
+                },
             });
         }
 

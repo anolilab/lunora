@@ -303,6 +303,27 @@ describe("alert admin RPCs", () => {
             expect(audited()).toMatchObject([{ detail: { requeued: 2, updatedBy: "alice" }, op: "requeueParkedAlerts" }]);
         });
 
+        it("records the environment bearer as root when the call names no token and no updatedBy", async () => {
+            expect.assertions(1);
+
+            const shard = await parkedShard();
+
+            await requeue(shard);
+
+            expect(audited()).toMatchObject([{ detail: { adminToken: "root", requeued: 2 } }]);
+        });
+
+        it("creates no alert table on a shard that never had one", async () => {
+            expect.assertions(2);
+
+            const shard = new AlertingShard(stateOf(), undefined);
+            const response = await requeue(shard);
+            const body: { result: { requeued: number } } = await response.json();
+
+            expect(body.result).toStrictEqual({ requeued: 0 });
+            expect(harness.raw("SELECT name FROM sqlite_master WHERE name LIKE '%lunora_alert%'")).toHaveLength(0);
+        });
+
         it("reports zero and audits nothing when nothing is parked", async () => {
             expect.assertions(2);
 

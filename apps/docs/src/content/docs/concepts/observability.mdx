@@ -1020,7 +1020,8 @@ an ordinary function module and is not wired.
 shared background alarm one minute out; that tick writes the buffered metrics and request log, evaluates the
 rules and sends what is due. A shard with no activity and nothing waiting to be delivered arms nothing and
 runs no SQL. Starting a shard that has rules creates the alert tables once and records when each `issue` rule
-began; a shard without rules does neither. Work that arrives with no metric flush, such as a container crash,
+began; a shard without rules creates nothing and only checks, once as it starts, whether rules it used to have left
+incidents to close. Work that arrives with no metric flush, such as a container crash,
 does not wake an idle shard: the next tick that activity arms picks it up, and that tick is also the one that
 notices a breach has ended. A rule still breached when traffic stops stays `firing` until then.
 
