@@ -2,8 +2,8 @@
 
 **Baseline:** `d8a41fe8d` (origin/alpha, 2026-10-10)
 **Status:** IN PROGRESS. Phase 0 decided (below). Phases 1 and 2 are implemented on `feat/replica-durable-storage` and
-`feat/replica-client-wiring`; Phase 3 (React `source` option) is implemented on `feat/replica-source-option`; Phases 4 and 5
-are not started. The owner accepted a size cost for the
+`feat/replica-client-wiring`; Phase 3 (React `source` option) is implemented on `feat/replica-source-option` and Phase 4
+(the other framework clients) on `feat/replica-source-adapters`; Phase 5 is not started. The owner accepted a size cost for the
 client's delegating glue (D7): about 0.3 KiB gzip with the option absent, and the `client-size.json` allowance rose to match.
 
 ## 0. Headline finding
@@ -102,13 +102,18 @@ facts shape the plan:
 
 **Phase 4 — remaining framework clients.** Thin adapters, same option and `source` semantics:
 
-- `@lunora/vue` (`useQuery`, `useSubscription`), `@lunora/solid` (`useLunora`), `@lunora/svelte`
-  (`useQuery`, `usePreloadedQuery`).
-- `@lunora/angular` and `@lunora/nuxt` (experimental; wrap the client option only, no new hooks).
-- `@lunora/react-native`: re-exports `@lunora/react`, so it inherits Phase 3. Add the RN storage
-  adapter from Phase 1 and its factory option.
+- `@lunora/vue` (`useQuery`, `useSubscription`), `@lunora/solid` (`createQuery`, `createSubscription`) and
+  `@lunora/svelte` (`query`, `subscription`) take `source`. The preloaded-query hooks and the paginated queries do not.
+- `@lunora/angular` and `@lunora/nuxt` (experimental; wrap the client option only, no new hooks): Angular's `provideLunora`
+  already passes `localReplica` through, pinned by a test; Nuxt builds no client of its own (the project's plugin does), so
+  there is nothing to wrap and the page says how to build the storage there.
+- `@lunora/react-native`: re-exports `@lunora/react`, so it inherits Phase 3, and passes `localReplica` through. Not done:
+  a storage factory of its own (it needs an engine and a file `ByteStore` chosen for React Native, and a device test).
 - `@lunora/db`: out of scope for v1 (D2).
-- Each framework gets one parity test that renders the same query under all three `source` modes.
+- Each framework gets one parity test that renders the same query under all three `source` modes
+  (`packages/client/__tests__/lib/source-scenarios.ts`, driven from each adapter's `source-modes.test.*`).
+- Size: each adapter that takes `source` grows by about 0.3 KiB gzip in `client-size:check`, which leaves no headroom in the
+  allowance of the gate (see the PR).
 
 **Phase 5 — measurement and optional delta sync.**
 
