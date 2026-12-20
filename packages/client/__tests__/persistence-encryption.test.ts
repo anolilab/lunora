@@ -290,6 +290,60 @@ describe("offline queue encryption", () => {
         await expect(store.load()).resolves.toStrictEqual([]);
     });
 
+    it("persists a write whose failed append is retried while its identity stamp is being rewritten", async () => {
+        expect.assertions(2);
+
+        const key = await generateKey();
+        let calls = 0;
+        const store = createInMemoryPersistence();
+        const { adapter, landed } = tracked(store);
+        let failed!: () => void;
+        const appendFailed = new Promise<void>((resolve) => {
+            failed = resolve;
+        });
+        const queue = new OfflineQueue(
+            {
+                onPersistenceError: () => {
+                    failed();
+                },
+            },
+            {
+                encryption: {
+                    getKey: async () => {
+                        calls += 1;
+
+                        if (calls === 1) {
+                            throw new Error("keystore locked");
+                        }
+
+                        return key;
+                    },
+                },
+                persistence: adapter,
+            },
+        );
+
+        queue.enqueue({ ...mutation({ identity: "1:abc" }), reject: () => undefined, resolve: () => undefined });
+        await appendFailed;
+        // The failure is reported before the append's bookkeeping settles; a flush any earlier skips the write as still in flight.
+        await new Promise<void>((resolve) => {
+            setImmediate(resolve);
+        });
+
+        // Same turn: the rewrite queues behind the sealing in flight, and the retry queues behind the rewrite.
+        // Neither may wait on the other.
+        queue.restampIdentity("1:abc", "subj:alice");
+        queue.flushUnpersisted();
+        await landed(2);
+
+        const reader = new OfflineQueue({}, { encryption: encryptionWith(key), persistence: store });
+
+        await reader.hydrate();
+
+        expect(reader.size).toBe(1);
+        expect(reader.drain()[0]?.identity).toBe("subj:alice");
+    });
+
     it("drops a write sealed under another key, and one whose key provider rejects", async () => {
         expect.assertions(6);
 

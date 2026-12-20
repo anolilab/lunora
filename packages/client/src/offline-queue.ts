@@ -821,6 +821,9 @@ class OfflineQueue {
 
         const { encryption } = this;
         const turn = encryption ? this.sealTurn : undefined;
+        // Taken before the first await: a retry of a failed append that starts while this waits queues behind
+        // this rewrite on `sealTurn`, so reading it afterwards would wait on a write that waits on this one.
+        const appended = this.appending.get(id);
         const write = async (): Promise<void> => {
             if (turn) {
                 await turn;
@@ -828,7 +831,7 @@ class OfflineQueue {
 
             // A `replace` of a record that has not landed is a no-op, which would
             // leave the old stamp behind when the append does land.
-            await this.appending.get(id);
+            await appended;
             await store.replace(encryption ? await sealMutation(record, encryption) : record);
         };
 
