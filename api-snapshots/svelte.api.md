@@ -545,6 +545,7 @@ type QueryStore<F extends FunctionReference> = Readable<ReturnOf<F> | undefined>
 
 ```ts
 interface QueryStoreOptions {
+    keepWarmMs?: number;
     onError?: SubscriptionErrorCallback;
     shardKey?: string;
 }
@@ -630,6 +631,7 @@ interface SubscriptionHandle<T> {
 
 ```ts
 interface SubscriptionStoreOptions {
+    keepWarmMs?: number;
     onError?: SubscriptionErrorCallback;
     shardKey?: string;
 }

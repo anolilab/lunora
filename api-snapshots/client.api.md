@@ -702,11 +702,16 @@ class LunoraClient {
         shardKey?: string;
     }): void;
     subscribe<F extends FunctionReference>(function_: F, args: ArgsOf<F>, callback: (data: ReturnOf<F>) => void, options?: {
+        keepWarmMs?: number;
         onCheckpoint?: (watermark: SyncWatermark) => void;
         onError?: SubscriptionErrorCallback;
         onProvenance?: (provenance: QueryProvenance) => void;
         shardKey?: string;
         signal?: AbortSignal;
+    }): Unsubscribe;
+    preload<F extends FunctionReference>(function_: F, args: ArgsOf<F>, options?: {
+        keepWarmMs?: number;
+        shardKey?: string;
     }): Unsubscribe;
     subscribeShape(shape: {
         args?: Record<string, unknown>;
@@ -763,6 +768,8 @@ interface LunoraClientOptions {
     fetch?: typeof fetch;
     heartbeatIntervalMs?: number;
     hydrateOnStart?: boolean;
+    keepWarmMs?: number;
+    maxWarmQueries?: number;
     offlineQueue?: OfflineQueueOptions;
     outbox?: OutboxSink;
     persistence?: false | PersistenceAdapter;
@@ -1436,6 +1443,7 @@ interface SubscriptionState {
     readonly errorCallbacks: Set<SubscriptionErrorCallback>;
     readonly fn: FunctionReference;
     readonly id: string;
+    keepWarmMs?: number;
     lastMutationId?: number;
     lastValue: unknown;
     optimisticLayers: OptimisticLayer[];
@@ -2490,6 +2498,7 @@ Re-exported from `@lunora/client` — signature tracked in that section.
 
 ```ts
 interface QuerySubscriptionOptions {
+    keepWarmMs?: number;
     shardKey?: string;
 }
 ```

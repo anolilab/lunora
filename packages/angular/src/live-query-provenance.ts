@@ -59,7 +59,8 @@ export const liveQueryProvenance = <F extends FunctionReference>(
                         provenance.set(LOADING);
                     },
                 },
-                { shardKey: options.shardKey },
+                // `keepWarmMs: 0`: this sibling holds nothing a consumer would show, so it must not lengthen the window of the value hook it rides beside.
+                { keepWarmMs: 0, shardKey: options.shardKey },
             ),
         );
     };

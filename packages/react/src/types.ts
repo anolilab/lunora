@@ -4,6 +4,14 @@ import type { PaginationStatus } from "@lunora/client/pagination";
 
 export interface UseQueryOptions {
     /**
+     * How long (ms) the query stays subscribed, holding its latest value, after the last component
+     * reading it unmounts. Coming back inside the window shows the held value at once, as `complete`
+     * for `useQueryProvenance`, with no new subscribe. Overrides the client's `keepWarmMs`; the
+     * longest window any reader of the same query asked for wins. `0` unsubscribes at once.
+     */
+    keepWarmMs?: number;
+
+    /**
      * Called when the server pushes a subscription-scoped error (an RLS denial, a
      * query that starts failing server-side). Without a handler such an error has
      * nowhere to go and the hook's value simply freezes at its last good result.

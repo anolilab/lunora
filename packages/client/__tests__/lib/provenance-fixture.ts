@@ -2,7 +2,7 @@ import { stableWireKey } from "@lunora/wire";
 
 import { LunoraClient } from "../../src/lunora-client";
 import { createInMemoryQueryCache, queryCacheKey } from "../../src/query-cache";
-import type { FunctionReference, QueryCacheAdapter } from "../../src/types";
+import type { FunctionReference, LunoraClientOptions, QueryCacheAdapter } from "../../src/types";
 import type { HarnessSocket } from "./harness";
 import { createSocketHarness } from "./harness";
 
@@ -27,7 +27,7 @@ export interface ProvenanceFixture {
      * The client, over the fixture's socket; with a `queryCache` it hydrates on start. `socket: false` builds
      * one with no WebSocket, whose queries take the HTTP path through `fetch`.
      */
-    makeClient: (queryCache?: QueryCacheAdapter, options?: { fetch?: typeof fetch; socket?: boolean }) => LunoraClient;
+    makeClient: (queryCache?: QueryCacheAdapter, options?: { client?: Partial<LunoraClientOptions>; fetch?: typeof fetch; socket?: boolean }) => LunoraClient;
     /** Open the newest socket. */
     open: () => void;
     /** A read cache holding what an earlier session saved for {@link QUERY}. */
@@ -58,6 +58,7 @@ export const createProvenanceFixture = (): ProvenanceFixture => {
                 queryCache,
                 url: "http://app.test",
                 ...(options.socket === false ? {} : { WebSocket }),
+                ...options.client,
             }),
         open: () => {
             socket()?.open();

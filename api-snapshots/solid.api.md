@@ -397,6 +397,7 @@ interface CreatePresenceResult<L extends ListPresentReference> {
 
 ```ts
 interface CreateQueryOptions {
+    keepWarmMs?: number;
     onError?: SubscriptionErrorCallback;
     shardKey?: string;
 }
@@ -843,6 +844,7 @@ const createStream: <F extends FunctionReference<"stream">>(function_: F, args: 
 
 ```ts
 const createSubscription: <F extends FunctionReference>(function_: F, args: ArgsOf<F> | "skip" | Accessor<ArgsOf<F> | "skip">, options?: {
+    keepWarmMs?: number;
     onError?: SubscriptionErrorCallback;
     shardKey?: string;
 }) => CreateSubscriptionResult<ReturnOf<F>>;

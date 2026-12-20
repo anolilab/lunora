@@ -312,6 +312,30 @@ authorizes requests; a failed identity round-trip is a fact about the network,
 not about the session. A cookie session carries no bearer token at all, so the
 first resolve always asks the server — a null token is not an answer.
 
+## Keeping a query warm
+
+By default a live query is unsubscribed the moment its last consumer detaches, so leaving a screen and coming back shows `loading` (or `cached`) again and seeds from the network. Set `keepWarmMs` to hold the subscription, and its latest value, for a window after the last consumer leaves. A consumer that attaches inside the window is handed the held value at once with provenance `complete`, and no new `subscribe` frame is sent.
+
+```ts
+const client = new LunoraClient({ url, keepWarmMs: 30_000 });
+```
+
+Every adapter's live-query function takes the same `keepWarmMs` option to override the client's window for one query (`0` unsubscribes at once), and the longest window any consumer of the same query asked for wins:
+
+```tsx
+const messages = useQuery(api.messages.list, { channelId }, { keepWarmMs: 60_000 });
+```
+
+`client.preload(fn, args, options?)` subscribes with no consumer and holds the query for the window, so a route can warm its data on hover or intent. It returns a function that drops the query early. Without a `keepWarmMs` of its own or on the client it holds for 30 seconds. Until the server has answered, a consumer that arrives reads `loading`. This is a live subscription; `preloadQuery` (see SSR preloading) is a one-shot server read that embeds a value in HTML, and the two do not share state.
+
+```tsx
+const client = useLunora();
+
+<Link to="/inbox" onMouseEnter={() => client.preload(api.messages.list, { channelId })} />;
+```
+
+A warm query still occupies one of its socket's subscription slots (a socket allows 32 in all), so the client holds at most `maxWarmQueries` per socket (default 8) and evicts the one that has been warm the longest first. It also gives a warm slot up before a new subscribe would be refused for want of one. A warm query is dropped when the identity changes, as a sign-in, sign-out or account switch, so it is never shown to another user, and every window is cleared when the client closes. The window defaults to `0`: a held subscription keeps its server work running, so it is opt-in. It applies to live queries only, not to paginated hooks, shapes or `@lunora/db` collections beyond the client's own default.
+
 ## SSR preloading
 
 `@lunora/client/ssr` runs a query once on the server and captures the result in
@@ -349,6 +373,9 @@ only required field. These fields set the defaults the client uses:
 - `connectTimeoutMs`: **Default:** 10 000 ms.
 - `rpcTimeoutMs`: **Default:** 30 000 ms.
 - `heartbeatIntervalMs`: **Default:** 30 000 ms.
+- `keepWarmMs`: how long a live query stays subscribed after its last consumer leaves.
+  **Default:** `0` (unsubscribe at once). See [Keeping a query warm](#keeping-a-query-warm).
+- `maxWarmQueries`: warm queries held per shard socket. **Default:** 8.
 
 ### `createInMemoryPersistence()`
 
