@@ -55,4 +55,10 @@ const CRON_SOURCE_SPECIFIERS = new Set(["@lunora/scheduler", ...SERVER_PACKAGE_S
 /** True for every module `cronJobs` may legitimately be imported from. */
 const isCronSourceModule = (moduleSpecifier: string): boolean => CRON_SOURCE_SPECIFIERS.has(moduleSpecifier);
 
-export { isCronSourceModule, isGeneratedServerModule, isServerPackageModule, isServerSurfaceModule };
+/** The `@lunora/observability` surface (where `defineAlerts` lives), granular or through the umbrella's `observability` subpath. */
+const OBSERVABILITY_PACKAGE_SPECIFIERS = new Set(["@lunora/observability", "lunorash/observability"]);
+
+/** True for `@lunora/observability` or its `lunorash/observability` umbrella subpath. */
+const isObservabilityModule = (moduleSpecifier: string): boolean => OBSERVABILITY_PACKAGE_SPECIFIERS.has(moduleSpecifier);
+
+export { isCronSourceModule, isGeneratedServerModule, isObservabilityModule, isServerPackageModule, isServerSurfaceModule };

@@ -617,3 +617,72 @@ describe("defineLiveStream validatePublish", () => {
         }).toThrow(expect.objectContaining({ code: "BAD_REQUEST" }));
     });
 });
+
+describe("defineLiveStream retention", () => {
+    const retained = {
+        feed: { payload: v.null(), retain: { maxMessages: 50 } },
+        plain: { payload: v.null() },
+        post: { key: { postId: v.string() }, payload: v.null(), retain: {} },
+    };
+
+    it("settles an omitted bound to its ceiling, and a topic without `retain` keeps nothing", () => {
+        expect.assertions(4);
+
+        const stream = defineLiveStream({ id: "posts", topics: retained });
+
+        expect(stream.retention("feed")).toStrictEqual({ maxAgeMs: 7 * 24 * 60 * 60 * 1000, maxMessages: 50 });
+        expect(stream.retention("post:1")).toStrictEqual({ maxAgeMs: 7 * 24 * 60 * 60 * 1000, maxMessages: 1000 });
+        expect(stream.retention("plain")).toBeUndefined();
+        // Not a topic this stream carries, or not its canonical spelling: nothing is kept for it.
+        expect([stream.retention("nope"), stream.retention("post:%31")]).toStrictEqual([undefined, undefined]);
+    });
+
+    it("refuses a bound that is zero, fractional, or past its ceiling", () => {
+        expect.assertions(5);
+
+        const declare = (retain: { maxAgeMs?: number; maxMessages?: number }) => (): unknown =>
+            defineLiveStream({ id: "posts", topics: { feed: { payload: v.null(), retain } } });
+
+        expect(declare({ maxMessages: 0 })).toThrow(/retain\.maxMessages must be a whole number from 1 to 1000/u);
+        expect(declare({ maxMessages: 1001 })).toThrow(/retain\.maxMessages/u);
+        expect(declare({ maxMessages: 1.5 })).toThrow(/retain\.maxMessages/u);
+        expect(declare({ maxAgeMs: 7 * 24 * 60 * 60 * 1000 + 1 })).toThrow(/retain\.maxAgeMs/u);
+        expect(declare({ maxAgeMs: 1000, maxMessages: 1000 })).not.toThrow();
+    });
+
+    it("never forwards a subscribe onSubscribe denied, whatever cursor it carries", async () => {
+        expect.assertions(2);
+
+        const calls: ShardCall[] = [];
+        const stream = defineLiveStream({ id: "posts", onSubscribe: () => false, topics: retained });
+
+        const response = await dispatch(stream.control, makeContext(calls), "POST", "/live/posts/control", {
+            action: "subscribe",
+            connectionId: "c1",
+            since: 1_700_000_000_000,
+            subscriptionId: "s1",
+            topic: "feed",
+        });
+
+        // Replay is the shard's, behind this check: a denied caller never gets as far as asking for it.
+        expect(response.status).toBe(403);
+        expect(calls).toHaveLength(0);
+    });
+
+    it("forwards an admitted subscribe's cursor to the shard", async () => {
+        expect.assertions(1);
+
+        const calls: ShardCall[] = [];
+        const stream = defineLiveStream({ id: "posts", onSubscribe: () => true, topics: retained });
+
+        await dispatch(stream.control, makeContext(calls), "POST", "/live/posts/control", {
+            action: "subscribe",
+            connectionId: "c1",
+            since: 42,
+            subscriptionId: "s1",
+            topic: "feed",
+        });
+
+        expect(JSON.parse(calls[0]?.init?.body ?? "{}")).toMatchObject({ since: 42, stream: "posts" });
+    });
+});

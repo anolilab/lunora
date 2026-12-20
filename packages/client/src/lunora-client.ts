@@ -4,7 +4,7 @@ import { decodeWire, encodeWire, stableWireKey } from "@lunora/wire";
 import { MAX_BATCH_ENTRIES } from "../../../shared/batch-wire";
 import { evictOldestEntry } from "../../../shared/evict-oldest";
 import { encodeExpectedSubjectHeader, EXPECT_SUBJECT_HEADER } from "../../../shared/identity-header";
-import { LIVE_REVOKED_CODE } from "../../../shared/live-stream";
+import { LIVE_RETENTION_SSE_ONLY_CODE, LIVE_REVOKED_CODE } from "../../../shared/live-stream";
 import { PAGE_DELTA_CAPABILITY } from "../../../shared/page-result";
 import { REFRESH_BATCH_CAPABILITY } from "../../../shared/refresh-batch";
 import { onSessionChanged, sessionSourceDeclared } from "../../../shared/session-change";
@@ -624,6 +624,20 @@ const reauthPath = (shardKey: string | undefined, ticket: string | undefined): s
 /** Resolve a static credential or a {@link WsTokenProvider}; a provider is called fresh on every connect. */
 const resolveWsCredential = async (credential: WsCredentialSource): Promise<string | undefined> =>
     typeof credential === "function" ? await credential() : credential;
+
+/** The `code` and `message` a control refusal's JSON body carries, or nothing when it is not one the shard writes. */
+const controlRefusalOf = (text: string): { code?: string; message?: string } => {
+    try {
+        const { error } = JSON.parse(text) as { error?: { code?: unknown; message?: unknown } };
+
+        return {
+            ...(typeof error?.code === "string" ? { code: error.code } : {}),
+            ...(typeof error?.message === "string" ? { message: error.message } : {}),
+        };
+    } catch {
+        return {};
+    }
+};
 
 /**
  * One control POST (a live grant, a socket re-auth), bounded by {@link LIVE_CONTROL_TIMEOUT_MS}.
@@ -9576,8 +9590,8 @@ class LunoraClient {
                 return;
             }
 
-            this.postLiveControl(`/live/${stream}/control`, shardKey, { action: "subscribe", connectionId, stream, subscriptionId, topic }, (status) => {
-                this.refuseLiveGrant(shardKey, subscriptionId, status, connectionId);
+            this.postLiveControl(`/live/${stream}/control`, shardKey, { action: "subscribe", connectionId, stream, subscriptionId, topic }, (status, reply) => {
+                this.refuseLiveGrant(shardKey, subscriptionId, status, connectionId, reply);
             });
         };
 
@@ -9725,7 +9739,13 @@ class LunoraClient {
      * for a socket that has since been replaced is ignored too: the new socket posts the grant
      * again and hears its own answer, and releasing now would strip the new socket's membership.
      */
-    private refuseLiveGrant(shardKey: string | undefined, subscriptionId: string, status: number, connectionId: string): void {
+    private refuseLiveGrant(
+        shardKey: string | undefined,
+        subscriptionId: string,
+        status: number,
+        connectionId: string,
+        reply: { code?: string; message?: string } = {},
+    ): void {
         const key = connectionKey(shardKey);
         const grants = this.liveSocketGrants.get(key);
         const grant = grants?.get(subscriptionId);
@@ -9742,7 +9762,16 @@ class LunoraClient {
 
         // A refused grant is final, so its join goes too: an idle socket with a no-op membership would otherwise stay open.
         grant.release();
-        grant.onError?.({ status, topic: grant.topic });
+
+        // Only this refusal says more than its status: it names what to follow the topic with. Any other reply's text stays server-side.
+        const retained = reply.code === LIVE_RETENTION_SSE_ONLY_CODE;
+
+        grant.onError?.({
+            ...(retained ? { code: LIVE_RETENTION_SSE_ONLY_CODE } : {}),
+            ...(retained && reply.message !== undefined ? { message: reply.message } : {}),
+            status,
+            topic: grant.topic,
+        });
     }
 
     /**
@@ -9751,7 +9780,12 @@ class LunoraClient {
      * than 404 and 401) is handed to `onRefused`. Failures are swallowed: a denied grant must
      * never surface as an unhandled rejection.
      */
-    private postLiveControl(controlPath: string, shardKey: string | undefined, body: Record<string, unknown>, onRefused?: (status: number) => void): void {
+    private postLiveControl(
+        controlPath: string,
+        shardKey: string | undefined,
+        body: Record<string, unknown>,
+        onRefused?: (status: number, reply: { code?: string; message?: string }) => void,
+    ): void {
         const { fetchImpl } = this;
 
         if (!fetchImpl) {
@@ -9763,10 +9797,10 @@ class LunoraClient {
 
         this.liveControlChain = this.liveControlChain
             .then(() => sendControl(fetchImpl, joinUrl(this.url, controlPath), payload, headers))
-            .then(({ status }) => {
+            .then(({ status, text }) => {
                 // 404 and 401 are transient: a reconnect registers the grant again.
                 if (status >= 400 && status < 500 && status !== 404 && status !== 401) {
-                    onRefused?.(status);
+                    onRefused?.(status, controlRefusalOf(text));
                 }
 
                 return undefined;

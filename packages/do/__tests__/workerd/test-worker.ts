@@ -156,6 +156,7 @@ class TestShardDO extends DurableObject<Env> {
  * `feed`, whose payload validator really parses, so a publish is checked by the same code path a generated shard runs.
  */
 const feedStream = {
+    retention: () => undefined,
     validatePublish: (topic: string, payload: unknown): unknown => {
         if (topic !== "feed") {
             throw new LunoraError("BAD_REQUEST", `"${topic}" is not a declared topic`, { status: 400 });
@@ -167,6 +168,14 @@ const feedStream = {
             // As `defineLiveStream` does: a validator's own error becomes the publish refusal.
             throw new LunoraError("BAD_REQUEST", `publish to "${topic}" was refused: ${String(error)}`, { status: 400 });
         }
+    },
+};
+
+/** The same declaration with `retain`: a topic that keeps its last few messages for a late or reconnecting subscriber. */
+const keptStream = {
+    ...feedStream,
+    retention: () => {
+        return { maxAgeMs: 60 * 60_000, maxMessages: 3 };
     },
 };
 
@@ -195,7 +204,7 @@ class ConcreteLiveShard extends ShardDO {
     }
 
     protected override liveStreams() {
-        return { feed: feedStream, ...Object.fromEntries(this.loaded) };
+        return { feed: feedStream, kept: keptStream, ...Object.fromEntries(this.loaded) };
     }
 }
 

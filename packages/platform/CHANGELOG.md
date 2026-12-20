@@ -1,3 +1,7 @@
+## @lunora/platform [1.0.0-alpha.92](https://github.com/anolilab/lunora/compare/@lunora/platform@1.0.0-alpha.91...@lunora/platform@1.0.0-alpha.92) (2026-12-20)
+
+- feat(do): evaluate alert rules on the shard alarm and list them in Studio (#1993)
+
 ## @lunora/platform [1.0.0-alpha.91](https://github.com/anolilab/lunora/compare/@lunora/platform@1.0.0-alpha.90...@lunora/platform@1.0.0-alpha.91) (2026-12-19)
 
 - feat(live)!: add ctx.live.revoke to end a user's open subscriptions (#1968)

@@ -36,6 +36,12 @@ interface LunoraWebhookPayload extends WebhookPayload {
     breakerKey?: string;
 
     /**
+     * Leaves out the configured default `headers`, so the request carries only this send's own. For a sender that
+     * names its own destination and so cannot be trusted with the credentials the config holds for its default one.
+     */
+    omitDefaultHeaders?: boolean;
+
+    /**
      * Signs this request: the `x-<prefix>-signature` header carries `t=<unix seconds>,v1=<hex>`, where `v1`
      * is HMAC-SHA256 of `<t>.<body>` under this secret. The receiver checks it with `verifyWebhookSignature`.
      */
@@ -103,7 +109,7 @@ const webhookProvider = (config: WebhookConfig): Provider<unknown, WebhookPayloa
                 const sentBody = bodylessMethods.has(method) ? undefined : body;
                 const headers: Record<string, string> = {
                     "content-type": typeof sent.body === "string" ? "text/plain; charset=utf-8" : "application/json",
-                    ...lowercaseKeys(config.headers),
+                    ...(sent.omitDefaultHeaders === true ? {} : lowercaseKeys(config.headers)),
                     ...lowercaseKeys(sent.headers),
                 };
 

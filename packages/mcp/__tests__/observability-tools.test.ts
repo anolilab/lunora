@@ -10,6 +10,7 @@ import { callTool, toolDefinitions } from "../src/tools";
 const OBSERVABILITY_NAMES = [
     "lunora_get_logs",
     "lunora_get_issues",
+    "lunora_get_alerts",
     "lunora_get_advisories",
     "lunora_get_query_insights",
     "lunora_get_migration_status",
@@ -38,7 +39,7 @@ const mockClient = (
 };
 
 describe("observability tool definitions", () => {
-    it("declares six tools, each read-only and carrying an outputSchema", () => {
+    it("declares seven tools, each read-only and carrying an outputSchema", () => {
         expect.assertions(3);
 
         expect(OBSERVABILITY_TOOL_DEFINITIONS.map((tool) => tool.name)).toStrictEqual(OBSERVABILITY_NAMES);
@@ -353,6 +354,28 @@ describe("the remaining reads", () => {
         expect(mock.query).toHaveBeenCalledWith({ __lunoraRef: ADMIN_FUNCTIONS.migrationStatus }, {}, {});
         // Truncating this list would hide exactly the pending migration asked about.
         expect((result.structuredContent as { migrations: unknown[] }).migrations).toHaveLength(migrations.length);
+    });
+
+    it("lunora_get_alerts returns the rules, the incidents and the deliveries, narrowed by status and limit", async () => {
+        expect.assertions(3);
+
+        const states = [
+            { firedCount: 2, ruleName: "error-spike", status: "firing", subject: "*" },
+            { firedCount: 1, ruleName: "new-errors", status: "resolved", subject: "deadbeefcafe0001" },
+            { firedCount: 3, ruleName: "slow-list", status: "firing", subject: "posts:list" },
+        ];
+        const deliveries = [
+            { attempts: 1, seq: 2 },
+            { attempts: 8, parked: true, seq: 1 },
+        ];
+        const mock = mockClient({ [ADMIN_FUNCTIONS.getAlerts]: { deliveries, rules: [{ name: "error-spike" }], states } });
+        const all = await callTool(mock.asClient, "lunora_get_alerts", { shardKey: "org-1" }, false, true);
+        const firing = await callTool(mock.asClient, "lunora_get_alerts", { limit: 1, status: "firing" }, false, true);
+
+        expect(mock.query).toHaveBeenCalledWith({ __lunoraRef: ADMIN_FUNCTIONS.getAlerts }, {}, { shardKey: "org-1" });
+        expect(all.structuredContent).toStrictEqual({ deliveries, incidents: states, rules: [{ name: "error-spike" }], total: 3 });
+        // The status filter narrows the incidents to two, `limit` cuts them to one, and the total still says how many matched.
+        expect(firing.structuredContent).toMatchObject({ deliveries: [deliveries[0]], incidents: [states[0]], total: 2 });
     });
 
     it("lunora_get_schedule_outbox forwards the limit and shard to the outbox read", async () => {

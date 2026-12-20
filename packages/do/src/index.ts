@@ -18,6 +18,7 @@ export { SESSION_DO_TTL_DEFAULT, SessionDO } from "./session-do";
 export type {
     DispatchBookmark,
     HibernatableWebSocket,
+    LiveStreamDeclaration,
     QueryReadScope,
     RunShardApplyCdcArgs,
     RunShardApplyCdcResult,

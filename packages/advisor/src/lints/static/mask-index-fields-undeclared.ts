@@ -21,42 +21,46 @@ const toFinding = (lint: Lint, call: AdvisorMaskIndexFields, tableName: string, 
 
     return emit(lint, {
         cacheKey: `mask_index_fields_undeclared:${call.file}:${call.exportName}:${tableName}`,
-        detail: `\`${call.exportName}\` in ${call.file} masks table \`${tableName}\` but ${call.source === "absent" ? "passes no `indexFields`" : "its `indexFields` omits"} ${undeclared.length === 1 ? "index" : "indexes"} ${list}. \`mask()\` refuses a read of \`${tableName}\` through an index it has no declaration for (\`MASK_UNSUPPORTED\`): declare ${undeclared.length === 1 ? "it" : "them"} with \`indexFields: indexFieldsFromSchema(schema)\`. An index over a masked column stays refused even when declared.`,
+        detail: `\`${call.exportName}\` in ${call.file} masks table \`${tableName}\` but its \`indexFields\` override omits ${undeclared.length === 1 ? "index" : "indexes"} ${list}. An override replaces the map \`mask()\` derives from the schema, so reading \`${tableName}\` through ${undeclared.length === 1 ? "it" : "one of them"} throws \`MASK_UNSUPPORTED\`; drop \`indexFields\` or build it with \`indexFieldsFromSchema(schema)\`. An index over a masked column stays refused even when declared.`,
         metadata: { exportName: call.exportName, ...declarationSiteFields(call), table: tableName, undeclaredIndexes: undeclared },
     });
 };
 
 /**
  * Flags a `.use(mask(policies, options))` call that masks a table with
- * indexes but whose `options.indexFields` map is missing or omits some of them.
+ * indexes but whose hand-written `options.indexFields` map omits some of them.
  *
- * `mask()` fails closed on a masked table read through an index it has no
- * declaration for: a keyset cursor and a rank key are the raw sort-key values
- * of the last row, so an index over a masked column would hand the hidden value
- * back next to a nulled cell. Without the map the first such read throws
- * `MASK_UNSUPPORTED` at runtime. This lint moves that failure to codegen time.
+ * `mask()` derives the index→fields map from the writer's schema, so an app
+ * that passes no `indexFields` is covered. An explicit map REPLACES the derived
+ * one rather than extending it (so a stale or partial override keeps refusing
+ * what it cannot clear), and `mask()` fails closed on a masked table read
+ * through an index the map in force does not declare: a keyset cursor and a
+ * rank key are the raw sort-key values of the last row, so an index over a
+ * masked column would hand the hidden value back next to a nulled cell. This
+ * lint moves that runtime `MASK_UNSUPPORTED` to codegen time.
  *
  * The comparison is table-level, not per read: it does not prove the procedure
- * reads through an index, only that the map could not clear one if it did.
+ * reads through an index, only that the override could not clear one if it did.
  * Only `index`, `rank` and `geo` indexes count; search and vector indexes are
  * not reachable through the masked reader and `indexFieldsFromSchema` skips
  * them too.
  *
  * Runs only when the codegen feeder supplied `context.maskIndexFields`. An
- * `indexFields` the feeder cannot read (a variable, a spread) is never flagged:
- * the lint under-reports rather than guessing.
+ * absent `indexFields` (derived), `indexFieldsFromSchema(...)` (complete by
+ * construction) and an `indexFields` the feeder cannot read (a variable, a
+ * spread) are never flagged: the lint under-reports rather than guessing.
  *
  * Static analysis only; there is no host mapping to state.
  */
 const maskIndexFieldsUndeclared: Lint = {
     categories: ["SECURITY"],
     description:
-        "A `mask()` call covers a table that has indexes, but its `indexFields` option is missing or does not declare all of them. Reading that table through an undeclared index throws `MASK_UNSUPPORTED`, because a page cursor or rank key over a masked column would carry the raw value.",
+        "A `mask()` call covers a table that has indexes, but its hand-written `indexFields` override does not declare all of them. Reading that table through an undeclared index throws `MASK_UNSUPPORTED`, because a page cursor or rank key over a masked column would carry the raw value.",
     facing: "EXTERNAL",
     level: "WARN",
     name: "mask_index_fields_undeclared",
     remediation:
-        "Pass the schema's index map: `mask(policies, { indexFields: indexFieldsFromSchema(schema) })`. A hand-written map must list every index of the masked table under its own kind (`index`, `rank` or `geo`).",
+        "Remove the `indexFields` option so `mask()` derives the map from the schema, or build it with `indexFieldsFromSchema(schema)`. A hand-written map must list every index of the masked table under its own kind (`index`, `rank` or `geo`).",
     run: (context) => {
         if (context.maskIndexFields === undefined) {
             return [];
@@ -65,7 +69,7 @@ const maskIndexFieldsUndeclared: Lint = {
         const tablesByName = new Map(context.schema.tables.map((table) => [table.name, table]));
 
         return context.maskIndexFields
-            .filter((call) => call.source === "absent" || call.source === "literal")
+            .filter((call) => call.source === "literal")
             .flatMap((call) => {
                 const declared = new Set(call.declared.map((entry) => declarationKey(entry.table, entry.kind, entry.name)));
 
@@ -77,7 +81,7 @@ const maskIndexFieldsUndeclared: Lint = {
             });
     },
     source: "static",
-    title: "Masked table has indexes missing from mask() indexFields",
+    title: "Masked table has indexes missing from the mask() indexFields override",
 };
 
 export default maskIndexFieldsUndeclared;

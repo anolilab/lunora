@@ -1040,13 +1040,7 @@ interface IndexDefinition {
 
 ### `IndexFieldsByTable` (type)
 
-```ts
-type IndexFieldsByTable = Readonly<Record<string, {
-    readonly geo?: Readonly<Record<string, ReadonlyArray<string>>>;
-    readonly index?: Readonly<Record<string, ReadonlyArray<string>>>;
-    readonly rank?: Readonly<Record<string, ReadonlyArray<string>>>;
-}>>;
-```
+Re-exported from `@lunora/shard-engine` — signature tracked at its source.
 
 ### `IndexRangeBuilder` (interface)
 
@@ -1361,6 +1355,7 @@ interface LiveStream<Topics extends LiveTopics = LiveTopics> {
     control: LunoraRouteHandler;
     controlPath: string;
     id: string;
+    retention: (topic: string) => ResolvedLiveRetention | undefined;
     readonly topics: Topics;
     validatePublish: (topic: string, payload: unknown) => unknown;
 }
@@ -1411,6 +1406,7 @@ type LiveSubscribeOptions<Topics extends LiveTopics> = {
 interface LiveTopicDeclaration {
     key?: Readonly<Record<string, Validator<string>>>;
     payload: Validator;
+    retain?: LiveTopicRetention;
 }
 ```
 
@@ -1435,6 +1431,15 @@ interface LiveTopicRef<Payload = unknown> {
     readonly __payload?: Payload;
     readonly __lunoraLive: string;
     readonly topic: string;
+}
+```
+
+### `LiveTopicRetention` (interface)
+
+```ts
+interface LiveTopicRetention {
+    maxAgeMs?: number;
+    maxMessages?: number;
 }
 ```
 
@@ -7494,6 +7499,7 @@ interface MaskDatabase {
         key: Record<string, unknown>;
         value: null | number;
     }>>;
+    readonly indexFields?: IndexFieldsByTable;
     insert: (tableName: string, document: Record<string, unknown>) => Promise<string>;
     insertMany: (tableName: string, documents: ReadonlyArray<Record<string, unknown>>, options?: {
         limit?: number;
@@ -7883,6 +7889,15 @@ type RelationWriteInfoLike = KeyedRelationWriteInfoLike | ThroughRelationWriteIn
 
 ```ts
 type RelationWriteInfosLike = Readonly<Record<string, RelationWriteInfoLike>>;
+```
+
+### `ResolvedLiveRetention` (interface)
+
+```ts
+interface ResolvedLiveRetention {
+    maxAgeMs: number;
+    maxMessages: number;
+}
 ```
 
 ### `RestCachePolicy` (interface)

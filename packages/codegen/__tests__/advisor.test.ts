@@ -173,7 +173,7 @@ describe("runCodegen lint integration", () => {
         expect(names).toContain("unindexed_foreign_key");
     });
 
-    it("flags a masked table whose indexes mask() does not declare, from the discovered mask() call", () => {
+    it("flags a masked table whose indexes a mask() indexFields override does not declare, from the discovered mask() call", () => {
         expect.assertions(2);
 
         writeFileSync(
@@ -210,11 +210,8 @@ describe("runCodegen lint integration", () => {
             (advisory) => advisory.name === "mask_index_fields_undeclared",
         );
 
-        expect(findings.map((finding) => String(finding.metadata?.exportName)).toSorted((x, y) => x.localeCompare(y))).toStrictEqual(["noMap", "partialMap"]);
-        expect(findings.map((finding) => String(finding.metadata?.undeclaredIndexes)).toSorted((x, y) => x.localeCompare(y))).toStrictEqual([
-            "by_dept,by_ssn",
-            "by_ssn",
-        ]);
+        expect(findings.map((finding) => String(finding.metadata?.exportName)).toSorted((x, y) => x.localeCompare(y))).toStrictEqual(["partialMap"]);
+        expect(findings.map((finding) => String(finding.metadata?.undeclaredIndexes)).toSorted((x, y) => x.localeCompare(y))).toStrictEqual(["by_ssn"]);
     });
 
     it.each([

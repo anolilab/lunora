@@ -21,8 +21,10 @@ export type {
     AlertDelivery,
     AlertDeliveryReport,
     AlertFiring,
+    AlertFiringChannel,
     AlertFiringReason,
     AlertRule,
+    AlertsResult,
     AlertState,
     AlertStatus,
     ErrorRateAlertRule,
@@ -36,8 +38,10 @@ export {
     ALERT_STATUSES,
     deliverPendingAlerts,
     evaluateAlerts,
+    nextAlertDeliveryAt,
     readAlertDeliveries,
     readAlertStates,
+    registerAlertRules,
     requeueParkedAlertDeliveries,
     setAlertStatus,
     validateAlertRules,
@@ -74,6 +78,8 @@ export type {
 export { createMetrics, createSpanCollector, createTracedFetch, createTracer, dispatchRootSpan } from "./context-telemetry";
 export type { DatabaseInstrumentation, DatabaseTally, DatabaseTelemetryDeps, SqlClientLike, TallySurface } from "./database-telemetry";
 export { createDatabaseTally, formatTally, instrumentDatabase, instrumentSqlClient } from "./database-telemetry";
+export type { AlertChannel, AlertChatChannel, AlertChatProvider, AlertsConfig, AlertsDefinition, AlertWebhookChannel } from "./define-alerts";
+export { defineAlerts, isAlertsDefinition } from "./define-alerts";
 export type { FunctionMetricBucket, FunctionMetricBucketsResult, FunctionMetricIndexHit, IndexHit, RecordFunctionMetricInput } from "./function-metrics";
 export {
     ensureFunctionMetricsTables,

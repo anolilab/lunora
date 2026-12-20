@@ -12,8 +12,17 @@
  * would mean publishing a wide parameter bag to buy the same line count, which
  * is the trade a previous split of this file measured and rejected.
  */
-import type { AuthMetrics, IssuesResult, RequestLogResult } from "@lunora/observability";
-import { ensureRequestLogTable, findDanglingReferences, readAuthMetrics, readErrorIssues, readRequestLog } from "@lunora/observability";
+import type { AlertRule, AlertsResult, AuthMetrics, IssuesResult, RequestLogResult } from "@lunora/observability";
+import {
+    ALERT_STATE_TABLE,
+    ensureRequestLogTable,
+    findDanglingReferences,
+    readAlertDeliveries,
+    readAlertStates,
+    readAuthMetrics,
+    readErrorIssues,
+    readRequestLog,
+} from "@lunora/observability";
 import type { AuditLogResult, SqlExec } from "@lunora/shard-engine";
 import {
     ADMIN_FUNCTIONS,
@@ -117,6 +126,23 @@ const readAdminIssues = (sql: SqlExec, args: Record<string, unknown>): { result:
     };
 
     return { result, tables: new Set([ADMIN_WILDCARD]) };
+};
+
+/** Rows of firing history a `getAlerts` read returns. */
+const ALERT_DELIVERIES_READ_LIMIT = 50;
+
+/**
+ * Resolve a `getAlerts` admin read: the declared rules, every incident they notified and the recent
+ * firings with their delivery state. A shard that never declared a rule has no alert tables and Studio
+ * asking must not create them; one whose rules were all removed still holds their history, which stays
+ * readable.
+ */
+const readAdminAlerts = (sql: SqlExec, rules: ReadonlyArray<AlertRule>): AlertsResult => {
+    if (rules.length === 0 && sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", ALERT_STATE_TABLE).toArray().length === 0) {
+        return { deliveries: [], rules: [], states: [] };
+    }
+
+    return { deliveries: readAlertDeliveries(sql, ALERT_DELIVERIES_READ_LIMIT), rules: [...rules], states: readAlertStates(sql) };
 };
 
 const readAdminAuthMetrics = (sql: SqlExec): { result: unknown; tables: Set<string> } => {
@@ -345,6 +371,7 @@ export { ADMIN_WILDCARD } from "@lunora/shard-engine";
 
 export {
     batchedTableLookup,
+    readAdminAlerts,
     readAdminAuditLog,
     readAdminDurableSignal,
     readAdminFacetColumn,

@@ -84,6 +84,8 @@ import { AGG_COUNT, AGG_KEY, AGG_VALUE, doWhereSqlStrategy, jsonPathSql, qualifi
 import { renderSql, unionAll } from "./drizzle";
 import { estimateUtf8Bytes, utf8ByteLength } from "./estimate-bytes";
 import { boundingBoxGeohashes, coveringGeohashes, haversineMeters, pointInBoundingBox } from "./geo";
+import type { IndexFieldsByTable } from "./index-fields";
+import { describeIndexFields } from "./index-fields";
 import { NotFoundError } from "./not-found-error";
 import { assertInsertAllowed, assertPatchAllowed, operatorFields, readPatchField, resolvePatch } from "./patch-operators";
 import { applySelect, softDeleteScope } from "./query-args";
@@ -2066,6 +2068,7 @@ interface SchemaDerivations {
      */
     readonly checkedForeignKeys: ReadonlyMap<string, ReadonlyArray<RelationEdge>>;
     readonly deleteRereadTables: ReadonlySet<string>;
+    readonly indexFields: IndexFieldsByTable;
     readonly relationEdges: ReadonlyArray<RelationEdge>;
     readonly relationWrites: SchemaRelationWrites;
     readonly softDeleteFields: ReadonlyMap<string, string>;
@@ -2144,6 +2147,7 @@ const schemaDerivations = (schema: SchemaLike): SchemaDerivations => {
     const derived: SchemaDerivations = {
         checkedForeignKeys,
         deleteRereadTables: readonlySetView(deriveDeleteRereadTables(schema)),
+        indexFields: describeIndexFields(schema),
         relationEdges,
         relationWrites: describeSchemaRelationWrites(schema),
         softDeleteFields: readonlyMapView(deriveSoftDeleteFields(schema)),
@@ -2676,7 +2680,14 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
         }
     };
 
-    const { checkedForeignKeys, deleteRereadTables, relationEdges, relationWrites: schemaRelationWrites, softDeleteFields } = schemaDerivations(schema);
+    const {
+        checkedForeignKeys,
+        deleteRereadTables,
+        indexFields,
+        relationEdges,
+        relationWrites: schemaRelationWrites,
+        softDeleteFields,
+    } = schemaDerivations(schema);
 
     /**
      * Throw `VALIDATION_ERROR` when a foreign-key column in `document` names a row
@@ -5496,6 +5507,9 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
 
         /** Published so a chunked delete knows which tables cannot trust a page-wide row image — see `DatabaseWriterLike.deleteRereadTables`. */
         deleteRereadTables,
+
+        /** Published so `mask()` can derive which index reads carry a masked column — see `DatabaseWriterLike.indexFields`. */
+        indexFields,
 
         /** Published so a chunked delete can tell whether the store serialises writes right now — see `DatabaseWriterLike.inTransaction`. */
         inTransaction,

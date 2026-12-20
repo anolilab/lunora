@@ -188,6 +188,41 @@ const emitNotifyFragments = (hasNotify: boolean): HelperFragments => {
 };
 
 /**
+ * The alert-rules alarm tier. The project's `lunora/alerts.ts` default export (`defineAlerts(...)`) is
+ * imported as `alertsConfig` and handed to the base `alertsDefinition()` hook, which stays dormant
+ * (no SQL, no alarm) without it. Deliveries go through the same `lunora/notify.ts` as `ctx.notify`,
+ * built from the worker `env` outside a request and kept for the instance so its destination circuit
+ * breakers persist between ticks; without notify the hook is not overridden and a firing is retried then
+ * parked. No `ctx` surface rides on it, so there is no platform-capability gate.
+ */
+const emitAlertsFragments = (hasAlerts: boolean, hasNotify: boolean): { importLines: string[]; overrides: string } => {
+    if (!hasAlerts) {
+        return { importLines: [], overrides: "" };
+    }
+
+    return {
+        importLines: [`import alertsConfig from "../alerts.js";`],
+        overrides: `
+        protected override alertsDefinition() {
+            return alertsConfig;
+        }
+${
+    hasNotify
+        ? `
+        private alertNotifyFacade: import("@lunora/notify").LunoraNotify | undefined;
+
+        protected override alertNotify(): import("@lunora/notify").LunoraNotify | undefined {
+            this.alertNotifyFacade ??= createNotify(notifyConfig, (this.env ?? {}) as Record<string, unknown>).notify;
+
+            return this.alertNotifyFacade;
+        }
+`
+        : ""
+}`,
+    };
+};
+
+/**
  * `ctx.env` (validated environment) fragments. Rides EVERY ctx (a deterministic
  * read of parsed config, like `ctx.secrets`). The project's `defineEnv(...)`
  * accessor (namespace-imported from `../env.js`) is applied to the worker `env`
@@ -603,6 +638,7 @@ const emitCapabilityShardWiring = (capabilities: ReadonlySet<CapabilityKey>): Ca
 };
 
 export {
+    emitAlertsFragments,
     emitCapabilityShardWiring,
     emitEnvFragments,
     emitFlagsFragments,

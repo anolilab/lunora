@@ -285,6 +285,7 @@ interface PlatformCapabilities {
         ai?: Capability;
         aiSearch?: Capability;
         alarmRearmBreaker?: Capability;
+        alertRules?: Capability;
         analytics?: Capability;
         analyticsSql?: Capability;
         artifacts?: Capability;

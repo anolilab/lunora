@@ -12,6 +12,7 @@ import type { buildDeclarationSurface } from "./declaration-surface";
 import discoverAdminRoutes from "./discover/admin-routes";
 import discoverAiRawRuns from "./discover/ai-raw-runs";
 import discoverAiToolSideEffects from "./discover/ai-tool-side-effects";
+import { discoverAlerts } from "./discover/alerts";
 import discoverArgumentDerivedFetches from "./discover/argument-derived-fetches";
 import discoverArgumentValidators from "./discover/argument-validators";
 import discoverAuthConfig from "./discover/auth-config";
@@ -60,6 +61,7 @@ import discoverUnboundedLoops from "./discover/unbounded-loops";
 import discoverUnrestrictedWhereBranches from "./discover/unrestricted-where-branches";
 import discoverVectorNamespaceAccesses from "./discover/vector-namespace-accesses";
 import type { FunctionIR, ModuleIR, MutatorIR, SchemaIR, ShapeIR, TopicIR, WranglerVariableIR } from "./ir";
+import { sanitizeNamespace } from "./paths";
 
 type Surface = ReturnType<typeof buildDeclarationSurface>;
 
@@ -70,6 +72,7 @@ export interface AdvisorEvidenceInputs {
     containers: Surface["containers"];
     crons: Surface["crons"];
     functions: ReadonlyArray<FunctionIR>;
+    hasNotify: Surface["hasNotify"];
     modules: ReadonlyArray<ModuleIR>;
     mutators: ReadonlyArray<MutatorIR>;
     queues: Surface["queues"];
@@ -82,10 +85,22 @@ export interface AdvisorEvidenceInputs {
 
 /** Gather the advisor's evidence for one project, with every discovery pass the lints read. */
 export const advisorEvidenceOf = (project: Project, lunoraDirectory: string, inputs: AdvisorEvidenceInputs): LintContext => {
-    const { callSites, containers, crons, functions, modules, mutators, queues, schema, shapes, topics, wranglerVariables, workflows } = inputs;
+    const { callSites, containers, crons, functions, hasNotify, modules, mutators, queues, schema, shapes, topics, wranglerVariables, workflows } = inputs;
+
+    const discoveredAlerts = discoverAlerts(project, lunoraDirectory);
+    const notifyConfig = discoverNotifyConfig(project, lunoraDirectory);
 
     return toAdvisorContext({
         adminRoutes: discoverAdminRoutes(project, lunoraDirectory),
+        alerts:
+            discoveredAlerts === undefined
+                ? undefined
+                : {
+                      ...discoveredAlerts,
+                      // Custom mutators register under the same key as ordinary procedures, and dispatch records metrics for both.
+                      functionPaths: [...functions, ...mutators].map((definition) => `${sanitizeNamespace(definition.filePath)}:${definition.exportName}`),
+                      hasNotify,
+                  },
         aiRawRuns: discoverAiRawRuns(project, lunoraDirectory),
         aiToolSideEffects: discoverAiToolSideEffects(project, lunoraDirectory),
         argumentDerivedFetches: discoverArgumentDerivedFetches(project, lunoraDirectory),
@@ -122,7 +137,7 @@ export const advisorEvidenceOf = (project: Project, lunoraDirectory: string, inp
         nondeterministicCalls: discoverNondeterministicCalls(project, lunoraDirectory),
         normalizeIdAuthorizations: discoverNormalizeIdAuthorization(project, lunoraDirectory),
         notifyCalls: discoverNotifyCalls(project, lunoraDirectory),
-        notifyConfig: discoverNotifyConfig(project, lunoraDirectory),
+        notifyConfig,
         mutators,
         ownerFieldWrites: discoverOwnerFieldWrites(project, lunoraDirectory, functions, mutators),
         unrestrictedWhereBranches: discoverUnrestrictedWhereBranches(project, lunoraDirectory),

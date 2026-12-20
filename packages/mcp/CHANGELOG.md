@@ -1,3 +1,7 @@
+## @lunora/mcp [1.0.0-alpha.301](https://github.com/anolilab/lunora/compare/@lunora/mcp@1.0.0-alpha.300...@lunora/mcp@1.0.0-alpha.301) (2026-12-20)
+
+- feat(do): evaluate alert rules on the shard alarm and list them in Studio (#1993)
+
 ## @lunora/mcp [1.0.0-alpha.300](https://github.com/anolilab/lunora/compare/@lunora/mcp@1.0.0-alpha.299...@lunora/mcp@1.0.0-alpha.300) (2026-12-20)
 
 - feat(mcp): ask the person through the client to approve a write (#1983)

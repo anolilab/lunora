@@ -122,6 +122,15 @@ Re-exported from `@lunora/shard-engine` — signature tracked at its source.
 
 Re-exported from `@lunora/shard-engine` — signature tracked at its source.
 
+### `LiveStreamDeclaration` (interface)
+
+```ts
+interface LiveStreamDeclaration {
+    retention: (topic: string) => ResolvedLiveRetention | undefined;
+    validatePublish: (topic: string, payload: unknown) => unknown;
+}
+```
+
 ### `MERGED_ROLES` (const)
 
 ```ts
@@ -616,6 +625,9 @@ abstract class ShardDO {
     protected pollExternalSources(_trace?: TraceRefLike): Promise<number | undefined>;
     protected scheduleSourcePoll(): Promise<void>;
     protected ttlSweeps(): ReadonlyArray<TtlSweepSpec>;
+    protected alertsDefinition(): AlertsDefinition | undefined;
+    protected alertNotify(): AlertNotifyLike | undefined;
+    protected pollAlerts(): Promise<number | undefined>;
     protected pollTtlSweeps(trace?: TraceRefLike): Promise<number | undefined>;
     protected scheduleTtlSweep(): Promise<void>;
     protected scheduleOutbox(): ScheduleOutbox;
@@ -623,6 +635,7 @@ abstract class ShardDO {
     protected pollScheduleOutbox(trace?: TraceRefLike): Promise<number | undefined>;
     protected currentShardKey(): string;
     protected publishLiveEvent(stream: string, topic: string, wireData: unknown): number;
+    protected liveRetention(stream: string, topic: string): ResolvedLiveRetention | undefined;
     protected loadLiveStream(_stream: string): Promise<void> | undefined;
     protected liveStreams(): Readonly<Record<string, LiveStreamDeclaration>> | undefined;
     protected declaredLivePayload(stream: string, topic: string, wireData: unknown): unknown;
@@ -1084,6 +1097,34 @@ interface AdminRevocationDOState {
 }
 ```
 
+### `AlertNotifyLike` (interface)
+
+```ts
+interface AlertNotifyLike {
+    chat: (payload: {
+        provider?: AlertChatProvider;
+        text: string;
+        to?: string;
+    }) => Promise<AlertNotifyReceipt>;
+    webhook: (payload: {
+        body: unknown;
+        headers?: Record<string, string>;
+        method?: string;
+        omitDefaultHeaders?: boolean;
+        url?: string;
+    }) => Promise<AlertNotifyReceipt>;
+}
+```
+
+### `AlertNotifyReceipt` (interface)
+
+```ts
+interface AlertNotifyReceipt {
+    errorMessages?: string[];
+    successful: boolean;
+}
+```
+
 ### `ClientMutationClass` (type)
 
 ```ts
@@ -1128,14 +1169,6 @@ interface EvaluationInput {
     label?: string;
     name: string;
     score: number;
-}
-```
-
-### `LiveStreamDeclaration` (interface)
-
-```ts
-interface LiveStreamDeclaration {
-    validatePublish: (topic: string, payload: unknown) => unknown;
 }
 ```
 
@@ -1220,6 +1253,15 @@ interface RequestScope {
     trace: TraceAnchor | undefined;
     traceparent: string | undefined;
     userId: string | undefined;
+}
+```
+
+### `ResolvedLiveRetention` (interface)
+
+```ts
+interface ResolvedLiveRetention {
+    maxAgeMs: number;
+    maxMessages: number;
 }
 ```
 

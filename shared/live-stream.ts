@@ -59,6 +59,19 @@ export const encodeLiveRevokedFrame = (revocation: LiveRevocation): string => `e
  */
 export const liveSubscriptionKey = (stream: string, topic: string): string => JSON.stringify([stream, topic]);
 
+/** The `(stream, topic)` a {@link liveSubscriptionKey} names, or `undefined` for a string that is not one. */
+export const parseLiveSubscriptionKey = (key: string): undefined | { stream: string; topic: string } => {
+    try {
+        const parsed: unknown = JSON.parse(key);
+
+        return Array.isArray(parsed) && parsed.length === 2 && typeof parsed[0] === "string" && typeof parsed[1] === "string"
+            ? { stream: parsed[0], topic: parsed[1] }
+            : undefined;
+    } catch {
+        return undefined;
+    }
+};
+
 /**
  * Response header carrying the server-minted connection id on a live SSE
  * response. The client echoes it on every control request so a subscribe is
@@ -68,6 +81,35 @@ export const LIVE_CONNECTION_HEADER = "x-lunora-live-connection";
 
 /** SSE `event:` name for a delivered live payload. */
 export const LIVE_EVENT_NAME = "live";
+
+/** SSE `event:` name telling a subscriber its cursor fell outside what a retained topic still holds. */
+export const LIVE_GAP_EVENT_NAME = "gap";
+
+/** SSE `event:` name closing a retained topic's replay: the topic's newest position, so a quiet topic still hands the client a cursor. */
+export const LIVE_SYNCED_EVENT_NAME = "synced";
+
+/** The `code` of the refusal a WebSocket grant gets for a topic that keeps messages: replay is an SSE feature. */
+export const LIVE_RETENTION_SSE_ONLY_CODE = "LIVE_RETENTION_SSE_ONLY";
+
+/**
+ * Hard ceiling on how long a retained message is kept: seven days. The shard's log also uses it to outlive its messages, so a
+ * subscriber away longer than any topic keeps is told it missed some.
+ */
+export const MAX_LIVE_RETAIN_AGE_MS: number = 7 * 24 * 60 * 60 * 1000;
+
+/** A topic's retention as declared: both bounds are optional, and an omitted one is its ceiling (1000 messages, seven days). */
+export interface LiveTopicRetention {
+    /** How long a message is kept, in milliseconds. A positive integer up to {@link MAX_LIVE_RETAIN_AGE_MS}. */
+    maxAgeMs?: number;
+    /** How many messages are kept. A positive integer up to 1000. */
+    maxMessages?: number;
+}
+
+/** A topic's retention with both bounds settled. */
+export interface ResolvedLiveRetention {
+    maxAgeMs: number;
+    maxMessages: number;
+}
 
 /**
  * Headers on a live SSE response. The same uncacheable set the typed `.stream()`
@@ -85,9 +127,26 @@ export const LIVE_SSE_HEADERS: Record<string, string> = {
  * topic rides alongside it so the client can route one multiplexed stream to the
  * right subscription. The payload is embedded verbatim — re-parsing it here
  * would only risk a lossy round-trip.
+ *
+ * A retained topic's frame also carries `seq`, its position in the topic's log: the cursor a client
+ * sends back to resume. A topic that keeps nothing writes the frame without it, byte for byte as before.
  */
-export const encodeLiveFrame = (topic: string, dataJson: string): string =>
-    `event: ${LIVE_EVENT_NAME}\ndata: {"topic":${JSON.stringify(topic)},"data":${dataJson}}\n\n`;
+export const encodeLiveFrame = (topic: string, dataJson: string, seq?: number): string =>
+    `event: ${LIVE_EVENT_NAME}\ndata: {"topic":${JSON.stringify(topic)},${seq === undefined ? "" : `"seq":${String(seq)},`}"data":${dataJson}}\n\n`;
+
+/**
+ * Format the signal that `topic`'s cursor fell outside what it still holds. `latest` is the newest position, the cursor to continue from.
+ * `follow` is the subscribe's own `follow` token, echoed so the client can tell this answer from one queued for a follow it released.
+ */
+export const encodeLiveGapFrame = (topic: string, latest: number, follow?: number): string =>
+    `event: ${LIVE_GAP_EVENT_NAME}\ndata: ${JSON.stringify({ ...(follow === undefined ? {} : { follow }), latest, topic })}\n\n`;
+
+/**
+ * Format the end of a retained topic's replay: `latest` is the newest position, which a topic with nothing to replay still reports.
+ * `follow` is echoed from the subscribe, as on {@link encodeLiveGapFrame}.
+ */
+export const encodeLiveSyncedFrame = (topic: string, latest: number, follow?: number): string =>
+    `event: ${LIVE_SYNCED_EVENT_NAME}\ndata: ${JSON.stringify({ ...(follow === undefined ? {} : { follow }), latest, topic })}\n\n`;
 
 /**
  * The whisper-topic prefix a `defineRoom` lives under. A server publish may not name a room

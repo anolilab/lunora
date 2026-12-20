@@ -19,6 +19,7 @@ import { useT } from "../../i18n/i18n-context";
 import type { ErrorIssue, ExplainIssueArgs, ExplainIssueResult, IssueSeverity, IssuesResult, IssueStatus } from "../../lib/admin";
 import { ADMIN_FUNCTIONS } from "../../lib/admin";
 import { adminRef, callOptions, errorMessage, fireAndForget, formatTimestamp } from "../../lib/internal";
+import { severityVariant } from "../../lib/severity";
 
 interface IssuesPanelProps {
     /** Shard key the panel reads issues from. Defaults to the root shard. */
@@ -68,19 +69,6 @@ const statusVariant = (status: IssueStatus): "secondary" | "success" | "warning"
     }
 
     return status === "ignored" ? "secondary" : "warning";
-};
-
-/** Badge variant per severity — critical/high escalate visually, medium/low stay quiet. */
-const severityVariant = (severity: IssueSeverity): "destructive" | "info" | "secondary" | "warning" => {
-    if (severity === "critical") {
-        return "destructive";
-    }
-
-    if (severity === "high") {
-        return "warning";
-    }
-
-    return severity === "medium" ? "info" : "secondary";
 };
 
 interface IssueDetailProps {

@@ -495,6 +495,7 @@ export const DOC_TOPICS: ReadonlyArray<{
         headings: [
             "Declare the stream",
             "Publish",
+            "Keep recent messages",
             "End a user's subscriptions",
             "Follow a topic in the browser",
             "Authorization",
@@ -603,6 +604,7 @@ export const DOC_TOPICS: ReadonlyArray<{
             "Trace sampling",
             "Source maps",
             "Application metrics with ctx.metrics",
+            "Alerts",
             "Container telemetry",
             "The wire contract",
             "Privacy",

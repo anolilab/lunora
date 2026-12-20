@@ -83,6 +83,10 @@ interface PendingStmtSample extends StmtSample {
 interface FunctionMetricsHost {
     /** The worker `env`, read per flush decision so the flush-cadence variable is seen as bound. */
     env: () => unknown;
+    /** Called once a delta was written, so a background tier can learn the shard saw activity. Must not throw. */
+    onFlush: () => void;
+    /** Called when a call enters an empty batch: it may sit unwritten until the batch fills, which no traffic may ever do. Must not throw. */
+    onPending: () => void;
     sql: () => ShardHost["sql"];
 }
 
@@ -396,7 +400,11 @@ class FunctionMetrics {
             this.flushPendingMetrics();
         }
 
-        this.pendingStartedAt ??= now;
+        if (this.pendingStartedAt === undefined) {
+            this.pendingStartedAt = now;
+            this.host.onPending();
+        }
+
         this.pendingLastAt = now;
         this.dispatchesSinceFlush += 1;
 
@@ -527,6 +535,10 @@ class FunctionMetrics {
             console.warn(
                 `[@lunora/do] metric write failed, dropped ${String(droppedFunctions)} function deltas and ${String(droppedStatements)} statement samples: ${message}`,
             );
+        }
+
+        if (functions.size > 0) {
+            this.host.onFlush();
         }
     }
 }

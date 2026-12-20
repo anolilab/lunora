@@ -1,3 +1,11 @@
+## @lunora/codegen [1.0.0-alpha.486](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.485...@lunora/codegen@1.0.0-alpha.486) (2026-12-20)
+
+- feat(do): evaluate alert rules on the shard alarm and list them in Studio (#1993)
+
+## @lunora/codegen [1.0.0-alpha.485](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.484...@lunora/codegen@1.0.0-alpha.485) (2026-12-20)
+
+- feat(shard-engine)!: derive mask index fields from the writer's schema (#1980)
+
 ## @lunora/codegen [1.0.0-alpha.484](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.483...@lunora/codegen@1.0.0-alpha.484) (2026-12-20)
 
 - feat(advisor): flag masked tables with undeclared index fields (#1977)

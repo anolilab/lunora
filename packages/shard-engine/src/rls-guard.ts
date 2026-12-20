@@ -241,6 +241,9 @@ const WRITER_METHOD_GATING = {
 
     /** Runtime transaction state, not a row op: names no table and reaches no row. Read by the RLS chunked erase. */
     inTransaction: "ungated",
+
+    /** Schema-derived metadata for the mask guard: names tables and columns, reaches no row. */
+    indexFields: "ungated",
     lookupById: "id-gated",
     /** Pure id validator/parser — returns the id or `null`, reads no row. */
     normalizeId: "ungated",

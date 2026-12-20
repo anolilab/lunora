@@ -222,7 +222,7 @@ describe("connectLiveStream", () => {
         await flush();
 
         // The subscribe went to the control endpoint, scoped to this connection.
-        expect(controls).toEqual([{ action: "subscribe", connectionId: "c1", subscriptionId: "s1", topic: "feed" }]);
+        expect(controls).toEqual([{ action: "subscribe", connectionId: "c1", follow: 1, subscriptionId: "s1", topic: "feed" }]);
 
         streams[0]?.send(liveFrame("feed", { event: "new_post" }));
 
@@ -259,8 +259,8 @@ describe("connectLiveStream", () => {
         await flush();
 
         // The WebSocket grant fields (`stream`, `shardKey`) must not leak into the SSE control call.
-        expect(Object.keys(controls[0] ?? {})).toStrictEqual(["action", "connectionId", "subscriptionId", "topic"]);
-        expect(controls[0]).toStrictEqual({ action: "subscribe", connectionId: "c1", subscriptionId: "s1", topic: "feed" });
+        expect(Object.keys(controls[0] ?? {})).toStrictEqual(["action", "connectionId", "subscriptionId", "topic", "follow"]);
+        expect(controls[0]).toStrictEqual({ action: "subscribe", connectionId: "c1", follow: 1, subscriptionId: "s1", topic: "feed" });
 
         live.close();
     });
@@ -286,8 +286,8 @@ describe("connectLiveStream", () => {
 
         expect(live.connectionId).toBe("c2");
         expect(controls.filter((call) => call.action === "subscribe")).toEqual([
-            { action: "subscribe", connectionId: "c1", subscriptionId: "s1", topic: "feed" },
-            { action: "subscribe", connectionId: "c2", subscriptionId: "s1", topic: "feed" },
+            { action: "subscribe", connectionId: "c1", follow: 1, subscriptionId: "s1", topic: "feed" },
+            { action: "subscribe", connectionId: "c2", follow: 1, subscriptionId: "s1", topic: "feed" },
         ]);
 
         live.close();
@@ -309,7 +309,7 @@ describe("connectLiveStream", () => {
         await flush();
 
         // Only the registration on the live connection is sent; no connectionless call precedes it.
-        expect(controls).toStrictEqual([{ action: "subscribe", connectionId: "c1", subscriptionId: "s1", topic: "feed" }]);
+        expect(controls).toStrictEqual([{ action: "subscribe", connectionId: "c1", follow: 1, subscriptionId: "s1", topic: "feed" }]);
 
         streams[0]?.send(liveFrame("feed", { event: "after_connect" }));
 
@@ -334,7 +334,7 @@ describe("connectLiveStream", () => {
         await flush();
 
         // Without the shard the control call would miss the connection on another DO.
-        expect(controls).toEqual([{ action: "subscribe", connectionId: "c1", shardKey: "tenant-7", subscriptionId: "s1", topic: "feed" }]);
+        expect(controls).toEqual([{ action: "subscribe", connectionId: "c1", follow: 1, shardKey: "tenant-7", subscriptionId: "s1", topic: "feed" }]);
         expect(streams).toHaveLength(1);
 
         live.close();
@@ -496,7 +496,7 @@ describe("connectLiveStream", () => {
         await flush();
 
         // One shard-side subscription serves both handlers.
-        expect(controls).toEqual([{ action: "subscribe", connectionId: "c1", subscriptionId: "s1", topic: "feed" }]);
+        expect(controls).toEqual([{ action: "subscribe", connectionId: "c1", follow: 1, subscriptionId: "s1", topic: "feed" }]);
 
         streams[0]?.send(liveFrame("feed", { event: "one" }));
 
@@ -706,7 +706,7 @@ describe("connectLiveStream", () => {
         await reRegistered.promise;
 
         expect(connects).toBe(2);
-        expect(controls).toStrictEqual([{ action: "subscribe", connectionId: "c2", subscriptionId: "s1", topic: "feed" }]);
+        expect(controls).toStrictEqual([{ action: "subscribe", connectionId: "c2", follow: 1, subscriptionId: "s1", topic: "feed" }]);
 
         live.close();
     });
@@ -837,7 +837,9 @@ describe("connectLiveStream", () => {
 
         await flush();
 
-        expect(controls.filter((call) => call.topic === "B")).toEqual([{ action: "subscribe", connectionId: "c1", subscriptionId: "live-2", topic: "B" }]);
+        expect(controls.filter((call) => call.topic === "B")).toEqual([
+            { action: "subscribe", connectionId: "c1", follow: 2, subscriptionId: "live-2", topic: "B" },
+        ]);
         expect(() => live.subscribe({ id: "live-2", topic: "C" })).toThrow("already follows");
     });
 
@@ -1513,5 +1515,414 @@ describe("connectLiveStream revocation", () => {
         expect(errors).toHaveLength(1);
 
         live.close();
+    });
+});
+
+describe("connectLiveStream retained topics", () => {
+    const retainedFrame = (topic: string, seq: number, payload: unknown): string =>
+        `event: live\ndata: ${JSON.stringify({ data: encodeWire(payload), seq, topic })}\n\n`;
+    /** `follow` is the name the client gave the follow, which the shard echoes: the first follow a client makes is 1. */
+    const positionFrame = (event: "gap" | "synced", topic: string, latest: number, follow = 1): string =>
+        `event: ${event}\ndata: ${JSON.stringify({ follow, latest, topic })}\n\n`;
+
+    /** Connect, follow `feed`, run `during` against the first stream, drop it, and return the control calls the second connection sent. */
+    const resubscribed = async (during: (stream: FakeStream, received: unknown[], gaps: unknown[]) => Promise<void> | void) => {
+        const { controls, fetchImpl, streams, untilControl } = setup();
+        const live = connectLiveStream("https://x/live/posts/connect", { fetch: fetchImpl, maxDelayMs: 5, retryDelay: 5 });
+
+        await live.ready;
+
+        const received: unknown[] = [];
+        const gaps: unknown[] = [];
+
+        live.subscribe({ id: "s1", onEvent: (payload) => received.push(payload), onGap: (gap) => gaps.push(gap), topic: "feed" });
+        await flush();
+
+        const [stream] = streams;
+
+        await during(stream as FakeStream, received, gaps);
+        await flush();
+
+        const reRegistered = untilControl((call) => call.action === "subscribe" && call.connectionId === "c2");
+
+        stream?.end();
+        await reRegistered;
+        live.close();
+
+        return { gaps, received, resubscribe: controls.find((call) => call.connectionId === "c2") };
+    };
+
+    it("asks to resume from the newest message it was handed when it reconnects", async () => {
+        expect.assertions(2);
+
+        const { received, resubscribe } = await resubscribed((stream) => {
+            stream.send(retainedFrame("feed", 5, { text: "a" }));
+            stream.send(retainedFrame("feed", 6, { text: "b" }));
+            stream.send(positionFrame("synced", "feed", 6));
+        });
+
+        expect(received).toEqual([{ text: "a" }, { text: "b" }]);
+        expect(resubscribe).toEqual({ action: "subscribe", connectionId: "c2", follow: 1, since: 6, subscriptionId: "s1", topic: "feed" });
+    });
+
+    it("drops a message at or below its cursor, so the replay meeting the live stream delivers nothing twice", async () => {
+        expect.assertions(1);
+
+        const { received } = await resubscribed((stream) => {
+            stream.send(retainedFrame("feed", 5, { text: "a" }));
+            stream.send(retainedFrame("feed", 5, { text: "a again" }));
+            stream.send(retainedFrame("feed", 4, { text: "older" }));
+            stream.send(retainedFrame("feed", 6, { text: "b" }));
+            stream.send(positionFrame("synced", "feed", 6));
+        });
+
+        expect(received).toEqual([{ text: "a" }, { text: "b" }]);
+    });
+
+    it("takes a quiet topic's position from the end of the replay, so a later drop is measured against it", async () => {
+        expect.assertions(2);
+
+        const { received, resubscribe } = await resubscribed((stream) => {
+            stream.send(positionFrame("synced", "feed", 9));
+        });
+
+        expect(received).toEqual([]);
+        expect(resubscribe).toMatchObject({ since: 9 });
+    });
+
+    it("reports a gap once to the subscription, then continues from the topic's newest message", async () => {
+        expect.assertions(3);
+
+        const { gaps, received, resubscribe } = await resubscribed((stream) => {
+            stream.send(positionFrame("gap", "feed", 20));
+            stream.send(retainedFrame("feed", 21, { text: "after" }));
+        });
+
+        expect(gaps).toEqual([{ topic: "feed" }]);
+        expect(received).toEqual([{ text: "after" }]);
+        expect(resubscribe).toMatchObject({ since: 21 });
+    });
+
+    it("forgets a topic's cursor once nothing follows it, so a later subscribe asks for the window and the map does not grow", async () => {
+        expect.assertions(2);
+
+        const { controls, fetchImpl, streams } = setup();
+        const live = connectLiveStream("https://x/live/posts/connect", { fetch: fetchImpl });
+
+        await live.ready;
+
+        const off = live.subscribe({ id: "s1", topic: "feed" });
+
+        await flush();
+        streams[0]?.send(retainedFrame("feed", 5, { text: "a" }));
+        await flush();
+
+        off();
+        await flush();
+        live.subscribe({ id: "s2", topic: "feed" });
+        await flush();
+
+        const subscribes = controls.filter((call) => call.action === "subscribe");
+
+        expect(subscribes).toHaveLength(2);
+        expect(subscribes[1]).toEqual({ action: "subscribe", connectionId: "c1", follow: 2, subscriptionId: "s2", topic: "feed" });
+
+        live.close();
+    });
+
+    it("does not take a cursor from a frame that lands after the last handle released the topic", async () => {
+        expect.assertions(2);
+
+        const { controls, fetchImpl, streams } = setup();
+        const live = connectLiveStream("https://x/live/posts/connect", { fetch: fetchImpl });
+
+        await live.ready;
+
+        const off = live.subscribe({ id: "s1", topic: "feed" });
+
+        await flush();
+        off();
+        // Still in flight when the unsubscribe was sent: a live message, and the end of the replay of the subscribe just undone.
+        streams[0]?.send(retainedFrame("feed", 5, { text: "late" }));
+        streams[0]?.send(positionFrame("synced", "feed", 5));
+        await flush();
+        live.subscribe({ id: "s2", topic: "feed" });
+        await flush();
+
+        const subscribes = controls.filter((call) => call.action === "subscribe");
+
+        expect(subscribes).toHaveLength(2);
+        expect(subscribes[1]).toEqual({ action: "subscribe", connectionId: "c1", follow: 2, subscriptionId: "s2", topic: "feed" });
+
+        live.close();
+    });
+
+    it("keeps the cursor while another subscription still follows the topic", async () => {
+        expect.assertions(1);
+
+        const { controls, fetchImpl, streams } = setup();
+        const live = connectLiveStream("https://x/live/posts/connect", { fetch: fetchImpl });
+
+        await live.ready;
+
+        const off = live.subscribe({ id: "s1", topic: "feed" });
+
+        live.subscribe({ id: "s2", topic: "feed" });
+        await flush();
+        streams[0]?.send(retainedFrame("feed", 5, { text: "a" }));
+        await flush();
+
+        off();
+        await flush();
+        live.subscribe({ id: "s3", topic: "feed" });
+        await flush();
+
+        expect(controls.filter((call) => call.subscriptionId === "s3")).toEqual([
+            { action: "subscribe", connectionId: "c1", follow: 1, since: 5, subscriptionId: "s3", topic: "feed" },
+        ]);
+
+        live.close();
+    });
+
+    it("tells each gap listener once, even when one releases its handle and follows the topic again", async () => {
+        expect.hasAssertions();
+
+        const { controls, fetchImpl, streams } = setup();
+        const live = connectLiveStream("https://x/live/posts/connect", { fetch: fetchImpl });
+
+        await live.ready;
+
+        let calls = 0;
+        let off = (): void => undefined;
+        const follow = (): void => {
+            off = live.subscribe({
+                id: "s1",
+                onGap: () => {
+                    calls += 1;
+
+                    // Bounded, so a loop that visits the new registration fails here instead of hanging the run.
+                    if (calls < 5) {
+                        off();
+                        follow();
+                    }
+                },
+                topic: "feed",
+            });
+        };
+
+        follow();
+        await flush();
+        streams[0]?.send(positionFrame("gap", "feed", 20));
+
+        // The re-follow is the milestone: how many microtask turns reach it differs between Node versions.
+        await vi.waitFor(() => {
+            expect(controls.filter((call) => call.action === "subscribe")).toHaveLength(2);
+        });
+        await flush();
+
+        expect(calls).toBe(1);
+
+        live.close();
+    });
+
+    it("keeps a position of zero, so a drop followed by expiry of the first missed messages still reports a gap", async () => {
+        expect.assertions(1);
+
+        const { resubscribe } = await resubscribed((stream) => {
+            stream.send(positionFrame("synced", "feed", 0));
+        });
+
+        expect(resubscribe).toEqual({ action: "subscribe", connectionId: "c2", follow: 1, since: 0, subscriptionId: "s1", topic: "feed" });
+    });
+
+    it("keeps a gap's position of zero too", async () => {
+        expect.assertions(1);
+
+        const { resubscribe } = await resubscribed((stream) => {
+            stream.send(positionFrame("gap", "feed", 0));
+        });
+
+        expect(resubscribe).toMatchObject({ since: 0 });
+    });
+
+    describe("a topic followed afresh while frames for its earlier follow are still in flight", () => {
+        const followAgain = async () => {
+            const { fetchImpl, streams } = setup();
+            const live = connectLiveStream("https://x/live/posts/connect", { fetch: fetchImpl });
+
+            await live.ready;
+
+            const off = live.subscribe({ id: "s1", topic: "feed" });
+
+            await flush();
+            streams[0]?.send(retainedFrame("feed", 1, { text: "one" }));
+            await flush();
+
+            off();
+
+            const received: unknown[] = [];
+            const gaps: unknown[] = [];
+
+            live.subscribe({ id: "s2", onEvent: (payload) => received.push(payload), onGap: (gap) => gaps.push(gap), topic: "feed" });
+
+            return { gaps, live, received, stream: streams[0] as FakeStream };
+        };
+
+        it("reports a gap when the replay arrives behind a frame for the released follow, instead of dropping the older messages silently", async () => {
+            expect.assertions(2);
+
+            const { gaps, live, received, stream } = await followAgain();
+
+            // The old follow's frame lands first; then the new follow's replay, which starts one earlier.
+            stream.send(retainedFrame("feed", 2, { text: "two" }));
+            stream.send(retainedFrame("feed", 1, { text: "one" }));
+            stream.send(retainedFrame("feed", 2, { text: "two" }));
+            stream.send(positionFrame("synced", "feed", 2));
+            await flush(60);
+
+            expect(gaps).toEqual([{ topic: "feed" }]);
+            expect(received).toEqual([{ text: "two" }]);
+
+            live.close();
+        });
+
+        it("ignores a synced queued for the released follow, so the new follow's replay is still delivered", async () => {
+            expect.assertions(2);
+
+            const { gaps, live, received, stream } = await followAgain();
+
+            // The released follow's synced (follow 1) lands before anything of the new follow (follow 2): it must not move the cursor.
+            stream.send(positionFrame("synced", "feed", 1, 1));
+            stream.send(retainedFrame("feed", 1, { text: "one" }));
+            stream.send(retainedFrame("feed", 2, { text: "two" }));
+            stream.send(positionFrame("synced", "feed", 2, 2));
+            await flush(60);
+
+            expect(gaps).toEqual([]);
+            expect(received).toEqual([{ text: "one" }, { text: "two" }]);
+
+            live.close();
+        });
+
+        it("ignores a gap queued for the released follow, and still reports the new follow's own", async () => {
+            expect.assertions(3);
+
+            const { gaps, live, received, stream } = await followAgain();
+
+            stream.send(positionFrame("gap", "feed", 9, 1));
+            await flush(60);
+
+            expect(gaps).toEqual([]);
+
+            stream.send(positionFrame("gap", "feed", 9, 2));
+            await flush(60);
+
+            expect(gaps).toEqual([{ topic: "feed" }]);
+            expect(received).toEqual([]);
+
+            live.close();
+        });
+
+        it("reports nothing when the replay arrives in order, and delivers the live messages after it", async () => {
+            expect.assertions(2);
+
+            const { gaps, live, received, stream } = await followAgain();
+
+            stream.send(retainedFrame("feed", 1, { text: "one" }));
+            stream.send(retainedFrame("feed", 2, { text: "two" }));
+            stream.send(positionFrame("synced", "feed", 2));
+            stream.send(retainedFrame("feed", 3, { text: "three" }));
+            await flush(60);
+
+            expect(gaps).toEqual([]);
+            expect(received).toEqual([{ text: "one" }, { text: "two" }, { text: "three" }]);
+
+            live.close();
+        });
+    });
+
+    describe("a connection that drops before a fresh follow's replay ended", () => {
+        it("does not vouch for the cursor it took from a frame that may have been left over from the follow before", async () => {
+            expect.assertions(1);
+
+            // Message 2 reached the subscriber and its replay's message 1 did not: on reconnect "since 2" would be answered with an
+            // empty replay and the message would be lost with no word.
+            const { resubscribe } = await resubscribed((stream) => {
+                stream.send(retainedFrame("feed", 2, { text: "two" }));
+            });
+
+            expect(resubscribe).toEqual({
+                action: "subscribe",
+                connectionId: "c2",
+                follow: 1,
+                since: Number.MAX_SAFE_INTEGER,
+                subscriptionId: "s1",
+                topic: "feed",
+            });
+        });
+
+        it("keeps the cursor once the replay ended, however many messages followed", async () => {
+            expect.assertions(1);
+
+            const { resubscribe } = await resubscribed((stream) => {
+                stream.send(retainedFrame("feed", 2, { text: "two" }));
+                stream.send(positionFrame("synced", "feed", 2));
+                stream.send(retainedFrame("feed", 3, { text: "three" }));
+            });
+
+            expect(resubscribe).toMatchObject({ since: 3 });
+        });
+
+        it("reports the gap the shard answers it with, and continues from the topic's newest message", async () => {
+            expect.assertions(3);
+
+            const { fetchImpl, streams, untilControl } = setup();
+            const live = connectLiveStream("https://x/live/posts/connect", { fetch: fetchImpl, maxDelayMs: 5, retryDelay: 5 });
+
+            await live.ready;
+
+            const gaps: unknown[] = [];
+
+            live.subscribe({ id: "s1", onGap: (gap) => gaps.push(gap), topic: "feed" });
+            await flush();
+            streams[0]?.send(retainedFrame("feed", 2, { text: "two" }));
+            await flush();
+
+            const reRegistered = untilControl((call) => call.action === "subscribe" && call.connectionId === "c2");
+
+            streams[0]?.end();
+            await reRegistered;
+            await flush();
+
+            // What the shard answers a cursor no topic has reached.
+            streams[1]?.send(positionFrame("gap", "feed", 7));
+            streams[1]?.send(retainedFrame("feed", 8, { text: "eight" }));
+            await flush(60);
+
+            expect(gaps).toEqual([{ topic: "feed" }]);
+
+            const again = untilControl((call) => call.action === "subscribe" && call.connectionId === "c3");
+
+            streams[1]?.end();
+            await again;
+
+            expect(streams).toHaveLength(3);
+            expect(gaps).toEqual([{ topic: "feed" }]);
+
+            live.close();
+        });
+    });
+
+    it("sends no cursor, and delivers as before, for a topic that keeps nothing", async () => {
+        expect.assertions(3);
+
+        const { gaps, received, resubscribe } = await resubscribed((stream) => {
+            stream.send(liveFrame("feed", { text: "plain" }));
+            stream.send(liveFrame("feed", { text: "plain" }));
+        });
+
+        expect(received).toEqual([{ text: "plain" }, { text: "plain" }]);
+        expect(gaps).toEqual([]);
+        expect(resubscribe).toEqual({ action: "subscribe", connectionId: "c2", follow: 1, subscriptionId: "s1", topic: "feed" });
     });
 });

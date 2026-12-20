@@ -41,23 +41,14 @@ describe("mask_index_fields_undeclared", () => {
         expect(run([])).toHaveLength(0);
     });
 
-    it("fires when a masked table with indexes has no indexFields map", () => {
-        expect.assertions(3);
+    it("is silent when indexFields is absent, because mask() derives the map from the schema", () => {
+        expect.assertions(1);
 
-        const findings = run([call()]);
-
-        expect(findings).toHaveLength(1);
-        expect(findings[0]).toMatchObject({
-            cacheKey: "mask_index_fields_undeclared:users:listUsers:users",
-            level: "WARN",
-            metadata: { exportName: "listUsers", file: "users", line: 7, table: "users", undeclaredIndexes: ["by_dept", "by_ssn", "by_ssn_rank"] },
-            name: "mask_index_fields_undeclared",
-        });
-        expect(findings[0]?.detail).toContain("indexFieldsFromSchema(schema)");
+        expect(run([call()])).toHaveLength(0);
     });
 
-    it("fires on a partial map and names only the omitted indexes", () => {
-        expect.assertions(2);
+    it("fires on a partial override and names only the omitted indexes", () => {
+        expect.assertions(4);
 
         const findings = run([
             call({
@@ -70,7 +61,9 @@ describe("mask_index_fields_undeclared", () => {
         ]);
 
         expect(findings).toHaveLength(1);
-        expect(findings[0]?.metadata).toMatchObject({ undeclaredIndexes: ["by_ssn_rank"] });
+        expect(findings[0]).toMatchObject({ cacheKey: "mask_index_fields_undeclared:users:listUsers:users", metadata: { undeclaredIndexes: ["by_ssn_rank"] } });
+        expect(findings[0]?.detail).toContain("override omits index `by_ssn_rank`");
+        expect(findings[0]?.detail).toContain("drop `indexFields`");
     });
 
     it("fires when a name is declared under the wrong kind", () => {
@@ -94,7 +87,7 @@ describe("mask_index_fields_undeclared", () => {
     it("fires for a geo index missing from the map", () => {
         expect.assertions(1);
 
-        expect(run([call({ tables: ["places"] })])[0]?.metadata).toMatchObject({ table: "places", undeclaredIndexes: ["by_location"] });
+        expect(run([call({ source: "literal", tables: ["places"] })])[0]?.metadata).toMatchObject({ table: "places", undeclaredIndexes: ["by_location"] });
     });
 
     it("is silent on a map that declares every index under its kind", () => {
@@ -125,16 +118,18 @@ describe("mask_index_fields_undeclared", () => {
         expect.assertions(4);
 
         // The policy masks `logs` and `posts`, not `users`: users' indexes are irrelevant.
-        expect(run([call({ tables: ["logs"] })])).toHaveLength(0);
-        expect(run([call({ tables: ["posts"] })])).toHaveLength(0);
-        expect(run([call({ tables: ["unknown_table"] })])).toHaveLength(0);
-        expect(run([call({ tables: [] })])).toHaveLength(0);
+        expect(run([call({ source: "literal", tables: ["logs"] })])).toHaveLength(0);
+        expect(run([call({ source: "literal", tables: ["posts"] })])).toHaveLength(0);
+        expect(run([call({ source: "literal", tables: ["unknown_table"] })])).toHaveLength(0);
+        expect(run([call({ source: "literal", tables: [] })])).toHaveLength(0);
     });
 
     it("keys procedures that share one mask() call apart", () => {
         expect.assertions(1);
 
-        const keys = run([call({ exportName: "listUsers" }), call({ exportName: "countUsers" })]).map((finding) => finding.cacheKey);
+        const keys = run([call({ exportName: "listUsers", source: "literal" }), call({ exportName: "countUsers", source: "literal" })]).map(
+            (finding) => finding.cacheKey,
+        );
 
         expect(new Set(keys).size).toBe(2);
     });
@@ -142,12 +137,12 @@ describe("mask_index_fields_undeclared", () => {
     it("tells the developer a declared index over a masked column is still refused", () => {
         expect.assertions(1);
 
-        expect(run([call()])[0]?.detail).toContain("stays refused even when declared");
+        expect(run([call({ source: "literal" })])[0]?.detail).toContain("stays refused even when declared");
     });
 
     it("reports one finding per masked table", () => {
         expect.assertions(1);
 
-        expect(run([call({ tables: ["users", "places", "logs"] })])).toHaveLength(2);
+        expect(run([call({ source: "literal", tables: ["users", "places", "logs"] })])).toHaveLength(2);
     });
 });

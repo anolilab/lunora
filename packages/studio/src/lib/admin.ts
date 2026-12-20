@@ -68,6 +68,7 @@ export const ADMIN_FUNCTIONS = {
     exportShard: "__lunora_admin__:exportShard",
     facetColumn: "__lunora_admin__:facetColumn",
     getAdvisories: "__lunora_admin__:getAdvisories",
+    getAlerts: "__lunora_admin__:getAlerts",
     getAuditLog: "__lunora_admin__:getAuditLog",
     getAuthAuditLog: "__lunora_admin__:getAuthAuditLog",
     getAuthMetrics: "__lunora_admin__:getAuthMetrics",
@@ -118,6 +119,7 @@ export const ADMIN_FUNCTIONS = {
     sendQueueMessage: "__lunora_admin__:sendQueueMessage",
     sendTestMail: "__lunora_admin__:sendTestMail",
     sendWorkflowEvent: "__lunora_admin__:sendWorkflowEvent",
+    setAlertState: "__lunora_admin__:setAlertState",
     setIssueSeverity: "__lunora_admin__:setIssueSeverity",
     storageOrphans: "__lunora_admin__:storageOrphans",
     storageReferences: "__lunora_admin__:storageReferences",
@@ -1217,6 +1219,76 @@ export interface ErrorIssue {
 /** Payload of a `__lunora_admin__:getIssues` call: grouped error Issues, most-recently-active first. */
 export interface IssuesResult {
     issues: ErrorIssue[];
+}
+
+/** The state of one alert incident, mirroring `@lunora/observability`'s `AlertStatus`. `cleared` is the evaluator's own: it closed the incident because the breach ended. */
+export type AlertStatus = "acked" | "cleared" | "firing" | "resolved";
+
+/** The states `__lunora_admin__:setAlertState` accepts. */
+export type SettableAlertStatus = Exclude<AlertStatus, "cleared">;
+
+/**
+ * One alert rule as declared in `lunora/alerts.ts`, mirroring `@lunora/observability`'s `AlertRule`
+ * with the per-kind fields optional: an `issue` rule carries none of them, a metric rule carries a
+ * window and a threshold.
+ */
+export interface AlertRule {
+    /** Channels that carry the rule; absent means every declared channel. */
+    channels?: string[];
+    cooldownMs?: number;
+    kind: "errorRate" | "issue" | "latencyP95";
+    minCalls?: number;
+    name: string;
+    /** The `<file>:<function>` a metric rule is scoped to; absent means every function. */
+    path?: string;
+    severity: IssueSeverity;
+    /** Error-rate fraction in (0, 1] (`errorRate` rules). */
+    threshold?: number;
+    /** p95 duration in ms (`latencyP95` rules). */
+    thresholdMs?: number;
+    /** Window in ms (`errorRate` and `latencyP95` rules). */
+    windowMs?: number;
+}
+
+/** One incident a rule notified, mirroring `@lunora/observability`'s `AlertState`. */
+export interface AlertState {
+    firedCount: number;
+    firstFiredAt: number;
+    lastNotifiedAt: number;
+    ruleName: string;
+    status: AlertStatus;
+    /** The Issue hash, the function path, or `*` for a rule over every function. */
+    subject: string;
+    updatedAt: number;
+    updatedBy?: string;
+}
+
+/** One firing and its delivery state, mirroring `@lunora/observability`'s `AlertDelivery`. */
+export interface AlertDelivery {
+    attempts: number;
+    deliveredAt?: number;
+    firing: {
+        detail: string;
+        firedAt: number;
+        kind: AlertRule["kind"];
+        reason: "breach" | "new" | "regressed" | "reminder";
+        ruleName: string;
+        severity: IssueSeverity;
+        subject: string;
+        title: string;
+    };
+    lastError?: string;
+    nextAttemptAt: number;
+    /** Retries exhausted: the firing will not be sent again until it is requeued. */
+    parked: boolean;
+    seq: number;
+}
+
+/** Payload of a `__lunora_admin__:getAlerts` call. */
+export interface AlertsResult {
+    deliveries: AlertDelivery[];
+    rules: AlertRule[];
+    states: AlertState[];
 }
 
 /**

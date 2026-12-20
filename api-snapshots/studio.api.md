@@ -35,6 +35,7 @@ const ADMIN_FUNCTIONS: {
     readonly exportShard: "__lunora_admin__:exportShard";
     readonly facetColumn: "__lunora_admin__:facetColumn";
     readonly getAdvisories: "__lunora_admin__:getAdvisories";
+    readonly getAlerts: "__lunora_admin__:getAlerts";
     readonly getAuditLog: "__lunora_admin__:getAuditLog";
     readonly getAuthAuditLog: "__lunora_admin__:getAuthAuditLog";
     readonly getAuthMetrics: "__lunora_admin__:getAuthMetrics";
@@ -84,6 +85,7 @@ const ADMIN_FUNCTIONS: {
     readonly sendQueueMessage: "__lunora_admin__:sendQueueMessage";
     readonly sendTestMail: "__lunora_admin__:sendTestMail";
     readonly sendWorkflowEvent: "__lunora_admin__:sendWorkflowEvent";
+    readonly setAlertState: "__lunora_admin__:setAlertState";
     readonly setIssueSeverity: "__lunora_admin__:setIssueSeverity";
     readonly storageOrphans: "__lunora_admin__:storageOrphans";
     readonly storageReferences: "__lunora_admin__:storageReferences";
@@ -1164,7 +1166,7 @@ interface StudioRemoteData {
 ### `StudioTab` (type)
 
 ```ts
-type StudioTab = "agents" | "analytics" | "api" | "architecture" | "audit" | "authAudit" | "authConfig" | "authSessions" | "containers" | "dashboards" | "data" | "deploymentHealth" | "drains" | "export" | "fanout" | "files" | "flags" | "functions" | "health" | "home" | "insights" | "issues" | "kv" | "logs" | "mail" | "metrics" | "migrations" | "notifications" | "organizations" | "payments" | "permissions" | "pitr" | "privacyRequests" | "queues" | "reactors" | "realtime" | "rls" | "schedule" | "schema" | "advisorHealth" | "evals" | "aiUsage" | "security" | "settings" | "sql" | "storageRules" | "traces" | "users" | "vectors" | "workflows";
+type StudioTab = "agents" | "alerts" | "analytics" | "api" | "architecture" | "audit" | "authAudit" | "authConfig" | "authSessions" | "containers" | "dashboards" | "data" | "deploymentHealth" | "drains" | "export" | "fanout" | "files" | "flags" | "functions" | "health" | "home" | "insights" | "issues" | "kv" | "logs" | "mail" | "metrics" | "migrations" | "notifications" | "organizations" | "payments" | "permissions" | "pitr" | "privacyRequests" | "queues" | "reactors" | "realtime" | "rls" | "schedule" | "schema" | "advisorHealth" | "evals" | "aiUsage" | "security" | "settings" | "sql" | "storageRules" | "traces" | "users" | "vectors" | "workflows";
 ```
 
 ### `TFunction` (type)
@@ -3179,7 +3181,27 @@ const MESSAGE_IDS: readonly [
     "Add connection",
     "This page has no connections configured.",
     "Choose a connection.",
-    "Choose a connection, or add one."
+    "Choose a connection, or add one.",
+    "Alerts",
+    "Alert rules, the incidents they notified and their deliveries — acknowledge or resolve one.",
+    "No alert rules declared",
+    "Declare rules with defineAlerts in lunora/alerts.ts to be told about new errors, error-rate spikes and slow functions.",
+    "A rule notifies when its breach starts and again only after its cooldown while nobody has acknowledged it. Each shard evaluates its own data, so an incident seen by several shards is listed once per shard.",
+    "Rules",
+    "Rule",
+    "Channels",
+    "Incidents",
+    "No incident has been notified yet.",
+    "Fired",
+    "Last notified",
+    "Acknowledge",
+    "Rule removed",
+    "Recent deliveries",
+    "No alert has been sent yet.",
+    "Delivery",
+    "delivered",
+    "Alert",
+    "Last error"
 ];
 ```
 

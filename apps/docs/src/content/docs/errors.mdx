@@ -82,7 +82,7 @@ to branch on, see [Error handling](/docs/concepts/error-handling).
 
 ## Error codes
 
-All 260 codes Lunora publishes, generated from the catalog the runtime, CLI, overlay, Studio and client SDK all read.
+All 262 codes Lunora publishes, generated from the catalog the runtime, CLI, overlay, Studio and client SDK all read.
 Every heading is an anchor, so `/docs/errors#conflict` links straight to one.
 
 ### `ADMIN_FORBIDDEN`
@@ -688,6 +688,10 @@ Codegen reads the event a `defineListener` call listens to from its first argume
 
 `409` — A later live control call already applied
 
+### `LIVE_RETENTION_SSE_ONLY`
+
+`400` — Retained live topic needs an SSE connection
+
 ### `LIVE_REVOKE_INCOMPLETE`
 
 `502` — Live revoke did not reach every relay
@@ -707,6 +711,10 @@ Codegen reads the event a `defineListener` call listens to from its first argume
 ### `LIVE_STREAM_NOT_LITERAL`
 
 `500` — Live stream declaration is not a literal
+
+### `LIVE_SUBSCRIBE_REVOKED`
+
+`403` — Live topic access was revoked
 
 ### `LIVE_TOPIC_INVALID`
 

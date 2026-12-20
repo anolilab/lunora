@@ -95,6 +95,9 @@ const liveTopic = <Payload>(
                     set({ error: undefined, lastEvent });
                     latest.onEvent?.(payload as Payload);
                 },
+                onGap: (gap) => {
+                    latest.onGap?.(gap);
+                },
             });
         };
 

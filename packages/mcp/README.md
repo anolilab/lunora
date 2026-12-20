@@ -57,6 +57,7 @@ Part of the [Lunora](https://github.com/anolilab/lunora) framework — a type-sa
 | `lunora_run_action`           | Run an action. May call external services. Asks the person through the client when it can, else two-step: propose, then confirm with the returned `actionDigest`.               |
 | `lunora_get_logs`             | Read the deployment's recent log entries (newest first). Requires an admin token.                                                                                               |
 | `lunora_get_issues`           | List errors grouped into Issues by fingerprint, with counts and triage status. Requires an admin token.                                                                         |
+| `lunora_get_alerts`           | The alert rules, the incidents they notified and each firing's delivery state. Requires an admin token.                                                                         |
 | `lunora_get_advisories`       | List the deployment's schema/query advisories. Requires an admin token.                                                                                                         |
 | `lunora_get_query_insights`   | Per-statement execution counts and latency over a recent window. Requires an admin token.                                                                                       |
 | `lunora_get_migration_status` | Which migrations are applied and which are pending. Requires an admin token.                                                                                                    |
@@ -192,7 +193,7 @@ Two more scope limits, stated rather than implied:
 
 ### Observability tools (privileged)
 
-The six `lunora_get_*` observability tools are read-only, but they surface the
+The seven `lunora_get_*` observability tools are read-only, but they surface the
 deployment's **operational data** — log lines, request metadata, and grouped
 error messages, all of which may contain user data, and all of which land in the
 model's context (and therefore at its provider). They are therefore **off by

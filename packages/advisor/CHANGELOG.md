@@ -1,3 +1,11 @@
+## @lunora/advisor [1.0.0-alpha.308](https://github.com/anolilab/lunora/compare/@lunora/advisor@1.0.0-alpha.307...@lunora/advisor@1.0.0-alpha.308) (2026-12-20)
+
+- feat(do): evaluate alert rules on the shard alarm and list them in Studio (#1993)
+
+## @lunora/advisor [1.0.0-alpha.307](https://github.com/anolilab/lunora/compare/@lunora/advisor@1.0.0-alpha.306...@lunora/advisor@1.0.0-alpha.307) (2026-12-20)
+
+- feat(shard-engine)!: derive mask index fields from the writer's schema (#1980)
+
 ## @lunora/advisor [1.0.0-alpha.306](https://github.com/anolilab/lunora/compare/@lunora/advisor@1.0.0-alpha.305...@lunora/advisor@1.0.0-alpha.306) (2026-12-20)
 
 - feat(advisor): flag masked tables with undeclared index fields (#1977)

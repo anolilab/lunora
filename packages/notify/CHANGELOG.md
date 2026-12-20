@@ -1,3 +1,7 @@
+## @lunora/notify [1.0.0-alpha.120](https://github.com/anolilab/lunora/compare/@lunora/notify@1.0.0-alpha.119...@lunora/notify@1.0.0-alpha.120) (2026-12-20)
+
+- feat(do): evaluate alert rules on the shard alarm and list them in Studio (#1993)
+
 ## @lunora/notify [1.0.0-alpha.119](https://github.com/anolilab/lunora/compare/@lunora/notify@1.0.0-alpha.118...@lunora/notify@1.0.0-alpha.119) (2026-12-20)
 
 - feat(runtime): sign and filter webhook export sink deliveries (#1975)

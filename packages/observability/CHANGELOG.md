@@ -1,3 +1,11 @@
+## @lunora/observability [1.0.0-alpha.212](https://github.com/anolilab/lunora/compare/@lunora/observability@1.0.0-alpha.211...@lunora/observability@1.0.0-alpha.212) (2026-12-20)
+
+- feat(do): evaluate alert rules on the shard alarm and list them in Studio (#1993)
+
+## @lunora/observability [1.0.0-alpha.211](https://github.com/anolilab/lunora/compare/@lunora/observability@1.0.0-alpha.210...@lunora/observability@1.0.0-alpha.211) (2026-12-20)
+
+- feat(shard-engine)!: derive mask index fields from the writer's schema (#1980)
+
 ## @lunora/observability [1.0.0-alpha.210](https://github.com/anolilab/lunora/compare/@lunora/observability@1.0.0-alpha.209...@lunora/observability@1.0.0-alpha.210) (2026-12-20)
 
 - feat(observability): add alert rules, evaluator and delivery outbox (#1989)
