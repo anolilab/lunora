@@ -327,6 +327,32 @@ describe("encrypted durable outbox", () => {
         expect(storedRows()).toStrictEqual([]);
     });
 
+    it("does not make a row deletable when this tab leads again after the boot restoration", async () => {
+        let current = await generateKey();
+        const onUnreadable = vi.fn<(storageKey: string) => void>();
+        const { leaderElection, storage: adapter } = createEncryptedOutboxStorage({ encryption: { getKey: async () => current }, onUnreadable });
+        const value = JSON.stringify({ metadata: {} });
+
+        await adapter.set("tx:1", value);
+        await leaderElection.requestLeadership();
+        await adapter.keys();
+
+        await expect(adapter.get("tx:1")).resolves.toBe(value);
+
+        // The write is now in flight in the executor's memory. This tab loses leadership and wins it back, and the
+        // executor lists the outbox again; the key was rotated meanwhile, so the row does not open.
+        leaderElection.releaseLeadership();
+        current = await generateKey();
+
+        await expect(leaderElection.requestLeadership()).resolves.toBe(true);
+
+        await adapter.keys();
+
+        await expect(adapter.get("tx:1")).rejects.toBeInstanceOf(Error);
+        expect(onUnreadable).not.toHaveBeenCalled();
+        expect(storedRows()).toHaveLength(1);
+    });
+
     it("leaves a stored row alone when the outbox is listed again after boot and the provider rejects", async () => {
         const key = await generateKey();
         let locked = false;

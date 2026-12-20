@@ -177,6 +177,12 @@ const createEncryptedOutboxStorage = (hooks: EncryptedStorageHooks): EncryptedOu
     const store = async (): Promise<StorageAdapter> => (await probe()) ?? placeholder;
     // Whether the next listing is the executor's restoration of the stored writes at boot (see `keys`).
     let restoring = false;
+    // Set once that listing was taken. Leading again later (a heartbeat from a lower tab id took leadership and it
+    // came back) lists the outbox too, but by then the executor holds writes in memory whose rows must survive.
+    let restored = false;
+    const noteLeadership = (leads: boolean): void => {
+        restoring ||= leads && !restored;
+    };
 
     // The executor takes any supplied store as offline-capable and leads over it, so a tab whose probe found
     // nothing durable must not lead: a write accepted into a store that is not there would be lost on reload.
@@ -187,7 +193,7 @@ const createEncryptedOutboxStorage = (hooks: EncryptedStorageHooks): EncryptedOu
         isLeader: () => election?.isLeader() ?? false,
         onLeadershipChange: (callback) =>
             election?.onLeadershipChange((leads) => {
-                restoring ||= leads;
+                noteLeadership(leads);
                 callback(leads);
             }) ?? (() => undefined),
         releaseLeadership: () => {
@@ -202,7 +208,7 @@ const createEncryptedOutboxStorage = (hooks: EncryptedStorageHooks): EncryptedOu
 
             const leads = await election.requestLeadership();
 
-            restoring ||= leads;
+            noteLeadership(leads);
 
             return leads;
         },
@@ -288,6 +294,7 @@ const createEncryptedOutboxStorage = (hooks: EncryptedStorageHooks): EncryptedOu
             const listing = restoring;
 
             restoring = false;
+            restored ||= listing;
 
             const target = await store();
             const keys = await target.keys();
