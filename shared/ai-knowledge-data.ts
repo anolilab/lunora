@@ -528,7 +528,15 @@ export const DOC_TOPICS: ReadonlyArray<{
         title: "Local replica",
     },
     {
-        headings: ["Strategies", "Roles and bypass", "What's masked, what isn't", "Sensitive arguments", "Tooling", "See also"],
+        headings: [
+            "Strategies",
+            "Roles and bypass",
+            "What's masked, what isn't",
+            "Sensitive arguments",
+            "Renaming a masked table or column",
+            "Tooling",
+            "See also",
+        ],
         id: "concepts/masking",
         summary: "Column-level redaction on the read path — the companion to row-level security.",
         title: "Data masking",
