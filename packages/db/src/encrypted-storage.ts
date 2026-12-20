@@ -1,7 +1,7 @@
 import type { PersistenceEncryption } from "@lunora/client";
 import { isSealedEnvelope, openText, resolveEncryptionKey, sealText } from "@lunora/client";
 import type { LeaderElection, StorageAdapter, StorageDiagnostic } from "@tanstack/offline-transactions";
-import { IndexedDBAdapter, LocalStorageAdapter } from "@tanstack/offline-transactions";
+import { BroadcastChannelLeader, IndexedDBAdapter, LocalStorageAdapter, WebLocksLeader } from "@tanstack/offline-transactions";
 
 interface EncryptedStorageHooks {
     encryption: PersistenceEncryption;
@@ -40,9 +40,9 @@ const memoryStorage = (): StorageAdapter => {
     };
 };
 
-/** What the executor is handed: the store, and an election only when this runtime has no store to lead over. */
+/** What the executor is handed: the store, and the election that decides whether this tab may use it. */
 interface EncryptedOutbox {
-    leaderElection?: LeaderElection;
+    leaderElection: LeaderElection;
     storage: StorageAdapter;
 }
 
@@ -51,6 +51,23 @@ const neverLeads: LeaderElection = {
     onLeadershipChange: () => () => undefined,
     releaseLeadership: () => undefined,
     requestLeadership: () => Promise.resolve(false),
+};
+
+/** What the executor falls back to when the runtime has neither Web Locks nor BroadcastChannel: one context, so it leads. */
+const alwaysLeads: LeaderElection = {
+    isLeader: () => true,
+    onLeadershipChange: () => () => undefined,
+    releaseLeadership: () => undefined,
+    requestLeadership: () => Promise.resolve(true),
+};
+
+/** The election the executor would pick for itself, which handing it `leaderElection` replaces. */
+const pickElection = (): LeaderElection & { dispose?: () => void } => {
+    if (WebLocksLeader.isSupported()) {
+        return new WebLocksLeader();
+    }
+
+    return BroadcastChannelLeader.isSupported() ? new BroadcastChannelLeader() : alwaysLeads;
 };
 
 /** `metadata.version` of a serialized transaction: the stamp `defineCollections` puts on every write. */
@@ -73,10 +90,10 @@ const diagnosticCode = (error: Error | undefined): StorageDiagnostic["code"] => 
 };
 
 /**
- * The executor's own storage choice, kept: IndexedDB, else localStorage, else nothing durable. Passing
- * `storage` to the executor skips that probe, so it is redone here, once, on first use.
+ * The executor's own storage choice, kept: IndexedDB, else localStorage, else nothing durable (`undefined`,
+ * after reporting it). Passing `storage` to the executor skips that probe, so it is redone here, once.
  */
-const probeStorage = async (onStorageFailure: EncryptedStorageHooks["onStorageFailure"]): Promise<StorageAdapter> => {
+const probeStorage = async (onStorageFailure: EncryptedStorageHooks["onStorageFailure"]): Promise<StorageAdapter | undefined> => {
     const indexedDatabase = await IndexedDBAdapter.probe();
 
     if (indexedDatabase.available) {
@@ -91,15 +108,14 @@ const probeStorage = async (onStorageFailure: EncryptedStorageHooks["onStorageFa
 
     const error = indexedDatabase.error ?? local.error;
 
-    // Nothing may be written in the clear to make up for it, so the outbox lives in memory for this session.
     onStorageFailure?.({
         code: diagnosticCode(error),
         error,
-        message: "No durable storage is available for the encrypted outbox; queued writes are held in memory and will not survive a reload.",
+        message: "No durable storage is available for the encrypted outbox; the client's own queue holds offline writes.",
         mode: "online-only",
     });
 
-    return memoryStorage();
+    return undefined;
 };
 
 /**
@@ -114,9 +130,9 @@ const probeStorage = async (onStorageFailure: EncryptedStorageHooks["onStorageFa
  * holding in memory throws and leaves the row alone. A write that cannot be sealed is refused: the
  * executor's persist step throws, and nothing is stored.
  *
- * A runtime with no durable store at all also gets a `leaderElection` that never leads; see the guard
- * below. A browser that has `indexedDB` but refuses to open it, and has no `localStorage` either, still
- * reaches the in-memory fallback in `probeStorage`.
+ * The executor is handed an election too: a runtime with no durable store, found at once or by the probe
+ * (a browser that has `indexedDB` but refuses to open it, and has no `localStorage` either), never leads,
+ * so the outbox sink declines the write to the client's own queue.
  */
 const createEncryptedOutboxStorage = (hooks: EncryptedStorageHooks): EncryptedOutbox => {
     const local = LocalStorageAdapter.probe();
@@ -140,7 +156,8 @@ const createEncryptedOutboxStorage = (hooks: EncryptedStorageHooks): EncryptedOu
         return { leaderElection: neverLeads, storage: memoryStorage() };
     }
 
-    let inner: Promise<StorageAdapter> | undefined;
+    let probed: Promise<StorageAdapter | undefined> | undefined;
+    let election: (LeaderElection & { dispose?: () => void }) | undefined;
     // The rows the last listing returned and nothing has read yet. Only these are dropped when they do not
     // open: the executor reads them once at boot, before it holds the write in memory. A read of any other
     // row happens while the executor still owns the write (a retry), so deleting it would lose a write that
@@ -150,10 +167,35 @@ const createEncryptedOutboxStorage = (hooks: EncryptedStorageHooks): EncryptedOu
     // keystore should not be asked once per row.
     let listingKey: Promise<EncryptionKey> | undefined;
 
-    const store = (): Promise<StorageAdapter> => {
-        inner ??= probeStorage(hooks.onStorageFailure);
+    const probe = async (): Promise<StorageAdapter | undefined> => {
+        probed ??= probeStorage(hooks.onStorageFailure);
 
-        return inner;
+        return probed;
+    };
+    // Never read, because a tab with no durable store does not lead; kept so the type stays one adapter.
+    const placeholder = memoryStorage();
+    const store = async (): Promise<StorageAdapter> => (await probe()) ?? placeholder;
+
+    // The executor takes any supplied store as offline-capable and leads over it, so a tab whose probe found
+    // nothing durable must not lead: a write accepted into a store that is not there would be lost on reload.
+    const leaderElection: LeaderElection & { dispose: () => void } = {
+        dispose: () => {
+            election?.dispose?.();
+        },
+        isLeader: () => election?.isLeader() ?? false,
+        onLeadershipChange: (callback) => election?.onLeadershipChange(callback) ?? (() => undefined),
+        releaseLeadership: () => {
+            election?.releaseLeadership();
+        },
+        requestLeadership: async () => {
+            if ((await probe()) === undefined) {
+                return false;
+            }
+
+            election ??= pickElection();
+
+            return election.requestLeadership();
+        },
     };
 
     const open = async (key: string, raw: string): Promise<string> => {
@@ -248,7 +290,7 @@ const createEncryptedOutboxStorage = (hooks: EncryptedStorageHooks): EncryptedOu
         },
     };
 
-    return { storage };
+    return { leaderElection, storage };
 };
 
 export default createEncryptedOutboxStorage;

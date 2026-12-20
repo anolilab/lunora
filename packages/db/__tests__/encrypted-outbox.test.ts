@@ -222,7 +222,7 @@ describe("encrypted durable outbox", () => {
         const written = createEncryptedOutboxStorage({ encryption: { getKey: async () => generateKey() }, onUnreadable: () => undefined }).storage;
         const onUnreadable = vi.fn<(storageKey: string) => void>();
         // A different key, as after a rotation: the executor's retry reads the row while it still holds the write in memory.
-        const reader = createEncryptedOutboxStorage({ encryption: { getKey: async () => generateKey() }, onUnreadable }).storage;
+        const { leaderElection, storage: reader } = createEncryptedOutboxStorage({ encryption: { getKey: async () => generateKey() }, onUnreadable });
 
         await written.set("tx:1", JSON.stringify({ metadata: {} }));
 
@@ -230,6 +230,7 @@ describe("encrypted durable outbox", () => {
         expect(onUnreadable).not.toHaveBeenCalled();
         expect(storedRows()).toHaveLength(1);
 
+        await leaderElection.requestLeadership();
         await reader.keys();
 
         await expect(reader.get("tx:1")).resolves.toBeNull();
@@ -268,9 +269,10 @@ describe("encrypted durable outbox", () => {
     it("does not report a write as dropped when its row could not be deleted", async () => {
         const written = createEncryptedOutboxStorage({ encryption: { getKey: async () => generateKey() }, onUnreadable: () => undefined }).storage;
         const onUnreadable = vi.fn<(storageKey: string) => void>();
-        const reader = createEncryptedOutboxStorage({ encryption: { getKey: async () => generateKey() }, onUnreadable }).storage;
+        const { leaderElection, storage: reader } = createEncryptedOutboxStorage({ encryption: { getKey: async () => generateKey() }, onUnreadable });
 
         await written.set("tx:1", JSON.stringify({ metadata: {} }));
+        await leaderElection.requestLeadership();
         await reader.keys();
 
         // The adapters swallow some storage failures themselves, so the row simply stays.
@@ -438,6 +440,31 @@ describe("encrypted durable outbox", () => {
         // accepting it into a memory store that app kill would lose.
         await expect(createExecutorOutboxSink(database.executor).enqueue(write())).rejects.toBeInstanceOf(OutboxDeclinedError);
         expect(onStorageFailure).toHaveBeenCalledTimes(1);
+    });
+
+    it("declines a write to the client's own queue when IndexedDB refuses to open and there is no localStorage", async () => {
+        vi.unstubAllGlobals();
+        vi.stubGlobal("window", globalThis);
+        vi.stubGlobal("navigator", { locks: memoryWebLocks() });
+        vi.stubGlobal("indexedDB", {
+            open: () => {
+                throw new DOMException("blocked", "SecurityError");
+            },
+        });
+
+        const onStorageFailure = vi.fn<(diagnostic: { code: string; mode: string }) => void>();
+        const { client } = makeClient({ encryption: { getKey: async () => generateKey() }, mutation: never });
+        const database = defineCollections(client, { users: { list: usersList } }, { onStorageFailure });
+
+        executors.push(database.executor);
+        await database.executor.waitForInit();
+
+        // A store handed to the executor makes it offline-capable, and a memory store would lose the write on app
+        // kill: the tab must not lead, so the sink declines and the client's own (sealed, durable) queue keeps it.
+        expect(database.executor.isOfflineEnabled).toBe(false);
+        await expect(createExecutorOutboxSink(database.executor).enqueue(write())).rejects.toBeInstanceOf(OutboxDeclinedError);
+        expect(onStorageFailure).toHaveBeenCalledTimes(1);
+        expect(onStorageFailure.mock.calls[0]![0]).toMatchObject({ code: "STORAGE_BLOCKED", mode: "online-only" });
     });
 
     it("never lets the executor's own probe pick plaintext localStorage after the wrapper found none", async () => {
