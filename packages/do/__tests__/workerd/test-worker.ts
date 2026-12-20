@@ -171,6 +171,14 @@ const feedStream = {
     },
 };
 
+/** The same declaration with `retain`: a topic that keeps its last few messages for a late or reconnecting subscriber. */
+const keptStream = {
+    ...feedStream,
+    retention: () => {
+        return { maxAgeMs: 60 * 60_000, maxMessages: 3 };
+    },
+};
+
 /**
  * A shard that declares live streams, the way the generated subclass does: `feed` is held from the start, and `late` is
  * imported on the first publish to it, as a lazy generated shard imports a stream's module (`loadLiveStream`).
@@ -196,7 +204,7 @@ class ConcreteLiveShard extends ShardDO {
     }
 
     protected override liveStreams() {
-        return { feed: feedStream, ...Object.fromEntries(this.loaded) };
+        return { feed: feedStream, kept: keptStream, ...Object.fromEntries(this.loaded) };
     }
 }
 
