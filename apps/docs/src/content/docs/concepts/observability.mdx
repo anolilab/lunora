@@ -1035,7 +1035,10 @@ only after `cooldownMs` (default one hour) while the breach lasts and nobody ack
 channel, not only a thrown error) is retried after 30 seconds, doubling up to 30 minutes, and parked after 8
 attempts. Delivery is at-least-once: when one of several channels refuses, the retry sends to all of them
 again. The webhook channel carries an `idempotency-key` header (shard, rule, subject, time and channel, each
-percent-encoded and joined with `:`) so a receiver can drop the repeat.
+percent-encoded and joined with `:`) so a receiver can drop the repeat. It is always sent as a `POST`, whatever
+method `lunora/notify.ts` defaults to. A webhook channel that names its own `url` receives only that header: the
+default `headers` configured in `lunora/notify.ts` belong to its default destination and are not sent to another
+one. A channel without a `url` goes to that default destination with its headers.
 
 The Studio's **Alerts** page (under Observability) lists the rules, the incidents they notified and the recent
 deliveries, and acknowledges, resolves or reopens an incident; the `lunora_get_alerts` tool gives an agent the

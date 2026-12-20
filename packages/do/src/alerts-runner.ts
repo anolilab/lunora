@@ -28,7 +28,13 @@ interface AlertNotifyReceipt {
 /** The slice of `ctx.notify` the tier sends through. */
 interface AlertNotifyLike {
     chat: (payload: { provider?: AlertChatProvider; text: string; to?: string }) => Promise<AlertNotifyReceipt>;
-    webhook: (payload: { body: unknown; headers?: Record<string, string>; url?: string }) => Promise<AlertNotifyReceipt>;
+    webhook: (payload: {
+        body: unknown;
+        headers?: Record<string, string>;
+        method?: string;
+        omitDefaultHeaders?: boolean;
+        url?: string;
+    }) => Promise<AlertNotifyReceipt>;
 }
 
 /** What the tier needs of the shard. Thunks, because the instance is built as a field initializer. */
@@ -49,13 +55,23 @@ interface AlertsRunnerHost {
     sql: () => SqlExec;
 }
 
+/** With the `u` flag a surrogate pair is one astral code point, so only an unpaired surrogate matches. */
+const LONE_SURROGATE = /(\p{Surrogate})/u;
+
 /**
- * Each part is percent-encoded: a rule name or subject can hold characters a header value cannot (anything above U+00FF
- * throws), and `:` stays the separator. A lone surrogate is a valid string that `encodeURIComponent` refuses, so it is
- * made well-formed first rather than failing every attempt for the rule.
+ * A part, percent-encoded: a rule name or subject can hold characters a header value cannot (anything above U+00FF
+ * throws), and `:` stays the separator. A lone surrogate is a valid string that `encodeURIComponent` refuses; it becomes
+ * `%uXXXX` (its code unit) rather than U+FFFD, so it stays distinct from a name that really holds U+FFFD, and `%` itself
+ * is always `%25`, so the escape cannot be forged.
  */
+const encodePart = (part: string): string =>
+    part
+        .split(LONE_SURROGATE)
+        .map((piece, index) => (index % 2 === 1 ? `%u${(piece.codePointAt(0) ?? 0).toString(16).toUpperCase()}` : encodeURIComponent(piece)))
+        .join("");
+
 const keyFor = (shard: string, firing: AlertFiring, channel: string): string =>
-    [shard, firing.ruleName, firing.subject, String(firing.firedAt), channel].map((part) => encodeURIComponent(part.toWellFormed())).join(":");
+    [shard, firing.ruleName, firing.subject, String(firing.firedAt), channel].map((part) => encodePart(part)).join(":");
 
 /** One send through a channel; a refused receipt becomes a thrown error so the outbox retries it. Only a webhook carries the key, so only it computes one. */
 const sendThrough = async (notify: AlertNotifyLike, channel: AlertChannel, firing: AlertFiring, channelName: string, shard: string): Promise<void> => {
@@ -69,7 +85,11 @@ const sendThrough = async (notify: AlertNotifyLike, channel: AlertChannel, firin
             : await notify.webhook({
                   body: { ...firing, shard },
                   headers: { "idempotency-key": keyFor(shard, firing, channelName) },
-                  ...(channel.url === undefined ? {} : { url: channel.url }),
+                  // The firing is the body: a notify default of GET or HEAD would drop it and still answer success.
+                  method: "POST",
+                  // The notify config's default headers are the credentials for its own default destination. A url the alert
+                  // declares is a different recipient, so it gets only what the alert itself sets.
+                  ...(channel.url === undefined ? {} : { omitDefaultHeaders: true, url: channel.url }),
               });
 
     if (!receipt.successful) {

@@ -262,6 +262,60 @@ describe("alerts alarm tier", () => {
         });
     });
 
+    it("never lets a webhook channel that names its own url inherit the notify config's default headers", async () => {
+        expect.assertions(3);
+
+        const { notify, webhook } = notifyFake();
+        const runner = makeRunner(definition([errorRate], { pager: { kind: "webhook", url: "https://example.test/hook" } }), notify);
+
+        failedCalls();
+        clock = T0 + MINUTE;
+        await runner.poll();
+
+        expect(webhook).toHaveBeenCalledTimes(1);
+        expect(webhook.mock.calls[0]?.[0]).toMatchObject({ omitDefaultHeaders: true, url: "https://example.test/hook" });
+        // The alert never reaches a secret: it signs nothing and carries no header but its own key.
+        expect(Object.keys(webhook.mock.calls[0]?.[0].headers ?? {})).toStrictEqual(["idempotency-key"]);
+    });
+
+    it("sends a webhook channel without a url to the notify default, headers and all, as a POST", async () => {
+        expect.assertions(2);
+
+        const { notify, webhook } = notifyFake();
+        const runner = makeRunner(definition([errorRate], { pager: { kind: "webhook" } }), notify);
+
+        failedCalls();
+        clock = T0 + MINUTE;
+        await runner.poll();
+
+        // The notify default destination and its headers are one pair; only a destination the alert names itself is cut off from them.
+        expect(webhook.mock.calls[0]?.[0]).not.toHaveProperty("omitDefaultHeaders");
+        // A notify default of GET or HEAD would drop the firing's body and still report success.
+        expect(webhook.mock.calls[0]?.[0]).toMatchObject({ method: "POST" });
+    });
+
+    it("gives two channels whose names differ only by a lone surrogate and U+FFFD different idempotency keys", async () => {
+        expect.assertions(2);
+
+        const { notify, webhook } = notifyFake();
+        const runner = makeRunner(
+            definition([errorRate], {
+                "a\uD800": { kind: "webhook", url: "https://example.test/one" },
+                "a\uFFFD": { kind: "webhook", url: "https://example.test/two" },
+            }),
+            notify,
+        );
+
+        failedCalls();
+        clock = T0 + MINUTE;
+        await runner.poll();
+
+        const keys = webhook.mock.calls.map((call) => call[0].headers?.["idempotency-key"]);
+
+        expect(keys).toHaveLength(2);
+        expect(new Set(keys).size).toBe(2);
+    });
+
     it("keeps a webhook idempotency key a valid header value when a rule name has non-latin1 characters", async () => {
         expect.assertions(3);
 
@@ -361,7 +415,8 @@ describe("alerts alarm tier", () => {
         clock = T0 + MINUTE;
 
         await expect(runner.poll()).resolves.toBeUndefined();
-        expect(webhook.mock.calls[0]?.[0].headers?.["idempotency-key"]).toBe(`shard-a:spike-%EF%BF%BD:*:${String(clock)}:pager`);
+        // A lone surrogate keeps its own code unit, so it cannot collide with the replacement character a real U+FFFD encodes to.
+        expect(webhook.mock.calls[0]?.[0].headers?.["idempotency-key"]).toBe(`shard-a:spike-%uD800:*:${String(clock)}:pager`);
     });
 
     it("evaluates a latency rule before the samples that armed it leave a minimum-length window", async () => {
