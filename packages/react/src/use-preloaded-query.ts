@@ -2,10 +2,11 @@
 
 import type { FunctionReference, Preloaded, SubscriptionErrorCallback } from "@lunora/client";
 import { useQuery as useTanStackQuery } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { getSubscriptionRegistry, lunoraQueryKey, serializeQueryKey } from "./cache";
 import { useLunora, useLunoraClientSwapped, useLunoraQueryClient } from "./lunora-provider";
+import useLatestCallback from "./use-latest-callback";
 
 /**
  * Hydrate a query from a {@link Preloaded} token produced by `preloadQuery`
@@ -41,17 +42,8 @@ const usePreloadedQuery = function <T>(preloaded: Preloaded<T>, options: { onErr
     const queryClient = useLunoraQueryClient();
 
     // The attach effect keys on the serialized query key, so an inline `onError`
-    // must not change its identity — register a stable wrapper and read the
-    // latest handler through a ref (the same shape `useQuery` uses).
-    const onErrorRef = useRef(options.onError);
-
-    useEffect(() => {
-        onErrorRef.current = options.onError;
-    });
-
-    const stableOnError = useCallback<SubscriptionErrorCallback>((error) => {
-        onErrorRef.current?.(error);
-    }, []);
+    // must not change its identity.
+    const stableOnError = useLatestCallback(options.onError);
 
     // Read from the client itself, not counted per instance or per registry: a
     // component that mounts (or remounts) after a user switch must see the
