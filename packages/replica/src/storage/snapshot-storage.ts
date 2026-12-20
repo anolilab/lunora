@@ -72,6 +72,9 @@ const createSnapshotStorage = (options: { engine: SnapshotEngine; store: ByteSto
             let ended = false;
             let writing: Promise<void> | undefined;
 
+            // Read again after an await: `setWriter` may have run while a write was in flight.
+            const stillWriter = (): boolean => writer;
+
             // One write in flight at a time; changes that land meanwhile ride the next lap, so a burst of frames is one
             // write of the final state and the store never sees two writes of one name overlap.
             const drain = async (): Promise<void> => {
@@ -85,9 +88,13 @@ const createSnapshotStorage = (options: { engine: SnapshotEngine; store: ByteSto
                         // A retry that lands supersedes an earlier failure: `flush` and `close` report the last attempt.
                         failure = undefined;
                     } catch (error) {
-                        // Kept for `flush` to report; the next change retries, a persistent failure does not spin.
-                        dirty = true;
-                        failure = error instanceof Error ? error : new Error(String(error));
+                        // A write that fails after the lead moved on is not this session's to report or retry: it was demoted
+                        // while the write was in flight, and the new leader persists its own copy.
+                        if (stillWriter()) {
+                            // Kept for `flush` to report; the next change retries, a persistent failure does not spin.
+                            dirty = true;
+                            failure = error instanceof Error ? error : new Error(String(error));
+                        }
 
                         return;
                     }

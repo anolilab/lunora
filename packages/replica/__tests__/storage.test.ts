@@ -917,6 +917,34 @@ describe("snapshot storage flush", () => {
         await expect(session.flush()).resolves.toBeUndefined();
     });
 
+    it("discards a write that fails after the session was demoted while it was in flight", async () => {
+        expect.assertions(3);
+
+        const inner = memoryByteStore();
+        const write = vi.spyOn(inner, "write");
+        const session = await createSnapshotStorage({ engine: createSqlJsEngine(SQL), store: inner }).open("subj:a");
+
+        await session.flush();
+
+        const writesBefore = write.mock.calls.length;
+        const disk = Promise.withResolvers<undefined>();
+
+        write.mockImplementationOnce(async () => disk.promise);
+        session.mirror.applyDiff(todos("1"));
+
+        // One turn lets the scheduled write start; it is still pending when the lead moves to another tab.
+        await Promise.resolve();
+
+        expect(write).toHaveBeenCalledTimes(writesBefore + 1);
+
+        session.setWriter(false);
+        disk.reject(new Error("disk full"));
+
+        // The failure belongs to a write this session no longer owes, and no later flush replays it.
+        await expect(session.flush()).resolves.toBeUndefined();
+        await expect(session.flush()).resolves.toBeUndefined();
+    });
+
     it("resolves for a session that is not the writer, which issues no write", async () => {
         expect.assertions(2);
 
