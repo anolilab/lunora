@@ -17,7 +17,10 @@
  * read-only by default — the write tools are exposed only when `allowWrites`
  * (or the `LUNORA_MCP_ALLOW_WRITES` env) is set, and every run tool is
  * allowlisted against the deployment's discovered public functions. Past that
- * gate the two write tools run a two-step confirmation handshake: the first
+ * gate every write is confirmed, one of two ways. Over stdio, to a client that
+ * supports MCP elicitation, the server asks the person directly and runs the
+ * write only if they accept. Otherwise (a client without elicitation, and every
+ * stateless HTTP handler) the two write tools run a two-step handshake: the first
  * call writes nothing and returns the proposed action plus a self-verifying
  * `actionDigest`, and only a second call carrying `confirmed: true` and that
  * digest executes (see `./write-confirmation`). It can also
@@ -39,7 +42,7 @@ export type { CallAgentToolOptions, McpAgentExposure } from "./agent-tools";
 export { AGENT_RUN_INPUT_SCHEMA, AGENT_STATUS_TOOL_NAME, agentToolDefinitions, callAgentTool, parseAgentsEnv } from "./agent-tools";
 export type { AuthedMcpFetchHandlerOptions, AuthedMcpServerOptions, McpAccessTokenClaims, McpAuthProtect } from "./authed-http";
 export { createAuthedMcpFetchHandler, mcpTokenScopes } from "./authed-http";
-export type { McpServerInfo, McpTool } from "./compose";
+export type { McpServerInfo, McpTool, McpToolContext } from "./compose";
 export { createToolServer } from "./compose";
 export type { FunctionMcpServerOptions } from "./function-server";
 export { createFunctionMcpServer } from "./function-server";
@@ -64,3 +67,4 @@ export { createLunoraMcpServer } from "./server";
 export { default as connectStdio } from "./stdio";
 export type { ToolDefinition, ToolInputSchema, ToolOutputSchema, ToolResult } from "./tools";
 export { callTool, OBSERVABILITY_TOOL_DEFINITIONS, READ_ONLY_TOOL_DEFINITIONS, toolDefinitions, WRITE_TOOL_DEFINITIONS } from "./tools";
+export type { HumanApproval } from "./write-confirmation";

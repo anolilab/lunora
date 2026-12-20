@@ -111,4 +111,29 @@ describe("schemaIrToSnapshot", () => {
 
         expect(snapshot.tables["posts"]?.columns["title"]?.nullable).toBe(true);
     });
+
+    it("carries a declared table and column rename into the snapshot, including through `v.optional`", () => {
+        expect.assertions(3);
+
+        const ir = schema({
+            body: { column: { notNull: true, renamedFrom: "text" }, kind: "string" },
+            note: { inner: { column: { notNull: true, renamedFrom: "memo" }, kind: "string" }, kind: "optional" },
+            title: field("string", { notNull: true }),
+        });
+        const [only] = ir.tables;
+        const snapshot = schemaIrToSnapshot({ ...ir, tables: [{ ...only!, renamedFrom: "articles" }] });
+
+        expect(snapshot.tables["posts"]?.renamedFrom).toBe("articles");
+        expect(snapshot.tables["posts"]?.columns["body"]?.renamedFrom).toBe("text");
+        expect(snapshot.tables["posts"]?.columns["note"]?.renamedFrom).toBe("memo");
+    });
+
+    it("leaves a table and columns that declare no rename without the key, so an old snapshot stays byte-identical", () => {
+        expect.assertions(2);
+
+        const snapshot = schemaIrToSnapshot(schema({ title: field("string", { notNull: true }) }));
+
+        expect(snapshot.tables["posts"]).not.toHaveProperty("renamedFrom");
+        expect(snapshot.tables["posts"]?.columns["title"]).not.toHaveProperty("renamedFrom");
+    });
 });

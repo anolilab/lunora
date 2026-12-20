@@ -5,6 +5,7 @@ import { MAX_BATCH_ENTRIES } from "../../../shared/batch-wire";
 import type { AsyncStorageLike } from "../src/async-storage-persistence";
 import { createAsyncStoragePersistence } from "../src/async-storage-persistence";
 import { isConflictError } from "../src/errors";
+import type { MutationSettledEvent } from "../src/lunora-client";
 import { LunoraClient } from "../src/lunora-client";
 import { createIndexedDbQueryCache, queryCacheKey } from "../src/query-cache";
 import type { FunctionReference } from "../src/types";
@@ -1075,6 +1076,49 @@ describe("offline lifecycle (e2e)", () => {
         // The stale-version write is NOT replayed against the new schema...
         expect(fetchMock).not.toHaveBeenCalled();
         // ...and is purged from durable storage.
+        await expect(createAsyncStoragePersistence({ storage }).load()).resolves.toEqual([]);
+
+        client.close();
+    });
+
+    it("9b. reports each write dropped for a stale schema version on onMutationSettled", async () => {
+        expect.assertions(8);
+
+        vi.useFakeTimers();
+
+        const storage = createFakeAsyncStorage();
+        const persistence = createAsyncStoragePersistence({ storage });
+
+        await persistence.append({ args: { title: "one" }, clientId: "c-old", functionPath: "posts:create", id: "m1", identity: null, version: "v1" });
+        // Stamped by a NEWER build than this one: a downgrade drops writes too.
+        await persistence.append({ args: { title: "two" }, functionPath: "posts:update", id: "m2", identity: null, version: "v3" });
+
+        const fetchMock = vi.fn<typeof fetch>(async () => jsonResponse({ result: { id: "m1" } }));
+
+        const client = new LunoraClient({
+            fetch: fetchMock,
+            heartbeatIntervalMs: 0,
+            persistence: createAsyncStoragePersistence({ storage }),
+            persistenceVersion: "v2",
+            reconnect: { initialDelayMs: 10, jitter: false, maxDelayMs: 10 },
+            url: "https://app.example",
+            WebSocket: createMockWebSocket(),
+        });
+        const events: MutationSettledEvent[] = [];
+
+        client.onMutationSettled((event) => {
+            events.push(event);
+        });
+
+        await vi.runAllTimersAsync();
+
+        expect(events.map((event) => event.id)).toStrictEqual(["m1", "m2"]);
+        expect(events.map((event) => event.status)).toStrictEqual(["rejected", "rejected"]);
+        expect(events.map((event) => event.code)).toStrictEqual(["OFFLINE_VERSION_STALE", "OFFLINE_VERSION_STALE"]);
+        expect(events.map((event) => event.functionPath)).toStrictEqual(["posts:create", "posts:update"]);
+        expect(events.every((event) => !event.hadAwaiter)).toBe(true);
+        expect(events[0]?.args).toStrictEqual({ title: "one" });
+        expect(fetchMock).not.toHaveBeenCalled();
         await expect(createAsyncStoragePersistence({ storage }).load()).resolves.toEqual([]);
 
         client.close();

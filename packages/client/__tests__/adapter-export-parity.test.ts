@@ -266,6 +266,13 @@ const REQUIRED_SURFACE: Record<string, Record<AdapterName, Requirement>> = {
         svelte: { name: "query" },
         vue: { name: "useQuery" },
     },
+    queryProvenance: {
+        angular: { name: "liveQueryProvenance" },
+        react: { name: "useQueryProvenance" },
+        solid: { name: "createQueryProvenance" },
+        svelte: { name: "queryProvenance" },
+        vue: { name: "useQueryProvenance" },
+    },
     rateLimit: {
         angular: { name: "rateLimit" },
         react: { name: "useRateLimit" },

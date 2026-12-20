@@ -1,7 +1,6 @@
 import type { Provider, WebhookPayload } from "@visulima/notification";
 
-import { constantTimeEqual } from "../../../shared/constant-time-equal";
-import { signSiblingBody } from "../../../shared/relay-signature";
+import { signWebhookBody } from "../../../shared/webhook-signature";
 import { DestinationError, destinationHash, destinationIdentity, guardedRequest, serialiseBody } from "./destination";
 
 /** Outbound webhooks wired into `ctx.notify.webhook`. */
@@ -46,8 +45,6 @@ interface LunoraWebhookPayload extends WebhookPayload {
 /** The id the engine reports for every webhook send. */
 const WEBHOOK_PROVIDER_ID = "lunora-webhook";
 
-const DIGITS_PATTERN = /^\d+$/u;
-
 /** The methods a webhook may use; `fetch` refuses the rest, and that refusal is the caller's, not the destination's. */
 const WEBHOOK_METHODS = new Set(["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"]);
 
@@ -56,66 +53,6 @@ const bodylessMethods = new Set(["GET", "HEAD"]);
 /** Header names lowercased, so a send's `Content-Type` replaces the default `content-type` instead of joining it. */
 const lowercaseKeys = (headers: Record<string, string> | undefined): Record<string, string> =>
     Object.fromEntries(Object.entries(headers ?? {}).map(([name, value]) => [name.toLowerCase(), value]));
-
-/** The `t=<ts>,v1=<hex>` value signing `body` at `timestamp` (unix seconds). */
-const signWebhookBody = async (secret: string, body: string, timestamp: number): Promise<string> =>
-    `t=${String(timestamp)},v1=${await signSiblingBody(secret, `${String(timestamp)}.${body}`)}`;
-
-/** Options for {@link verifyWebhookSignature}. */
-interface VerifyWebhookSignatureOptions {
-    /** The current time in ms (default `Date.now()`); a test passes its own. */
-    now?: number;
-    /** How far the signed timestamp may be from now, either way, in seconds (default 300). */
-    toleranceSeconds?: number;
-}
-
-/**
- * Check the signature header of a webhook that was sent with a `secret`. Pass the request body exactly as it
- * arrived: re-serialised JSON signs differently. A timestamp outside the tolerance is refused, so a captured
- * request cannot be replayed later. The comparison is constant-time, and a header carrying several `v1`
- * values (a secret being rotated) passes when any one matches.
- * @param secret the secret the sender signed with.
- * @param body the raw request body.
- * @param header the value of the signature header.
- */
-const verifyWebhookSignature = async (
-    secret: string,
-    body: string,
-    header: string | null | undefined,
-    options: VerifyWebhookSignatureOptions = {},
-): Promise<boolean> => {
-    if (header === null || header === undefined) {
-        return false;
-    }
-
-    let timestamp: number | undefined;
-    const signatures: string[] = [];
-
-    for (const part of header.split(",")) {
-        const separator = part.indexOf("=");
-        const name = part.slice(0, separator).trim();
-        const value = part.slice(separator + 1).trim();
-
-        if (name === "t" && timestamp === undefined && DIGITS_PATTERN.test(value)) {
-            timestamp = Number(value);
-        } else if (name === "v1") {
-            signatures.push(value.toLowerCase());
-        }
-    }
-
-    if (timestamp === undefined || signatures.length === 0) {
-        return false;
-    }
-
-    if (Math.abs((options.now ?? Date.now()) / 1000 - timestamp) > (options.toleranceSeconds ?? 300)) {
-        return false;
-    }
-
-    const expected = await signSiblingBody(secret, `${String(timestamp)}.${body}`);
-
-    // Every candidate is compared, so which one matched (or that none did) is not visible in the timing.
-    return signatures.map((signature) => constantTimeEqual(signature, expected)).some(Boolean);
-};
 
 const destinationOf = (config: WebhookConfig, payload: LunoraWebhookPayload): string | undefined => payload.url ?? config.url;
 
@@ -193,5 +130,7 @@ const webhookProvider = (config: WebhookConfig): Provider<unknown, WebhookPayloa
     };
 };
 
-export type { LunoraWebhookPayload, VerifyWebhookSignatureOptions, WebhookConfig };
-export { verifyWebhookSignature, WEBHOOK_PROVIDER_ID, webhookBreakerKey, webhookProvider };
+export type { LunoraWebhookPayload, WebhookConfig };
+export type { VerifyWebhookSignatureOptions } from "../../../shared/webhook-signature";
+export { verifyWebhookSignature } from "../../../shared/webhook-signature";
+export { WEBHOOK_PROVIDER_ID, webhookBreakerKey, webhookProvider };

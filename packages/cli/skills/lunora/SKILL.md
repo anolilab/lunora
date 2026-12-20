@@ -168,13 +168,19 @@ see this?" is yes.
 - `LUNORA_MCP_ALLOW_AGENTS` (with `LUNORA_MCP_AGENTS="name:description;…"`) →
   the `agent_<name>` tools and `lunora_agent_status`.
 
-Writes are a two-step handshake. The first `lunora_run_mutation` /
-`lunora_run_action` call does not execute; it returns `status:
-"action_required"` with `proposedAction`, an `actionDigest`, and an `expiresAt`
-ten minutes out. The client shows that to a human, then repeats the call with
-identical `functionPath`, `args` and `shardKey` plus `confirmed: true` and the
-digest. Any edit needs a fresh proposal, and an expired digest is refused. The
-digest proves the write that runs is the one proposed; it does not prove a human
-saw it, so enabling writes means trusting the client to ask.
+Every write is confirmed. Over stdio, when the client supports MCP elicitation,
+the server asks the person directly: the call returns when they answer, runs only
+on accept, and ignores `confirmed` and `actionDigest`. A decline or cancel is a
+refusal; do not retry it unless the person asks again.
+
+Otherwise (a client without elicitation, and every HTTP endpoint) writes are a
+two-step handshake. The first `lunora_run_mutation` / `lunora_run_action` call
+does not execute; it returns `status: "action_required"` with `proposedAction`,
+an `actionDigest`, and an `expiresAt` ten minutes out. The client shows that to a
+human, then repeats the call with identical `functionPath`, `args` and `shardKey`
+plus `confirmed: true` and the digest. Any edit needs a fresh proposal, and an
+expired digest is refused. The digest proves the write that runs is the one
+proposed; it does not prove a human saw it, so enabling writes means trusting the
+client to ask.
 
 <!-- END lunora-managed: `lunora rules install` rewrites everything above this line. Put your own notes below it. -->

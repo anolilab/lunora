@@ -44,6 +44,8 @@ export type { HydratePreloadedOptions, HydratePreloadedResult } from "./hydrate-
 export { hydratePreloaded } from "./hydrate-preloaded";
 export type { LiveQueryOptions } from "./live-query";
 export { liveQuery } from "./live-query";
+export type { LiveQueryProvenanceOptions } from "./live-query-provenance";
+export { liveQueryProvenance } from "./live-query-provenance";
 export type { LiveTopicOptions } from "./live-topic";
 export { liveTopic } from "./live-topic";
 export type { MutateOptions } from "./mutate";
@@ -74,6 +76,7 @@ export type {
     LunoraClientOptions,
     MutationCallOptions,
     Preloaded,
+    QueryProvenance,
     ReturnOf,
     SubscriptionError,
     Unsubscribe,

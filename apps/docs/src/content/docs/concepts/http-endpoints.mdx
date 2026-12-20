@@ -165,6 +165,21 @@ For Server-Sent Events, swap the terminal `.handler()` for `.stream()`. The
 handler is then an async generator whose yielded chunks become SSE `data:`
 frames, with the client's disconnect wired through to an `AbortSignal`.
 
+While the handler is working, the route writes a `:ka` comment every 25 seconds.
+It carries no `id:` or `data:`, so it never reaches a consumer as a chunk and a
+resumed stream's `Last-Event-ID` never moves because of it. A handler can stay
+silent for as long as it needs to, and the client can still tell that apart from
+a connection that died.
+
+`client.httpStream` and `useHttpStream` use that to bound silence. A connection that
+delivers nothing, keepalive comments included, for `idleTimeoutMs` (75 seconds by
+default) fails with `STREAM_IDLE`. Its `data.retryable` is `true`, and a server's
+own failure arrives as an `event: error` frame with the code the handler threw
+instead. The standalone `httpStream` also takes `reconnect: true`, which reopens a stalled
+stream and replays the last id; the client method and the hook do not, so a failed hook
+stays in `error` until its arguments change or it remounts. Pass `idleTimeoutMs: 0` to
+turn the bound off for a route behind a proxy that does not forward comment frames.
+
 ## How routes mount in the worker
 
 `httpRouter()` pre-wires a middleware that lifts the runtime-injected request

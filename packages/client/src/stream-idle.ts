@@ -19,7 +19,8 @@ const readOrIdle = async <T>(reader: ReadableStreamDefaultReader<T>, idleMs: num
         idleMs,
         undefined,
         async () => reader.read(),
-        () => new LunoraError("STREAM_IDLE", `stream received nothing for ${idleMs.toString()}ms`),
+        // `retryable` is what tells a stalled connection from the server's own verdict: a reopen may succeed.
+        () => new LunoraError("STREAM_IDLE", `stream received nothing for ${idleMs.toString()}ms`, { data: { retryable: true } }),
     );
 };
 

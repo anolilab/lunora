@@ -973,8 +973,11 @@ describe("claims change and follower tabs", () => {
         vi.useRealTimers();
     });
 
-    /** A leader whose reauth is answered with a claims change; `subscribed` says whether it still holds the subscription when that happens. */
-    const retiredClaimsBroadcasts = async (subscribed: boolean): Promise<[key: string, data: unknown][]> => {
+    /**
+     * A leader whose reauth is answered with a claims change; `subscribed` says whether it still holds the subscription when that happens.
+     * Each broadcast is returned as its key, its data and its `blank` marker.
+     */
+    const retiredClaimsBroadcasts = async (subscribed: boolean): Promise<[key: string, data: unknown, blank: unknown][]> => {
         vi.spyOn(TabCoordinator.prototype, "isLeader").mockReturnValue(true);
 
         const broadcast = vi.spyOn(TabCoordinator.prototype, "broadcastSubscriptionData").mockImplementation(() => undefined);
@@ -1010,19 +1013,20 @@ describe("claims change and follower tabs", () => {
         await vi.advanceTimersByTimeAsync(30_000);
         client.close();
 
-        return broadcast.mock.calls.map(([key, data]) => [key, data]);
+        return broadcast.mock.calls.map(([key, data, , , , , blank]) => [key, data, blank]);
     };
 
     it("tells follower tabs to drop the values read under the old claims, so a refused query leaves them nothing", async () => {
-        expect.assertions(3);
+        expect.assertions(4);
 
         const calls = await retiredClaimsBroadcasts(true);
 
-        // The retirement frame, then a blank for the subscription with no cursor: followers commit it as the value, and the
-        // leader's reseed refills it.
+        // The retirement frame, then a blank for the subscription, marked as one: followers withdraw the value without
+        // confirming it, and the leader's reseed refills it.
         expect(calls).toHaveLength(2);
-        expect(calls[0]).toStrictEqual([RETIRED_CLAIMS_KEY, undefined]);
+        expect(calls[0]?.slice(0, 2)).toStrictEqual([RETIRED_CLAIMS_KEY, undefined]);
         expect(calls[1]?.[1]).toBeUndefined();
+        expect(calls[1]?.[2]).toBe(true);
     });
 
     it("sends the retirement frame although the leader holds no subscription any more", async () => {

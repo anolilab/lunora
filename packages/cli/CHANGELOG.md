@@ -1,3 +1,7 @@
+## @lunora/cli [1.0.0-alpha.548](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.547...@lunora/cli@1.0.0-alpha.548) (2026-12-20)
+
+- feat(mcp): ask the person through the client to approve a write (#1983)
+
 ## @lunora/cli [1.0.0-alpha.547](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.546...@lunora/cli@1.0.0-alpha.547) (2026-12-19)
 
 - fix(cli)!: fail a deploy whose _headers or _redirects is over Cloudflare's limits (#1971)
