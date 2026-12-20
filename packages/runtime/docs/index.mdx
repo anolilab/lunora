@@ -1044,7 +1044,11 @@ a list). A custom `headers` entry never overrides it. A receiver must deduplicat
 filter, or removing it, therefore reads as a new delivery for the cursor it resends.
 A batch where nothing matches sends no request and counts as acknowledged, so the
 cursor still moves past the filtered-out changes (they still count in the tap's
-`delivered` total). An empty list throws. A change
+`delivered` total). That is the point of a filter, but it means a `filter.tables`
+entry that matches no table acknowledges every batch and moves the cursor past rows
+that were never sent. `lunora codegen` therefore fails when a `webhookExportSink`'s
+literal `filter.tables` names a table the schema does not declare (a list built
+elsewhere is not checked). An empty list throws. A change
 whose op the tap does not recognise (reported as `upsert`) matches when `insert`
 or `update` is listed.
 

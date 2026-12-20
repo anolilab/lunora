@@ -481,6 +481,25 @@ export default defineSchema({
             expect(() => runCodegen({ projectRoot: workdir, wranglerQueueProducers: [] })).toThrow(/table "people", which the schema does not declare/u);
         });
 
+        it("rejects a webhook export sink whose filter names a table the schema does not declare, and accepts one it does", () => {
+            expect.assertions(2);
+
+            const sink = (table: string) => `
+                import { webhookExportSink } from "@lunora/runtime";
+                export const hook = webhookExportSink({ filter: { tables: ["${table}"] }, name: "hook", url: "https://r.example/in" });
+            `;
+
+            writeFileSync(join(workdir, "lunora", "sinks.ts"), sink("user"));
+
+            expect(() => runCodegen({ projectRoot: workdir, wranglerQueueProducers: [] })).toThrow(
+                /filters on table "user", which the schema does not declare/u,
+            );
+
+            writeFileSync(join(workdir, "lunora", "sinks.ts"), sink("users"));
+
+            expect(() => runCodegen({ projectRoot: workdir, wranglerQueueProducers: [] })).not.toThrow();
+        });
+
         it("does not reject a mask() on a column that comes from a spread field map", () => {
             expect.assertions(1);
 
