@@ -1715,6 +1715,26 @@ describe("connectLiveStream retained topics", () => {
         live.close();
     });
 
+    it("keeps a position of zero, so a drop followed by expiry of the first missed messages still reports a gap", async () => {
+        expect.assertions(1);
+
+        const { resubscribe } = await resubscribed((stream) => {
+            stream.send(positionFrame("synced", "feed", 0));
+        });
+
+        expect(resubscribe).toEqual({ action: "subscribe", connectionId: "c2", since: 0, subscriptionId: "s1", topic: "feed" });
+    });
+
+    it("keeps a gap's position of zero too", async () => {
+        expect.assertions(1);
+
+        const { resubscribe } = await resubscribed((stream) => {
+            stream.send(positionFrame("gap", "feed", 0));
+        });
+
+        expect(resubscribe).toMatchObject({ since: 0 });
+    });
+
     it("sends no cursor, and delivers as before, for a topic that keeps nothing", async () => {
         expect.assertions(3);
 

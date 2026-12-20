@@ -397,15 +397,11 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
         }
 
         if (gap) {
-            // Continue from where the topic is now, not from where this stream last was.
-            if (latest > 0) {
-                cursors.set(topic, latest);
-            } else {
-                cursors.delete(topic);
-            }
-
+            // Continue from where the topic is now, not from where this stream last was. Zero is a position too: a topic that
+            // is empty now still reports a gap to a cursor taken before its first messages expired.
+            cursors.set(topic, latest);
             dispatchGap(topic);
-        } else if (latest > (cursors.get(topic) ?? 0)) {
+        } else if (latest > (cursors.get(topic) ?? -1)) {
             // A quiet topic still hands over its position, so a later drop is measured against it.
             cursors.set(topic, latest);
         }
