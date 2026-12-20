@@ -265,6 +265,22 @@ describe("encrypted durable outbox", () => {
         await expect(adapter.get("tx:1")).resolves.toBe(JSON.stringify({ metadata: {} }));
     });
 
+    it("does not report a write as dropped when its row could not be deleted", async () => {
+        const written = createEncryptedOutboxStorage({ encryption: { getKey: async () => generateKey() }, onUnreadable: () => undefined }).storage;
+        const onUnreadable = vi.fn<(storageKey: string) => void>();
+        const reader = createEncryptedOutboxStorage({ encryption: { getKey: async () => generateKey() }, onUnreadable }).storage;
+
+        await written.set("tx:1", JSON.stringify({ metadata: {} }));
+        await reader.keys();
+
+        // The adapters swallow some storage failures themselves, so the row simply stays.
+        vi.stubGlobal("localStorage", { ...storage, removeItem: () => undefined });
+
+        await expect(reader.get("tx:1")).resolves.toBeNull();
+        expect(onUnreadable).not.toHaveBeenCalled();
+        expect(storedRows()).toHaveLength(1);
+    });
+
     it.each([
         [
             "tampered ciphertext",

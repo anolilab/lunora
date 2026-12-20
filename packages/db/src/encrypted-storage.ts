@@ -213,6 +213,14 @@ const createEncryptedOutboxStorage = (hooks: EncryptedStorageHooks): EncryptedOu
                 }
 
                 await target.delete(key).catch(() => undefined);
+
+                // The adapters swallow some storage failures themselves, so the deletion is checked by reading
+                // the row back. One that is still there is not a drop: it stays for the next boot to try again.
+                if ((await target.get(key).catch(() => raw)) !== null) {
+                    // eslint-disable-next-line unicorn/no-null -- an unreadable row is reported absent, as the contract spells it
+                    return null;
+                }
+
                 hooks.onUnreadable(key);
 
                 // eslint-disable-next-line unicorn/no-null -- an unreadable row is reported absent, as the contract spells it
