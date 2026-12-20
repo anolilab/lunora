@@ -1685,7 +1685,7 @@ describe("connectLiveStream retained topics", () => {
     });
 
     it("tells each gap listener once, even when one releases its handle and follows the topic again", async () => {
-        expect.assertions(2);
+        expect.hasAssertions();
 
         const { controls, fetchImpl, streams } = setup();
         const live = connectLiveStream("https://x/live/posts/connect", { fetch: fetchImpl });
@@ -1713,10 +1713,14 @@ describe("connectLiveStream retained topics", () => {
         follow();
         await flush();
         streams[0]?.send(positionFrame("gap", "feed", 20));
+
+        // The re-follow is the milestone: how many microtask turns reach it differs between Node versions.
+        await vi.waitFor(() => {
+            expect(controls.filter((call) => call.action === "subscribe")).toHaveLength(2);
+        });
         await flush();
 
         expect(calls).toBe(1);
-        expect(controls.filter((call) => call.action === "subscribe")).toHaveLength(2);
 
         live.close();
     });
