@@ -1,3 +1,7 @@
+## @lunora/notify [1.0.0-alpha.119](https://github.com/anolilab/lunora/compare/@lunora/notify@1.0.0-alpha.118...@lunora/notify@1.0.0-alpha.119) (2026-12-20)
+
+- feat(runtime): sign and filter webhook export sink deliveries (#1975)
+
 ## @lunora/notify [1.0.0-alpha.118](https://github.com/anolilab/lunora/compare/@lunora/notify@1.0.0-alpha.117...@lunora/notify@1.0.0-alpha.118) (2026-12-06)
 
 - fix(notify): keep each receipt's reason when one payload is sent twice at once (#1864)

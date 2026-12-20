@@ -1,3 +1,7 @@
+## @lunora/mcp [1.0.0-alpha.300](https://github.com/anolilab/lunora/compare/@lunora/mcp@1.0.0-alpha.299...@lunora/mcp@1.0.0-alpha.300) (2026-12-20)
+
+- feat(mcp): ask the person through the client to approve a write (#1983)
+
 ## @lunora/mcp [1.0.0-alpha.299](https://github.com/anolilab/lunora/compare/@lunora/mcp@1.0.0-alpha.298...@lunora/mcp@1.0.0-alpha.299) (2026-12-17)
 
 - fix(do): run a client's mutations on a shard in the order it sent them (#1923)
