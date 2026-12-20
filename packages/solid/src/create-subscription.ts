@@ -40,7 +40,6 @@ const createSubscription = <F extends FunctionReference, S extends QuerySource =
     const [error, setError] = createSignal<Error | undefined>(undefined);
 
     const resolveArgs = typeof args === "function" ? (args as Accessor<ArgsOf<F> | "skip">) : () => args;
-
     const sourced = withSource(client, function_, options, data);
 
     trackedArgsEffect(resolveArgs, (currentArgs) => {

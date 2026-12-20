@@ -86,6 +86,8 @@ export const createQuery = <F extends FunctionReference, S extends QuerySource =
 
     const resolveArgs = (): ArgsOf<F> | "skip" => (typeof args === "function" ? (args as Accessor<ArgsOf<F> | "skip">)() : args);
 
+    const sourced = withSource(client, function_, options, value);
+
     // `trackedArgsEffect(resolveArgs, …)` re-runs the body whenever the args'
     // CONTENT changes, tearing down the previous subscription (the returned
     // disposer) before opening the next. A static (non-accessor) `args` resolves
@@ -94,8 +96,6 @@ export const createQuery = <F extends FunctionReference, S extends QuerySource =
     // cleanup are owned by the shared `@lunora/client/query` state machine; this
     // binds it to a Solid signal. The `() => …` setter forms keep Solid from
     // mistaking a function-valued server result for an updater.
-    const sourced = withSource(client, function_, options, value);
-
     trackedArgsEffect(resolveArgs, (current) => {
         // The previous args' value must not render under the new args until the
         // new subscription's first frame lands.

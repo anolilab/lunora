@@ -345,7 +345,7 @@ class ClientReplica {
         await this.#chain;
     }
 
-    /** The mirror of the open session, once it is the identity the client holds now's. */
+    /** The mirror of the open session, once that session serves the identity the client holds now. */
     #readableMirror(): LocalMirror {
         // First: the failure on record belongs to an identity, and the client may hold another one by now.
         this.reconcile();

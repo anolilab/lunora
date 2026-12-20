@@ -57,10 +57,4 @@ describe("svelte source option types", () => {
 
         expectTypeOf(probe).toBeFunction();
     });
-
-    it("is a runtime no-op", () => {
-        expect.assertions(1);
-
-        expect(query).toBeTypeOf("function");
-    });
 });

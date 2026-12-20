@@ -246,7 +246,6 @@ export interface SubscriptionState {
      * until the first epoch-stamped frame arrives.
      */
     serverEpoch?: string;
-
     readonly shardKey?: string;
 
     /**

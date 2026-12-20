@@ -503,7 +503,7 @@ class LocalMirror {
                 this.#db.exec(`DROP TABLE IF EXISTS ${escapeIdentifier_(name)}`);
             }
 
-            // The rows these named are gone with the tables.
+            // An owner record names a table that was just dropped.
             this.#db.exec(`DELETE FROM ${MIRROR_META_TABLE} WHERE key LIKE ?`, [`${OWNER_META_PREFIX}%`]);
             this.#db.exec(`INSERT OR REPLACE INTO ${MIRROR_META_TABLE} (key, value) VALUES (?, ?)`, [SCHEMA_VERSION_META_KEY, String(MIRROR_SCHEMA_VERSION)]);
 
