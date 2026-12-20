@@ -189,6 +189,24 @@ describe("liveTopicLog", () => {
         expect(texts(log.read(KEY, undefined, hour))).toStrictEqual(["m0", "m1", "m3"]);
     });
 
+    it("tells a gap when the newest message expired before an older one, instead of replaying the surviving prefix", () => {
+        expect.assertions(1);
+
+        const long = keep(10, 10 * MINUTE);
+        const short = keep(10, 1);
+        const held = publish("a", long);
+
+        clock += 1;
+        publish("b", long);
+        clock += 1;
+        // The declaration's age was lowered by a deploy: `c` is the newest and the first to go.
+        publish("c", short);
+        clock += 2;
+
+        // `b` is all that survives after the cursor, and it is not where the topic stands: `c` was published and is gone.
+        expect(log.read(KEY, held, long)).toMatchObject({ outcome: "gap" });
+    });
+
     it("reports a gap, not a current subscriber, once everything has expired", () => {
         expect.assertions(1);
 

@@ -198,8 +198,9 @@ class LiveTopicLog {
         const { complete, messages } = readMessages(sql, key, since, now, retention.maxMessages);
 
         // Something after the cursor is gone: it expired, or the window moved past it. What is still held has to follow the
-        // cursor, and itself, without a hole for the replay to be complete.
-        if (!complete) {
+        // cursor, and itself, without a hole, and reach the topic's newest position: a newest message that expired before an older
+        // one leaves a prefix that is chained but short.
+        if (!complete || messages.at(-1)?.seq !== latest) {
             return { latest, outcome: "gap" };
         }
 
