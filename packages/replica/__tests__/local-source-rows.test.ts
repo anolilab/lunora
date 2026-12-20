@@ -2,7 +2,7 @@ import type { FunctionReference } from "@lunora/client";
 import { LunoraClient } from "@lunora/client";
 import { encodeWire } from "@lunora/wire";
 import Database from "better-sqlite3";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createLocalRows, localTableName } from "../../../shared/local-source";
 import { createBetterSqlite3Engine } from "../src/adapters/better-sqlite3";
@@ -23,11 +23,12 @@ const SERVER_ROW = { bytes: new Uint8Array([1, 2]), count: 7n, done: true, id: "
 
 const closers: (() => void)[] = [];
 
-const connect = (store = memoryByteStore()) => {
+const connect = (store = memoryByteStore(), options: { keepWarmMs?: number } = {}) => {
     const { sockets, WebSocket } = createSocketHarness();
     const client = new LunoraClient({
         fetch: async () => jsonResponse({ result: null }),
         heartbeatIntervalMs: 0,
+        keepWarmMs: options.keepWarmMs,
         localReplica: { storage: createSnapshotStorage({ engine: createBetterSqlite3Engine(Database), store }) },
         persistence: false,
         queryCache: false,
@@ -193,6 +194,65 @@ describe("local source rows over the real replica", () => {
         expect(second.getSnapshot()).toBe(second.getSnapshot());
 
         stopSecond();
+    });
+
+    it("lets another argument set mirror when the hook left in React's order, with the query kept warm", async () => {
+        expect.assertions(4);
+
+        const { client, sockets } = connect(undefined, { keepWarmMs: 60_000 });
+        const network = client.subscribe(LIST, { list: 1 }, () => undefined);
+        const first = createLocalRows(client, { args: { list: 1 }, fn: LIST });
+        const stopFirst = first.subscribe(() => undefined);
+
+        answer(sockets[0] as HarnessSocket, [{ id: "a", title: "list one" }]);
+        await client.whenLocalReady();
+
+        // The hook's args changed: its network subscription is cleaned up first and parks warm, then its local source.
+        network();
+        stopFirst();
+
+        const onError = vi.fn<(error: { message: string }) => void>();
+        const second = createLocalRows(client, { args: { list: 2 }, fn: LIST, onError });
+        const stopSecond = second.subscribe(() => undefined);
+
+        // Not refused for the first set's table, which nobody mirrors any more: the warm window only keeps its network value.
+        expect(onError).not.toHaveBeenCalled();
+
+        answer(sockets[0] as HarnessSocket, [{ id: "b", title: "list two" }], 2);
+
+        expect(second.getSnapshot()).toStrictEqual([{ id: "b", title: "list two" }]);
+        // The first set keeps its rows for a later remount, but they are no longer the open table's owner.
+        expect(first.getSnapshot()).toBeUndefined();
+        expect(onError).not.toHaveBeenCalled();
+
+        stopSecond();
+    });
+
+    it("lets another argument set mirror after a plain consumer re-attached to the warm query the last mirror left", async () => {
+        expect.assertions(2);
+
+        const { client, sockets } = connect(undefined, { keepWarmMs: 60_000 });
+        const first = createLocalRows(client, { args: { list: 1 }, fn: LIST });
+        const stopFirst = first.subscribe(() => undefined);
+
+        answer(sockets[0] as HarnessSocket, [{ id: "a", title: "list one" }]);
+        await client.whenLocalReady();
+        stopFirst();
+
+        // A consumer that does not mirror takes the warm query back and stays.
+        const plain = client.subscribe(LIST, { list: 1 }, () => undefined);
+        const onError = vi.fn<(error: { message: string }) => void>();
+        const second = createLocalRows(client, { args: { list: 2 }, fn: LIST, onError });
+        const stopSecond = second.subscribe(() => undefined);
+
+        expect(onError).not.toHaveBeenCalled();
+
+        answer(sockets[0] as HarnessSocket, [{ id: "b", title: "list two" }], 2);
+
+        expect(second.getSnapshot()).toStrictEqual([{ id: "b", title: "list two" }]);
+
+        stopSecond();
+        plain();
     });
 
     it("reads the rows a query confirmed again after it was released, with the network down", async () => {

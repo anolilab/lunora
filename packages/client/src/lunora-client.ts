@@ -10081,8 +10081,10 @@ class LunoraClient {
 
     /**
      * A mirrored subscriber joined (`1`) or left (`-1`). The replica's table follows the opt-ins, not the network callbacks:
-     * when the last opt-in leaves while other subscribers stay, it is released so another argument set may mirror. When no
-     * subscriber stays, `dropSubscription` releases it, after the warm window.
+     * when the last opt-in leaves it is released so another argument set may mirror, whether other subscribers stay, or
+     * none does and the query parks warm (a hook that changed its arguments detaches its network subscription first, so
+     * this runs with the state already parked). Its persisted rows stay, and a re-attach inside the window registers again
+     * with the value the query holds.
      */
     private countMirror(state: SubscriptionState, mirror: boolean | undefined, change: 1 | -1): void {
         if (mirror) {
@@ -10091,7 +10093,7 @@ class LunoraClient {
             // eslint-disable-next-line no-param-reassign -- the count lives on the shared subscription state, as its other fields do
             state.mirrors = mirrors;
 
-            if (mirrors === 0 && state.callbacks.size > 0) {
+            if (mirrors === 0) {
                 this.replica?.release(SubscriptionRegistry.keyOf(state));
             }
         }
