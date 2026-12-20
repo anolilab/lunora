@@ -195,6 +195,11 @@ interface AlertDeliveryReport {
 
 const ALERT_STATUSES: ReadonlyArray<AlertStatus> = ["acked", "cleared", "firing", "removed", "resolved"];
 
+/** The states a person may put an incident in; `cleared` (a breach that ended) and `removed` (a rule that is gone) are the evaluator's own. */
+const SETTABLE_ALERT_STATUSES: ReadonlyArray<SettableAlertStatus> = ALERT_STATUSES.filter(
+    (status): status is SettableAlertStatus => status !== "cleared" && status !== "removed",
+);
+
 /** Finite and above zero; `NaN` and `Infinity` are refused too, which a `<= 0` check would let through. */
 const isPositive = (value: number): boolean => Number.isFinite(value) && value > 0;
 
@@ -825,12 +830,7 @@ const closeRemovedAlertRules = (sql: SqlExec, rules: ReadonlyArray<AlertRule>, n
             now,
             name,
         ).toArray().length;
-        runSql(
-            sql,
-            `DELETE FROM "${ALERT_STATE_TABLE}" WHERE rule_name = ? AND (fired_count = 0 OR (status != 'firing' AND status != 'acked' AND updated_at < ?))`,
-            name,
-            now - ALERT_STATE_RETENTION_MS,
-        );
+        runSql(sql, `DELETE FROM "${ALERT_STATE_TABLE}" WHERE rule_name = ? AND (fired_count = 0 OR updated_at < ?)`, name, now - ALERT_STATE_RETENTION_MS);
         runSql(sql, `DELETE FROM "${ALERT_RULES_TABLE}" WHERE rule_name = ?`, name);
     }
 
@@ -851,11 +851,11 @@ const closeRemovedAlertRules = (sql: SqlExec, rules: ReadonlyArray<AlertRule>, n
 };
 
 /**
- * Put up to `limit` parked firings back in the queue, oldest first, with a fresh attempt budget. Returns
- * how many rows changed, counted from the rows the update itself returns. Bounded because a requeued
- * batch is delivered by the next ticks: an unbounded requeue of a long outage would queue every parked row at once.
+ * Put up to {@link ALERT_REQUEUE_BATCH} parked firings back in the queue, oldest first, with a fresh attempt
+ * budget. Returns how many rows changed, counted from the rows the update itself returns. Bounded because a
+ * requeued batch is delivered by the next ticks: an unbounded requeue of a long outage would queue every parked row at once.
  */
-const requeueParkedAlertDeliveries = (sql: SqlExec, now: number, limit: number = ALERT_REQUEUE_BATCH): number => {
+const requeueParkedAlertDeliveries = (sql: SqlExec, now: number): number => {
     ensureAlertTables(sql);
 
     return runSql(
@@ -863,7 +863,7 @@ const requeueParkedAlertDeliveries = (sql: SqlExec, now: number, limit: number =
         `UPDATE "${ALERT_DELIVERIES_TABLE}" SET parked = ${String(DELIVERY_PENDING)}, attempts = 0, next_attempt_at = ?
          WHERE seq IN (SELECT seq FROM "${ALERT_DELIVERIES_TABLE}" WHERE parked = ${String(DELIVERY_PARKED)} ORDER BY seq ASC LIMIT ?) RETURNING seq`,
         now,
-        Math.max(1, Math.min(limit, ALERT_REQUEUE_BATCH)),
+        ALERT_REQUEUE_BATCH,
     ).toArray().length;
 };
 
@@ -882,6 +882,7 @@ export {
     registerAlertRules,
     requeueParkedAlertDeliveries,
     setAlertStatus,
+    SETTABLE_ALERT_STATUSES,
     validateAlertRules,
 };
 export type {

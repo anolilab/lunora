@@ -163,7 +163,7 @@ triage state, so a later error regresses it and fires again.
 asks `hasTime()` before each row and, once that answers `false`, starts no more: the rest stay due and
 untouched, with no attempt counted, so the caller can bound a tick with its own clock. A
 `send` that throws is contained: the row is retried after 30 seconds, doubling up
-to 30 minutes, and parked after 8 attempts (`requeueParkedAlertDeliveries(sql, now, limit?)` puts
+to 30 minutes, and parked after 8 attempts (`requeueParkedAlertDeliveries(sql, now)` puts
 up to 100 parked rows back, oldest first, and returns how many it changed). It never throws for a sender failure, so it cannot fail a
 request or the tick that calls it. The outbox keeps the newest 500 rows that are
 delivered or parked and never trims one still waiting to be sent; the error text of

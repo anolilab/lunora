@@ -550,41 +550,35 @@ const runAlertsScenarios = (factory: () => SqlHarness): void => {
             }
         });
 
-        it("requeues at most one batch of parked firings, oldest first, and counts only the rows it changed", async () => {
+        it("requeues at most one batch of parked firings, oldest first, and counts only the rows it changed", () => {
             expect.assertions(6);
 
             const { close, sql } = createHarness();
 
             try {
-                // Five parked firings: one rule per path, each its own incident.
-                const rules = Array.from({ length: 5 }, (_, index): ErrorRateAlertRule => {
-                    const path = `posts:list${String(index)}`;
+                // 105 parked firings and one delivered row, which a requeue must not touch.
+                readAlertDeliveries(sql);
 
-                    record(sql, T0, 20, 20, path);
+                for (let index = 0; index < 105; index += 1) {
+                    sql.exec(`INSERT INTO "${ALERT_DELIVERIES_TABLE}" (payload, next_attempt_at, attempts, parked) VALUES ('{}', ?, 8, 1)`, index);
+                }
 
-                    return { ...errorRate, name: `errors-${String(index)}`, path };
-                });
-
-                evaluateAlerts(sql, rules, T0 + MINUTE);
-                sql.exec(`UPDATE "${ALERT_DELIVERIES_TABLE}" SET parked = 1, attempts = 8`);
-                sql.exec(
-                    `INSERT INTO "${ALERT_DELIVERIES_TABLE}" (payload, next_attempt_at, delivered_at) SELECT payload, next_attempt_at, 1 FROM "${ALERT_DELIVERIES_TABLE}" LIMIT 1`,
-                );
+                sql.exec(`INSERT INTO "${ALERT_DELIVERIES_TABLE}" (payload, next_attempt_at, delivered_at) VALUES ('{}', 0, 1)`);
 
                 const parkedSeqs = (): number[] =>
-                    readAlertDeliveries(sql)
+                    readAlertDeliveries(sql, 500)
                         .filter((delivery) => delivery.parked)
                         .map((delivery) => delivery.seq)
                         .toSorted((left, right) => left - right);
                 const before = parkedSeqs();
 
-                expect(requeueParkedAlertDeliveries(sql, T0 + HOUR, 2)).toBe(2);
-                // The oldest two went back; the delivered row and the rest were not touched.
-                expect(parkedSeqs()).toStrictEqual(before.slice(2));
-                expect(readAlertDeliveries(sql).filter((delivery) => !delivery.parked && delivery.deliveredAt === undefined)).toHaveLength(2);
-                expect(requeueParkedAlertDeliveries(sql, T0 + HOUR, 2)).toBe(2);
-                expect(requeueParkedAlertDeliveries(sql, T0 + HOUR, 2)).toBe(1);
-                expect(requeueParkedAlertDeliveries(sql, T0 + HOUR, 2)).toBe(0);
+                expect(requeueParkedAlertDeliveries(sql, T0 + HOUR)).toBe(100);
+                // The oldest hundred went back with a fresh budget; the newest five and the delivered row were not touched.
+                expect(parkedSeqs()).toStrictEqual(before.slice(100));
+                expect(readAlertDeliveries(sql, 500).filter((delivery) => !delivery.parked && delivery.deliveredAt === undefined)).toHaveLength(100);
+                expect(readAlertDeliveries(sql, 500).filter((delivery) => delivery.attempts === 0 && delivery.deliveredAt === undefined)).toHaveLength(100);
+                expect(requeueParkedAlertDeliveries(sql, T0 + HOUR)).toBe(5);
+                expect(requeueParkedAlertDeliveries(sql, T0 + HOUR)).toBe(0);
             } finally {
                 close();
             }

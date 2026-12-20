@@ -16,7 +16,7 @@
 
 import { LunoraError } from "@lunora/errors";
 import type { IndexHit, IssueSeverity, IssueStatus, LogEntry, SettableAlertStatus, TraceAnchor } from "@lunora/observability";
-import { ALERT_STATUSES, ISSUE_SEVERITIES, ISSUE_STATUSES } from "@lunora/observability";
+import { ISSUE_SEVERITIES, ISSUE_STATUSES, SETTABLE_ALERT_STATUSES } from "@lunora/observability";
 import type {
     CdcChange,
     FilterClause,
@@ -370,11 +370,6 @@ const parseIssueHash = (args: Record<string, unknown>): string => {
 
     return hash;
 };
-
-const SETTABLE_ALERT_STATUSES: ReadonlyArray<SettableAlertStatus> = ALERT_STATUSES.filter(
-    // `cleared` and `removed` are the evaluator's own: a breach that ended, a rule that is gone.
-    (status): status is SettableAlertStatus => status !== "cleared" && status !== "removed",
-);
 
 const isSettableAlertStatus = (value: unknown): value is SettableAlertStatus => (SETTABLE_ALERT_STATUSES as ReadonlyArray<unknown>).includes(value);
 

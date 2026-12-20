@@ -960,6 +960,12 @@ type RequestOutcome = "error" | "ok";
 const SENSITIVE_ARG_MASK = "«sensitive»";
 ```
 
+### `SETTABLE_ALERT_STATUSES` (const)
+
+```ts
+const SETTABLE_ALERT_STATUSES: ReadonlyArray<SettableAlertStatus>;
+```
+
 ### `SecurityAuditResult` (interface)
 
 ```ts
@@ -1576,7 +1582,7 @@ const registerAlertRules: (sql: SqlExec, rules: ReadonlyArray<AlertRule>, now: n
 ### `requeueParkedAlertDeliveries` (const)
 
 ```ts
-const requeueParkedAlertDeliveries: (sql: SqlExec, now: number, limit?: number) => number;
+const requeueParkedAlertDeliveries: (sql: SqlExec, now: number) => number;
 ```
 
 ### `resolveTraceAnchor` (const)

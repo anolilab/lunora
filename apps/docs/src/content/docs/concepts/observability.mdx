@@ -1036,15 +1036,17 @@ attempts. Delivery is at-least-once: when one of several channels refuses, the r
 again. The webhook channel carries an `idempotency-key` header (shard, rule, subject, time and channel) so a
 receiver can drop the repeat.
 
-A slow sink cannot hold up the shard's other background work. One send to one channel is given 3 seconds before it
-counts as a failed attempt, and one alarm tick spends at most 5 seconds on delivery: the firings it did not get to
-stay queued, untouched, and the alarm is re-armed for them at once, so the global-shape poll, the TTL sweep and the
-schedule outbox on the same shard wait at most about that long, instead of the tens of seconds a dead sink took.
+A slow sink cannot hold up the shard's other background work. A firing's channels are sent at once, and a send is
+given 5 seconds (the notify layer's own default) before it counts as a failed attempt. One alarm tick spends at most
+10 seconds on delivery: the firings it did not get to stay queued, untouched, and the alarm is re-armed for them at
+once, so the global-shape poll, the TTL sweep and the schedule outbox on the same shard wait at most about that long,
+instead of the minute and a half a dead sink took. A send that times out is not cancelled, so a sink that answers
+after 5 seconds can receive the alert again on the retry.
 
 **Removing a rule.** The next time a shard starts after a deploy that no longer declares a rule, the shard
 closes that rule's open incidents as `removed` (still listed in the Alerts page and the `lunora_get_alerts` tool,
 with no action offered) and drops its firings that were never delivered, so nothing about it notifies again.
-Closed incidents of a removed rule are forgotten after 30 days, and a rule declared again starts fresh. Removing
+Closed incidents of a removed rule are forgotten at the first shard start more than 30 days after they closed, and a rule declared again starts fresh. Removing
 the last rule, or deleting `lunora/alerts.ts`, does the same. A shard that has not restarted keeps the rules it
 started with.
 
