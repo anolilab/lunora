@@ -475,8 +475,8 @@ describe("localReplica", () => {
 
         const retired = changed();
 
-        // The empty key is the one frame a leader relays for a claims change, whatever it still subscribes to.
-        leader.postMessage({ data: undefined, identity: "subj:user-a", key: "", tabId: "leader-tab", type: "subscription-data" });
+        // The message a leader relays for a claims change, whatever it still subscribes to.
+        leader.postMessage({ identity: "subj:user-a", tabId: "leader-tab", type: "claims-retired" });
         await retired;
 
         expect(todos(client)).toStrictEqual([]);
