@@ -65,6 +65,8 @@ class ClientReplica {
     #closed = false;
     /** A follower's open was told the claims were retired: the file it reads is the writer's, so it is emptied in memory once in. */
     #clearOnInstall = false;
+    /** Opens superseded by a retirement or an identity change: their file is erased when they finish, even if the client closed since. */
+    readonly #doomed = new Set<number>();
 
     public constructor(
         open: (identity: string | null, options: ReplicaOpenOptions) => Promise<ReplicaSession>,
@@ -321,6 +323,9 @@ class ClientReplica {
         }
 
         await current?.session.close().catch(() => undefined);
+
+        // An open still in flight finishes its teardown too: a retired partition is erased before the page can go away.
+        await this.#chain;
     }
 
     /** The identity the client holds now, or `undefined` while a `null` fingerprint may still become a user. */
@@ -344,6 +349,11 @@ class ClientReplica {
         // Frames held for the identity being left are not the next one's.
         if (current !== undefined || this.#opening !== undefined) {
             this.#pending.clear();
+        }
+
+        // An open still in flight belongs to the identity being left: closing the client before it lands is no reason to keep its file.
+        if (this.#opening !== undefined && this.#opening.generation === this.#generation) {
+            this.#doomed.add(this.#opening.generation);
         }
 
         this.#session = undefined;
@@ -480,6 +490,8 @@ class ClientReplica {
     async #run(generation: number, identity: string | null): Promise<void> {
         // Superseded while it waited its turn: nothing to open.
         if (!this.#current(generation)) {
+            this.#doomed.delete(generation);
+
             return;
         }
 
@@ -495,8 +507,9 @@ class ClientReplica {
             });
 
             if (!this.#current(generation)) {
-                // The identity moved on while the file was opening: it is not the one being served, and its data goes.
-                await this.#retire(identity, opened, !this.#closed);
+                // The identity moved on while the file was opening: it is not the one being served, and its data goes. A plain
+                // `close()` of the client is the one reason to keep it, unless the retirement was already decided.
+                await this.#retire(identity, opened, !this.#closed || this.#doomed.has(generation));
 
                 return;
             }
@@ -528,6 +541,8 @@ class ClientReplica {
 
                 this.#notify();
             }
+        } finally {
+            this.#doomed.delete(generation);
         }
     }
 

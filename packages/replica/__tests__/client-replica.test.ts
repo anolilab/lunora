@@ -1127,3 +1127,28 @@ describe("clientReplica claims retired while a follower opens", () => {
         await follower.close();
     });
 });
+
+describe("clientReplica close after a retirement", () => {
+    it("still erases a retired partition whose open finished after the client closed", async () => {
+        expect.assertions(1);
+
+        const inner = await persisted("subj:a", [{ id: "old" }]);
+        const { hold, reached, store } = loggedStore(inner);
+        const release = hold("read");
+        const replica = connect(store, hostFor());
+
+        replica.register("k", LIST);
+        replica.reconcile();
+        await reached(`read ${fileOf("subj:a")}`);
+
+        // The claims were retired while the file was opening, then the client closed before it finished.
+        replica.identityRetired();
+
+        const closing = replica.close();
+
+        release();
+        await closing;
+
+        await expect(inner.read(fileOf("subj:a"))).resolves.toBeUndefined();
+    });
+});
