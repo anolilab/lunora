@@ -570,7 +570,7 @@ type QueryStore<F extends FunctionReference, S extends QuerySource = "network"> 
 ### `QueryStoreOptions` (interface)
 
 ```ts
-interface QueryStoreOptions<S extends QuerySource = QuerySource> {
+interface QueryStoreOptions<S extends QuerySource = "network"> {
     keepWarmMs?: number;
     onError?: SubscriptionErrorCallback;
     shardKey?: string;
@@ -663,7 +663,7 @@ interface SubscriptionHandle<T> {
 ### `SubscriptionStoreOptions` (interface)
 
 ```ts
-interface SubscriptionStoreOptions<S extends QuerySource = QuerySource> {
+interface SubscriptionStoreOptions<S extends QuerySource = "network"> {
     keepWarmMs?: number;
     onError?: SubscriptionErrorCallback;
     shardKey?: string;

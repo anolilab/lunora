@@ -609,6 +609,9 @@ interface LocalReplicaPort {
         __lunoraRef: string;
     }, confirmedValue?: unknown) => void;
     release: (key: string) => void;
+    rows: (key: string, functionRef: {
+        __lunoraRef: string;
+    }) => unknown[] | undefined;
     subscribe: (listener: () => void) => () => void;
     whenReady: () => Promise<void>;
 }
@@ -802,6 +805,7 @@ class LunoraClient {
         signal?: AbortSignal;
     }): Promise<unknown>;
     localQuery<T = Record<string, unknown>>(sql: string, params?: ReadonlyArray<unknown>): T[];
+    localRows(function_: FunctionReference, args: Record<string, unknown>, shardKey?: string): unknown[] | undefined;
     subscribeLocal(listener: () => void): Unsubscribe;
     whenLocalReady(): Promise<void>;
     close(): void;
@@ -1541,6 +1545,7 @@ interface SubscriptionState {
     keepWarmMs?: number;
     lastMutationId?: number;
     lastValue: unknown;
+    mirrors?: number;
     optimisticLayers: OptimisticLayer[];
     pendingDeltaRun?: {
         payload: unknown;
