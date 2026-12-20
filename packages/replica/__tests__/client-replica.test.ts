@@ -1101,3 +1101,29 @@ describe("clientReplica readiness while the identity is unknown", () => {
         await replica.close();
     });
 });
+
+describe("clientReplica claims retired while a follower opens", () => {
+    it("keeps the writer's file when a follower still opening is told the claims were retired", async () => {
+        expect.assertions(3);
+
+        const inner = await persisted("subj:a", [{ id: "old" }]);
+        const { hold, log, reached, store } = loggedStore(inner);
+        const release = hold("read");
+        const follower = connect(store, hostFor({ isWriter: () => false }));
+
+        follower.register("k", LIST);
+        follower.reconcile();
+        await reached(`read ${fileOf("subj:a")}`);
+
+        follower.identityRetired();
+        release();
+        await follower.whenReady();
+
+        // The tab holds nothing it read under the old claims, and never erased what the leader persisted.
+        expect(follower.query("SELECT id FROM fn_todos_list")).toStrictEqual([]);
+        expect(log.filter((entry) => entry.startsWith("remove"))).toStrictEqual([]);
+        await expect(inner.read(fileOf("subj:a"))).resolves.toBeDefined();
+
+        await follower.close();
+    });
+});

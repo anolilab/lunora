@@ -63,6 +63,8 @@ class ClientReplica {
      */
     readonly #unerased = new Map<string | null, ReplicaSession>();
     #closed = false;
+    /** A follower's open was told the claims were retired: the file it reads is the writer's, so it is emptied in memory once in. */
+    #clearOnInstall = false;
 
     public constructor(
         open: (identity: string | null, options: ReplicaOpenOptions) => Promise<ReplicaSession>,
@@ -200,6 +202,7 @@ class ClientReplica {
 
         this.#generation += 1;
         this.#opening = { generation: this.#generation, identity: id };
+        this.#clearOnInstall = false;
         this.#failure = undefined;
 
         const generation = this.#generation;
@@ -221,10 +224,19 @@ class ClientReplica {
 
         const id = this.#identity();
 
-        if (id !== undefined && this.#session?.identity === id && !this.#host.isWriter()) {
-            this.#session.session.mirror.clearData();
+        if (id !== undefined && !this.#host.isWriter()) {
+            if (this.#session?.identity === id) {
+                this.#session.session.mirror.clearData();
 
-            return;
+                return;
+            }
+
+            // Still opening the same identity's file: the open goes on, and what it read is emptied once it is in.
+            if (this.#opening?.identity === id && this.#opening.generation === this.#generation) {
+                this.#clearOnInstall = true;
+
+                return;
+            }
         }
 
         this.#discard();
@@ -403,6 +415,13 @@ class ClientReplica {
     /** Make `opened` the served session: sinks first, then the frames held while it opened. */
     #install(identity: string | null, opened: ReplicaSession): void {
         this.#opening = undefined;
+
+        // Before the sinks seed their memory from it: the rows were read under claims the writer has since retired.
+        if (this.#clearOnInstall) {
+            this.#clearOnInstall = false;
+            opened.mirror.clearData();
+        }
+
         this.#session = {
             identity,
             session: opened,
