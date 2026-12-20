@@ -26,7 +26,8 @@ export type LiveQueryProvenanceOptions = Omit<LiveQueryOptions, "keepWarmMs" | "
  * A sibling of `liveQuery` for the same `(function, args, shardKey)`: the client keeps
  * one subscription per key, so mounting both adds no second one, and both read the client's own state.
  * It takes `liveQuery`'s arguments and options, except `keepWarmMs`: it holds nothing to keep warm and
- * never lengthens the window of the `liveQuery` beside it. `args` may be a
+ * never lengthens the window of the `liveQuery` beside it (while it is attached the query is not warm,
+ * so the window restarts when it detaches). `args` may be a
  * plain value or a function/`Signal`, new args reset it to `loading` until the client answers for
  * them, and `"skip"` keeps it `loading` with no subscription.
  *
