@@ -556,6 +556,151 @@ const runAlertsScenarios = (factory: () => SqlHarness): void => {
             }
         });
 
+        it("notifies a regression once even when the Issue is assigned after the error and before the evaluation", () => {
+            expect.assertions(3);
+
+            const { close, sql } = createHarness();
+
+            try {
+                evaluateAlerts(sql, [issues], T0);
+                logError(sql, T0 + MINUTE, "payment provider timed out");
+
+                const [first] = evaluateAlerts(sql, [issues], T0 + 2 * MINUTE);
+
+                // Resolved from the Issues panel (no alert action), errors again, then someone takes it: the assign
+                // writes `open` and must not date the resolve past the error that followed it.
+                upsertIssueState(sql, first!.subject, { status: "resolved" }, T0 + 3 * MINUTE, "alice");
+                logError(sql, T0 + 4 * MINUTE, "payment provider timed out");
+                upsertIssueState(sql, first!.subject, { assignee: "bob", status: "open" }, T0 + 5 * MINUTE, "bob");
+
+                expect(fired(evaluateAlerts(sql, [issues], T0 + 6 * MINUTE))).toStrictEqual(["issues:regressed"]);
+                expect(evaluateAlerts(sql, [issues], T0 + 7 * MINUTE)).toHaveLength(0);
+                expect(readIssueStates(sql, [first!.subject]).get(first!.subject)?.resolvedAt).toBe(T0 + 3 * MINUTE);
+            } finally {
+                close();
+            }
+        });
+
+        it("stays quiet when the Issue is resolved and assigned with no error after the resolve", () => {
+            expect.assertions(2);
+
+            const { close, sql } = createHarness();
+
+            try {
+                evaluateAlerts(sql, [issues], T0);
+                logError(sql, T0 + MINUTE, "payment provider timed out");
+
+                const [first] = evaluateAlerts(sql, [issues], T0 + 2 * MINUTE);
+
+                logError(sql, T0 + 3 * MINUTE, "payment provider timed out");
+                upsertIssueState(sql, first!.subject, { status: "resolved" }, T0 + 4 * MINUTE, "alice");
+                upsertIssueState(sql, first!.subject, { assignee: "bob", status: "open" }, T0 + 5 * MINUTE, "bob");
+
+                expect(evaluateAlerts(sql, [issues], T0 + 6 * MINUTE)).toHaveLength(0);
+                expect(readAlertDeliveries(sql)).toHaveLength(1);
+            } finally {
+                close();
+            }
+        });
+
+        it("does not call an error after an alert reopen a regression", () => {
+            expect.assertions(3);
+
+            const { close, sql } = createHarness();
+
+            try {
+                evaluateAlerts(sql, [issues], T0);
+                logError(sql, T0 + MINUTE, "payment provider timed out");
+
+                const [first] = evaluateAlerts(sql, [issues], T0 + 2 * MINUTE);
+
+                expect(setAlertStatus(sql, issues, first!.subject, revisionOf(sql, issues.name, first!.subject), "resolved", T0 + 3 * MINUTE, "alice")).toBe(
+                    "updated",
+                );
+                expect(setAlertStatus(sql, issues, first!.subject, revisionOf(sql, issues.name, first!.subject), "firing", T0 + 4 * MINUTE, "alice")).toBe(
+                    "updated",
+                );
+
+                logError(sql, T0 + 5 * MINUTE, "payment provider timed out");
+
+                expect(evaluateAlerts(sql, [issues], T0 + 6 * MINUTE)).toHaveLength(0);
+            } finally {
+                close();
+            }
+        });
+
+        it("adds the resolve column to a table written before it existed, and reads its rows as before", () => {
+            expect.assertions(4);
+
+            const { close, sql } = createHarness();
+
+            try {
+                // The table as the previous release created it: no `resolved_at`.
+                sql.exec(
+                    `CREATE TABLE "__lunora_issue_state__" (hash TEXT PRIMARY KEY, status TEXT NOT NULL DEFAULT 'open', assignee TEXT, severity TEXT, updated_at REAL NOT NULL, updated_by TEXT)`,
+                );
+                logError(sql, T0 - 5 * MINUTE, "flaky upstream");
+                logError(sql, T0 - 3 * MINUTE, "other failure");
+
+                const [resolvedIssue, assignedIssue] = readErrorIssues(sql).toSorted((a, b) => a.lastSeen - b.lastSeen);
+
+                sql.exec(`INSERT INTO "__lunora_issue_state__" (hash, status, updated_at) VALUES (?, 'resolved', ?)`, resolvedIssue!.hash, T0 - 4 * MINUTE);
+                // An Issue assigned after its resolve, written by the old code: the resolve time is gone, which reads as unknown.
+                sql.exec(`INSERT INTO "__lunora_issue_state__" (hash, status, updated_at) VALUES (?, 'open', ?)`, assignedIssue!.hash, T0 - 2 * MINUTE);
+
+                const states = readIssueStates(sql, [resolvedIssue!.hash, assignedIssue!.hash]);
+
+                expect(states.get(resolvedIssue!.hash)?.resolvedAt).toBe(T0 - 4 * MINUTE);
+                expect(states.get(assignedIssue!.hash)?.resolvedAt).toBeUndefined();
+
+                // The first evaluation after the upgrade notifies nothing for either: both predate the rule.
+                registerAlertRules(sql, [issues], T0);
+
+                expect(evaluateAlerts(sql, [issues], T0 + MINUTE)).toHaveLength(0);
+
+                // A new write works against the migrated table.
+                upsertIssueState(sql, assignedIssue!.hash, { status: "resolved" }, T0 + 2 * MINUTE);
+
+                expect(readIssueStates(sql, [assignedIssue!.hash]).get(assignedIssue!.hash)?.resolvedAt).toBe(T0 + 2 * MINUTE);
+            } finally {
+                close();
+            }
+        });
+
+        it("notifies a regression for an Issue resolved before the column existed, when it is assigned after the next error", () => {
+            expect.assertions(3);
+
+            const { close, sql } = createHarness();
+
+            try {
+                evaluateAlerts(sql, [issues], T0);
+                logError(sql, T0 + MINUTE, "payment provider timed out");
+
+                const [first] = evaluateAlerts(sql, [issues], T0 + 2 * MINUTE);
+
+                // The previous release's table, and a resolve it wrote: no `resolved_at`, the time only in `updated_at`.
+                sql.exec(`DROP TABLE "__lunora_issue_state__"`);
+                sql.exec(
+                    `CREATE TABLE "__lunora_issue_state__" (hash TEXT PRIMARY KEY, status TEXT NOT NULL DEFAULT 'open', assignee TEXT, severity TEXT, updated_at REAL NOT NULL, updated_by TEXT)`,
+                );
+                sql.exec(`INSERT INTO "__lunora_issue_state__" (hash, status, updated_at) VALUES (?, 'resolved', ?)`, first!.subject, T0 + 3 * MINUTE);
+
+                logError(sql, T0 + 4 * MINUTE, "payment provider timed out");
+
+                // The shard after the upgrade is a new connection to the same storage, which checks the table afresh.
+                const upgraded: SqlExec = { exec: <Row>(query: string, ...parameters: unknown[]) => sql.exec<Row>(query, ...parameters) };
+
+                // The first write after the upgrade is the assign: it must keep the resolve it overwrites the status of.
+                upsertIssueState(upgraded, first!.subject, { assignee: "bob", status: "open" }, T0 + 5 * MINUTE, "bob");
+
+                expect(readIssueStates(upgraded, [first!.subject]).get(first!.subject)?.resolvedAt).toBe(T0 + 3 * MINUTE);
+                expect(fired(evaluateAlerts(upgraded, [issues], T0 + 6 * MINUTE))).toStrictEqual(["issues:regressed"]);
+                expect(evaluateAlerts(upgraded, [issues], T0 + 7 * MINUTE)).toHaveLength(0);
+            } finally {
+                close();
+            }
+        });
+
         it("refuses to change an incident the rule never notified, including a silent baseline", () => {
             expect.assertions(4);
 

@@ -92,6 +92,31 @@ const runIssueStateScenarios = (factory: () => SqlHarness): void => {
             }
         });
 
+        it("keeps the resolve time through an assign's reopen, and drops it on an ignore or an explicit forget", () => {
+            expect.assertions(5);
+
+            const database = createHarness();
+
+            try {
+                upsertIssueState(database.sql, "h", { status: "resolved" }, 1000, "alice");
+
+                // Assigning writes `open` (a reopen), and later edits are metadata: neither dates the resolve again.
+                const assigned = upsertIssueState(database.sql, "h", { assignee: "carol", status: "open" }, 3000, "bob");
+                const tagged = upsertIssueState(database.sql, "h", { severity: "high" }, 4000, "bob");
+
+                expect(assigned.status).toBe("open");
+                expect(assigned.updatedAt).toBe(3000);
+                expect(tagged.resolvedAt).toBe(1000);
+                expect(upsertIssueState(database.sql, "h", { status: "ignored" }, 5000).resolvedAt).toBeUndefined();
+
+                upsertIssueState(database.sql, "h", { status: "resolved" }, 6000);
+
+                expect(upsertIssueState(database.sql, "h", { forgetResolve: true, status: "open" }, 7000).resolvedAt).toBeUndefined();
+            } finally {
+                database.close();
+            }
+        });
+
         it("clears a field on an explicit null while leaving the rest", () => {
             expect.assertions(2);
 

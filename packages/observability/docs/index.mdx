@@ -162,6 +162,17 @@ incident's `updatedAt` as it was read (its revision); an incident that changed s
 answers `stale` and changes nothing, so a decision taken on an old state never lands on a
 newer one under the same rule and subject.
 
+Whether an error is a regression is decided by the Issue's stored resolve time (`resolvedAt`
+on `IssueState`, the `resolved_at` column of `__lunora_issue_state__`), not by `updatedAt`: an
+assign writes `open` and moves `updatedAt`, but it keeps the resolve time, so an error logged
+after a resolve still notifies once when the Issue was assigned before the next evaluation.
+Ignoring an Issue, or reopening it through `setAlertStatus`, forgets the resolve. A table
+written before the column existed gains it when it is next opened; its rows read as before (a
+`resolved` row dates its resolve by `updatedAt`, any other row has none), so an upgrade notifies
+nothing by itself. One consequence: reopening a resolved Issue from the Issues panel (an assign)
+and then seeing it error again notifies it once as regressed, because the last notification
+predates the resolve.
+
 `route` names the channels a rule's firings go to (a name, a kind and a digest of the
 destination, never the url). Each firing is stored with that answer in `firing.channels`, and a
 sender should deliver to those channels only: one declared after the incident, or repointed

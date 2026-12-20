@@ -19,6 +19,7 @@ import type { SqlExec } from "@lunora/shard-engine";
 import { ensureFunctionMetricsTables, FUNCTION_METRICS_BUCKET_MS, FUNCTION_METRICS_BUCKETS_TABLE } from "./function-metrics";
 import type { IssueSeverity } from "./issue-state";
 import { readIssueStates, upsertIssueState } from "./issue-state";
+import type { ErrorIssue } from "./request-log";
 import { ensureRequestLogTable, readErrorIssues, REQUEST_LOG_TABLE } from "./request-log";
 import { runSql, SQL_NULL } from "./run-sql";
 
@@ -399,15 +400,26 @@ const recordBaselineIssue = (sql: SqlExec, ruleName: string, hash: string, now: 
 /**
  * Whether an open Issue is news. No incident row means a new Issue (or a resolved one that errored
  * since). With a row, only a resolve made after the last notification, followed by an error, is a
- * regression; the same Issue erroring again is the incident already announced.
+ * regression; the same Issue erroring again is the incident already announced. `resolvedAt` is the
+ * stored resolve time, which an assign or a severity edit does not move: the Issue's `updated_at` does
+ * not answer this, because an assign after the error would date the resolve past it and hide it.
  */
-const issueFiringReason = (existing: AlertState | undefined, resolvedBefore: boolean, stateUpdatedAt: number | undefined): AlertFiringReason | undefined => {
+const issueFiringReason = (existing: AlertState | undefined, resolvedAt: number | undefined, lastSeen: number): AlertFiringReason | undefined => {
+    const resolvedBefore = resolvedAt !== undefined && lastSeen > resolvedAt;
+
     if (existing === undefined) {
         return resolvedBefore ? "regressed" : "new";
     }
 
-    return resolvedBefore && stateUpdatedAt !== undefined && stateUpdatedAt > existing.lastNotifiedAt ? "regressed" : undefined;
+    return resolvedBefore && resolvedAt > existing.lastNotifiedAt ? "regressed" : undefined;
 };
+
+/**
+ * Whether an Issue with no incident row was already there when the rule came to exist. One a person resolved is
+ * backlog only while its latest error also predates the rule; an error after it is a regression.
+ */
+const isBacklog = (issue: ErrorIssue, resolvedAt: number | undefined, baselinedAt: number): boolean =>
+    (resolvedAt !== undefined && issue.lastSeen > resolvedAt ? issue.lastSeen : issue.firstSeen) < baselinedAt;
 
 /**
  * Record when each `issue` rule first existed on this shard, so the Issues that were already there are
@@ -465,17 +477,15 @@ const evaluateIssueRule = (
 
     for (const issue of issues) {
         const existing = states.get(issue.hash);
-        const resolvedBefore = persisted.get(issue.hash)?.status === "resolved";
+        const resolvedAt = persisted.get(issue.hash)?.resolvedAt;
 
-        // Backlog: an Issue that was already there when the rule came to exist. One a person resolved is
-        // backlog only while its latest error also predates the rule; an error after it is a regression.
-        if (existing === undefined && (resolvedBefore ? issue.lastSeen : issue.firstSeen) < baselinedAt) {
+        if (existing === undefined && isBacklog(issue, resolvedAt, baselinedAt)) {
             recordBaselineIssue(sql, rule.name, issue.hash, now);
 
             continue;
         }
 
-        const reason = issueFiringReason(existing, resolvedBefore, issue.stateUpdatedAt);
+        const reason = issueFiringReason(existing, resolvedAt, issue.lastSeen);
 
         if (reason !== undefined) {
             const firing: AlertFiring = {
@@ -707,7 +717,8 @@ const setAlertStatus = (
     );
 
     if (rule.kind === "issue" && status !== "acked") {
-        upsertIssueState(sql, subject, { status: status === "resolved" ? "resolved" : "open" }, now, updatedBy);
+        // A reopen is a decision that the Issue is still a problem, so an error after it is not a regression of the resolve.
+        upsertIssueState(sql, subject, status === "resolved" ? { status: "resolved" } : { forgetResolve: true, status: "open" }, now, updatedBy);
     }
 
     return "updated";
