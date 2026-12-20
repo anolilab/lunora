@@ -1113,24 +1113,23 @@ describe("clientReplica erasing a retired partition", () => {
         const eraser = new ReceiverBoundEraser();
         const replica = await retiredWhileOpening(() => eraser);
 
-        await replica.flush();
+        // `close` waits for the queued erase; `flush` has no session to wait on.
+        await replica.close();
 
         expect(eraser.erased).toStrictEqual(["partition-store"]);
-
-        await replica.close();
     });
 
     it("keeps working when the eraser for an identity cannot even be built", async () => {
-        expect.assertions(1);
+        expect.assertions(2);
 
         // An identity with a lone surrogate cannot be encoded into a file name, so the factory throws for it.
         const replica = await retiredWhileOpening(() => {
             throw new URIError("URI malformed");
         });
 
-        await expect(replica.flush()).resolves.toBeUndefined();
-
-        await replica.close();
+        // The queued erase threw, yet the open that waits behind it still ran (and failed as the test's open does).
+        await expect(replica.whenReady()).rejects.toThrow("storage unavailable");
+        await expect(replica.close()).resolves.toBeUndefined();
     });
 
     /**
