@@ -1,3 +1,7 @@
+## @lunora/react [1.0.0-alpha.320](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.319...@lunora/react@1.0.0-alpha.320) (2026-12-20)
+
+- fix(client)!: stop warm queries and in-flight writes surviving a claims change or leadership regain (#2006)
+
 ## @lunora/react [1.0.0-alpha.319](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.318...@lunora/react@1.0.0-alpha.319) (2026-12-20)
 
 - feat(client)!: read a persisted local replica through localQuery (#1984)

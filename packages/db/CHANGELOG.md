@@ -1,3 +1,7 @@
+## @lunora/db [1.0.0-alpha.291](https://github.com/anolilab/lunora/compare/@lunora/db@1.0.0-alpha.290...@lunora/db@1.0.0-alpha.291) (2026-12-20)
+
+- fix(client)!: stop warm queries and in-flight writes surviving a claims change or leadership regain (#2006)
+
 ## @lunora/db [1.0.0-alpha.290](https://github.com/anolilab/lunora/compare/@lunora/db@1.0.0-alpha.289...@lunora/db@1.0.0-alpha.290) (2026-12-20)
 
 - feat(client): encrypt the persisted offline outbox and read cache at rest (#1991)

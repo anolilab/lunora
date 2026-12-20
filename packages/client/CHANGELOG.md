@@ -1,3 +1,7 @@
+## @lunora/client [1.0.0-alpha.332](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.331...@lunora/client@1.0.0-alpha.332) (2026-12-20)
+
+- fix(client)!: stop warm queries and in-flight writes surviving a claims change or leadership regain (#2006)
+
 ## @lunora/client [1.0.0-alpha.331](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.330...@lunora/client@1.0.0-alpha.331) (2026-12-20)
 
 - fix(live): stop a client choosing its replay window and fix the retained-topic replay path (#2007)

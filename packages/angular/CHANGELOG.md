@@ -1,3 +1,7 @@
+## @lunora/angular [1.0.0-alpha.284](https://github.com/anolilab/lunora/compare/@lunora/angular@1.0.0-alpha.283...@lunora/angular@1.0.0-alpha.284) (2026-12-20)
+
+- fix(client)!: stop warm queries and in-flight writes surviving a claims change or leadership regain (#2006)
+
 ## @lunora/angular [1.0.0-alpha.283](https://github.com/anolilab/lunora/compare/@lunora/angular@1.0.0-alpha.282...@lunora/angular@1.0.0-alpha.283) (2026-12-20)
 
 - feat(client)!: read a persisted local replica through localQuery (#1984)
