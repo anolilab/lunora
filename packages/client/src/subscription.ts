@@ -187,8 +187,8 @@ export interface SubscriptionState {
     /** The last provenance emitted, so a listener hears only a change and a derivation can reuse the object. */
     provenance?: QueryProvenance;
 
-    /** Listeners for {@link QueryProvenance}; one per `subscribe` that asked, on the state it shares. */
-    readonly provenanceCallbacks: Set<(provenance: QueryProvenance) => void>;
+    /** Listeners for {@link QueryProvenance}, one per `subscribe` that asked, each with the last status it was told. */
+    readonly provenanceCallbacks: Map<(provenance: QueryProvenance) => void, QueryProvenance | undefined>;
 
     /**
      * The refusal the server answered this subscription with, handed to a subscriber

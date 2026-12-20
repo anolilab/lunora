@@ -1,4 +1,4 @@
-import { provenanceOf } from "./query-provenance";
+import { provenanceOf, sameProvenance } from "./query-provenance";
 import type { OptimisticLayer, SubscriptionState } from "./subscription";
 
 /**
@@ -93,7 +93,7 @@ const emitProvenance = (state: SubscriptionState): void => {
     state.provenance = next;
 
     // A copy: a listener that subscribes again joins the set and is told on joining, not a second time here.
-    const listeners = [...state.provenanceCallbacks];
+    const listeners = [...state.provenanceCallbacks.keys()];
 
     for (const callback of listeners) {
         // A listener that moved it on has already told every listener, this one included.
@@ -101,10 +101,13 @@ const emitProvenance = (state: SubscriptionState): void => {
             return;
         }
 
-        // One that unsubscribed a sibling mid-fan-out is not called.
-        if (!state.provenanceCallbacks.has(callback)) {
+        // One that unsubscribed a sibling mid-fan-out is not called, nor is one that joined during this
+        // transition: it was handed `next` on joining.
+        if (!state.provenanceCallbacks.has(callback) || sameProvenance(state.provenanceCallbacks.get(callback), next)) {
             continue;
         }
+
+        state.provenanceCallbacks.set(callback, next);
 
         try {
             callback(next);

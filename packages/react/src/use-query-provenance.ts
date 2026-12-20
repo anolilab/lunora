@@ -23,8 +23,11 @@ const ignore = (): void => {};
  *
  * ```tsx
  * const messages = useQuery(api.messages.list, { channelId });
- * const { status, cachedAt } = useQueryProvenance(api.messages.list, { channelId });
+ * const provenance = useQueryProvenance(api.messages.list, { channelId });
+ * const savedAt = provenance.status === "cached" ? provenance.cachedAt : undefined;
  * ```
+ *
+ * `cachedAt` exists on the `cached` status only, so narrow on `status` before reading it.
  *
  * The status is the client's own answer, not derived from `useQuery`'s data, and describes the
  * value, not the link: it stays `complete` across a reconnect, so read `useConnectionStatus` for

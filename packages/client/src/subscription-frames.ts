@@ -38,11 +38,16 @@ export const fanCheckpoints = (state: SubscriptionState, rowsFollow = false): vo
  * so this has no effect on subscribers. A cross-tab follower passes the same position the
  * leader does, and it decides which parts apply.
  */
-export const commitDataFrame = (state: SubscriptionState, payload: unknown, position: { claims?: string; cursor?: number; epoch?: string }): void => {
+export const commitDataFrame = (
+    state: SubscriptionState,
+    payload: unknown,
+    position: { blank?: boolean; claims?: string; cursor?: number; epoch?: string },
+): void => {
     /* eslint-disable no-param-reassign -- commit the shared subscription state in place */
     state.serverBase = payload;
-    state.serverBaseCommitted = true;
-    state.confirmed = true;
+    // A blank withdraws the value rather than answering with one: nothing held, and nothing confirmed.
+    state.serverBaseCommitted = position.blank !== true;
+    state.confirmed = position.blank !== true;
     state.awaitingSnapshot = false;
     state.baseIncomplete = false;
     state.serverClaims = position.claims;
