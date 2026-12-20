@@ -1,4 +1,5 @@
 import REVIEW_WINDOW_MS from "./review-window";
+import { isStateless } from "./stateless-server";
 import type { HumanApproval } from "./write-confirmation";
 
 /**
@@ -25,7 +26,8 @@ interface CallExtra {
  * off) or the client did not declare form elicitation at `initialize`.
  *
  * `enabled` is the transport's claim and the capability is the client's; both must
- * hold. The SDK normalises a bare `elicitation: {}` to form mode when it parses
+ * hold, and a server driven through `serveStateless` never asks, whatever it was built with.
+ * The SDK normalises a bare `elicitation: {}` to form mode when it parses
  * `initialize`, and refuses `elicitInput` without it, so this checks exactly what the
  * SDK checks. Elicitation adds a way to confirm a write the server already allowed;
  * it never opens one.
@@ -36,7 +38,7 @@ interface CallExtra {
  * prompt, and an accept that lands after the call was cancelled counts as a cancel.
  */
 const humanApprovalFor = (server: ElicitingServer, extra: CallExtra, enabled: boolean): HumanApproval | undefined => {
-    if (!enabled || server.getClientCapabilities()?.elicitation?.form === undefined) {
+    if (!enabled || isStateless(server) || server.getClientCapabilities()?.elicitation?.form === undefined) {
         return undefined;
     }
 

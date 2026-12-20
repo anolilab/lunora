@@ -13,6 +13,8 @@
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import type { HandleRequestOptions, WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 
+import { markStateless } from "./stateless-server";
+
 /** A Web-Standard fetch handler: takes a `Request`, returns the MCP `Response`. */
 type McpFetchHandler = (request: Request) => Promise<Response>;
 
@@ -245,6 +247,9 @@ const screenRequest = async (request: Request, options: ServeStatelessOptions | 
  */
 // eslint-disable-next-line sonarjs/deprecation -- the SDK deprecates the low-level `Server` but sanctions it for advanced use; it serves our plain-JSON-Schema tools without McpServer's per-tool zod dependency
 const serveStateless = async (server: Server, request: Request, options?: ServeStatelessOptions): Promise<Response> => {
+    // The one place every stateless handler passes through, so no server built for one can elicit: see `./stateless-server`.
+    markStateless(server);
+
     const screened = await screenRequest(request, options);
 
     if ("response" in screened) {
