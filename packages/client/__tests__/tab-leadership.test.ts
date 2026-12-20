@@ -330,6 +330,20 @@ describe("onFollowerSubscriptionData", () => {
         expect(seen).toStrictEqual([[{ id: "a" }]]);
     });
 
+    it("shows subscribers and settles the awaited answer for a relayed NaN, which the wire codec carries", () => {
+        expect.assertions(3);
+
+        const seen: unknown[] = [];
+        const state = liveSubscription({ callbacks: new Set<SubscriptionCallback>([(value) => seen.push(value)]) });
+        const { host } = fakeHost({ subscription: () => state });
+
+        onFollowerSubscriptionData(host, "s1", Number.NaN, 5, "e1", "subj:a");
+
+        expect(seen).toStrictEqual([Number.NaN]);
+        expect(host.settleAwaitedAnswer).toHaveBeenCalledWith(state, true);
+        expect(host.emitConnectionStatus).toHaveBeenCalledTimes(1);
+    });
+
     it("hands the value the leader relayed to the host as confirmed, so a follower's local replica can take it", () => {
         expect.assertions(2);
 

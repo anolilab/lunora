@@ -289,7 +289,8 @@ export const onFollowerSubscriptionData = (
 
     // A listener the replica woke may have suspended this tab's values (a credential refresh for the same subject), which
     // withdrew the base this frame committed: refolding `data` would show subscribers a value read under claims it no longer holds.
-    if (state.serverBase !== data) {
+    // `Object.is`, not `!==`: an unchanged `NaN` (the wire codec carries it) is not equal to itself.
+    if (!Object.is(state.serverBase, data)) {
         return;
     }
 
