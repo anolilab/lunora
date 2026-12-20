@@ -1587,6 +1587,48 @@ describe("clientReplica opening a file whose table shape drifted", () => {
     });
 });
 
+describe("clientReplica frames held while the identity is unknown", () => {
+    const ANON = "lunora-replica-anon.sqlite";
+
+    it("keeps a frame held while a session probe re-opened the question out of the anonymous file until the identity is known", async () => {
+        expect.assertions(3);
+
+        let unresolved = false;
+        const { hold, inner, reached, store } = loggedStore();
+        const replica = connect(store, hostFor({ fingerprint: () => null, unresolved: () => unresolved }));
+        const installed = new Promise<void>((resolve) => {
+            replica.subscribe(resolve);
+        });
+
+        replica.register("k", LIST);
+
+        const release = hold("read");
+
+        replica.reconcile();
+        await reached(`read ${ANON}`);
+
+        // A probe starts while the anonymous file opens: a `null` fingerprint may still become a user. The frame is held.
+        unresolved = true;
+        replica.confirmed("k", [{ id: "leaked" }]);
+        release();
+        await installed;
+        await replica.flush();
+
+        // The session is open for nobody in particular yet: the frame was not confirmed under the anonymous identity.
+        expect(Buffer.from((await inner.read(ANON)) ?? []).toString("latin1")).not.toContain("leaked");
+
+        // The probe answered with no user: the held frame is the anonymous session's after all.
+        unresolved = false;
+        replica.reconcile();
+        await replica.flush();
+
+        expect(Buffer.from((await inner.read(ANON)) ?? []).toString("latin1")).toContain("leaked");
+        expect(replica.rows("k", LIST)).toStrictEqual([{ id: "leaked" }]);
+
+        await replica.close();
+    });
+});
+
 describe("clientReplica table ownership", () => {
     it("refuses a function whose table differs from a mirrored one only in letter case, which SQLite folds", () => {
         expect.assertions(2);
@@ -1707,7 +1749,7 @@ describe("clientReplica readiness while the identity is unknown", () => {
     });
 });
 
-describe("clientReplica frames held while the identity is unknown", () => {
+describe("clientReplica a session probe that starts while the file opens", () => {
     it("applies the frames held during a session probe once it answers as the identity the session is open for", async () => {
         expect.assertions(4);
 

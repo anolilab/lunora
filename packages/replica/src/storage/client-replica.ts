@@ -537,8 +537,12 @@ class ClientReplica {
         // The role may have moved while the file opened, and the held frames below are the first changes it sees.
         opened.setWriter(this.#host.isWriter());
 
-        // Held while the file was opening: applied now, after the persisted rows are in place.
-        this.#applyPending();
+        // Held while the file was opening: applied now, after the persisted rows are in place. Not while the identity is
+        // unknown again (a session probe started meanwhile): they were confirmed under a credential that may be a user's, and
+        // `reconcile` applies them once the identity is the one this session is open for.
+        if (this.#identity() === identity) {
+            this.#applyPending();
+        }
 
         // Listeners first: one woken by the open (or by a held frame) may have moved the identity on, which retired this
         // session. Its waiters stay queued for the one that replaces it, so a resolved wait always means `query` can answer.
