@@ -74,7 +74,10 @@ const seedKnown = (mirror: LocalMirror, table: string, pk: string): Map<string, 
  * table is live does not seed: those rows are that sink's, not a persisted file's.
  * @experimental
  */
-const createMirrorFrameSink = (mirror: LocalMirror, functionRef: { __lunoraRef: string }): { apply: (data: unknown) => void; dispose: () => void } => {
+const createMirrorFrameSink = (
+    mirror: LocalMirror,
+    functionRef: { __lunoraRef: string },
+): { apply: (data: unknown) => void; clear: () => void; dispose: () => void } => {
     // Derive a table name from the function path (e.g. "todos/list" → "fn_todos_list")
     const tableName = deriveTableName(functionRef.__lunoraRef);
 
@@ -84,10 +87,6 @@ const createMirrorFrameSink = (mirror: LocalMirror, functionRef: { __lunoraRef: 
 
     const pk = mirror.primaryKeyOf(tableName);
 
-    // The last APPLIED frame: primary key → stable encoding of the row. Holding
-    // the encoding (not the row) keeps this O(rows) and makes "changed?" one
-    // string compare. `stableWireKey` covers every value a decoded wire row can
-    // carry (bigint, Date, bytes, …), which plain JSON would throw on or alias.
     // A table another live sink already writes is not a reopened file: its rows belong to that sink (another argument set
     // of the same function shares the table), so seeding from them would have this sink's first frame delete them.
     const liveSinks = liveSinksByMirror.get(mirror) ?? new Map<string, number>();
@@ -98,6 +97,10 @@ const createMirrorFrameSink = (mirror: LocalMirror, functionRef: { __lunoraRef: 
 
     liveSinks.set(tableName, (liveSinks.get(tableName) ?? 0) + 1);
 
+    // The last APPLIED frame: primary key → stable encoding of the row. Holding
+    // the encoding (not the row) keeps this O(rows) and makes "changed?" one
+    // string compare. `stableWireKey` covers every value a decoded wire row can
+    // carry (bigint, Date, bytes, …), which plain JSON would throw on or alias.
     let known = sharesTable ? new Map<string, string>() : seedKnown(mirror, tableName, pk);
     // Bumped by every `clear`. A frame that started before a clear must not
     // publish its `known` afterwards: `clearData()` can fire from another
@@ -215,10 +218,28 @@ const createMirrorFrameSink = (mirror: LocalMirror, functionRef: { __lunoraRef: 
         }
     };
 
+    // Every row of the table, whatever wrote it: `known` cannot name an un-keyed row (its key is derived from its
+    // content), so a withdrawal that only replayed an empty frame would leave it behind.
+    const clear = (): void => {
+        const present = [...seedKnown(mirror, tableName, pk).keys()];
+
+        clearGeneration += 1;
+        known = new Map();
+
+        if (present.length > 0) {
+            const changes = present.map((id): RowChange => {
+                return { id, type: "delete" };
+            });
+
+            mirror.applyDiff({ table: tableName, changes, timestamp: Date.now() });
+        }
+    };
+
     let disposed = false;
 
     return {
         apply,
+        clear,
         dispose: () => {
             unsubscribeMirror();
 

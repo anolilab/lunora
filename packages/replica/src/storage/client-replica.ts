@@ -16,7 +16,7 @@ interface ClientReplicaHost {
 
 interface Registration {
     functionRef: { __lunoraRef: string };
-    sink?: { apply: (data: unknown) => void; dispose: () => void };
+    sink?: { apply: (data: unknown) => void; clear: () => void; dispose: () => void };
 }
 
 /** SQLite folds ASCII letter case in identifiers, so `fn_Todos` and `fn_todos` are one table: ownership is judged on the folded name. */
@@ -141,13 +141,21 @@ class ClientReplica {
             return;
         }
 
-        // An empty result is what a withdrawn value leaves: every row of the table goes.
+        // An empty result is what a withdrawn value leaves: every row of the table goes. Held that way while the file
+        // opens, where the fresh sink seeds every persisted key (un-keyed rows included) and the empty frame deletes them.
         const frame = value === undefined ? [] : value;
 
         if (registration.sink !== undefined && this.#readable()) {
             // The write role is the cross-tab leader's, which moves between tabs: asked again on every frame.
             this.#session?.session.setWriter(this.#host.isWriter());
-            ClientReplica.#apply(registration.sink, frame);
+            ClientReplica.#guard(() => {
+                if (value === undefined) {
+                    // Not an empty frame: the sink cannot name the un-keyed rows an earlier frame inserted.
+                    registration.sink?.clear();
+                } else {
+                    registration.sink?.apply(frame);
+                }
+            });
 
             return;
         }
@@ -346,12 +354,12 @@ class ClientReplica {
     }
 
     /**
-     * Feed one frame to its sink. The caller is the client committing that same frame, which a replica failure must not
+     * Run one write to a sink. The caller is the client committing that same frame, which a replica failure must not
      * abort: a frame the mirror cannot take is dropped, and the next full frame of the query replaces it.
      */
-    static #apply(sink: { apply: (data: unknown) => void }, value: unknown): void {
+    static #guard(write: () => void): void {
         try {
-            sink.apply(value);
+            write();
         } catch {
             // The sink leaves its frame memory on the last applied frame, so the next frame is diffed against what the mirror holds.
         }
@@ -408,7 +416,9 @@ class ClientReplica {
             const sink = this.#registrations.get(key)?.sink;
 
             if (sink !== undefined) {
-                ClientReplica.#apply(sink, value);
+                ClientReplica.#guard(() => {
+                    sink.apply(value);
+                });
             }
         }
 

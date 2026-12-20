@@ -1034,3 +1034,26 @@ describe("clientReplica writer role", () => {
         await replica.close();
     });
 });
+
+describe("clientReplica withdrawing a confirmed value", () => {
+    it("empties the table of a withdrawn value even when its rows carry no primary key", async () => {
+        expect.assertions(3);
+
+        const replica = connect(loggedStore().store, hostFor());
+        const changed = vi.fn<() => void>();
+
+        replica.register("k", LIST);
+        await replica.whenReady();
+        replica.confirmed("k", [{ total: 1 }]);
+
+        expect(replica.query("SELECT * FROM fn_todos_list")).toHaveLength(1);
+
+        replica.subscribe(changed);
+        replica.confirmed("k", undefined);
+
+        expect(replica.query("SELECT * FROM fn_todos_list")).toStrictEqual([]);
+        expect(changed).toHaveBeenCalledTimes(1);
+
+        await replica.close();
+    });
+});
