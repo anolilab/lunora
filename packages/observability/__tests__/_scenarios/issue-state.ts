@@ -71,6 +71,27 @@ const runIssueStateScenarios = (factory: () => SqlHarness): void => {
             }
         });
 
+        it("moves updatedAt only when the status changes, so a metadata edit cannot hide a regression", () => {
+            expect.assertions(3);
+
+            const database = createHarness();
+
+            try {
+                upsertIssueState(database.sql, "h", { status: "resolved" }, 1000, "alice");
+
+                // `updatedAt` is when the Issue was resolved: an error logged after it is a regression, so an edit that
+                // leaves the status alone must not move it past that error.
+                const tagged = upsertIssueState(database.sql, "h", { severity: "high" }, 2000, "bob");
+                const assigned = upsertIssueState(database.sql, "h", { assignee: "carol" }, 3000, "bob");
+
+                expect(tagged.updatedAt).toBe(1000);
+                expect(assigned.updatedAt).toBe(1000);
+                expect(assigned.updatedBy).toBe("bob");
+            } finally {
+                database.close();
+            }
+        });
+
         it("clears a field on an explicit null while leaving the rest", () => {
             expect.assertions(2);
 

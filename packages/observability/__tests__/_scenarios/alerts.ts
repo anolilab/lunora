@@ -444,6 +444,30 @@ const runAlertsScenarios = (factory: () => SqlHarness): void => {
             }
         });
 
+        it("still notifies a regression when the Issue is re-tagged between the error and the evaluation", () => {
+            expect.assertions(3);
+
+            const { close, sql } = createHarness();
+
+            try {
+                evaluateAlerts(sql, [issues], T0);
+                logError(sql, T0 + MINUTE, "payment provider timed out");
+
+                const [first] = evaluateAlerts(sql, [issues], T0 + 2 * MINUTE);
+
+                expect(setAlertStatus(sql, issues, first!.subject, "resolved", T0 + 3 * MINUTE, "alice")).toBe(true);
+
+                logError(sql, T0 + 4 * MINUTE, "payment provider timed out");
+                // Severity is metadata: it must not date the resolve past the error that followed it.
+                upsertIssueState(sql, first!.subject, { severity: "high" }, T0 + 5 * MINUTE, "bob");
+
+                expect(readIssueStates(sql, [first!.subject]).get(first!.subject)?.updatedAt).toBe(T0 + 3 * MINUTE);
+                expect(fired(evaluateAlerts(sql, [issues], T0 + 6 * MINUTE))).toStrictEqual(["issues:regressed"]);
+            } finally {
+                close();
+            }
+        });
+
         it("refuses to change an incident the rule never notified, including a silent baseline", () => {
             expect.assertions(4);
 
