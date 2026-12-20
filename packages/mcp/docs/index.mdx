@@ -133,8 +133,8 @@ a call against a client.
 | `lunora_explain_access`       | `functionPath`, `table`, `operation`, `userId?`, `identity?`, `row?`, `nextRow?`       | Explains whether RLS lets the caller run `operation` on `table` through the procedure: the decision, its reason, and which policies matched. A write needs `row`; an update also `nextRow`. Reads no rows. A bigint, bytes or date value in the result comes wire-tagged. |
 | `lunora_run_query`            | `functionPath`, `args?`, `shardKey?`                                                   | Runs a query and returns its result. Read-only.                                                                                                                                                                                                                           |
 | `lunora_explain_error`        | `code?`, `message?`                                                                    | Explains a Lunora error from the static catalog: status, title, hint, any matched solution, and a link to the reference. No deployment needed.                                                                                                                            |
-| `lunora_run_mutation`         | `functionPath`, `args?`, `shardKey?`, `confirmed?`, `actionDigest?`, `idempotencyKey?` | Proposes, then (on a second confirming call) runs a mutation. Writes data. **Requires writes enabled.**                                                                                                                                                                   |
-| `lunora_run_action`           | `functionPath`, `args?`, `shardKey?`, `confirmed?`, `actionDigest?`, `idempotencyKey?` | Proposes, then (on a second confirming call) runs an action. May call external services. **Requires writes enabled.**                                                                                                                                                     |
+| `lunora_run_mutation`         | `functionPath`, `args?`, `shardKey?`, `confirmed?`, `actionDigest?`, `idempotencyKey?` | Asks the person through the client when it can, else proposes, then (on a second confirming call) runs a mutation. Writes data. **Requires writes enabled.**                                                                                                              |
+| `lunora_run_action`           | `functionPath`, `args?`, `shardKey?`, `confirmed?`, `actionDigest?`, `idempotencyKey?` | Asks the person through the client when it can, else proposes, then (on a second confirming call) runs an action. May call external services. **Requires writes enabled.**                                                                                                |
 | `agent_<name>`                | `prompt`, `threadKey?`, `title?`                                                       | Starts a durable [`@lunora/agent`](/docs/packages/agent) run and awaits its answer. One tool per exposed agent. **Requires agents enabled.**                                                                                                                              |
 | `lunora_agent_status`         | `threadKey`                                                                            | Polls a running agent by `threadKey` and returns its answer once finished. **Requires agents enabled.**                                                                                                                                                                   |
 | `lunora_get_logs`             | `limit?`, `level?`, `shardKey?`                                                        | Recent `ctx.log.*` lines from the deployment. **Requires observability enabled.**                                                                                                                                                                                         |
@@ -171,7 +171,8 @@ The three run-tools share one base input schema:
   [`.shardBy()`](/docs/concepts/sharding)-partitioned.
 
 The two **write** tools take three more fields — `confirmed`, `actionDigest` and
-`idempotencyKey` — which drive the confirmation handshake below.
+`idempotencyKey` — which drive the digest handshake below. They are ignored when the
+server asks the person directly.
 
 Results are returned as MCP `content` text: the function's return value JSON,
 or the JSON `null` literal for a void-returning mutation/action. Unknown tools
@@ -188,7 +189,48 @@ matters most for `lunora_run_action`, the tool that can send mail, charge a card
 or call a third-party API. The `destructiveHint` annotation is a UI hint, not a
 gate.
 
-So past that gate, `lunora_run_mutation` and `lunora_run_action` each take **two**
+So past that gate, every write is confirmed one of two ways.
+
+#### Asking the person directly
+
+When the client declared the MCP `elicitation` capability at `initialize` and the
+server runs over a transport that carries a session, the server asks the client to
+prompt the person and waits. That is `lunora-mcp` and `lunora mcp serve` over
+stdio, and `connectStdio`, `connectFunctionStdio` and `connectLocalStdio`. The
+prompt shows the tool, the operation with a `[DESTRUCTIVE]` marker, the function,
+the shard key and idempotency key, and each argument with its size and a clipped
+preview. A `v.sensitive` argument shows as `«sensitive»`.
+
+- **Accept** runs the write, once.
+- **Decline** or **cancel** refuses it (`WRITE_DECLINED`, `WRITE_CANCELLED`) and runs nothing.
+- A client error, a timeout (the ten-minute review window) or a cancelled call refuses it (`CONFIRMATION_UNAVAILABLE`). It never falls back to the digest.
+
+The call returns when the person answers. There is no digest, so `confirmed` and
+`actionDigest` are ignored and a digest the model holds can never stand in for the
+person's answer. The accepted prompt and the executed call are one call, so an
+acceptance cannot be applied to a different operation or replayed, and two
+identical calls ask twice.
+
+Values the model controls are shown as JSON, clipped to 160 characters per value
+and 12 arguments (what is cut is counted, not dropped silently), and escaped:
+control, bidi and zero-width characters, the grapheme joiner and variation
+selectors, blank-drawing fillers, `<`, `>`, `&`, backticks, `*`, `~` and
+parentheses become `\uXXXX`, so a value cannot hide text, forge a line or become
+markup. For a very large argument the person sees a preview
+and its size, not the whole value; when anything was cut the prompt says
+`PARTIAL VIEW` and that the write runs with the full arguments.
+
+Elicitation changes how an allowed write is **confirmed**, never what is allowed:
+`allowWrites`, the token scopes and the function allowlist run first. Pass
+`elicitWrites: false` to `connectStdio` to keep the digest handshake on stdio. A
+session transport you wire yourself opts in with `elicitWrites: true` on
+`createLunoraMcpServer`. The stateless HTTP handlers (`createMcpFetchHandler` and
+`createAuthedMcpFetchHandler`, including through the Worker entry) have no session
+to ask through, so they always use the digest handshake, whatever the client declares.
+
+#### The digest handshake
+
+Without elicitation, `lunora_run_mutation` and `lunora_run_action` each take **two**
 calls. The first executes nothing and returns the proposal:
 
 ```jsonc
@@ -227,16 +269,18 @@ instance holding the same deployment URL and admin bearer recomputes and verifie
 the same digest; nothing without that bearer can mint one. The deadline rides
 inside the digest for the same reason: there is nowhere else to keep it.
 
-#### What the handshake does not do
+#### What the digest handshake does not do
 
 It binds **intent, not human presence**.
 
 A verified digest proves the call about to run is exactly the call that was
 proposed, on this deployment, inside its window. It does **not** prove a human
-saw it, and nothing server-side can: an MCP server has no channel to a person,
-and MCP puts the human-in-the-loop at the **host** — the client is what renders a
-tool call for approval. A client that asks nobody can send the digest it was just
-handed straight back with `confirmed: true` and the write runs.
+saw it, and nothing server-side can: the digest travels through the model, and the
+stateless HTTP handler has no session to ask through. MCP puts the
+human-in-the-loop at the **host** — the client is what renders a tool call for
+approval. A client that asks nobody can send the digest it was just handed
+straight back with `confirmed: true` and the write runs. Asking the person
+directly, above, is the way past this wherever a session exists.
 
 That is why the write surface is off by default and refused at dispatch as well
 as omitted from `ListTools`. Setting `allowWrites` is the operator's statement
@@ -342,9 +386,10 @@ export default {
   Construction rejects two functions that map to one name, or a name over 64
   characters. Internal functions are not listed.
 - **Writes are off by default.** With `allowWrites: false` the mutation and action
-  tools are not listed and a direct call is refused. With it on, each write uses the
-  same [confirmation handshake](#write-confirmation), and the digest is keyed by
-  `token`, so writes need one.
+  tools are not listed and a direct call is refused. With it on, each write is
+  [confirmed](#write-confirmation): the person is asked through the client when it
+  supports elicitation, else the digest handshake runs. Writes need a `token` on either
+  path: the digest is keyed by it, and a write without one is refused before the person is asked.
 - **Streams** are read-only tools that run to completion and return every chunk, capped
   at 10,000 chunks or 16 MiB of collected JSON.
 - **Stdio.** `connectFunctionStdio(options)` (from `@lunora/mcp` or `@lunora/mcp/node`)
@@ -365,10 +410,10 @@ through admin-gated `/_lunora/admin/*` routes.
 So the read-only guarantee does **not** come from the token's scope. It comes
 from `allowWrites` (`LUNORA_MCP_ALLOW_WRITES`) defaulting off, which omits the
 write tools from `tools/list` _and_ refuses them at dispatch. With writes on, the
-[confirmation handshake](#write-confirmation) is the second layer: a mutation or
-action executes only on a call carrying a digest issued for those exact
-arguments, so "this server may write" and "this write was reviewed" stay separate
-questions. Beyond that,
+[write confirmation](#write-confirmation) is the second layer: a mutation or
+action executes only after the person accepts a prompt for that call, or on a call
+carrying a digest issued for those exact arguments, so "this server may write" and
+"this write was reviewed" stay separate questions. Beyond that,
 gating is enforced by your deployment: the tools call ordinary queries,
 mutations, and actions, so whatever auth those functions require applies
 unchanged. Treat the MCP server process itself as the trust boundary and control
@@ -690,7 +735,8 @@ above, an agent like Claude can call `lunora_list_functions` to discover the
 deployment's surface, then `lunora_run_query` / `lunora_run_mutation` /
 `lunora_run_action` to invoke it, passing `functionPath` (e.g.
 `"messages:list"`), an `args` object, and an optional `shardKey`. The two write
-tools answer the first call with an `action_required` proposal; the client shows
+tools ask the person through the client when it supports elicitation. Otherwise
+they answer the first call with an `action_required` proposal; the client shows
 it to the user and calls again with `confirmed: true` and the returned
 `actionDigest` — see [write confirmation](#write-confirmation).
 

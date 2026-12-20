@@ -53,8 +53,8 @@ Part of the [Lunora](https://github.com/anolilab/lunora) framework — a type-sa
 | `lunora_explain_access`       | Explain whether RLS lets a caller read or write a table through a procedure, and which policies matched. Runs the policies and mask() bypass predicates only; reads no rows.    |
 | `lunora_run_query`            | Run a query and return its result. Read-only.                                                                                                                                   |
 | `lunora_explain_error`        | Explain a Lunora error code or message from the static error catalog. Needs no deployment.                                                                                      |
-| `lunora_run_mutation`         | Run a mutation. Writes data. Two-step: propose, then confirm with the returned `actionDigest`.                                                                                  |
-| `lunora_run_action`           | Run an action. May call external services. Two-step: propose, then confirm with the returned `actionDigest`.                                                                    |
+| `lunora_run_mutation`         | Run a mutation. Writes data. Asks the person through the client when it can, else two-step: propose, then confirm with the returned `actionDigest`.                             |
+| `lunora_run_action`           | Run an action. May call external services. Asks the person through the client when it can, else two-step: propose, then confirm with the returned `actionDigest`.               |
 | `lunora_get_logs`             | Read the deployment's recent log entries (newest first). Requires an admin token.                                                                                               |
 | `lunora_get_issues`           | List errors grouped into Issues by fingerprint, with counts and triage status. Requires an admin token.                                                                         |
 | `lunora_get_advisories`       | List the deployment's schema/query advisories. Requires an admin token.                                                                                                         |
@@ -75,11 +75,54 @@ Part of the [Lunora](https://github.com/anolilab/lunora) framework — a type-sa
                                     (the two write tools take a second, confirming call)
 ```
 
-### Write confirmation (the two-step handshake)
+### Write confirmation
 
 `LUNORA_MCP_ALLOW_WRITES` decides whether this server may write at **all**. It
 never said anything about whether a _particular_ write was reviewed, so past that
-gate `lunora_run_mutation` and `lunora_run_action` each take two calls.
+gate `lunora_run_mutation` and `lunora_run_action` confirm each write one of two
+ways: by asking the person through the client, or by a two-call digest handshake.
+
+#### Asking the person directly (elicitation)
+
+When the client declared the MCP `elicitation` capability at `initialize`, and the
+server runs over a transport that carries a session, the server asks the client to
+prompt the person and waits for the answer. That is the `lunora-mcp` binary,
+`lunora mcp serve`, and `connectStdio`, `connectFunctionStdio` and
+`connectLocalStdio`. The prompt shows the tool, the operation with a
+`[DESTRUCTIVE]` marker, the function, the shard key and idempotency key, and every
+argument with its size ("array of 400") and a clipped preview. A `v.sensitive`
+argument shows as `«sensitive»`.
+
+- **Accept** runs the write, once.
+- **Decline** or **cancel** refuses it (`WRITE_DECLINED` or `WRITE_CANCELLED`) and runs nothing.
+- A client error, a timeout (the ten-minute review window) or a cancelled call refuses it too (`CONFIRMATION_UNAVAILABLE`). It never falls back to the digest.
+
+The call returns when the person answers. There is no digest to carry, so
+`confirmed` and `actionDigest` are ignored: a digest the model holds can never
+stand in for the person's answer. The accepted prompt and the executed call are the
+same call, so an acceptance cannot be applied to a different operation or replayed
+later, and two identical calls ask twice.
+
+Everything the model controls in the prompt is shown as JSON, clipped to 160
+characters per value and 12 arguments (what is cut is counted, never dropped
+silently) and escaped: control, bidi and zero-width characters, the grapheme joiner
+and variation selectors, blank-drawing fillers, `<`, `>`, `&`, backticks, `*`, `~`
+and parentheses become `\uXXXX`, so a value cannot hide text, forge a line or
+become markup. A clipped view is a real limit:
+for a very large argument the person sees a preview and its size, not the whole
+value, and when anything was cut the prompt says `PARTIAL VIEW` and that the write
+runs with the full arguments.
+
+Elicitation changes how an allowed write is **confirmed**, never what is allowed:
+`allowWrites`, the token scopes and the function allowlist run first. Pass
+`elicitWrites: false` to `connectStdio` to keep the digest handshake on stdio. A
+session transport you wire yourself (`createLunoraMcpServer` plus your own
+transport) opts in with `elicitWrites: true`. The stateless HTTP handlers
+(`createMcpFetchHandler` and `createAuthedMcpFetchHandler`, including through the
+Worker entry) serve one request per server with no session, so they cannot ask and
+always use the digest handshake below, whatever the client declares.
+
+#### The digest handshake (no elicitation, and stateless HTTP)
 
 The first call **executes nothing**. It returns the proposed action and a digest:
 
@@ -122,18 +165,19 @@ between requests and never forwards the key to your function, so a resubmitted
 confirmed call executes again. Make the function itself idempotent if the write
 must happen at most once.
 
-#### What the handshake does not do
+#### What the digest handshake does not do
 
 It binds **intent, not human presence**, and the difference matters when you
 decide whether to enable writes at all.
 
 A verified digest proves the call about to run is exactly the call that was
 proposed, on this deployment, inside its window. It does **not** prove a human
-saw it, and no server-side check can: an MCP server has no channel to a person —
-no session, no end-user identity, no UI — and MCP deliberately puts the
-human-in-the-loop at the **host**. The client is what renders a tool call for
-approval. A client that asks nobody can take the digest it was just handed, send
-it straight back with `confirmed: true`, and the write runs.
+saw it, and no server-side check can: the digest travels through the model, and
+the stateless HTTP handler has no session, end-user identity or UI to ask
+through. MCP puts the human-in-the-loop at the **host**. The client is what
+renders a tool call for approval. A client that asks nobody can take the digest it
+was just handed, send it straight back with `confirmed: true`, and the write runs.
+Elicitation above is the way past this where a session exists.
 
 That is why writes are off by default and refused at dispatch as well as omitted
 from `ListTools`: enabling `LUNORA_MCP_ALLOW_WRITES` is **your** statement that
@@ -265,7 +309,7 @@ Requirements and behaviour:
 - **One tool per query, mutation, action and stream.** Internal functions are not listed. The tool name is the function path with non-identifier characters replaced by `_` (`billing/invoices:create` → `billing_invoices_create`). Construction rejects if two functions map to one name or a name exceeds 64 characters.
 - **The MCP SDK loads on first use.** `createFunctionMcpServer`, `createToolServer` and the docs and local servers are async: they `import()` `@modelcontextprotocol/sdk` when the first server is built, so a Worker that mounts MCP does not evaluate the SDK at startup. `createPaidMcpServer` stays synchronous (register tools at module scope as before); its `fetchHandler` loads the SDK on the first request.
 - **Descriptions come from the doc comment** above `export const name = query(…)`. A function without one gets a generated sentence.
-- **Writes are off by default.** With `allowWrites: false`, mutation and action tools are not listed and a direct call is refused. With it on, each write uses the same two-step confirmation as [Write confirmation](#write-confirmation-the-two-step-handshake). The digest is keyed by `token`, so writes need one. A write tool has no `outputSchema`, because its first call returns a proposal rather than the function's result.
+- **Writes are off by default.** With `allowWrites: false`, mutation and action tools are not listed and a direct call is refused. With it on, each write is confirmed as in [Write confirmation](#write-confirmation): the person is asked through the client when it supports elicitation, else the two-step digest handshake runs. Writes need a `token` on either path: the digest is keyed by it, and a write without one is refused before the person is asked. A write tool has no `outputSchema`, because a digest call's first result is a proposal rather than the function's result.
 - **Arguments are decoded.** A `v.bigint()` argument arrives as a decimal string and is converted back to a `bigint`; a `v.bytes()` argument arrives as base64 and is converted to an `ArrayBuffer`. A nullable or union argument is decoded through the one branch the value fits: its JSON type, its `const`, the `const` properties of an object (a discriminator), and the carrier of a string (a decimal for `v.bigint()`, canonical base64 for `v.bytes()`). A value that still fits several branches (`v.union(v.string(), v.bigint())` with `"5"`) is sent as it is, because picking one would guess. A decimal string whose length is a multiple of four is also canonical base64, so a `v.bigint()`-or-`v.bytes()` union leaves it as it is.
 - **Results match `.output()`.** A declared object output is returned as `structuredContent` and checked against the `outputSchema`. A non-object output is wrapped as `{ result }`, because MCP requires an object root. `result` is not required in that wrapper, since a handler whose output is optional returns `undefined`, which arrives as an empty object. An object output that returns `undefined` is sent as `{}`, and its `outputSchema` admits the empty object, because the document does not say whether an output can be absent. The same schema therefore accepts `{}` for a required object output too. A function with no `.output()` has no `outputSchema`.
 - **A changed document is announced on the next request.** `openRpcSpec` may be a function that returns the document, and it is read on each `tools/list` and `tools/call`. The tools are rebuilt, and the client is told its tool list changed, when a request finds the document different. A host that wants the change announced before any request has to make a request itself, or watch the file as `lunora mcp serve --functions` does.
