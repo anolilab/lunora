@@ -1,5 +1,6 @@
 import { LocalMirror } from "../local-mirror";
 import { createMirrorFrameSink } from "../subscribe-mirror";
+import type { PartitionEraser } from "./client-replica";
 import { ClientReplica } from "./client-replica";
 import type { ByteStore, ReplicaOpenOptions, ReplicaSession, ReplicaStorage, SnapshotDatabase, SnapshotEngine } from "./types";
 
@@ -9,6 +10,7 @@ const partitionName = (identity: string | null): string => `lunora-replica-${ide
 /**
  * The marker a partition carries while its erase may not have finished, a second tiny name in the same store. It is
  * written before the erase starts, so it survives the failure of the erase itself, and cleared only after the erase succeeded.
+ * Its presence is the whole record, never its content: a marker that is unreadable as a database, or any other bytes, still owes the erase.
  */
 const RETIRED_MARK = new Uint8Array([1]);
 
@@ -62,6 +64,42 @@ const openDatabase = async (engine: SnapshotEngine, bytes: Uint8Array | undefine
 const createSnapshotStorage = (options: { engine: SnapshotEngine; store: ByteStore }): ReplicaStorage => {
     const { engine, store } = options;
 
+    /**
+     * The erase of one identity's partition, which needs no open session: only the store. It writes the retirement
+     * marker, runs `settle` (a session's own writes land first there), then removes the file and clears the marker. It
+     * never opens the engine or reads the partition, so an engine that cannot load or a store that cannot read it
+     * leaves the erase possible.
+     */
+    const eraserOf = (identity: string | null, settle?: () => Promise<void>): PartitionEraser => {
+        const name = partitionName(identity);
+        const retired = `${name}.retired`;
+        // The marker is down, so a failed erase of it is on record in the store.
+        let marked = false;
+
+        return {
+            async erase(): Promise<void> {
+                // A retry of an erase that failed after its marker was down. The marker gone means another session opened the
+                // partition, finished the erase and may have published a fresh file under the same name: not this one's to remove.
+                if (marked && (await store.read(retired)) === undefined) {
+                    return;
+                }
+
+                // First, so a failed erase leaves a durable record of it. If this write fails too the erase is still attempted:
+                // only the page's own memory then remembers it, which `ClientReplica` does until the page is gone.
+                if (!marked) {
+                    marked = await store.write(retired, RETIRED_MARK).then(
+                        () => true,
+                        () => false,
+                    );
+                }
+
+                await settle?.();
+                await store.remove(name);
+                await store.remove(retired);
+            },
+        };
+    };
+
     const open = async (identity: string | null, openOptions: ReplicaOpenOptions = {}): Promise<ReplicaSession> => {
         const name = partitionName(identity);
         const retired = `${name}.retired`;
@@ -89,8 +127,6 @@ const createSnapshotStorage = (options: { engine: SnapshotEngine; store: ByteSto
         let dirty = fresh || mirror.resetOnOpen;
         let failure: Error | undefined;
         let ended = false;
-        // The last `destroy` got the retirement marker down, so a failed erase of it is on record in the store.
-        let marked = false;
         let writing: Promise<void> | undefined;
 
         const stillWriter = (): boolean => {
@@ -187,34 +223,22 @@ const createSnapshotStorage = (options: { engine: SnapshotEngine; store: ByteSto
             }
         };
 
+        const eraser = eraserOf(identity, async () => {
+            while (writing !== undefined) {
+                // `drain` records a failed write instead of throwing it, so this never rejects.
+                // eslint-disable-next-line no-await-in-loop -- a write in flight must land before the file is removed, or it would recreate it
+                await writing;
+            }
+
+            mirror.close();
+        });
+
         return {
             close,
             async destroy(): Promise<void> {
                 ended = true;
 
-                // A retry of an erase that failed after its marker was down. The marker gone means another session opened the
-                // partition, finished the erase and may have published a fresh file under the same name: not this session's
-                // snapshot to remove any more.
-                if (marked && (await store.read(retired)) === undefined) {
-                    return;
-                }
-
-                // First, so a failed erase leaves a durable record of it. If this write fails too the erase is still attempted:
-                // only the page's own memory then remembers it, which `ClientReplica` does until the page is gone.
-                marked = await store.write(retired, RETIRED_MARK).then(
-                    () => true,
-                    () => false,
-                );
-
-                while (writing !== undefined) {
-                    // `drain` records a failed write instead of throwing it, so this never rejects.
-                    // eslint-disable-next-line no-await-in-loop -- a write in flight must land before the file is removed, or it would recreate it
-                    await writing;
-                }
-
-                mirror.close();
-                await store.remove(name);
-                await store.remove(retired);
+                await eraser.erase();
             },
             flush,
             frameSink: (functionRef) => createMirrorFrameSink(mirror, functionRef),
@@ -238,7 +262,7 @@ const createSnapshotStorage = (options: { engine: SnapshotEngine; store: ByteSto
         };
     };
 
-    const storage: ReplicaStorage = { connect: (host, connectOptions) => new ClientReplica(open, host, connectOptions), open };
+    const storage: ReplicaStorage = { connect: (host, connectOptions) => new ClientReplica(open, eraserOf, host, connectOptions), open };
 
     return storage;
 };

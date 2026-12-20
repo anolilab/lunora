@@ -16,6 +16,15 @@ interface ClientReplicaHost {
     unresolved: () => boolean;
 }
 
+/**
+ * The erase of one identity's partition through the byte store alone, with no session to open: what a retirement can
+ * still do when the engine or the store's reads are down.
+ */
+interface PartitionEraser {
+    /** Marker down, partition removed, marker cleared; rejects when the store cannot remove it. A repeat is a no-op once another session finished the erase. */
+    erase: () => Promise<void>;
+}
+
 interface Registration {
     functionRef: { __lunoraRef: string };
     sink?: { apply: (data: unknown) => void; clear: () => void; dispose: () => void };
@@ -38,6 +47,7 @@ const ownershipKey = (table: string): string => table.replaceAll(/[A-Z]/g, (lett
 class ClientReplica {
     readonly #host: ClientReplicaHost;
     readonly #open: (identity: string | null, options: ReplicaOpenOptions) => Promise<ReplicaSession>;
+    readonly #eraserOf: (identity: string | null) => PartitionEraser;
     readonly #tables: ReplicaOpenOptions["tables"];
     readonly #version: string | undefined;
     /** The query that owns each mirrored table: two functions can derive one table name, and two argument sets share it. */
@@ -72,6 +82,7 @@ class ClientReplica {
 
     public constructor(
         open: (identity: string | null, options: ReplicaOpenOptions) => Promise<ReplicaSession>,
+        eraserOf: (identity: string | null) => PartitionEraser,
         host: ClientReplicaHost,
         options: { tables?: ReplicaOpenOptions["tables"]; version?: string } = {},
     ) {
@@ -82,6 +93,7 @@ class ClientReplica {
         }
 
         this.#open = open;
+        this.#eraserOf = eraserOf;
         this.#host = host;
         this.#tables = options.tables;
         this.#version = options.version;
@@ -564,42 +576,26 @@ class ClientReplica {
 
     /**
      * Erase the partition of an open that failed after its retirement was decided. That open returned no session whose
-     * `destroy` could, and nothing marked the file: the rows read under the retired claims would be served by the next
-     * open of the identity. The erase is tried now, and remembered for the next open of the identity when it fails.
+     * `destroy` could: the rows read under the retired claims would be served by the next open of the identity. The erase
+     * goes through the byte store alone, so it does not depend on the engine or on the reads that just failed. It writes
+     * the retirement marker first (a reload then still erases before reading) and is remembered here when it fails.
      */
     async #eraseUnopened(identity: string | null): Promise<void> {
         if (this.#unerased.has(identity)) {
             return;
         }
 
-        let session: ReplicaSession;
+        // Recorded before the attempt: a retry runs on this eraser, which knows it marked the partition.
+        const owed = { destroy: this.#eraserOf(identity).erase };
+
+        this.#unerased.set(identity, owed);
 
         try {
-            session = await this.#openToErase(identity);
+            await owed.destroy();
+            this.#unerased.delete(identity);
         } catch {
-            // Nothing was opened, so nothing was marked: the next open of the identity opens and erases it first, and is refused if that fails too.
-            this.#unerased.set(identity, {
-                destroy: async () => {
-                    const opened = await this.#openToErase(identity);
-
-                    // Kept before it is destroyed: a destroy that fails after writing the marker retries on this session, which
-                    // knows it marked the partition. A fresh session would not, and would delete a snapshot another tab published.
-                    this.#unerased.set(identity, opened);
-
-                    await opened.destroy();
-                },
-            });
-
-            return;
+            // Stays in `#unerased`: the next open of the identity erases it again first, and is refused if that fails too.
         }
-
-        // An opened session is erased like any other, so a failed erase is remembered with its marker check.
-        await this.#retire(identity, session, true);
-    }
-
-    /** A session that only exists to be erased: never the writer. */
-    async #openToErase(identity: string | null): Promise<ReplicaSession> {
-        return this.#open(identity, { tables: this.#tables, version: this.#version, writer: false });
     }
 
     /** The open of `generation` was decided to be retired: its partition is erased even though no session of it is served. */
@@ -682,4 +678,4 @@ class ClientReplica {
 }
 
 export { ClientReplica };
-export type { ClientReplicaHost };
+export type { ClientReplicaHost, PartitionEraser };
