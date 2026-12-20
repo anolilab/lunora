@@ -19,6 +19,7 @@ import { createSnapshotStorage } from "../src/storage/snapshot-storage";
 import type { ByteStore, ReplicaStorage, SnapshotEngine } from "../src/storage/types";
 import { createMirrorFrameSink, subscribeToMirror } from "../src/subscribe-mirror";
 import { createTableDiff } from "../src/table-diff";
+import { fakeLocks, fakeOpfsDirectory } from "./_helpers/fake-opfs";
 
 let SQL: Awaited<ReturnType<typeof initSqlJs>>;
 let wasmEngine: SnapshotEngine;
@@ -44,47 +45,6 @@ beforeAll(async () => {
     SQL = await initSqlJs();
     wasmEngine = await loadSqliteWasm();
 });
-
-/** An in-memory stand-in for the File System Access directory handle, so the real OPFS store code runs in Node. */
-const fakeOpfsDirectory = () => {
-    const files = new Map<string, Uint8Array>();
-    const notFound = () => Object.assign(new Error("not found"), { name: "NotFoundError" });
-
-    return {
-        files,
-        getFileHandle: async (name: string, options?: { create?: boolean }) => {
-            if (!files.has(name) && options?.create !== true) {
-                throw notFound();
-            }
-
-            return {
-                createWritable: async () => {
-                    let pending: Uint8Array | undefined;
-
-                    return {
-                        // Committed on close, like the real swap file.
-                        close: async () => {
-                            files.set(name, pending ?? new Uint8Array());
-                        },
-                        write: async (data: Uint8Array) => {
-                            pending = new Uint8Array(data);
-                        },
-                    };
-                },
-                getFile: async () => {
-                    const bytes = files.get(name) as Uint8Array;
-
-                    return { arrayBuffer: async () => new Uint8Array(bytes).buffer };
-                },
-            };
-        },
-        removeEntry: async (name: string) => {
-            if (!files.delete(name)) {
-                throw notFound();
-            }
-        },
-    };
-};
 
 const temporaryDirectories: string[] = [];
 
@@ -117,7 +77,7 @@ const stores: [name: string, make: () => Promise<ByteStore>][] = [
         async () => {
             const directory = fakeOpfsDirectory();
 
-            return opfsByteStore({ directory: async () => directory });
+            return opfsByteStore({ directory: async () => directory, locks: fakeLocks() });
         },
     ],
 ];
@@ -199,6 +159,13 @@ describe.each(combos)("replica storage contract (%s)", (_name, makeEngine, makeS
 
                 await store.remove(name);
             },
+            removeIfMarked: async (name, marker) => {
+                if (failing && name === file) {
+                    throw new Error("storage unavailable");
+                }
+
+                return store.removeIfMarked(name, marker);
+            },
             write: async (name, bytes) => store.write(name, bytes),
         };
         const first = await createSnapshotStorage({ engine: makeEngine(), store: flaky }).open("subj:a");
@@ -267,6 +234,7 @@ describe.each(combos)("replica storage contract (%s)", (_name, makeEngine, makeS
                 return store.read(name);
             },
             remove: async (name) => store.remove(name),
+            removeIfMarked: async (name, marker) => store.removeIfMarked(name, marker),
             write: async (name, bytes) => store.write(name, bytes),
         };
 

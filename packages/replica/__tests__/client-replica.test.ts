@@ -77,6 +77,12 @@ const loggedStore = (inner: ByteStore = memoryByteStore()) => {
 
             await inner.remove(name);
         },
+        removeIfMarked: async (name, marker) => {
+            record(`remove ${name}`);
+            await gates.get("remove");
+
+            return inner.removeIfMarked(name, marker);
+        },
         write: async (name, bytes) => {
             if (!isMarker(name)) {
                 record(`write ${name}`);
@@ -806,6 +812,15 @@ describe("clientReplica erasing a retired partition", () => {
 
                 await inner.remove(name);
             },
+            removeIfMarked: async (name, marker) => {
+                if (left > 0) {
+                    left -= 1;
+
+                    throw new Error("storage unavailable");
+                }
+
+                return inner.removeIfMarked(name, marker);
+            },
             write: async (name, bytes) => inner.write(name, bytes),
         };
 
@@ -856,6 +871,13 @@ describe("clientReplica erasing a retired partition", () => {
                 }
 
                 await inner.remove(name);
+            },
+            removeIfMarked: async (name, marker) => {
+                if (state.removes) {
+                    throw new Error("storage unavailable");
+                }
+
+                return inner.removeIfMarked(name, marker);
             },
             write: async (name, bytes) => {
                 if (state.markerWrites && name.endsWith(".retired")) {
@@ -1020,6 +1042,7 @@ describe("clientReplica erasing a retired partition", () => {
                 return inner.read(name);
             },
             remove: async (name) => inner.remove(name),
+            removeIfMarked: async (name, marker) => inner.removeIfMarked(name, marker),
             write: async (name, bytes) => inner.write(name, bytes),
         };
         const replica = connect(store, hostFor());
@@ -1149,6 +1172,13 @@ describe("clientReplica erasing a retired partition", () => {
                 }
 
                 await inner.remove(name);
+            },
+            removeIfMarked: async (name, marker) => {
+                if (down.removes && name === file) {
+                    throw new Error("storage unavailable");
+                }
+
+                return inner.removeIfMarked(name, marker);
             },
             write: async (name, bytes) => {
                 if (down.markerWrites && name.endsWith(".retired")) {

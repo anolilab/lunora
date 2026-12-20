@@ -65,6 +65,11 @@ const recorder = (store: ByteStore = memoryByteStore()): Recorder => {
             logged(`remove ${name}`, name);
             await store.remove(name);
         },
+        removeIfMarked: async (name, marker) => {
+            logged(`remove ${name}`, name);
+
+            return store.removeIfMarked(name, marker);
+        },
         write: async (name, bytes) => {
             logged(`write ${name}`, name);
             await store.write(name, bytes);

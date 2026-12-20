@@ -1,14 +1,27 @@
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { link, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import type { ByteStore } from "./types";
 
 const isMissing = (error: unknown): boolean => typeof error === "object" && error !== null && (error as { code?: unknown }).code === "ENOENT";
 
+const exists = async (path: string): Promise<boolean> =>
+    stat(path).then(
+        () => true,
+        (error: unknown) => {
+            if (isMissing(error)) {
+                return false;
+            }
+
+            throw error;
+        },
+    );
+
 /**
  * A {@link ByteStore} of plain files in `directory`, for a Node client. A write
  * goes to a temporary file and is renamed over the target, so a process killed
- * mid-write leaves the previous snapshot intact.
+ * mid-write leaves the previous snapshot intact. `removeIfMarked` moves the snapshot to `<name>.erasing`, checks
+ * the marker, then deletes it (or links it back when the marker is gone), so no writer publishes between the two.
  * @param directory Created when missing.
  * @experimental
  */
@@ -30,7 +43,43 @@ const fileByteStore = (directory: string): ByteStore => {
 
             // The staging file of a write that never finished holds rows too: erasing the snapshot erases both, and a
             // failure of either is reported, so a caller never takes a leftover copy for a deleted one.
-            await Promise.all([rm(target, { force: true }), rm(`${target}.tmp`, { force: true })]);
+            await Promise.all([rm(target, { force: true }), rm(`${target}.tmp`, { force: true }), rm(`${target}.erasing`, { force: true })]);
+        },
+        async removeIfMarked(name, marker) {
+            const target = join(directory, name);
+            const aside = `${target}.erasing`;
+            // The partition leaves its name in one rename, so no writer can publish a fresh file under it between the
+            // marker check and the delete: a writer that does so meanwhile publishes next to the file held aside.
+            const moved = await rename(target, aside).then(
+                () => true,
+                (error: unknown) => {
+                    if (isMissing(error)) {
+                        return false;
+                    }
+
+                    throw error;
+                },
+            );
+
+            if (await exists(join(directory, marker))) {
+                // The staging file of a write that never finished holds rows too, as in `remove`.
+                await Promise.all([rm(aside, { force: true }), rm(`${target}.tmp`, { force: true })]);
+
+                return true;
+            }
+
+            if (moved) {
+                // The marker is gone, so another session finished the erase and the file is not this one's to delete: put it
+                // back. `link` fails when a newer file was published meanwhile, which then stays.
+                await link(aside, target).catch((error: unknown) => {
+                    if ((error as { code?: unknown }).code !== "EEXIST") {
+                        throw error;
+                    }
+                });
+                await rm(aside, { force: true });
+            }
+
+            return false;
         },
         async write(name, bytes) {
             await mkdir(directory, { recursive: true });

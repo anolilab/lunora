@@ -7,7 +7,7 @@ import type { ClientReplica, ClientReplicaHost } from "./client-replica";
  * (identity), plus a one-byte `<name>.retired` marker while an erase of it is
  * unfinished. The marker goes through this same `read` / `write` / `remove` and needs no open session, so a retirement
  * is recorded even when the partition cannot be read; a store has no `list`, so it is acted on when that identity is
- * next opened. The browser byte stores keep them in OPFS or IndexedDB, the Node one
+ * next opened. The partition itself is deleted with `removeIfMarked`, so a stale erase never takes a newer file. The browser byte stores keep them in OPFS or IndexedDB, the Node one
  * in files, and a React Native app supplies its own over its file-system module.
  * @experimental
  */
@@ -17,6 +17,18 @@ export interface ByteStore {
 
     /** Delete `name`; a missing name is not an error. */
     remove: (name: string) => Promise<void>;
+
+    /**
+     * Delete `name` only while `marker` exists, as one step with that check: nothing another session does can fall
+     * between the two. Resolves `true` once `name` is gone (a missing `name` counts) and `false`, touching nothing, when
+     * `marker` was already gone.
+     *
+     * This is how a retirement is erased: the marker is the record that the partition is still owed an erase, so a
+     * session that finds it gone knows another one finished and may have published a fresh file under `name`, which a
+     * delete must not take. A store that cannot make the check and the delete atomic **rejects**: refusing to delete
+     * leaves the marker, so the partition stays refused rather than a fresh file being lost or a retired one kept.
+     */
+    removeIfMarked: (name: string, marker: string) => Promise<boolean>;
 
     /** Replace `name` with `bytes` in one step, so a reader never sees half a write. */
     write: (name: string, bytes: Uint8Array) => Promise<void>;

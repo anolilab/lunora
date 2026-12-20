@@ -75,15 +75,10 @@ const createSnapshotStorage = (options: { engine: SnapshotEngine; store: ByteSto
         const retired = `${name}.retired`;
         // The marker is down, so a failed erase of it is on record in the store.
         let marked = false;
+        let settled = false;
 
         return {
             async erase(): Promise<void> {
-                // A retry of an erase that failed after its marker was down. The marker gone means another session opened the
-                // partition, finished the erase and may have published a fresh file under the same name: not this one's to remove.
-                if (marked && (await store.read(retired)) === undefined) {
-                    return;
-                }
-
                 // First, so a failed erase leaves a durable record of it. If this write fails too the erase is still attempted:
                 // only the page's own memory then remembers it, which `ClientReplica` does until the page is gone.
                 if (!marked) {
@@ -93,8 +88,21 @@ const createSnapshotStorage = (options: { engine: SnapshotEngine; store: ByteSto
                     );
                 }
 
-                await settle?.();
-                await store.remove(name);
+                if (!settled) {
+                    settled = true;
+                    await settle?.();
+                }
+
+                if (marked) {
+                    // Atomic with the marker check, so a retry of an erase that failed after its marker was down never deletes the
+                    // fresh file another session published once it opened the partition and finished the erase (the marker is gone then).
+                    if (!(await store.removeIfMarked(name, retired))) {
+                        return;
+                    }
+                } else {
+                    await store.remove(name);
+                }
+
                 await store.remove(retired);
             },
         };
@@ -105,9 +113,9 @@ const createSnapshotStorage = (options: { engine: SnapshotEngine; store: ByteSto
         const retired = `${name}.retired`;
 
         // A partition retired by an earlier page whose erase did not finish is erased before a single byte of it is read. A
-        // failure here rejects the open: the partition stays unreadable rather than serving what it may still hold.
-        if ((await store.read(retired)) !== undefined) {
-            await store.remove(name);
+        // failure here rejects the open: the partition stays unreadable rather than serving what it may still hold. Another
+        // tab may be finishing the same erase and publish a fresh file: the delete holds only while the marker does.
+        if ((await store.read(retired)) !== undefined && (await store.removeIfMarked(name, retired))) {
             await store.remove(retired);
         }
 
@@ -148,6 +156,14 @@ const createSnapshotStorage = (options: { engine: SnapshotEngine; store: ByteSto
                 try {
                     // eslint-disable-next-line no-await-in-loop -- sequential by design: each lap exports the state after the previous write
                     await store.write(name, database.export());
+
+                    // An erase of this partition (another tab's, or this one's) that is still marked may have run its delete before this
+                    // write landed: the file this write just recreated is then the retired one, and goes again with the marker standing.
+                    // eslint-disable-next-line no-await-in-loop -- sequential by design: the check follows the write it guards
+                    if ((await store.read(retired)) !== undefined) {
+                        // eslint-disable-next-line no-await-in-loop -- sequential by design: the delete follows the check
+                        await store.removeIfMarked(name, retired);
+                    }
 
                     // A retry that lands supersedes an earlier failure: `flush` and `close` report the last attempt.
                     failure = undefined;
