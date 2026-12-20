@@ -1,3 +1,4 @@
+import { createDatabaseOpener, createWithStore, promisifyRequest } from "../../../../shared/idb";
 import type { ByteStore } from "./types";
 
 /**
@@ -182,30 +183,7 @@ const opfsByteStore = (options: { directory?: () => Promise<OpfsDirectory>; lock
 
 const IDB_STORE = "snapshots";
 
-/**
- * Run requests in one transaction and settle on the transaction, not on a request: a commit can still
- * abort after the request succeeded (quota exceeded), and a write that did not land must
- * not read as written. `run` issues the requests and returns what to resolve with once the transaction committed.
- */
-const transact = async <T>(database: IDBDatabase, mode: IDBTransactionMode, run: (objects: IDBObjectStore) => () => T): Promise<T> =>
-    new Promise((resolve, reject) => {
-        const transaction = database.transaction(IDB_STORE, mode);
-        const result = run(transaction.objectStore(IDB_STORE));
-
-        transaction.addEventListener("complete", () => {
-            resolve(result());
-        });
-        transaction.addEventListener("abort", () => {
-            reject(transaction.error ?? new Error("@lunora/replica: an IndexedDB transaction was aborted"));
-        });
-    });
-
-/** The result of a single request, for {@link transact}. */
-const resultOf =
-    <T>(request: IDBRequest<T>) =>
-    (): T =>
-        request.result;
-
+/** The browser closes a connection it evicts or upgrades: `lost` runs then, so the next call opens a new one instead of failing every later transaction on a dead handle. */
 const onConnectionLost = (database: IDBDatabase, lost: () => void): void => {
     database.addEventListener("close", lost);
     database.addEventListener("versionchange", () => {
@@ -214,9 +192,28 @@ const onConnectionLost = (database: IDBDatabase, lost: () => void): void => {
     });
 };
 
+/** Deletes `name` from inside the marker lookup's own callback, and resolves whether the marker was there. */
+const deleteIfMarked = async (objects: IDBObjectStore, name: string, marker: string): Promise<boolean> =>
+    new Promise<boolean>((resolve, reject) => {
+        const lookup = objects.getKey(marker);
+
+        lookup.addEventListener("success", () => {
+            if (lookup.result !== undefined) {
+                objects.delete(name);
+            }
+
+            resolve(lookup.result !== undefined);
+        });
+        lookup.addEventListener("error", () => {
+            reject(lookup.error ?? new Error("IndexedDB request failed"));
+        });
+    });
+
 /**
  * A {@link ByteStore} on IndexedDB: the store for a browser without OPFS. Each
- * name is one record, replaced in a single transaction.
+ * name is one record, replaced in a single transaction. A transaction settles on its own
+ * completion, not on a request: a commit can still abort after the request succeeded (quota exceeded),
+ * and a write that did not land must not read as written.
  * @param options Database naming.
  * @param options.databaseName Name of the IndexedDB database. Defaults to `lunora-replica`.
  * @param options.factory The `IDBFactory` to open it on. Defaults to the global `indexedDB`.
@@ -224,63 +221,47 @@ const onConnectionLost = (database: IDBDatabase, lost: () => void): void => {
  */
 // eslint-disable-next-line unicorn/prevent-abbreviations -- "IndexedDb" is the platform's own name for the API
 const indexedDbByteStore = (options: { databaseName?: string; factory?: IDBFactory } = {}): ByteStore => {
-    let opened: Promise<IDBDatabase> | undefined;
+    let opener: (() => Promise<IDBDatabase>) | undefined;
+    let watched: IDBDatabase | undefined;
 
-    const forget = (): void => {
-        opened = undefined;
-    };
-
+    // Built on first use: the global `indexedDB` of a host without one is only an error when the store is asked to do something.
     const open = async (): Promise<IDBDatabase> => {
-        opened ??= new Promise<IDBDatabase>((resolve, reject) => {
-            const opening = (options.factory ?? indexedDB).open(options.databaseName ?? "lunora-replica", 1);
-
-            opening.addEventListener("upgradeneeded", () => {
-                opening.result.createObjectStore(IDB_STORE);
-            });
-            opening.addEventListener("success", () => {
-                // The browser closes a connection it evicts or upgrades; reopen on the next call instead of
-                // failing every later transaction on a dead handle.
-                onConnectionLost(opening.result, forget);
-                resolve(opening.result);
-            });
-            opening.addEventListener("error", () => {
-                // Forget the failed open so a later call retries instead of replaying the rejection.
-                opened = undefined;
-                reject(opening.error ?? new Error("@lunora/replica: IndexedDB could not be opened"));
-            });
+        opener ??= createDatabaseOpener(options.factory ?? indexedDB, options.databaseName ?? "lunora-replica", 1, (database) => {
+            database.createObjectStore(IDB_STORE);
         });
 
-        return opened;
+        const database = await opener();
+
+        if (watched !== database) {
+            watched = database;
+            onConnectionLost(database, () => {
+                // A connection already replaced is not the one the next call would reuse.
+                if (watched === database) {
+                    opener = undefined;
+                }
+            });
+        }
+
+        return database;
     };
+    const run = createWithStore(open, IDB_STORE);
 
     return {
         async read(name) {
-            const value = (await transact(await open(), "readonly", (objects) => resultOf(objects.get(name)))) as ArrayBuffer | Uint8Array | undefined;
+            const value = (await run("readonly", (objects) => promisifyRequest(objects.get(name)))) as ArrayBuffer | Uint8Array | undefined;
 
             return value === undefined ? undefined : new Uint8Array(value);
         },
         async remove(name) {
-            await transact(await open(), "readwrite", (objects) => resultOf(objects.delete(name)));
+            await run("readwrite", (objects) => promisifyRequest(objects.delete(name)));
         },
         async removeIfMarked(name, marker) {
             // One readwrite transaction: the delete is issued from the marker lookup's own callback, so no other
             // connection's transaction on the store can commit between the check and the delete.
-            return transact(await open(), "readwrite", (objects) => {
-                const lookup = objects.getKey(marker);
-                let removed = false;
-
-                lookup.addEventListener("success", () => {
-                    if (lookup.result !== undefined) {
-                        removed = true;
-                        objects.delete(name);
-                    }
-                });
-
-                return () => removed;
-            });
+            return run("readwrite", async (objects) => deleteIfMarked(objects, name, marker));
         },
         async write(name, bytes) {
-            await transact(await open(), "readwrite", (objects) => resultOf(objects.put(new Uint8Array(bytes), name)));
+            await run("readwrite", (objects) => promisifyRequest(objects.put(new Uint8Array(bytes), name)));
         },
     };
 };

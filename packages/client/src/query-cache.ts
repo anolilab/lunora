@@ -1,6 +1,6 @@
 import { LunoraError } from "@lunora/errors";
 
-import { createDatabaseOpener, createWithStore, promisifyRequest } from "./idb-utility";
+import { createDatabaseOpener, createWithStore, promisifyRequest } from "../../../shared/idb";
 import type { QueryCacheAdapter, StoredQuery } from "./types";
 
 /**
