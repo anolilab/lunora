@@ -599,6 +599,47 @@ describe("query cache encryption", () => {
         expect((restored?.value as { rows: { when: Date }[] }).rows[0]?.when).toStrictEqual(new Date("2026-01-02T03:04:05Z"));
     });
 
+    it("keeps a replacement written while load was still resolving the key for the row it replaced", async () => {
+        expect.assertions(2);
+
+        const oldKey = await generateKey();
+        const newKey = await generateKey();
+        const inner = createInMemoryQueryCache();
+
+        await sealQueryCache(inner, encryptionWith(oldKey)).put(CACHE_KEY, entry({ value: "old" }));
+
+        let release!: () => void;
+        const slow = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        let keyAsked!: () => void;
+        const asked = new Promise<void>((resolve) => {
+            keyAsked = resolve;
+        });
+        let calls = 0;
+        const cache = sealQueryCache(inner, {
+            getKey: async () => {
+                calls += 1;
+
+                // The load asks first and waits; the write that follows gets its key at once.
+                if (calls === 1) {
+                    keyAsked();
+                    await slow;
+                }
+
+                return newKey;
+            },
+        });
+        const loading = cache.load();
+
+        await asked;
+        await cache.put(CACHE_KEY, entry({ value: "new" }));
+        release();
+
+        await expect(loading).resolves.toStrictEqual([]);
+        await expect(cache.load()).resolves.toMatchObject([{ key: CACHE_KEY, value: "new" }]);
+    });
+
     it("removes an entry by its real key and clears the store", async () => {
         expect.assertions(3);
 
