@@ -101,7 +101,9 @@ a boolean is `0` or `1`, a nested object or array is JSON text, a missing value 
 rows come back in no guaranteed order. A query that has only ever returned no rows has no table
 yet, so `"local"` reads it as `undefined` until a row exists; use `"local-then-network"` for a list
 that can be empty. The replica holds one argument set per function, so two components that read one
-function with different arguments in a local mode report an error through `onError`.
+function with different arguments in a local mode report an error through `onError`. The table is the
+function's, not the arguments': a hook whose arguments change reads the previous arguments' rows until the
+first frame for the new ones lands, and offline that is until the app is back online.
 
 Only the React `useQuery` has `source` so far. `useLocalQuery` (SQL over the replica) stays in
 `@lunora/replica/react`: `@lunora/react` is a stable package and cannot export an experimental hook.

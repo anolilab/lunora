@@ -139,6 +139,18 @@ Re-exported from `@lunora/react` — signature tracked at its source.
 
 Re-exported from `@lunora/react` — signature tracked at its source.
 
+### `LocalRow` (type)
+
+Re-exported from `@lunora/react` — signature tracked at its source.
+
+### `LocalRowsOf` (type)
+
+Re-exported from `@lunora/react` — signature tracked at its source.
+
+### `LocalValue` (type)
+
+Re-exported from `@lunora/react` — signature tracked at its source.
+
 ### `LunoraClient` (class)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
@@ -206,6 +218,14 @@ Re-exported from `@lunora/react` — signature tracked at its source.
 ### `Preloaded` (interface)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `QuerySource` (type)
+
+Re-exported from `@lunora/react` — signature tracked at its source.
+
+### `QueryValue` (type)
+
+Re-exported from `@lunora/react` — signature tracked at its source.
 
 ### `RestrictionError` (class)
 
@@ -404,6 +424,10 @@ Re-exported from `@lunora/react` — signature tracked at its source.
 Re-exported from `@lunora/react` — signature tracked at its source.
 
 ### `UseQueryOptions` (interface)
+
+Re-exported from `@lunora/react` — signature tracked at its source.
+
+### `UseQuerySourceOptions` (interface)
 
 Re-exported from `@lunora/react` — signature tracked at its source.
 

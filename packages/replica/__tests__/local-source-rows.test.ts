@@ -158,6 +158,43 @@ describe("local source rows over the real replica", () => {
         stop();
     });
 
+    it("keeps serving the previous argument set's rows until the new set's first frame: the replica holds one table per function", async () => {
+        expect.assertions(4);
+
+        const { client, sockets } = connect();
+        const first = createLocalRows(client, { args: { list: 1 }, fn: LIST });
+        const stopFirst = first.subscribe(() => undefined);
+        const socket = sockets[0] as HarnessSocket;
+
+        socket.open();
+
+        const subscribe = socket.frames().find((frame) => frame.type === "subscribe");
+
+        socket.receive({ cursor: 1, data: [{ id: "a", title: "list one" }], id: subscribe?.id, type: "data" });
+        await client.whenLocalReady();
+
+        expect(first.getSnapshot()).toStrictEqual([{ id: "a", title: "list one" }]);
+
+        // The args change: the first binding is released, a second one opts the same function in with other arguments.
+        stopFirst();
+
+        const second = createLocalRows(client, { args: { list: 2 }, fn: LIST });
+        const stopSecond = second.subscribe(() => undefined);
+
+        // Nothing has arrived for `{ list: 2 }` yet, and the table is still the first set's: the rows read are not this query's.
+        expect(second.getSnapshot()).toStrictEqual([{ id: "a", title: "list one" }]);
+
+        const resubscribe = socket.frames().findLast((frame) => frame.type === "subscribe");
+
+        socket.receive({ cursor: 1, data: [{ id: "b", title: "list two" }], id: resubscribe?.id, type: "data" });
+
+        // Its first frame replaces the table.
+        expect(second.getSnapshot()).toStrictEqual([{ id: "b", title: "list two" }]);
+        expect(second.getSnapshot()).toBe(second.getSnapshot());
+
+        stopSecond();
+    });
+
     it("reads no rows from a client built without a replica instead of throwing", () => {
         expect.assertions(2);
 
