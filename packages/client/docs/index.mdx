@@ -341,7 +341,7 @@ const client = useLunora();
 <Link to="/inbox" onMouseEnter={() => client.preload(api.messages.list, { channelId })} />;
 ```
 
-A warm query still occupies one of its socket's subscription slots (a socket allows 32 in all), so the client holds at most `maxWarmQueries` per socket (default 8) and evicts the one that has been warm the longest first. It also gives a warm slot up before a new subscribe would be refused for want of one. A warm query is dropped when the identity changes, as a sign-in, sign-out or account switch, so it is never shown to another user, and every window is cleared when the client closes. The window defaults to `0`: a held subscription keeps its server work running, so it is opt-in. It applies to live queries only, not to paginated hooks, shapes or `@lunora/db` collections beyond the client's own default.
+A warm query still occupies one of its socket's subscription slots (a socket allows 32 in all), so the client holds at most `maxWarmQueries` per socket (default 8) and evicts the one that has been warm the longest first. It also gives a warm slot up before a new subscribe would be refused for want of one. A warm query is dropped when the identity changes, as a sign-in, sign-out or account switch, and when the same user's claims change (an organization switch, a role change) in every tab, so it is never shown to another user or under claims it was not read for, and every window is cleared when the client closes. The window defaults to `0`: a held subscription keeps its server work running, so it is opt-in. It applies to live queries only, not to paginated hooks, shapes or `@lunora/db` collections beyond the client's own default.
 
 ## SSR preloading
 
