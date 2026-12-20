@@ -4927,8 +4927,8 @@ class LunoraClient {
             onConnectionStatus: (status, identity, shards) => {
                 onLeaderStatus(leadership, status, identity, shards);
             },
-            onSubscriptionData: (key, data, cursor, epoch, identity, claims) => {
-                onFollowerSubscriptionData(leadership, key, data, cursor, epoch, identity, claims);
+            onSubscriptionData: (key, data, cursor, epoch, identity, claims, blank) => {
+                onFollowerSubscriptionData(leadership, key, data, cursor, epoch, identity, claims, blank);
             },
             onLeaderClaimAnswered: () => {
                 onLeaderClaimAnswered(leadership);
@@ -10549,10 +10549,18 @@ class LunoraClient {
         this.evictPreviousIdentitySession();
 
         // Follower tabs hold the values the leader relayed under the old claims, and a refused re-subscribe relays only
-        // an error. A blank, with no cursor, is committed by them as the value; the leader's reseed then refills it.
+        // an error. A blank, marked as one, withdraws the value they hold without confirming it; the leader's reseed then refills it.
         if (this.tabCoordinator?.isLeader()) {
             for (const state of this.subscriptions.all()) {
-                this.tabCoordinator.broadcastSubscriptionData(SubscriptionRegistry.keyOf(state), undefined, undefined, undefined, this.identityFingerprint());
+                this.tabCoordinator.broadcastSubscriptionData(
+                    SubscriptionRegistry.keyOf(state),
+                    undefined,
+                    undefined,
+                    undefined,
+                    this.identityFingerprint(),
+                    undefined,
+                    true,
+                );
             }
         }
     }
