@@ -588,7 +588,12 @@ createWorker({
     queryCoordinator,
     exportCursorStore: createKvCursorStore(env.CDC_CURSORS),
     exportSinks: {
-        warehouse: webhookExportSink({ name: "warehouse", url: env.WAREHOUSE_URL }),
+        warehouse: webhookExportSink({
+            name: "warehouse",
+            url: env.WAREHOUSE_URL,
+            secret: env.WAREHOUSE_SIGNING_SECRET, // sign deliveries; verify with `verifyWebhookSignature`
+            filter: { tables: ["orders"], actions: ["insert", "update"] },
+        }),
         archive: r2Sink({ name: "archive", bucket: env.CDC_BUCKET, prefix: "cdc" }),
     },
 });
@@ -1012,11 +1017,57 @@ Validates a custom sink's `name` and `deliver` and returns it. It throws when
 
 #### `webhookExportSink(config)`
 
-**Type:** `(config: { fetchImpl?: FetchLike; headers?: Record<string, string>; name: string; url: string }) => ExportSink`
+**Type:** `(config: WebhookExportSinkConfig) => ExportSink`, where the config is
+`{ fetchImpl?, filter?: { actions?: ("insert" | "update" | "delete")[]; tables?: string[] }, headers?, name, now?, secret?, url }`.
 
 POSTs each shard's changes as an NDJSON body to `url`. A non-2xx response counts
 as a failure. The headers `x-lunora-sink`, `x-lunora-shard` and `x-lunora-cursor`
 let the receiver deduplicate a replayed batch.
+
+With `secret`, each attempt also sends `x-lunora-signature` and `x-lunora-delivery-id`
+(`<sink>:<shard>:<cursor>`, plus `:<filter>` when a filter is set; stable across
+retries). The signature is `t=<unix seconds>,v1=<hex>`, where `v1` is the HMAC-SHA256
+of `<t>.<body>`; `t` is fresh per attempt. It is the same format `@lunora/notify`
+signs outbound webhooks with, so one verifier covers both. Without `secret` the headers are unchanged. An empty `secret`
+throws, but an `undefined` one (an unset environment variable) sends unsigned
+deliveries without any error, so check the binding exists. The shard, cursor and delivery-id headers are not part of the signed
+payload, so deduplicate on authenticated content.
+
+With `filter`, a change is delivered only when it matches every list you give.
+The same cursor under a different filter carries different rows, so the sink adds
+an `x-lunora-filter` header (for example `tables=orders;actions=delete,insert`, each
+entry percent-encoded and sorted, so a table name containing `,` cannot collide with
+a list). A custom `headers` entry never overrides it. A receiver must deduplicate on sink, shard, cursor and filter together. Changing a
+filter, or removing it, therefore reads as a new delivery for the cursor it resends.
+A batch where nothing matches sends no request and counts as acknowledged, so the
+cursor still moves past the filtered-out changes (they still count in the tap's
+`delivered` total). An empty list throws. A change
+whose op the tap does not recognise (reported as `upsert`) matches when `insert`
+or `update` is listed.
+
+#### `verifyWebhookSignature(secret, body, header, options?)`
+
+**Type:** `(secret: string, body: string, header: string | null | undefined, options?: { now?: number; toleranceSeconds?: number }) => Promise<boolean>`
+
+Checks the `x-lunora-signature` header of a delivery from a signing
+`webhookExportSink`, in a Lunora app or any receiver with Web Crypto. It is the same
+function `@lunora/notify` exports. Pass the secret, the raw request body and the
+header value. It resolves `true` only when the timestamp is within `toleranceSeconds`
+of now (in the past or the future) and a `v1` value matches, compared in constant
+time. A header with several `v1` values passes when any one matches, which lets a
+sender roll a secret. A missing or malformed header resolves `false`. It throws for
+an empty `secret` or a negative tolerance. `now` is in milliseconds.
+
+**Default:** `toleranceSeconds` is `300`.
+
+A receiver that does not use Lunora can do the same in any language: parse
+`t=<unix seconds>,v1=<hex>`, compute the hex HMAC-SHA256 of `<t>.<raw body>` with the
+shared secret, compare it in constant time with each `v1` value, and reject a
+timestamp more than a few minutes from now.
+
+```ts
+const ok = await verifyWebhookSignature(env.WEBHOOK_SECRET, await request.text(), request.headers.get("x-lunora-signature"));
+```
 
 #### `r2Sink(config)`
 
