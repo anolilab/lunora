@@ -179,7 +179,10 @@ const createMirrorFrameSink = (mirror: LocalMirror, functionRef: { __lunoraRef: 
             }
         }
 
-        const ordered = [...changes, ...deletes, ...unkeyed];
+        // Deletes first: SQLite can store a key under another spelling than the frame uses (`"01"` in an INTEGER column
+        // is row `1`), so a key this frame drops and one it carries can be the same row. Upserting first would let the
+        // delete remove the row that was just written.
+        const ordered = [...deletes, ...changes, ...unkeyed];
 
         if (ordered.length > 0) {
             mirror.applyDiff({ table: tableName, changes: ordered, timestamp: Date.now() });

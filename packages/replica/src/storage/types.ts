@@ -79,7 +79,11 @@ export interface ReplicaSession {
      */
     destroy: () => Promise<void>;
 
-    /** Resolves once everything this session changed so far has been written. */
+    /**
+     * Resolves once the writes this session issued have landed, and rejects with the failure of the last attempt. Only
+     * the writer issues writes: a session that is not (or stops being) the writer resolves without persisting, because
+     * the writer persists its own copy of the same rows.
+     */
     flush: () => Promise<void>;
 
     /**

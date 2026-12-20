@@ -13,15 +13,23 @@ const partitionName = (identity: string | null): string => `lunora-replica-${ide
  */
 const openDatabase = async (engine: SnapshotEngine, bytes: Uint8Array | undefined): Promise<{ database: SnapshotDatabase; fresh: boolean }> => {
     if (bytes !== undefined) {
+        let opened: SnapshotDatabase | undefined;
+
         try {
-            const database = await engine.open(bytes);
+            opened = await engine.open(bytes);
 
             // sql.js and better-sqlite3 open lazily: foreign bytes only fail at the first statement, so probe here.
-            database.adapter.query("SELECT count(*) FROM sqlite_master");
+            opened.adapter.query("SELECT count(*) FROM sqlite_master");
 
-            return { database, fresh: false };
+            return { database: opened, fresh: false };
         } catch {
-            // Fall through to an empty database; the next write replaces the unreadable file.
+            // Fall through to an empty database; the next write replaces the unreadable file. The handle that did open is
+            // released: nothing else holds it.
+            try {
+                opened?.adapter.close();
+            } catch {
+                // Already unusable.
+            }
         }
     }
 
@@ -118,12 +126,10 @@ const createSnapshotStorage = (options: { engine: SnapshotEngine; store: ByteSto
                 await writing;
             }
 
+            // Not cleared here: every caller that waited on the same attempt reports its failure. The next change, a
+            // flush that retries, or a write that lands supersedes it.
             if (failure !== undefined) {
-                const error = failure;
-
-                failure = undefined;
-
-                throw error;
+                throw failure;
             }
         };
 
@@ -172,6 +178,11 @@ const createSnapshotStorage = (options: { engine: SnapshotEngine; store: ByteSto
                 if (next && !wasWriter) {
                     dirty = true;
                     schedule();
+                }
+
+                // A session that no longer writes owes no write: a failure it kept is not its to report.
+                if (!next) {
+                    failure = undefined;
                 }
             },
         };
