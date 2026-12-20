@@ -1,3 +1,7 @@
+## @lunora/studio [1.0.0-alpha.405](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.404...@lunora/studio@1.0.0-alpha.405) (2026-12-20)
+
+- feat(schema): rename a table or column in place with .renamedFrom() (#1986)
+
 ## @lunora/studio [1.0.0-alpha.404](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.403...@lunora/studio@1.0.0-alpha.404) (2026-12-18)
 
 - fix(container): log a hard-timeout signal as stopping, not stopped (#1962)

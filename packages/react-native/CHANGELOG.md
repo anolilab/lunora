@@ -1,3 +1,7 @@
+## @lunora/react-native [1.0.0-alpha.264](https://github.com/anolilab/lunora/compare/@lunora/react-native@1.0.0-alpha.263...@lunora/react-native@1.0.0-alpha.264) (2026-12-20)
+
+- feat(client): let a live query report loading, cached or complete (#1990)
+
 ## @lunora/react-native [1.0.0-alpha.263](https://github.com/anolilab/lunora/compare/@lunora/react-native@1.0.0-alpha.262...@lunora/react-native@1.0.0-alpha.263) (2026-12-17)
 
 - fix(do): run a client's mutations on a shard in the order it sent them (#1923)

@@ -1,3 +1,7 @@
+## @lunora/react [1.0.0-alpha.316](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.315...@lunora/react@1.0.0-alpha.316) (2026-12-20)
+
+- feat(client): let a live query report loading, cached or complete (#1990)
+
 ## @lunora/react [1.0.0-alpha.315](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.314...@lunora/react@1.0.0-alpha.315) (2026-12-20)
 
 - fix(client)!: fail a half-dead route stream with a retryable STREAM_IDLE (#1981)
