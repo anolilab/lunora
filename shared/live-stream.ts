@@ -134,12 +134,19 @@ export const LIVE_SSE_HEADERS: Record<string, string> = {
 export const encodeLiveFrame = (topic: string, dataJson: string, seq?: number): string =>
     `event: ${LIVE_EVENT_NAME}\ndata: {"topic":${JSON.stringify(topic)},${seq === undefined ? "" : `"seq":${String(seq)},`}"data":${dataJson}}\n\n`;
 
-/** Format the signal that `topic`'s cursor fell outside what it still holds. `latest` is the newest position, the cursor to continue from. */
-export const encodeLiveGapFrame = (topic: string, latest: number): string => `event: ${LIVE_GAP_EVENT_NAME}\ndata: ${JSON.stringify({ latest, topic })}\n\n`;
+/**
+ * Format the signal that `topic`'s cursor fell outside what it still holds. `latest` is the newest position, the cursor to continue from.
+ * `follow` is the subscribe's own `follow` token, echoed so the client can tell this answer from one queued for a follow it released.
+ */
+export const encodeLiveGapFrame = (topic: string, latest: number, follow?: number): string =>
+    `event: ${LIVE_GAP_EVENT_NAME}\ndata: ${JSON.stringify({ ...(follow === undefined ? {} : { follow }), latest, topic })}\n\n`;
 
-/** Format the end of a retained topic's replay: `latest` is the newest position, which a topic with nothing to replay still reports. */
-export const encodeLiveSyncedFrame = (topic: string, latest: number): string =>
-    `event: ${LIVE_SYNCED_EVENT_NAME}\ndata: ${JSON.stringify({ latest, topic })}\n\n`;
+/**
+ * Format the end of a retained topic's replay: `latest` is the newest position, which a topic with nothing to replay still reports.
+ * `follow` is echoed from the subscribe, as on {@link encodeLiveGapFrame}.
+ */
+export const encodeLiveSyncedFrame = (topic: string, latest: number, follow?: number): string =>
+    `event: ${LIVE_SYNCED_EVENT_NAME}\ndata: ${JSON.stringify({ ...(follow === undefined ? {} : { follow }), latest, topic })}\n\n`;
 
 /**
  * The whisper-topic prefix a `defineRoom` lives under. A server publish may not name a room
