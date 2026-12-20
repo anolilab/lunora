@@ -661,6 +661,37 @@ describe("alerts alarm tier", () => {
             expect(row).toMatchObject({ undeliverable: true });
         });
 
+        it("closes a firing with no recipient as undeliverable even when the app has no notify module, spending no attempt", async () => {
+            expect.assertions(3);
+
+            const runner = makeRunner(definition([{ ...errorRate, channels: [] }]), undefined);
+
+            failedCalls();
+            clock = T0 + MINUTE;
+            await runner.poll();
+
+            const [row] = readAlertDeliveries(harness.sql);
+
+            expect(row).toMatchObject({ attempts: 0, parked: false, undeliverable: true });
+            expect(row?.deliveredAt).toBeUndefined();
+            expect(row?.lastError).toMatch(/no channel/u);
+        });
+
+        it("keeps retrying a firing that has a recipient while the app has no notify module", async () => {
+            expect.assertions(2);
+
+            const runner = makeRunner(definition([errorRate]), undefined);
+
+            failedCalls();
+            clock = T0 + MINUTE;
+            await runner.poll();
+
+            const [row] = readAlertDeliveries(harness.sql);
+
+            expect(row).toMatchObject({ attempts: 1, undeliverable: false });
+            expect(row?.lastError).toMatch(/notify\.ts/u);
+        });
+
         it("tells a live reader when a firing turned out to have no recipient", async () => {
             expect.assertions(1);
 

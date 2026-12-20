@@ -471,14 +471,7 @@ class AlertsRunner {
             throw new Error("its rule is no longer declared");
         }
 
-        const notify = this.host.notify();
-
-        if (notify === undefined) {
-            throw new Error("no notification channel is available: declare lunora/notify.ts");
-        }
-
         const channels = definition.channels ?? {};
-        const shard = this.host.shardKey();
         // The channels the firing was queued for, not whatever the declaration lists now: a channel added since must not
         // receive an incident it was never configured for. One removed or repointed since (same name, other destination)
         // no longer is the recipient that was chosen, and is skipped.
@@ -488,9 +481,18 @@ class AlertsRunner {
             return channel !== undefined && fingerprintOf(channel) === fingerprint ? [{ channel, name }] : [];
         });
 
+        // Before the notify module is needed: with nobody to send to, a missing module is not what stops this firing.
         if (targets.length === 0) {
             return ALERT_UNDELIVERABLE;
         }
+
+        const notify = this.host.notify();
+
+        if (notify === undefined) {
+            throw new Error("no notification channel is available: declare lunora/notify.ts");
+        }
+
+        const shard = this.host.shardKey();
 
         const outcomes = await Promise.all(
             targets.map(async ({ channel, name }) => {
