@@ -266,6 +266,58 @@ describe("encrypted durable outbox", () => {
         await expect(adapter.get("tx:1")).resolves.toBe(JSON.stringify({ metadata: {} }));
     });
 
+    it("makes a row deletable only in the listing taken after this tab became leader", async () => {
+        const written = createEncryptedOutboxStorage({ encryption: { getKey: async () => generateKey() }, onUnreadable: () => undefined }).storage;
+        const onUnreadable = vi.fn<(storageKey: string) => void>();
+        const { leaderElection, storage: reader } = createEncryptedOutboxStorage({ encryption: { getKey: async () => generateKey() }, onUnreadable });
+
+        await written.set("tx:1", JSON.stringify({ metadata: {} }));
+
+        // A peek from a tab that is not (yet) the leader must not use up the restoration.
+        await reader.keys();
+
+        await expect(reader.get("tx:1")).rejects.toBeInstanceOf(Error);
+        expect(storedRows()).toHaveLength(1);
+
+        await leaderElection.requestLeadership();
+        await reader.keys();
+
+        await expect(reader.get("tx:1")).resolves.toBeNull();
+        expect(onUnreadable).toHaveBeenCalledWith("tx:1");
+        expect(storedRows()).toStrictEqual([]);
+    });
+
+    it("leaves a stored row alone when the outbox is listed again after boot and the provider rejects", async () => {
+        const key = await generateKey();
+        let locked = false;
+        const onUnreadable = vi.fn<(storageKey: string) => void>();
+        const { leaderElection, storage: adapter } = createEncryptedOutboxStorage({
+            encryption: {
+                getKey: async () => {
+                    if (locked) {
+                        throw new Error("keystore locked");
+                    }
+
+                    return key;
+                },
+            },
+            onUnreadable,
+        });
+
+        await adapter.set("tx:1", JSON.stringify({ metadata: {} }));
+        await leaderElection.requestLeadership();
+        await adapter.keys();
+        await adapter.get("tx:1");
+
+        // `executor.peekOutbox()` lists and reads every row again, long after the restoration.
+        locked = true;
+        await adapter.keys();
+
+        await expect(adapter.get("tx:1")).rejects.toThrow("keystore locked");
+        expect(onUnreadable).not.toHaveBeenCalled();
+        expect(storedRows()).toHaveLength(1);
+    });
+
     it("does not report a write as dropped when its row could not be deleted", async () => {
         const written = createEncryptedOutboxStorage({ encryption: { getKey: async () => generateKey() }, onUnreadable: () => undefined }).storage;
         const onUnreadable = vi.fn<(storageKey: string) => void>();

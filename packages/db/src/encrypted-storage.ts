@@ -175,6 +175,8 @@ const createEncryptedOutboxStorage = (hooks: EncryptedStorageHooks): EncryptedOu
     // Never read, because a tab with no durable store does not lead; kept so the type stays one adapter.
     const placeholder = memoryStorage();
     const store = async (): Promise<StorageAdapter> => (await probe()) ?? placeholder;
+    // Whether the next listing is the executor's restoration of the stored writes at boot (see `keys`).
+    let restoring = false;
 
     // The executor takes any supplied store as offline-capable and leads over it, so a tab whose probe found
     // nothing durable must not lead: a write accepted into a store that is not there would be lost on reload.
@@ -183,7 +185,11 @@ const createEncryptedOutboxStorage = (hooks: EncryptedStorageHooks): EncryptedOu
             election?.dispose?.();
         },
         isLeader: () => election?.isLeader() ?? false,
-        onLeadershipChange: (callback) => election?.onLeadershipChange(callback) ?? (() => undefined),
+        onLeadershipChange: (callback) =>
+            election?.onLeadershipChange((leads) => {
+                restoring ||= leads;
+                callback(leads);
+            }) ?? (() => undefined),
         releaseLeadership: () => {
             election?.releaseLeadership();
         },
@@ -194,7 +200,11 @@ const createEncryptedOutboxStorage = (hooks: EncryptedStorageHooks): EncryptedOu
 
             election ??= pickElection();
 
-            return election.requestLeadership();
+            const leads = await election.requestLeadership();
+
+            restoring ||= leads;
+
+            return leads;
         },
     };
 
@@ -272,10 +282,16 @@ const createEncryptedOutboxStorage = (hooks: EncryptedStorageHooks): EncryptedOu
         keys: async () => {
             listingKey = undefined;
 
+            // Only the listing right after this tab became leader is the restoration; any other (a peek at the
+            // outbox from a non-leader tab, or later) must not make a row it reads deletable.
+            const listing = restoring;
+
+            restoring = false;
+
             const target = await store();
             const keys = await target.keys();
 
-            unread = new Set(keys);
+            unread = new Set(listing ? keys : []);
 
             return keys;
         },
