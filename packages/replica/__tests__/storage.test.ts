@@ -895,6 +895,28 @@ describe("snapshot storage flush", () => {
         await session.close();
     });
 
+    it("does not report a failed write once the session stopped being the writer", async () => {
+        expect.assertions(1);
+
+        const inner = memoryByteStore();
+        const write = vi.spyOn(inner, "write");
+        const session = await createSnapshotStorage({ engine: createSqlJsEngine(SQL), store: inner }).open("subj:a");
+
+        await session.flush();
+
+        write.mockRejectedValueOnce(new Error("disk full"));
+        session.mirror.applyDiff(todos("1"));
+
+        // One turn lets the scheduled write start; awaiting its (rejected) result runs after the writer's own handler.
+        await Promise.resolve();
+        await (write.mock.results.at(-1)?.value as Promise<void>).catch(() => undefined);
+
+        // The lead moved to another tab, which persists its own copy of the rows: this session owes no write.
+        session.setWriter(false);
+
+        await expect(session.flush()).resolves.toBeUndefined();
+    });
+
     it("resolves for a session that is not the writer, which issues no write", async () => {
         expect.assertions(2);
 
@@ -910,31 +932,36 @@ describe("snapshot storage flush", () => {
     });
 });
 
-describe("mirror frame sink after a reopen", () => {
-    it("keeps a row whose key SQLite stores under another spelling than the frame uses", async () => {
+describe.each(engines)("mirror frame sink after a reopen (%s)", (_name, makeEngine) => {
+    // The first id decides the primary-key column's affinity, so SQLite may store the second one under another spelling
+    // than the frame uses: the persisted key reads back as it was stored, while the frame still says what the server sent.
+    it.each([
+        ["an integer then a zero-padded string", [{ id: 2 }, { id: "01" }], [1, 2]],
+        ["a bigint then a zero-padded string", [{ id: 2n }, { id: "01" }], [1, 2]],
+        ["two strings", [{ id: "2" }, { id: "01" }], ["01", "2"]],
+    ] as const)("keeps every row of a frame whose keys are %s", async (_label, frame, expected) => {
         expect.assertions(2);
 
-        // The first id makes the primary-key column INTEGER, so SQLite stores "01" as the integer 1: the persisted
-        // key reads back as "1" while the frame still says "01".
-        const database = await createSqlJsEngine(SQL).open();
+        const database = await makeEngine().open();
         const mirror = new LocalMirror({ db: database.adapter });
         const reference = { __lunoraRef: "todos/list" };
-        const frame = [{ id: 2 }, { id: "01" }];
+        const ids = (): unknown[] =>
+            mirror.query<{ id: unknown }>("SELECT id FROM fn_todos_list ORDER BY id").map((row) => (typeof row.id === "bigint" ? Number(row.id) : row.id));
         const first = createMirrorFrameSink(mirror, reference);
 
-        first.apply(frame);
+        first.apply([...frame]);
         first.dispose();
 
         // A reopened file: a new sink seeds its memory from the rows that are already there.
         const reopened = createMirrorFrameSink(mirror, reference);
 
-        reopened.apply(frame);
+        reopened.apply([...frame]);
 
-        expect(mirror.query("SELECT id FROM fn_todos_list ORDER BY id")).toStrictEqual([{ id: 1 }, { id: 2 }]);
+        expect(ids()).toStrictEqual(expected);
 
-        // Repeating the frame changes nothing: the row is still there.
-        reopened.apply(frame);
+        // Repeating the frame changes nothing: no row was lost to an alias.
+        reopened.apply([...frame]);
 
-        expect(mirror.query("SELECT id FROM fn_todos_list ORDER BY id")).toStrictEqual([{ id: 1 }, { id: 2 }]);
+        expect(ids()).toStrictEqual(expected);
     });
 });
