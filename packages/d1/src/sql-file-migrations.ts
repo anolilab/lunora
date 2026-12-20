@@ -388,43 +388,57 @@ const tableExists = async (client: D1Client, table: string): Promise<boolean> =>
     return rows.length > 0;
 };
 
+/** A `RENAME` statement: of a column (`table`, `from`, `to`) or of a table (`from`, `to`). */
+type RenameStatement = { from: string; kind: "column"; table: string; to: string } | { from: string; kind: "table"; to: string };
+
+const renameOf = (statementText: string): RenameStatement | undefined => {
+    const body = bodyOf(statementText);
+    const column = RENAME_COLUMN_RE.exec(body);
+
+    if (column !== null) {
+        return { from: unquoteIdentifier(column[2] ?? ""), kind: "column", table: unquoteIdentifier(column[1] ?? ""), to: unquoteIdentifier(column[3] ?? "") };
+    }
+
+    const renamed = RENAME_TABLE_RE.exec(body);
+
+    return renamed === null ? undefined : { from: unquoteIdentifier(renamed[1] ?? ""), kind: "table", to: unquoteIdentifier(renamed[2] ?? "") };
+};
+
+/** The tables whose catalog entry a rename's "already done" read depends on. */
+const renameTables = (rename: RenameStatement): string[] => (rename.kind === "column" ? [rename.table] : [rename.from, rename.to]);
+
 /**
  * Whether a rename has already happened: the worker renames a `.global()` table or column in place the first time it
  * touches it (the schema's `.renamedFrom()`), so a file applied after that finds nothing left to rename. Read from the
  * catalog, never guessed: the statement is skipped only when the old name is gone AND the new one is there.
  */
-const isRenameAlreadyDone = async (client: D1Client, statementText: string): Promise<boolean> => {
-    const body = bodyOf(statementText);
-    const column = RENAME_COLUMN_RE.exec(body);
-
-    if (column !== null) {
-        const table = unquoteIdentifier(column[1] ?? "");
-
-        return (
-            (await columnExists(client, table, unquoteIdentifier(column[3] ?? ""))) && !(await columnExists(client, table, unquoteIdentifier(column[2] ?? "")))
-        );
+const isRenameAlreadyDone = async (client: D1Client, rename: RenameStatement): Promise<boolean> => {
+    if (rename.kind === "column") {
+        return (await columnExists(client, rename.table, rename.to)) && !(await columnExists(client, rename.table, rename.from));
     }
 
-    const renamed = RENAME_TABLE_RE.exec(body);
-
-    if (renamed === null) {
-        return false;
-    }
-
-    return (await tableExists(client, unquoteIdentifier(renamed[2] ?? ""))) && !(await tableExists(client, unquoteIdentifier(renamed[1] ?? "")));
+    return (await tableExists(client, rename.to)) && !(await tableExists(client, rename.from));
 };
 
 /**
  * Whether a statement adds a column the table already has, or renames something already renamed, so the file can leave it
  * out. A table an earlier statement of this file, or an earlier file in the run, changed is read as stale, unless that
- * run's column change says otherwise.
+ * run's column change says otherwise. A rename reads the catalog only for the tables it names, so a change to an unrelated
+ * table earlier in the file does not make it run again against a column that is already gone.
  */
 const isAlreadyPresent = async (client: D1Client, statementText: string, changed: ReadonlySet<string>, prior: RunSchema): Promise<boolean> => {
     const added = addedColumn(statementText);
 
     if (added === undefined) {
-        // Only while no earlier statement of the run has changed the catalog this read would see.
-        return changed.size === 0 && prior.stale.size === 0 && (await isRenameAlreadyDone(client, statementText));
+        const rename = renameOf(statementText);
+
+        if (rename === undefined) {
+            return false;
+        }
+
+        const stale = renameTables(rename).some((table) => changed.has(foldIdentifier(table)) || prior.stale.has(foldIdentifier(table)));
+
+        return !stale && (await isRenameAlreadyDone(client, rename));
     }
 
     const table = foldIdentifier(added.table);

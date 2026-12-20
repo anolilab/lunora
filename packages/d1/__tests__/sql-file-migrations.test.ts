@@ -1295,6 +1295,86 @@ INSERT INTO posts (id) VALUES (1);`;
         sqlite.close();
     });
 
+    it("skips a worker-done RENAME that follows a change to an unrelated table in the same file, and a second apply is a no-op", async () => {
+        expect.assertions(5);
+
+        const sqlite = new DatabaseSync(":memory:");
+        const database = createSqliteDatabase(sqlite);
+        const file = `-- lunora:allow-destructive\nALTER TABLE "orders" DROP COLUMN "legacy";\n-- lunora:allow-destructive\nALTER TABLE "emails" RENAME COLUMN "subject" TO "title";`;
+
+        await applySqlMigrationFiles(database, [{ name: "create.sql", sql: CREATE_FILE }]);
+        sqlite.exec(`CREATE TABLE "orders" ("_id" TEXT PRIMARY KEY, "legacy" TEXT)`);
+        // The worker renames a declared column on first use, before this file is applied.
+        sqlite.exec(`ALTER TABLE "emails" RENAME COLUMN "subject" TO "title"`);
+
+        const first = await applySqlMigrationFiles(database, [{ name: "rename.sql", sql: file }], { confirmDestructive: true });
+
+        expect(first.files[0]?.state).toBe("ran");
+        expect(first.files[0]?.skipped).toEqual([`-- lunora:allow-destructive\nALTER TABLE "emails" RENAME COLUMN "subject" TO "title"`]);
+        expect(trackedNames(sqlite)).toContain("rename.sql");
+
+        const second = await applySqlMigrationFiles(database, [{ name: "rename.sql", sql: file }], { confirmDestructive: true });
+
+        expect(second.files[0]?.state).toBe("applied");
+        expect(
+            sqlite
+                .prepare(`PRAGMA table_info("orders")`)
+                .all()
+                .map((row) => row["name"]),
+        ).toEqual(["_id"]);
+
+        sqlite.close();
+    });
+
+    it("skips a worker-done table RENAME that follows an unrelated table being created", async () => {
+        expect.assertions(2);
+
+        const sqlite = new DatabaseSync(":memory:");
+        const database = createSqliteDatabase(sqlite);
+        const file = `CREATE TABLE "audit" ("_id" TEXT PRIMARY KEY);\n-- lunora:allow-destructive\nALTER TABLE "emails" RENAME TO "messages";`;
+
+        await applySqlMigrationFiles(database, [{ name: "create.sql", sql: CREATE_FILE }]);
+        sqlite.exec(`ALTER TABLE "emails" RENAME TO "messages"`);
+
+        const result = await applySqlMigrationFiles(database, [{ name: "rename.sql", sql: file }], { confirmDestructive: true });
+
+        expect(result.files[0]?.skipped).toEqual([`-- lunora:allow-destructive\nALTER TABLE "emails" RENAME TO "messages"`]);
+        expect(tables(sqlite)).toEqual(expect.arrayContaining(["audit", "messages"]));
+
+        sqlite.close();
+    });
+
+    it("still runs a RENAME that finishes a table rebuild earlier in the file", async () => {
+        expect.assertions(3);
+
+        const sqlite = new DatabaseSync(":memory:");
+        const database = createSqliteDatabase(sqlite);
+        const file = [
+            `CREATE TABLE "emails__rebuild" ("_id" TEXT PRIMARY KEY, "title" TEXT);`,
+            `INSERT INTO "emails__rebuild" ("_id", "title") SELECT "_id", "subject" FROM "emails";`,
+            `-- lunora:allow-destructive\nDROP TABLE "emails";`,
+            `-- lunora:allow-destructive\nALTER TABLE "emails__rebuild" RENAME TO "emails";`,
+        ].join("\n");
+
+        await applySqlMigrationFiles(database, [{ name: "create.sql", sql: CREATE_FILE }]);
+        sqlite.prepare(`INSERT INTO "emails" ("_id", "subject") VALUES ('e1', 'hello')`).run();
+
+        const result = await applySqlMigrationFiles(database, [{ name: "rebuild.sql", sql: file }], { confirmDestructive: true });
+
+        expect(result.files[0]?.skipped).toEqual([]);
+        expect(tables(sqlite)).not.toContain("emails__rebuild");
+        expect(
+            sqlite
+                .prepare(`SELECT "title" FROM "emails"`)
+                .all()
+                .map((row) => {
+                    return { ...row };
+                }),
+        ).toEqual([{ title: "hello" }]);
+
+        sqlite.close();
+    });
+
     it("runs a RENAME whose old name is still there", async () => {
         expect.assertions(3);
 
