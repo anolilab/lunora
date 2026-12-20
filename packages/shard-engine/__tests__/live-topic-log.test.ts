@@ -207,6 +207,19 @@ describe("liveTopicLog", () => {
         expect(log.read(KEY, held, long)).toMatchObject({ outcome: "gap" });
     });
 
+    it("answers a cursor of zero as current on a topic with no messages, and as a gap once one was published", () => {
+        expect.assertions(2);
+
+        const retention = keep(10);
+
+        expect(log.read(KEY, 0, retention)).toMatchObject({ latest: 0, outcome: "ok" });
+
+        publish("a", retention);
+
+        // A subscriber that joined the empty topic holds zero: it was never sent `a`, and a gap is how it learns that.
+        expect(log.read(KEY, 0, retention)).toMatchObject({ outcome: "gap" });
+    });
+
     it("reports a gap, not a current subscriber, once everything has expired", () => {
         expect.assertions(1);
 
