@@ -4,12 +4,17 @@ import { createSignal } from "solid-js";
 
 import { resolveSourceValue, watchLocalRows } from "../../../shared/local-source";
 import type { CreateQuerySourceOptions } from "./create-query";
-import { trackedArgsEffect } from "./reactive-args";
+
+const noop = (): void => {};
 
 /**
  * Layer a query's `source` over its network accessor. `"network"` (the default) hands the accessor back untouched, so
  * the default path allocates nothing and the primitive behaves exactly as it did. The local modes add a signal fed by
  * the client's local replica and an accessor that picks between the two; `source` is read once, when the primitive is created.
+ *
+ * `watch` opts one resolved args value into the replica and returns its teardown. The caller runs it from the same
+ * `trackedArgsEffect` that opens the network subscription, so both read one resolution of the args accessor: an accessor
+ * that is not a pure function of its signals would otherwise hand the mirror a different query than the one subscribed.
  *
  * The network subscription stays as it was in every mode: it feeds the replica, and it is where a server error for
  * the query is reported, so the local read opts into the replica without reporting those errors a second time.
@@ -17,28 +22,24 @@ import { trackedArgsEffect } from "./reactive-args";
 const withSource = (
     client: LunoraClient,
     function_: FunctionReference,
-    resolveArgs: Accessor<Record<string, unknown> | "skip">,
     options: CreateQuerySourceOptions,
     network: Accessor<unknown>,
-): Accessor<unknown> => {
+): { read: Accessor<unknown>; watch: (args: Record<string, unknown> | "skip") => () => void } => {
     const { onError, shardKey, source = "network" } = options;
 
     if (source === "network") {
-        return network;
+        return { read: network, watch: () => noop };
     }
 
     const [local, setLocal] = createSignal<unknown[] | undefined>(undefined);
+    const onRows = (rows: unknown[] | undefined): void => {
+        setLocal(() => rows);
+    };
 
-    // Content-keyed like the network subscription, and idle during SSR: there is no replica on a server to read.
-    trackedArgsEffect(resolveArgs, (current) => {
-        const onRows = (rows: unknown[] | undefined): void => {
-            setLocal(() => rows);
-        };
-
-        return watchLocalRows(client, { args: current, fn: function_, onError, shardKey }, onRows);
-    });
-
-    return () => resolveSourceValue(source, network(), local());
+    return {
+        read: () => resolveSourceValue(source, network(), local()),
+        watch: (args) => watchLocalRows(client, { args, fn: function_, onError, shardKey }, onRows),
+    };
 };
 
 export default withSource;

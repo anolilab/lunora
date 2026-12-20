@@ -94,6 +94,8 @@ export const createQuery = <F extends FunctionReference, S extends QuerySource =
     // cleanup are owned by the shared `@lunora/client/query` state machine; this
     // binds it to a Solid signal. The `() => …` setter forms keep Solid from
     // mistaking a function-valued server result for an updater.
+    const sourced = withSource(client, function_, options, value);
+
     trackedArgsEffect(resolveArgs, (current) => {
         // The previous args' value must not render under the new args until the
         // new subscription's first frame lands.
@@ -115,10 +117,14 @@ export const createQuery = <F extends FunctionReference, S extends QuerySource =
             { keepWarmMs, shardKey },
         );
 
-        return unsubscribe;
+        // The mirror opts in after the network subscription and is told the same resolved args.
+        const stopLocal = sourced.watch(current as Record<string, unknown> | "skip");
+
+        return () => {
+            stopLocal();
+            unsubscribe();
+        };
     });
 
-    return withSource(client, function_, resolveArgs as Accessor<Record<string, unknown> | "skip">, options, value) as Accessor<
-        QueryValue<ReturnOf<F>, S> | undefined
-    >;
+    return sourced.read as Accessor<QueryValue<ReturnOf<F>, S> | undefined>;
 };

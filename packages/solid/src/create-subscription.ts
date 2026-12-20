@@ -40,6 +40,8 @@ const createSubscription = <F extends FunctionReference, S extends QuerySource =
 
     const resolveArgs = typeof args === "function" ? (args as Accessor<ArgsOf<F> | "skip">) : () => args;
 
+    const sourced = withSource(client, function_, options, data);
+
     trackedArgsEffect(resolveArgs, (currentArgs) => {
         // Each args generation starts clean: the previous args' value must not
         // render under the new args until the new subscription's first frame.
@@ -47,7 +49,7 @@ const createSubscription = <F extends FunctionReference, S extends QuerySource =
         setError(() => undefined);
 
         if (currentArgs === "skip") {
-            return undefined;
+            return sourced.watch("skip");
         }
 
         const unsubscribe = createQuerySubscription(
@@ -87,15 +89,16 @@ const createSubscription = <F extends FunctionReference, S extends QuerySource =
             { keepWarmMs: options.keepWarmMs, shardKey: options.shardKey },
         );
 
-        return unsubscribe;
+        // The mirror opts in after the network subscription and is told the same resolved args.
+        const stopLocal = sourced.watch(currentArgs as Record<string, unknown>);
+
+        return () => {
+            stopLocal();
+            unsubscribe();
+        };
     });
 
-    return {
-        data: withSource(client, function_, resolveArgs as Accessor<Record<string, unknown> | "skip">, options, data) as Accessor<
-            QueryValue<ReturnOf<F>, S> | undefined
-        >,
-        error,
-    };
+    return { data: sourced.read as Accessor<QueryValue<ReturnOf<F>, S> | undefined>, error };
 };
 
 export type { CreateSubscriptionResult };
