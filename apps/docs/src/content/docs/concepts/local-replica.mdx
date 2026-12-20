@@ -88,6 +88,14 @@ other's rows:
   replica yet: a `null` identity may still become a user.
 - A file written under another `persistenceVersion` is dropped when it opens, so a build that changed
   what it mirrors never reads rows shaped by the old one.
+- A same-user change of claims (an organisation switch, a role change) erases the replica as a sign-out does, and a
+  follower tab empties a query's rows the moment its value is withdrawn, so a read never outlives the claims the rows
+  were read under. If a file cannot be erased, the partition is not opened again: `whenLocalReady()` rejects
+  and `localQuery` throws until the erase succeeds.
+- A partition is named by the identity alone, not by the backend that issued it. Give each backend its own byte
+  store, as the query cache takes its own `databaseName`: an `indexedDbByteStore({ databaseName })`, an
+  `opfsByteStore({ directory })` or a `fileByteStore(directory)`. Two apps that share a store and a subject label
+  would share rows.
 
 ## Several tabs
 
