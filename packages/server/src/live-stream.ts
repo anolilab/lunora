@@ -135,6 +135,7 @@ import {
     liveConnectPath,
     liveControlPath,
     MAX_LIVE_RETAIN_AGE_MS,
+    MAX_LIVE_RETAIN_MESSAGES,
     parseLiveTopic,
 } from "../../../shared/live-stream";
 import type { HttpActionCtx as HttpActionContext, LunoraRouteHandler } from "./http";
@@ -258,9 +259,6 @@ const readJsonBody = async (request: Request): Promise<Record<string, unknown> |
 const forbidden = (topic: string): Response => Response.json({ code: "FORBIDDEN_TOPIC", error: `subscribe to "${topic}" was denied` }, { status: 403 });
 
 const badRequest = (message: string): Response => Response.json({ code: "BAD_REQUEST", error: message }, { status: 400 });
-
-/** Hard ceiling on the messages one retained topic keeps, so one declaration cannot take the shard's storage. */
-const MAX_LIVE_RETAIN_MESSAGES = 1000;
 
 /** Settle a declared retention: an omitted bound takes its ceiling. {@link retentionProblem} has already vetted the declaration. */
 const resolveRetention = (retain: LiveTopicRetention): ResolvedLiveRetention => {
@@ -460,9 +458,16 @@ const defineLiveStream = <const Topics extends LiveTopics>(config: LiveStreamCon
             return forbidden(topic);
         }
 
-        // The stream is set here, never taken from the body: a subscription is
-        // scoped to the stream whose `onSubscribe` granted it (see the module docblock).
-        const forwarded = context.fetchShard(shardKey, LIVE_CONTROL_PATH, { body: JSON.stringify({ ...body, stream: config.id }), method: "POST" });
+        // The stream and the retention are set here, never taken from the body: a subscription is scoped to the stream whose
+        // `onSubscribe` granted it (see the module docblock), and a client that could pick its retention could widen the replay
+        // window past what the app declared. The key is written after the spread so a client's own value cannot survive it, and an
+        // unsubscribe's `undefined` is dropped by JSON, so it carries none.
+        // eslint-disable-next-line unicorn/no-null -- wire value: `null` says "this topic keeps nothing", which an absent field must not
+        const declaredRetention = action === "subscribe" ? (retention(topic) ?? null) : undefined;
+        const forwarded = context.fetchShard(shardKey, LIVE_CONTROL_PATH, {
+            body: JSON.stringify({ ...body, retention: declaredRetention, stream: config.id }),
+            method: "POST",
+        });
 
         if (action !== "subscribe") {
             return forwarded;

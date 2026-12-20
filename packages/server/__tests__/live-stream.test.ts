@@ -119,7 +119,10 @@ describe("defineLiveStream", () => {
 
         expect(response.status).toBe(200);
         expect(calls[0]).toEqual({
-            init: { body: JSON.stringify({ action: "subscribe", connectionId: "c1", subscriptionId: "s1", topic: "post:1", stream: "posts" }), method: "POST" },
+            init: {
+                body: JSON.stringify({ action: "subscribe", connectionId: "c1", subscriptionId: "s1", topic: "post:1", retention: null, stream: "posts" }),
+                method: "POST",
+            },
             path: "/_lunora/live/control",
             shardKey: undefined,
         });
@@ -684,5 +687,56 @@ describe("defineLiveStream retention", () => {
         });
 
         expect(JSON.parse(calls[0]?.init?.body ?? "{}")).toMatchObject({ since: 42, stream: "posts" });
+    });
+
+    describe("the retention it forwards with a subscribe", () => {
+        const forwardedBody = async (body: Record<string, unknown>): Promise<Record<string, unknown>> => {
+            const calls: ShardCall[] = [];
+            const stream = defineLiveStream({ id: "posts", onSubscribe: () => true, topics: retained });
+
+            await dispatch(stream.control, makeContext(calls), "POST", "/live/posts/control", { connectionId: "c1", subscriptionId: "s1", ...body });
+
+            return JSON.parse(calls[0]?.init?.body ?? "{}") as Record<string, unknown>;
+        };
+
+        it("is the declaration's own, so the shard needs no module to know what the topic keeps", async () => {
+            expect.assertions(2);
+
+            const week = 7 * 24 * 60 * 60 * 1000;
+
+            await expect(forwardedBody({ action: "subscribe", topic: "feed" })).resolves.toMatchObject({ retention: { maxAgeMs: week, maxMessages: 50 } });
+            await expect(forwardedBody({ action: "subscribe", topic: "post:1" })).resolves.toMatchObject({ retention: { maxAgeMs: week, maxMessages: 1000 } });
+        });
+
+        it("is null for a topic that keeps nothing, so the shard can tell it from a worker that sent none", async () => {
+            expect.assertions(1);
+
+            await expect(forwardedBody({ action: "subscribe", topic: "plain" })).resolves.toHaveProperty("retention", null);
+        });
+
+        it("replaces whatever the browser sent, for a topic that keeps nothing", async () => {
+            expect.assertions(1);
+
+            await expect(forwardedBody({ action: "subscribe", retention: { maxAgeMs: 1, maxMessages: 1 }, topic: "plain" })).resolves.toHaveProperty(
+                "retention",
+                null,
+            );
+        });
+
+        it("replaces whatever the browser sent, for a topic that keeps messages", async () => {
+            expect.assertions(1);
+
+            await expect(forwardedBody({ action: "subscribe", retention: { maxAgeMs: 1, maxMessages: 1_000_000 }, topic: "feed" })).resolves.toMatchObject({
+                retention: { maxMessages: 50 },
+            });
+        });
+
+        it("is left off an unsubscribe, even one the browser gave a retention", async () => {
+            expect.assertions(1);
+
+            await expect(forwardedBody({ action: "unsubscribe", retention: { maxAgeMs: 1, maxMessages: 1 }, topic: "feed" })).resolves.not.toHaveProperty(
+                "retention",
+            );
+        });
     });
 });

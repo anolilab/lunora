@@ -269,10 +269,9 @@ Four things to know:
 - **A subscribe racing the revoke can land after it.** Revoke ends the subscriptions
   open now. A new subscribe on a new connection is not blocked, and the next reconnect
   runs `onSubscribe` again, so `onSubscribe` must read the current membership and deny. A subscribe that was
-  already admitted and is still waiting on the shard for the stream to load is ended
-  by the revoke with a 403, so it replays none of a retained topic's history. One still
-  on its way to the shard is answered 404 when it arrives on the connection the revoke
-  found open, so the client reconnects and `onSubscribe` decides again; the user's other
+  already admitted and is still on its way to the shard is answered 404 when it arrives on
+  the connection the revoke found open, so it replays none of a retained topic's history,
+  the client reconnects and `onSubscribe` decides again; the user's other
   topics resubscribe with it. A member who is admitted again follows the topic on the new
   connection.
 - **It is per shard**, like a publish. A user subscribed on several shards needs one
@@ -423,6 +422,14 @@ Retention is part of `liveStreams`, not a capability of its own. It stores messa
 shard's SQLite, which every target that serves live streams already has, so a target that rates
 `liveStreams` `native` or `emulated` keeps retained topics the same way. The celld conformance
 run does not cover retention yet.
+
+A subscribe tells the shard what its topic keeps: the worker's control route reads it from the
+stream's declaration, after `onSubscribe` admitted the caller, and sends it with the call. The
+shard therefore replays a retained topic without importing the stream's module, and refuses a
+subscribe that carries no retention with a 400, so a worker that predates the field fails
+loudly instead of dropping replay. The browser has no say in it: the route overwrites any
+`retention` in the request body. A publish still loads the module, because it validates the
+payload there.
 
 ## React Native
 

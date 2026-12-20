@@ -161,6 +161,8 @@ const ERROR_CATALOG = {
     OFFLINE_QUEUE_OVERFLOW: { status: 503, title: "Offline queue full, oldest write dropped" },
     /** A persisted offline write was queued under a different `persistenceVersion`, so it was dropped rather than replayed. Client-side only. */
     OFFLINE_VERSION_STALE: { status: 409, title: "Offline write dropped, persistence version changed" },
+    /** A persisted offline write could not be decrypted with the client's `encryption` key (rotated or foreign key, tampering, or written before encryption was on), so it was dropped. Client-side only. */
+    OFFLINE_DECRYPT_FAILED: { status: 409, title: "Offline write dropped, stored record could not be decrypted" },
 
     /**
      * A mutation sent with `onlineOnly: true` found its connection not live, so it
@@ -720,8 +722,6 @@ const ERROR_CATALOG = {
     /** A relay holding a grant did not confirm `ctx.live.revoke`; this shard's own grants were already ended, so run it again. */
     LIVE_REVOKE_INCOMPLETE: { status: 502, title: "Live revoke did not reach every relay" },
     LIVE_STREAMS_UNSUPPORTED: { status: 501, title: "Live streams are not served by this worker" },
-    /** A revoke landed while a live subscribe was still loading its stream, so the subscribe is refused instead of replaying history. */
-    LIVE_SUBSCRIBE_REVOKED: { status: 403, title: "Live topic access was revoked" },
     NESTED_TRANSACTION: { internal: true, status: 500, title: "Nested transaction" },
     OUT_OF_ORDER: { status: 409, title: "Out-of-order mutation" },
     /** The server ended a live subscription that was open (`ctx.live.revoke`); the client does not re-issue the grant. */

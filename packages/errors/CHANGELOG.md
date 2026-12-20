@@ -1,3 +1,7 @@
+## @lunora/errors [1.0.0-alpha.111](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.110...@lunora/errors@1.0.0-alpha.111) (2026-12-20)
+
+- feat(client): encrypt the persisted offline outbox and read cache at rest (#1991)
+
 ## @lunora/errors [1.0.0-alpha.110](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.109...@lunora/errors@1.0.0-alpha.110) (2026-12-20)
 
 - feat(live): keep recent messages on opt-in topics (#1988)

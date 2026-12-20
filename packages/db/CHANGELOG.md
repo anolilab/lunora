@@ -1,3 +1,7 @@
+## @lunora/db [1.0.0-alpha.290](https://github.com/anolilab/lunora/compare/@lunora/db@1.0.0-alpha.289...@lunora/db@1.0.0-alpha.290) (2026-12-20)
+
+- feat(client): encrypt the persisted offline outbox and read cache at rest (#1991)
+
 ## @lunora/db [1.0.0-alpha.289](https://github.com/anolilab/lunora/compare/@lunora/db@1.0.0-alpha.288...@lunora/db@1.0.0-alpha.289) (2026-12-20)
 
 - fix(client): tell the app when offline writes are dropped for a stale version (#1987)

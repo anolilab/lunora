@@ -128,7 +128,7 @@ class RetainingShard extends ShardDO {
     }
 }
 
-/** A shard that holds no stream until a subscribe or publish asks for it, as the generated lazy shard does. */
+/** A shard that holds no stream until a publish asks for it, as the generated lazy shard does. */
 class LazyRetainingShard extends RetainingShard {
     public loads = 0;
 
@@ -152,8 +152,8 @@ class LazyRetainingShard extends RetainingShard {
 }
 
 /**
- * A shard whose stream load is held until the test opens its gate, so the test fixes the order in which a subscribe and a
- * publish reach their synchronous blocks. Once `openAll` is set a load resolves at once.
+ * A shard whose stream load is held until the test opens its gate, so the test fixes the order in which a publish reaches its
+ * synchronous block relative to a subscribe. Once `openAll` is set a load resolves at once.
  */
 class GatedRetainingShard extends RetainingShard {
     public readonly gates: (() => void)[] = [];
@@ -209,15 +209,31 @@ const connect = async (shard: ShardDO, userId?: string): Promise<{ connectionId:
     return { connectionId, reader: new SseReader(response) };
 };
 
+/** The topics `declaration` retains: what a worker holding the same declaration would send as the subscribe's `retention`. */
+const RETAINED_TOPICS: ReadonlySet<string> = new Set(["big", "feed"]);
+
+/**
+ * A subscribe as the worker sends it: the topic's retention comes from the declaration (`null` for a topic that keeps nothing).
+ * A test that needs another value, or none, names `retention` itself; `undefined` leaves the field off the wire.
+ */
 const subscribe = (
     shard: ShardDO,
     connectionId: string,
-    body: { follow?: unknown; since?: number; stream?: string; subscriptionId?: string; topic?: string } = {},
+    body: { follow?: unknown; retention?: unknown; since?: number; stream?: string; subscriptionId?: string; topic?: string } = {},
     userId?: string,
 ): Promise<Response> =>
     shard.fetch(
         new Request("https://x/_lunora/live/control", {
-            body: JSON.stringify({ action: "subscribe", connectionId, stream: "s", subscriptionId: "sub-1", topic: "feed", ...body }),
+            body: JSON.stringify({
+                action: "subscribe",
+                connectionId,
+
+                retention: RETAINED_TOPICS.has(body.topic ?? "feed") ? ((shard as RetainingShard).retention ?? KEEP) : null,
+                stream: "s",
+                subscriptionId: "sub-1",
+                topic: "feed",
+                ...body,
+            }),
             headers: userId === undefined ? {} : { "x-lunora-userid": userId },
             method: "POST",
         }),
@@ -409,20 +425,44 @@ describe("retained live topics", () => {
     });
 
     describe("the replay-to-live seam", () => {
-        // The subscribe and the publish each wait on the stream's module, and the test opens both gates back to back, so their
-        // continuations run in consecutive microtasks: the tightest interleaving two requests can have. Whichever block runs
-        // first, the subscriber sees every message exactly once and in order: a publish before the subscribe is replayed (not
-        // delivered live), one after is delivered live (not replayed). An `await` between the replay's read and the
-        // registration would let the publish fall through the seam, and the second order would then lose `m2`.
+        // A subscribe is one synchronous step from the worker's verdict to the grant, so the only request that can wait on the
+        // stream's module is a publish. The test holds the publish's load and releases it at the tightest point: the moment the
+        // subscribe has read the replay, before it registers. The publish's continuation can only run once the subscribe yields,
+        // so with no `await` between the read and the registration it lands after the grant and is delivered live. An `await`
+        // there would let it append and broadcast to a subscriber that is not registered yet, and `m2` would be lost.
+        // A publish that lands before the subscribe is replayed, not delivered live.
         it.each([
-            ["the subscribe's block runs first", [0, 1]],
-            ["the publish's block runs first", [1, 0]],
-        ])("delivers a message that lands beside the subscribe exactly once (%s)", async (_label, openOrder) => {
+            [
+                "the publish's load finishes inside the subscribe, after its replay was read",
+                async (shard: GatedRetainingShard, connectionId: string, publishing: Promise<Response>): Promise<void> => {
+                    const log = (shard as unknown as { liveTopicLog: { read: (...args: unknown[]) => unknown } }).liveTopicLog;
+                    const read = log.read.bind(log);
+
+                    log.read = (...args) => {
+                        const replay = read(...args);
+
+                        shard.gates[0]?.();
+
+                        return replay;
+                    };
+
+                    await Promise.all([subscribe(shard, connectionId), publishing]);
+                },
+            ],
+            [
+                "the publish lands before the subscribe",
+                async (shard: GatedRetainingShard, connectionId: string, publishing: Promise<Response>): Promise<void> => {
+                    shard.gates[0]?.();
+                    await publishing;
+                    await subscribe(shard, connectionId);
+                },
+            ],
+        ])("delivers a message that lands beside the subscribe exactly once (%s)", async (_label, interleave) => {
             expect.assertions(2);
 
             const shard = makeShard(GatedRetainingShard);
 
-            // Setup runs ungated; the gates close for the two requests under test.
+            // Setup runs ungated; the gate closes for the publish under test.
             shard.openAll = true;
             await publishAll(shard, ["m1"]);
             shard.openAll = false;
@@ -431,19 +471,11 @@ describe("retained live topics", () => {
 
             vi.setSystemTime(Date.now() + 1);
 
-            const subscribing = subscribe(shard, connectionId);
+            const publishing = publish(shard, "m2");
 
             await shard.reached(1);
 
-            const publishing = publish(shard, "m2");
-
-            await shard.reached(2);
-
-            for (const gate of openOrder) {
-                shard.gates[gate]?.();
-            }
-
-            await Promise.all([subscribing, publishing]);
+            await interleave(shard, connectionId, publishing);
 
             // A marker behind them proves the stream has drained, so nothing late (a duplicate) is still to arrive.
             vi.setSystemTime(Date.now() + 1);
@@ -460,7 +492,7 @@ describe("retained live topics", () => {
         });
     });
 
-    describe("an unsubscribe that arrives while the subscribe waits for the stream's module", () => {
+    describe("an unsubscribe and the subscribe it is ordered against", () => {
         const unsubscribe = (shard: ShardDO, connectionId: string, subscriptionId = "sub-1", headers: Record<string, string> = {}): Promise<Response> =>
             shard.fetch(
                 new Request("https://x/_lunora/live/control", {
@@ -470,27 +502,21 @@ describe("retained live topics", () => {
                 }),
             );
 
-        it("leaves no subscription behind on an SSE connection, and replays nothing to it", async () => {
+        it("leaves no subscription behind on an SSE connection when the unsubscribe follows", async () => {
             expect.assertions(2);
 
-            const shard = makeShard(GatedRetainingShard);
+            const shard = makeShard(RetainingShard);
 
-            shard.openAll = true;
             await publishAll(shard, ["m1"]);
-            shard.openAll = false;
 
             const { connectionId, reader } = await connect(shard);
-            const subscribing = subscribe(shard, connectionId);
 
-            await shard.reached(1);
+            await subscribe(shard, connectionId);
+            await reader.take(2);
 
             await expect(statusOf(unsubscribe(shard, connectionId))).resolves.toBe(200);
 
-            shard.openAll = true;
-            shard.gates[0]?.();
-            await subscribing;
-
-            // The subscription was removed before it finished: a later publish must not reach it, and no replay was queued.
+            // A later publish must not reach the removed subscription.
             await subscribe(shard, connectionId, { subscriptionId: "sub-2", topic: "plain" });
             await publishAll(shard, ["m2"]);
             await publish(shard, "marker", "plain");
@@ -498,175 +524,28 @@ describe("retained live topics", () => {
             expect(textsOf(await readUntil(reader, "marker"))).toStrictEqual([]);
         });
 
-        it("does not forward a withdrawn subscribe when the relay's answer to the unsubscribe is still in flight as the load finishes", async () => {
+        it("grants the subscribe that comes after an unsubscribe of the same id", async () => {
             expect.assertions(2);
 
-            const shard = makeShard(GatedRetainingShard);
-            const relay = Object.create(OwnerRelay.prototype) as OwnerRelay;
-            const forwarded: string[] = [];
-            let answerUnsubscribe: (() => void) | undefined;
-            let unsubscribeForwarded: () => void = () => undefined;
-            const seen = new Promise<void>((resolve) => {
-                unsubscribeForwarded = resolve;
-            });
+            const shard = makeShard(RetainingShard);
+            const { connectionId, reader } = await connect(shard);
 
-            relay.forwardLiveControl = (call): Promise<Response | undefined> => {
-                forwarded.push(String(call.action));
+            await expect(statusOf(unsubscribe(shard, connectionId))).resolves.toBe(200);
 
-                if (call.action === "unsubscribe") {
-                    unsubscribeForwarded();
+            await subscribe(shard, connectionId);
+            await reader.next();
+            await publish(shard, "later");
 
-                    return new Promise((resolve) => {
-                        answerUnsubscribe = () => {
-                            resolve(Response.json({ ok: true }));
-                        };
-                    });
-                }
-
-                return Promise.resolve(Response.json({ ok: true }));
-            };
-            (shard as unknown as { relay: unknown }).relay = relay;
-
-            const subscribing = subscribe(shard, "ws-relayed");
-
-            await shard.reached(1);
-
-            const unsubscribing = unsubscribe(shard, "ws-relayed");
-
-            await seen;
-
-            // The relay has the unsubscribe and has not answered; the stream finishes loading first.
-            shard.openAll = true;
-            shard.gates[0]?.();
-            await subscribing;
-
-            // A subscribe forwarded now would be stamped after the unsubscribe and re-grant what the client removed.
-            expect(forwarded).toStrictEqual(["unsubscribe"]);
-
-            answerUnsubscribe?.();
-
-            await expect(statusOf(unsubscribing)).resolves.toBe(200);
+            expect(textOf(await reader.next())).toBe("later");
         });
 
-        it("does not let another caller's unsubscribe withdraw a subscribe that is still waiting", async () => {
+        it("forwards a socket's subscribe and its unsubscribe to the relays in the order they arrived", async () => {
             expect.assertions(1);
 
-            const shard = makeShard(GatedRetainingShard);
+            const shard = makeShard(RetainingShard);
             const relay = Object.create(OwnerRelay.prototype) as OwnerRelay;
             const forwarded: string[] = [];
 
-            relay.forwardLiveControl = (call): Promise<Response | undefined> => {
-                forwarded.push(`${String(call.action)}:${call.callerId}`);
-
-                return Promise.resolve(Response.json({ ok: true }));
-            };
-            (shard as unknown as { relay: unknown }).relay = relay;
-
-            const subscribing = shard.fetch(
-                new Request("https://x/_lunora/live/control", {
-                    body: JSON.stringify({ action: "subscribe", connectionId: "ws-relayed", stream: "s", subscriptionId: "sub-1", topic: "feed" }),
-                    headers: { "x-lunora-userid": "alice" },
-                    method: "POST",
-                }),
-            );
-
-            await shard.reached(1);
-            await unsubscribe(shard, "ws-relayed", "sub-1", { "x-lunora-userid": "mallory" });
-
-            shard.openAll = true;
-            shard.gates[0]?.();
-            await subscribing;
-
-            expect(forwarded).toStrictEqual(["unsubscribe:mallory", "subscribe:alice"]);
-        });
-
-        it("answers an unsubscribe the relay took after a later subscribe started waiting without withdrawing that subscribe", async () => {
-            expect.assertions(3);
-
-            const shard = makeShard(GatedRetainingShard);
-            const relay = Object.create(OwnerRelay.prototype) as OwnerRelay;
-            const forwarded: string[] = [];
-            let answerUnsubscribe: (() => void) | undefined;
-
-            // The relay answers the unsubscribe late, after a newer subscribe for the same grant has started to wait.
-            relay.forwardLiveControl = (call): Promise<Response | undefined> => {
-                forwarded.push(String(call.action));
-
-                if (call.action === "unsubscribe") {
-                    return new Promise((resolve) => {
-                        answerUnsubscribe = () => {
-                            resolve(Response.json({ ok: true }));
-                        };
-                    });
-                }
-
-                return Promise.resolve(Response.json({ ok: true }));
-            };
-            (shard as unknown as { relay: unknown }).relay = relay;
-
-            const unsubscribing = unsubscribe(shard, "ws-relayed");
-            const subscribing = subscribe(shard, "ws-relayed");
-
-            await shard.reached(1);
-
-            answerUnsubscribe?.();
-
-            await expect(statusOf(unsubscribing)).resolves.toBe(200);
-
-            shard.openAll = true;
-            shard.gates[0]?.();
-            await subscribing;
-
-            // The subscribe came after the unsubscribe, so it is the call that stands: it must reach the relay.
-            expect(forwarded).toStrictEqual(["unsubscribe", "subscribe"]);
-            expect(shard.gates).toHaveLength(1);
-        });
-
-        it("grants nothing on a WebSocket when the unsubscribe came in first", async () => {
-            expect.assertions(2);
-
-            const socket = {
-                attachment: { connectionId: "ws-a", subs: {}, userId: "user-a" } as { liveGrants?: Record<string, string> },
-                close() {},
-                deserializeAttachment() {
-                    return this.attachment;
-                },
-                send() {},
-                serializeAttachment(value: { liveGrants?: Record<string, string> }) {
-                    this.attachment = value;
-                },
-            };
-            const state = { acceptWebSocket() {}, getWebSockets: () => [socket], storage: { sql: database.sql } } as unknown as ShardDOState;
-            const shard = new GatedRetainingShard(state, {});
-            const control = (action: string): Promise<Response> =>
-                shard.fetch(
-                    new Request("https://x/_lunora/live/control", {
-                        body: JSON.stringify({ action, connectionId: "ws-a", stream: "s", subscriptionId: "g1", topic: "plain" }),
-                        headers: { "x-lunora-userid": "user-a" },
-                        method: "POST",
-                    }),
-                );
-            const granting = control("subscribe");
-
-            await shard.reached(1);
-
-            await expect(statusOf(control("unsubscribe"))).resolves.toBe(200);
-
-            shard.openAll = true;
-            shard.gates[0]?.();
-            await granting;
-
-            expect(socket.attachment.liveGrants?.g1).toBeUndefined();
-        });
-
-        it("does not forward the subscribe to the relays once a forwarded unsubscribe withdrew it", async () => {
-            expect.assertions(2);
-
-            const shard = makeShard(GatedRetainingShard);
-            const relay = Object.create(OwnerRelay.prototype) as OwnerRelay;
-            const forwarded: string[] = [];
-
-            // A relay holds the socket and stores nothing for a call it has no grant for: it answers every call ok.
             relay.forwardLiveControl = (call): Promise<Response | undefined> => {
                 forwarded.push(String(call.action));
 
@@ -674,26 +553,17 @@ describe("retained live topics", () => {
             };
             (shard as unknown as { relay: unknown }).relay = relay;
 
-            const subscribing = subscribe(shard, "ws-relayed");
+            await subscribe(shard, "ws-relayed", { topic: "plain" });
+            await unsubscribe(shard, "ws-relayed");
 
-            await shard.reached(1);
-
-            await expect(statusOf(unsubscribe(shard, "ws-relayed"))).resolves.toBe(200);
-
-            shard.openAll = true;
-            shard.gates[0]?.();
-            await subscribing;
-
-            // The relay was told to drop the grant and never told to store it: a subscribe stamped after the unsubscribe would
-            // be taken as the later call.
-            expect(forwarded).toStrictEqual(["unsubscribe"]);
+            expect(forwarded).toStrictEqual(["subscribe", "unsubscribe"]);
         });
 
-        it("grants nothing on a socket the owner relays to when the unsubscribe came in first", async () => {
-            expect.assertions(1);
+        it("does not let another caller's unsubscribe remove a socket's grant", async () => {
+            expect.assertions(2);
 
             const socket = {
-                attachment: { connectionId: "ws-a", subs: {}, userId: "user-a" } as { liveGrants?: Record<string, string> },
+                attachment: { connectionId: "ws-a", subs: {}, userId: "alice" } as { liveGrants?: Record<string, string> },
                 close() {},
                 deserializeAttachment() {
                     return this.attachment;
@@ -704,158 +574,12 @@ describe("retained live topics", () => {
                 },
             };
             const state = { acceptWebSocket() {}, getWebSockets: () => [socket], storage: { sql: database.sql } } as unknown as ShardDOState;
-            const shard = new GatedRetainingShard(state, {});
-            const call = (action: "subscribe" | "unsubscribe") => {
-                return { action, callerId: "user-a", connectionId: "ws-a", key: JSON.stringify(["s", "plain"]), subscriptionId: "g1" };
-            };
-            // The relay hook reaches the socket path directly, without the SSE path's own load first.
-            const direct = (
-                shard as unknown as { handleLiveSocketControl: (control: ReturnType<typeof call>) => Promise<Response> }
-            ).handleLiveSocketControl.bind(shard);
-            const granting = direct(call("subscribe"));
+            const shard = new RetainingShard(state, {});
 
-            await shard.reached(1);
-            await direct(call("unsubscribe"));
+            await expect(statusOf(subscribe(shard, "ws-a", { subscriptionId: "g1", topic: "plain" }, "alice"))).resolves.toBe(200);
 
-            shard.openAll = true;
-            shard.gates[0]?.();
-            await granting;
-
-            expect(socket.attachment.liveGrants?.g1).toBeUndefined();
-        });
-    });
-
-    describe("a revoke that runs while a subscribe waits for the stream's module", () => {
-        const revokeUser = (shard: ShardDO, userId: string, topic = "feed"): Promise<Response> =>
-            shard.fetch(new Request("https://x/_lunora/live/revoke", { body: JSON.stringify({ stream: "s", topic, userId }), method: "POST" }));
-
-        it("refuses the subscribe and replays none of the retained history to the removed member", async () => {
-            expect.assertions(3);
-
-            const shard = makeShard(GatedRetainingShard);
-
-            shard.openAll = true;
-            await publishAll(shard, ["secret"]);
-            shard.openAll = false;
-
-            const { connectionId, reader } = await connect(shard, "alice");
-            const subscribing = subscribe(shard, connectionId, {}, "alice");
-
-            await shard.reached(1);
-
-            // The membership was removed and committed, and the application revoked, while the subscribe was still loading.
-            await expect(revokeUser(shard, "alice").then((response) => response.json())).resolves.toStrictEqual({ revoked: 0 });
-
-            shard.openAll = true;
-            shard.gates[0]?.();
-
-            // A 403 is what the client reads as a final refusal: it reports the subscription instead of trusting a grant it never got.
-            await expect(statusOf(subscribing)).resolves.toBe(403);
-
-            // Nothing was queued for her: not the history, and not a later publish. Her other topic still works.
-            await subscribe(shard, connectionId, { subscriptionId: "sub-2", topic: "plain" }, "alice");
-            await publishAll(shard, ["later"]);
-            await publish(shard, "marker", "plain");
-
-            expect(textsOf(await readUntil(reader, "marker"))).toStrictEqual([]);
-        });
-
-        // The load finishing is not the moment the grant is written: the subscribe resumes a few microtask hops later, and a revoke can
-        // run in between. Whichever hop it lands on, the member must not end up holding a grant, or see a frame after the revoke.
-        it.each([0, 1, 2, 3, 4, 5, 6, 7, 8])("leaves no grant behind when the revoke runs %i microtask hops after the load finished", async (hops) => {
-            expect.assertions(2);
-
-            const shard = makeShard(GatedRetainingShard);
-
-            shard.openAll = true;
-            await publishAll(shard, ["secret"]);
-            shard.openAll = false;
-
-            const { connectionId, reader } = await connect(shard, "alice");
-            const subscribing = subscribe(shard, connectionId, {}, "alice");
-
-            await shard.reached(1);
-
-            shard.openAll = true;
-            shard.gates[0]?.();
-
-            for (let hop = 0; hop < hops; hop += 1) {
-                // eslint-disable-next-line no-await-in-loop -- each await is one microtask hop: the point is where the revoke lands
-                await Promise.resolve();
-            }
-
-            // The in-shard entry runs its local revoke before any await, as `ctx.live.revoke` from an action does.
-            const revoking = (shard as unknown as { revokeLive: (...args: unknown[]) => Promise<number> }).revokeLive("s", "feed", "alice", undefined);
-
-            await Promise.all([subscribing, revoking]);
-
-            // A grant that survived the revoke receives this; a member who holds none receives nothing for it.
-            await subscribe(shard, connectionId, { subscriptionId: "sub-2", topic: "plain" }, "alice");
-            await publishAll(shard, ["later"]);
-            await publish(shard, "marker", "plain");
-
-            const seen = await readUntil(reader, "marker");
-
-            expect(textsOf(seen)).not.toContain("later");
-            // History reached her only when the subscribe completed before the revoke, and then the revoke ended it.
-            expect(textsOf(seen).includes("secret") ? eventsOf(seen).includes("revoked") : true).toBe(true);
-        });
-
-        it("grants nothing on a WebSocket to a member revoked while the grant waited", async () => {
-            expect.assertions(2);
-
-            const socket = {
-                attachment: { connectionId: "ws-a", subs: {}, userId: "user-a" } as { liveGrants?: Record<string, string> },
-                close() {},
-                deserializeAttachment() {
-                    return this.attachment;
-                },
-                send() {},
-                serializeAttachment(value: { liveGrants?: Record<string, string> }) {
-                    this.attachment = value;
-                },
-            };
-            const state = { acceptWebSocket() {}, getWebSockets: () => [socket], storage: { sql: database.sql } } as unknown as ShardDOState;
-            const shard = new GatedRetainingShard(state, {});
-            const granting = shard.fetch(
-                new Request("https://x/_lunora/live/control", {
-                    body: JSON.stringify({ action: "subscribe", connectionId: "ws-a", stream: "s", subscriptionId: "g1", topic: "plain" }),
-                    headers: { "x-lunora-userid": "user-a" },
-                    method: "POST",
-                }),
-            );
-
-            await shard.reached(1);
-            await revokeUser(shard, "user-a", "plain");
-
-            shard.openAll = true;
-            shard.gates[0]?.();
-
-            await expect(statusOf(granting)).resolves.toBe(403);
-            expect(socket.attachment.liveGrants?.g1).toBeUndefined();
-        });
-
-        it("leaves a subscribe by another user, or to another topic, alone", async () => {
-            expect.assertions(2);
-
-            const shard = makeShard(GatedRetainingShard);
-
-            shard.openAll = true;
-            await publishAll(shard, ["history"]);
-            shard.openAll = false;
-
-            const { connectionId, reader } = await connect(shard, "bob");
-            const subscribing = subscribe(shard, connectionId, {}, "bob");
-
-            await shard.reached(1);
-            await revokeUser(shard, "alice");
-            await revokeUser(shard, "bob", "plain");
-
-            shard.openAll = true;
-            shard.gates[0]?.();
-
-            await expect(statusOf(subscribing)).resolves.toBe(200);
-            expect(textsOf(await reader.take(2))).toStrictEqual(["history", undefined]);
+            // Another caller's call is answered as if the connection did not exist.
+            await expect(statusOf(unsubscribe(shard, "ws-a", "g1", { "x-lunora-userid": "mallory" }))).resolves.toBe(404);
         });
     });
 
@@ -1071,23 +795,137 @@ describe("retained live topics", () => {
         await expect(response.json()).resolves.toMatchObject({ error: { code: "LIVE_CONNECTION_NOT_FOUND" } });
     });
 
-    it("loads a woken shard's stream before deciding whether the topic keeps messages", async () => {
-        expect.assertions(2);
+    describe("a woken shard that has not loaded the stream's module", () => {
+        it("replays a retained topic from the retention the worker sent, without loading the module", async () => {
+            expect.assertions(2);
 
-        const shard = makeShard(LazyRetainingShard);
+            const shard = makeShard(LazyRetainingShard);
 
-        // Nothing is loaded yet: without the load on the subscribe path this topic would look like it keeps nothing.
-        await publishAll(shard, ["a", "b"]);
+            // The shard that took the publishes loaded the module, as a publish must (it validates the payload there).
+            await publishAll(shard, ["a", "b"]);
 
-        const woken = makeShard(LazyRetainingShard);
-        const { connectionId, reader } = await connect(woken);
+            const woken = makeShard(LazyRetainingShard);
+            const { connectionId, reader } = await connect(woken);
 
-        await subscribe(woken, connectionId);
+            await subscribe(woken, connectionId);
 
-        const blocks = await reader.take(3);
+            const blocks = await reader.take(3);
 
-        expect(eventsOf(blocks)).toStrictEqual(["live", "live", "synced"]);
-        expect(woken.loads).toBe(1);
+            expect(eventsOf(blocks)).toStrictEqual(["live", "live", "synced"]);
+            expect(woken.loads).toBe(0);
+        });
+
+        it("bounds the replay by the retention the worker sent", async () => {
+            expect.assertions(1);
+
+            const shard = makeShard(RetainingShard);
+
+            shard.retention = { maxAgeMs: 60 * 60_000, maxMessages: 10 };
+            await publishAll(shard, ["a", "b", "c"]);
+
+            const woken = makeShard(LazyRetainingShard);
+            const { connectionId, reader } = await connect(woken);
+
+            await subscribe(woken, connectionId, { retention: { maxAgeMs: 60 * 60_000, maxMessages: 2 } });
+
+            const blocks = await reader.take(3);
+
+            expect(textsOf(blocks.slice(0, 2))).toStrictEqual(["b", "c"]);
+        });
+
+        it("replays nothing for a topic the worker says keeps nothing, even one it has retained messages for", async () => {
+            expect.assertions(1);
+
+            const shard = makeShard(LazyRetainingShard);
+
+            await publishAll(shard, ["a"]);
+
+            const woken = makeShard(LazyRetainingShard);
+            const { connectionId, reader } = await connect(woken);
+
+            await subscribe(woken, connectionId, { retention: null });
+            await publishAll(woken, ["b"]);
+
+            expect(textOf(await reader.next())).toBe("b");
+        });
+
+        it("still loads the module for a publish", async () => {
+            expect.assertions(2);
+
+            const shard = makeShard(LazyRetainingShard);
+
+            await expect(statusOf(publish(shard, "a"))).resolves.toBe(200);
+            expect(shard.loads).toBe(1);
+        });
+    });
+
+    describe("the retention a subscribe carries", () => {
+        it("is required: a subscribe without it is refused, so an out-of-date worker cannot silently drop replay", async () => {
+            expect.assertions(2);
+
+            const shard = makeShard(RetainingShard);
+            const { connectionId } = await connect(shard);
+            const refused = await subscribe(shard, connectionId, { retention: undefined });
+
+            expect(refused.status).toBe(400);
+            await expect(refused.json()).resolves.toMatchObject({ error: { code: "BAD_REQUEST", message: expect.stringContaining("retention") } });
+        });
+
+        it("is not required of an unsubscribe", async () => {
+            expect.assertions(1);
+
+            const shard = makeShard(RetainingShard);
+            const { connectionId } = await connect(shard);
+            const response = await shard.fetch(
+                new Request("https://x/_lunora/live/control", {
+                    body: JSON.stringify({ action: "unsubscribe", connectionId, stream: "s", subscriptionId: "sub-1", topic: "feed" }),
+                    method: "POST",
+                }),
+            );
+
+            expect(response.status).toBe(200);
+        });
+
+        it.each([
+            ["a string", "forever"],
+            ["a number", 5],
+            ["an array", []],
+            ["an empty object", {}],
+            ["a zero message count", { maxAgeMs: 1000, maxMessages: 0 }],
+            ["a fractional message count", { maxAgeMs: 1000, maxMessages: 1.5 }],
+            ["a message count past the ceiling", { maxAgeMs: 1000, maxMessages: 1001 }],
+            ["a zero age", { maxAgeMs: 0, maxMessages: 10 }],
+            ["an age past the ceiling", { maxAgeMs: 7 * 24 * 60 * 60 * 1000 + 1, maxMessages: 10 }],
+            ["a missing age", { maxMessages: 10 }],
+            ["a missing message count", { maxAgeMs: 1000 }],
+            ["a text message count", { maxAgeMs: 1000, maxMessages: "10" }],
+        ])("is refused when it is %s", async (_label, retention) => {
+            expect.assertions(2);
+
+            const shard = makeShard(RetainingShard);
+            const { connectionId } = await connect(shard);
+            const refused = await subscribe(shard, connectionId, { retention });
+
+            expect(refused.status).toBe(400);
+            await expect(refused.json()).resolves.toMatchObject({ error: { code: "BAD_REQUEST" } });
+        });
+
+        it("is accepted at the ceilings", async () => {
+            expect.assertions(1);
+
+            const shard = makeShard(RetainingShard);
+            const { connectionId } = await connect(shard);
+
+            await expect(statusOf(subscribe(shard, connectionId, { retention: { maxAgeMs: 7 * 24 * 60 * 60 * 1000, maxMessages: 1000 } }))).resolves.toBe(200);
+        });
+
+        it("is checked before the connection is looked up, so a call for a socket gets the same 400", async () => {
+            expect.assertions(1);
+
+            const shard = makeShard(RetainingShard);
+
+            await expect(statusOf(subscribe(shard, "ws-a", { retention: undefined, topic: "plain" }))).resolves.toBe(400);
+        });
     });
 
     it("never replays a stream's message to the same topic name on another stream", async () => {
@@ -1239,26 +1077,31 @@ describe("retained live topics", () => {
             }
         }
 
-        const withSocket = (): RetainingShard => {
+        const withSocket = <Shard extends RetainingShard>(Type: new (state: ShardDOState, env: unknown) => Shard): Shard => {
             const socket = new Socket();
             const state = { acceptWebSocket() {}, getWebSockets: () => [socket], storage: { sql: database.sql } } as unknown as ShardDOState;
 
-            return new RetainingShard(state, {});
+            return new Type(state, {});
         };
 
+        /** A control call as the owner hands it to a relay, which has no HTTP request of its own. */
+        const relayed = (shard: ShardDO, call: Record<string, unknown>): Promise<Response> =>
+            (shard as unknown as { handleLiveSocketControl: (control: unknown) => Promise<Response> }).handleLiveSocketControl({
+                action: "subscribe",
+                callerId: "user-a",
+                connectionId: "ws-a",
+                key: JSON.stringify(["s", "feed"]),
+                subscriptionId: "g1",
+                ...call,
+            });
+
         const grant = (shard: ShardDO, connectionId: string, topic: string): Promise<Response> =>
-            shard.fetch(
-                new Request("https://x/_lunora/live/control", {
-                    body: JSON.stringify({ action: "subscribe", connectionId, stream: "s", subscriptionId: "g1", topic }),
-                    headers: { "x-lunora-userid": "user-a" },
-                    method: "POST",
-                }),
-            );
+            subscribe(shard, connectionId, { subscriptionId: "g1", topic }, "user-a");
 
         it("is refused for a topic that keeps messages, with a code that says why", async () => {
             expect.assertions(2);
 
-            const response = await grant(withSocket(), "ws-a", "feed");
+            const response = await grant(withSocket(RetainingShard), "ws-a", "feed");
 
             expect(response.status).toBe(400);
             await expect(response.json()).resolves.toMatchObject({ error: { code: "LIVE_RETENTION_SSE_ONLY" } });
@@ -1267,13 +1110,81 @@ describe("retained live topics", () => {
         it("is granted for a topic that keeps nothing", async () => {
             expect.assertions(1);
 
-            await expect(statusOf(grant(withSocket(), "ws-a", "plain"))).resolves.toBe(200);
+            await expect(statusOf(grant(withSocket(RetainingShard), "ws-a", "plain"))).resolves.toBe(200);
+        });
+
+        it("is decided from the call's retention, without loading the stream's module", async () => {
+            expect.assertions(4);
+
+            const shard = withSocket(LazyRetainingShard);
+
+            await expect(statusOf(grant(shard, "ws-a", "feed"))).resolves.toBe(400);
+            await expect(statusOf(grant(shard, "ws-a", "plain"))).resolves.toBe(200);
+            // The worker's declaration decides, whatever the shard would have loaded: a topic it sends as kept is refused.
+            await expect(statusOf(subscribe(shard, "ws-a", { retention: KEEP, subscriptionId: "g2", topic: "plain" }, "user-a"))).resolves.toBe(400);
+            expect(shard.loads).toBe(0);
         });
 
         it("still answers a call for a connection this shard does not hold with 404, so the client reconnects rather than giving up", async () => {
             expect.assertions(1);
 
-            await expect(statusOf(grant(withSocket(), "ws-elsewhere", "feed"))).resolves.toBe(404);
+            await expect(statusOf(grant(withSocket(RetainingShard), "ws-elsewhere", "feed"))).resolves.toBe(404);
+        });
+
+        describe("held by a relay", () => {
+            it("is passed the retention by the owner that forwards the call", async () => {
+                expect.assertions(1);
+
+                const shard = makeShard(LazyRetainingShard);
+                const relay = Object.create(OwnerRelay.prototype) as OwnerRelay;
+                const forwarded: unknown[] = [];
+
+                relay.forwardLiveControl = (call): Promise<Response | undefined> => {
+                    forwarded.push(call.retention);
+
+                    return Promise.resolve(Response.json({ ok: true }));
+                };
+                (shard as unknown as { relay: unknown }).relay = relay;
+
+                await subscribe(shard, "ws-relayed", { subscriptionId: "g1", topic: "feed" }, "user-a");
+
+                expect(forwarded).toStrictEqual([KEEP]);
+            });
+
+            it("refuses a retained topic once it holds the socket, without loading the stream's module", async () => {
+                expect.assertions(3);
+
+                const shard = withSocket(LazyRetainingShard);
+                const response = await relayed(shard, { retention: KEEP });
+
+                expect(response.status).toBe(400);
+                await expect(response.json()).resolves.toMatchObject({ error: { code: "LIVE_RETENTION_SSE_ONLY" } });
+                expect(shard.loads).toBe(0);
+            });
+
+            it("refuses a subscribe from an owner that sent no retention, rather than read it as a topic that keeps nothing", async () => {
+                expect.assertions(2);
+
+                const response = await relayed(withSocket(RetainingShard), {});
+
+                expect(response.status).toBe(400);
+                await expect(response.json()).resolves.toMatchObject({ error: { code: "BAD_REQUEST", message: expect.stringContaining("retention") } });
+            });
+
+            it("answers a socket it does not hold with 404 whatever the call carries, so the owner keeps looking for the holder", async () => {
+                expect.assertions(1);
+
+                await expect(statusOf(relayed(withSocket(RetainingShard), { connectionId: "ws-elsewhere" }))).resolves.toBe(404);
+            });
+
+            it("grants a topic that keeps nothing", async () => {
+                expect.assertions(2);
+
+                const shard = withSocket(LazyRetainingShard);
+
+                await expect(statusOf(relayed(shard, { key: JSON.stringify(["s", "plain"]), retention: null }))).resolves.toBe(200);
+                expect(shard.loads).toBe(0);
+            });
         });
     });
 });

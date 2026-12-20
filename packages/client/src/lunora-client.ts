@@ -22,7 +22,6 @@ import { ClientQueryStore } from "./client-query-store";
 import {
     DEFAULT_CONNECT_TIMEOUT_MS,
     DEFAULT_HEARTBEAT_INTERVAL_MS,
-    DEFAULT_MAX_WARM_QUERIES,
     DEFAULT_POLLING_FALLBACK_AFTER_FAILED_ATTEMPTS,
     DEFAULT_POLLING_FALLBACK_INTERVAL_MS,
     DEFAULT_PRELOAD_KEEP_WARM_MS,
@@ -79,6 +78,7 @@ import { createPollingFallback, withinPollTimeout } from "./polling-fallback";
 import { queryCacheKey, resolveQueryCacheAdapter } from "./query-cache";
 import { attachProvenance, cachedProvenance, LOADING, provenanceOf } from "./query-provenance";
 import { createReconnect } from "./reconnect";
+import { assertEncryptionSupported } from "./record-cipher";
 import type { RpcEnvelopeBody } from "./replay";
 import {
     defaultReplayRetryDelayMs,
@@ -94,6 +94,7 @@ import {
     utf8ByteLength,
 } from "./replay";
 import { abortReason, raceAbort, withinRpcDeadline } from "./rpc-deadline";
+import sealQueryCache from "./sealed-query-cache";
 import type { PokeBuffer, ShapeCallback, ShapeSubscriptionState } from "./shape-state";
 import { commitPokeSlice, emitShapeRows, failUndecodableShapes, PokeAssembler } from "./shape-state";
 import { isOrdered, ShardOrderStreams } from "./shard-order-streams";
@@ -136,6 +137,7 @@ import type {
     OnlineOnlyOption,
     OutboxSink,
     PersistenceAdapter,
+    PersistenceEncryption,
     QueryCacheAdapter,
     QueryProvenance,
     ReconnectOptions,
@@ -156,7 +158,7 @@ import type {
     User,
     WsTokenProvider,
 } from "./types";
-import { WarmQueries, warmWindow } from "./warm-queries";
+import { WarmQueries, warmQueryCap, warmWindow } from "./warm-queries";
 import {
     buildStreamError,
     buildSubscriptionError,
@@ -257,7 +259,9 @@ interface SyncStatus {
  * instead of silently dropping a rolled-back optimistic row.
  *
  * `status: "rejected"` carries the failure `code` (e.g. `CONFLICT`,
- * `OFFLINE_QUEUE_OVERFLOW`, `OFFLINE_IDENTITY_CHANGED`, `OFFLINE_VERSION_STALE`) and the `error`.
+ * `OFFLINE_QUEUE_OVERFLOW`, `OFFLINE_IDENTITY_CHANGED`, `OFFLINE_VERSION_STALE`, `OFFLINE_DECRYPT_FAILED`) and
+ * the `error`. A write dropped as `OFFLINE_DECRYPT_FAILED` has an empty `functionPath` and `args`: they were
+ * inside the ciphertext that would not open (a plaintext leftover from before encryption keeps its own).
  * `hadAwaiter` is `false` for a write whose original `mutation()` Promise is
  * gone (a hydrated/post-reload replay or an eviction), so a listener can tell
  * "the caller already saw this" apart from "nothing else will report this".
@@ -1006,6 +1010,8 @@ class LunoraClient {
     /** App/schema version stamped on persisted writes + cached reads; mismatches are purged. */
     private readonly persistenceVersion: string | undefined;
 
+    private readonly encryption: PersistenceEncryption | undefined;
+
     /** Removes the page-hide flush listeners on close (see `installPageHideFlush`). */
     private releasePageHideFlush: (() => void) | undefined;
 
@@ -1519,7 +1525,7 @@ class LunoraClient {
         this.connectTimeoutMs = options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
         this.rpcTimeoutMs = options.rpcTimeoutMs ?? DEFAULT_RPC_TIMEOUT_MS;
         this.keepWarmMs = warmWindow(options.keepWarmMs);
-        this.maxWarmQueries = Number.isFinite(options.maxWarmQueries) ? Math.max(1, Math.floor(options.maxWarmQueries as number)) : DEFAULT_MAX_WARM_QUERIES;
+        this.maxWarmQueries = warmQueryCap(options.maxWarmQueries);
         this.managedSocketOptions = {
             connectTimeoutMs: this.connectTimeoutMs,
             heartbeatIntervalMs: this.heartbeatIntervalMs,
@@ -1540,7 +1546,15 @@ class LunoraClient {
         // path) owns the durable write path, so we never persist a second copy.
         this.persistence = resolvePersistenceAdapter(options.persistence, options.outbox === undefined);
         this.persistenceVersion = options.persistenceVersion;
-        this.queryCache = resolveQueryCacheAdapter(options.queryCache);
+
+        if (options.encryption) {
+            assertEncryptionSupported(options.encryption);
+        }
+
+        this.encryption = options.encryption;
+        const durableQueryCache = resolveQueryCacheAdapter(options.queryCache);
+
+        this.queryCache = durableQueryCache && sealQueryCache(durableQueryCache, options.encryption);
         this.clientQueryStore = new ClientQueryStore();
 
         // Cross-tab coordinator: when `crossTabSync` is set, tabs coordinate
@@ -1563,6 +1577,7 @@ class LunoraClient {
             this.readyPromise = RESOLVED_PROMISE;
         }
         this.offlineQueue = new OfflineQueue(options.offlineQueue, {
+            encryption: options.encryption,
             onEvict: (entry, error) => {
                 this.emitItemSettled(entry, "rejected", error);
                 // The evicted write may have been what held its shard's socket open.
@@ -1815,6 +1830,15 @@ class LunoraClient {
      */
     public writeVersionStamp(): string | undefined {
         return this.persistenceVersion;
+    }
+
+    /**
+     * The `encryption` option this client was built with, for a durable store that keeps its own
+     * records (the `@lunora/db` outbox) to seal them with the same key provider. `undefined` = not
+     * encrypted.
+     */
+    public persistenceEncryption(): PersistenceEncryption | undefined {
+        return this.encryption;
     }
 
     /**
@@ -5830,6 +5854,14 @@ class LunoraClient {
             }
 
             for (const { key, ...entry } of entries) {
+                // A sealed row found with no key configured is a stub (placeholder identity and value),
+                // not a value: hydrating it would seed `null` for an unauthenticated client.
+                if (entry.sealed !== undefined) {
+                    this.queryCache.remove(key).catch(() => undefined);
+
+                    continue;
+                }
+
                 // Version gate: a value persisted under a different app/schema
                 // version is dropped and purged rather than hydrated.
                 if (isStaleVersion(this.persistenceVersion, entry.version)) {

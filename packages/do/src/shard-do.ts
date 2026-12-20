@@ -333,6 +333,8 @@ import {
     LIVE_SSE_HEADERS,
     liveSubscriptionKey,
     MAX_LIVE_CONTROL_KEY_LENGTH,
+    MAX_LIVE_RETAIN_AGE_MS,
+    MAX_LIVE_RETAIN_MESSAGES,
     parseLiveSubscriptionKey,
     ROOM_TOPIC_PREFIX,
     SOCKET_TOPIC_PREFIX,
@@ -2148,6 +2150,8 @@ type LiveControlRead =
           connectionId: string;
           follow: number | undefined;
           key: string;
+          /** The worker's own verdict on what the topic keeps; `null` for a topic that keeps nothing. Present on a subscribe only. */
+          retention: ResolvedLiveRetention | null | undefined;
           since: number | undefined;
           stream: string;
           subscriptionId: string;
@@ -2168,12 +2172,75 @@ const readLivePosition = (value: unknown, field: string): number | undefined | {
         : { response: jsonResponse({ error: { code: "BAD_REQUEST", message: `${field} must be a non-negative integer` } }, 400) };
 };
 
+/** Whether `value` is a retention a topic can declare: both bounds positive whole numbers within their ceilings. */
+const isLiveRetention = (value: unknown): value is ResolvedLiveRetention => {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+        return false;
+    }
+
+    const { maxAgeMs, maxMessages } = value as { maxAgeMs?: unknown; maxMessages?: unknown };
+
+    return (
+        typeof maxAgeMs === "number" &&
+        Number.isSafeInteger(maxAgeMs) &&
+        maxAgeMs >= 1 &&
+        maxAgeMs <= MAX_LIVE_RETAIN_AGE_MS &&
+        typeof maxMessages === "number" &&
+        Number.isSafeInteger(maxMessages) &&
+        maxMessages >= 1 &&
+        maxMessages <= MAX_LIVE_RETAIN_MESSAGES
+    );
+};
+
+/**
+ * The retention a subscribe carries, or the 400 that refuses it. The worker sets it from the stream's declaration after
+ * `onSubscribe` admitted the caller (it never comes from the browser), so the shard answers a subscribe without loading that
+ * declaration. A subscribe that carries none is refused rather than read as "keeps nothing": a worker that predates the field
+ * would otherwise drop every replay without a sign. Both bounds are checked because the message count becomes an SQL `LIMIT`.
+ * An unsubscribe carries none, and one that does has it dropped.
+ */
+const readLiveRetention = (action: unknown, value: unknown): { response: Response } | { retention: ResolvedLiveRetention | null | undefined } => {
+    if (action !== "subscribe") {
+        return { retention: undefined };
+    }
+
+    if (value === null || isLiveRetention(value)) {
+        // Rebuilt from the two bounds, so no other field the body carried rides along.
+        // eslint-disable-next-line unicorn/no-null -- wire value, as above
+        return { retention: value === null ? null : { maxAgeMs: value.maxAgeMs, maxMessages: value.maxMessages } };
+    }
+
+    return {
+        response: jsonResponse(
+            {
+                error: {
+                    code: "BAD_REQUEST",
+                    message:
+                        value === undefined
+                            ? "retention is required on a subscribe"
+                            : `retention must be null or { maxAgeMs, maxMessages } whole numbers from 1 to ${String(MAX_LIVE_RETAIN_AGE_MS)} and 1 to ${String(MAX_LIVE_RETAIN_MESSAGES)}`,
+                },
+            },
+            400,
+        ),
+    };
+};
+
 /**
  * Read and validate a live subscribe/unsubscribe body. The connection lookup is
  * left to the caller; an absent id comes back as `""`, which matches no connection.
  */
 const readLiveControl = async (request: Request): Promise<LiveControlRead> => {
-    let body: { action?: unknown; connectionId?: unknown; follow?: unknown; since?: unknown; stream?: unknown; subscriptionId?: unknown; topic?: unknown };
+    let body: {
+        action?: unknown;
+        connectionId?: unknown;
+        follow?: unknown;
+        retention?: unknown;
+        since?: unknown;
+        stream?: unknown;
+        subscriptionId?: unknown;
+        topic?: unknown;
+    };
 
     try {
         body = await request.json();
@@ -2224,11 +2291,18 @@ const readLiveControl = async (request: Request): Promise<LiveControlRead> => {
         return follow;
     }
 
+    const read = readLiveRetention(body.action, body.retention);
+
+    if ("response" in read) {
+        return read;
+    }
+
     return {
         action: body.action,
         connectionId: typeof body.connectionId === "string" ? body.connectionId : "",
         follow,
         key: liveSubscriptionKey(stream, topic),
+        retention: read.retention,
         since,
         stream,
         subscriptionId,
@@ -2237,36 +2311,35 @@ const readLiveControl = async (request: Request): Promise<LiveControlRead> => {
 };
 
 /**
- * A live subscribe waiting for its stream's module. `state` moves off `"waiting"` once an unsubscribe, a newer subscribe or a
- * revoke ends it. It stays registered until the subscribe's own continuation settles it, which is the same synchronous run that
- * writes the grant: settling any earlier leaves a window, a few microtasks wide, in which a revoke finds neither a waiting
- * subscribe nor a grant.
+ * The refusal a WebSocket subscribe gets, or `undefined` when it may be granted. A topic that keeps its recent messages is
+ * refused: replay is written to an SSE connection, and a socket, which may be held by a relay, has neither the replay nor a
+ * cursor. A subscribe that names no retention is refused too: the owner that forwarded it predates the field, and reading that
+ * as "keeps nothing" would grant a retained topic without its replay.
  */
-interface PendingLiveSubscribe {
-    callerId: string;
-    key: string;
-    /** Resolves when the stream's module has loaded; rejects when it could not. */
-    loaded: Promise<void>;
-    pendingKey: string;
-    state: LiveSubscribeWait | "waiting";
-}
-
-/** What became of a subscribe that waited for its stream's module: still wanted, replaced or unsubscribed, or ended by a revoke. */
-type LiveSubscribeWait = "current" | "revoked" | "withdrawn";
-
-/**
- * The answer for a subscribe that must not be granted after its wait, or `undefined` when it may go on. A withdrawn one is
- * acknowledged (the caller removed or replaced it). A revoked one is refused 403: the client reports a final refusal instead of
- * trusting a subscription it never got.
- */
-const liveSubscribeWaitRefusal = (outcome: LiveSubscribeWait): Response | undefined => {
-    if (outcome === "withdrawn") {
-        return jsonResponse({ ok: true });
+const refuseSocketSubscribe = (call: LiveSocketControlCall): Response | undefined => {
+    if (call.action !== "subscribe") {
+        return undefined;
     }
 
-    return outcome === "revoked"
-        ? jsonResponse({ error: { code: "LIVE_SUBSCRIBE_REVOKED", message: "access to this topic was revoked while the subscription was being made" } }, 403)
-        : undefined;
+    if (call.retention === undefined) {
+        return jsonResponse({ error: { code: "BAD_REQUEST", message: "retention is required on a subscribe" } }, 400);
+    }
+
+    if (call.retention === null) {
+        return undefined;
+    }
+
+    const topic = parseLiveSubscriptionKey(call.key)?.topic ?? call.key;
+
+    return jsonResponse(
+        {
+            error: {
+                code: LIVE_RETENTION_SSE_ONLY_CODE,
+                message: `"${topic}" keeps its recent messages, and replay is served over SSE only: follow it with connectLiveStream or subscribeLiveTopic, not a WebSocket grant`,
+            },
+        },
+        400,
+    );
 };
 
 /**
@@ -3528,13 +3601,6 @@ abstract class ShardDO {
     /** Sockets by the `connectionId` stamped at accept, so a control call finds its socket without a scan. Maintained like {@link ShardDO.liveGrantSockets}. */
     private readonly liveSocketsByConnection = new Map<string, ShardSocketLike>();
     private liveSocketIndexBuilt = false;
-
-    /**
-     * The live subscribes now waiting for their stream's module, by `connectionId` and subscription id. A subscribe that wakes
-     * after an unsubscribe for the same grant ran in between would otherwise write a grant the client already removed. Present
-     * only across that wait: a warm shard never yields, so it never records one.
-     */
-    private readonly pendingLiveSubscribes = new Map<string, PendingLiveSubscribe>();
 
     /** Tail of each socket's queued room-handler events; see `dispatchRoomEvent`. */
     private readonly roomChains = new WeakMap<ShardSocketLike, Promise<void>>();
@@ -7422,8 +7488,9 @@ abstract class ShardDO {
     }
 
     /**
-     * The retention `stream` declares for `topic`, or `undefined` when it keeps nothing. Reads only streams
-     * already loaded: callers on the async paths await {@link ShardDO.loadLiveStream} first.
+     * The retention `stream` declares for `topic`, or `undefined` when it keeps nothing. Publish only: a subscribe is told
+     * what its topic keeps by the worker, so it never needs the module. Reads only streams already loaded, which the publish
+     * path awaits through {@link ShardDO.loadLiveStream} first.
      */
     protected liveRetention(stream: string, topic: string): ResolvedLiveRetention | undefined {
         const declared = this.liveStreams();
@@ -7432,9 +7499,10 @@ abstract class ShardDO {
     }
 
     /**
-     * Make `stream`'s declaration available to {@link liveStreams} before a publish checks it. The default has nothing to load. A
-     * shard that does not hold its streams' modules at start (the generated lazy shard) imports the stream's module here, and
-     * answers `undefined` once it has, or for a stream it does not know, so a warm or eager publish never yields.
+     * Make `stream`'s declaration available to {@link liveStreams} before a publish checks it; a subscribe does not call it. The
+     * default has nothing to load. A shard that does not hold its streams' modules at start (the generated lazy shard) imports
+     * the stream's module here, and answers `undefined` once it has, or for a stream it does not know, so a warm or eager publish
+     * never yields.
      */
     // eslint-disable-next-line class-methods-use-this -- base-class override hook: the lazy generated subclass loads the stream's module
     protected loadLiveStream(_stream: string): Promise<void> | undefined {
@@ -22011,6 +22079,10 @@ abstract class ShardDO {
      * already authorized the topic (see {@link ShardDO.handleLiveConnect}). The
      * subscription is keyed by the stream that granted it, so a topic authorized
      * by one stream is never delivered to a subscriber of another.
+     *
+     * A subscribe carries what its topic keeps (see {@link readLiveRetention}), so this imports no module and awaits nothing
+     * after the body is read: the replay, the registration and the grant are one synchronous step, which is what lets a
+     * publish land wholly before or after a subscribe.
      */
     private async handleLiveControl(request: Request): Promise<Response> {
         const parsed = await readLiveControl(request);
@@ -22019,32 +22091,16 @@ abstract class ShardDO {
             return parsed.response;
         }
 
-        const { action, connectionId, follow, key, since, stream, subscriptionId, topic } = parsed;
+        const { action, connectionId, follow, key, retention, since, subscriptionId, topic } = parsed;
 
         // `reauth` reaches the socket path only from the worker's re-auth route, which forwards the verified claims.
         if (action === "reauth") {
             return jsonResponse({ error: { code: "BAD_REQUEST", message: "action must be subscribe or unsubscribe" } }, 400);
         }
 
-        // A shard that woke for this subscribe does not hold the stream's declaration yet, so it cannot tell whether the topic
-        // keeps messages. Loaded before the synchronous block below, so the grant, the replay and the registration stay one step.
-        const loading = action === "subscribe" ? this.loadLiveStream(stream) : undefined;
         // A connection answers only to the caller that opened it: a control call naming another
         // caller's connection id is refused as if the connection did not exist.
         const callerId = decodeUserIdHeader(request.headers.get("x-lunora-userid")) ?? "";
-
-        const pending = loading === undefined ? undefined : this.beginLiveSubscribeWait({ callerId, connectionId, key, subscriptionId }, loading);
-
-        if (pending !== undefined) {
-            await pending.loaded;
-
-            // From here to the grant nothing is awaited: a revoke that ran during the wait is seen, and one that runs after finds the grant.
-            const refused = this.endLiveSubscribeWait(pending);
-
-            if (refused !== undefined) {
-                return refused;
-            }
-        }
 
         // Connection ids are random per DO instance, and the grant lands only in the map or socket
         // list of the DO that receives the call. The server routes connect and control to the same
@@ -22055,7 +22111,15 @@ abstract class ShardDO {
         if (subscriber === undefined) {
             const identityExpiry = decodeIdentityExpiryHeader(request.headers.get("x-lunora-identity-exp"));
 
-            return this.handleLiveSocketControl({ action, callerId, connectionId, identityExpiry, key, subscriptionId });
+            return this.handleLiveSocketControl({
+                action,
+                callerId,
+                connectionId,
+                identityExpiry,
+                key,
+                ...(retention === undefined ? {} : { retention }),
+                subscriptionId,
+            });
         }
 
         if (subscriber.userId !== callerId) {
@@ -22067,8 +22131,8 @@ abstract class ShardDO {
                 callerExpiry: decodeIdentityExpiryHeader(request.headers.get("x-lunora-identity-exp")),
                 follow,
                 key,
+                retention,
                 since,
-                stream,
                 subscriptionId,
                 topic,
             });
@@ -22081,8 +22145,6 @@ abstract class ShardDO {
                 subscriber.subscriptions.delete(subscriptionId);
                 subscriber.subscriptionFollows.delete(subscriptionId);
             }
-
-            this.cancelPendingLiveSubscribe(connectionId, subscriptionId, key, callerId);
 
             return jsonResponse({ ok: true });
         }
@@ -22098,13 +22160,13 @@ abstract class ShardDO {
             callerExpiry: number | undefined;
             follow: number | undefined;
             key: string;
+            retention: ResolvedLiveRetention | null | undefined;
             since: number | undefined;
-            stream: string;
             subscriptionId: string;
             topic: string;
         },
     ): Response {
-        const { callerExpiry, follow, key, since, stream, subscriptionId, topic } = call;
+        const { callerExpiry, follow, key, retention, since, subscriptionId, topic } = call;
         const refusal = refuseLiveSubscribe(subscriber, subscriptionId, key, callerExpiry, ShardDO.MAX_LIVE_TOPICS_PER_CONNECTION);
 
         if (refusal !== undefined) {
@@ -22122,7 +22184,7 @@ abstract class ShardDO {
 
         // Caught up before the grant is recorded, so a log that cannot be read fails the subscribe instead of leaving a
         // registered subscription that was never caught up.
-        this.catchUpLiveSubscriber(subscriber, { follow, key, since, stream, topic });
+        this.catchUpLiveSubscriber(subscriber, { follow, key, retention, since, topic });
 
         // A connection whose queue could not take even the gap frame ended itself and left the map, with neither `synced` nor
         // `gap` sent. Acknowledging that would tell the client it is caught up; 404 is what it reads as "reconnect and ask again".
@@ -22137,114 +22199,11 @@ abstract class ShardDO {
     }
 
     /**
-     * Register a subscribe that has to wait for its stream's module. An unsubscribe for the same grant that arrives during the wait
-     * (see {@link cancelPendingLiveSubscribe}), or a later subscribe that takes its place, marks it `"withdrawn"`: it must write
-     * no grant and queue no replay. A revoke of `callerId` on this topic marks it `"revoked"`: `onSubscribe` admitted a caller
-     * whose access has since ended, and a grant written now would hand them the topic's retained history, which a revoke that
-     * only scans installed grants cannot recall.
-     *
-     * The caller awaits `loaded` and then calls {@link endLiveSubscribeWait} in the same synchronous run as the grant.
-     */
-    private beginLiveSubscribeWait(
-        call: { callerId: string; connectionId: string; key: string; subscriptionId: string },
-        loading: Promise<void>,
-    ): PendingLiveSubscribe {
-        const pendingKey = JSON.stringify([call.connectionId, call.subscriptionId]);
-        const pending: PendingLiveSubscribe = { callerId: call.callerId, key: call.key, loaded: Promise.resolve(), pendingKey, state: "waiting" };
-        const replaced = this.pendingLiveSubscribes.get(pendingKey);
-
-        if (replaced !== undefined) {
-            replaced.state = "withdrawn";
-        }
-
-        this.pendingLiveSubscribes.set(pendingKey, pending);
-        pending.loaded = this.settleOnFailedLoad(pending, loading);
-
-        return pending;
-    }
-
-    private async settleOnFailedLoad(pending: PendingLiveSubscribe, loading: Promise<void>): Promise<void> {
-        try {
-            await loading;
-        } catch (error) {
-            this.endLiveSubscribeWait(pending);
-
-            throw error;
-        }
-    }
-
-    /**
-     * Take a subscribe off the waiting list and answer for it: `undefined` when it is still wanted, so the grant goes ahead.
-     * Synchronous, and to be called in the same run as the grant, with nothing awaited between.
-     */
-    private endLiveSubscribeWait(pending: PendingLiveSubscribe): Response | undefined {
-        if (this.pendingLiveSubscribes.get(pending.pendingKey) === pending) {
-            this.pendingLiveSubscribes.delete(pending.pendingKey);
-        }
-
-        return liveSubscribeWaitRefusal(pending.state === "waiting" ? "current" : pending.state);
-    }
-
-    /**
-     * End the subscribes of `userId` to `key` that are still waiting for their stream's module. The revoke that calls this
-     * has just removed every grant that was installed; a subscribe admitted before it but not yet installed would otherwise
-     * install afterwards and replay the topic's retained history to a caller who no longer has access.
-     */
-    private revokePendingLiveSubscribes(key: string, userId: string): void {
-        for (const pending of this.pendingLiveSubscribes.values()) {
-            if (pending.state === "waiting" && pending.key === key && pending.callerId === userId) {
-                pending.state = "revoked";
-            }
-        }
-    }
-
-    /**
-     * The `(stream, topic)` a socket subscribe names, and, when its stream's module has to load first (a woken shard, a relayed
-     * call), the waiting subscribe to settle once it has. `undefined` when nothing loads, so a warm shard goes on in the same
-     * turn. The retention check needs the declaration, so the load comes before the socket is found.
-     */
-    private startSubscribeLoad(call: LiveSocketControlCall): {
-        pending: PendingLiveSubscribe | undefined;
-        target: { stream: string; topic: string } | undefined;
-    } {
-        const target = call.action === "subscribe" ? parseLiveSubscriptionKey(call.key) : undefined;
-        const loading = target === undefined ? undefined : this.loadLiveStream(target.stream);
-
-        return { pending: loading === undefined ? undefined : this.beginLiveSubscribeWait(call, loading), target };
-    }
-
-    /**
-     * Forward a control call for a socket this DO does not hold to the relays, on the owner. A relay that took an unsubscribe
-     * answers ok, and a subscribe of this DO still waiting for its stream's module would otherwise be forwarded after it, stamped
-     * as the later call, and store the grant the client removed.
+     * Forward a control call for a socket this DO does not hold to the relays, on the owner.
      * @returns the holding relay's response, or `undefined` when no relay holds the socket
      */
-    private async relayLiveControl(call: LiveSocketControlCall): Promise<Response | undefined> {
-        if (!(this.relay instanceof OwnerRelay)) {
-            return undefined;
-        }
-
-        if (call.action === "unsubscribe") {
-            // Withdrawn on arrival, not when the relay answers: a subscribe whose load finishes while the relay is still answering
-            // would be forwarded with a newer stamp than this unsubscribe and re-grant what the client removed. A subscribe that
-            // arrives after this point is the call that stands, so only the ones already waiting are withdrawn.
-            this.cancelPendingLiveSubscribe(call.connectionId, call.subscriptionId, call.key, call.callerId);
-        }
-
-        return this.relay.forwardLiveControl(call);
-    }
-
-    /**
-     * Mark a subscribe still waiting for its stream's module as withdrawn: the grant it would write has just been removed. Called
-     * as the unsubscribe arrives, so it reaches only subscribes that were already waiting; one that arrives later stands. Only
-     * the caller that made the subscribe may withdraw it.
-     */
-    private cancelPendingLiveSubscribe(connectionId: string, subscriptionId: string, key: string, callerId: string): void {
-        const pending = this.pendingLiveSubscribes.get(JSON.stringify([connectionId, subscriptionId]));
-
-        if (pending?.state === "waiting" && pending.key === key && pending.callerId === callerId) {
-            pending.state = "withdrawn";
-        }
+    private relayLiveControl(call: LiveSocketControlCall): Promise<Response | undefined> {
+        return this.relay instanceof OwnerRelay ? this.relay.forwardLiveControl(call) : Promise.resolve(undefined);
     }
 
     /**
@@ -22254,18 +22213,16 @@ abstract class ShardDO {
      */
     private catchUpLiveSubscriber(
         subscriber: LiveSubscriber,
-        call: { follow: number | undefined; key: string; since: number | undefined; stream: string; topic: string },
+        call: { follow: number | undefined; key: string; retention: ResolvedLiveRetention | null | undefined; since: number | undefined; topic: string },
     ): void {
-        const retention = this.liveRetention(call.stream, call.topic);
-
         // Another handle of the follow the connection already holds needs no replay: the first one's reached every handler. A new
         // follow does, even while the one it replaces is still granted (its unsubscribe may not have arrived, or may never).
         const held = [...subscriber.subscriptions].some(
             ([id, key]) => key === call.key && (call.follow === undefined || subscriber.subscriptionFollows.get(id) === call.follow),
         );
 
-        if (retention !== undefined && !held) {
-            this.replayLiveTopic(subscriber, { follow: call.follow, key: call.key, since: call.since, topic: call.topic }, retention);
+        if (call.retention !== undefined && call.retention !== null && !held) {
+            this.replayLiveTopic(subscriber, { follow: call.follow, key: call.key, since: call.since, topic: call.topic }, call.retention);
         }
     }
 
@@ -22312,29 +22269,6 @@ abstract class ShardDO {
     }
 
     /**
-     * The refusal a WebSocket grant gets for a topic that keeps its recent messages, or `undefined` for one that does not.
-     * Replay is written to an SSE connection; a socket, which may be held by a relay, has neither the replay nor a cursor.
-     * The caller has loaded the stream's declaration.
-     */
-    private refuseRetainedGrant(target: { stream: string; topic: string } | undefined): Response | undefined {
-        if (target === undefined) {
-            return undefined;
-        }
-
-        return this.liveRetention(target.stream, target.topic) === undefined
-            ? undefined
-            : jsonResponse(
-                  {
-                      error: {
-                          code: LIVE_RETENTION_SSE_ONLY_CODE,
-                          message: `"${target.topic}" keeps its recent messages, and replay is served over SSE only: follow it with connectLiveStream or subscribeLiveTopic, not a WebSocket grant`,
-                      },
-                  },
-                  400,
-              );
-    }
-
-    /**
      * Subscribe or unsubscribe a live grant on a WebSocket. The control route reaches this only
      * when no SSE connection holds `connectionId`, and the worker has already run `onSubscribe`
      * for the call. The grant is written to the socket's hibernation attachment so it survives
@@ -22349,20 +22283,6 @@ abstract class ShardDO {
      */
     private async handleLiveSocketControl(call: LiveSocketControlCall): Promise<Response> {
         const { action, callerId, connectionId } = call;
-        // Loaded before the socket is looked up, so nothing is awaited between the ownership check and the grant it protects.
-        const { pending, target: retainedTarget } = this.startSubscribeLoad(call);
-
-        if (pending !== undefined) {
-            await pending.loaded;
-
-            // Settled in the run that finds the socket and writes the grant: see `handleLiveControl`.
-            const refused = this.endLiveSubscribeWait(pending);
-
-            if (refused !== undefined) {
-                return refused;
-            }
-        }
-
         const ws = this.findLiveSocket(connectionId);
 
         if (ws === undefined) {
@@ -22394,8 +22314,9 @@ abstract class ShardDO {
         }
 
         // Only now that the socket is found: a call for a connection this DO does not hold must still answer 404, which the
-        // client reads as "reconnect", not as a refusal it would treat as final.
-        const retained = this.refuseRetainedGrant(retainedTarget);
+        // client reads as "reconnect", not as a refusal it would treat as final. A relay that does not hold the socket answering
+        // 400 would also be taken for the holder, since the owner treats the first non-404 answer as the holder's.
+        const retained = refuseSocketSubscribe(call);
 
         if (retained !== undefined) {
             return retained;
@@ -22406,7 +22327,7 @@ abstract class ShardDO {
 
     /** Add or remove one live grant on a socket the caller owns, once the socket is found and the retained-topic refusal has been judged. */
     private applySocketGrant(ws: ShardSocketLike, call: LiveSocketControlCall): Response {
-        const { action, connectionId, identityExpiry, key, subscriptionId } = call;
+        const { action, identityExpiry, key, subscriptionId } = call;
         const attachment = this.readAttachment(ws);
         const grants = attachment.liveGrants ?? {};
 
@@ -22427,8 +22348,6 @@ abstract class ShardDO {
         }
 
         if (action === "unsubscribe") {
-            this.cancelPendingLiveSubscribe(connectionId, subscriptionId, key, call.callerId);
-
             // As for SSE, only the stream and topic that granted the subscription may remove it.
             if (grants[subscriptionId] !== key) {
                 return jsonResponse({ ok: true });
@@ -22594,9 +22513,6 @@ abstract class ShardDO {
             return { ...(reason === undefined ? {} : { reason }), subscriptionIds, topic };
         };
         let revoked = 0;
-
-        // A subscribe `onSubscribe` admitted that is still waiting for its stream's module has no grant for the loop below to remove.
-        this.revokePendingLiveSubscribes(key, userId);
 
         for (const [connectionId, subscriber] of this.liveSubscribers) {
             if (subscriber.userId !== userId) {
