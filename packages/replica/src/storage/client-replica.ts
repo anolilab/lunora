@@ -264,7 +264,7 @@ class ClientReplica {
             throw new LocalReplicaNotReadyError("@lunora/replica: the local replica is not ready; await `whenLocalReady()` first");
         }
 
-        return this.#session.session.mirror.query<T>(sql, params);
+        return this.#session.session.mirror.readOnlyQuery<T>(sql, params);
     }
 
     /** Resolves once a replica is open for the current identity; rejects when storage failed to open. */

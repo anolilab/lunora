@@ -2,6 +2,7 @@ import { createSqlJsAdapter } from "./adapters/sqljs";
 import type { SqliteAdapter } from "./adapters/types";
 import { applyDiffToDb as applyDiffToDatabase, escapeIdentifier as escapeIdentifier_ } from "./diff-applier";
 import { EventLog } from "./event-log";
+import { assertReadOnlySql } from "./read-only-sql";
 import type { TableDiff } from "./table-diff";
 
 /**
@@ -325,6 +326,24 @@ class LocalMirror {
      */
     public query<T = Record<string, unknown>>(sql: string, params?: ReadonlyArray<unknown>): T[] {
         return this.#db.query<T>(sql, params);
+    }
+
+    /**
+     * Runs a query for a caller that must not change the mirror (the client's `localQuery`): one `SELECT`,
+     * `WITH` or `VALUES` statement, run with the database held read-only. The statement check cannot see what a `WITH`
+     * ends in (`WITH … DELETE`), `query_only` makes the engine refuse that, and no later statement can lift it because
+     * there is none. Restored in `finally`, so a failed read leaves the mirror writable for the next frame.
+     */
+    public readOnlyQuery<T = Record<string, unknown>>(sql: string, params?: ReadonlyArray<unknown>): T[] {
+        assertReadOnlySql(sql);
+
+        this.#db.exec("PRAGMA query_only = 1");
+
+        try {
+            return this.#db.query<T>(sql, params);
+        } finally {
+            this.#db.exec("PRAGMA query_only = 0");
+        }
     }
 
     /**
