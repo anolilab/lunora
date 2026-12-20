@@ -1,5 +1,6 @@
 import type { AlertRule, AlertsDefinition } from "@lunora/observability";
 import {
+    ALERT_ISSUE_FIRINGS_PER_TICK,
     appendRequestLogRows,
     buildRequestLogRow,
     defineAlerts,
@@ -12,7 +13,14 @@ import type { SqlExec } from "@lunora/shard-engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AlertNotifyLike, AlertNotifyReceipt, AlertsRunnerHost } from "../src/alerts-runner";
-import { ALERTS_DELIVERY_BUDGET_MS, ALERTS_SEND_TIMEOUT_MS, ALERTS_TICK_INTERVAL_MS, AlertsRunner } from "../src/alerts-runner";
+import {
+    ALERTS_CHAT_TEXT_MAX,
+    ALERTS_DELIVERY_BUDGET_MS,
+    ALERTS_SEND_TIMEOUT_MS,
+    ALERTS_TICK_INTERVAL_MS,
+    AlertsRunner,
+    clipChatText,
+} from "../src/alerts-runner";
 import type { ShardDOState } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
 import createSqliteExec from "./_helpers/node-sqlite";
@@ -288,11 +296,83 @@ describe("alerts alarm tier", () => {
         expect(readAlertDeliveries(harness.sql)[0]).toMatchObject({ attempts: 8, lastError: expect.stringContaining("HTTP 503"), parked: true });
     });
 
+    describe("an Issue that is a burst or long", () => {
+        const logErrors = (messages: string[]): void => {
+            appendRequestLogRows(
+                harness.sql,
+                messages.map((errorMessage) =>
+                    buildRequestLogRow({ durationMs: 1, errorMessage, functionPath: "posts:list", outcome: "error", ts: T0 + 1000 }),
+                ),
+            );
+        };
+
+        it("queues at most the per-tick cap of new Issues for a rule and drains the rest on the next tick without new activity", async () => {
+            expect.assertions(6);
+
+            const { chat, notify } = notifyFake();
+            const runner = makeRunner(definition([issues]), notify);
+            const total = ALERT_ISSUE_FIRINGS_PER_TICK + 5;
+
+            runner.register();
+            // Letters, not digits, so each error keeps its own issue hash.
+            logErrors(Array.from({ length: total }, (_, index) => `Unknown product ${String.fromCodePoint(97 + index)}`));
+            clock = T0 + MINUTE;
+
+            const wake = await runner.poll();
+
+            expect(readAlertDeliveries(harness.sql)).toHaveLength(ALERT_ISSUE_FIRINGS_PER_TICK);
+            expect(chat).toHaveBeenCalledTimes(ALERT_ISSUE_FIRINGS_PER_TICK);
+            // Nothing marked the shard active since: the runner itself must ask for the next evaluation.
+            expect(wake).toBe(clock + ALERTS_TICK_INTERVAL_MS);
+
+            clock = wake!;
+
+            const next = await runner.poll();
+
+            expect(readAlertDeliveries(harness.sql)).toHaveLength(total);
+            expect(chat).toHaveBeenCalledTimes(total);
+            expect(next).toBeUndefined();
+        });
+
+        it("cuts the chat text under the smallest service limit and sends a webhook the whole detail", async () => {
+            expect.assertions(4);
+
+            const { chat, notify, webhook } = notifyFake();
+            const runner = makeRunner(definition([issues], { ops: { kind: "chat" }, pager: { kind: "webhook" } }), notify);
+
+            runner.register();
+            logErrors([`Unknown product ${"boom ".repeat(600)}`]);
+            clock = T0 + MINUTE;
+            await runner.poll();
+
+            const text = chat.mock.calls[0]?.[0].text ?? "";
+            const body = webhook.mock.calls[0]?.[0].body as { detail: string };
+
+            expect(text.length).toBeLessThanOrEqual(ALERTS_CHAT_TEXT_MAX);
+            expect(text.endsWith("…")).toBe(true);
+            expect(body.detail.length).toBeGreaterThan(ALERTS_CHAT_TEXT_MAX);
+            expect(readAlertDeliveries(harness.sql)[0]?.deliveredAt).toBeDefined();
+        });
+
+        it("never cuts a surrogate pair in half when it clips", () => {
+            expect.assertions(3);
+
+            const clipped = clipChatText(`${"a".repeat(ALERTS_CHAT_TEXT_MAX - 2)}😀😀`);
+
+            expect(clipped).toBe(`${"a".repeat(ALERTS_CHAT_TEXT_MAX - 2)}…`);
+            expect(clipChatText("short")).toBe("short");
+            expect(clipChatText("a".repeat(ALERTS_CHAT_TEXT_MAX))).toHaveLength(ALERTS_CHAT_TEXT_MAX);
+        });
+    });
+
     describe("a slow sink", () => {
         /** `a` to `t`: letters, not digits, so each error keeps its own issue hash. */
         const LETTERS = Array.from({ length: 20 }, (_, index) => String.fromCodePoint(97 + index));
 
-        /** Twenty distinct errors after the rule's baseline, so the first tick queues twenty firings. */
+        /** Two rules, because one queues at most {@link ALERT_ISSUE_FIRINGS_PER_TICK} firings per tick. */
+        const twoIssueRules: AlertRule[] = [issues, { ...issues, name: "new-errors-b" }];
+
+        /** Twenty distinct errors after the rules' baseline, so the first tick queues twenty firings, ten per rule. */
         const twentyNewErrors = (runner: AlertsRunner): void => {
             runner.register();
             appendRequestLogRows(
@@ -350,7 +430,7 @@ describe("alerts alarm tier", () => {
 
             const chat = vi.fn<AlertNotifyLike["chat"]>(() => new Promise<AlertNotifyReceipt>(() => {}));
             const webhook = vi.fn<AlertNotifyLike["webhook"]>(() => new Promise<AlertNotifyReceipt>(() => {}));
-            const runner = makeRunner(definition([issues], { ops: { kind: "chat" }, pager: { kind: "webhook" } }), { chat, webhook });
+            const runner = makeRunner(definition(twoIssueRules, { ops: { kind: "chat" }, pager: { kind: "webhook" } }), { chat, webhook });
 
             twentyNewErrors(runner);
 
@@ -374,7 +454,7 @@ describe("alerts alarm tier", () => {
             expect.assertions(5);
 
             const chat = vi.fn<AlertNotifyLike["chat"]>(async () => ok).mockImplementationOnce(() => new Promise<AlertNotifyReceipt>(() => {}));
-            const runner = makeRunner(definition([issues]), { chat, webhook: vi.fn<AlertNotifyLike["webhook"]>(async () => ok) });
+            const runner = makeRunner(definition(twoIssueRules), { chat, webhook: vi.fn<AlertNotifyLike["webhook"]>(async () => ok) });
 
             twentyNewErrors(runner);
 
@@ -407,7 +487,11 @@ describe("alerts alarm tier", () => {
             const chat = vi.fn<AlertNotifyLike["chat"]>(slow);
             const webhook = vi.fn<AlertNotifyLike["webhook"]>(slow);
             const runner = makeRunner(
-                definition([issues], { ops: { kind: "chat" }, pager: { kind: "webhook" }, status: { kind: "webhook", url: "https://example.test/status" } }),
+                definition(twoIssueRules, {
+                    ops: { kind: "chat" },
+                    pager: { kind: "webhook" },
+                    status: { kind: "webhook", url: "https://example.test/status" },
+                }),
                 { chat, webhook },
             );
 
@@ -418,14 +502,17 @@ describe("alerts alarm tier", () => {
             do {
                 // eslint-disable-next-line no-await-in-loop -- each tick starts from the clock the last one ended at
                 wake = await driveTick(runner.poll());
+                // A rule that stopped at its cap asks for one more evaluation a bucket out; reaching it is what ends that.
+                clock = Math.max(clock, wake ?? clock);
             } while (wake !== undefined);
 
             const deliveries = readAlertDeliveries(harness.sql);
 
             // Three channels at 2 s each, one after the other, would have run the last one out of time and spent an attempt.
             expect(deliveries.every((delivery) => delivery.attempts === 1 && delivery.deliveredAt !== undefined)).toBe(true);
-            expect(chat).toHaveBeenCalledTimes(20);
-            expect(webhook).toHaveBeenCalledTimes(40);
+            // Each of the two rules fires once per Issue, the cap only spreading those twenty over two ticks.
+            expect(chat).toHaveBeenCalledTimes(40);
+            expect(webhook).toHaveBeenCalledTimes(80);
         });
 
         it("sends every firing of a backlog exactly once through a healthy sink that takes 400 ms", async () => {
@@ -443,7 +530,7 @@ describe("alerts alarm tier", () => {
                         });
                     }),
             );
-            const runner = makeRunner(definition([issues]), { chat, webhook: vi.fn<AlertNotifyLike["webhook"]>(async () => ok) });
+            const runner = makeRunner(definition(twoIssueRules), { chat, webhook: vi.fn<AlertNotifyLike["webhook"]>(async () => ok) });
 
             twentyNewErrors(runner);
 

@@ -62,6 +62,14 @@ const ALERT_DELIVERIES_RETENTION = 500;
  */
 const ALERT_STATE_RETENTION_MS = 30 * 86_400_000;
 
+/**
+ * Most new or regressed Issues one `issue` rule queues in one evaluation. Issues come from error messages a caller can shape
+ * (an error that echoes an argument is a new Issue per distinct value), so without a bound one tick could queue a
+ * notification for every Issue in the request log. The rest are not recorded, so the next evaluation finds them still new:
+ * the backlog drains at this rate instead of arriving at once.
+ */
+const ALERT_ISSUE_FIRINGS_PER_TICK = 10;
+
 /** Longest sender error text kept in the outbox; a sender may echo a response body. */
 const ALERT_DELIVERY_ERROR_MAX_LENGTH = 300;
 
@@ -361,10 +369,15 @@ const readState = (sql: SqlExec, ruleName: string, subject: string): AlertState 
     return row === undefined ? undefined : hydrateState(row);
 };
 
-/** Every incident row of one rule, keyed by subject, in a single read. */
-const readRuleStates = (sql: SqlExec, ruleName: string): Map<string, AlertState> =>
+/** The incident rows of one rule for the given subjects, keyed by subject, in one read. The list travels as one JSON parameter: a Durable Object binds at most 100 per statement. */
+const readRuleStates = (sql: SqlExec, ruleName: string, subjects: ReadonlyArray<string>): Map<string, AlertState> =>
     new Map(
-        runSql<AlertStateRow>(sql, `SELECT ${STATE_COLUMNS} FROM "${ALERT_STATE_TABLE}" WHERE rule_name = ?`, ruleName)
+        runSql<AlertStateRow>(
+            sql,
+            `SELECT ${STATE_COLUMNS} FROM "${ALERT_STATE_TABLE}" WHERE rule_name = ? AND subject IN (SELECT value FROM json_each(?))`,
+            ruleName,
+            JSON.stringify(subjects),
+        )
             .toArray()
             .map((row) => [row.subject, hydrateState(row)]),
     );
@@ -460,13 +473,43 @@ const registerAlertRules = (sql: SqlExec, rules: ReadonlyArray<AlertRule>, now: 
     }
 };
 
-/** Drop incident rows of Issues that left the request log long ago. One delete each, not a `NOT IN (...)`: a Durable Object binds at most 100 parameters per statement. */
-const forgetStaleIssueStates = (sql: SqlExec, ruleName: string, states: ReadonlyMap<string, AlertState>, visible: ReadonlySet<string>, now: number): void => {
-    for (const state of states.values()) {
-        if (!visible.has(state.subject) && now - state.updatedAt > ALERT_STATE_RETENTION_MS) {
-            runSql(sql, `DELETE FROM "${ALERT_STATE_TABLE}" WHERE rule_name = ? AND subject = ?`, ruleName, state.subject);
-        }
+/**
+ * Drop incident rows of Issues that left the request log long ago. The visible hashes travel as one JSON parameter (a Durable
+ * Object binds at most 100 per statement), and a read finds the rows first so a steady-state tick writes nothing.
+ */
+const forgetStaleIssueStates = (sql: SqlExec, ruleName: string, visible: ReadonlyArray<string>, now: number): void => {
+    const stale = runSql<{ subject: string }>(
+        sql,
+        `SELECT subject FROM "${ALERT_STATE_TABLE}" WHERE rule_name = ? AND updated_at < ? AND subject NOT IN (SELECT value FROM json_each(?))`,
+        ruleName,
+        now - ALERT_STATE_RETENTION_MS,
+        JSON.stringify(visible),
+    ).toArray();
+
+    for (const { subject } of stale) {
+        runSql(sql, `DELETE FROM "${ALERT_STATE_TABLE}" WHERE rule_name = ? AND subject = ?`, ruleName, subject);
     }
+};
+
+/** The firing for one new or regressed Issue. */
+const issueFiring = (
+    rule: IssueAlertRule,
+    issue: ErrorIssue,
+    reason: AlertFiringReason,
+    now: number,
+    channels: ReadonlyArray<AlertFiringChannel> | undefined,
+): AlertFiring => {
+    return {
+        ...(channels === undefined ? {} : { channels }),
+        detail: `${issue.culprit}: ${issue.sampleMessage}`,
+        firedAt: now,
+        kind: "issue",
+        reason,
+        ruleName: rule.name,
+        severity: rule.severity,
+        subject: issue.hash,
+        title: reason === "regressed" ? `Regressed: ${issue.title}` : `New error: ${issue.title}`,
+    };
 };
 
 const evaluateIssueRule = (
@@ -487,11 +530,10 @@ const evaluateIssueRule = (
     // `readErrorIssues` folds the triage state in and reopens a resolved Issue that has errored since,
     // so an `ignored` Issue is the only one filtered out here.
     const issues = readErrorIssues(sql).filter((issue) => issue.status === "open");
-    const states = readRuleStates(sql, rule.name);
-    const persisted = readIssueStates(
-        sql,
-        issues.map((issue) => issue.hash),
-    );
+    const hashes = issues.map((issue) => issue.hash);
+    const states = readRuleStates(sql, rule.name, hashes);
+    const persisted = readIssueStates(sql, hashes);
+    let queued = 0;
 
     for (const issue of issues) {
         const existing = states.get(issue.hash);
@@ -505,25 +547,17 @@ const evaluateIssueRule = (
 
         const reason = issueFiringReason(existing, resolvedAt, issue.lastSeen);
 
-        if (reason !== undefined) {
-            const firing: AlertFiring = {
-                ...(channels === undefined ? {} : { channels }),
-                detail: `${issue.culprit}: ${issue.sampleMessage}`,
-                firedAt: now,
-                kind: "issue",
-                reason,
-                ruleName: rule.name,
-                severity: rule.severity,
-                subject: issue.hash,
-                title: reason === "regressed" ? `Regressed: ${issue.title}` : `New error: ${issue.title}`,
-            };
+        // Not recorded, so still news at the next evaluation: the cap spreads a burst over ticks instead of dropping it.
+        if (reason !== undefined && queued < ALERT_ISSUE_FIRINGS_PER_TICK) {
+            const firing = issueFiring(rule, issue, reason, now, channels);
 
             recordFiring(sql, firing);
             firings.push(firing);
+            queued += 1;
         }
     }
 
-    forgetStaleIssueStates(sql, rule.name, states, new Set(issues.map((issue) => issue.hash)), now);
+    forgetStaleIssueStates(sql, rule.name, hashes, now);
 };
 
 interface MetricObservation {
@@ -742,11 +776,18 @@ const setAlertStatus = (
     return "updated";
 };
 
-/** Every incident the rules have notified, whatever its status; the issues recorded silently at a baseline are left out. */
+/** Most incidents one {@link readAlertStates} returns: the table grows with every Issue a rule notified, so a read is bounded like the delivery list. */
+const ALERT_STATES_READ_LIMIT = 500;
+
+/** The most recently changed incidents the rules have notified, whatever their status; the issues recorded silently at a baseline are left out. */
 const readAlertStates = (sql: SqlExec): AlertState[] => {
     ensureAlertTables(sql);
 
-    return runSql<AlertStateRow>(sql, `SELECT ${STATE_COLUMNS} FROM "${ALERT_STATE_TABLE}" WHERE fired_count > 0 ORDER BY updated_at DESC`)
+    return runSql<AlertStateRow>(
+        sql,
+        `SELECT ${STATE_COLUMNS} FROM "${ALERT_STATE_TABLE}" WHERE fired_count > 0 ORDER BY updated_at DESC LIMIT ?`,
+        ALERT_STATES_READ_LIMIT,
+    )
         .toArray()
         .map((row) => hydrateState(row));
 };
@@ -987,6 +1028,7 @@ const requeueParkedAlertDeliveries = (sql: SqlExec, now: number): number => {
 
 export {
     ALERT_DELIVERIES_TABLE,
+    ALERT_ISSUE_FIRINGS_PER_TICK,
     ALERT_RULES_TABLE,
     ALERT_STATE_TABLE,
     ALERT_STATUSES,

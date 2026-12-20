@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { AlertFiring, AlertRule, ErrorRateAlertRule, IssueAlertRule, LatencyAlertRule } from "../../src/alerts";
 import {
     ALERT_DELIVERIES_TABLE,
+    ALERT_ISSUE_FIRINGS_PER_TICK,
     ALERT_RULES_TABLE,
     ALERT_STATE_TABLE,
     ALERT_UNDELIVERABLE,
@@ -720,6 +721,57 @@ const runAlertsScenarios = (factory: () => SqlHarness): void => {
                 expect(readIssueStates(sql, [baselined!.hash]).size).toBe(0);
                 expect(setAlertStatus(sql, issues, "not-a-hash", revisionOf(sql, issues.name, "not-a-hash"), "resolved", T0, "alice")).toBe("missing");
                 expect(readIssueStates(sql, ["not-a-hash"]).size).toBe(0);
+            } finally {
+                close();
+            }
+        });
+
+        it("queues at most the per-tick cap of new Issues, leaves the rest unrecorded and fires them on later ticks", () => {
+            expect.assertions(5);
+
+            const { close, sql } = createHarness();
+
+            try {
+                // A backlog that predates the rule is recorded silently and does not count against the cap.
+                logError(sql, T0, "old failure one");
+                logError(sql, T0 + 1, "old failure two");
+                evaluateAlerts(sql, [issues], T0 + MINUTE);
+
+                const burst = Array.from({ length: ALERT_ISSUE_FIRINGS_PER_TICK + 3 }, (_, index) => `Unknown product ${String.fromCodePoint(97 + index)}`);
+
+                for (const message of burst) {
+                    logError(sql, T0 + 2 * MINUTE, message);
+                }
+
+                expect(evaluateAlerts(sql, [issues], T0 + 3 * MINUTE)).toHaveLength(ALERT_ISSUE_FIRINGS_PER_TICK);
+                // Not recorded means not lost: the same Issues are still news.
+                expect(readAlertStates(sql)).toHaveLength(ALERT_ISSUE_FIRINGS_PER_TICK);
+                expect(evaluateAlerts(sql, [issues], T0 + 4 * MINUTE)).toHaveLength(3);
+                expect(evaluateAlerts(sql, [issues], T0 + 5 * MINUTE)).toHaveLength(0);
+                expect(new Set(readAlertDeliveries(sql, 500).map((delivery) => delivery.firing.subject)).size).toBe(burst.length);
+            } finally {
+                close();
+            }
+        });
+
+        it("keeps the state of an old incident whose issue is still in the log, and forgets the one that left", () => {
+            expect.assertions(2);
+
+            const { close, sql } = createHarness();
+
+            try {
+                evaluateAlerts(sql, [issues], T0);
+                logError(sql, T0 + 1, "still happening");
+                logError(sql, T0 + 2, "long gone");
+                evaluateAlerts(sql, [issues], T0 + MINUTE);
+
+                const stays = readErrorIssues(sql).find((issue) => issue.sampleMessage === "still happening");
+
+                sql.exec(`DELETE FROM "${REQUEST_LOG_TABLE}" WHERE error_message = 'long gone'`);
+                evaluateAlerts(sql, [issues], T0 + 31 * DAY);
+
+                expect(readAlertStates(sql).map((state) => state.subject)).toStrictEqual([stays!.hash]);
+                expect(stateRows(sql)).toBe(1);
             } finally {
                 close();
             }

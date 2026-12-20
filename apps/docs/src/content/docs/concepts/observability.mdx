@@ -1029,10 +1029,16 @@ until the next tick that activity arms, which is also the one that notices the b
 
 **One incident, one notification.** An `issue` rule fires once for a new error issue and once more if it
 comes back after someone resolved it. Issues that already exist when a shard first learns about the rule are
-the backlog and notify nobody. An `errorRate` or `latencyP95` rule fires when the breach starts and repeats
+the backlog and notify nobody. An `issue` rule queues at most 10 firings per evaluation: error messages that echo
+caller input make a new issue per distinct value, so a burst is spread over the next evaluations (one a minute),
+not sent as one flood. An `errorRate` or `latencyP95` rule fires when the breach starts and repeats
 only after `cooldownMs` (default one hour) while the breach lasts and nobody acknowledged it.
 
-**Delivery.** A firing is written to a durable outbox first. A send that fails (a refused or timed-out
+**Delivery.** A chat message is cut to 1900 characters, under Discord's 2000 limit (Telegram's is 4096), so one
+long error message cannot make every attempt refused; a webhook channel receives the whole detail. Chat text is
+sent as plain text: on Slack its `<`, `>` and `&` are escaped and on Discord no mention is parsed, so an error
+message that echoes `@everyone` or `<!channel>` pings nobody (Teams and Google Chat offer no such switch).
+A firing is written to a durable outbox first. A send that fails (a refused or timed-out
 channel, not only a thrown error) is retried after 30 seconds, doubling up to 30 minutes, and parked after 8
 attempts. Delivery is at-least-once: when one of several channels refuses, the retry sends to all of them
 again. The webhook channel carries an `idempotency-key` header (shard, rule, subject, time and channel, each

@@ -36,6 +36,7 @@ export type {
 } from "./alerts";
 export {
     ALERT_DELIVERIES_TABLE,
+    ALERT_ISSUE_FIRINGS_PER_TICK,
     ALERT_RULES_TABLE,
     ALERT_STATE_TABLE,
     ALERT_STATUSES,

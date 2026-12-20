@@ -14,6 +14,7 @@
  */
 import type { AlertChannel, AlertChatProvider, AlertFiring, AlertFiringChannel, AlertRule, AlertsDefinition, AlertSendOutcome } from "@lunora/observability";
 import {
+    ALERT_ISSUE_FIRINGS_PER_TICK,
     ALERT_UNDELIVERABLE,
     closeRemovedAlertRules,
     deliverPendingAlerts,
@@ -46,6 +47,25 @@ const ALERTS_DELIVERY_BUDGET_MS = 10_000;
  * to bound a sink when the app has raised that timeout.
  */
 const ALERTS_SEND_TIMEOUT_MS = 5000;
+
+/**
+ * Longest chat message text, in UTF-16 units. Discord refuses a `content` over 2000 characters and Telegram a `text` over 4096; an
+ * `issue` firing carries the error's whole sample message (stored up to 4096), so one long message would be refused on every
+ * attempt, park, and never fire again. Under the smaller limit, with room for the headline's own markers.
+ */
+const ALERTS_CHAT_TEXT_MAX = 1900;
+
+/** `text` cut to {@link ALERTS_CHAT_TEXT_MAX}, ending in an ellipsis, never between the halves of a surrogate pair. */
+const clipChatText = (text: string): string => {
+    if (text.length <= ALERTS_CHAT_TEXT_MAX) {
+        return text;
+    }
+
+    const kept = text.slice(0, ALERTS_CHAT_TEXT_MAX - 1);
+    const last = kept.codePointAt(kept.length - 1) ?? 0;
+
+    return `${last >= 0xd8_00 && last <= 0xdb_ff ? kept.slice(0, -1) : kept}…`;
+};
 
 /** The receipt shape of `ctx.notify.chat` / `.webhook`: a send that did not throw may still have failed. */
 interface AlertNotifyReceipt {
@@ -136,7 +156,7 @@ const sendThrough = async (notify: AlertNotifyLike, channel: AlertChannel, firin
             ? await notify.chat({
                   // Alert text is written by the framework from error messages: never let a service parse it as markup.
                   plainText: true,
-                  text: `[${firing.severity}] ${firing.title}\n${firing.detail}`,
+                  text: clipChatText(`[${firing.severity}] ${firing.title}\n${firing.detail}`),
                   ...(channel.provider === undefined ? {} : { provider: channel.provider }),
                   ...(channel.to === undefined ? {} : { to: channel.to }),
               })
@@ -169,7 +189,12 @@ class AlertsRunner {
     /** Earliest time an outbox row is due. `undefined` is idle. Read from storage once, then kept by this runner, the only writer. */
     private nextDeliveryAt: number | undefined;
 
-    private polled = false;
+    /**
+     * An evaluation is owed whatever the activity: this instance has not ticked yet (the dirty flag does not survive an
+     * eviction), or the last evaluation failed, or a storage fault left what it queued unread. Cleared by a successful
+     * evaluation. `dirty` is only the record of activity, which waits for its armed wake.
+     */
+    private evaluationOwed = true;
 
     /** When the start-up registration was first attempted, while it has not succeeded. In memory: lost with an eviction, which registers afresh. */
     private registrationOwedFrom: number | undefined;
@@ -274,7 +299,7 @@ class AlertsRunner {
         }
 
         const now = this.host.now();
-        const evaluationDue = !this.polled || (this.dirty && (this.armedAt === undefined || this.armedAt <= now));
+        const evaluationDue = this.evaluationOwed || (this.dirty && (this.armedAt === undefined || this.armedAt <= now));
         const deliveryDue = this.nextDeliveryAt !== undefined && this.nextDeliveryAt <= now;
 
         if (!evaluationDue && !deliveryDue) {
@@ -295,11 +320,11 @@ class AlertsRunner {
                 this.dirty = false;
 
                 try {
-                    this.evaluate(sql, rules, now);
+                    // Issues past a rule's per-tick cap are still news at the next evaluation, which no activity need arm.
+                    this.dirty = this.evaluate(sql, rules, now);
                 } catch (error) {
-                    // The host retries a throwing tier on its own schedule; that retry must still find the evaluation owed.
-                    this.dirty = true;
-                    // Held, not thrown: what the outbox already owes does not depend on a fresh evaluation succeeding.
+                    // Held, not thrown: what the outbox already owes does not depend on a fresh evaluation succeeding. The host
+                    // retries a throwing tier on its own schedule, and that retry finds the evaluation owed below.
                     evaluationFailure = { error };
                 }
             }
@@ -319,12 +344,12 @@ class AlertsRunner {
             }
 
             this.nextDeliveryAt = nextAlertDeliveryAt(sql);
-            this.polled = evaluationFailure === undefined;
+            this.evaluationOwed = evaluationFailure !== undefined;
         } catch (error) {
             // A storage fault past the evaluation leaves `nextDeliveryAt` and `dirty` describing a world that no longer
             // holds: the firing the evaluation just queued is owed, yet neither says so. Forget the idle memo so the host's
             // retry wake evaluates and reads the outbox again instead of finding nothing due.
-            this.polled = false;
+            this.evaluationOwed = true;
 
             throw error;
         } finally {
@@ -362,8 +387,11 @@ class AlertsRunner {
         this.outboxChanged();
     }
 
-    /** Evaluate every rule, and tell a live reader when that changed an incident, a firing being only one way it can. */
-    private evaluate(sql: SqlExec, rules: ReadonlyArray<AlertRule>, now: number): void {
+    /**
+     * Evaluate every rule, and tell a live reader when that changed an incident, a firing being only one way it can.
+     * @returns whether a rule stopped at its per-tick cap, so Issues are still waiting for the next evaluation
+     */
+    private evaluate(sql: SqlExec, rules: ReadonlyArray<AlertRule>, now: number): boolean {
         // Never with the registration owed: an `issue` rule unrecorded at evaluation is baselined at that moment, and a
         // later registration cannot move it back.
         if (this.registrationOwedFrom !== undefined) {
@@ -371,12 +399,15 @@ class AlertsRunner {
         }
 
         const before = JSON.stringify(readAlertStates(sql));
-        const fired = evaluateAlerts(sql, rules, now, (rule) => this.routeOf(rule)).length > 0;
+        const firings = evaluateAlerts(sql, rules, now, (rule) => this.routeOf(rule));
 
         // An incident that cleared fires nothing, yet the Alerts view still shows it as firing.
-        if (fired || JSON.stringify(readAlertStates(sql)) !== before) {
+        if (firings.length > 0 || JSON.stringify(readAlertStates(sql)) !== before) {
             this.host.changed();
         }
+
+        // A rule that queued exactly its cap may have left more behind; one more evaluation finds out.
+        return rules.some((rule) => rule.kind === "issue" && firings.filter((firing) => firing.ruleName === rule.name).length >= ALERT_ISSUE_FIRINGS_PER_TICK);
     }
 
     /**
@@ -483,4 +514,4 @@ class AlertsRunner {
 }
 
 export type { AlertNotifyLike, AlertNotifyReceipt, AlertsRunnerHost };
-export { ALERTS_DELIVERY_BUDGET_MS, ALERTS_SEND_TIMEOUT_MS, ALERTS_TICK_INTERVAL_MS, AlertsRunner };
+export { ALERTS_CHAT_TEXT_MAX, ALERTS_DELIVERY_BUDGET_MS, ALERTS_SEND_TIMEOUT_MS, ALERTS_TICK_INTERVAL_MS, AlertsRunner, clipChatText };
