@@ -97,6 +97,7 @@ argument shows as `«sensitive»`.
 - **Accept** runs the write, once.
 - **Decline** or **cancel** refuses it (`WRITE_DECLINED` or `WRITE_CANCELLED`) and runs nothing.
 - A client error, a timeout (the ten-minute review window) or a cancelled call refuses it too (`CONFIRMATION_UNAVAILABLE`). It never falls back to the digest.
+- The window is also capped by the **client's own tool-call timeout** (60 seconds by default in the MCP SDK), which the server cannot see. While the person reads, a call that carries a `progressToken` sends a progress notification every 20 seconds, so a client that resets its timeout on progress keeps waiting. A client that does not gives up at its own limit and cancels the call; nothing is written, but the model sees the client's generic timeout, may retry, and the person is asked again. Raise the client's timeout (or enable reset-on-progress) to get the full window.
 
 The call returns when the person answers. There is no digest to carry, so
 `confirmed` and `actionDigest` are ignored: a digest the model holds can never
