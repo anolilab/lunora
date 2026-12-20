@@ -116,13 +116,13 @@ import { advanceWatermark, commitDataFrame, fanCheckpoints, isNonFinalRunFrame, 
 import type { LeaderMirror, TabLeadershipHost } from "./tab-leadership";
 import {
     onBecomeLeader,
+    onFollowerClaimsRetired,
     onFollowerSubscriptionData,
     onFollowerSubscriptionError,
     onFollowerSubscriptionSettled,
     onLeaderClaimAnswered,
     onLeaderStatus,
     onStopBeingLeader,
-    RETIRED_CLAIMS_KEY,
 } from "./tab-leadership";
 import type {
     ArgsOf,
@@ -5156,6 +5156,9 @@ class LunoraClient {
             },
             onConnectionStatus: (status, identity, shards) => {
                 onLeaderStatus(leadership, status, identity, shards);
+            },
+            onClaimsRetired: (identity) => {
+                onFollowerClaimsRetired(leadership, identity);
             },
             onSubscriptionData: (key, data, cursor, epoch, identity, claims, blank) => {
                 onFollowerSubscriptionData(leadership, key, data, cursor, epoch, identity, claims, blank);
@@ -11039,7 +11042,7 @@ class LunoraClient {
         // an error. A blank, marked as one, withdraws the value they hold without confirming it; the leader's reseed then refills it.
         if (this.tabCoordinator?.isLeader()) {
             // First, and whatever the leader still subscribes to: a follower's replica holds tables of queries the leader no longer has.
-            this.tabCoordinator.broadcastSubscriptionData(RETIRED_CLAIMS_KEY, undefined, undefined, undefined, this.identityFingerprint());
+            this.tabCoordinator.broadcastClaimsRetired(this.identityFingerprint());
 
             for (const state of this.subscriptions.all()) {
                 this.tabCoordinator.broadcastSubscriptionData(

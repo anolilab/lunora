@@ -41,6 +41,13 @@ interface TabCoordinatorOptions {
     onBecomeLeader?: () => void;
 
     /**
+     * Called when the leader retired the claims its relayed values were read under, whether or not it still subscribes to
+     * anything: the follower's local replica holds nothing read under them. `identity` follows the drop rule of
+     * `onConnectionStatus`. A tab on a build that predates this message ignores it.
+     */
+    onClaimsRetired?: (identity?: string | null) => void;
+
+    /**
      * Called when the leader broadcasts its aggregate `ConnectionStatus`
      * (see `LunoraClient.emitConnectionStatus`) — a follower owns no socket
      * of its own, so this is its only truthful signal for a status indicator
@@ -147,6 +154,7 @@ type SubscriptionDataMessage = {
 
 type WsLeaderMessage =
     | SubscriptionDataMessage
+    | { identity?: string | null; tabId: string; type: "claims-retired" }
     | { claims?: string; error: SubscriptionError; identity?: string | null; key: string; tabId: string; type: "subscription-error" }
     | {
           claims?: string;
@@ -219,6 +227,7 @@ class TabCoordinator {
     private readonly onSubscriptionData:
         | ((key: string, data: unknown, cursor?: number, epoch?: string, identity?: string | null, claims?: string, blank?: boolean) => void)
         | undefined;
+    private readonly onClaimsRetired: ((identity?: string | null) => void) | undefined;
     private readonly onLeaderClaimAnswered: (() => void) | undefined;
     private readonly onSubscriptionError: ((key: string, error: SubscriptionError, identity?: string | null, claims?: string) => void) | undefined;
     private readonly onSubscriptionSettled:
@@ -239,6 +248,7 @@ class TabCoordinator {
         this.onStopBeingLeader = options.onStopBeingLeader;
         this.onConnectionStatus = options.onConnectionStatus;
         this.onSubscriptionData = options.onSubscriptionData;
+        this.onClaimsRetired = options.onClaimsRetired;
         this.onLeaderClaimAnswered = options.onLeaderClaimAnswered;
         this.onSubscriptionError = options.onSubscriptionError;
         this.onSubscriptionSettled = options.onSubscriptionSettled;
@@ -432,6 +442,19 @@ class TabCoordinator {
     }
 
     /**
+     * Tell every follower the claims the leader's values were read under are retired. Only the leader should call this.
+     * Posted behind the snapshots already queued (as every non-data message is), and ahead of the blanks the caller queues
+     * next, so a follower empties its replica before it withdraws the values.
+     */
+    public broadcastClaimsRetired(identity: string | null): void {
+        if (!this.leader) {
+            return;
+        }
+
+        this.broadcast({ identity, tabId: this.tabId, type: "claims-retired" });
+    }
+
+    /**
      * Broadcast a subscription error to all follower tabs. Only the leader
      * should call this.
      *
@@ -591,56 +614,8 @@ class TabCoordinator {
                 break;
             }
 
-            case "connection-status": {
-                if (this.leader || message.tabId === this.tabId) {
-                    break;
-                }
-
-                this.onConnectionStatus?.(message.status, message.identity, message.shards);
-
-                break;
-            }
-
             case "heartbeat": {
                 this.handleHeartbeat(message);
-
-                break;
-            }
-
-            case "subscription-data": {
-                if (this.leader || message.tabId === this.tabId) {
-                    break; // ignore our own broadcasts
-                }
-
-                this.applySubscriptionData(message);
-
-                break;
-            }
-
-            case "subscription-error": {
-                if (this.leader || message.tabId === this.tabId) {
-                    break;
-                }
-
-                this.onSubscriptionError?.(message.key, message.error, message.identity, message.claims);
-
-                break;
-            }
-
-            case "subscription-settled": {
-                if (this.leader || message.tabId === this.tabId) {
-                    break;
-                }
-
-                this.onSubscriptionSettled?.(
-                    message.key,
-                    message.cursor,
-                    message.epoch,
-                    message.lastMutationId,
-                    message.clientId,
-                    message.identity,
-                    message.claims,
-                );
 
                 break;
             }
@@ -661,6 +636,59 @@ class TabCoordinator {
                         this.claimAndPromote();
                     }
                 }
+
+                break;
+            }
+
+            default: {
+                this.handleLeaderMessage(message);
+
+                break;
+            }
+        }
+    }
+
+    /** What the leader relays to its followers: ignored by a leader, and by the tab that posted it. */
+    private handleLeaderMessage(message: WsLeaderMessage): void {
+        if (this.leader || message.tabId === this.tabId) {
+            return;
+        }
+
+        switch (message.type) {
+            case "claims-retired": {
+                this.onClaimsRetired?.(message.identity);
+
+                break;
+            }
+
+            case "connection-status": {
+                this.onConnectionStatus?.(message.status, message.identity, message.shards);
+
+                break;
+            }
+
+            case "subscription-data": {
+                this.applySubscriptionData(message);
+
+                break;
+            }
+
+            case "subscription-error": {
+                this.onSubscriptionError?.(message.key, message.error, message.identity, message.claims);
+
+                break;
+            }
+
+            case "subscription-settled": {
+                this.onSubscriptionSettled?.(
+                    message.key,
+                    message.cursor,
+                    message.epoch,
+                    message.lastMutationId,
+                    message.clientId,
+                    message.identity,
+                    message.claims,
+                );
 
                 break;
             }
