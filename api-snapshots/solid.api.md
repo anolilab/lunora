@@ -574,23 +574,15 @@ type ListPresentReference = FunctionReference<"query", {
 
 ### `LocalRow` (type)
 
-```ts
-type LocalRow<R> = {
-    [K in keyof R]: LocalValue<R[K]>;
-};
-```
+Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `LocalRowsOf` (type)
 
-```ts
-type LocalRowsOf<T> = T extends readonly (infer R)[] ? (R extends object ? LocalRow<R>[] : never[]) : T extends object ? LocalRow<T>[] : never[];
-```
+Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `LocalValue` (type)
 
-```ts
-type LocalValue<V> = V extends bigint ? bigint | number : V extends Uint8Array | number | string ? V : V extends boolean ? number : V extends undefined | null ? null : V extends object ? string : V;
-```
+Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `LunoraContext` (const)
 
@@ -681,15 +673,11 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `QuerySource` (type)
 
-```ts
-type QuerySource = "local" | "local-then-network" | "network";
-```
+Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `QueryValue` (type)
 
-```ts
-type QueryValue<T, S extends QuerySource> = S extends "network" ? T : S extends "local" ? LocalRowsOf<T> : T | LocalRowsOf<T>;
-```
+Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `ReturnOf` (type)
 

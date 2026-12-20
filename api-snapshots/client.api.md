@@ -2603,6 +2603,62 @@ Re-exported from `@lunora/client` — signature tracked in that section.
 
 Re-exported from `@lunora/client` — signature tracked in that section.
 
+### `INERT_LOCAL_ROWS` (const)
+
+```ts
+const INERT_LOCAL_ROWS: LocalRowsStore;
+```
+
+### `LocalQuery` (interface)
+
+```ts
+interface LocalQuery {
+    args: Record<string, unknown>;
+    fn: {
+        __lunoraRef: string;
+    };
+    onError?: (error: {
+        message: string;
+    }) => void;
+    shardKey?: string;
+}
+```
+
+### `LocalRow` (type)
+
+```ts
+type LocalRow<R> = {
+    [K in keyof R]: LocalValue<R[K]>;
+};
+```
+
+### `LocalRowsOf` (type)
+
+```ts
+type LocalRowsOf<T> = T extends ReadonlyArray<infer R> ? (R extends object ? LocalRow<R>[] : never[]) : T extends object ? LocalRow<T>[] : never[];
+```
+
+### `LocalRowsStore` (interface)
+
+```ts
+interface LocalRowsStore {
+    getSnapshot: () => unknown[] | undefined;
+    subscribe: (listener: () => void) => () => void;
+}
+```
+
+### `LocalSourceClient` (type)
+
+```ts
+type LocalSourceClient = Pick<LunoraClient, "localRows" | "subscribe" | "subscribeLocal">;
+```
+
+### `LocalValue` (type)
+
+```ts
+type LocalValue<V> = V extends bigint ? bigint | number : V extends Uint8Array | number | string ? V : V extends boolean ? number : V extends undefined | null ? null : V extends object ? string : V;
+```
+
 ### `LunoraQueryKey` (type)
 
 ```ts
@@ -2623,6 +2679,12 @@ interface LunoraQueryOptions<F extends FunctionReference> {
 
 Re-exported from `@lunora/client` — signature tracked in that section.
 
+### `QuerySource` (type)
+
+```ts
+type QuerySource = "local" | "local-then-network" | "network";
+```
+
 ### `QuerySubscriptionOptions` (interface)
 
 ```ts
@@ -2641,6 +2703,12 @@ interface QuerySubscriptionSinks<T> {
     onProvenance?: (provenance: QueryProvenance) => void;
     onReset?: () => void;
 }
+```
+
+### `QueryValue` (type)
+
+```ts
+type QueryValue<T, S extends QuerySource> = S extends "network" ? T : S extends "local" ? LocalRowsOf<T> : T | LocalRowsOf<T>;
 ```
 
 ### `ResolvedArgs` (type)
@@ -2671,6 +2739,12 @@ Re-exported from `@lunora/client` — signature tracked in that section.
 
 Re-exported from `@lunora/client` — signature tracked in that section.
 
+### `createLocalRows` (const)
+
+```ts
+const createLocalRows: (client: LocalSourceClient, query: LocalQuery) => LocalRowsStore;
+```
+
 ### `createQuerySubscription` (const)
 
 ```ts
@@ -2697,10 +2771,24 @@ const lunoraQueryOptions: <F extends FunctionReference>(client: LunoraClient, fu
 }) => LunoraQueryOptions<F>;
 ```
 
+### `resolveSourceValue` (const)
+
+```ts
+const resolveSourceValue: <N, L>(source: QuerySource, network: N | undefined, local: L | undefined) => L | N | undefined;
+```
+
 ### `toSubscriptionError` (const)
 
 ```ts
 const toSubscriptionError: (error: unknown) => SubscriptionError;
+```
+
+### `watchLocalRows` (const)
+
+```ts
+const watchLocalRows: (client: LocalSourceClient, query: Omit<LocalQuery, "args"> & {
+    args: LocalQuery["args"] | "skip";
+}, onRows: (rows: unknown[] | undefined) => void) => (() => void);
 ```
 
 ## `@lunora/client/service`
