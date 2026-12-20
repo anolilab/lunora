@@ -165,7 +165,22 @@ const createEncryptedOutboxStorage = (hooks: EncryptedStorageHooks): EncryptedOu
 
         listingKey ??= resolveEncryptionKey(hooks.encryption);
 
-        return openText(await listingKey, row, "outbox", key, typeof row.version === "string" ? row.version : undefined);
+        const pending = listingKey;
+        let sealingKey: EncryptionKey;
+
+        try {
+            sealingKey = await pending;
+        } catch (error) {
+            // A rejection is shared only while the rest of a boot listing is still being read, so a locked
+            // keystore is asked once for it; a later read (the executor's retry) asks again once it unlocks.
+            if (listingKey === pending && unread.size === 0) {
+                listingKey = undefined;
+            }
+
+            throw error;
+        }
+
+        return openText(sealingKey, row, "outbox", key, typeof row.version === "string" ? row.version : undefined);
     };
 
     const storage: StorageAdapter = {

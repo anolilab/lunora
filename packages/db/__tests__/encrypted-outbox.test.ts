@@ -237,6 +237,34 @@ describe("encrypted durable outbox", () => {
         expect(storedRows()).toStrictEqual([]);
     });
 
+    it("reads a row again once a key provider that was momentarily unavailable recovers", async () => {
+        const key = await generateKey();
+        let locked = false;
+        const adapter = createEncryptedOutboxStorage({
+            encryption: {
+                getKey: async () => {
+                    if (locked) {
+                        throw new Error("keystore locked");
+                    }
+
+                    return key;
+                },
+            },
+            onUnreadable: () => undefined,
+        }).storage;
+
+        await adapter.set("tx:1", JSON.stringify({ metadata: {} }));
+
+        locked = true;
+
+        // The executor's retry reads the row without listing or writing first.
+        await expect(adapter.get("tx:1")).rejects.toThrow("keystore locked");
+
+        locked = false;
+
+        await expect(adapter.get("tx:1")).resolves.toBe(JSON.stringify({ metadata: {} }));
+    });
+
     it.each([
         [
             "tampered ciphertext",
