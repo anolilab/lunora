@@ -17,7 +17,7 @@ import { indexedDbByteStore, memoryByteStore, opfsByteStore } from "../src/stora
 import { fileByteStore } from "../src/storage/node";
 import { createSnapshotStorage } from "../src/storage/snapshot-storage";
 import type { ByteStore, ReplicaStorage, SnapshotEngine } from "../src/storage/types";
-import { createMirrorFrameSink } from "../src/subscribe-mirror";
+import { createMirrorFrameSink, subscribeToMirror } from "../src/subscribe-mirror";
 import { createTableDiff } from "../src/table-diff";
 
 let SQL: Awaited<ReturnType<typeof initSqlJs>>;
@@ -963,6 +963,34 @@ describe("snapshot storage flush", () => {
         await expect(session.flush()).resolves.toBeUndefined();
     });
 
+    it("discards a write that fails after the session was demoted while it was in flight", async () => {
+        expect.assertions(3);
+
+        const inner = memoryByteStore();
+        const write = vi.spyOn(inner, "write");
+        const session = await createSnapshotStorage({ engine: createSqlJsEngine(SQL), store: inner }).open("subj:a");
+
+        await session.flush();
+
+        const writesBefore = write.mock.calls.length;
+        const disk = Promise.withResolvers<undefined>();
+
+        write.mockImplementationOnce(async () => disk.promise);
+        session.mirror.applyDiff(todos("1"));
+
+        // One turn lets the scheduled write start; it is still pending when the lead moves to another tab.
+        await Promise.resolve();
+
+        expect(write).toHaveBeenCalledTimes(writesBefore + 1);
+
+        session.setWriter(false);
+        disk.reject(new Error("disk full"));
+
+        // The failure belongs to a write this session no longer owes, and no later flush replays it.
+        await expect(session.flush()).resolves.toBeUndefined();
+        await expect(session.flush()).resolves.toBeUndefined();
+    });
+
     it("resolves for a session that is not the writer, which issues no write", async () => {
         expect.assertions(2);
 
@@ -1050,5 +1078,67 @@ describe.each(engines)("mirror frame sink after a reopen (%s)", (_name, makeEngi
         again.apply([]);
 
         expect(ids()).toStrictEqual([]);
+    });
+
+    /** A mirror whose table holds rows `1` and `old` from an earlier session, with no sink live. */
+    const reopenedMirror = async (): Promise<{ ids: () => string[]; mirror: LocalMirror }> => {
+        const database = await makeEngine().open();
+        const mirror = new LocalMirror({ db: database.adapter });
+        const earlier = createMirrorFrameSink(mirror, { __lunoraRef: "todos/list" });
+
+        earlier.apply([{ id: "1" }, { id: "old" }]);
+        earlier.dispose();
+
+        return { ids: () => mirror.query<{ id: unknown }>("SELECT id FROM fn_todos_list ORDER BY id").map((row) => String(row.id)), mirror };
+    };
+
+    it("lets the sink that is still live reconcile the persisted rows when the one that seeded stops before a frame", async () => {
+        expect.assertions(1);
+
+        const { ids, mirror } = await reopenedMirror();
+        const reference = { __lunoraRef: "todos/list" };
+        const stopped = createMirrorFrameSink(mirror, reference);
+        const remaining = createMirrorFrameSink(mirror, reference);
+
+        stopped.dispose();
+        remaining.apply([{ id: "1" }]);
+
+        // The server dropped `old` while the client was away: the first frame of the surviving sink removes it.
+        expect(ids()).toStrictEqual(["1"]);
+    });
+
+    it("releases a sink whose subscription could not be created, so a retry still reconciles the persisted rows", async () => {
+        expect.assertions(2);
+
+        const { ids, mirror } = await reopenedMirror();
+        const reference = { __lunoraRef: "todos/list" };
+        const refusing = {
+            subscribe: (): (() => void) => {
+                throw new Error("unsupported argument");
+            },
+        };
+
+        expect(() => subscribeToMirror(refusing, mirror, reference, {})).toThrow("unsupported argument");
+
+        createMirrorFrameSink(mirror, reference).apply([{ id: "1" }]);
+
+        expect(ids()).toStrictEqual(["1"]);
+    });
+
+    it("registers no sink when reading the persisted keys fails, so a retry still reconciles them", async () => {
+        expect.assertions(2);
+
+        const { ids, mirror } = await reopenedMirror();
+        const reference = { __lunoraRef: "todos/list" };
+        const query = vi.spyOn(mirror, "query").mockImplementationOnce(() => {
+            throw new Error("storage unavailable");
+        });
+
+        expect(() => createMirrorFrameSink(mirror, reference)).toThrow("storage unavailable");
+
+        query.mockRestore();
+        createMirrorFrameSink(mirror, reference).apply([{ id: "1" }]);
+
+        expect(ids()).toStrictEqual(["1"]);
     });
 });
