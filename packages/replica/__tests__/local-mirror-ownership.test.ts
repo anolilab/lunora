@@ -80,6 +80,19 @@ describe.each(engines)("local mirror table ownership (%s)", (_name, makeEngine) 
         expect(mirror.query("SELECT key FROM fn_Todos")).toStrictEqual([{ key: "a" }]);
     });
 
+    it("keeps tables named like members of an object, as any other name", async () => {
+        expect.assertions(2);
+
+        const database = await makeEngine().open();
+        // A JSON-shaped configuration can carry an own `__proto__`, which an object literal would treat as the prototype.
+        const tables = JSON.parse('{"constructor":{"primaryKey":"key"},"__proto__":{"primaryKey":"other"}}') as Record<string, { primaryKey: string }>;
+        const mirror = new LocalMirror({ db: database.adapter, tables });
+
+        expect([...mirror.mirroredTables].toSorted()).toStrictEqual(["__proto__", "constructor"]);
+        // A table that was never configured has the default key, not what the object's own members make of its name.
+        expect(mirror.primaryKeyOf("toString")).toBe("id");
+    });
+
     it("lists a configured table under the spelling it was given", async () => {
         expect.assertions(1);
 

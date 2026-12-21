@@ -210,8 +210,8 @@ type ChangeSubscriber = (reason: MirrorChangeReason, table?: string) => void;
  */
 class LocalMirror {
     readonly #db: SqliteAdapter;
-    /** The definitions, by the folded name SQLite knows a table by, with the spelling it was first given. */
-    readonly #tables: Record<string, MirrorTableDef & { name: string }> = {};
+    /** The definitions, by the folded name SQLite knows a table by, with the spelling it was first given. A `Map`: a table may be called `constructor`. */
+    readonly #tables = new Map<string, MirrorTableDef & { name: string }>();
     readonly #eventLog: EventLog;
     readonly #changeListeners = new Set<ChangeSubscriber>();
 
@@ -518,20 +518,21 @@ class LocalMirror {
      */
     public registerTable(name: string, definition: MirrorTableDef): void {
         const key = foldTableName(name);
+        const registered = this.#tables.get(key);
 
-        this.#tables[key] = { ...this.#tables[key], ...definition, name: this.#tables[key]?.name ?? name };
+        this.#tables.set(key, { ...registered, ...definition, name: registered?.name ?? name });
     }
 
     /** The primary-key column of a mirrored table (`"id"` unless registered otherwise). */
     public primaryKeyOf(table: string): string {
-        return this.#tables[foldTableName(table)]?.primaryKey ?? "id";
+        return this.#tables.get(foldTableName(table))?.primaryKey ?? "id";
     }
 
     /**
      * Return the list of mirrored table names.
      */
     public get mirroredTables(): ReadonlyArray<string> {
-        return Object.values(this.#tables).map((definition) => definition.name);
+        return [...this.#tables.values()].map((definition) => definition.name);
     }
 
     // ── Internal ───────────────────────────────────────────────────────
