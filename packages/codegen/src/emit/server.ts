@@ -1,7 +1,7 @@
 import type { CapabilityKey, CapabilityTier } from "../capabilities";
 import { CAPABILITIES } from "../capabilities";
 import type { AuthClaim } from "../discover/auth-claims";
-import type { AgentIR, ContainerIR, EnvIR, IdentityIR, QueueIR, SchemaIR, ServiceBindingIR, TopicIR, WorkflowIR } from "../ir";
+import type { AgentIR, ContainerIR, EnvIR, IdentityIR, QueueIR, SchemaIR, ServiceBindingIR, ServiceIdentityIR, TopicIR, WorkflowIR } from "../ir";
 import { plainQueues } from "../ir";
 import { serviceDeclarationSpecifier } from "./service-declarations";
 import { assertIdentifier, baseSpecifiers, GENERATED_HEADER, unwrapOptional } from "./shared";
@@ -104,6 +104,8 @@ interface EmitServerOptions {
     /** Queues declared via `defineQueue` exports — wires the typed `ctx.queues` producers onto Mutation/Action contexts. */
     queues?: ReadonlyArray<QueueIR>;
     schema?: SchemaIR;
+    /** This app's part in service-call identity. With `incomingCalls`, every ctx carries `caller`: the verified calling app, or `null`. */
+    serviceIdentity?: ServiceIdentityIR;
     /** Sibling Workers declared in `lunora.config.*` `services` — wires a typed `ctx.services` onto ActionCtx (plan 457). */
     services?: ReadonlyArray<ServiceBindingIR>;
     storageRuleBuckets?: ReadonlyArray<string>;
@@ -127,6 +129,7 @@ const emitServer = ({
     identity,
     queues = [],
     schema,
+    serviceIdentity,
     services = [],
     storageRuleBuckets = [],
     topics = [],
@@ -360,6 +363,12 @@ ${services
         : "";
     const servicesActionField = hasServices ? `\n    readonly services: LunoraServices;` : "";
 
+    // `ctx.caller` rides every ctx, only for an app that declares `incomingCalls`: the verified calling app of a
+    // service call, `null` on any other request. An app that does not declare it emits none of this.
+    const hasIncomingCalls = serviceIdentity?.incomingCalls !== undefined;
+    const callerTypeImport = hasIncomingCalls ? `import type { ServiceCaller } from "${base.server}";\n` : "";
+    const callerContextField = hasIncomingCalls ? `\n    readonly caller: ServiceCaller | null;` : "";
+
     // Agents live on BOTH MutationCtx and ActionCtx (an agent run is kicked off
     // from a mutation or an action — like `ctx.workflows` / `ctx.queues`). Each
     // declared agent becomes a typed `AgentHandle` producer. The base contexts
@@ -546,7 +555,7 @@ export type {
 } from "${base.serverDataModel}";
 
 import type { DataModel, Doc, GeoIndexNamesByTable, Id as IdOfTable, IndexNamesByTable, Insert, InsertModel, RankIndexNamesByTable, Relations, SearchIndexNamesByTable, TableName } from "./dataModel.js";
-${eventsTypeImport}${vectorsTypeImport}${containersTypeImport}${workflowsTypeImport}${queuesTypeImport}${servicesTypeImport}${agentsTypeImport}${identityTypeImport}${envTypeImport}
+${eventsTypeImport}${vectorsTypeImport}${containersTypeImport}${workflowsTypeImport}${queuesTypeImport}${servicesTypeImport}${callerTypeImport}${agentsTypeImport}${identityTypeImport}${envTypeImport}
 export type { AppTableName, DataModel, Doc, Id, TableName } from "./dataModel.js";
 
 /**
@@ -672,19 +681,19 @@ type TypedAsId = <T extends string>(tableName: AsIdTable<T>, id: string) => IdOf
 export interface QueryCtx extends Omit<QueryCtxBase, "db" | "storage"${vectorsOmit}${authOmit}${envOmit}> {
     readonly db: Omit<DatabaseReader, "asId" | "query" | "get"> & DatabaseReaderFacade & { asId: TypedAsId; query: TypedTableQuery; get: TypedTableGet };
     readonly orm: OrmReader;
-    readonly storage: ReadOnlyStorage<StorageBucketName>;${vectorsReaderContextField}${everyCapabilityFields}${flagsContextField}${notifyContextField}${envContextField}${authContextField}
+    readonly storage: ReadOnlyStorage<StorageBucketName>;${vectorsReaderContextField}${everyCapabilityFields}${flagsContextField}${notifyContextField}${envContextField}${authContextField}${callerContextField}
 }
 
 export interface MutationCtx extends Omit<MutationCtxBase, "db" | "storage"${vectorsOmit}${workflowsOmit}${authOmit}${envOmit}> {
     readonly db: Omit<DatabaseWriter, "asId" | "query" | "get"> & DatabaseWriterFacade & { asId: TypedAsId; query: TypedTableQuery; get: TypedTableGet };
     readonly orm: OrmWriter;
-    readonly storage: MutationStorage<StorageBucketName>;${vectorsWriterContextField}${everyCapabilityFields}${flagsContextField}${notifyContextField}${envContextField}${eventsContextField}${workflowsContextField}${queuesContextField}${topicsContextField}${agentsContextField}${authContextField}
+    readonly storage: MutationStorage<StorageBucketName>;${vectorsWriterContextField}${everyCapabilityFields}${flagsContextField}${notifyContextField}${envContextField}${eventsContextField}${workflowsContextField}${queuesContextField}${topicsContextField}${agentsContextField}${authContextField}${callerContextField}
 }
 
 export interface ActionCtx extends Omit<ActionCtxBase, "db" | "storage"${vectorsOmit}${workflowsOmit}${authOmit}${envOmit}> {
     readonly db: Omit<DatabaseWriter, "asId" | "query" | "get"> & DatabaseWriterFacade & { asId: TypedAsId; query: TypedTableQuery; get: TypedTableGet };
     readonly orm: OrmWriter;
-    readonly storage: StorageBase<StorageBucketName>;${vectorsWriterContextField}${actionCapabilityFields}${containersActionField}${flagsContextField}${notifyContextField}${servicesActionField}${envContextField}${eventsContextField}${workflowsContextField}${queuesContextField}${topicsContextField}${agentsContextField}${authContextField}
+    readonly storage: StorageBase<StorageBucketName>;${vectorsWriterContextField}${actionCapabilityFields}${containersActionField}${flagsContextField}${notifyContextField}${servicesActionField}${envContextField}${eventsContextField}${workflowsContextField}${queuesContextField}${topicsContextField}${agentsContextField}${authContextField}${callerContextField}
 }
 
 /**

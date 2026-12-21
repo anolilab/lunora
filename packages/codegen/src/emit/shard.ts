@@ -17,6 +17,7 @@ import type {
     RlsMetadataIR,
     SchemaIR,
     ServiceBindingIR,
+    ServiceIdentityIR,
     ShapeIR,
     StorageRulesMetadataIR,
     TopicIR,
@@ -144,6 +145,8 @@ interface EmitShardOptions {
      * unchanged.
      */
     schemaSnapshot?: SchemaSnapshot;
+    /** This app's part in service-call identity: its app id for signed `ctx.services` calls, and `incomingCalls` for `ctx.caller`. */
+    serviceIdentity?: ServiceIdentityIR;
     /** Sibling Workers declared in `lunora.config.*` `services` — wires `ctx.services` onto the action ctx (plan 457). */
     services?: ReadonlyArray<ServiceBindingIR>;
     /** Replication shapes declared via `defineShape` in `lunora/shapes.ts` — wires the `resolveShape` subscription override. */
@@ -197,6 +200,7 @@ const emitShard = ({
     storageRules,
     studioFeatures,
     hasIpReaders = false,
+    serviceIdentity,
     services = [],
     topics = [],
     useUmbrella = false,
@@ -247,7 +251,13 @@ const LUNORA_EVENT_LISTENERS: Readonly<Record<string, readonly string[]>> = ${re
     const envFragments = emitEnvFragments(env);
     const { build: queuesBuild, contextField: queuesContextField, importLines: queueImportLines, specs: queueSpecs } = emitQueueFragments(plainQueues(queues));
     const { build: topicsBuild, contextField: topicsContextField, importLines: topicImportLines, specs: topicSpecs } = emitTopicFragments(topics, queues);
-    const servicesFragments = emitServiceFragments(services, base.server);
+    const servicesFragments = emitServiceFragments(services, base.server, serviceIdentity);
+    // A reactor has no request, so with `incomingCalls` its context is built with the request caller cleared: the shared field
+    // belongs to whichever service call is parked on an await while a flush resumes.
+    const reactorBuildContextCall =
+        "this.buildCtx({ functionPath, headroom: this.subscriptionHeadroom(functionPath), onRead: footprint.onRead, onReadRange: footprint.onReadRange, replayKey: false, trusted: true })";
+    const reactorBuildContext =
+        serviceIdentity?.incomingCalls === undefined ? reactorBuildContextCall : `this.withoutRequestCaller(() => ${reactorBuildContextCall})`;
     const {
         build: containersBuild,
         contextField: containersContextField,
@@ -1210,7 +1220,7 @@ ${lazyFunctions ? '            const requestScope = this.captureRequestScope();\
             this.ensureServable();
 
             const footprint = createReadFootprint();
-            const ctx = this.buildCtx({ functionPath, headroom: this.subscriptionHeadroom(functionPath), onRead: footprint.onRead, onReadRange: footprint.onReadRange, replayKey: false, trusted: true });
+            const ctx = ${reactorBuildContext};
             const outcome = (await this.runMutationTransaction(ctx, async () =>
                 registered.handler(ctx, { previousDigest } as unknown as Record<string, unknown>),
             )) as {
@@ -1335,7 +1345,7 @@ ${
 `
         : ""
 }${vectorSyncMethod}
-${renderBuildContext({ hasEvents: eventListeners !== undefined, hasSensitiveArgs: sensitiveArgs, lazyFunctions, actionOnlyFields, agentsBuild, agentsContextField, agentsSchedulerSource, containersBuild, containersContextField, databaseOptions, everyContextBuild, everyContextField, facadeBlock, globalDatabaseLine, notifyBuild, ormContextField, paymentsBuild, paymentsContextField, queuesBuild, queuesContextField, topicsBuild, topicsContextField, vectorsBuild, vectorsContextField, workflowsBuild, workflowsContextField, actionOnlyBuild })}
+${renderBuildContext({ hasEvents: eventListeners !== undefined, hasIncomingCalls: serviceIdentity?.incomingCalls !== undefined, hasSensitiveArgs: sensitiveArgs, lazyFunctions, actionOnlyFields, agentsBuild, agentsContextField, agentsSchedulerSource, containersBuild, containersContextField, databaseOptions, everyContextBuild, everyContextField, facadeBlock, globalDatabaseLine, notifyBuild, ormContextField, paymentsBuild, paymentsContextField, queuesBuild, queuesContextField, topicsBuild, topicsContextField, vectorsBuild, vectorsContextField, workflowsBuild, workflowsContextField, actionOnlyBuild })}
     };
 `;
 };

@@ -2,7 +2,18 @@ import type { Finding } from "@lunora/advisor";
 import { LunoraError } from "@lunora/errors";
 import type { QueuesResult, WorkflowsResult } from "@lunora/shard-engine";
 
-import type { AgentIR, ContainerIR, JurisdictionIR, QueueIR, ServiceBindingIR, TopicIR, WorkflowEventIR, WorkflowIR, WranglerQueueProducerIR } from "../ir";
+import type {
+    AgentIR,
+    ContainerIR,
+    JurisdictionIR,
+    QueueIR,
+    ServiceBindingIR,
+    ServiceIdentityIR,
+    TopicIR,
+    WorkflowEventIR,
+    WorkflowIR,
+    WranglerQueueProducerIR,
+} from "../ir";
 import { subscriptionsOf } from "../ir";
 import renderJsonData from "../json-data";
 import { renderThrowingStub } from "./shard-bindings";
@@ -556,12 +567,23 @@ ${specEntries}
     };
 };
 
+/** A service's `identity` spec as the generated source writes it; only a service that declares `identity` carries one. */
+const serviceIdentitySpec = (identity: NonNullable<ServiceBindingIR["identity"]>): string => {
+    const forwardHeaders = identity.forwardHeaders === undefined ? "" : `, forwardHeaders: ${JSON.stringify(identity.forwardHeaders)}`;
+
+    return `{ audience: ${JSON.stringify(identity.audience)}${forwardHeaders} }`;
+};
+
 /**
  * The `ctx.services` fragments (plan 457): a `LUNORA_SERVICES` spec list and the
  * `createServices` build, woven onto the action ctx only — a cross-Worker call
  * is non-deterministic I/O, the same reason `ctx.browser` is action-only.
  */
-const emitServiceFragments = (services: ReadonlyArray<ServiceBindingIR>, serverSpecifier: string): { build: string; importLines: string[]; specs: string } => {
+const emitServiceFragments = (
+    services: ReadonlyArray<ServiceBindingIR>,
+    serverSpecifier: string,
+    serviceIdentity?: ServiceIdentityIR,
+): { build: string; importLines: string[]; specs: string } => {
     if (services.length === 0) {
         return { build: "", importLines: [], specs: "" };
     }
@@ -571,13 +593,19 @@ const emitServiceFragments = (services: ReadonlyArray<ServiceBindingIR>, serverS
             assertIdentifier(service.name, `service "${service.name}"`);
             assertIdentifier(service.binding, `service binding "${service.binding}"`);
 
-            return `    { binding: "${service.binding}", name: "${service.name}"${service.rpcEntrypoint === undefined ? "" : ", rpc: true"} },`;
+            const identity = service.identity === undefined ? "" : `, identity: ${serviceIdentitySpec(service.identity)}`;
+
+            return `    { binding: "${service.binding}"${identity}, name: "${service.name}"${service.rpcEntrypoint === undefined ? "" : ", rpc: true"} },`;
         })
         .join("\n");
 
+    // The calling app's id and how deep this request already is, resolved now off the caller this ctx was built for.
+    const signed = services.some((service) => service.identity !== undefined) && serviceIdentity !== undefined;
+    const identityArgument = signed ? `, { app: ${JSON.stringify(serviceIdentity.app)}, callerDepth: caller.serviceCaller?.depth ?? 0 }` : "";
+
     return {
         build: `
-            const services = createServices(env, LUNORA_SERVICES);
+            const services = createServices(env, LUNORA_SERVICES${identityArgument});
 `,
         importLines: [`import type { ServiceBindingSpec } from "${serverSpecifier}";`, `import { createServices } from "${serverSpecifier}";`],
         specs: `

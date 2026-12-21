@@ -23,6 +23,8 @@ interface BuildContextParts {
     globalDatabaseLine: string;
     /** The project declares events: `ctx.events` rides every ctx but a query's. */
     hasEvents?: boolean;
+    /** The app declares `incomingCalls`: every ctx carries `ctx.caller`, read off the verified service-call token. */
+    hasIncomingCalls?: boolean;
     hasSensitiveArgs?: boolean;
     lazyFunctions?: boolean;
     notifyBuild: string;
@@ -39,6 +41,34 @@ interface BuildContextParts {
     workflowsContextField: string;
 }
 
+/**
+ * The `ctx.caller` pieces of `buildCtx`, only for an app that declares `incomingCalls`, so every other app's generated shard
+ * is unchanged.
+ */
+const serviceCallerFragments = (
+    hasIncomingCalls: boolean,
+): { serviceCallerField: string; serviceCallerLocal: string; serviceCallerReader: string; serviceCallerSpread: string } => {
+    const serviceCallerLocal = hasIncomingCalls ? `\n                const serviceCaller = this.getCurrentCaller();` : "";
+    const serviceCallerSpread = hasIncomingCalls ? `\n                    ...(serviceCaller === undefined ? {} : { serviceCaller }),` : "";
+    const serviceCallerReader = hasIncomingCalls
+        ? `
+            const readServiceCaller = (): { readonly app: string; readonly depth: number } | null => {
+                noteCallerRead();
+
+                return caller.serviceCaller ?? null;
+            };`
+        : "";
+    const serviceCallerField = hasIncomingCalls
+        ? `
+                // A getter, for the same reason \`ip\` is: reading it marks this function as caller-dependent.
+                get caller() {
+                    return readServiceCaller();
+                },`
+        : "";
+
+    return { serviceCallerField, serviceCallerLocal, serviceCallerReader, serviceCallerSpread };
+};
+
 const renderBuildContext = ({
     actionOnlyBuild,
     actionOnlyFields,
@@ -53,6 +83,7 @@ const renderBuildContext = ({
     facadeBlock,
     globalDatabaseLine,
     hasEvents = false,
+    hasIncomingCalls = false,
     hasSensitiveArgs = false,
     lazyFunctions = false,
     notifyBuild,
@@ -110,6 +141,7 @@ ${actionOnlyBuild.replaceAll(/^(?=.)/gmu, "    ")}${actionOnlyFields.map((field)
                         return createEvents(eventCatalog, LUNORA_EVENT_LISTENERS, this.scheduler, this.shardKey);
                     },
                 }`;
+    const { serviceCallerField, serviceCallerLocal, serviceCallerReader, serviceCallerSpread } = serviceCallerFragments(hasIncomingCalls);
     const eventsBlock = hasEvents
         ? `
             if (contextKind === "mutation" || contextKind === "action") {
@@ -139,11 +171,11 @@ ${actionOnlyBuild.replaceAll(/^(?=.)/gmu, "    ")}${actionOnlyFields.map((field)
             const caller: SubscriptionIdentity = options.identity ?? (() => {
                 const identity = this.getCurrentIdentity();
                 const ip = this.getCurrentIp();
-                const userId = this.getCurrentUserId();
+                const userId = this.getCurrentUserId();${serviceCallerLocal}
 
                 return {
                     ...(identity === undefined ? {} : { identity }),
-                    ...(ip === undefined ? {} : { ip }),
+                    ...(ip === undefined ? {} : { ip }),${serviceCallerSpread}
                     ...(userId === undefined ? {} : { userId }),
                 };
             })();
@@ -177,7 +209,7 @@ ${actionOnlyBuild.replaceAll(/^(?=.)/gmu, "    ")}${actionOnlyFields.map((field)
                 options.scope?.markIpRead();
 
                 return caller.ip;
-            };
+            };${serviceCallerReader}
 ${vectorsBuild}${everyContextBuild}${containersBuild}${workflowsBuild}${queuesBuild}${topicsBuild}${agentsBuild}
             // Which dispatch this ctx belongs to. Drives the two deferral facades
             // below and the \`ctx.run*\` caller guard; a ctx built for an
@@ -399,7 +431,7 @@ ${notifyBuild}
                 // folds the address into the key for this function from then on.
                 get ip() {
                     return readIp();
-                },
+                },${serviceCallerField}
                 log,
                 metrics,
                 now,

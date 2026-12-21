@@ -64,6 +64,19 @@ describe("emitShard — runReactor override", () => {
         expect(block).not.toContain("identity");
     });
 
+    it("builds the context with no service caller in scope, only for an app that declares incomingCalls", () => {
+        expect.assertions(3);
+
+        const withCalls = emitShard({ schema: { tables: [], vectorIndexes: [] }, serviceIdentity: { app: "billing", incomingCalls: ["dashboard"] } });
+        const start = withCalls.indexOf("protected override async runReactor");
+        const block = withCalls.slice(start, withCalls.indexOf("protected override tableRefs", start));
+
+        // A reactor resumes after a flush a service call may have started: the shared request caller must not reach its ctx.
+        expect(block).toContain("this.withoutRequestCaller(() => this.buildCtx({ functionPath");
+        expect(block).toContain("trusted: true");
+        expect(reactorBlock()).not.toContain("withoutRequestCaller");
+    });
+
     it("refuses a manifest path that is not a mutation", () => {
         expect.assertions(1);
 

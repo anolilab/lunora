@@ -187,6 +187,10 @@ ${
 const buildWorkerOptionLines = (options: ResolvedAppOptions): string[] => [
     ...buildTableShardingLines(options),
     ...(options.hasAdminRevocations === false ? [] : ADMIN_REVOCATIONS_LINES),
+    // Only for an app that declares `incomingCalls`; without it the worker never reads a call token.
+    ...(options.incomingCalls === undefined
+        ? []
+        : [`        options.incomingCalls = { accept: ${JSON.stringify(options.incomingCalls.accept)}, app: ${JSON.stringify(options.incomingCalls.app)} };`]),
     ...(options.hasScheduler
         ? [
               `        if (this.schedulerDeclaration) {

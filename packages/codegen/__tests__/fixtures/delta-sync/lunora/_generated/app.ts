@@ -712,10 +712,14 @@ interface LunoraConfig<Env extends object = object> {
     durableObjects?: { merge?: boolean };
     /** Secrets the app declares. `optional` names keys that are empty on purpose (a rotation key): `lunora doctor` and the deploy gate treat an empty value as set, not as an unfilled placeholder. A `# lunora:optional` comment above the key in `.dev.vars.example` says the same. Literals, for the same reason as `target`. */
     env?: { optional?: string[] };
+    /** Apps that may call this one over a service binding, keyed by app id (each `true`). A request carrying a valid signed call token from a listed app is served with `ctx.caller` set to that app and no user; a token from any other app, or one that does not verify, is refused. Needs `LUNORA_SERVICE_CALLER_KEYS` (the callers' public keys). Literals, for the same reason as `target`. */
+    incomingCalls?: Record<string, true | Record<string, never>>;
     /** Opt into remote-binding dev without `--remote` or `LUNORA_REMOTE` on every run. A literal, for the same reason as `target`. */
     remote?: boolean;
-    /** Sibling Workers the app calls through service bindings — key → its folder and, for RPC, the exported `WorkerEntrypoint` class (`rpc: false` binds that class but calls it with plain `fetch`, without importing the service's sources). Becomes `ctx.services.<key>` in actions, a wrangler `services[]` entry, one `lunora dev` session and a services-first `lunora deploy`. Literals, for the same reason as `target`. */
-    services?: Record<string, { dir: string; entrypoint?: string; rpc?: false }>;
+    /** This app's id in a service call token (the `iss` of calls it makes, the `aud` of calls it receives); the same in every environment. Defaults to the `name` in its wrangler config. A literal, for the same reason as `target`. */
+    serviceApp?: string;
+    /** Sibling Workers the app calls through service bindings — key → its folder and, for RPC, the exported `WorkerEntrypoint` class (`rpc: false` binds that class but calls it with plain `fetch`, without importing the service's sources). Setting `identity` to `true` (or to an object of `audience` and `forwardHeaders`) signs every call with this app's id and drops the end user's credentials first; not for an RPC entrypoint. Becomes `ctx.services.<key>` in actions, a wrangler `services[]` entry, one `lunora dev` session and a services-first `lunora deploy`. Literals, for the same reason as `target`. */
+    services?: Record<string, { dir: string; entrypoint?: string; identity?: true | { audience?: string; forwardHeaders?: string[] }; rpc?: false }>;
     /** Baseline security headers for the Worker AND the static assets' generated `_headers` (`crossOriginOpenerPolicy`, `frameAncestors`, `csp`, …; `false` omits a header, `headers: false` all of them). A `security.headers` set in code wins. Literals, for the same reason as `target`. */
     security?: { headers?: SecurityOptions["headers"] };
     /** Studio settings. `companion: true` emits the companion Worker that serves the advisor procedure list to a hosted Studio, bound to the app as `ADVISOR_COMPANION`. A literal, for the same reason as `target`. */

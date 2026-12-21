@@ -56,7 +56,7 @@ import { discoverPlatformSignals } from "./discover/platform-signals";
 import { discoverQueueDeclarations } from "./discover/queues";
 import { discoverSandboxUsage } from "./discover/sandbox";
 import discoverSecretValueToolUsage from "./discover/secret-value-tool";
-import { resolveServiceBindings } from "./discover/service-bindings";
+import { resolveServiceBindings, resolveServiceIdentity } from "./discover/service-bindings";
 import discoverStorageRulesMetadata from "./discover/storage-rules";
 import discoverWorkerEntryCrons from "./discover/worker-entry-crons";
 import { discoverWorkflows } from "./discover/workflows";
@@ -70,6 +70,7 @@ import type {
     QueueIR,
     SchemaIR,
     ServiceBindingIR,
+    ServiceIdentityIR,
     StorageRulesMetadataIR,
     TopicIR,
     WorkflowIR,
@@ -219,6 +220,8 @@ interface DeclarationSurface {
     queues: ReadonlyArray<QueueIR>;
     /** `_generated/server.ts`, rendered. Not written — see the module docblock. */
     serverContent: string;
+    /** This app's part in service-call identity; `undefined` when it declares none, or when the target rates it unsupported. */
+    serviceIdentity: ServiceIdentityIR | undefined;
     /** Sibling Workers from `lunora.config.*` `services`, empty on a target that rates `services` unsupported. */
     services: ReadonlyArray<ServiceBindingIR>;
     storageRulesMetadata: StorageRulesMetadataIR;
@@ -273,6 +276,7 @@ const buildDeclarationSurface = (options: DeclarationSurfaceOptions): Declaratio
     const workflows = discoverWorkflows(project, lunoraDirectory);
     const { queues, topics } = discoverQueueDeclarations(project, lunoraDirectory);
     const services = resolveServiceBindings(projectRoot);
+    const serviceIdentity = resolveServiceIdentity(projectRoot, services);
     const agents = discoverAgents(project, lunoraDirectory);
 
     assertNoWorkflowAgentCollision(workflows, agents);
@@ -378,6 +382,7 @@ const buildDeclarationSurface = (options: DeclarationSurfaceOptions): Declaratio
         relationGraph: schemaDeclaresRelationGraph(schema),
         secretValues: secretValueToolUsed,
         secrets: codeSignals.secrets,
+        serviceIdentity: serviceIdentity !== undefined,
         services: services.length > 0,
         topics: topics.length > 0,
         // Read off the schema for the same reason `globalTables` is — and it has
@@ -399,7 +404,15 @@ const buildDeclarationSurface = (options: DeclarationSurfaceOptions): Declaratio
     // withhold anything; only an explicit `false` is a rejection.
     const vectorStoreSupported = platformGate.signals.vectorStore !== false;
     // Same for `services`: a target rating them unsupported gets no `ctx.services`.
-    const supportedServices = platformGate.signals.services === false ? [] : services;
+    // A target that rates `serviceIdentity` unsupported drops every service that declared `identity`, not just the identity: without
+    // the signing wrapper the action's own headers, a user's cookie among them, would go to the service. A call to it is then a
+    // type error and an undefined `ctx.services.<name>`, never an unsigned call that looks signed. The gate has already said why.
+    // (`signals` echoes an input of `false` too, so a rejection only counts when the app declared the feature.)
+    const identityRejected = serviceIdentity !== undefined && platformGate.signals.serviceIdentity === false;
+    const supportedServiceIdentity = identityRejected ? undefined : serviceIdentity;
+    const supportedServices = (platformGate.signals.services === false ? [] : services).filter(
+        (service) => !identityRejected || service.identity === undefined,
+    );
 
     const hasEvents = declaresEvents && platformGate.signals.events !== false;
     const declaredDependencies = readPackageDependencies(projectRoot);
@@ -479,12 +492,14 @@ const buildDeclarationSurface = (options: DeclarationSurfaceOptions): Declaratio
             identity,
             queues,
             schema,
+            serviceIdentity: supportedServiceIdentity,
             services: supportedServices,
             storageRuleBuckets: storageRulesMetadata.rules.map((rule) => rule.bucket),
             topics,
             useUmbrella,
             workflows,
         }),
+        serviceIdentity: supportedServiceIdentity,
         services: supportedServices,
         storageRulesMetadata,
         topics,

@@ -3,8 +3,9 @@ import { isAbsolute, join, resolve } from "node:path";
 
 import { ts } from "ts-morph";
 
-import { COMPANION_BINDING, COMPANION_SERVICE_NAME, companionDirectory, companionName } from "../companion";
-import type { ServiceBindingIR } from "../ir";
+import { COMPANION_BINDING, COMPANION_SERVICE_NAME, companionDirectory, companionName, wranglerString } from "../companion";
+import type { ServiceBindingIR, ServiceIdentityIR } from "../ir";
+import type { ServiceLiteral } from "../project-config-file";
 import { readProjectConfigLiterals, readProjectStudioCompanion } from "../project-config-file";
 
 /** A JS identifier — both the `ctx.services.<key>` name and an RPC `entrypoint` export must be one. */
@@ -63,7 +64,7 @@ const isPublicWithoutRoute = (scope: ServiceWranglerScope, top: ServiceWranglerS
     return !routed && (scope.workers_dev ?? top.workers_dev) !== false;
 };
 
-const resolveService = (projectRoot: string, key: string, declaration: { dir: string; entrypoint?: string; rpc?: false }): ServiceBindingIR => {
+const resolveService = (projectRoot: string, key: string, declaration: ServiceLiteral): ServiceBindingIR => {
     if (!IDENTIFIER_RE.test(key)) {
         throw new Error(`@lunora/codegen: service key "${key}" must be an identifier — it becomes ctx.services.${key}`);
     }
@@ -84,11 +85,27 @@ const resolveService = (projectRoot: string, key: string, declaration: { dir: st
         throw new Error(`@lunora/codegen: service "${key}": ${path} declares no "main" entry module`);
     }
 
+    // An RPC call carries no headers, so there is nowhere to put a token. Refusing here, rather than sending the calls
+    // unsigned, is the point: an `identity` a service silently does not honour is a promise the callee relies on.
+    if (declaration.identity !== undefined && declaration.entrypoint !== undefined && declaration.rpc !== false) {
+        throw new Error(
+            `@lunora/codegen: service "${key}" declares \`identity\` but is an RPC entrypoint (${declaration.entrypoint}), and an RPC call carries no headers to sign — set \`rpc: false\` to call it with fetch, or drop \`identity\``,
+        );
+    }
+
     const environments = Object.entries(config.env ?? {}).map(([environment, scope]) => [environment, scope ?? {}] as const);
 
     return {
         binding: serviceBindingName(key),
         ...(declaration.entrypoint === undefined ? {} : { entrypoint: declaration.entrypoint }),
+        ...(declaration.identity === undefined
+            ? {}
+            : {
+                  identity: {
+                      audience: declaration.identity.audience ?? name,
+                      ...(declaration.identity.forwardHeaders === undefined ? {} : { forwardHeaders: declaration.identity.forwardHeaders }),
+                  },
+              }),
         envWorkers: Object.fromEntries(
             environments.flatMap(([environment, scope]) => (typeof scope.name === "string" && scope.name !== "" ? [[environment, scope.name]] : [])),
         ),
@@ -136,6 +153,44 @@ const resolveServiceBindings = (projectRoot: string): ServiceBindingIR[] => {
     }
 
     return resolved;
+};
+
+/**
+ * This app's part in service-call identity: its own app id, and the apps it accepts calls from. `undefined` when the
+ * app declares neither `identity` on a service nor `incomingCalls`, so an app that does not use the feature emits
+ * exactly what it did before. Throws, naming the setting, on a declaration codegen cannot read or an app id it cannot
+ * find: a token names the app, and a guessed name would silently never match.
+ */
+const resolveServiceIdentity = (projectRoot: string, services: ReadonlyArray<ServiceBindingIR>): ServiceIdentityIR | undefined => {
+    const { incomingCalls, serviceApp, serviceAppUnreadable } = readProjectConfigLiterals(projectRoot);
+
+    if (serviceAppUnreadable === true) {
+        throw new Error(
+            "@lunora/codegen: lunora.config `serviceApp` must be a string literal — codegen reads it without running the file, and the app id a call token names must not fall back to the wrangler name",
+        );
+    }
+
+    if (incomingCalls?.unreadable === true) {
+        throw new Error(
+            '@lunora/codegen: lunora.config `incomingCalls` must be an inline object of `app: true` entries (or `app: {}`) — codegen reads it without running the file, and an `incomingCalls` it cannot read must not read as "accept nobody"',
+        );
+    }
+
+    const calls = services.some((service) => service.identity !== undefined);
+
+    if (!calls && incomingCalls === undefined) {
+        return undefined;
+    }
+
+    const app = serviceApp ?? wranglerString(projectRoot, "name");
+
+    if (app === undefined) {
+        throw new Error(
+            "@lunora/codegen: this app takes part in service-call identity (`identity` on a service, or `incomingCalls`) but its app id is unknown — add `name` to its wrangler.jsonc, or set `serviceApp` in lunora.config",
+        );
+    }
+
+    return { app, ...(incomingCalls === undefined ? {} : { incomingCalls: incomingCalls.accept ?? [] }) };
 };
 
 /**
@@ -219,4 +274,4 @@ const readDevServiceBindings = (projectRoot: string, lunoraDirectory = "lunora")
     return { ...bound, services: bound.services.filter((service) => service.binding !== COMPANION_BINDING || existsSync(service.wranglerPath)) };
 };
 
-export { companionServiceBinding, readBoundServiceBindings, readDevServiceBindings, readServiceBindings, resolveServiceBindings };
+export { companionServiceBinding, readBoundServiceBindings, readDevServiceBindings, readServiceBindings, resolveServiceBindings, resolveServiceIdentity };
