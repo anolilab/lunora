@@ -80,6 +80,10 @@ Configuration comes from the environment, so the spawn config stays a plain
   be revoked on its own without rotating the root token.
 - `LUNORA_MCP_ALLOW_WRITES` (optional): set to `1`/`true`/`yes`/`on` to expose
   the mutation/action run tools. Default: **read-only** (writes disabled).
+- `LUNORA_MCP_DIGEST_WRITES` (optional): set to `1`/`true`/`yes`/`on` to confirm a
+  write with the [digest handshake](#the-digest-handshake) even when the client can
+  ask the person. Default: the person is asked whenever the client declared it can be
+  (`lunora mcp serve --digest-writes` is the same switch).
 - `LUNORA_MCP_ALLOW_OBSERVABILITY` (optional): set to `1`/`true`/`yes`/`on` to
   expose the seven `lunora_get_*` observability tools. Default: **disabled**.
   They are read-only, but what they return — production log lines, request
@@ -223,8 +227,9 @@ and its size, not the whole value; when anything was cut the prompt says
 `PARTIAL VIEW` and that the write runs with the full arguments.
 
 Elicitation changes how an allowed write is **confirmed**, never what is allowed:
-`allowWrites`, the token scopes and the function allowlist run first. Pass
-`elicitWrites: false` to `connectStdio` to keep the digest handshake on stdio. A
+`allowWrites`, the token scopes and the function allowlist run first. To keep the digest handshake on a stdio
+server, set `LUNORA_MCP_DIGEST_WRITES=1` for `lunora-mcp`, pass `--digest-writes` to `lunora mcp serve`, or pass
+`elicitWrites: false` to `connectStdio`, `connectLocalStdio` or `connectFunctionStdio`. A
 session transport you wire yourself opts in with `elicitWrites: true` on
 `createLunoraMcpServer`. The stateless HTTP handlers (`createMcpFetchHandler` and
 `createAuthedMcpFetchHandler`, including through the Worker entry) have no session
@@ -682,12 +687,15 @@ connection to the address it resolved.
 The entries below cover the exports this page does not already describe. The full
 list is in `api-snapshots/mcp.api.md`.
 
-### `callTool(client, name, input, allowWrites?, allowObservability?, allowDataReads?)`
+### `callTool(client, name, input, options?)`
 
-**Type:** `(client: LunoraAdminClient, name: string, input: Record<string, unknown>, allowWrites?: boolean, allowObservability?: boolean, allowDataReads?: boolean) => Promise<ToolResult>`
+**Type:** `(client: LunoraAdminClient, name: string, input: Record<string, unknown>, options?: CallToolOptions) => Promise<ToolResult>`
 
 Dispatches one tool call against a `LunoraAdminClient`. A call to a gated tool is
-refused unless its gate is set.
+refused unless its gate is set in `options`: `allowWrites`, `allowObservability` and
+`allowDataReads`, each `true` to open (any other value keeps it closed). `options.approve`
+asks the person to approve a write through the client (MCP elicitation); without it a
+write is confirmed by the digest handshake.
 
 ### `createToolServer(info, tools, resources?)`
 

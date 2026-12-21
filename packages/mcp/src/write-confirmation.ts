@@ -101,8 +101,16 @@ interface ProposedWrite {
     args: Record<string, unknown>;
     /** Discovered public function path, e.g. `"messages:send"`. */
     functionPath: string;
+
     /** Caller-chosen token distinguishing two otherwise-identical writes; see {@link IDEMPOTENCY_KEY_DESCRIPTION}. */
     idempotencyKey: string | undefined;
+
+    /**
+     * How the server will read `args`: bound by the digest but never shown, so a confirmation cannot carry over a
+     * change in what the same raw arguments mean (a schema that now decodes a string as a bigint). Set by a server whose
+     * argument schemas can change between the proposal and the confirmation.
+     */
+    interpretation?: string;
     /** Which run tool this is — the kind was already asserted against the registry. */
     kind: "action" | "mutation";
     /** Shard the call targets on a `.shardBy()`-partitioned deployment. */
@@ -312,13 +320,16 @@ const SENSITIVE_DISPLAY = "«sensitive»";
  * verify.
  */
 const displayedProposal = (proposal: ProposedWrite, sensitiveArgs: ReadonlyArray<string>): ProposedWrite => {
-    if (sensitiveArgs.length === 0) {
-        return proposal;
+    const shown: ProposedWrite = { ...proposal };
+
+    // How the arguments are read is bound by the digest and is not part of what the person reviews.
+    delete shown.interpretation;
+
+    if (sensitiveArgs.length > 0) {
+        shown.args = Object.fromEntries(Object.entries(proposal.args).map(([name, value]) => [name, sensitiveArgs.includes(name) ? SENSITIVE_DISPLAY : value]));
     }
 
-    const shown = Object.fromEntries(Object.entries(proposal.args).map(([name, value]) => [name, sensitiveArgs.includes(name) ? SENSITIVE_DISPLAY : value]));
-
-    return { ...proposal, args: shown };
+    return shown;
 };
 
 /** What a generic write tool takes back on the second call. A per-function tool names its function in the tool, not in its input. */

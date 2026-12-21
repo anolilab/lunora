@@ -129,7 +129,7 @@ describe("observability-tier gating", () => {
         expect.assertions(2);
 
         const mock = mockClient();
-        const result = await callTool(mock.asClient, "lunora_get_logs", {}, true);
+        const result = await callTool(mock.asClient, "lunora_get_logs", {}, { allowWrites: true });
 
         expect(result.isError).toBe(true);
         expect(mock.query).not.toHaveBeenCalled();
@@ -142,7 +142,7 @@ describe("lunora_get_logs", () => {
 
         const entries = [logEntry(1, "error"), logEntry(2, "info"), logEntry(3, "warn")];
         const mock = mockClient({ [ADMIN_FUNCTIONS.getLogs]: { entries } });
-        const result = await callTool(mock.asClient, "lunora_get_logs", { limit: 2 }, false, true);
+        const result = await callTool(mock.asClient, "lunora_get_logs", { limit: 2 }, { allowObservability: true });
 
         expect(mock.query).toHaveBeenCalledWith({ __lunoraRef: ADMIN_FUNCTIONS.getLogs }, {}, {});
         expect(result.isError).toBeUndefined();
@@ -156,7 +156,7 @@ describe("lunora_get_logs", () => {
 
         const entries = [logEntry(1, "info"), logEntry(2, "error"), logEntry(3, "error")];
         const mock = mockClient({ [ADMIN_FUNCTIONS.getLogs]: { entries } });
-        const result = await callTool(mock.asClient, "lunora_get_logs", { level: "error", limit: 1 }, false, true);
+        const result = await callTool(mock.asClient, "lunora_get_logs", { level: "error", limit: 1 }, { allowObservability: true });
 
         expect(result.structuredContent).toStrictEqual({ dropped: 0, entries: [entries[1]], total: 2 });
         expect((result.structuredContent as { entries: unknown[] }).entries).toHaveLength(1);
@@ -167,7 +167,7 @@ describe("lunora_get_logs", () => {
 
         const entries = [logEntry(1, "info"), logEntry(2, "info")];
         const mock = mockClient({ [ADMIN_FUNCTIONS.getLogs]: { dropped: 49_998, entries } });
-        const result = await callTool(mock.asClient, "lunora_get_logs", {}, false, true);
+        const result = await callTool(mock.asClient, "lunora_get_logs", {}, { allowObservability: true });
 
         // Without this the tool reports `total: 2` for a shard that logged
         // 50,000 lines, and the model reports it as complete.
@@ -180,7 +180,7 @@ describe("lunora_get_logs", () => {
 
         const entries = [logEntry(1, "info")];
         const mock = mockClient({ [ADMIN_FUNCTIONS.getLogs]: { entries } });
-        const result = await callTool(mock.asClient, "lunora_get_logs", { level: "LOUD" }, false, true);
+        const result = await callTool(mock.asClient, "lunora_get_logs", { level: "LOUD" }, { allowObservability: true });
 
         expect(result.structuredContent).toStrictEqual({ dropped: 0, entries, total: 1 });
     });
@@ -190,7 +190,7 @@ describe("lunora_get_logs", () => {
 
         const mock = mockClient({ [ADMIN_FUNCTIONS.getLogs]: { entries: [] } });
 
-        await callTool(mock.asClient, "lunora_get_logs", { shardKey: "room-1" }, false, true);
+        await callTool(mock.asClient, "lunora_get_logs", { shardKey: "room-1" }, { allowObservability: true });
 
         expect(mock.query).toHaveBeenCalledWith({ __lunoraRef: ADMIN_FUNCTIONS.getLogs }, {}, { shardKey: "room-1" });
     });
@@ -199,7 +199,7 @@ describe("lunora_get_logs", () => {
         expect.assertions(2);
 
         const mock = mockClient({ [ADMIN_FUNCTIONS.getLogs]: {} });
-        const result = await callTool(mock.asClient, "lunora_get_logs", {}, false, true);
+        const result = await callTool(mock.asClient, "lunora_get_logs", {}, { allowObservability: true });
 
         expect(result.isError).toBeUndefined();
         expect(result.structuredContent).toStrictEqual({ dropped: 0, entries: [], total: 0 });
@@ -213,7 +213,7 @@ describe("lunora_get_logs", () => {
         // would throw when the transport serializes `structuredContent`.
         const entries = [{ fields: { blob: new Uint8Array([1, 2, 3]), id: 9_007_199_254_740_993n }, level: "info", message: "m", timestamp: 1 }];
         const mock = mockClient({ [ADMIN_FUNCTIONS.getLogs]: { entries } });
-        const result = await callTool(mock.asClient, "lunora_get_logs", {}, false, true);
+        const result = await callTool(mock.asClient, "lunora_get_logs", {}, { allowObservability: true });
 
         expect(result.isError).toBeUndefined();
         expect(() => JSON.stringify(result.structuredContent)).not.toThrow();
@@ -232,7 +232,7 @@ describe("limit clamping", () => {
         expect.assertions(1);
 
         const mock = mockClient({ [ADMIN_FUNCTIONS.getLogs]: { entries: manyEntries } });
-        const result = await callTool(mock.asClient, "lunora_get_logs", {}, false, true);
+        const result = await callTool(mock.asClient, "lunora_get_logs", {}, { allowObservability: true });
 
         expect((result.structuredContent as { entries: unknown[] }).entries).toHaveLength(DEFAULT_LIMIT);
     });
@@ -241,7 +241,7 @@ describe("limit clamping", () => {
         expect.assertions(1);
 
         const mock = mockClient({ [ADMIN_FUNCTIONS.getLogs]: { entries: manyEntries } });
-        const result = await callTool(mock.asClient, "lunora_get_logs", { limit: 100_000 }, false, true);
+        const result = await callTool(mock.asClient, "lunora_get_logs", { limit: 100_000 }, { allowObservability: true });
 
         expect((result.structuredContent as { entries: unknown[] }).entries).toHaveLength(MAX_LIMIT);
     });
@@ -251,8 +251,8 @@ describe("limit clamping", () => {
 
         const mock = mockClient({ [ADMIN_FUNCTIONS.getIssues]: { issues: [] } });
 
-        await callTool(mock.asClient, "lunora_get_issues", { limit: 0 }, false, true);
-        await callTool(mock.asClient, "lunora_get_issues", { limit: -5 }, false, true);
+        await callTool(mock.asClient, "lunora_get_issues", { limit: 0 }, { allowObservability: true });
+        await callTool(mock.asClient, "lunora_get_issues", { limit: -5 }, { allowObservability: true });
 
         expect(mock.query).toHaveBeenNthCalledWith(1, { __lunoraRef: ADMIN_FUNCTIONS.getIssues }, { limit: 1 }, {});
         expect(mock.query).toHaveBeenNthCalledWith(2, { __lunoraRef: ADMIN_FUNCTIONS.getIssues }, { limit: 1 }, {});
@@ -263,7 +263,7 @@ describe("limit clamping", () => {
 
         const mock = mockClient({ [ADMIN_FUNCTIONS.getIssues]: { issues: [] } });
 
-        await callTool(mock.asClient, "lunora_get_issues", { limit: "lots" }, false, true);
+        await callTool(mock.asClient, "lunora_get_issues", { limit: "lots" }, { allowObservability: true });
 
         expect(mock.query).toHaveBeenCalledWith({ __lunoraRef: ADMIN_FUNCTIONS.getIssues }, { limit: DEFAULT_LIMIT }, {});
     });
@@ -275,7 +275,12 @@ describe("lunora_get_issues", () => {
 
         const issues = [{ count: 3, hash: "abc", title: "boom" }];
         const mock = mockClient({ [ADMIN_FUNCTIONS.getIssues]: { issues } });
-        const result = await callTool(mock.asClient, "lunora_get_issues", { functionPathPrefix: "messages:", limit: 10, status: "open" }, false, true);
+        const result = await callTool(
+            mock.asClient,
+            "lunora_get_issues",
+            { functionPathPrefix: "messages:", limit: 10, status: "open" },
+            { allowObservability: true },
+        );
 
         expect(mock.query).toHaveBeenCalledWith({ __lunoraRef: ADMIN_FUNCTIONS.getIssues }, { functionPathPrefix: "messages:", limit: 10, status: "open" }, {});
         expect(result.structuredContent).toStrictEqual({ issues });
@@ -286,7 +291,7 @@ describe("lunora_get_issues", () => {
 
         const mock = mockClient({ [ADMIN_FUNCTIONS.getIssues]: { issues: [] } });
 
-        await callTool(mock.asClient, "lunora_get_issues", { status: "on-fire" }, false, true);
+        await callTool(mock.asClient, "lunora_get_issues", { status: "on-fire" }, { allowObservability: true });
 
         expect(mock.query).toHaveBeenCalledWith({ __lunoraRef: ADMIN_FUNCTIONS.getIssues }, { limit: DEFAULT_LIMIT }, {});
     });
@@ -298,7 +303,7 @@ describe("the remaining reads", () => {
 
         const advisories = [{ id: "a" }, { id: "b" }, { id: "c" }];
         const mock = mockClient({ [ADMIN_FUNCTIONS.getAdvisories]: { advisories } });
-        const result = await callTool(mock.asClient, "lunora_get_advisories", { limit: 2 }, false, true);
+        const result = await callTool(mock.asClient, "lunora_get_advisories", { limit: 2 }, { allowObservability: true });
 
         expect(mock.query).toHaveBeenCalledWith({ __lunoraRef: ADMIN_FUNCTIONS.getAdvisories }, {}, {});
         expect(result.structuredContent).toStrictEqual({ advisories: [{ id: "a" }, { id: "b" }], total: 3 });
@@ -310,7 +315,7 @@ describe("the remaining reads", () => {
         const suppressed = { file: "lunora/posts.ts", line: 4, reason: "posts are append-only" };
         const advisories = [{ id: "a", name: "unindexed_foreign_key", suppressed }];
         const mock = mockClient({ [ADMIN_FUNCTIONS.getAdvisories]: { advisories } });
-        const result = await callTool(mock.asClient, "lunora_get_advisories", {}, false, true);
+        const result = await callTool(mock.asClient, "lunora_get_advisories", {}, { allowObservability: true });
 
         expect(result.structuredContent).toStrictEqual({ advisories, total: 1 });
     });
@@ -320,7 +325,7 @@ describe("the remaining reads", () => {
 
         const insights = { buckets: [{ bucketMs: 1 }], capped: true, entries: [{ sql: "select 1" }], trackedStatements: 42 };
         const mock = mockClient({ [ADMIN_FUNCTIONS.getQueryInsights]: insights });
-        const result = await callTool(mock.asClient, "lunora_get_query_insights", { range: "1h" }, false, true);
+        const result = await callTool(mock.asClient, "lunora_get_query_insights", { range: "1h" }, { allowObservability: true });
 
         expect(mock.query).toHaveBeenCalledWith({ __lunoraRef: ADMIN_FUNCTIONS.getQueryInsights }, { range: "1h" }, {});
         expect(result.structuredContent).toStrictEqual({
@@ -337,7 +342,7 @@ describe("the remaining reads", () => {
 
         const mock = mockClient({ [ADMIN_FUNCTIONS.getQueryInsights]: { buckets: [], entries: [] } });
 
-        await callTool(mock.asClient, "lunora_get_query_insights", { range: "forever" }, false, true);
+        await callTool(mock.asClient, "lunora_get_query_insights", { range: "forever" }, { allowObservability: true });
 
         expect(mock.query).toHaveBeenCalledWith({ __lunoraRef: ADMIN_FUNCTIONS.getQueryInsights }, {}, {});
     });
@@ -349,7 +354,7 @@ describe("the remaining reads", () => {
             return { applied: index % 2 === 0, id: index.toString() };
         });
         const mock = mockClient({ [ADMIN_FUNCTIONS.migrationStatus]: { migrations } });
-        const result = await callTool(mock.asClient, "lunora_get_migration_status", {}, false, true);
+        const result = await callTool(mock.asClient, "lunora_get_migration_status", {}, { allowObservability: true });
 
         expect(mock.query).toHaveBeenCalledWith({ __lunoraRef: ADMIN_FUNCTIONS.migrationStatus }, {}, {});
         // Truncating this list would hide exactly the pending migration asked about.
@@ -369,8 +374,8 @@ describe("the remaining reads", () => {
             { attempts: 8, seq: 1, state: "parked" },
         ];
         const mock = mockClient({ [ADMIN_FUNCTIONS.getAlerts]: { deliveries, rules: [{ name: "error-spike" }], states } });
-        const all = await callTool(mock.asClient, "lunora_get_alerts", { shardKey: "org-1" }, false, true);
-        const firing = await callTool(mock.asClient, "lunora_get_alerts", { limit: 1, status: "firing" }, false, true);
+        const all = await callTool(mock.asClient, "lunora_get_alerts", { shardKey: "org-1" }, { allowObservability: true });
+        const firing = await callTool(mock.asClient, "lunora_get_alerts", { limit: 1, status: "firing" }, { allowObservability: true });
 
         expect(mock.query).toHaveBeenCalledWith({ __lunoraRef: ADMIN_FUNCTIONS.getAlerts }, {}, { shardKey: "org-1" });
         expect(all.structuredContent).toStrictEqual({ deliveries, incidents: states, rules: [{ name: "error-spike" }], total: 3 });
@@ -386,7 +391,7 @@ describe("the remaining reads", () => {
             { firedCount: 3, ruleName: "slow-list", status: "firing", subject: "posts:list" },
         ];
         const mock = mockClient({ [ADMIN_FUNCTIONS.getAlerts]: { deliveries: [], rules: [], states } });
-        const removed = await callTool(mock.asClient, "lunora_get_alerts", { status: "removed" }, false, true);
+        const removed = await callTool(mock.asClient, "lunora_get_alerts", { status: "removed" }, { allowObservability: true });
 
         expect(removed.structuredContent).toMatchObject({ incidents: [states[0]], total: 1 });
     });
@@ -396,7 +401,7 @@ describe("the remaining reads", () => {
 
         const entries = [{ attempts: 9, forever: true, id: "job-1", parked: false, target: "billing:sync" }];
         const mock = mockClient({ [ADMIN_FUNCTIONS.getScheduleOutbox]: { entries } });
-        const result = await callTool(mock.asClient, "lunora_get_schedule_outbox", { limit: 5, shardKey: "org-1" }, false, true);
+        const result = await callTool(mock.asClient, "lunora_get_schedule_outbox", { limit: 5, shardKey: "org-1" }, { allowObservability: true });
 
         expect(mock.query).toHaveBeenCalledWith({ __lunoraRef: ADMIN_FUNCTIONS.getScheduleOutbox }, { limit: 5 }, { shardKey: "org-1" });
         expect(result.structuredContent).toStrictEqual({ entries });
@@ -406,7 +411,7 @@ describe("the remaining reads", () => {
         expect.assertions(2);
 
         const mock = mockClient({ [ADMIN_FUNCTIONS.getScheduleOutbox]: { entries: [], nextCursor: "1:200:job-9" } });
-        const result = await callTool(mock.asClient, "lunora_get_schedule_outbox", { cursor: "0:100:job-1" }, false, true);
+        const result = await callTool(mock.asClient, "lunora_get_schedule_outbox", { cursor: "0:100:job-1" }, { allowObservability: true });
 
         expect(mock.query).toHaveBeenCalledWith({ __lunoraRef: ADMIN_FUNCTIONS.getScheduleOutbox }, expect.objectContaining({ cursor: "0:100:job-1" }), {});
         expect(result.structuredContent).toStrictEqual({ entries: [], nextCursor: "1:200:job-9" });
@@ -419,7 +424,7 @@ describe("the remaining reads", () => {
 
         mock.query.mockRejectedValueOnce(new LunoraError("ADMIN_FORBIDDEN", "the admin token was rejected"));
 
-        const result = await callTool(mock.asClient, "lunora_get_logs", {}, false, true);
+        const result = await callTool(mock.asClient, "lunora_get_logs", {}, { allowObservability: true });
 
         expect(result.isError).toBe(true);
         expect(result.structuredContent).toStrictEqual({ code: "ADMIN_FORBIDDEN", message: "the admin token was rejected" });

@@ -4,7 +4,7 @@ import { ADMIN_FUNCTIONS } from "@lunora/shard-engine";
 import { describe, expect, it, vi } from "vitest";
 
 import { ERROR_TOOL_DEFINITIONS } from "../src/error-tools";
-import type { ToolResult } from "../src/tools";
+import type { ToolGates, ToolResult } from "../src/tools";
 import { callTool, READ_ONLY_TOOL_DEFINITIONS, ROW_READ_TOOL_DEFINITIONS, toolDefinitions, WRITE_TOOL_DEFINITIONS } from "../src/tools";
 import { CONFIRMATION_TTL_MS } from "../src/write-confirmation";
 
@@ -96,13 +96,13 @@ const parseResult = (result: ToolResult): unknown => JSON.parse(result.content[0
 
 /** Step one of the handshake: propose the write and read back its digest. */
 const propose = async (client: LunoraAdminClient, name: string, input: Record<string, unknown>): Promise<ActionRequired> =>
-    parseResult(await callTool(client, name, input, true)) as ActionRequired;
+    parseResult(await callTool(client, name, input, { allowWrites: true })) as ActionRequired;
 
 /** Both steps, for the tests that care about what happens AFTER a valid confirmation. */
 const proposeAndConfirm = async (client: LunoraAdminClient, name: string, input: Record<string, unknown>): Promise<ToolResult> => {
     const { actionDigest } = await propose(client, name, input);
 
-    return callTool(client, name, { ...input, actionDigest, confirmed: true }, true);
+    return callTool(client, name, { ...input, actionDigest, confirmed: true }, { allowWrites: true });
 };
 
 describe("toolDefinitions", () => {
@@ -167,6 +167,11 @@ const gates = (flag: number, value: unknown): [boolean, boolean, boolean] => {
     return triple as [boolean, boolean, boolean];
 };
 
+/** The same one flag as an options bag: `callTool` takes the gates by name, `toolDefinitions` by position. */
+const gateOptions = (flag: number, value: unknown): ToolGates => {
+    return { [(["allowWrites", "allowObservability", "allowDataReads"] as const)[flag] as string]: value };
+};
+
 /** Nothing reached the deployment — a refusal must not even resolve the function registry. */
 const expectDeploymentUntouched = (mock: ReturnType<typeof mockClient>): void => {
     expect(mock.listFunctions).not.toHaveBeenCalled();
@@ -197,7 +202,7 @@ describe("tool family gates", () => {
             expect.assertions(6);
 
             const mock = mockClient();
-            const result = await callTool(mock.asClient, tool, { functionPath: "messages:send", id: "c1", table: "customers" }, ...gates(flag, false));
+            const result = await callTool(mock.asClient, tool, { functionPath: "messages:send", id: "c1", table: "customers" }, gateOptions(flag, false));
 
             expect(result.isError).toBe(true);
             expect(result.content[0]!.text).toContain(envVariable);
@@ -223,7 +228,7 @@ describe("tool family gates", () => {
 
         for (const truthy of ["false", "0", 1]) {
             // eslint-disable-next-line no-await-in-loop -- three sequential probes over one mock; concurrency would only obscure which value leaked.
-            const result = await callTool(mock.asClient, tool, { functionPath: "messages:send", id: "c1", table: "customers" }, ...gates(flag, truthy));
+            const result = await callTool(mock.asClient, tool, { functionPath: "messages:send", id: "c1", table: "customers" }, gateOptions(flag, truthy));
 
             expect(result.isError).toBe(true);
         }
@@ -238,7 +243,7 @@ describe("tool family gates", () => {
 
         expect(toolDefinitions(false).map((definition) => definition.name)).toContain("lunora_explain_error");
 
-        const result = await callTool(mock.asClient, "lunora_explain_error", { code: "CONFLICT" }, false, false, false);
+        const result = await callTool(mock.asClient, "lunora_explain_error", { code: "CONFLICT" });
 
         expect(result.isError).toBeUndefined();
         // Answered from the compiled-in catalog: no deployment is consulted.
@@ -589,9 +594,7 @@ describe("callTool", () => {
                 shardKey: "org-1",
                 table: "customers",
             },
-            false,
-            false,
-            true,
+            { allowDataReads: true },
         );
 
         expect(result.isError).toBeUndefined();
@@ -611,7 +614,7 @@ describe("callTool", () => {
 
         const mock = mockClient();
 
-        await callTool(mock.asClient, "lunora_find_related", { id: "c1", table: "customers" }, false, false, true);
+        await callTool(mock.asClient, "lunora_find_related", { id: "c1", table: "customers" }, { allowDataReads: true });
 
         expect(mock.query).toHaveBeenCalledWith({ __lunoraRef: ADMIN_FUNCTIONS.findRelated }, { id: "c1", table: "customers" }, {});
     });
@@ -633,8 +636,8 @@ describe("callTool", () => {
         expect.assertions(2);
 
         const mock = mockClient();
-        const noTable = await callTool(mock.asClient, "lunora_find_related", { id: "c1" }, false, false, true);
-        const noId = await callTool(mock.asClient, "lunora_find_related", { table: "customers" }, false, false, true);
+        const noTable = await callTool(mock.asClient, "lunora_find_related", { id: "c1" }, { allowDataReads: true });
+        const noId = await callTool(mock.asClient, "lunora_find_related", { table: "customers" }, { allowDataReads: true });
 
         expect(noTable.isError).toBe(true);
         expect(noId.isError).toBe(true);
@@ -685,7 +688,7 @@ describe("lunora_find_related payload rules (shared with @lunora/do parseFindRel
         expect.assertions(3);
 
         const mock = mockClient();
-        const result = await callTool(mock.asClient, "lunora_find_related", input, false, false, true);
+        const result = await callTool(mock.asClient, "lunora_find_related", input, { allowDataReads: true });
 
         expect(result.isError).toBe(true);
         // The shard's own wording, so one payload gets one answer wherever it is caught.
@@ -697,7 +700,7 @@ describe("lunora_find_related payload rules (shared with @lunora/do parseFindRel
         expect.assertions(2);
 
         const mock = mockClient();
-        const result = await callTool(mock.asClient, "lunora_find_related", { cursor: null, id: "c1", table: "customers" }, false, false, true);
+        const result = await callTool(mock.asClient, "lunora_find_related", { cursor: null, id: "c1", table: "customers" }, { allowDataReads: true });
 
         expect(result.isError).toBeUndefined();
         expect(mock.query).toHaveBeenCalledWith({ __lunoraRef: ADMIN_FUNCTIONS.findRelated }, { id: "c1", table: "customers" }, {});
@@ -712,9 +715,7 @@ describe("lunora_find_related payload rules (shared with @lunora/do parseFindRel
             mock.asClient,
             "lunora_find_related",
             { edges: ["tickets.customerId", "messages.ticketId"], id: "c1", table: "customers" },
-            false,
-            false,
-            true,
+            { allowDataReads: true },
         );
 
         expect(mock.query).toHaveBeenCalledWith(
@@ -738,7 +739,12 @@ describe("write confirmation handshake", () => {
         expect.assertions(5);
 
         const mock = mockClient();
-        const result = await callTool(mock.asClient, "lunora_run_mutation", { args: { roomId: "r1", text: "hi" }, functionPath: "messages:send" }, true);
+        const result = await callTool(
+            mock.asClient,
+            "lunora_run_mutation",
+            { args: { roomId: "r1", text: "hi" }, functionPath: "messages:send" },
+            { allowWrites: true },
+        );
         const payload = parseResult(result) as ActionRequired;
 
         expect(result.isError).toBeUndefined();
@@ -762,7 +768,7 @@ describe("write confirmation handshake", () => {
         const mock = mockClient();
         const input = { args: { roomId: "r1", text: "hi" }, functionPath: "messages:send" };
         const { actionDigest } = await propose(mock.asClient, "lunora_run_mutation", input);
-        const result = await callTool(mock.asClient, "lunora_run_mutation", { ...input, actionDigest, confirmed: true }, true);
+        const result = await callTool(mock.asClient, "lunora_run_mutation", { ...input, actionDigest, confirmed: true }, { allowWrites: true });
 
         expect(result.isError).toBeUndefined();
         expect(mock.mutation).toHaveBeenCalledWith({ __lunoraRef: "messages:send" }, { roomId: "r1", text: "hi" }, { onlineOnly: true, shardKey: undefined });
@@ -779,7 +785,7 @@ describe("write confirmation handshake", () => {
             mock.asClient,
             "lunora_run_mutation",
             { actionDigest, args: { roomId: "r2", text: "hi" }, confirmed: true, functionPath: "messages:send" },
-            true,
+            { allowWrites: true },
         );
 
         expect(result.isError).toBe(true);
@@ -817,7 +823,7 @@ describe("write confirmation handshake", () => {
                 { ...input, args: { roomId: "r2", text: "hi" } },
                 { ...input, idempotencyKey: "k2" },
                 { ...input, shardKey: "room-2" },
-            ].map(async (variant) => callTool(mock.asClient, "lunora_run_mutation", { ...variant, actionDigest, confirmed: true }, true)),
+            ].map(async (variant) => callTool(mock.asClient, "lunora_run_mutation", { ...variant, actionDigest, confirmed: true }, { allowWrites: true })),
         );
 
         expect(refusals.map((refusal) => refusal.isError)).toStrictEqual([true, true, true]);
@@ -835,7 +841,7 @@ describe("write confirmation handshake", () => {
             mock.asClient,
             "lunora_run_mutation",
             { actionDigest, args, confirmed: true, functionPath: "messages:send", shardKey: "room-2" },
-            true,
+            { allowWrites: true },
         );
 
         expect(result.isError).toBe(true);
@@ -856,7 +862,7 @@ describe("write confirmation handshake", () => {
             mock.asClient,
             "lunora_run_mutation",
             { actionDigest, args: { text: "hi", roomId: "r1" }, confirmed: true, functionPath: "messages:send" },
-            true,
+            { allowWrites: true },
         );
 
         expect(result.isError).toBeUndefined();
@@ -868,7 +874,12 @@ describe("write confirmation handshake", () => {
 
         const mock = mockClient();
         const { actionDigest } = await propose(mock.asClient, "lunora_run_mutation", { functionPath: "messages:send" });
-        const result = await callTool(mock.asClient, "lunora_run_action", { actionDigest, confirmed: true, functionPath: "sync:stripe" }, true);
+        const result = await callTool(
+            mock.asClient,
+            "lunora_run_action",
+            { actionDigest, confirmed: true, functionPath: "sync:stripe" },
+            { allowWrites: true },
+        );
 
         expect(result.isError).toBe(true);
         expect(mock.action).not.toHaveBeenCalled();
@@ -882,7 +893,7 @@ describe("write confirmation handshake", () => {
         const production = mockClient("https://prod.example.workers.dev");
         const input = { args: { roomId: "r1", text: "hi" }, functionPath: "messages:send" };
         const { actionDigest } = await propose(staging.asClient, "lunora_run_mutation", input);
-        const result = await callTool(production.asClient, "lunora_run_mutation", { ...input, actionDigest, confirmed: true }, true);
+        const result = await callTool(production.asClient, "lunora_run_mutation", { ...input, actionDigest, confirmed: true }, { allowWrites: true });
 
         expect(result.isError).toBe(true);
         expect(production.mutation).not.toHaveBeenCalled();
@@ -892,7 +903,7 @@ describe("write confirmation handshake", () => {
         expect.assertions(3);
 
         const mock = mockClient();
-        const result = await callTool(mock.asClient, "lunora_run_action", { confirmed: true, functionPath: "sync:stripe" }, true);
+        const result = await callTool(mock.asClient, "lunora_run_action", { confirmed: true, functionPath: "sync:stripe" }, { allowWrites: true });
         const payload = parseResult(result) as ActionRequired;
 
         expect(result.isError).toBeUndefined();
@@ -913,7 +924,12 @@ describe("write confirmation handshake", () => {
         // confirms, inside its window. (The digest STRING is no longer identical
         // across two proposals, because each carries its own deadline; what the
         // key buys is that the one already in hand keeps working.)
-        const replay = await callTool(mock.asClient, "lunora_run_mutation", { ...input, actionDigest: first.actionDigest, confirmed: true }, true);
+        const replay = await callTool(
+            mock.asClient,
+            "lunora_run_mutation",
+            { ...input, actionDigest: first.actionDigest, confirmed: true },
+            { allowWrites: true },
+        );
 
         expect(replay.isError).toBeUndefined();
 
@@ -923,7 +939,7 @@ describe("write confirmation handshake", () => {
             mock.asClient,
             "lunora_run_mutation",
             { ...input, actionDigest: first.actionDigest, confirmed: true, idempotencyKey: "retry-2" },
-            true,
+            { allowWrites: true },
         );
 
         expect(relabelled.isError).toBe(true);
@@ -975,7 +991,7 @@ describe("write confirmation handshake", () => {
             // One millisecond past the deadline the digest itself carries.
             vi.setSystemTime(Date.now() + CONFIRMATION_TTL_MS + 1);
 
-            const result = await callTool(mock.asClient, "lunora_run_mutation", { ...input, actionDigest, confirmed: true }, true);
+            const result = await callTool(mock.asClient, "lunora_run_mutation", { ...input, actionDigest, confirmed: true }, { allowWrites: true });
 
             expect(result.isError).toBe(true);
             // Refused as EXPIRED, not re-proposed: a fresh digest handed back to a
@@ -1000,7 +1016,7 @@ describe("write confirmation handshake", () => {
             // A human taking most of the window to read the proposal.
             vi.setSystemTime(Date.now() + CONFIRMATION_TTL_MS - 1000);
 
-            const result = await callTool(mock.asClient, "lunora_run_mutation", { ...input, actionDigest, confirmed: true }, true);
+            const result = await callTool(mock.asClient, "lunora_run_mutation", { ...input, actionDigest, confirmed: true }, { allowWrites: true });
 
             expect(result.isError).toBeUndefined();
             expect(mock.mutation).toHaveBeenCalledTimes(1);
@@ -1025,7 +1041,7 @@ describe("write confirmation handshake", () => {
 
             vi.setSystemTime(Date.now() + CONFIRMATION_TTL_MS + 1);
 
-            const result = await callTool(mock.asClient, "lunora_run_mutation", { ...input, actionDigest: forged, confirmed: true }, true);
+            const result = await callTool(mock.asClient, "lunora_run_mutation", { ...input, actionDigest: forged, confirmed: true }, { allowWrites: true });
 
             expect(result.isError).toBe(true);
             expect(result.content[0]!.text).toContain("does not match this call");
@@ -1047,7 +1063,9 @@ describe("write confirmation handshake", () => {
         const malformed = [signature, `1e99.${signature}`, `.${signature}`, `-1.${signature}`, "not-a-digest"];
 
         const refusals = await Promise.all(
-            malformed.map(async (candidate) => callTool(mock.asClient, "lunora_run_mutation", { ...input, actionDigest: candidate, confirmed: true }, true)),
+            malformed.map(async (candidate) =>
+                callTool(mock.asClient, "lunora_run_mutation", { ...input, actionDigest: candidate, confirmed: true }, { allowWrites: true }),
+            ),
         );
 
         expect(refusals.every((refusal) => refusal.isError === true)).toBe(true);
@@ -1090,7 +1108,7 @@ describe("write confirmation with a v.sensitive argument", () => {
 
         mock.listFunctions.mockResolvedValue([...MOCK_FUNCTIONS, VAULT_FUNCTION]);
 
-        const result = await callTool(mock.asClient, "lunora_run_mutation", input, true);
+        const result = await callTool(mock.asClient, "lunora_run_mutation", input, { allowWrites: true });
         const payload = parseResult(result) as ActionRequired;
 
         expect(payload.proposedAction.args).toStrictEqual({ label: "primary", value: "«sensitive»" });
@@ -1108,7 +1126,7 @@ describe("write confirmation with a v.sensitive argument", () => {
 
         const { actionDigest } = await propose(mock.asClient, "lunora_run_mutation", input);
 
-        await callTool(mock.asClient, "lunora_run_mutation", { ...input, actionDigest, confirmed: true }, true);
+        await callTool(mock.asClient, "lunora_run_mutation", { ...input, actionDigest, confirmed: true }, { allowWrites: true });
 
         expect(mock.mutation).toHaveBeenCalledWith({ __lunoraRef: "vault:store", sensitive: true }, input.args, { onlineOnly: true, shardKey: undefined });
         expect(mock.mutation.mock.calls[0]?.[1]).toStrictEqual({ label: "primary", value: SECRET });
@@ -1122,10 +1140,10 @@ describe("write confirmation with a v.sensitive argument", () => {
 
         // The list is read (and cached) before the redeploy, then the deployment reports the marker.
         mock.listFunctions.mockResolvedValueOnce([...MOCK_FUNCTIONS, stale]);
-        await callTool(mock.asClient, "lunora_list_functions", {}, true);
+        await callTool(mock.asClient, "lunora_list_functions", {}, { allowWrites: true });
         mock.listFunctions.mockResolvedValue([...MOCK_FUNCTIONS, VAULT_FUNCTION]);
 
-        const result = await callTool(mock.asClient, "lunora_run_mutation", input, true);
+        const result = await callTool(mock.asClient, "lunora_run_mutation", input, { allowWrites: true });
         const payload = parseResult(result) as ActionRequired;
 
         expect(payload.proposedAction.args).toStrictEqual({ label: "primary", value: "«sensitive»" });
@@ -1144,7 +1162,7 @@ describe("write confirmation with a v.sensitive argument", () => {
 
         const { actionDigest } = await propose(mock.asClient, "lunora_run_mutation", input);
 
-        await callTool(mock.asClient, "lunora_run_mutation", { ...input, actionDigest, confirmed: true }, true);
+        await callTool(mock.asClient, "lunora_run_mutation", { ...input, actionDigest, confirmed: true }, { allowWrites: true });
 
         expect(mock.mutation).toHaveBeenCalledWith({ __lunoraRef: "vault:store" }, input.args, { onlineOnly: true, shardKey: undefined });
         expect(mock.mutation.mock.calls[0]?.[2]).toMatchObject({ onlineOnly: true });
@@ -1162,7 +1180,7 @@ describe("write confirmation with a v.sensitive argument", () => {
             mock.asClient,
             "lunora_run_mutation",
             { ...input, args: { label: "primary", value: "«sensitive»" }, actionDigest, confirmed: true },
-            true,
+            { allowWrites: true },
         );
 
         expect(result.isError).toBe(true);
