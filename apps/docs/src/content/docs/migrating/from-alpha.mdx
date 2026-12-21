@@ -681,7 +681,10 @@ refusal any more.
 
 **Migration:** code that branched on `TOO_MANY_REQUESTS` to detect a socket's frame budget switches to
 `TOO_MANY_FRAMES`. `isRateLimitedError` matches both codes, so UI that only says "slow down" needs no change. Upgrade
-the shard and the clients together: a client from before this change does not re-send a `TOO_MANY_FRAMES` refusal.
+the shard and the clients together, because the two kinds of old client fail differently against a new shard. A
+`@lunora/client` from before this change does not re-send a `TOO_MANY_FRAMES` refusal. A non-JS SDK from before it counts
+only `TOO_MANY_REQUESTS` toward its five-retry bound but re-sends any refusal that carries a retry hint, so it keeps
+re-sending a refused subscription or shape past five, and the shard counts each attempt against the socket's budget.
 
 ### The non-JS SDKs: a refused shape is re-sent, and a stale write is reported
 
