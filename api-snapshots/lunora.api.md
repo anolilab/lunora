@@ -1069,7 +1069,19 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `ServiceCaller` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `ServiceFetcher` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `ServiceIdentityContext` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `ServiceIdentitySpec` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
@@ -7263,7 +7275,19 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `ServiceCaller` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `ServiceFetcher` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `ServiceIdentityContext` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `ServiceIdentitySpec` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
