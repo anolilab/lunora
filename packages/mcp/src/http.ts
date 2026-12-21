@@ -18,7 +18,7 @@
 import type { McpFetchHandler } from "./serve-stateless";
 import { serveStateless } from "./serve-stateless";
 import type { LunoraMcpServerOptions } from "./server-options";
-import { resolveClient } from "./server-options";
+import { assertClientOptions, resolveClient } from "./server-options";
 
 /** {@link createMcpFetchHandler} options: the server's, plus this transport's body limit. No `elicitWrites`: a stateless request has no session to ask. */
 export interface McpFetchHandlerOptions extends Omit<LunoraMcpServerOptions, "elicitWrites"> {
@@ -36,24 +36,28 @@ export interface McpFetchHandlerOptions extends Omit<LunoraMcpServerOptions, "el
  * invocation constructs a fresh proxy server and serves the request through
  * {@link serveStateless}.
  *
- * The `LunoraClient` is resolved ONCE, here, and shared by every request: it is
+ * The `LunoraAdminClient` is built ONCE, on the first request, and shared by every request: it is
  * the same deployment on each one, and the public-function registry memo in
  * `./tools` is keyed by client identity, so a per-request client would re-fetch
  * that registry on every tool call. A misconfiguration (`url` without `token`)
- * therefore throws when the handler is built rather than on first request,
+ * still throws when the handler is built rather than on first request,
  * which is where `createLunoraMcpServer` already documents reporting it.
  *
- * The server module, and with it `@modelcontextprotocol/sdk`, is `import()`ed on
+ * The server module, and with it `@modelcontextprotocol/sdk` and the client, is `import()`ed on
  * the first request rather than when the handler is built, so a Worker that
- * mounts this handler keeps the SDK out of its startup graph.
+ * mounts this handler keeps both out of its startup graph.
  */
 export const createMcpFetchHandler = (options: McpFetchHandlerOptions): McpFetchHandler => {
-    const client = resolveClient(options);
+    assertClientOptions(options);
+
+    let client: ReturnType<typeof resolveClient> | undefined;
 
     return async (request: Request): Promise<Response> => {
         const { createLunoraMcpServer } = await import("./server");
 
-        return await serveStateless(await createLunoraMcpServer({ ...options, client }), request, {
+        client ??= resolveClient(options);
+
+        return await serveStateless(await createLunoraMcpServer({ ...options, client: await client }), request, {
             maxRequestBytes: options.maxRequestBytes,
         });
     };

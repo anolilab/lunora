@@ -1,5 +1,4 @@
-import type { FunctionReference } from "@lunora/client";
-import { LunoraClient } from "@lunora/client";
+import type { FunctionReference, LunoraClient } from "@lunora/client";
 // eslint-disable-next-line sonarjs/deprecation -- the low-level `Server` is the sanctioned choice here, as in `./server`: plain JSON Schema tools with no per-tool zod.
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
@@ -359,7 +358,7 @@ interface ClientLease {
  * client and the WebSocket one, because a stream authenticates through the latter.
  * `release` closes every cached client, which ends any stream socket they opened.
  */
-const clientFor = (options: FunctionMcpServerOptions): { acquire: () => ClientLease | undefined; release: () => void } => {
+const clientFor = (options: FunctionMcpServerOptions): { acquire: () => Promise<ClientLease | undefined>; release: () => void } => {
     let current: ClientEntry | undefined;
     // Clients replaced or dropped while calls still use them. Each closes once its last call ends.
     const retiring = new Set<ClientEntry>();
@@ -392,7 +391,9 @@ const clientFor = (options: FunctionMcpServerOptions): { acquire: () => ClientLe
         }
     };
 
-    const acquire = (): ClientLease | undefined => {
+    let clientModule: Promise<typeof import("@lunora/client")> | undefined;
+
+    const acquire = async (): Promise<ClientLease | undefined> => {
         const url = typeof options.url === "function" ? options.url() : options.url;
 
         // A URL that returns later gets a fresh client, even when it is the same string.
@@ -402,10 +403,16 @@ const clientFor = (options: FunctionMcpServerOptions): { acquire: () => ClientLe
             return undefined;
         }
 
+        // Loaded on the first call, not at module scope, so a Worker that mounts this server keeps the client out of
+        // its startup graph. Everything below the await is synchronous, so two first calls cannot each build one.
+        clientModule ??= import("@lunora/client");
+
+        const { LunoraClient: Client } = await clientModule;
+
         if (current?.url !== url) {
             retireCurrent();
 
-            const client = new LunoraClient({ fetch: options.fetch, url, WebSocket: options.WebSocket });
+            const client = new Client({ fetch: options.fetch, url, WebSocket: options.WebSocket });
 
             if (options.token !== undefined) {
                 // A static credential the server holds for its calls: the identity is the holder's, not a user's.
@@ -505,7 +512,7 @@ const createFunctionMcpServer = async (options: FunctionMcpServerOptions): Promi
         let lease: ClientLease | undefined;
 
         try {
-            lease = acquire();
+            lease = await acquire();
         } catch (error: unknown) {
             // A URL resolver that throws is a failed call, not a failed request.
             return errorFromThrown(error);
