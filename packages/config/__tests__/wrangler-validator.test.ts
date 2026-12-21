@@ -993,6 +993,62 @@ describe("wrangler-validator", () => {
             expect(result.wranglerPath).toBe(join(workdir, "wrangler.jsonc"));
         });
 
+        describe("an assets directory that is the project root", () => {
+            const ASSETS_ROOT_RE = /assets\.directory ".*" is the project root or contains it/u;
+
+            const assetsErrors = (directory: string, configDirectory = workdir): string[] => {
+                mkdirSync(configDirectory, { recursive: true });
+                writeFileSync(
+                    join(configDirectory, "wrangler.jsonc"),
+                    `{ "name": "x", "compatibility_date": "2026-04-07", "assets": { "directory": ${JSON.stringify(directory)} } }\n`,
+                    "utf8",
+                );
+
+                return validateWranglerProject({ configPath: join(configDirectory, "wrangler.jsonc"), projectRoot: workdir }).report.errors.filter((error) =>
+                    error.startsWith("assets.directory"),
+                );
+            };
+
+            it.each([".", "./", "dist/.."])("refuses %j, which resolves to the config's own directory", (directory) => {
+                expect.assertions(1);
+
+                expect(assetsErrors(directory).join("\n")).toMatch(ASSETS_ROOT_RE);
+            });
+
+            it("refuses a parent of the project, reached from a config in a subdirectory", () => {
+                expect.assertions(1);
+
+                expect(assetsErrors("..", join(workdir, "deploy")).join("\n")).toMatch(ASSETS_ROOT_RE);
+            });
+
+            it("refuses an absolute path to the project", () => {
+                expect.assertions(1);
+
+                expect(assetsErrors(workdir).join("\n")).toMatch(ASSETS_ROOT_RE);
+            });
+
+            it("refuses a symlink that points at the project", () => {
+                expect.assertions(1);
+
+                mkdirSync(join(workdir, "app"));
+                symlinkSync(workdir, join(workdir, "app", "out"), "dir");
+
+                expect(assetsErrors("./out", join(workdir, "app")).join("\n")).toMatch(ASSETS_ROOT_RE);
+            });
+
+            it("accepts a config kept inside its own output directory, which is not the project root", () => {
+                expect.assertions(1);
+
+                expect(assetsErrors(".", join(workdir, "dist"))).toStrictEqual([]);
+            });
+
+            it.each(["./dist/client", "dist", "../shared-assets", "..sibling"])("accepts %j, a directory beside or below the project", (directory) => {
+                expect.assertions(1);
+
+                expect(assetsErrors(directory, join(workdir, "app"))).toStrictEqual([]);
+            });
+        });
+
         describe("a configPath naming the config the worker runs", () => {
             it("validates that config, not the default one beside it", () => {
                 expect.assertions(3);

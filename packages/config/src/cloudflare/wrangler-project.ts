@@ -4,10 +4,11 @@
  * export.
  */
 import { existsSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, resolve } from "node:path";
 
 import canonicalPath from "../canonical-path";
 import type { DiscoveryCache } from "../discovery-cache";
+import isWithinDirectory from "../is-within-directory";
 import type { LocalWorkerEnv } from "../local-worker-env";
 import { activeWranglerEnvironment, resolveLocalWorkerEnv } from "../local-worker-env";
 import join from "../path";
@@ -108,6 +109,32 @@ const namedImageErrors = (entry: WranglerContainerEntry | null | undefined, conf
 
         return [`containers images["${name}"] dockerfile "${dockerfile}" does not exist (resolved relative to ${wranglerPath}); create the Dockerfile`];
     });
+
+/**
+ * Wrangler uploads every file under `assets.directory`: its only built-in skips are `.assetsignore`, `_redirects` and
+ * `_headers`, so a directory that is, or contains, the project publishes `.env`, `.git` and package-manager credentials
+ * to a public URL. No project serves its own root on purpose; the client build output goes in a directory of its own.
+ * Both sides are canonical, so a symlinked assets directory and a project root spelled through a symlink compare as what
+ * they are, and a directory the build has not created yet still resolves through its nearest real ancestor.
+ */
+const collectAssetsRootErrors = (assets: WranglerConfig["assets"], configDirectory: string, projectRoot: string): string[] => {
+    const directory = assets?.directory;
+
+    if (typeof directory !== "string" || directory.length === 0) {
+        return [];
+    }
+
+    const assetsDirectory = canonicalPath(resolve(configDirectory, directory));
+    const root = canonicalPath(projectRoot);
+
+    if (assetsDirectory !== root && !isWithinDirectory(root, assetsDirectory)) {
+        return [];
+    }
+
+    return [
+        `assets.directory "${directory}" is the project root or contains it, so a deploy would publish files such as .env, .git and .npmrc; point it at the client build output (e.g. "./dist/client")`,
+    ];
+};
 
 /**
  * `assets.directory` may legitimately not exist at validation time (before the
@@ -656,9 +683,13 @@ const validateWranglerProject = (options: WranglerProjectValidationOptions): Wra
         }
     }
 
-    // Deliberately outside that guard: it reads the project, and an unresolvable
-    // entry (class-A's virtual `main`) says nothing about the vector bindings.
-    report.errors.push(...collectUnchainedCapabilityErrors(schemaInfo, options.projectRoot));
+    // Deliberately outside that guard: both read the project, and an unresolvable
+    // entry (class-A's virtual `main`) says nothing about the vector bindings or
+    // the assets directory.
+    report.errors.push(
+        ...collectUnchainedCapabilityErrors(schemaInfo, options.projectRoot),
+        ...collectAssetsRootErrors(resolvedWrangler.assets, configDirectory, options.projectRoot),
+    );
 
     report.warnings.push(...collectMissingAssetsWarning(resolvedWrangler.assets, configDirectory));
 
