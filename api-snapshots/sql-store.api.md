@@ -20,6 +20,7 @@ const DEFAULT_QUERY_TIMEOUT_MS = 3e4;
 ```ts
 interface ExportGlobalArgs {
     batchSize?: number;
+    database?: string;
     tables?: ReadonlyArray<string>;
 }
 ```
@@ -40,6 +41,7 @@ interface ExportRow {
 ```ts
 interface FacetGlobalColumnOptions {
     column: string;
+    database?: string;
     filters?: GlobalFilterClause[];
     limit?: number;
     table: string;
@@ -110,6 +112,7 @@ interface ImportError {
 
 ```ts
 interface ImportGlobalArgs {
+    database?: string;
     dryRun?: boolean;
     exec?: SqlCtxExec;
     onConflict?: ImportConflictMode;
@@ -153,6 +156,7 @@ type QueryTimer = (fire: () => void, ms: number) => () => void;
 
 ```ts
 interface ReadGlobalTablePageOptions {
+    database?: string;
     filters?: GlobalFilterClause[];
     limit?: number;
     offset?: number;
@@ -174,8 +178,10 @@ interface SqlCtxDbOptions {
     cdc?: boolean;
     cdcRetentionMs?: number;
     clock?: () => number;
+    crossDatabaseReader?: (table: string, args: CrossShardReadArgs) => Promise<QueryPage>;
     crossShardCounter?: (table: string, args: CrossShardCountArgs) => Promise<number>;
     crossShardReader?: (table: string, args: CrossShardReadArgs) => Promise<QueryPage>;
+    database?: string;
     dialect: SqlDialect;
     exec: SqlCtxExec;
     idGenerator?: () => string;
@@ -294,7 +300,7 @@ interface SqlSearchBackfillResult {
 ### `backfillSqlSearchIndexes` (const)
 
 ```ts
-const backfillSqlSearchIndexes: (exec: SqlCtxExec, schema: SchemaLike, dialect: SqlDialect) => Promise<SqlSearchBackfillResult>;
+const backfillSqlSearchIndexes: (exec: SqlCtxExec, schema: SchemaLike, dialect: SqlDialect, database?: string) => Promise<SqlSearchBackfillResult>;
 ```
 
 ### `createSqlCtxDb` (const)
@@ -336,7 +342,7 @@ const facetSqlGlobalColumn: (exec: SqlCtxExec, schema: SchemaLike, dialect: SqlD
 ### `globalColumnBackfill` (const)
 
 ```ts
-const globalColumnBackfill: (schema: SchemaLike, tableName: string, column: string) => SqlFragment | undefined;
+const globalColumnBackfill: (schema: SchemaLike, tableName: string, column: string, database?: string) => SqlFragment | undefined;
 ```
 
 ### `importSqlGlobalRows` (const)
@@ -348,7 +354,7 @@ const importSqlGlobalRows: (writer: DatabaseWriterLike, schema: SchemaLike, dial
 ### `listSqlGlobalTables` (const)
 
 ```ts
-const listSqlGlobalTables: (exec: SqlCtxExec, schema: SchemaLike, dialect: SqlDialect) => Promise<GlobalTableInfo[]>;
+const listSqlGlobalTables: (exec: SqlCtxExec, schema: SchemaLike, dialect: SqlDialect, database?: string) => Promise<GlobalTableInfo[]>;
 ```
 
 ### `migrateSearchState` (const)
@@ -360,7 +366,7 @@ const migrateSearchState: (exec: SqlCtxExec, dialect: SqlDialect) => Promise<voi
 ### `prepareGlobalImportRow` (const)
 
 ```ts
-const prepareGlobalImportRow: (schema: SchemaLike, row: ExportRow, line: number) => PreparedRow;
+const prepareGlobalImportRow: (schema: SchemaLike, row: ExportRow, line: number, database?: string) => PreparedRow;
 ```
 
 ### `readSqlCdcChangedTables` (const)
@@ -405,7 +411,7 @@ const readSqlGlobalTablePage: (exec: SqlCtxExec, schema: SchemaLike, dialect: Sq
 ### `runSqlAggregateMigrations` (const)
 
 ```ts
-const runSqlAggregateMigrations: (exec: SqlCtxExec, schema: SchemaLike, dialect: SqlDialect) => Promise<void>;
+const runSqlAggregateMigrations: (exec: SqlCtxExec, schema: SchemaLike, dialect: SqlDialect, database?: string) => Promise<void>;
 ```
 
 ### `runSqlCdcMigration` (const)
@@ -417,31 +423,31 @@ const runSqlCdcMigration: (exec: SqlCtxExec, dialect: SqlDialect) => Promise<voi
 ### `runSqlGlobalTableMigrations` (const)
 
 ```ts
-const runSqlGlobalTableMigrations: (exec: SqlCtxExec, schema: SchemaLike, dialect: SqlDialect) => Promise<void>;
+const runSqlGlobalTableMigrations: (exec: SqlCtxExec, schema: SchemaLike, dialect: SqlDialect, database?: string) => Promise<void>;
 ```
 
 ### `runSqlGlobalTableMigrationsOnce` (const)
 
 ```ts
-const runSqlGlobalTableMigrationsOnce: (scope: object, exec: SqlCtxExec, schema: SchemaLike, dialect: SqlDialect) => Promise<void>;
+const runSqlGlobalTableMigrationsOnce: (scope: object, exec: SqlCtxExec, schema: SchemaLike, dialect: SqlDialect, database?: string) => Promise<void>;
 ```
 
 ### `runSqlRankMigrations` (const)
 
 ```ts
-const runSqlRankMigrations: (exec: SqlCtxExec, schema: SchemaLike, dialect: SqlDialect) => Promise<void>;
+const runSqlRankMigrations: (exec: SqlCtxExec, schema: SchemaLike, dialect: SqlDialect, database?: string) => Promise<void>;
 ```
 
 ### `runSqlSearchMigrations` (const)
 
 ```ts
-const runSqlSearchMigrations: (exec: SqlCtxExec, schema: SchemaLike, dialect: SqlDialect) => Promise<void>;
+const runSqlSearchMigrations: (exec: SqlCtxExec, schema: SchemaLike, dialect: SqlDialect, database?: string) => Promise<void>;
 ```
 
 ### `selectGlobalTables` (const)
 
 ```ts
-const selectGlobalTables: (schema: SchemaLike, requested?: ReadonlyArray<string>) => string[];
+const selectGlobalTables: (schema: SchemaLike, requested?: ReadonlyArray<string>, database?: string) => string[];
 ```
 
 ### `sqliteDecode` (const)

@@ -15,7 +15,7 @@
 
 import { LunoraError } from "@lunora/errors";
 import type { RankIndexDefinitionLike, SchemaLike } from "@lunora/shard-engine";
-import { aggregateTableName, rankTableName, sortColumnName } from "@lunora/shard-engine";
+import { aggregateTableName, DEFAULT_GLOBAL_DATABASE, holdsGlobalRows, rankTableName, sortColumnName } from "@lunora/shard-engine";
 import type { SQL } from "drizzle-orm";
 import { sql } from "drizzle-orm";
 
@@ -1049,11 +1049,17 @@ const legacyRewrites = (tableName: string, definition: SchemaLike["tables"][stri
  * awaited round trip, and later statements read what earlier ones created. Kept as the fallback for an exec with no `batch`
  * and for any table the batched planner will not handle (drift that needs an ALTER, a changed index, an unfinished rewrite).
  */
-const provisionGlobalTablesSequentially = async (exec: SqlCtxExec, schema: SchemaLike, dialect: SqlDialect, only?: ReadonlySet<string>): Promise<void> => {
+const provisionGlobalTablesSequentially = async (
+    exec: SqlCtxExec,
+    schema: SchemaLike,
+    dialect: SqlDialect,
+    database: string = DEFAULT_GLOBAL_DATABASE,
+    only?: ReadonlySet<string>,
+): Promise<void> => {
     let ledgerReady = false;
 
     for (const [tableName, definition] of Object.entries(schema.tables)) {
-        if (definition.shardMode?.kind !== "global" || (only !== undefined && !only.has(tableName))) {
+        if (!holdsGlobalRows(definition, database) || (only !== undefined && !only.has(tableName))) {
             continue;
         }
 
@@ -1065,7 +1071,7 @@ const provisionGlobalTablesSequentially = async (exec: SqlCtxExec, schema: Schem
                 exec,
                 dialect,
                 Object.entries(schema.tables)
-                    .filter(([, other]) => other.shardMode?.kind === "global")
+                    .filter(([, other]) => holdsGlobalRows(other, database))
                     .map(([name]) => name),
             );
         }
@@ -1087,8 +1093,7 @@ const provisionGlobalTablesSequentially = async (exec: SqlCtxExec, schema: Schem
  * writes to and nothing ever reads. Same rule, same reasoning, as
  * `globalSearchIndexes`.
  */
-const companionsBelongHere = (definition: SchemaLike["tables"][string]): boolean =>
-    definition.shardMode === undefined || definition.shardMode.kind === "global";
+const companionsBelongHere = (definition: SchemaLike["tables"][string], database: string): boolean => holdsGlobalRows(definition, database, true);
 
 /**
  * Materialize the `__agg_<index>` companion tables for every declared
@@ -1099,13 +1104,18 @@ const companionsBelongHere = (definition: SchemaLike["tables"][string]): boolean
  *
  * Idempotent (`CREATE TABLE IF NOT EXISTS`).
  */
-const runSqlAggregateMigrations = async (exec: SqlCtxExec, schema: SchemaLike, dialect: SqlDialect): Promise<void> => {
+const runSqlAggregateMigrations = async (
+    exec: SqlCtxExec,
+    schema: SchemaLike,
+    dialect: SqlDialect,
+    database: string = DEFAULT_GLOBAL_DATABASE,
+): Promise<void> => {
     const { integer, key, real } = dialect.companionTypes;
 
     for (const [tableName, definition] of Object.entries(schema.tables)) {
         const indexes = definition.aggregateIndexes;
 
-        if (!indexes || indexes.length === 0 || !companionsBelongHere(definition)) {
+        if (!indexes || indexes.length === 0 || !companionsBelongHere(definition, database)) {
             continue;
         }
 
@@ -1216,13 +1226,13 @@ const dropRankCompanionIfColumnsChanged = async (
  *
  * Idempotent (`CREATE TABLE IF NOT EXISTS` + `createIndexIfNotExists`).
  */
-const runSqlRankMigrations = async (exec: SqlCtxExec, schema: SchemaLike, dialect: SqlDialect): Promise<void> => {
+const runSqlRankMigrations = async (exec: SqlCtxExec, schema: SchemaLike, dialect: SqlDialect, database: string = DEFAULT_GLOBAL_DATABASE): Promise<void> => {
     const { key } = dialect.companionTypes;
 
     for (const [tableName, definition] of Object.entries(schema.tables)) {
         const indexes = definition.rankIndexes;
 
-        if (!indexes || indexes.length === 0 || !companionsBelongHere(definition)) {
+        if (!indexes || indexes.length === 0 || !companionsBelongHere(definition, database)) {
             continue;
         }
 

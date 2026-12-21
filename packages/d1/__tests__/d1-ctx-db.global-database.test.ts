@@ -1,0 +1,135 @@
+import type { ColumnMetaLike, SchemaLike, ValidatorLike } from "@lunora/shard-engine";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { exportGlobalRows } from "../src/admin-export-import";
+import { createD1CtxDb as createD1ContextDatabase, runD1GlobalTableMigrations } from "../src/d1-ctx-db";
+import { listGlobalTables } from "../src/introspect";
+import { createD1Exec } from "./_helpers/node-sqlite-d1";
+
+/**
+ * A D1 writer holds one `.global()` database. A schema may spread its tables over several, so every scan the writer
+ * makes (provisioning, listing, export) covers only the tables whose `shardMode.database` is the writer's own, and a
+ * relation into a sibling database reads through `crossDatabaseReader`.
+ */
+const col = (kind: string, column: Partial<ColumnMetaLike> = {}): ValidatorLike => {
+    return { _meta: { column: { notNull: true, ...column } }, kind };
+};
+
+const schema: SchemaLike = {
+    tables: {
+        audit_log: { indexes: [], shape: { note: col("string") }, shardMode: { database: "audit", kind: "global" } },
+        events: { indexes: [], shape: { name: col("string") }, shardMode: { kind: "root" } },
+        users: {
+            indexes: [],
+            relationMap: { trail: { field: "trailId", kind: "one", references: "_id", table: "audit_log" } },
+            shape: { name: col("string"), trailId: col("string", { notNull: false }) },
+            shardMode: { kind: "global" },
+        },
+    },
+};
+
+type Harness = ReturnType<typeof createD1Exec>;
+
+let primary: Harness;
+let audit: Harness;
+
+const tablesOf = async (harness: Harness): Promise<string[]> => {
+    const rows = await harness.exec.all(String.raw`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\_\_%' ESCAPE '\' ORDER BY name`, []);
+
+    return rows.map((row) => String(row["name"]));
+};
+
+describe("a d1 writer over one of several global databases", () => {
+    beforeEach(() => {
+        primary = createD1Exec();
+        audit = createD1Exec();
+    });
+
+    afterEach(() => {
+        primary.close();
+        audit.close();
+    });
+
+    it("provisions only its own database's tables", async () => {
+        expect.assertions(2);
+
+        await runD1GlobalTableMigrations(primary.exec, schema);
+        await runD1GlobalTableMigrations(audit.exec, schema, "audit");
+
+        await expect(tablesOf(primary)).resolves.toStrictEqual(["users"]);
+        await expect(tablesOf(audit)).resolves.toStrictEqual(["audit_log"]);
+    });
+
+    it("provisions lazily, on first use, only its own database's tables", async () => {
+        expect.assertions(2);
+
+        const auditWriter = createD1ContextDatabase({ database: "audit", exec: audit.exec, schema });
+        const userWriter = createD1ContextDatabase({ exec: primary.exec, schema });
+
+        await auditWriter.insert("audit_log", { note: "created" });
+        await userWriter.insert("users", { name: "ada" });
+
+        await expect(tablesOf(audit)).resolves.toStrictEqual(["audit_log"]);
+        await expect(tablesOf(primary)).resolves.toStrictEqual(["users"]);
+    });
+
+    it("lists and exports only its own database's tables", async () => {
+        expect.assertions(2);
+
+        const auditWriter = createD1ContextDatabase({ database: "audit", exec: audit.exec, schema });
+
+        await auditWriter.insert("audit_log", { note: "created" });
+
+        const listed = await listGlobalTables(audit.exec, schema, "audit");
+
+        expect(listed.map((table) => table.name)).toStrictEqual(["audit_log"]);
+
+        const exported: string[] = [];
+
+        for await (const row of exportGlobalRows(audit.exec, schema, { database: "audit" })) {
+            exported.push(row.table);
+        }
+
+        expect(exported).toStrictEqual(["audit_log"]);
+    });
+
+    it("answers a by-id read of a table in a sibling database as absent", async () => {
+        expect.assertions(1);
+
+        const writer = createD1ContextDatabase({ exec: primary.exec, schema });
+
+        await expect(writer.get("audit_log", "any-id")).resolves.toBeNull();
+    });
+
+    it("loads a relation into a sibling database through the injected crossDatabaseReader", async () => {
+        expect.assertions(2);
+
+        const reads: string[] = [];
+        const writer = createD1ContextDatabase({
+            crossDatabaseReader: async (table) => {
+                reads.push(table);
+
+                return { continueCursor: null, isDone: true, page: [{ _id: "t1", note: "from the audit database" }] };
+            },
+            exec: primary.exec,
+            schema,
+        });
+
+        await writer.insert("users", { _id: "u1", name: "ada", trailId: "t1" }, { allowExplicitId: true });
+
+        const { page } = await writer.findMany("users", { with: { trail: true } });
+
+        expect(reads).toStrictEqual(["audit_log"]);
+        expect(page[0]).toMatchObject({ _id: "u1", trail: { _id: "t1", note: "from the audit database" } });
+    });
+
+    it("refuses to load a relation into a sibling database when no reader is wired", async () => {
+        expect.assertions(1);
+
+        const writer = createD1ContextDatabase({ exec: primary.exec, schema });
+
+        await writer.insert("users", { _id: "u1", name: "ada", trailId: "t1" }, { allowExplicitId: true });
+
+        await expect(writer.findMany("users", { with: { trail: true } })).rejects.toThrow(/cross-database relation/u);
+    });
+});

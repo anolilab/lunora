@@ -24,7 +24,7 @@
 
 import { LunoraError } from "@lunora/errors";
 import type { SchemaLike } from "@lunora/shard-engine";
-import { isInternalTableName } from "@lunora/shard-engine";
+import { DEFAULT_GLOBAL_DATABASE, isInternalTableName } from "@lunora/shard-engine";
 import { encodeWire, needsWireEncoding } from "@lunora/wire";
 import type { SQL } from "drizzle-orm";
 import { sql } from "drizzle-orm";
@@ -82,6 +82,8 @@ interface GlobalFilterClause {
 }
 
 interface ReadGlobalTablePageOptions {
+    /** The database the exec holds; the default database when omitted. */
+    database?: string;
     filters?: GlobalFilterClause[];
     limit?: number;
     offset?: number;
@@ -98,6 +100,9 @@ interface ReadGlobalTablePageOptions {
  */
 interface FacetGlobalColumnOptions {
     column: string;
+
+    /** The database the exec holds; the default database when omitted. */
+    database?: string;
     filters?: GlobalFilterClause[];
     limit?: number;
     table: string;
@@ -283,8 +288,14 @@ const listTableNames = async (exec: SqlContextExec, dialect: SqlDialect): Promis
  * assert `table` is in the live browsable-table list (typed 404 otherwise) so a
  * caller-supplied name can never reach an interpolated identifier.
  */
-const assertBrowsableTable = async (exec: SqlContextExec, dialect: SqlDialect, schema: SchemaLike, table: string): Promise<void> => {
-    await runSqlGlobalTableMigrations(exec, schema, dialect);
+const assertBrowsableTable = async (
+    exec: SqlContextExec,
+    dialect: SqlDialect,
+    schema: SchemaLike,
+    table: string,
+    database: string | undefined,
+): Promise<void> => {
+    await runSqlGlobalTableMigrations(exec, schema, dialect, database);
 
     const tableNames = await listTableNames(exec, dialect);
 
@@ -531,8 +542,13 @@ const resolveReferences = async (exec: SqlContextExec, dialect: SqlDialect, sche
  * both the schema's `.global()` tables (provisioned first) and external tables
  * (auth, etc.); internal/companion tables are excluded.
  */
-const listSqlGlobalTables = async (exec: SqlContextExec, schema: SchemaLike, dialect: SqlDialect): Promise<GlobalTableInfo[]> => {
-    await runSqlGlobalTableMigrations(exec, schema, dialect);
+const listSqlGlobalTables = async (
+    exec: SqlContextExec,
+    schema: SchemaLike,
+    dialect: SqlDialect,
+    database: string = DEFAULT_GLOBAL_DATABASE,
+): Promise<GlobalTableInfo[]> => {
+    await runSqlGlobalTableMigrations(exec, schema, dialect, database);
 
     const names = await listTableNames(exec, dialect);
 
@@ -615,7 +631,7 @@ const readSqlGlobalTablePage = async (
 ): Promise<GlobalTablePage> => {
     const { table } = options;
 
-    await assertBrowsableTable(exec, dialect, schema, table);
+    await assertBrowsableTable(exec, dialect, schema, table, options.database);
 
     const limit = pagingBound(options.limit, DEFAULT_PAGE_SIZE, 1, MAX_PAGE_SIZE);
     const offset = pagingBound(options.offset, 0, 0, Number.MAX_SAFE_INTEGER);
@@ -681,7 +697,7 @@ const facetSqlGlobalColumn = async (
 ): Promise<GlobalFacetResult> => {
     const { column, table } = options;
 
-    await assertBrowsableTable(exec, dialect, schema, table);
+    await assertBrowsableTable(exec, dialect, schema, table, options.database);
 
     const { columns } = await resolveColumns(exec, dialect, schema, table);
 

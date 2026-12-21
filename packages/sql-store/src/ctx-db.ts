@@ -78,13 +78,16 @@ import {
     CountRlsUnsupportedError,
     CURSOR_PREFIX,
     cursorBelowRetainedFloor,
+    DEFAULT_GLOBAL_DATABASE,
     describeRelationWrites,
     encodeAggregateKey,
     encodePartitionKey,
     fanOutScalarCounts,
     findManyPage,
     foldAggregateTally,
+    globalDatabaseOf,
     hasTrigger,
+    holdsGlobalRows,
     isPushableWhere,
     matchesRankStaticWhere,
     matchesStaticWhere,
@@ -306,6 +309,13 @@ interface SqlCtxDbOptions {
     clock?: () => number;
 
     /**
+     * Reader for a relation target that lives in a sibling `.global()` database, the way
+     * `crossShardReader` is for a shard-local one. The hop is one routed read, so it takes the
+     * same JSON-shaped args (RLS filters as data). Absent it, loading such a relation throws a "not supported" error.
+     */
+    crossDatabaseReader?: (table: string, args: CrossShardReadArgs) => Promise<QueryPage>;
+
+    /**
      * Cross-shard counter for **reverse cross-backend relations** — the `_count`
      * mirror of the `crossShardReader` option below, and like it takes the RLS filters as data.
      */
@@ -333,6 +343,12 @@ interface SqlCtxDbOptions {
      * `@lunora/d1` passes its `sqliteDialect`; the PlanetScale/Hyperdrive backend
      * passes its Postgres/MySQL dialect. Required — the core is engine-blind.
      */
+
+    /**
+     * The `.global()` database this writer holds, by name. It provisions, lists and serves only the tables whose
+     * `shardMode.database` is this one; the default database when omitted.
+     */
+    database?: string;
     dialect: SqlDialect;
     exec: SqlCtxExec;
     idGenerator?: () => string;
@@ -462,9 +478,6 @@ const applyOnUpdate = (
         }
     }
 };
-
-/** Whether rows of this table live in the `.global()` store (a schema authored before the `.global()` flag leaves `shardMode` unset and counts). */
-const holdsGlobalRows = (definition: TableDefinitionLike): boolean => definition.shardMode === undefined || definition.shardMode.kind === "global";
 
 /** Coerce a SQL aggregate scalar into `GroupByEntry.value` (`number | null`). */
 // eslint-disable-next-line unicorn/no-null -- GroupByEntry.value / AggregateResult are `number | null`; an empty reduction is null.
@@ -1867,7 +1880,8 @@ const pathAwareInList = (engine: "mysql" | "postgres") => {
 };
 
 const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
-    const { crossShardCounter, crossShardReader, maxRelationKeys, schema } = options;
+    const { crossDatabaseReader, crossShardCounter, crossShardReader, maxRelationKeys, schema } = options;
+    const database = options.database ?? DEFAULT_GLOBAL_DATABASE;
     const exec = withQueryTimeout(options.exec, options.queryTimeoutMs ?? DEFAULT_QUERY_TIMEOUT_MS, options.queryTimer);
     // The row a write is about to change is read from the primary: `exec` is a D1 session that may
     // be served by a replica that has not seen a recent insert, and a write seeded from it treats a
@@ -2106,13 +2120,13 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             // migration below also indexes a page of existing rows, so it keeps the deadline.
             const ddl = options.exec;
 
-            await runSqlGlobalTableMigrationsOnce(provisionScope, ddl, schema, dialect);
-            await runSqlAggregateMigrations(ddl, schema, dialect);
-            await runSqlRankMigrations(ddl, schema, dialect);
+            await runSqlGlobalTableMigrationsOnce(provisionScope, ddl, schema, dialect, database);
+            await runSqlAggregateMigrations(ddl, schema, dialect, database);
+            await runSqlRankMigrations(ddl, schema, dialect, database);
             // The search companions record their backfill progress, so the state
             // table has to exist before the first page runs.
             await migrateSearchState(ddl, dialect);
-            await runSqlSearchMigrations(exec, schema, dialect);
+            await runSqlSearchMigrations(exec, schema, dialect, database);
 
             if (cdcEnabled) {
                 await runSqlCdcMigration(ddl, dialect);
@@ -2155,7 +2169,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
 
         const pinned = schema.tables[table];
 
-        return pinned !== undefined && holdsGlobalRows(pinned) ? table : undefined;
+        return pinned !== undefined && holdsGlobalRows(pinned, database, true) ? table : undefined;
     };
 
     // Per-companion backfill state, shared across the ctx-dbs of one
@@ -3628,6 +3642,20 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
         return kind === "shardBy" || kind === "root";
     };
 
+    /** Is `childTable` a `.global()` table of a sibling database, one this writer's own connection cannot read? */
+    const isSiblingDatabaseTarget = (childTable: string): boolean => {
+        const definition = schema.tables[childTable];
+
+        return definition?.shardMode?.kind === "global" && globalDatabaseOf(definition) !== database;
+    };
+
+    const crossDatabaseUnsupported = (childTable: string): never => {
+        throw new LunoraError(
+            "INTERNAL",
+            `cross-database relation: the global database '${database}' cannot load '${childTable}' from another database — wire a cross-database reader to support it`,
+        );
+    };
+
     const crossBackendUnsupported = (childTable: string): never => {
         throw new LunoraError(
             "INTERNAL",
@@ -3684,6 +3712,10 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
     // nested `with` load). Mutually recursive with `writer`, so it reads
     // `writer` at call time.
     const relationPredicateFetcher: DatabaseWriterLike["findMany"] = (childTable, childArgs) => {
+        if (isSiblingDatabaseTarget(childTable)) {
+            return crossDatabaseReader ? crossDatabaseReader(childTable, toCrossShardArgs(childTable, childArgs)) : crossDatabaseUnsupported(childTable);
+        }
+
         if (!isShardLocalTarget(childTable)) {
             // eslint-disable-next-line @typescript-eslint/no-use-before-define -- lazy closure read of post-construction `writer`
             return writer.findMany(childTable, childArgs);
@@ -4775,8 +4807,8 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
                 throw new LunoraError("BAD_REQUEST", `ctx.db.get(table, id): "${table}" is not a table in this schema`);
             }
 
-            // Only `.global()` tables are provisioned in D1; a shard-local row never lives here.
-            if (definition.shardMode !== undefined && definition.shardMode.kind !== "global") {
+            // Only this database's `.global()` tables are provisioned here; a shard-local row, or one of a sibling database, never lives here.
+            if (!holdsGlobalRows(definition, database, true)) {
                 // eslint-disable-next-line unicorn/no-null -- writer.get's public return is `doc | null`; an absent row returns null.
                 return null;
             }

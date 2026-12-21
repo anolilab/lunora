@@ -10,6 +10,7 @@
 
 import { toErrorBody } from "@lunora/errors";
 import type { DatabaseWriterLike, ImportConflictMode, SchemaLike } from "@lunora/shard-engine";
+import { DEFAULT_GLOBAL_DATABASE, holdsGlobalRows } from "@lunora/shard-engine";
 import { decodeWire, encodeWire, needsWireEncoding } from "@lunora/wire";
 import type { SQL } from "drizzle-orm";
 import { sql } from "drizzle-orm";
@@ -70,8 +71,8 @@ const DEFAULT_BATCH_SIZE = 200;
  * allowlist. Shard-local tables are skipped here — they're handled by the DO
  * helpers — so callers get a clean separation between the two storage planes.
  */
-const selectGlobalTables = (schema: SchemaLike, requested?: ReadonlyArray<string>): string[] => {
-    const isGlobal = (table: string): boolean => schema.tables[table]?.shardMode?.kind === "global";
+const selectGlobalTables = (schema: SchemaLike, requested?: ReadonlyArray<string>, database: string = DEFAULT_GLOBAL_DATABASE): string[] => {
+    const isGlobal = (table: string): boolean => holdsGlobalRows(schema.tables[table], database);
 
     if (requested && requested.length > 0) {
         return requested.filter((name) => isGlobal(name));
@@ -97,6 +98,9 @@ const encodeExportDocument = (document_: Record<string, unknown>): Record<string
 
 interface ExportGlobalArgs {
     batchSize?: number;
+
+    /** The database the exec holds; the default database when omitted. */
+    database?: string;
     tables?: ReadonlyArray<string>;
 }
 
@@ -122,13 +126,13 @@ const exportSqlGlobalRows = async function* (
     dialect: SqlDialect,
     args: ExportGlobalArgs,
 ): AsyncGenerator<ExportRow, void, undefined> {
-    const tables = selectGlobalTables(schema, args.tables);
+    const tables = selectGlobalTables(schema, args.tables, args.database);
     const batchSize = args.batchSize ?? DEFAULT_BATCH_SIZE;
 
     // Provision the schema's global tables so a never-written table exports as
     // empty rather than throwing `no such table` mid-stream (mirrors the
     // introspector's `ensureGlobalTables`).
-    await runSqlGlobalTableMigrations(exec, schema, dialect);
+    await runSqlGlobalTableMigrations(exec, schema, dialect, args.database);
 
     for (const table of tables) {
         // `selectGlobalTables` only returns tables the schema declares.
@@ -284,6 +288,9 @@ const validateRow = (schema: SchemaLike, table: string, document: Record<string,
 };
 
 interface ImportGlobalArgs {
+    /** The database the writer and exec hold; the default database when omitted. */
+    database?: string;
+
     /**
      * Check the rows and report their shape errors, writing nothing. The conflict
      * probe and the insert are skipped, so an `_id` already in use and a foreign-key
@@ -439,8 +446,8 @@ const heldOwnership = (found: HeldIds, table: string, explicitId: string, line: 
  * Whether any `.global()` table runs user code on a write. A trigger can create or delete rows in a table
  * mid-import, which stales a snapshot taken before the first row.
  */
-const hasGlobalTriggers = (schema: SchemaLike): boolean =>
-    selectGlobalTables(schema).some((table) => Object.keys(schema.tables[table]?.triggerMap ?? {}).length > 0);
+const hasGlobalTriggers = (schema: SchemaLike, database: string | undefined): boolean =>
+    selectGlobalTables(schema, undefined, database).some((table) => Object.keys(schema.tables[table]?.triggerMap ?? {}).length > 0);
 
 type RowOutcome =
     | { committed: boolean; error: ImportError; kind: "error" }
@@ -561,7 +568,7 @@ type PreparedRow = ReadyRow | { kind: "delete"; line: number; row: ExportRow } |
  * validation and the dry-run stop. A row settled here costs no query, which is
  * what lets the ownership probe cover only rows that will really be written.
  */
-const prepareRow = (schema: SchemaLike, dryRun: boolean, row: ExportRow, line: number): PreparedRow => {
+const prepareRow = (schema: SchemaLike, dryRun: boolean, row: ExportRow, line: number, database: string | undefined): PreparedRow => {
     const { doc, table } = row;
 
     // A row with no usable `table` is CORRUPT, not "someone else's" — check it
@@ -577,7 +584,7 @@ const prepareRow = (schema: SchemaLike, dryRun: boolean, row: ExportRow, line: n
 
     // Only process globals here; shard-local rows are someone else's
     // responsibility (the DO importers handle those).
-    if (schema.tables[table]?.shardMode?.kind !== "global") {
+    if (!holdsGlobalRows(schema.tables[table], database ?? DEFAULT_GLOBAL_DATABASE)) {
         return { kind: "settled", outcome: { kind: "skip" } };
     }
 
@@ -743,6 +750,7 @@ const probeBatch = async (
     dialect: SqlDialect,
     prepared: ReadonlyArray<PreparedRow>,
     batched: boolean,
+    database: string | undefined,
 ): Promise<HeldIds | undefined> => {
     const idsByTable = new Map<string, Set<string>>();
 
@@ -760,7 +768,7 @@ const probeBatch = async (
     }
 
     try {
-        await runSqlGlobalTableMigrations(exec, schema, dialect);
+        await runSqlGlobalTableMigrations(exec, schema, dialect, database);
     } catch (error: unknown) {
         const { body } = toErrorBody(error, { fallbackCode: "PROBE_FAILED" });
 
@@ -810,14 +818,14 @@ const importSqlGlobalRows = async (writer: DatabaseWriterLike, schema: SchemaLik
         // (see `ExportRow.line`) — the position-derived `line` above assumes a
         // contiguous run starting at `startLine`, which interspersed global
         // rows (shard-local rows filtered out upstream) violate.
-        return prepareRow(schema, args.dryRun === true, row, row.line ?? line);
+        return prepareRow(schema, args.dryRun === true, row, row.line ?? line, args.database);
     });
     const source: OwnershipSource = {};
 
     // The probe reads the rows' tables, so each must exist first. A dry run touches no table. A schema whose writes
     // can run user code is probed per row instead of from a snapshot (see `probeHeldIds`).
     if (args.exec && args.dryRun !== true) {
-        source.snapshot = await probeBatch(args.exec, schema, dialect, prepared, !hasGlobalTriggers(schema));
+        source.snapshot = await probeBatch(args.exec, schema, dialect, prepared, !hasGlobalTriggers(schema, args.database), args.database);
     }
 
     for (const entry of prepared) {
@@ -865,7 +873,8 @@ const importSqlGlobalRows = async (writer: DatabaseWriterLike, schema: SchemaLik
  * stages is refused exactly when an ordinary import would refuse it. `ready` carries the decoded document; a row
  * of a shard-local table settles as `skip`, and a malformed one as an `error` outcome.
  */
-const prepareGlobalImportRow = (schema: SchemaLike, row: ExportRow, line: number): PreparedRow => prepareRow(schema, false, row, line);
+const prepareGlobalImportRow = (schema: SchemaLike, row: ExportRow, line: number, database?: string): PreparedRow =>
+    prepareRow(schema, false, row, line, database);
 
 export { exportSqlGlobalRows, importSqlGlobalRows, prepareGlobalImportRow, selectGlobalTables };
 export type { ExportGlobalArgs, ExportRow, ImportError, ImportGlobalArgs, ImportResult, PreparedRow as PreparedGlobalImportRow };

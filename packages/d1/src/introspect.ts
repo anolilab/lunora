@@ -4,13 +4,15 @@
  * {@link sqliteDialect} injected.
  */
 import type { SchemaLike } from "@lunora/shard-engine";
+import { DEFAULT_GLOBAL_DATABASE } from "@lunora/shard-engine";
 import type { FacetGlobalColumnOptions, GlobalFacetResult, GlobalTableInfo, GlobalTablePage, ReadGlobalTablePageOptions, SqlCtxExec } from "@lunora/sql-store";
 import { facetSqlGlobalColumn, listSqlGlobalTables, readSqlGlobalTablePage } from "@lunora/sql-store";
 
 import sqliteDialect from "./sqlite-dialect";
 
 /** Every browsable D1 table with its row count (schema `.global()` tables provisioned first). */
-const listGlobalTables = (exec: SqlCtxExec, schema: SchemaLike): Promise<GlobalTableInfo[]> => listSqlGlobalTables(exec, schema, sqliteDialect);
+const listGlobalTables = (exec: SqlCtxExec, schema: SchemaLike, database: string = DEFAULT_GLOBAL_DATABASE): Promise<GlobalTableInfo[]> =>
+    listSqlGlobalTables(exec, schema, sqliteDialect, database);
 
 /** One page of a D1 table's rows, eq-filtered. */
 const readGlobalTablePage = (exec: SqlCtxExec, schema: SchemaLike, options: ReadGlobalTablePageOptions): Promise<GlobalTablePage> =>

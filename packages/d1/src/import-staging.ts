@@ -21,6 +21,7 @@
  */
 import { toErrorBody } from "@lunora/errors";
 import type { DatabaseWriterLike, SchemaLike } from "@lunora/shard-engine";
+import { DEFAULT_GLOBAL_DATABASE, holdsGlobalRows } from "@lunora/shard-engine";
 import type { ExportRow, ImportError } from "@lunora/sql-store";
 import { prepareGlobalImportRow } from "@lunora/sql-store";
 import { decodeWire, encodeWire } from "@lunora/wire";
@@ -64,7 +65,7 @@ interface ReplaceRow {
  */
 const prepareReplaceRows = (
     schema: SchemaLike,
-    args: { rows: ReadonlyArray<ExportRow>; startLine?: number },
+    args: { database?: string; rows: ReadonlyArray<ExportRow>; startLine?: number },
     scope: ReadonlySet<string>,
 ): { errors: ImportError[]; ready: ReplaceRow[] } => {
     const errors: ImportError[] = [];
@@ -81,7 +82,7 @@ const prepareReplaceRows = (
             continue;
         }
 
-        const prepared = prepareGlobalImportRow(schema, row, effectiveLine);
+        const prepared = prepareGlobalImportRow(schema, row, effectiveLine, args.database);
 
         if (prepared.kind === "settled") {
             if (prepared.outcome.kind === "error") {
@@ -217,6 +218,9 @@ const readSession = async (exec: D1Exec, session: string, generation: string): P
 };
 
 interface StageGlobalArgs {
+    /** The database the exec and writer hold; the default database when omitted. */
+    database?: string;
+
     /** The session's generation (see `@lunora/shard-engine`'s `import-staging`): rows of another one are refused. */
     generation: string;
     rows: ReadonlyArray<ExportRow>;
@@ -244,7 +248,7 @@ const stageGlobalRows = async (
         throw new GlobalImportStagingError("IMPORT_SESSION_COMMITTED", `import session "${args.session}" is already committed`);
     }
 
-    const scope = new Set(args.tables.filter((table) => schema.tables[table]?.shardMode?.kind === "global"));
+    const scope = new Set(args.tables.filter((table) => holdsGlobalRows(schema.tables[table], args.database ?? DEFAULT_GLOBAL_DATABASE)));
     const { errors, ready } = prepareReplaceRows(schema, args, scope);
 
     if (errors.length > 0) {
@@ -365,7 +369,7 @@ const commitStagedGlobalRows = async (
     writer: DatabaseWriterLike,
     exec: D1Exec,
     schema: SchemaLike,
-    args: { generation: string; session: string; staged: boolean; tables: ReadonlyArray<string> },
+    args: { database?: string; generation: string; session: string; staged: boolean; tables: ReadonlyArray<string> },
     now: number = Date.now(),
 ): Promise<StagedCommitResult> => {
     await sweep(exec, now);
@@ -395,7 +399,7 @@ const commitStagedGlobalRows = async (
 
     const deleted: Record<string, number> = {};
 
-    for (const table of args.tables.filter((name) => schema.tables[name]?.shardMode?.kind === "global")) {
+    for (const table of args.tables.filter((name) => holdsGlobalRows(schema.tables[name], args.database ?? DEFAULT_GLOBAL_DATABASE))) {
         // A sweep drops all of a session's rows at once, so a session that staged any and now holds none was swept:
         // pruning against the empty stage would delete every row of the table. A table it staged no row for is meant
         // to end empty, and is told apart by the session still holding rows of its other tables.
