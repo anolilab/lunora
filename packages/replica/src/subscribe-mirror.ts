@@ -106,11 +106,14 @@ const createMirrorFrameSink = (mirror: LocalMirror, functionRef: { __lunoraRef: 
     // live sink wrote are not: another argument set of the same function shares the table, so seeding a second sink from
     // them would have its first frame delete the first one's. The seed is therefore the table's, not a sink's: the first
     // sink to apply a frame takes it, even when the sink that read it has stopped, and it is dropped with the last sink.
+    // Keyed on the folded name: SQLite takes `fn_Todos` and `fn_todos` for one table, so their sinks share its record, and
+    // neither seeds from, and then reconciles away, the rows the other wrote.
     const tables = sinksByMirror.get(mirror) ?? new Map<string, TableSinks>();
-    const shared = tables.get(tableName) ?? { live: 0, seed: undefined };
+    const registryKey = foldTableName(tableName);
+    const shared = tables.get(registryKey) ?? { live: 0, seed: undefined };
 
     sinksByMirror.set(mirror, tables);
-    tables.set(tableName, shared);
+    tables.set(registryKey, shared);
 
     // Before the sink is counted: a read that throws leaves nothing registered.
     if (shared.live === 0) {

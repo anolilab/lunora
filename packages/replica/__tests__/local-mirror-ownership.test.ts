@@ -140,6 +140,37 @@ describe.each(engines)("local mirror table ownership (%s)", (_name, makeEngine) 
         expect(reopened.query("SELECT value FROM __lunora_mirror_meta WHERE key = 'schema_version'")).toStrictEqual([{ value: "5" }]);
     });
 
+    it("shares one registry between sinks whose tables differ only in case, so neither deletes the other's rows", async () => {
+        expect.assertions(3);
+
+        const mirror = await open();
+        const upper = createMirrorFrameSink(mirror, { __lunoraRef: "Todos" });
+
+        upper.apply([{ id: "1" }, { id: "2" }]);
+
+        // SQLite takes `fn_todos` for `fn_Todos`: a second sink for it joins the first's table, it does not reconcile it away.
+        const lower = createMirrorFrameSink(mirror, { __lunoraRef: "todos" });
+
+        lower.apply([{ id: "3" }, { id: "4" }]);
+
+        expect(mirror.query<{ id: string }>("SELECT id FROM fn_Todos ORDER BY id").map((row) => row.id)).toStrictEqual(["1", "2", "3", "4"]);
+
+        // The first sink's own frame is unchanged, so it applies nothing: the rows it holds must still be there.
+        upper.apply([{ id: "1" }, { id: "2" }]);
+
+        expect(mirror.query<{ id: string }>("SELECT id FROM fn_Todos ORDER BY id").map((row) => row.id)).toStrictEqual(["1", "2", "3", "4"]);
+
+        // Once both are gone, a reopened sink starts from what the file holds, as for any table nobody writes.
+        upper.dispose();
+        lower.dispose();
+
+        const reopened = createMirrorFrameSink(mirror, { __lunoraRef: "TODOS" });
+
+        reopened.apply([{ id: "1" }]);
+
+        expect(mirror.query<{ id: string }>("SELECT id FROM fn_Todos ORDER BY id").map((row) => row.id)).toStrictEqual(["1"]);
+    });
+
     it("tells the sinks of a table that was dropped under another spelling of its name", async () => {
         expect.assertions(2);
 
