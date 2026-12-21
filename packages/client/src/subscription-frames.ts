@@ -63,6 +63,19 @@ export const commitDataFrame = (
 };
 
 /**
+ * Take back the value a subscription holds as the server's: no base, nothing committed and no cursor
+ * to resume from. The caller decides what else goes with it (claims, epoch, the answer's provenance),
+ * because the sites differ: a suspended follower value comes back whole, a cold reconnect's does not.
+ */
+export const withdrawBase = (state: SubscriptionState): void => {
+    /* eslint-disable no-param-reassign -- in-place update of the shared subscription state */
+    state.serverBase = undefined;
+    state.serverBaseCommitted = false;
+    state.serverCursor = undefined;
+    /* eslint-enable no-param-reassign */
+};
+
+/**
  * The value to replay to a subscriber that joins `state`: its last value, unless a
  * `resnapshot` marked that stale and the snapshot replacing it has not landed yet.
  */

@@ -291,7 +291,7 @@ import {
     writeShapePokeCursors,
     writeTouchesMemo,
 } from "@lunora/shard-engine";
-import { decodeWire, encodeWire, isPlainObject, needsWireEncoding } from "@lunora/wire";
+import { decodeWire, encodeWire, isPlainObject, MAX_SUBSCRIPTIONS_PER_SOCKET, needsWireEncoding } from "@lunora/wire";
 
 import { ADMIN_SIGNAL_HEADER, isValidAdminTokenName, verifyAdminSignalGrant } from "../../../shared/admin-token";
 import type { AdminTokenScope } from "../../../shared/admin-token-scope";
@@ -2314,9 +2314,12 @@ abstract class ShardDO {
      * holding a dozen live queries on one socket at runtime, which is the
      * failure this number exists to avoid.
      *
+     * The default is `@lunora/wire`'s, which the client reads to free a warm query's slot before a
+     * subscribe would be refused; a subclass that overrides it leaves clients assuming the default.
+     *
      * Both numbers are asserted in `__tests__/shard-do.subscription-cap.test.ts`.
      */
-    protected static readonly MAX_SUBSCRIPTIONS_PER_SOCKET = 32;
+    protected static readonly MAX_SUBSCRIPTIONS_PER_SOCKET: number = MAX_SUBSCRIPTIONS_PER_SOCKET;
 
     /**
      * How many times one `onQueryChange` reactor may run within a single refresh

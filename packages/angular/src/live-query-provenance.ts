@@ -1,15 +1,11 @@
 import type { Signal } from "@angular/core";
 import { DestroyRef, inject, signal } from "@angular/core";
 import type { ArgsOf, FunctionReference, QueryProvenance } from "@lunora/client";
-import { createQuerySubscription } from "@lunora/client/query";
+import { createProvenanceSubscription, LOADING } from "@lunora/client/query";
 
 import { resolveLunoraClient } from "./client";
 import type { LiveQueryOptions } from "./live-query";
 import { attachReactiveArgs, shouldOpenSubscription } from "./platform";
-
-const LOADING: QueryProvenance = Object.freeze({ status: "loading" });
-
-const ignore = (): void => {};
 
 /**
  * `LiveQueryProvenanceOptions` is part of the experimental `@lunora/angular` API and may change without a major version bump.
@@ -46,25 +42,12 @@ export const liveQueryProvenance = <F extends FunctionReference>(
 
     const provenance = signal<QueryProvenance>(LOADING);
 
+    const onProvenance = (value: QueryProvenance): void => {
+        provenance.set(value);
+    };
+
     const open = (currentArgs: ArgsOf<F> | "skip", registerCleanup: (unsubscribe: () => void) => void): void => {
-        registerCleanup(
-            createQuerySubscription<F>(
-                client,
-                reference,
-                currentArgs,
-                {
-                    onData: ignore,
-                    onProvenance: (value) => {
-                        provenance.set(value);
-                    },
-                    onReset: () => {
-                        provenance.set(LOADING);
-                    },
-                },
-                // `keepWarmMs: 0`: this sibling holds nothing a consumer would show, so it must not lengthen the window of the value hook it rides beside.
-                { keepWarmMs: 0, shardKey: options.shardKey },
-            ),
-        );
+        registerCleanup(createProvenanceSubscription<F>(client, reference, currentArgs, onProvenance, { shardKey: options.shardKey }));
     };
 
     // No socket during SSR, exactly as `liveQuery` holds it.

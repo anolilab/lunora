@@ -98,6 +98,7 @@ client.close();
 - `@lunora/client/auth` — the identity store and auth-gate contract, plus the framework-neutral core of the admin/organization list hooks (subpath of this package).
 - `@lunora/client/ssr` — server-side preloading over this client's HTTP transport (subpath of this package).
 - `@lunora/client/admin` — `LunoraAdminClient`, a `LunoraClient` with the deployment-admin surface (functions, scheduler, storage, KV, vectors, logs, better-auth admin) the Studio uses. Kept off `LunoraClient` so apps don't ship it.
+- `@lunora/client/record-cipher` — the at-rest record cipher behind `encryption`, for `@lunora/db`'s outbox storage. Application code sets `encryption` on the client and does not call it.
 
 ## Supported Node.js Versions
 

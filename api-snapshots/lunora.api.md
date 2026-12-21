@@ -2331,10 +2331,6 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
-### `SealScope` (type)
-
-Re-exported from `@lunora/client` — signature tracked at its source.
-
 ### `SealedEnvelope` (interface)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
@@ -2567,10 +2563,6 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
-### `isSealedEnvelope` (const)
-
-Re-exported from `@lunora/client` — signature tracked at its source.
-
 ### `isUnauthorizedError` (const)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
@@ -2580,10 +2572,6 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `maxSeq` (const)
-
-Re-exported from `@lunora/client` — signature tracked at its source.
-
-### `openText` (const)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
@@ -2600,14 +2588,6 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `reconcileOptimistic` (const)
-
-Re-exported from `@lunora/client` — signature tracked at its source.
-
-### `resolveEncryptionKey` (const)
-
-Re-exported from `@lunora/client` — signature tracked at its source.
-
-### `sealText` (const)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
@@ -2791,6 +2771,10 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
+### `LOADING` (const)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
 ### `LocalQuery` (interface)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
@@ -2868,6 +2852,10 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `createLocalRows` (const)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `createProvenanceSubscription` (const)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 

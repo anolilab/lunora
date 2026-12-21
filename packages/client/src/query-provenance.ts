@@ -66,3 +66,39 @@ export const attachProvenance = (state: ProvenanceSource, callback: ((provenance
         /* user callback threw — ignore */
     }
 };
+
+/** Tell `state`'s provenance listeners where its value now comes from, if that moved since they last heard. */
+export const emitProvenance = (state: ProvenanceSource): void => {
+    const next = provenanceOf(state);
+
+    if (next === state.provenance) {
+        return;
+    }
+
+    // eslint-disable-next-line no-param-reassign -- in-place update of the shared subscription state
+    state.provenance = next;
+
+    // A copy: a listener that subscribes again joins the set and is told on joining, not a second time here.
+    const listeners = [...state.provenanceCallbacks.keys()];
+
+    for (const callback of listeners) {
+        // A listener that moved it on has already told every listener, this one included.
+        if (state.provenance !== next) {
+            return;
+        }
+
+        // One that unsubscribed a sibling mid-fan-out is not called, nor is one that joined during this
+        // transition: it was handed `next` on joining.
+        if (!state.provenanceCallbacks.has(callback) || sameProvenance(state.provenanceCallbacks.get(callback), next)) {
+            continue;
+        }
+
+        state.provenanceCallbacks.set(callback, next);
+
+        try {
+            callback(next);
+        } catch {
+            /* user callback threw — ignore */
+        }
+    }
+};

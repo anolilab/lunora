@@ -1,5 +1,5 @@
 import type { PersistenceEncryption } from "@lunora/client";
-import { isSealedEnvelope, openText, resolveEncryptionKey, sealText } from "@lunora/client";
+import { isSealedEnvelope, openText, resolveEncryptionKey, sealText } from "@lunora/client/record-cipher";
 import type { LeaderElection, StorageAdapter, StorageDiagnostic } from "@tanstack/offline-transactions";
 import { BroadcastChannelLeader, IndexedDBAdapter, LocalStorageAdapter, WebLocksLeader } from "@tanstack/offline-transactions";
 

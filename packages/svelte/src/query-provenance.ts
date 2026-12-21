@@ -1,5 +1,5 @@
 import type { ArgsOf, FunctionReference, LunoraClient, QueryProvenance, Unsubscribe } from "@lunora/client";
-import { createQuerySubscription } from "@lunora/client/query";
+import { createProvenanceSubscription, LOADING } from "@lunora/client/query";
 import type { Readable } from "svelte/store";
 import { readable } from "svelte/store";
 
@@ -8,10 +8,6 @@ import { getLunoraClient } from "./context";
 import { isFunctionReference } from "./is-function-reference";
 import type { ReactiveArgs } from "./query";
 import { subscribeReactiveArgs } from "./subscribe-reactive-args";
-
-const LOADING: QueryProvenance = Object.freeze({ status: "loading" });
-
-const ignore = (): void => {};
 
 /** Options accepted by `queryProvenance`. */
 export interface QueryProvenanceOptions {
@@ -61,22 +57,7 @@ export function queryProvenance<F extends FunctionReference>(
         }
 
         const open = (resolved: ArgsOf<F> | "skip"): Unsubscribe =>
-            createQuerySubscription<F>(
-                client,
-                functionRef,
-                resolved,
-                {
-                    onData: ignore,
-                    onProvenance: (value) => {
-                        set(value);
-                    },
-                    onReset: () => {
-                        set(LOADING);
-                    },
-                },
-                // `keepWarmMs: 0`: this sibling holds nothing a consumer would show, so it must not lengthen the window of the value hook it rides beside.
-                { keepWarmMs: 0, shardKey: options.shardKey },
-            );
+            createProvenanceSubscription<F>(client, functionRef, resolved, set, { shardKey: options.shardKey });
 
         return subscribeReactiveArgs<ArgsOf<F> | "skip">(args, open);
     });

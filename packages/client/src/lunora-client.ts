@@ -29,7 +29,6 @@ import {
     IDLE_SHARD_CLOSE_MS,
     MAX_AMBIGUOUS_SEND_ATTEMPTS,
     MAX_PENDING_STREAMS,
-    MAX_SUBSCRIPTIONS_PER_SOCKET,
     MAX_WATERMARK_IDENTITIES,
     QUERY_CACHE_DEBOUNCE_MS,
     RESUBSCRIBE_ACK_TIMEOUT_MS,
@@ -112,7 +111,7 @@ import {
     SubscriptionRegistry,
     wrapSubscriber,
 } from "./subscription";
-import { advanceWatermark, commitDataFrame, fanCheckpoints, isNonFinalRunFrame, isStaleDataFrame, replayableValue } from "./subscription-frames";
+import { advanceWatermark, commitDataFrame, fanCheckpoints, isNonFinalRunFrame, isStaleDataFrame, replayableValue, withdrawBase } from "./subscription-frames";
 import type { LeaderMirror, TabLeadershipHost } from "./tab-leadership";
 import {
     onBecomeLeader,
@@ -161,7 +160,7 @@ import type {
     User,
     WsTokenProvider,
 } from "./types";
-import { WarmQueries, warmQueryCap, warmWindow } from "./warm-queries";
+import { onSameSocket, WarmQueries, warmQueryCap, warmWindow } from "./warm-queries";
 import {
     buildStreamError,
     buildSubscriptionError,
@@ -314,13 +313,6 @@ interface ActionCallOptions {
      */
     signal?: AbortSignal;
 }
-
-/** Whether a subscription rides the same shard socket as `shardKey`. */
-const onSameSocket = (shardKey: string | undefined): ((state: { shardKey?: string }) => boolean) => {
-    const key = connectionKey(shardKey);
-
-    return (state) => connectionKey(state.shardKey) === key;
-};
 
 /**
  * True when `function_` is a reference to a function with a `v.sensitive`
@@ -1098,16 +1090,10 @@ class LunoraClient {
      * Each is still in `subscriptions`, so it keeps receiving frames and resubscribing on a
      * reconnect; the timers are cleared by {@link close} and every one is dropped on an identity change.
      */
-    private readonly warmQueries = new WarmQueries();
-
-    /** Subscriptions a `preload` opened and no consumer has taken since: the only ones its cancel may retire. */
-    private readonly preloadOwned = new WeakSet<SubscriptionState>();
+    private readonly warmQueries: WarmQueries;
 
     /** Default window (ms) a query stays warm after its last consumer; `0` unsubscribes at once. */
     private readonly keepWarmMs: number;
-
-    /** The most warm queries one shard socket holds. */
-    private readonly maxWarmQueries: number;
 
     /** The re-subscribe a server retry hint asked for, per subscription id, until any frame for it shows the server has answered. */
     private readonly pendingSubscriptionRetries = new Map<string, ReturnType<typeof setTimeout>>();
@@ -1546,7 +1532,15 @@ class LunoraClient {
         this.connectTimeoutMs = options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
         this.rpcTimeoutMs = options.rpcTimeoutMs ?? DEFAULT_RPC_TIMEOUT_MS;
         this.keepWarmMs = warmWindow(options.keepWarmMs);
-        this.maxWarmQueries = warmQueryCap(options.maxWarmQueries);
+        this.warmQueries = new WarmQueries({
+            maxPerSocket: warmQueryCap(options.maxWarmQueries),
+            claimed: () => {
+                this.emitSyncStatus();
+            },
+            retire: (state) => {
+                this.dropSubscription(state);
+            },
+        });
         this.managedSocketOptions = {
             connectTimeoutMs: this.connectTimeoutMs,
             heartbeatIntervalMs: this.heartbeatIntervalMs,
@@ -3805,7 +3799,7 @@ class LunoraClient {
         const argsRecord = (args ?? {}) as Record<string, unknown>;
         const key = SubscriptionRegistry.key(function_.__lunoraRef, argsRecord, options.shardKey);
 
-        let state = this.claimWarmState(this.subscriptions.get(key));
+        let state = this.warmQueries.claim(this.subscriptions.get(key));
 
         this.mirrorSubscription(options.mirror, key, function_, state);
 
@@ -3980,21 +3974,21 @@ class LunoraClient {
             state = this.subscriptions.get(key);
 
             if (state !== undefined) {
-                this.preloadOwned.add(state);
+                this.warmQueries.preloaded.add(state);
             }
         } else {
             this.extendWarmWindow(state, ms);
 
             if (this.warmQueries.has(state)) {
-                this.parkWarm(state);
+                this.warmQueries.park(state);
             }
         }
 
         const preloaded = state;
 
         return () => {
-            if (preloaded !== undefined && this.preloadOwned.has(preloaded) && this.warmQueries.has(preloaded)) {
-                this.unwarm(preloaded);
+            if (preloaded !== undefined && this.warmQueries.preloaded.has(preloaded) && this.warmQueries.has(preloaded)) {
+                this.warmQueries.evict(preloaded);
             }
         };
     }
@@ -6011,22 +6005,18 @@ class LunoraClient {
             return;
         }
 
-        // eslint-disable-next-line no-param-reassign -- in-place seed of the shared subscription state, mirroring `notifySubscription`
+        /* eslint-disable no-param-reassign -- in-place seed of the shared subscription state */
         state.serverBase = entry.value;
-        // eslint-disable-next-line no-param-reassign -- in-place seed of the shared subscription state
         state.serverCursor = entry.serverCursor;
-        // eslint-disable-next-line no-param-reassign -- in-place seed of the shared subscription state
         state.serverClaims = entry.claims;
-        // eslint-disable-next-line no-param-reassign -- in-place seed of the shared subscription state
         state.cachedAt = entry.ts;
         // A seed is a saved copy whatever the subscription held before it was blanked.
-        // eslint-disable-next-line no-param-reassign -- in-place seed of the shared subscription state
         state.confirmed = false;
 
         if (entry.serverEpoch !== undefined) {
-            // eslint-disable-next-line no-param-reassign -- in-place seed of the shared subscription state
             state.serverEpoch = entry.serverEpoch;
         }
+        /* eslint-enable no-param-reassign */
 
         this.cacheSeededQueries.set(queryCacheKey(state.fn.__lunoraRef, state.argsKey, state.shardKey), entry);
 
@@ -6094,9 +6084,7 @@ class LunoraClient {
             const state = this.subscriptions.get(key);
 
             if (state !== undefined) {
-                state.serverBase = undefined;
-                state.serverBaseCommitted = false;
-                state.serverCursor = undefined;
+                withdrawBase(state);
                 state.serverEpoch = undefined;
                 state.cachedAt = undefined;
                 refoldSubscription(state, undefined);
@@ -6727,85 +6715,8 @@ class LunoraClient {
             return;
         }
 
-        this.parkWarm(state);
+        this.warmQueries.park(state);
         this.emitSyncStatus();
-    }
-
-    /** Hold `state` for its window, then retire it; make room on its socket by retiring the oldest warm ones past the bound. */
-    private parkWarm(state: SubscriptionState): void {
-        this.warmQueries.park(state, state.keepWarmMs ?? 0, () => {
-            this.dropSubscription(state);
-        });
-
-        const onSocket = onSameSocket(state.shardKey);
-
-        while (this.warmQueries.count(onSocket) > this.maxWarmQueries) {
-            const oldest = this.warmQueries.oldest(onSocket);
-
-            if (oldest === undefined) {
-                break;
-            }
-
-            this.unwarm(oldest);
-        }
-    }
-
-    /** Take a warm subscription off the warm list and retire it. */
-    private unwarm(state: SubscriptionState): void {
-        this.warmQueries.take(state);
-        this.dropSubscription(state);
-    }
-
-    /** Retire every warm subscription: its value belongs to the identity that is going away. */
-    private dropWarmQueries(): void {
-        for (const state of this.warmQueries.drain()) {
-            this.dropSubscription(state);
-        }
-    }
-
-    /**
-     * Free a warm entry's slot when a new subscription or shape would take its socket past what the
-     * server allows. The unsubscribe goes out before the new subscribe, so the server never counts both.
-     */
-    private makeRoomOnSocket(shardKey: string | undefined): void {
-        const onSocket = onSameSocket(shardKey);
-        let used =
-            this.subscriptions.all().filter((state) => onSocket(state)).length +
-            [...this.shapeSubscriptions.values()].filter((state) => onSocket(state)).length;
-
-        while (used >= MAX_SUBSCRIPTIONS_PER_SOCKET) {
-            const oldest = this.warmQueries.oldest(onSocket);
-
-            if (oldest === undefined) {
-                return;
-            }
-
-            this.unwarm(oldest);
-            used -= 1;
-        }
-    }
-
-    /**
-     * A consumer is about to join `state`: a warm one stops being warm. A refused one is retired instead
-     * and `undefined` returned, because a refusal sends no frame for a joiner, which would be replayed
-     * the refusal and never retry; a fresh subscription asks again, as a remount always has.
-     */
-    private claimWarmState(state: SubscriptionState | undefined): SubscriptionState | undefined {
-        if (state === undefined || !this.warmQueries.has(state)) {
-            return state;
-        }
-
-        if (state.refusal !== undefined) {
-            this.unwarm(state);
-
-            return undefined;
-        }
-
-        this.warmQueries.take(state);
-        this.preloadOwned.delete(state);
-        this.emitSyncStatus();
-
-        return state;
     }
 
     /**
@@ -6815,6 +6726,24 @@ class LunoraClient {
     private extendWarmWindow(state: SubscriptionState, ms: number | undefined): void {
         // eslint-disable-next-line no-param-reassign -- the shared subscription state is advanced in place
         state.keepWarmMs = Math.max(state.keepWarmMs ?? 0, ms === undefined ? this.keepWarmMs : warmWindow(ms));
+    }
+
+    /** Retire every warm subscription: its value belongs to the identity that is going away. */
+    private dropWarmQueries(): void {
+        for (const state of this.warmQueries.drain()) {
+            this.dropSubscription(state);
+        }
+    }
+
+    /** Free warm entries' slots when a new subscription or shape would take its socket past what the server allows. */
+    private makeRoomOnSocket(shardKey: string | undefined): void {
+        const onSocket = onSameSocket(shardKey);
+
+        this.warmQueries.makeRoom(
+            shardKey,
+            this.subscriptions.all().filter((state) => onSocket(state)).length +
+                [...this.shapeSubscriptions.values()].filter((state) => onSocket(state)).length,
+        );
     }
 
     /**
@@ -9341,9 +9270,7 @@ class LunoraClient {
             }
 
             if (state.serverClaims !== undefined) {
-                state.serverBase = undefined;
-                state.serverBaseCommitted = false;
-                state.serverCursor = undefined;
+                withdrawBase(state);
                 state.serverClaims = undefined;
                 refoldSubscription(state, undefined);
                 this.mirrorBase(state);
@@ -9375,9 +9302,7 @@ class LunoraClient {
 
         for (const state of this.subscriptions.all()) {
             if (state.serverClaims !== undefined && state.serverClaims !== claims) {
-                state.serverBase = undefined;
-                state.serverBaseCommitted = false;
-                state.serverCursor = undefined;
+                withdrawBase(state);
                 state.serverClaims = undefined;
                 refoldSubscription(state, undefined);
                 this.mirrorBase(state);
@@ -10959,9 +10884,7 @@ class LunoraClient {
         this.dropWarmQueries();
 
         for (const state of this.subscriptions.all()) {
-            state.serverBase = undefined;
-            state.serverBaseCommitted = false;
-            state.serverCursor = undefined;
+            withdrawBase(state);
             state.serverEpoch = undefined;
             state.pendingDeltaRun = undefined;
             // The resubscribe rides the next socket, so this one is no longer

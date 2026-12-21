@@ -1,4 +1,7 @@
+import { MAX_SUBSCRIPTIONS_PER_SOCKET } from "@lunora/wire";
+
 import { DEFAULT_MAX_WARM_QUERIES } from "./client-tuning";
+import { connectionKey } from "./connection-state";
 import type { SubscriptionState } from "./subscription";
 
 /** The longest delay `setTimeout` honours; a longer one fires at once, which would retain nothing. */
@@ -10,63 +13,82 @@ const warmWindow = (ms: number | undefined): number => (ms !== undefined && Numb
 /** How many queries may stay warm at once: a finite option rounded down to at least 1, else the default. */
 const warmQueryCap = (max: number | undefined): number => (Number.isFinite(max) ? Math.max(1, Math.floor(max as number)) : DEFAULT_MAX_WARM_QUERIES);
 
+/** Whether a subscription rides the same shard socket as `shardKey`. */
+const onSameSocket = (shardKey: string | undefined): ((state: { shardKey?: string }) => boolean) => {
+    const key = connectionKey(shardKey);
+
+    return (state) => connectionKey(state.shardKey) === key;
+};
+
+interface WarmQueriesOptions {
+    /** A warm entry just went to a consumer: the sync status leaves warm entries out, so it moved. */
+    claimed: () => void;
+
+    /** How many entries one shard socket may keep warm; see {@link warmQueryCap}. */
+    maxPerSocket: number;
+
+    /** Tell the server nobody wants `state` any more and forget it. Called only for an entry already off the warm list. */
+    retire: (state: SubscriptionState) => void;
+}
+
 /**
  * The subscriptions kept alive past their last consumer, with the timer that ends each one's
- * window, oldest first.
+ * window, oldest first, and the rules that decide how long and how many.
  *
- * `Map` iterates in insertion order, so re-parking an entry moves it to the back and the first
- * match of {@link WarmQueries.oldest} is always the one that has been warm the longest: the one
- * to give up when the shard's socket is short of subscription slots.
+ * `Map` iterates in insertion order, so re-parking an entry moves it to the back and the front of
+ * {@link WarmQueries.onSocket} is always the one that has been warm the longest: the one to give up
+ * when the shard's socket is short of subscription slots.
  */
 class WarmQueries {
+    /** Entries a `preload` opened itself, so the function it returned can drop them; one a consumer claimed is no longer its to drop. */
+    public readonly preloaded = new WeakSet<SubscriptionState>();
+
     private readonly entries = new Map<SubscriptionState, ReturnType<typeof setTimeout>>();
+
+    private readonly options: WarmQueriesOptions;
+
+    public constructor(options: WarmQueriesOptions) {
+        this.options = options;
+    }
 
     public has(state: SubscriptionState): boolean {
         return this.entries.has(state);
     }
 
-    /** Hold `state` for `ms`, restarting its window when it is already warm. `onExpire` runs once, when the window ends. */
-    public park(state: SubscriptionState, ms: number, onExpire: () => void): void {
+    /**
+     * Hold `state` for its window, restarting it when it is already warm, then retire the oldest warm entries
+     * on its socket past the bound. The window ending retires it too.
+     */
+    public park(state: SubscriptionState): void {
         this.take(state);
 
         const timer = setTimeout(() => {
             this.entries.delete(state);
-            onExpire();
-        }, ms);
+            this.options.retire(state);
+        }, state.keepWarmMs ?? 0);
 
         this.entries.set(state, timer);
+
+        const warm = this.onSocket(state.shardKey);
+
+        for (const stale of warm.slice(0, Math.max(0, warm.length - this.options.maxPerSocket))) {
+            this.evict(stale);
+        }
     }
 
-    /** Stop holding `state`; the caller retires it or hands it to a consumer. */
+    /** Stop holding `state` without retiring it: the caller retires it or hands it to a consumer. */
     public take(state: SubscriptionState): void {
         clearTimeout(this.entries.get(state));
         this.entries.delete(state);
     }
 
-    /** The entry that has been warm the longest among those `match` accepts. */
-    public oldest(match: (state: SubscriptionState) => boolean): SubscriptionState | undefined {
-        for (const state of this.entries.keys()) {
-            if (match(state)) {
-                return state;
-            }
-        }
-
-        return undefined;
+    /** Stop holding `state` and retire it. */
+    public evict(state: SubscriptionState): void {
+        this.take(state);
+        this.options.retire(state);
     }
 
-    public count(match: (state: SubscriptionState) => boolean): number {
-        let count = 0;
-
-        for (const state of this.entries.keys()) {
-            if (match(state)) {
-                count += 1;
-            }
-        }
-
-        return count;
-    }
-
-    /** Every warm entry, taken off the list with its timer cleared. */
+    /** Every warm entry, taken off the list with its timer cleared and nothing retired. */
     public drain(): SubscriptionState[] {
         const states = [...this.entries.keys()];
 
@@ -76,6 +98,48 @@ class WarmQueries {
 
         return states;
     }
+
+    /**
+     * Free warm entries' slots when a new subscription or shape would take its socket past what the server
+     * allows, `used` being what the socket holds now. The unsubscribe goes out before the new subscribe, so
+     * the server never counts both.
+     */
+    public makeRoom(shardKey: string | undefined, used: number): void {
+        for (const stale of this.onSocket(shardKey).slice(0, Math.max(0, used - MAX_SUBSCRIPTIONS_PER_SOCKET + 1))) {
+            this.evict(stale);
+        }
+    }
+
+    /**
+     * A consumer is about to join `state`, which is returned for it to join. A warm one stops being warm. A
+     * refused one is retired instead and `undefined` returned, because a refusal sends no frame for a joiner,
+     * which would be replayed the refusal and never retry: the caller opens a fresh subscription, which asks
+     * again, as a remount always has.
+     */
+    public claim(state: SubscriptionState | undefined): SubscriptionState | undefined {
+        if (state === undefined || !this.has(state)) {
+            return state;
+        }
+
+        if (state.refusal !== undefined) {
+            this.evict(state);
+
+            return undefined;
+        }
+
+        this.take(state);
+        this.preloaded.delete(state);
+        this.options.claimed();
+
+        return state;
+    }
+
+    /** The warm entries on `shardKey`'s socket, the one that has been warm the longest first. */
+    private onSocket(shardKey: string | undefined): SubscriptionState[] {
+        const onSame = onSameSocket(shardKey);
+
+        return [...this.entries.keys()].filter((entry) => onSame(entry));
+    }
 }
 
-export { WarmQueries, warmQueryCap, warmWindow };
+export { onSameSocket, WarmQueries, warmQueryCap, warmWindow };
