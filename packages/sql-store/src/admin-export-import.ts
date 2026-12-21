@@ -15,6 +15,7 @@ import { decodeWire, encodeWire, needsWireEncoding } from "@lunora/wire";
 import type { SQL } from "drizzle-orm";
 import { sql } from "drizzle-orm";
 
+import { databaseOfWriter } from "./ctx-db";
 import { runSqlGlobalTableMigrations } from "./ctx-db-global-provisioning";
 import type { SqlDialect } from "./dialect-types";
 import { takePostCommitError } from "./post-commit-error";
@@ -67,8 +68,8 @@ interface ImportResult {
 const DEFAULT_BATCH_SIZE = 200;
 
 /**
- * Return every `.global()` table in the schema, optionally narrowed by an
- * allowlist. Shard-local tables are skipped here — they're handled by the DO
+ * Return every `.global()` table of `database` in the schema, optionally narrowed by an
+ * allowlist. Tables of another database and shard-local tables are skipped here — they're handled by the DO
  * helpers — so callers get a clean separation between the two storage planes.
  */
 const selectGlobalTables = (schema: SchemaLike, requested?: ReadonlyArray<string>, database: string = DEFAULT_GLOBAL_DATABASE): string[] => {
@@ -288,9 +289,6 @@ const validateRow = (schema: SchemaLike, table: string, document: Record<string,
 };
 
 interface ImportGlobalArgs {
-    /** The database the writer and exec hold; the default database when omitted. */
-    database?: string;
-
     /**
      * Check the rows and report their shape errors, writing nothing. The conflict
      * probe and the insert are skipped, so an `_id` already in use and a foreign-key
@@ -810,6 +808,8 @@ const importSqlGlobalRows = async (writer: DatabaseWriterLike, schema: SchemaLik
     let conflicts = 0;
     let deleted = 0;
     let replaced = 0;
+    // The writer names its database, so a row of another one is skipped for the right reason and none is skipped by a forgotten argument.
+    const database = databaseOfWriter(writer);
     let line = (args.startLine ?? 1) - 1;
     const prepared = args.rows.map((row): PreparedRow => {
         line += 1;
@@ -818,14 +818,14 @@ const importSqlGlobalRows = async (writer: DatabaseWriterLike, schema: SchemaLik
         // (see `ExportRow.line`) — the position-derived `line` above assumes a
         // contiguous run starting at `startLine`, which interspersed global
         // rows (shard-local rows filtered out upstream) violate.
-        return prepareRow(schema, args.dryRun === true, row, row.line ?? line, args.database);
+        return prepareRow(schema, args.dryRun === true, row, row.line ?? line, database);
     });
     const source: OwnershipSource = {};
 
     // The probe reads the rows' tables, so each must exist first. A dry run touches no table. A schema whose writes
     // can run user code is probed per row instead of from a snapshot (see `probeHeldIds`).
     if (args.exec && args.dryRun !== true) {
-        source.snapshot = await probeBatch(args.exec, schema, dialect, prepared, !hasGlobalTriggers(schema, args.database), args.database);
+        source.snapshot = await probeBatch(args.exec, schema, dialect, prepared, !hasGlobalTriggers(schema, database), database);
     }
 
     for (const entry of prepared) {

@@ -64,7 +64,7 @@ const setup = (
     const writer = createShardContextDatabase({
         broadcast: (delta) => deltas.push(delta),
         clock: () => 1_700_000_000_000,
-        globalDb: global as unknown as DatabaseWriterLike,
+        globalDb: { writerFor: () => global as unknown as DatabaseWriterLike },
         schema,
         sql,
     });

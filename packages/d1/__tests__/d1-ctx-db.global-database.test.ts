@@ -1,7 +1,7 @@
 import type { ColumnMetaLike, SchemaLike, ValidatorLike } from "@lunora/shard-engine";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { exportGlobalRows } from "../src/admin-export-import";
+import { exportGlobalRows, importGlobalRows } from "../src/admin-export-import";
 import { createD1CtxDb as createD1ContextDatabase, runD1GlobalTableMigrations } from "../src/d1-ctx-db";
 import { listGlobalTables, readGlobalTablePage } from "../src/introspect";
 import { createD1Exec } from "./_helpers/node-sqlite-d1";
@@ -91,6 +91,22 @@ describe("a d1 writer over one of several global databases", () => {
         }
 
         expect(exported).toStrictEqual(["audit_log"]);
+    });
+
+    it("imports into the database its writer holds without being told which, and skips another database's tables", async () => {
+        expect.assertions(2);
+
+        const writer = createD1ContextDatabase({ database: "audit", exec: audit.exec, schema });
+        const result = await importGlobalRows(writer, schema, {
+            exec: audit.exec,
+            rows: [
+                { doc: { note: "kept" }, line: 1, table: "audit_log" },
+                { doc: { name: "ada" }, line: 2, table: "users" },
+            ],
+        });
+
+        expect(result.inserted).toStrictEqual({ audit_log: 1 });
+        await expect(tablesOf(audit)).resolves.toStrictEqual(["audit_log"]);
     });
 
     it("answers a by-id read of a table in a sibling database as absent, without creating it", async () => {

@@ -112,7 +112,6 @@ interface ImportError {
 
 ```ts
 interface ImportGlobalArgs {
-    database?: string;
     dryRun?: boolean;
     exec?: SqlCtxExec;
     onConflict?: ImportConflictMode;
@@ -307,6 +306,12 @@ const backfillSqlSearchIndexes: (exec: SqlCtxExec, schema: SchemaLike, dialect: 
 
 ```ts
 const createSqlCtxDb: (options: SqlCtxDbOptions) => DatabaseWriterLike;
+```
+
+### `databaseOfWriter` (const)
+
+```ts
+const databaseOfWriter: (writer: DatabaseWriterLike) => string;
 ```
 
 ### `decodeBigint` (const)

@@ -3094,7 +3094,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             if (!global) {
                 throw new LunoraError(
                     "INTERNAL",
-                    `cross-backend ${op} for global table '${table}' requires a globalDb writer — pass one to createShardCtxDb({ globalDb })`,
+                    `cross-backend ${op} for global table '${table}' requires a globalDb writer — pass a router with one for its database to createShardCtxDb({ globalDb })`,
                 );
             }
 
@@ -3130,7 +3130,10 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
         const global = globalWriters?.writerFor(tableName);
 
         if (!global) {
-            throw new LunoraError("INTERNAL", `${op} on global table '${tableName}' requires a globalDb writer — pass one to createShardCtxDb({ globalDb })`);
+            throw new LunoraError(
+                "INTERNAL",
+                `${op} on global table '${tableName}' requires a globalDb writer — pass a router with one for its database to createShardCtxDb({ globalDb })`,
+            );
         }
 
         return global;
@@ -3717,7 +3720,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
      * is what keeps one `.global()` facade out of another `.global()` table.
      */
     const globalFallbackFor = (expectedTable: string): DatabaseWriterLike | undefined =>
-        isGlobalTable(expectedTable) ? globalWriters?.writerFor(expectedTable) : undefined;
+        isGlobalTable(expectedTable) ? globalWriterFor(expectedTable, "by-id op") : undefined;
 
     /**
      * The rows a `.global()` delete cascades to or nulls out. The D1 writer applies `onDelete` inside

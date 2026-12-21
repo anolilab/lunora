@@ -338,17 +338,17 @@ interface SqlCtxDbOptions {
     crossShardReader?: (table: string, args: CrossShardReadArgs) => Promise<QueryPage>;
 
     /**
+     * The `.global()` database this writer holds, by name. It provisions, lists and serves only the tables whose
+     * `shardMode.database` is this one; the default database when omitted.
+     */
+    database?: string;
+
+    /**
      * The SQL dialect that shapes every statement (identifier quoting, value
      * encode/decode, column types, upserts, RETURNING vs affected-rows).
      * `@lunora/d1` passes its `sqliteDialect`; the PlanetScale/Hyperdrive backend
      * passes its Postgres/MySQL dialect. Required — the core is engine-blind.
      */
-
-    /**
-     * The `.global()` database this writer holds, by name. It provisions, lists and serves only the tables whose
-     * `shardMode.database` is this one; the default database when omitted.
-     */
-    database?: string;
     dialect: SqlDialect;
     exec: SqlCtxExec;
     idGenerator?: () => string;
@@ -1878,6 +1878,12 @@ const pathAwareInList = (engine: "mysql" | "postgres") => {
         return serverIn(reference, items, negated, budget);
     };
 };
+
+/** The database each writer holds, so an import takes it from the writer it writes through rather than a second argument. */
+const writerDatabases = new WeakMap<object, string>();
+
+/** The `.global()` database `writer` holds: what its `database` option named, or the default database. */
+const databaseOfWriter = (writer: DatabaseWriterLike): string => writerDatabases.get(writer) ?? DEFAULT_GLOBAL_DATABASE;
 
 const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
     const { crossDatabaseReader, crossShardCounter, crossShardReader, maxRelationKeys, schema } = options;
@@ -3633,8 +3639,8 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
     /**
      * Is `childTable` an explicitly shard-local relation target (`.shardBy()` or
      * root)? Such children live across every shard DO, so a `.global()` parent
-     * can only load them via the injected cross-shard reader. `global`/undefined
-     * children stay on the local D1 writer (same-backend / forward direction).
+     * can only load them via the injected cross-shard reader. A `global`/undefined child of this writer's own
+     * database stays on the local D1 writer; one of a sibling database goes through `crossDatabaseReader`.
      */
     const isShardLocalTarget = (childTable: string): boolean => {
         const kind = schema.tables[childTable]?.shardMode?.kind;
@@ -5775,10 +5781,12 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
 
     triggerContext = { db: writer, scheduler };
 
+    writerDatabases.set(writer, database);
+
     return writer;
 };
 
-export { createSqlCtxDb, readSqlCdcChangedTables, readSqlCdcChanges, readSqlCdcFloor, runSqlCdcMigration, sweepSqlCdcRetention };
+export { createSqlCtxDb, databaseOfWriter, readSqlCdcChangedTables, readSqlCdcChanges, readSqlCdcFloor, runSqlCdcMigration, sweepSqlCdcRetention };
 export type { SqlCtxDbOptions };
 
 export { decodeGlobalRow, type SqlCtxExec } from "./sql-exec";

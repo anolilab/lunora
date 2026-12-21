@@ -258,8 +258,8 @@ const isRedactedColumn = (table: string, column: string): boolean =>
  * The schema definition that describes THIS D1 table, or `undefined` when the
  * table is not one the schema stores here.
  *
- * `shardMode?.kind === "global"` is the whole test, and it is not a formality:
- * only a `.global()` table lives in D1, so a same-named `.shardBy()`/root table
+ * `holdsGlobalRows(definition, database)` is the whole test, and it is not a formality:
+ * only a `.global()` table of THIS database lives in it, so a same-named `.shardBy()`/root table
  * describes a Durable Object's storage, not this one. A schema declaring (say) a
  * shard-local `user` alongside better-auth's D1 `user` table made every read of
  * the D1 table take the schema branch — decoding it as a `.global()` row, so

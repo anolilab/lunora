@@ -17,6 +17,7 @@ export { globalColumnBackfill } from "./column-provisioning";
 export type { SqlCtxDbOptions, SqlCtxExec } from "./ctx-db";
 export {
     createSqlCtxDb,
+    databaseOfWriter,
     decodeGlobalRow,
     readSqlCdcChangedTables,
     readSqlCdcChanges,

@@ -23,7 +23,7 @@ import { toErrorBody } from "@lunora/errors";
 import type { DatabaseWriterLike, SchemaLike } from "@lunora/shard-engine";
 import { DEFAULT_GLOBAL_DATABASE, holdsGlobalRows } from "@lunora/shard-engine";
 import type { ExportRow, ImportError } from "@lunora/sql-store";
-import { prepareGlobalImportRow } from "@lunora/sql-store";
+import { databaseOfWriter, prepareGlobalImportRow } from "@lunora/sql-store";
 import { decodeWire, encodeWire } from "@lunora/wire";
 
 import type { D1Exec } from "./d1-ctx-db";
@@ -369,9 +369,11 @@ const commitStagedGlobalRows = async (
     writer: DatabaseWriterLike,
     exec: D1Exec,
     schema: SchemaLike,
-    args: { database?: string; generation: string; session: string; staged: boolean; tables: ReadonlyArray<string> },
+    args: { generation: string; session: string; staged: boolean; tables: ReadonlyArray<string> },
     now: number = Date.now(),
 ): Promise<StagedCommitResult> => {
+    const database = databaseOfWriter(writer);
+
     await sweep(exec, now);
 
     const record = await readSession(exec, args.session, args.generation);
@@ -399,7 +401,7 @@ const commitStagedGlobalRows = async (
 
     const deleted: Record<string, number> = {};
 
-    for (const table of args.tables.filter((name) => holdsGlobalRows(schema.tables[name], args.database ?? DEFAULT_GLOBAL_DATABASE))) {
+    for (const table of args.tables.filter((name) => holdsGlobalRows(schema.tables[name], database))) {
         // A sweep drops all of a session's rows at once, so a session that staged any and now holds none was swept:
         // pruning against the empty stage would delete every row of the table. A table it staged no row for is meant
         // to end empty, and is told apart by the session still holding rows of its other tables.

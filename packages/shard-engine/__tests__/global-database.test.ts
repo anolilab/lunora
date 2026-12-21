@@ -107,6 +107,14 @@ describe("the engine's routing of a global table", () => {
         expect(calls).toStrictEqual(["audit:findMany:audit", "default:findMany:users", "audit:insert:audit"]);
     });
 
+    it("refuses a by-id delete of a global table whose database has no writer, instead of doing nothing", async () => {
+        expect.assertions(1);
+
+        const writer = setup(createGlobalDatabaseRouter(schema, { default: recordingWriter("default", []) }));
+
+        await expect(writer.delete("audit", "row-1")).rejects.toMatchObject({ code: "INTERNAL" });
+    });
+
     it("sends a by-id op that is pinned to a table to the writer of that table's database", async () => {
         expect.assertions(1);
 
