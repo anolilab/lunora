@@ -1,22 +1,18 @@
 import { randomUUID } from "node:crypto";
-import { link, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { link, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import type { ByteStore } from "./types";
 
 /**
- * Where the staging files live: a directory of their own, so no name a caller publishes can be taken for one. A published
- * blob is a file in `directory` itself, so the one name that is this is the store's own and is not written as a blob.
+ * Where the staging files live: directories of their own, so no name a caller publishes can be taken for one. A published
+ * blob is a file in `directory` itself, so these names are the store's own and are not written as blobs. The second is for
+ * a store whose first name an earlier build already used for a blob: staging moves there, and a blob in the way costs nothing else.
  */
-const STAGING_DIRECTORY = ".lunora-staging";
+const STAGING_DIRECTORIES = [".lunora-staging", ".lunora-staging.d"] as const;
 
-/**
- * What follows `<name>.` in a staging file's name: a random id, one per write. Two writers of one partition (two processes,
- * two worker threads that each load this module, or two sessions of one identity) must not share a staging file, or a rename
- * publishes the bytes the other is still writing and the other's own rename finds nothing to move. Nothing the writer holds in
- * memory can tell them apart: the process id and a counter are shared by every copy of the module in a process.
- */
-const STAGING_SUFFIX = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/;
+/** A path component that is a file where a directory was wanted, or the other way round. */
+const isOccupied = (error: unknown): boolean => ["EEXIST", "ENOTDIR"].includes((error as { code?: string } | null)?.code ?? "");
 
 const isMissing = (error: unknown): boolean => typeof error === "object" && error !== null && (error as { code?: unknown }).code === "ENOENT";
 
@@ -41,28 +37,44 @@ const exists = async (path: string): Promise<boolean> =>
  * @experimental
  */
 const fileByteStore = (directory: string): ByteStore => {
-    const stagingDirectory = join(directory, STAGING_DIRECTORY);
+    /**
+     * The directory a write of `name` stages in: one per blob, so the file system resolves a spelling of the name the way it
+     * resolves the blob's own (on one that folds case, an erase under another spelling reaches the same staging files), and
+     * no prefix of a name has to be told from another's. Created in the first of the store's staging roots that is not a file.
+     */
+    const stagingFor = async (name: string): Promise<string> => {
+        for (const root of STAGING_DIRECTORIES) {
+            const staging = join(directory, root, name);
 
-    /** The staging files of `name`, whichever write left them: the erase must reach rows a killed write left behind. */
-    const stagingOf = async (name: string): Promise<string[]> => {
-        const entries = await readdir(stagingDirectory).catch((error: unknown) => {
-            if (isMissing(error)) {
-                return [];
+            try {
+                // eslint-disable-next-line no-await-in-loop -- the next root is tried only when this one is a file
+                await mkdir(staging, { recursive: true });
+
+                return staging;
+            } catch (error) {
+                if (!isOccupied(error)) {
+                    throw error;
+                }
             }
+        }
 
-            throw error;
-        });
-
-        return entries
-            .filter((entry) => entry.startsWith(`${name}.`) && STAGING_SUFFIX.test(entry.slice(name.length + 1)))
-            .map((entry) => join(stagingDirectory, entry));
+        throw new Error(`@lunora/replica: files named '${STAGING_DIRECTORIES.join("' and '")}' are in the way of the file store's staging directory`);
     };
 
+    /** The staging files of `name`, whichever write left them: the erase must reach rows a killed write left behind. */
     const removeStaging = async (name: string): Promise<void> => {
-        const paths = await stagingOf(name);
-
-        // `<name>.tmp` is where an earlier build staged every write of the name.
-        await Promise.all([...paths, `${join(directory, name)}.tmp`].map(async (path) => rm(path, { force: true })));
+        await Promise.all([
+            ...STAGING_DIRECTORIES.map(async (root) =>
+                // A root that is a file holds nothing: there is no directory under it to remove.
+                rm(join(directory, root, name), { force: true, recursive: true }).catch((error: unknown) => {
+                    if (!isOccupied(error)) {
+                        throw error;
+                    }
+                }),
+            ),
+            // `<name>.tmp` is where an earlier build staged every write of the name.
+            rm(`${join(directory, name)}.tmp`, { force: true }),
+        ]);
     };
 
     return {
@@ -121,23 +133,14 @@ const fileByteStore = (directory: string): ByteStore => {
             return false;
         },
         async write(name, bytes) {
-            if (name === STAGING_DIRECTORY) {
-                throw new Error(`@lunora/replica: '${STAGING_DIRECTORY}' is the file store's staging directory, and cannot name a blob`);
+            if ((STAGING_DIRECTORIES as ReadonlyArray<string>).includes(name)) {
+                throw new Error(`@lunora/replica: '${name}' is one of the file store's staging directories, and cannot name a blob`);
             }
 
-            await mkdir(stagingDirectory, { recursive: true }).catch((error: unknown) => {
-                // A blob published under the directory's name by a build that did not reserve it.
-                if (["EEXIST", "ENOTDIR"].includes((error as { code?: string }).code ?? "")) {
-                    throw new Error(`@lunora/replica: a file named '${STAGING_DIRECTORY}' is in the way of the file store's staging directory`, {
-                        cause: error,
-                    });
-                }
-
-                throw error;
-            });
+            const stagingDirectory = await stagingFor(name);
 
             const target = join(directory, name);
-            const temporary = join(stagingDirectory, `${name}.${randomUUID()}`);
+            const temporary = join(stagingDirectory, randomUUID());
 
             try {
                 await writeFile(temporary, bytes);

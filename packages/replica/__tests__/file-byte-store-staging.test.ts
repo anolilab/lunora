@@ -25,19 +25,30 @@ const temporaryDirectory = async (): Promise<string> => {
 };
 
 const STAGING = ".lunora-staging";
+const STAGING_ROOTS = [STAGING, ".lunora-staging.d"];
 
 /** The published names in `directory`, sorted: the order a file system lists them in is not part of any contract. */
 const listed = async (directory: string): Promise<string[]> => {
     const names = await readdir(directory);
 
-    return names.filter((name) => name !== STAGING).toSorted();
+    return names.filter((name) => !STAGING_ROOTS.includes(name)).toSorted();
 };
 
-/** The staging files in `directory`, sorted. */
+/** The staging files in `directory`, as `<blob>/<id>`, sorted: one directory per blob, under each of the store's staging roots. */
 const staging = async (directory: string): Promise<string[]> => {
-    const names = await readdir(join(directory, STAGING)).catch(() => [] as string[]);
+    const found: string[] = [];
 
-    return names.toSorted();
+    for (const root of STAGING_ROOTS) {
+        const blobs = await readdir(join(directory, root)).catch(() => [] as string[]);
+
+        for (const blob of blobs) {
+            const files = await readdir(join(directory, root, blob));
+
+            found.push(...files.map((file) => `${blob}/${file}`));
+        }
+    }
+
+    return found.toSorted();
 };
 
 const bytes = (value: number): Uint8Array => new Uint8Array(1024).fill(value);
@@ -114,20 +125,70 @@ describe("fileByteStore staging files", () => {
         await expect(staging(directory)).resolves.toStrictEqual([]);
     });
 
-    it("says so when a file is in the staging directory's place, and refuses to publish a blob under its name", async () => {
+    it("keeps working when a file is in the staging directory's place, and refuses that name for a blob", async () => {
+        expect.assertions(6);
+
+        const directory = await temporaryDirectory();
+        const store = fileByteStore(directory);
+
+        // The directory's name is the store's own: no blob is written under it.
+        await expect(store.write(STAGING, bytes(1))).rejects.toThrow("staging");
+
+        // A blob an earlier build published under it is in the way of that directory only: other names still write, read and erase.
+        await writeFile(join(directory, STAGING), bytes(1));
+        await store.write("a.sqlite", bytes(2));
+
+        await expect(store.read("a.sqlite")).resolves.toStrictEqual(bytes(2));
+        await expect(store.read(STAGING)).resolves.toStrictEqual(bytes(1));
+
+        // The blob stays where it was, and staging has moved to the store's second name.
+        await store.remove("a.sqlite");
+
+        await expect(store.read("a.sqlite")).resolves.toBeUndefined();
+
+        await store.write("b.sqlite", bytes(3));
+        await store.write("b.retired", new Uint8Array([1]));
+
+        await expect(store.removeIfMarked("b.sqlite", "b.retired")).resolves.toBe(true);
+        await expect(store.read("b.sqlite")).resolves.toBeUndefined();
+    });
+
+    it("says which names are in the way when files occupy both of the store's staging directories", async () => {
+        expect.assertions(2);
+
+        const directory = await temporaryDirectory();
+        const store = fileByteStore(directory);
+
+        await writeFile(join(directory, STAGING), bytes(1));
+        await writeFile(join(directory, STAGING_ROOTS[1] ?? ""), bytes(1));
+
+        await expect(store.write("a.sqlite", bytes(2))).rejects.toThrow("staging");
+        // Nothing to erase is not an error: an erase of a partition never has to reach a directory that is not one.
+        await expect(store.remove("a.sqlite")).resolves.toBeUndefined();
+    });
+
+    it("erases the staging files of a write whatever the spelling its name is looked up by, since they sit where the file system resolves it", async () => {
         expect.assertions(3);
 
         const directory = await temporaryDirectory();
         const store = fileByteStore(directory);
 
-        // The directory's name is the store's own: no blob is written under it, and the refusal names why.
-        await expect(store.write(STAGING, bytes(1))).rejects.toThrow("staging");
+        // What a write of "Bob" left when it stopped: in a directory named for the blob, so the file system, which decides
+        // whether "bob" is the same blob, decides whether it is the same staging directory too.
+        await mkdir(join(directory, STAGING, "Bob.sqlite"), { recursive: true });
+        await writeFile(join(directory, STAGING, "Bob.sqlite", "11111111-1111-4111-8111-111111111111"), bytes(2));
+        await mkdir(join(directory, STAGING, "bob.sqlite"), { recursive: true });
+        await writeFile(join(directory, STAGING, "bob.sqlite", "22222222-2222-4222-8222-222222222222"), bytes(3));
 
-        // A blob an earlier caller published under it is in the way of every write, which names the cause.
-        await writeFile(join(directory, STAGING), bytes(1));
+        await store.remove("bob.sqlite");
 
-        await expect(store.write("a.sqlite", bytes(2))).rejects.toThrow("staging");
-        await expect(store.read("a.sqlite")).resolves.toBeUndefined();
+        // On a case-sensitive file system these are two blobs, and one's erase does not take the other's staging.
+        await expect(readdir(join(directory, STAGING))).resolves.toStrictEqual(["Bob.sqlite"]);
+        await expect(readdir(join(directory, STAGING, "Bob.sqlite"))).resolves.toStrictEqual(["11111111-1111-4111-8111-111111111111"]);
+
+        await store.remove("Bob.sqlite");
+
+        await expect(readdir(join(directory, STAGING))).resolves.toStrictEqual([]);
     });
 
     it("erases the staging file of a write that never finished, whatever it is called", async () => {
@@ -138,10 +199,11 @@ describe("fileByteStore staging files", () => {
 
         await store.write("a.sqlite", bytes(1));
         // What a process killed mid-write leaves: rows of the partition in a file the snapshot's name does not give away.
-        await mkdir(join(directory, STAGING), { recursive: true });
-        await writeFile(join(directory, STAGING, "a.sqlite.11111111-1111-4111-8111-111111111111"), bytes(2));
+        await mkdir(join(directory, STAGING, "a.sqlite"), { recursive: true });
+        await mkdir(join(directory, STAGING, "b.sqlite"), { recursive: true });
+        await writeFile(join(directory, STAGING, "a.sqlite", "11111111-1111-4111-8111-111111111111"), bytes(2));
         await writeFile(join(directory, "a.sqlite.retired"), new Uint8Array([1]));
-        await writeFile(join(directory, STAGING, "b.sqlite.22222222-2222-4222-8222-222222222222"), bytes(3));
+        await writeFile(join(directory, STAGING, "b.sqlite", "22222222-2222-4222-8222-222222222222"), bytes(3));
         // What an earlier build staged the same name in.
         await writeFile(join(directory, "a.sqlite.tmp"), bytes(4));
 
@@ -149,15 +211,16 @@ describe("fileByteStore staging files", () => {
 
         // Only this partition's staging files go: the marker and another partition's file are not its to remove.
         await expect(listed(directory)).resolves.toStrictEqual(["a.sqlite.retired"]);
-        await expect(staging(directory)).resolves.toStrictEqual(["b.sqlite.22222222-2222-4222-8222-222222222222"]);
+        await expect(staging(directory)).resolves.toStrictEqual(["b.sqlite/22222222-2222-4222-8222-222222222222"]);
 
         await store.write("a.sqlite", bytes(1));
-        await writeFile(join(directory, STAGING, "a.sqlite.33333333-3333-4333-8333-333333333333"), bytes(2));
+        await mkdir(join(directory, STAGING, "a.sqlite"), { recursive: true });
+        await writeFile(join(directory, STAGING, "a.sqlite", "33333333-3333-4333-8333-333333333333"), bytes(2));
 
         await store.removeIfMarked("a.sqlite", "a.sqlite.retired");
 
         await expect(listed(directory)).resolves.toStrictEqual(["a.sqlite.retired"]);
-        await expect(staging(directory)).resolves.toStrictEqual(["b.sqlite.22222222-2222-4222-8222-222222222222"]);
+        await expect(staging(directory)).resolves.toStrictEqual(["b.sqlite/22222222-2222-4222-8222-222222222222"]);
     });
 });
 

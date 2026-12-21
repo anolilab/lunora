@@ -444,7 +444,7 @@ describe("snapshot storage writes", () => {
         const names = await readdir(directory);
 
         expect(names.filter((name) => name !== ".lunora-staging")).toStrictEqual(["lunora-replica-u-subj%3Aa.sqlite"]);
-        await expect(readdir(join(directory, ".lunora-staging"))).resolves.toStrictEqual([]);
+        await expect(readdir(join(directory, ".lunora-staging", "lunora-replica-u-subj%3Aa.sqlite"))).resolves.toStrictEqual([]);
     });
 });
 

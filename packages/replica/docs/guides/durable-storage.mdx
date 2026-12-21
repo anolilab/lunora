@@ -107,12 +107,14 @@ fails with the marker still down, the partition stays refused, and nothing is lo
 | `opfsByteStore`      | OPFS has no conditional delete, so `write`, `remove` and `removeIfMarked` of one name take the same Web Lock (`navigator.locks`, or `options.locks`). Without Web Locks it rejects.                                 |
 | `fileByteStore`      | The file is renamed to `<name>.erasing`, the marker is checked, then it is deleted, or linked back under its name when the marker is gone. A crash leaves the aside file, which `remove` and the next erase delete. |
 
-`fileByteStore` writes through a staging file named by a random id per write, in a `.lunora-staging`
-directory of its own inside the store's directory, so two writers of one partition (two processes, or two
-worker threads) never share one, and no published name can be taken for one. That directory's name is the store's own,
-and `write` refuses it as the name of a blob. `remove` and `removeIfMarked` delete every staging file of the name (and
-the `<name>.tmp` an earlier build staged in), so the rows of a write that was killed midway go with the
-partition.
+`fileByteStore` writes through a staging file named by a random id per write, in a directory of its own for the blob
+(`.lunora-staging/<name>/<id>`, inside the store's directory), so two writers of one partition (two processes, or two
+worker threads) never share one, and no published name can be taken for one. The file system resolves the blob's name
+and its staging directory's the same way, so an erase under another spelling of a name that it folds reaches both.
+`.lunora-staging` and `.lunora-staging.d` are the store's own and `write` refuses them as blob names; a file an earlier
+build published under the first moves staging to the second. `remove` and `removeIfMarked` delete every staging file of
+the name (and the `<name>.tmp` an earlier build staged in), so the rows of a write that was killed midway go with the
+partition. Empty per-blob directories stay.
 
 A React Native store over a file-system module does the same with whatever that module offers (a rename to
 an aside name, or a mutex all of `write`, `remove` and `removeIfMarked` take), or rejects.

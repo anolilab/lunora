@@ -14,7 +14,7 @@ import { removeTemporaryDirectories, temporaryDirectories } from "./_helpers/sto
 const published = async (directory: string): Promise<string[]> => {
     const names = await readdir(directory);
 
-    return names.filter((name) => name !== ".lunora-staging");
+    return names.filter((name) => ![".lunora-staging", ".lunora-staging.d"].includes(name));
 };
 
 // eslint-disable-next-line vitest/require-top-level-describe -- the temporary directories are shared by every block of the file, so the cleanup is file-scoped

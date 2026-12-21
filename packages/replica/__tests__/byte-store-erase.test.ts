@@ -18,7 +18,7 @@ import { fakeLocks, fakeOpfsDirectory } from "./_helpers/fake-opfs";
 const published = async (directory: string): Promise<string[]> => {
     const names = await readdir(directory);
 
-    return names.filter((name) => name !== ".lunora-staging");
+    return names.filter((name) => ![".lunora-staging", ".lunora-staging.d"].includes(name));
 };
 
 const PARTITION = "lunora-replica-u-subj%3Aa.sqlite";
