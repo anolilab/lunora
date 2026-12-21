@@ -1,10 +1,31 @@
+import { fnv1a64Hex } from "../../../../shared/fnv1a";
 import { LocalMirror } from "../local-mirror";
 import { createMirrorFrameSink } from "../subscribe-mirror";
 import { ClientReplica } from "./client-replica";
 import type { ByteStore, PartitionEraser, ReplicaOpenOptions, ReplicaSession, ReplicaStorage, SnapshotDatabase, SnapshotEngine } from "./types";
 
-/** File name of an identity's partition. `encodeURIComponent` keeps it valid on a file system and in OPFS. */
-const partitionName = (identity: string | null): string => `lunora-replica-${identity === null ? "anon" : `u-${encodeURIComponent(identity)}`}.sqlite`;
+/**
+ * The longest `encodeURIComponent(identity)` that names a partition as it is. The longest name derived from a partition
+ * (`<name>.retired.<process>-<sequence>.tmp`) adds about 40 bytes to it, and a file name holds 255.
+ */
+const MAX_ENCODED_IDENTITY = 128;
+
+/**
+ * File name of an identity's partition. `encodeURIComponent` keeps it valid on a file system and in OPFS. An identity
+ * whose encoded form is longer than a file name allows is named by a digest instead: the `h-` prefix is one the encoded
+ * form (`u-`) never produces, so the two cannot meet. Two identities that share a digest share a file, which the mirror's
+ * stamp (the identity it was written for) then drops on open, so one never reads the other's rows. An identity that fits keeps
+ * the name it always had: a store has no `list`, so a partition renamed by a later build could not be found to erase.
+ */
+const partitionName = (identity: string | null): string => {
+    if (identity === null) {
+        return "lunora-replica-anon.sqlite";
+    }
+
+    const encoded = encodeURIComponent(identity);
+
+    return `lunora-replica-${encoded.length <= MAX_ENCODED_IDENTITY ? `u-${encoded}` : `h-${fnv1a64Hex(identity)}`}.sqlite`;
+};
 
 /**
  * The marker a partition carries while its erase may not have finished, a second tiny name in the same store. It is

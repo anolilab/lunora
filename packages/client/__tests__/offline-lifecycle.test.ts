@@ -1124,6 +1124,89 @@ describe("offline lifecycle (e2e)", () => {
         client.close();
     });
 
+    describe("9c. writes dropped at hydrate, before any listener could attach", () => {
+        const staleClient = async (): Promise<{ client: LunoraClient; fetchMock: ReturnType<typeof vi.fn<typeof fetch>> }> => {
+            vi.useFakeTimers();
+
+            const storage = createFakeAsyncStorage();
+            const persistence = createAsyncStoragePersistence({ storage });
+
+            await persistence.append({ args: { title: "one" }, clientId: "c-old", functionPath: "posts:create", id: "m1", identity: null, version: "v1" });
+            await persistence.append({ args: { title: "two" }, functionPath: "posts:update", id: "m2", identity: null, version: "v3" });
+
+            const fetchMock = vi.fn<typeof fetch>(async () => jsonResponse({ result: { id: "m1" } }));
+            const client = new LunoraClient({
+                fetch: fetchMock,
+                heartbeatIntervalMs: 0,
+                persistence: createAsyncStoragePersistence({ storage }),
+                persistenceVersion: "v2",
+                reconnect: { initialDelayMs: 10, jitter: false, maxDelayMs: 10 },
+                url: "https://app.example",
+                WebSocket: createMockWebSocket(),
+            });
+
+            // Hydrate has finished and dropped both writes; nobody listened.
+            await vi.runAllTimersAsync();
+
+            return { client, fetchMock };
+        };
+
+        it("tells a listener that registers after hydrate, once, in order", async () => {
+            expect.assertions(5);
+
+            const { client } = await staleClient();
+            const events: MutationSettledEvent[] = [];
+
+            client.onMutationSettled((event) => {
+                events.push(event);
+            });
+            await vi.runAllTimersAsync();
+
+            expect(events.map((event) => event.id)).toStrictEqual(["m1", "m2"]);
+            expect(events.map((event) => event.code)).toStrictEqual(["OFFLINE_VERSION_STALE", "OFFLINE_VERSION_STALE"]);
+            expect(events.every((event) => !event.hadAwaiter && event.status === "rejected")).toBe(true);
+
+            // A second listener is not handed the same drops again.
+            const later: MutationSettledEvent[] = [];
+
+            client.onMutationSettled((event) => {
+                later.push(event);
+            });
+            await vi.runAllTimersAsync();
+
+            expect(later).toStrictEqual([]);
+            expect(events).toHaveLength(2);
+
+            client.close();
+        });
+
+        it("keeps them for the next listener when the first one is gone a turn later, as a strict-mode effect leaves it", async () => {
+            expect.assertions(3);
+
+            const { client } = await staleClient();
+            const first: MutationSettledEvent[] = [];
+            const stop = client.onMutationSettled((event) => {
+                first.push(event);
+            });
+
+            // Mounted, cleaned up and mounted again within one task.
+            stop();
+
+            const second: MutationSettledEvent[] = [];
+
+            client.onMutationSettled((event) => {
+                second.push(event);
+            });
+            await vi.runAllTimersAsync();
+
+            expect(first).toStrictEqual([]);
+            expect(second.map((event) => event.id)).toStrictEqual(["m1", "m2"]);
+            expect(second.map((event) => event.code)).toStrictEqual(["OFFLINE_VERSION_STALE", "OFFLINE_VERSION_STALE"]);
+
+            client.close();
+        });
+    });
+
     it("14. splits a batch chunk the worker refuses with 413 instead of rejecting every write in it", async () => {
         expect.assertions(4);
 

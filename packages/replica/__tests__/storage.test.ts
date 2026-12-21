@@ -428,7 +428,7 @@ describe("snapshot storage writes", () => {
     });
 
     it("lists no leftover temporary files after a file-store write", async () => {
-        expect.assertions(1);
+        expect.assertions(2);
 
         const directory = await mkdtemp(join(tmpdir(), "lunora-replica-"));
 
@@ -440,7 +440,11 @@ describe("snapshot storage writes", () => {
         session.mirror.applyDiff(todos("1"));
         await session.close();
 
-        await expect(readdir(directory)).resolves.toStrictEqual(["lunora-replica-u-subj%3Aa.sqlite"]);
+        // Staging files have a directory of their own, which stays once a write has used it.
+        const names = await readdir(directory);
+
+        expect(names.filter((name) => name !== ".lunora-staging")).toStrictEqual(["lunora-replica-u-subj%3Aa.sqlite"]);
+        await expect(readdir(join(directory, ".lunora-staging", "lunora-replica-u-subj%3Aa.sqlite"))).resolves.toStrictEqual([]);
     });
 });
 

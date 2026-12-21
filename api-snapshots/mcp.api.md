@@ -848,7 +848,7 @@ Re-exported from `@lunora/mcp` — signature tracked in that section.
 ### `callTool` (const)
 
 ```ts
-const callTool: (client: LunoraAdminClient, name: string, input: Record<string, unknown>, allowWrites?: boolean, allowObservability?: boolean, allowDataReads?: boolean, approve?: HumanApproval) => Promise<ToolResult>;
+const callTool: (client: LunoraAdminClient, name: string, input: Record<string, unknown>, options?: CallToolOptions) => Promise<ToolResult>;
 ```
 
 ### `createAuthedMcpFetchHandler` (const)
@@ -903,6 +903,14 @@ Not exported, and reachable only through a signature above. Their members
 are part of that signature's meaning, so a change here is a change to the
 public API and is gated as one. Listed once per package, sorted by name.
 
+### `CallToolOptions` (interface)
+
+```ts
+interface CallToolOptions extends ToolGates {
+    approve?: HumanApproval;
+}
+```
+
 ### `ReadOnlyToolAnnotations` (interface)
 
 ```ts
@@ -926,6 +934,18 @@ interface ToolAnnotationsBase {
     openWorldHint?: boolean;
     title?: string;
 }
+```
+
+### `ToolGate` (type)
+
+```ts
+type ToolGate = "allowDataReads" | "allowObservability" | "allowWrites";
+```
+
+### `ToolGates` (type)
+
+```ts
+type ToolGates = Partial<Record<ToolGate, unknown>>;
 ```
 
 ### `WriteToolAnnotations` (interface)

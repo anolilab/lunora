@@ -108,10 +108,15 @@ the subscription. The non-JS SDKs differ per language; see the capability matrix
 
 Each subscribe runs its query, so a socket may send `connect`, `subscribe`, `shape_subscribe` and
 `stream` frames at a sustained 50 per second after a burst of 100. A frame past that is refused
-with `TOO_MANY_REQUESTS` and a `retryAfterMs` of one second. For a `subscribe` or `shape_subscribe`
-`@lunora/client` re-subscribes once when it elapses, so the subscriber's `onError` fires instead of
-the query staying loading. A refused `stream` fails with the same error and is not retried, and a
-refused `connect` is dropped by the client, which then receives no `identity` frame. No other frame
+with `TOO_MANY_REQUESTS` and a `retryAfterMs` of one second, and does nothing else with it: no
+subscription is registered, no `identity` frame is sent. `@lunora/client` sends a refused `subscribe`,
+`shape_subscribe`, `stream` or `connect` again when the second elapses, so a query does not stay loading
+because the budget was empty for a moment. It does this for up to five refusals of the same frame in a
+row, then lets the refusal stand. Nobody is told while a subscription waits for its re-send, and it counts as
+pending in `syncStatus`, not as answered; when the retries run out the subscriber's `onError` fires with the
+refusal, once. A stream that runs out of retries fails with the error, whose `retryAfterMs` is kept (read it
+with `getRetryAfterMs`). A refused `connect` that runs out of retries is dropped, and no `identity` frame
+follows on that socket. No other frame
 draws from this budget, `unsubscribe` included. A socket holds at most 32 subscriptions and
 8 streams, so the re-subscribe after a reconnect fits the burst. Only a socket that opens and closes
 more than 50 new live queries a second, for example a list scrolled faster than its rows can stay

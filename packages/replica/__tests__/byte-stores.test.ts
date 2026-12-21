@@ -10,6 +10,13 @@ import { fileByteStore } from "../src/storage/node";
 import { fakeOpfsDirectory } from "./_helpers/fake-opfs";
 import { removeTemporaryDirectories, temporaryDirectories } from "./_helpers/storage-fixtures";
 
+/** The published names in `directory`: staging files have a directory of their own, which stays once a write has used it. */
+const published = async (directory: string): Promise<string[]> => {
+    const names = await readdir(directory);
+
+    return names.filter((name) => ![".lunora-staging", ".lunora-staging.d"].includes(name));
+};
+
 // eslint-disable-next-line vitest/require-top-level-describe -- the temporary directories are shared by every block of the file, so the cleanup is file-scoped
 afterEach(removeTemporaryDirectories);
 
@@ -233,7 +240,7 @@ describe("file byte store erasure", () => {
         await writeFile(join(directory, "x.tmp"), new Uint8Array([2]));
         await store.remove("x");
 
-        await expect(readdir(directory)).resolves.toStrictEqual([]);
+        await expect(published(directory)).resolves.toStrictEqual([]);
     });
 
     it("does not leave its staging file behind when the rename fails", async () => {
@@ -248,7 +255,7 @@ describe("file byte store erasure", () => {
         await writeFile(join(directory, "x", "keep"), new Uint8Array([1]));
 
         await expect(fileByteStore(directory).write("x", new Uint8Array([2]))).rejects.toBeInstanceOf(Error);
-        await expect(readdir(directory)).resolves.toStrictEqual(["x"]);
+        await expect(published(directory)).resolves.toStrictEqual(["x"]);
     });
 
     it("reports a removal that failed instead of treating the snapshot as erased", async () => {

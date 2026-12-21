@@ -21,8 +21,14 @@ const onSameSocket = (shardKey: string | undefined): ((state: { shardKey?: strin
 };
 
 interface WarmQueriesOptions {
-    /** A warm entry just went to a consumer: the sync status leaves warm entries out, so it moved. */
-    claimed: () => void;
+    /** The warm list moved (an entry went to a consumer, or was parked): the sync status leaves warm entries out, so it moved. */
+    changed: () => void;
+
+    /** The window a consumer that names none counts for: the client's own `keepWarmMs`. */
+    defaultMs: number;
+
+    /** The client is closed: nothing is kept warm past its last consumer. */
+    isClosed: () => boolean;
 
     /** How many entries one shard socket may keep warm; see {@link warmQueryCap}. */
     maxPerSocket: number;
@@ -129,9 +135,40 @@ class WarmQueries {
 
         this.take(state);
         this.preloaded.delete(state);
-        this.options.claimed();
+        this.options.changed();
 
         return state;
+    }
+
+    /**
+     * Lengthen the window `state` stays warm for to what a consumer asked for; one that named none counts as the
+     * client's own. Only ever longer, so a consumer that asked for less cannot cut a sibling's short.
+     */
+    public extend(state: SubscriptionState, ms: number | undefined): void {
+        // eslint-disable-next-line no-param-reassign -- the shared subscription state is advanced in place
+        state.keepWarmMs = Math.max(state.keepWarmMs ?? 0, ms === undefined ? this.options.defaultMs : warmWindow(ms));
+    }
+
+    /**
+     * What `state`'s last consumer leaving does: retire it at once, or, when a window was asked for, keep it registered
+     * and warm. A refused subscription is never kept: it holds nothing worth reusing, and a re-attach must ask again.
+     */
+    public release(state: SubscriptionState): void {
+        if (this.options.isClosed() || (state.keepWarmMs ?? 0) <= 0 || state.refusal !== undefined) {
+            this.options.retire(state);
+
+            return;
+        }
+
+        this.park(state);
+        this.options.changed();
+    }
+
+    /** Retire every warm entry: its value belongs to the identity that is going away. */
+    public retireAll(): void {
+        for (const state of this.drain()) {
+            this.options.retire(state);
+        }
     }
 
     /** The warm entries on `shardKey`'s socket, the one that has been warm the longest first. */

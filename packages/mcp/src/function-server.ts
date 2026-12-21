@@ -1,4 +1,5 @@
 import type { FunctionReference, LunoraClient } from "@lunora/client";
+import { stableStringify } from "@lunora/wire";
 // eslint-disable-next-line sonarjs/deprecation -- the low-level `Server` is the sanctioned choice here, as in `./server`: plain JSON Schema tools with no per-tool zod.
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
@@ -138,7 +139,16 @@ const runWrite = async (
     coerceArgs(route.argsSchema, rawArgs);
 
     const confirmation = readConfirmation(input);
-    const proposal = { args: rawArgs, functionPath: route.path, idempotencyKey: confirmation.idempotencyKey, kind, shardKey, tool };
+    // The route is read again on every call, and a reload can change its schema between the proposal and the confirmation.
+    const proposal = {
+        args: rawArgs,
+        functionPath: route.path,
+        idempotencyKey: confirmation.idempotencyKey,
+        interpretation: stableStringify(route.argsSchema),
+        kind,
+        shardKey,
+        tool,
+    };
     const gate = await confirmWrite(client, proposal, route.sensitiveArgs, {
         approve,
         confirmation,

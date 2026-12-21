@@ -1,8 +1,9 @@
 import type { FunctionDescriptor } from "@lunora/client";
 import type { LunoraAdminClient } from "@lunora/client/admin";
-import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { describe, expect, it, vi } from "vitest";
 
+import { createAuthedMcpFetchHandler } from "../src/authed-http";
 import { createToolServer } from "../src/compose";
 import { createFunctionMcpServer } from "../src/function-server";
 import { serveStateless } from "../src/serve-stateless";
@@ -107,5 +108,33 @@ describe("a stateless transport never elicits", () => {
 
         expect(elicit).not.toHaveBeenCalled();
         expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it("on the authed handler, even when a caller forces `elicitWrites` past the types", async () => {
+        expect.assertions(3);
+
+        const mutation = vi.fn<(...call: unknown[]) => Promise<{ id: string }>>(async () => {
+            return { id: "m1" };
+        });
+        const client = {
+            getAuthToken: () => "admin-token",
+            listFunctions: async () => FUNCTIONS,
+            mutation,
+            url: "https://app.example.workers.dev",
+        } as unknown as LunoraAdminClient;
+        // Every server this handler builds claims to have a client that can be asked, so only the handler's own rule can stop it.
+        const asked = vi.spyOn(Server.prototype, "elicitInput").mockResolvedValue({ action: "accept" });
+
+        vi.spyOn(Server.prototype, "getClientCapabilities").mockReturnValue({ elicitation: { form: {} } });
+
+        const handle = createAuthedMcpFetchHandler({
+            protect: (handler) => async (request) => handler(request, { scope: "lunora:write", sub: "user_1" }),
+            server: { allowWrites: true, client, elicitWrites: true } as never,
+        });
+        const text = await textOf(await handle(call("lunora_run_mutation", SEND)));
+
+        expect(asked).not.toHaveBeenCalled();
+        expect(text).toContain("actionDigest");
+        expect(mutation).not.toHaveBeenCalled();
     });
 });

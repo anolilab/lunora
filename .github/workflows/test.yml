@@ -823,10 +823,11 @@
                       }
                   '
 
-    # Three legs instead of one job running every suite in turn: each suite boots its own
+    # Four legs instead of one job running every suite in turn: each suite boots its own
     # backend and runs on one worker (`workers: 1`, see playwright.config.ts), so the only
     # way to run them side by side is separate runners. The playground suite splits by
-    # browser; the examples and SaaS kit suites are Chromium-only and short enough to share.
+    # browser; the examples and SaaS kit suites are Chromium-only and short enough to share,
+    # and the local replica's browser suite has its own Firefox leg beside its Chromium run.
     "e2e":
         "name": "E2E (${{ matrix.leg }}, ${{ matrix.browser }})"
         "if": "needs.files-changed.outputs.e2e == 'true' && github.event_name != 'merge_group'"
@@ -835,6 +836,10 @@
         # The kits leg pays the saas kit's cold boot of up to 4 minutes and a 3-minute
         # test budget with two retries.
         "timeout-minutes": 30
+        # The replica leg runs a second browser against storage that browser may not ship, and is not
+        # required: `test-required-check` fails on any failed `e2e` leg, so this one, and only this one,
+        # reports success to it. The other legs stay as they were.
+        "continue-on-error": "${{ matrix.leg == 'replica' }}"
         "strategy":
             "fail-fast": false
             "matrix":
@@ -845,6 +850,9 @@
                       "browser": "firefox"
                     - "leg": "kits"
                       "browser": "chromium"
+                    # The local replica's browser suite in Firefox; Chromium runs it with the other examples above.
+                    - "leg": "replica"
+                      "browser": "firefox"
         "steps":
             - "name": "Harden Runner"
               "uses": "step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43" # v2.22.3
@@ -926,6 +934,14 @@
               "env":
                   "CI": "true"
               "run": "pnpm run e2e:examples"
+
+            # The local replica in Firefox: SQLite compiled to WebAssembly over the origin-private file system.
+            # A browser that cannot do that skips its scenarios with the reason, rather than failing them.
+            - "name": "Run local replica E2E suite"
+              "if": "matrix.leg == 'replica'"
+              "env":
+                  "CI": "true"
+              "run": "pnpm --filter @lunora/e2e exec playwright test --config playwright.examples.config.ts --project todo-app-firefox"
 
             # The saas kit in a real browser. Its config materializes `templates/saas` from
             # this checkout (`saas-app.mjs`: a symlink farm over the workspace's built

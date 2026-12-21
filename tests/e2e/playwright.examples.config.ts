@@ -2,7 +2,7 @@ import { join } from "node:path";
 
 import { defineConfig, devices } from "@playwright/test";
 
-import { CLOUDFLARE_AUTH_AVAILABLE, EXAMPLES, installDevVars } from "./examples-setup";
+import { CLOUDFLARE_AUTH_AVAILABLE, EXAMPLES, FIREFOX_EXAMPLES, installDevVars } from "./examples-setup";
 
 /**
  * Browser-level smoke suite for `examples/*`.
@@ -45,7 +45,18 @@ const selected = process.argv.reduce<string[]>((names, argument, index) => {
     return names;
 }, []);
 
-const chosen = selected.length > 0 ? EXAMPLES.filter(({ name }) => selected.includes(name)) : EXAMPLES;
+/** A `<example>-firefox` project runs the same spec in Firefox against the example's one server. */
+const FIREFOX_SUFFIX = "-firefox";
+const exampleOf = (project: string): string => (project.endsWith(FIREFOX_SUFFIX) ? project.slice(0, -FIREFOX_SUFFIX.length) : project);
+
+const chosen = selected.length > 0 ? EXAMPLES.filter(({ name }) => selected.some((project) => exampleOf(project) === name)) : EXAMPLES;
+// Playwright's workers load this file again without the command line, so naming the project is carried to them through the
+// environment, which they inherit.
+if (selected.some((project) => project.endsWith(FIREFOX_SUFFIX))) {
+    process.env.E2E_FIREFOX = "true";
+}
+
+const withFirefox = process.env.E2E_FIREFOX === "true";
 
 /**
  * Which examples get a dev server.
@@ -66,11 +77,22 @@ export default defineConfig({
     // specs in parallel on top of that starves slower runners.
     fullyParallel: false,
     outputDir: "./test-results-examples",
-    projects: chosen.map(({ name, port }) => ({
-        name,
-        testMatch: `${name}.spec.ts`,
-        use: { ...devices["Desktop Chrome"], baseURL: `http://localhost:${port}` },
-    })),
+    projects: [
+        ...chosen.map(({ name, port }) => ({
+            name,
+            testMatch: `${name}.spec.ts`,
+            use: { ...devices["Desktop Chrome"], baseURL: `http://localhost:${port}` },
+        })),
+        ...(withFirefox
+            ? chosen
+                  .filter(({ name }) => FIREFOX_EXAMPLES.includes(name))
+                  .map(({ name, port }) => ({
+                      name: `${name}${FIREFOX_SUFFIX}`,
+                      testMatch: `${name}.spec.ts`,
+                      use: { ...devices["Desktop Firefox"], baseURL: `http://localhost:${port}` },
+                  }))
+            : []),
+    ],
     reporter: isCI ? [["github"], ["html", { open: "never", outputFolder: "./playwright-report-examples" }]] : [["list"]],
     retries: isCI ? 2 : 0,
     testDir: "./examples",

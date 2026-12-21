@@ -150,13 +150,16 @@ const parseServerError = (message: ServerErrorMessage, fallbackMessage: string):
 /** Build a coded `Error` from a stream-scoped server `error` frame, keeping the server's `why` explanation. */
 const buildStreamError = (message: ServerErrorMessage): Error => {
     const { code, messageText } = parseServerError(message, "stream error");
-    const frame = message.error as { docsUrl?: unknown; hint?: unknown; why?: unknown } | undefined;
+    const frame = message.error as { docsUrl?: unknown; hint?: unknown; retryAfterMs?: unknown; why?: unknown } | undefined;
     const why = frame?.why;
+    const retryAfterMs = frame?.retryAfterMs;
     // The wire carries no status; passing one keeps this rebuild from warning about the code.
     const error: Error & { why?: string } =
         code === undefined
             ? new Error(messageText)
             : new LunoraError(code, messageText, {
+                  // Where `getRetryAfterMs` reads a refusal's retry hint, so a rate-limited stream keeps the server's.
+                  ...(typeof retryAfterMs === "number" && Number.isFinite(retryAfterMs) ? { data: { retryAfterMs } } : {}),
                   ...frameHintOption(frame?.hint),
                   ...frameDocumentationUrlOption(frame?.docsUrl),
                   status: getCatalogEntry(code)?.status ?? 500,

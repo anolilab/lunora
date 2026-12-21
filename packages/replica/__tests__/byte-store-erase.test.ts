@@ -14,6 +14,13 @@ import type { ByteStore } from "../src/storage/types";
 import { createTableDiff } from "../src/table-diff";
 import { fakeLocks, fakeOpfsDirectory } from "./_helpers/fake-opfs";
 
+/** The published names in `directory`: staging files have a directory of their own, which stays once a write has used it. */
+const published = async (directory: string): Promise<string[]> => {
+    const names = await readdir(directory);
+
+    return names.filter((name) => ![".lunora-staging", ".lunora-staging.d"].includes(name));
+};
+
 const PARTITION = "lunora-replica-u-subj%3Aa.sqlite";
 const MARKER = `${PARTITION}.retired`;
 
@@ -217,7 +224,7 @@ describe("fileByteStore removeIfMarked", () => {
         await writeFile(join(directory, `${PARTITION}.tmp`), bytes(2));
 
         await expect(store.removeIfMarked(PARTITION, MARKER)).resolves.toBe(true);
-        await expect(readdir(directory)).resolves.toStrictEqual([MARKER]);
+        await expect(published(directory)).resolves.toStrictEqual([MARKER]);
     });
 
     it("puts the file back under its name when the marker is gone, leaving nothing aside", async () => {
@@ -229,7 +236,7 @@ describe("fileByteStore removeIfMarked", () => {
         await store.write(PARTITION, bytes(5));
 
         await expect(store.removeIfMarked(PARTITION, MARKER)).resolves.toBe(false);
-        await expect(readdir(directory)).resolves.toStrictEqual([PARTITION]);
+        await expect(published(directory)).resolves.toStrictEqual([PARTITION]);
     });
 
     it("erases a file a crashed erase left aside, with the marker standing or in a plain remove", async () => {
@@ -247,7 +254,7 @@ describe("fileByteStore removeIfMarked", () => {
         await writeFile(join(directory, `${PARTITION}.erasing`), bytes(3));
         await store.remove(PARTITION);
 
-        await expect(readdir(directory)).resolves.toStrictEqual([MARKER]);
+        await expect(published(directory)).resolves.toStrictEqual([MARKER]);
     });
 
     it("reports a failure that is not a missing file instead of treating the partition as erased", async () => {

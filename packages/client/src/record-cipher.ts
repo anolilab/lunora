@@ -107,6 +107,27 @@ const openText = async (key: CryptoKey, envelope: SealedEnvelope, scope: SealSco
 };
 
 /**
+ * An opener for the records of one load or listing: the app's key is asked for once, the first time a sealed record
+ * needs it, and every record after that shares the answer, a rejection included, so a locked keystore is asked once
+ * for a boot listing and not once per row. A value that is not an envelope is refused without asking at all.
+ */
+const createRecordOpener = (
+    encryption: PersistenceEncryption,
+): ((record: unknown, scope: SealScope, storageKey: string, version: string | undefined) => Promise<string>) => {
+    let key: Promise<CryptoKey> | undefined;
+
+    return async (record, scope, storageKey, version) => {
+        if (!isSealedEnvelope(record)) {
+            throw new Error("not sealed");
+        }
+
+        key ??= resolveEncryptionKey(encryption);
+
+        return openText(await key, record, scope, storageKey, version);
+    };
+};
+
+/**
  * A storage key that does not spell out what it indexes. The read cache is keyed by function path and
  * arguments; stored under that key the cache would leak exactly what the ciphertext hides. The digest is
  * unkeyed, so it hides the key from a reader but lets one who already guesses a path and arguments
@@ -118,5 +139,5 @@ const digestStorageKey = async (storageKey: string): Promise<string> => {
     return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 };
 
-export { assertEncryptionSupported, digestStorageKey, ENVELOPE_FORMAT, isSealedEnvelope, openText, resolveEncryptionKey, sealText };
+export { assertEncryptionSupported, createRecordOpener, digestStorageKey, ENVELOPE_FORMAT, isSealedEnvelope, openText, resolveEncryptionKey, sealText };
 export type { SealScope };

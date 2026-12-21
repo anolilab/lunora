@@ -16,7 +16,9 @@
     },
     "dependencies": {
         "@lunora/react": "workspace:*",
+        "@lunora/replica": "workspace:*",
         "@lunora/vite": "workspace:*",
+        "@sqlite.org/sqlite-wasm": "*",
         "lunorash": "workspace:*",
         "react": "catalog:frontend",
         "react-dom": "catalog:frontend"

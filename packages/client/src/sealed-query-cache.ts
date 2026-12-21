@@ -1,6 +1,6 @@
 import { decodeWire, encodeWire } from "@lunora/wire";
 
-import { digestStorageKey, isSealedEnvelope, openText, resolveEncryptionKey, sealText } from "./record-cipher";
+import { createRecordOpener, digestStorageKey, isSealedEnvelope, resolveEncryptionKey, sealText } from "./record-cipher";
 import type { LunoraClientOptions, PersistenceEncryption, QueryCacheAdapter, StoredQuery } from "./types";
 
 /**
@@ -37,18 +37,12 @@ const sealQueryCache = (
     let loads = 0;
     const loadRows = async (): Promise<StoredQuery[]> => {
         const rows = await adapter.load();
-        let key: Promise<CryptoKey> | undefined;
+        const opener = createRecordOpener(encryption);
         const opened = await Promise.all(
             rows.map(async (row): Promise<StoredQuery | undefined> => {
                 try {
-                    if (!isSealedEnvelope(row.sealed)) {
-                        throw new Error("not sealed");
-                    }
-
-                    key ??= resolveEncryptionKey(encryption);
-
                     // The mirror of `put`: `value` is decoded from depth 0, as a server frame's `data` is.
-                    const { value, ...rest } = JSON.parse(await openText(await key, row.sealed, "query", row.key, row.version)) as Record<string, unknown>;
+                    const { value, ...rest } = JSON.parse(await opener(row.sealed, "query", row.key, row.version)) as Record<string, unknown>;
 
                     return { ...(decodeWire(rest) as object), value: decodeWire(value) } as StoredQuery;
                 } catch {

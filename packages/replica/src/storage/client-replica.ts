@@ -1,5 +1,6 @@
 import { escapeIdentifier } from "../diff-applier";
 import type { LocalMirror } from "../local-mirror";
+import { foldTableName } from "../local-mirror";
 import type { MirrorFrameSink } from "../subscribe-mirror";
 import { deriveTableName } from "../subscribe-mirror";
 import LocalReplicaNotReadyError from "./local-replica-not-ready-error";
@@ -22,6 +23,13 @@ interface Registration {
     sink?: MirrorFrameSink;
 }
 
+/** The session being served, with what ends the client's interest in its changes. */
+interface ServedSession {
+    readonly identity: string | null;
+    readonly session: ReplicaSession;
+    readonly unsubscribe: () => void;
+}
+
 /** One open of an identity's file, from the moment it is started until it is served, superseded or failed. */
 interface Opening {
     /** A follower's open was told the claims were retired: the file it reads is the writer's, so it is emptied in memory once in. */
@@ -37,9 +45,6 @@ interface OpenFailure {
     readonly error: Error;
     readonly identity: string | null;
 }
-
-/** SQLite folds ASCII letter case in identifiers, so `fn_Todos` and `fn_todos` are one table: ownership is judged on the folded name. */
-const ownershipKey = (table: string): string => table.replaceAll(/[A-Z]/g, (letter) => letter.toLowerCase());
 
 /**
  * A client's local replica: one {@link ReplicaSession} per identity, fed the confirmed value of every
@@ -70,7 +75,7 @@ class ClientReplica {
      * erased, so a quick sign-out and sign-in as the same user cannot read a file that is still being deleted.
      */
     #chain: Promise<void> = Promise.resolve();
-    #session: { identity: string | null; session: ReplicaSession; unsubscribe: () => void } | undefined;
+    #session: ServedSession | undefined;
     /** The open in flight, if any. Whenever it is set, its generation is the current one: every other bump of `#generation` clears it. */
     #opening: Opening | undefined;
     #generation = 0;
@@ -112,7 +117,7 @@ class ClientReplica {
 
         if (!this.#registrations.has(key)) {
             this.#registrations.set(key, { functionRef });
-            this.#keyByTable.set(ownershipKey(deriveTableName(functionRef.__lunoraRef)), key);
+            this.#keyByTable.set(foldTableName(deriveTableName(functionRef.__lunoraRef)), key);
             this.#attachSink(key);
         }
 
@@ -124,7 +129,7 @@ class ClientReplica {
     /** Throws when `key` would share a table with a query that is mirrored now: another argument set, or another function with the same table name. */
     #assertFree(key: string, functionRef: { __lunoraRef: string }): void {
         const table = deriveTableName(functionRef.__lunoraRef);
-        const owner = this.#keyByTable.get(ownershipKey(table));
+        const owner = this.#keyByTable.get(foldTableName(table));
 
         if (owner !== undefined && owner !== key) {
             throw new Error(
@@ -144,7 +149,7 @@ class ClientReplica {
         this.#pending.delete(key);
 
         if (registration !== undefined) {
-            this.#keyByTable.delete(ownershipKey(deriveTableName(registration.functionRef.__lunoraRef)));
+            this.#keyByTable.delete(foldTableName(deriveTableName(registration.functionRef.__lunoraRef)));
         }
     }
 
@@ -334,17 +339,10 @@ class ClientReplica {
     /** Persist what is pending and close. The client calls this from `close()`; the file is kept. */
     public async close(): Promise<void> {
         this.#closed = true;
-        this.#generation += 1;
-        this.#opening = undefined;
-
-        const current = this.#session;
-
-        this.#session = undefined;
         this.#pending.clear();
 
-        this.#detachSinks();
+        const current = this.#leave();
 
-        current?.unsubscribe();
         // The session is gone: a subscriber re-reads and finds it so, then is forgotten.
         this.#notify();
         this.#listeners.clear();
@@ -393,6 +391,7 @@ class ClientReplica {
         ClientReplica.#guard(() => {
             const table = deriveTableName(registration.functionRef.__lunoraRef);
             const owned = mirror.ownerOf(table) === key;
+            const { version } = mirror;
 
             if (!owned) {
                 mirror.setOwner(table, claim ? key : undefined);
@@ -406,6 +405,12 @@ class ClientReplica {
                 }
 
                 throw error;
+            }
+
+            // A claim with no row to change (an empty result) has no diff to announce it: readers that cached "no result" and the
+            // file's dirty tracking would never hear of it.
+            if (!owned && claim && mirror.version === version) {
+                mirror.notifyOwnerChange();
             }
         });
     }
@@ -447,25 +452,33 @@ class ClientReplica {
             this.#opening.doomed = true;
         }
 
-        this.#session = undefined;
-        this.#opening = undefined;
-        this.#generation += 1;
-
-        this.#detachSinks();
+        this.#leave();
 
         if (current !== undefined) {
-            current.unsubscribe();
             this.#chain = this.#chain.then(async () => ClientReplica.#retire(current.session, true));
             this.#notify();
         }
     }
 
-    /** Every query stops writing: its sink belongs to the session being left. */
-    #detachSinks(): void {
+    /**
+     * Stop serving: forget the open session and the open in flight (whose result is then stale), and every query stops
+     * writing, its sink belonging to the session being left. Returns the session that was served, for the caller to end.
+     */
+    #leave(): ServedSession | undefined {
+        const current = this.#session;
+
+        this.#session = undefined;
+        this.#opening = undefined;
+        this.#generation += 1;
+
         for (const registration of this.#registrations.values()) {
             registration.sink?.dispose();
             registration.sink = undefined;
         }
+
+        current?.unsubscribe();
+
+        return current;
     }
 
     /** `session` is the one being served: a listener woken while it installed may have retired it since. */

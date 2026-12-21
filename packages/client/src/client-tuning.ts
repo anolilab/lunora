@@ -67,6 +67,13 @@ const DEFAULT_PRELOAD_KEEP_WARM_MS = 30_000;
 const MAX_PENDING_STREAMS = 64;
 
 /**
+ * How many times in a row a frame the server refused with `TOO_MANY_REQUESTS` is re-sent after the hint, before the
+ * refusal stands. The server's budget refills within the second it names, so one retry almost always lands; the bound
+ * is for a socket that keeps the budget empty.
+ */
+const MAX_RATE_LIMIT_RETRIES = 5;
+
+/**
  * How many `subscribe` frames a reconnect may have on the wire at once, per
  * shard, before it waits for a reply.
  *
@@ -117,6 +124,7 @@ export {
     IDLE_SHARD_CLOSE_MS,
     MAX_AMBIGUOUS_SEND_ATTEMPTS,
     MAX_PENDING_STREAMS,
+    MAX_RATE_LIMIT_RETRIES,
     MAX_WATERMARK_IDENTITIES,
     QUERY_CACHE_DEBOUNCE_MS,
     RESUBSCRIBE_ACK_TIMEOUT_MS,

@@ -20,7 +20,15 @@ export const EXAMPLES = [
     // Plan 457: two sibling Workers run as auxiliary Workers in the same
     // `vite dev` session, bound to the app as `ctx.services`.
     { name: "services", port: shiftedPort(5278, ports) },
+    // The local replica in a real browser: SQLite compiled to WebAssembly over the origin-private file system.
+    { name: "todo-app", port: shiftedPort(5279, ports) },
 ] as const;
+
+/**
+ * The examples that also run in Firefox, as the project `<name>-firefox`. Left out of a plain run, which provisions
+ * only Chromium: pass the project, or set `E2E_FIREFOX=true`.
+ */
+export const FIREFOX_EXAMPLES: readonly string[] = ["todo-app"];
 
 /**
  * Whether the examples that need a real Cloudflare account can run.
