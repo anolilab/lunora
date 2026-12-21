@@ -42,7 +42,7 @@ describe("localReplica readiness through the client", () => {
 
         // No frame, no read and no second call: the answer alone opens the partition of the user it names.
         await expect(ready).resolves.toBeUndefined();
-        expect(replica.log.filter((entry) => entry.startsWith("read"))).toStrictEqual([`read ${fileOf("subj:user-a")}`]);
+        expect(replica.log.filter((entry) => entry.startsWith("read") && !entry.endsWith(".epoch"))).toStrictEqual([`read ${fileOf("subj:user-a")}`]);
     }, 2000);
 
     it("serves the next identity after the signed-out partition failed to open and the user signs in", async () => {

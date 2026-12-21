@@ -78,10 +78,11 @@ function subscription<F extends FunctionReference, S extends QuerySource = "netw
     const args = (hasExplicitClient ? argsOrOptions : functionOrArgs) as ReactiveArgs<F>;
     const options = (hasExplicitClient ? maybeOptions : (argsOrOptions as SubscriptionStoreOptions<S> | undefined)) ?? {};
 
-    const { keepWarmMs, shardKey, onError } = options;
+    const { onError } = options;
 
     // A writable error store that the data store's start/stop callback pushes into.
     const errorStore = writable<Error | undefined>();
+    const sourced = withSource(client, functionRef, options);
 
     const data = readable<ReturnOf<F> | undefined>(undefined, (set) => {
         // Server-render guard: svelte's server runtime subscribes to `{$store}`
@@ -102,7 +103,9 @@ function subscription<F extends FunctionReference, S extends QuerySource = "netw
             set(undefined);
             errorStore.set(undefined);
 
-            return createQuerySubscription(
+            // Read once per attachment: the network subscription and the mirror below are made with this object.
+            const attachment = { keepWarmMs: options.keepWarmMs, shardKey: options.shardKey };
+            const unsubscribe = createQuerySubscription(
                 client,
                 functionRef,
                 resolved,
@@ -131,8 +134,15 @@ function subscription<F extends FunctionReference, S extends QuerySource = "netw
                         set(undefined);
                     },
                 },
-                { keepWarmMs, shardKey },
+                attachment,
             );
+            // The mirror opts in after the network subscription, with the same resolved args and the same attachment.
+            const stopLocal = sourced.watch(resolved as Record<string, unknown> | "skip", attachment);
+
+            return () => {
+                unsubscribe();
+                stopLocal();
+            };
         };
 
         const stopArgs = subscribeReactiveArgs<ArgsOf<F> | "skip">(args, open);
@@ -144,7 +154,7 @@ function subscription<F extends FunctionReference, S extends QuerySource = "netw
     });
 
     return {
-        data: withSource(client, functionRef, args, options, data) as Readable<QueryValue<ReturnOf<F>, S> | undefined>,
+        data: sourced.read(data) as Readable<QueryValue<ReturnOf<F>, S> | undefined>,
         error: { subscribe: errorStore.subscribe },
     };
 }

@@ -8,7 +8,9 @@ export interface UseQueryOptions {
      * How long (ms) the query stays subscribed, holding its latest value, after the last component
      * reading it unmounts. Coming back inside the window shows the held value at once, as `complete`
      * for `useQueryProvenance`, with no new subscribe. Overrides the client's `keepWarmMs`; the
-     * longest window any reader of the same query asked for wins. `0` unsubscribes at once.
+     * longest window any reader of the same query asked for wins. `0` unsubscribes at once. A reader's
+     * window is taken when it attaches: changing it later does not re-subscribe, and applies to the
+     * next reader that attaches.
      */
     keepWarmMs?: number;
 

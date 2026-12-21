@@ -264,7 +264,8 @@ Every place a table can live honours the declaration:
 
 Both names present is never merged. A column that already exists under the new name
 stops the rename with an error naming both. For a `.global()` table, the side that holds
-no rows is dropped and the populated one kept (see below); two tables that both hold rows
+no rows is dropped and the populated one kept, and when both are empty the new name stays
+(see below); two tables that both hold rows
 stop the rename with an error naming both, and a Durable Object table is refused the same
 way. A `.renamedFrom()`
 whose old name is already gone changes nothing. On a `.global()` table you can delete

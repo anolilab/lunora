@@ -121,7 +121,7 @@ refused until it is remounted or its arguments change again.
 
 | Package                                 | Where `source` is accepted                   |
 | --------------------------------------- | -------------------------------------------- |
-| `@lunora/react`, `@lunora/react-native` | `useQuery`                                   |
+| `@lunora/react`, `@lunora/react-native` | `useQuery`, `useSubscription` (`data`)       |
 | `@lunora/vue`                           | `useQuery`, `useSubscription` (`data`)       |
 | `@lunora/solid`                         | `createQuery`, `createSubscription` (`data`) |
 | `@lunora/svelte`                        | `query`, `subscription` (`data`)             |
@@ -167,7 +167,9 @@ other's rows:
   while the identity is unknown. A cookie-session app that has not resolved its session, with no network, cannot read the
   replica yet: a `null` identity may still become a user.
 - A file written under another `persistenceVersion` is dropped when it opens, so a build that changed
-  what it mirrors never reads rows shaped by the old one.
+  what it mirrors never reads rows shaped by the old one. So is a file written under another version of
+  the mirror's own schema, which an upgrade of Lunora can change: the replica then starts cold and
+  refills from the next frames.
 - A same-user change of claims (an organisation switch, a role change) erases the replica as a sign-out does, and a
   follower tab empties a query's rows the moment its value is withdrawn, so a read never outlives the claims the rows
   were read under. If a file cannot be erased, the partition is not opened again in that session:
@@ -176,7 +178,9 @@ other's rows:
   session never opened), so a reload does
   not read the file either: opening that identity erases it first and fails closed when the store still cannot. Only when
   the marker itself cannot be written is the refusal remembered in memory alone, and a reload then reads the file again;
-  the store is where an erase that keeps failing must be fixed. A follower tab empties every table of
+  the store is where an erase that keeps failing must be fixed. An export a previous leader tab still had in flight
+  when the partition was retired cannot bring its rows back: the erase also moves a `<name>.epoch` blob to a new
+  value, and a file stamped with the old one is discarded when that identity is next opened. A follower tab empties every table of
   the partition when the leader retires the claims, including those of queries it no longer subscribes to, and leaves the
   file to the leader.
 - A partition is named by the identity alone, not by the backend that issued it. Give each backend its own byte

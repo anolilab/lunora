@@ -137,7 +137,9 @@ cold, a shape view from its checkpoint. A rate-limit refusal is re-sent at most 
 times in a row, and it reaches the subscription's error callback every time; the
 refusal after the last re-send is only reported, and the subscription stays down
 until the socket reconnects. An answer, an unsubscribe or a reconnect starts the
-count over. Python's `connect_and_run` arms that timer itself; in every other
+count over. `@lunora/client` has the same bound but a different report: it tells
+its subscriber nothing while a re-send is pending, and fires `onError` once, after
+the last. Python's `connect_and_run` arms that timer itself; in every other
 language you arm your own.
 
 How you reach the queued write path differs in one place, and it is worth knowing

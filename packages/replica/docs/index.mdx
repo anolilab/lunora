@@ -126,6 +126,12 @@ whenever a diff lands. Pick the SQLite backend by entry point:
 The factories are also re-exported from `@lunora/replica`. See
 [Getting started](/docs/packages/replica/getting-started) for a full walkthrough.
 
+`mirror.onChange((reason, table?) => …)` tells a reader that the mirror changed and why: `"diff"` for rows a
+`TableDiff` wrote, `"clear"` when every table was emptied, and `"drop"` (with the table's name) when one table
+was dropped because its saved shape no longer fits its definition. A reader that caches what it believes a table
+holds forgets that table on `"drop"` and everything on `"clear"`. Table names are matched without regard to ASCII
+case, as SQLite does.
+
 To keep the mirror across reloads, one database per signed-in user, build a `createSnapshotStorage` from
 `@lunora/replica/storage` (`fileByteStore` is in `@lunora/replica/storage/node`) and pass it to
 `LunoraClient`'s `localReplica` option. See [Durable replica storage](/docs/packages/replica/guides/durable-storage)
