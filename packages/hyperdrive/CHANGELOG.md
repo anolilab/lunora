@@ -1,3 +1,7 @@
+## @lunora/hyperdrive [1.0.0-alpha.238](https://github.com/anolilab/lunora/compare/@lunora/hyperdrive@1.0.0-alpha.237...@lunora/hyperdrive@1.0.0-alpha.238) (2026-12-21)
+
+- fix(sql-store): decide MySQL case-only renames by the engine and re-check emptiness at drop (#2049)
+
 ## @lunora/hyperdrive [1.0.0-alpha.237](https://github.com/anolilab/lunora/compare/@lunora/hyperdrive@1.0.0-alpha.236...@lunora/hyperdrive@1.0.0-alpha.237) (2026-12-21)
 
 - fix(shard-engine): stop declared renames splitting data, hiding rolled-back rows, or breaking replay (#2010)

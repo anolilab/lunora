@@ -1,3 +1,7 @@
+## @lunora/sql-store [1.0.0-alpha.265](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.264...@lunora/sql-store@1.0.0-alpha.265) (2026-12-21)
+
+- fix(sql-store): decide MySQL case-only renames by the engine and re-check emptiness at drop (#2049)
+
 ## @lunora/sql-store [1.0.0-alpha.264](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.263...@lunora/sql-store@1.0.0-alpha.264) (2026-12-21)
 
 - fix(shard-engine): carry retained changelog entries through a rename chain (#2039)
