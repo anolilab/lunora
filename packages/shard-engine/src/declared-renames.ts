@@ -160,14 +160,16 @@ const renameChangelogColumn = (sql: SqlExec, tableName: string, column: string, 
 
     // A projected field keeps its original value beside the scalar, in the entry as in the row (a `v.bigint()` is read back
     // from it): moved first, so an entry is never left with the scalar under the new key and the original under the old.
+    const oldKeyOnly = dsql`json_type(${doc}, ${keyPath(source)}) IS NOT NULL AND json_type(${doc}, ${keyPath(column)}) IS NULL`;
+
     rewriteChangelog(
         sql,
-        dsql`${table} AND json_type(${doc}, ${originalsPath(source)}) IS NOT NULL`,
+        dsql`${table} AND ${oldKeyOnly} AND json_type(${doc}, ${originalsPath(source)}) IS NOT NULL`,
         dsql`${doc} = json_remove(json_set(${doc}, ${originalsPath(column)}, ${doc} -> ${originalsPath(source)}), ${originalsPath(source)})`,
     );
     rewriteChangelog(
         sql,
-        dsql`${table} AND json_type(${doc}, ${keyPath(source)}) IS NOT NULL AND json_type(${doc}, ${keyPath(column)}) IS NULL`,
+        dsql`${table} AND ${oldKeyOnly}`,
         dsql`${doc} = json_remove(json_set(${doc}, ${keyPath(column)}, ${doc} -> ${keyPath(source)}), ${keyPath(source)})`,
     );
 };

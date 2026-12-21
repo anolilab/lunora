@@ -75,7 +75,7 @@ const bestEffort = async (what: string, run: () => Promise<void>): Promise<void>
  */
 const renameChangelogTable = async (exec: SqlCtxExec, dialect: SqlDialect, source: string, tableName: string): Promise<void> => {
     // A hint naming the table's own name moves nothing, and would match the same entries on every lap.
-    if (source === tableName || !(await tableExists(exec, dialect, CDC_LOG_TABLE))) {
+    if (source === tableName) {
         return;
     }
 
@@ -84,6 +84,10 @@ const renameChangelogTable = async (exec: SqlCtxExec, dialect: SqlDialect, sourc
     const seq = sql.identifier("seq");
 
     await bestEffort(`table "${source}"`, async () => {
+        if (!(await tableExists(exec, dialect, CDC_LOG_TABLE))) {
+            return;
+        }
+
         for (;;) {
             // eslint-disable-next-line no-await-in-loop -- one chunk at a time: each probe asks what the previous one left.
             const held = await queryAll(exec, dialect, sql`SELECT 1 AS ${sql.identifier("present")} FROM ${log} WHERE ${table} = ${source} LIMIT 1`);
@@ -111,13 +115,13 @@ const renameChangelogTable = async (exec: SqlCtxExec, dialect: SqlDialect, sourc
  * capped at {@link CHANGELOG_COLUMN_MAX_ENTRIES}.
  */
 const renameChangelogColumn = async (exec: SqlCtxExec, dialect: SqlDialect, tableName: string, column: string, source: string): Promise<void> => {
-    if (!(await tableExists(exec, dialect, CDC_LOG_TABLE))) {
-        return;
-    }
-
     const log = sql.identifier(CDC_LOG_TABLE);
 
     await bestEffort(`column "${tableName}.${source}"`, async () => {
+        if (!(await tableExists(exec, dialect, CDC_LOG_TABLE))) {
+            return;
+        }
+
         let after = 0;
 
         for (let read = 0; read < CHANGELOG_COLUMN_MAX_ENTRIES;) {
@@ -135,7 +139,10 @@ const renameChangelogColumn = async (exec: SqlCtxExec, dialect: SqlDialect, tabl
                 if (document !== undefined && Object.hasOwn(document, source) && !Object.hasOwn(document, column)) {
                     const renamed = Object.fromEntries(Object.entries(document).map(([key, value]) => [key === source ? column : key, value]));
 
-                    updates.push(sql`UPDATE ${log} SET ${sql.identifier("doc")} = ${JSON.stringify(renamed)} WHERE seq = ${Number(row["seq"])}`);
+                    // Matching the document as read: another isolate that finished this rewrite, and a later one, is never undone by a stale copy.
+                    updates.push(
+                        sql`UPDATE ${log} SET ${sql.identifier("doc")} = ${JSON.stringify(renamed)} WHERE seq = ${Number(row["seq"])} AND ${sql.identifier("doc")} = ${String(row["doc"])}`,
+                    );
                 }
             }
 
@@ -364,6 +371,8 @@ const renameCaseOnlyColumn = async (exec: SqlCtxExec, dialect: SqlDialect, table
     if (!(await stored())) {
         return;
     }
+
+    await renameChangelogColumn(exec, dialect, tableName, column, source);
 
     await renameStatement(
         exec,

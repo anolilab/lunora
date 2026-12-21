@@ -183,6 +183,32 @@ describe("a declared column rename that changes only case", () => {
         expect(statements).toHaveLength(1);
     });
 
+    it("rewrites the retained changelog entries of a MySQL case-only rename, before the column moves", async () => {
+        expect.assertions(2);
+
+        const { dialect, exec, statements } = catalog("mysql", { __cdc_log: { columns: [], indexes: [] }, notes: { columns: ["Title"], indexes: [] } });
+        const reading = exec.all;
+        let served = false;
+
+        // The one batch of entries the rewrite reads: an old key it has to move, then none.
+        exec.all = async (query, parameters) => {
+            if (query.includes("doc LIKE")) {
+                const rows = served ? [] : [{ doc: '{"Title":"x"}', seq: 1 }];
+
+                served = true;
+
+                return rows;
+            }
+
+            return reading(query, parameters);
+        };
+
+        await applyGlobalRenames(exec, caseRenamedColumn, dialect);
+
+        expect(statements.map((statement) => (statement.startsWith("UPDATE") ? "update" : "alter"))).toStrictEqual(["update", "alter"]);
+        expect(statements[0]).toContain("`doc` =");
+    });
+
     it("does nothing once the column carries the new spelling", async () => {
         expect.assertions(1);
 

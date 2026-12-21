@@ -1,6 +1,6 @@
 import type { SchemaLike, ValidatorLike } from "@lunora/shard-engine";
 import { applyCdcChanges } from "@lunora/shard-engine";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createSqlCtxDb, readSqlCdcChanges } from "../src/ctx-db";
 import type { SqlCtxExec } from "../src/sql-exec";
@@ -163,5 +163,58 @@ describe.each(routes)("a rename chain on one global store (%s)", (_route, makeHa
             exact + 1n,
             exact + 2n,
         ]);
+    });
+
+    it("logs a failing changelog probe and still renames the table", async () => {
+        expect.assertions(3);
+
+        await deploy(first, "notes", { body: "a row" });
+
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        const failing: SqlCtxExec = {
+            ...store.exec,
+            all: (query, parameters) =>
+                query.includes("sqlite_master") && parameters.includes("__cdc_log")
+                    ? Promise.reject(new Error("probe lost"))
+                    : store.exec.all(query, parameters),
+        };
+
+        await createSqlCtxDb({ cdc: true, clock: () => 1, dialect, exec: failing, schema: second }).insert("memos", { text: "after" });
+
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not rewrite the changelog entries of table "notes"'), expect.any(Error));
+        await expect(store.exec.all(`SELECT count(*) AS total FROM memos`, []).then((rows) => Number(rows[0]?.["total"]))).resolves.toBe(2);
+        await expect(logCount(`"table" = 'notes'`)).resolves.toBe(1);
+
+        warn.mockRestore();
+    });
+
+    it("never undoes an entry another isolate changed after this one read it", async () => {
+        expect.assertions(1);
+
+        await deploy(columnFirst, "notes", { body: "a row" });
+        await store.exec.run(`INSERT INTO __cdc_log (ts, "table", id, op, doc) VALUES (1, 'notes', 'raced', 'insert', '{"body":"x","other":1}')`, []);
+
+        // What this pass read, and then a later deploy's pass changed under it.
+        let raced = false;
+        const racing: SqlCtxExec = {
+            ...store.exec,
+            all: async (query, parameters) => {
+                const rows = await store.exec.all(query, parameters);
+
+                if (query.includes("doc LIKE") && !raced) {
+                    raced = true;
+
+                    await store.exec.run(`UPDATE __cdc_log SET doc = '{"text":"x","other":2}' WHERE id = 'raced'`, []);
+                }
+
+                return rows;
+            },
+        };
+
+        await createSqlCtxDb({ cdc: true, clock: () => 1, dialect, exec: racing, schema: columnSecond }).insert("notes", { text: "another" });
+
+        const rows = await store.exec.all(`SELECT doc FROM __cdc_log WHERE id = 'raced'`, []);
+
+        expect(rows[0]?.["doc"]).toBe('{"text":"x","other":2}');
     });
 });

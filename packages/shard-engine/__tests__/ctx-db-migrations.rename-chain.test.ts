@@ -161,6 +161,22 @@ describe("the changelog rewrite of a rename", () => {
         expect(harness.sql.exec<{ doc: string }>(`SELECT doc FROM __cdc_log WHERE id = 'both'`).toArray()[0]?.doc).toBe('{"body":"old","text":"new"}');
     });
 
+    it("leaves the original values of an entry holding both keys as recorded", async () => {
+        expect.assertions(1);
+
+        const one: SchemaLike = { tables: { ledger: { indexes: [], shape: { amount: bigint() } } } };
+        const two: SchemaLike = { tables: { ledger: { indexes: [], shape: { total: bigint({ renamedFrom: "amount" }) } } } };
+        const both = `{"amount":"1","total":"2","__originals__":{"amount":["$lunora.wire$","bigint","1"],"total":["$lunora.wire$","bigint","2"]}}`;
+
+        await deploy(one, "ledger", { amount: 1n });
+
+        harness.sql.exec(`INSERT INTO __cdc_log (ts, "table", id, op, doc) VALUES (1, 'ledger', 'both', 'insert', ?)`, both);
+
+        runShardMigrations(harness.sql, two, { cdc: true });
+
+        expect(harness.sql.exec<{ doc: string }>(`SELECT doc FROM __cdc_log WHERE id = 'both'`).toArray()[0]?.doc).toBe(both);
+    });
+
     it("keeps a bigint exact through a column chain, replayed under the last name", async () => {
         expect.assertions(1);
 
