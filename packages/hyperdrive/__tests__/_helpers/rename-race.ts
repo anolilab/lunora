@@ -3,6 +3,11 @@ import type { SqlDialect, SqlExec } from "@lunora/sql-store";
 import { runSqlGlobalTableMigrations } from "@lunora/sql-store";
 import { expect } from "vitest";
 
+/**
+ * A declared table rename finds one of its two tables empty, then an isolate of the release that still writes to it inserts a
+ * row before the pass drops it. The drop has to look again at the moment it happens and refuse, or the row is discarded with
+ * the table.
+ */
 const STARTUP_TIMEOUT = 180_000;
 const TEST_TIMEOUT = 30_000;
 
@@ -87,6 +92,7 @@ const racingExec = (target: Target, table: string, onProbe: () => Promise<void>)
     };
 };
 
+// The cases make their own assertions; a test that runs one counts them plus the one on the call.
 /** The empty side stays empty: the pass drops it and the rows move over. */
 const carriesRowsOver = async (target: Target): Promise<void> => {
     const { dialect, exec } = target;
