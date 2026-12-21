@@ -1,5 +1,5 @@
 import type { PersistenceEncryption } from "@lunora/client";
-import { isSealedEnvelope, openText, resolveEncryptionKey, sealText } from "@lunora/client/record-cipher";
+import { createRecordOpener, resolveEncryptionKey, sealText } from "@lunora/client/record-cipher";
 import type { LeaderElection, StorageAdapter, StorageDiagnostic } from "@tanstack/offline-transactions";
 import { BroadcastChannelLeader, IndexedDBAdapter, LocalStorageAdapter, WebLocksLeader } from "@tanstack/offline-transactions";
 
@@ -10,9 +10,6 @@ interface EncryptedStorageHooks {
     /** A row that could not be opened was deleted; `storageKey` is its `tx:<id>` key, the only name left once the payload is unreadable. */
     onUnreadable: (storageKey: string) => void;
 }
-
-/** The key the provider hands back; named through the option so this file never spells the DOM type. */
-type EncryptionKey = Awaited<ReturnType<PersistenceEncryption["getKey"]>>;
 
 /** What the executor does itself when neither store is usable, minus the online-only mode this wrapper cannot hand back. */
 const memoryStorage = (): StorageAdapter => {
@@ -165,7 +162,7 @@ const createEncryptedOutboxStorage = (hooks: EncryptedStorageHooks): EncryptedOu
     let unread = new Set<string>();
     // One key per listing: `getAll` lists the keys, then reads each row, and a provider backed by a
     // keystore should not be asked once per row.
-    let listingKey: Promise<EncryptionKey> | undefined;
+    let opener = createRecordOpener(hooks.encryption);
 
     const probe = async (): Promise<StorageAdapter | undefined> => {
         probed ??= probeStorage(hooks.onStorageFailure);
@@ -214,31 +211,21 @@ const createEncryptedOutboxStorage = (hooks: EncryptedStorageHooks): EncryptedOu
         },
     };
 
+    // A failure is shared only while the rest of a boot listing is still being read, so a locked keystore is
+    // asked once for it; a later read (the executor's retry) asks again once it unlocks.
     const open = async (key: string, raw: string): Promise<string> => {
         const row = JSON.parse(raw) as { version?: unknown };
-
-        if (!isSealedEnvelope(row)) {
-            throw new Error("not sealed");
-        }
-
-        listingKey ??= resolveEncryptionKey(hooks.encryption);
-
-        const pending = listingKey;
-        let sealingKey: EncryptionKey;
+        const current = opener;
 
         try {
-            sealingKey = await pending;
+            return await current(row, "outbox", key, typeof row.version === "string" ? row.version : undefined);
         } catch (error) {
-            // A rejection is shared only while the rest of a boot listing is still being read, so a locked
-            // keystore is asked once for it; a later read (the executor's retry) asks again once it unlocks.
-            if (listingKey === pending && unread.size === 0) {
-                listingKey = undefined;
+            if (opener === current && unread.size === 0) {
+                opener = createRecordOpener(hooks.encryption);
             }
 
             throw error;
         }
-
-        return openText(sealingKey, row, "outbox", key, typeof row.version === "string" ? row.version : undefined);
     };
 
     const storage: StorageAdapter = {
@@ -287,7 +274,7 @@ const createEncryptedOutboxStorage = (hooks: EncryptedStorageHooks): EncryptedOu
             }
         },
         keys: async () => {
-            listingKey = undefined;
+            opener = createRecordOpener(hooks.encryption);
 
             // Only the listing right after this tab became leader is the restoration; any other (a peek at the
             // outbox from a non-leader tab, or later) must not make a row it reads deletable.
@@ -306,7 +293,7 @@ const createEncryptedOutboxStorage = (hooks: EncryptedStorageHooks): EncryptedOu
             return keys;
         },
         set: async (key, value) => {
-            listingKey = undefined;
+            opener = createRecordOpener(hooks.encryption);
 
             const version = stampedVersion(value);
             const sealed = await sealText(await resolveEncryptionKey(hooks.encryption), value, "outbox", key, version);

@@ -539,12 +539,17 @@ defaults to 1 MiB and closes with `1009`, on every reconnect) must raise it.
 An authenticated socket may send `connect`, `subscribe`, `shape_subscribe` and `stream` frames at a
 sustained 50 per second, after a burst of 100 (one bucket per socket, held in memory, so a hibernation
 refills it). A frame past that is not processed: the server answers it with an `error` frame carrying
-the frame's `id`, `code: "TOO_MANY_REQUESTS"` and `error.retryAfterMs` of 1000. A client that honours the
-hint re-subscribes a refused `subscribe` or `shape_subscribe` id once, as for a failed re-run (§5.2);
-`@lunora/client` fails a refused `stream` without a retry, and drops a refused `connect` (its id names
-no subscription), so no `identity` frame follows. `unsubscribe` and `shape_unsubscribe` are never
-refused. A socket holds at most 32 subscriptions and 8 streams, so a full re-subscribe stays within
-the burst.
+the frame's `id` (`"connect"` for `connect`), `code: "TOO_MANY_REQUESTS"` and `error.retryAfterMs` of 1000.
+A refused frame changes nothing: no `ack`, no `identity`, no registered subscription or stream. A client
+that honours the hint sends the same frame again once it elapses, whatever its type: a refused `subscribe`
+or `shape_subscribe` id is re-subscribed as for a failed re-run (§5.2), a refused `stream` is started again
+under its id, and a refused `connect` is re-sent on the same socket until the `identity` frame answers it.
+`@lunora/client` does this for up to five refusals of one frame in a row and then lets the refusal stand: the
+subscriber's `onError` fires once for a refused subscription, a refused `stream` fails with the error
+(which keeps its `retryAfterMs`), and a refused `connect` gets no further attempt on that socket. A
+subscription waiting for its re-send is not reported and counts as pending, not answered. `unsubscribe` and
+`shape_unsubscribe` are never refused. A socket holds at most 32 subscriptions and 8 streams, so a full
+re-subscribe stays within the burst.
 
 `subscribe.query.args` is `encodeWire(args)`. `functionPath` selects the query
 the server re-executes; `table` addresses the legacy raw-delta fan-out

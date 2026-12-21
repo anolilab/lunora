@@ -762,9 +762,10 @@ export interface LunoraClientOptions {
      *
      * Each dropped queued write settles as `rejected` with the code `OFFLINE_VERSION_STALE` on
      * `onMutationSettled` (and on `@lunora/db`'s `onWriteRejected` for its outbox), so the app can
-     * tell the user. Hydrate starts as soon as the client is constructed and the event is not buffered:
-     * register the listener where you create the client, not in a framework effect that runs after
-     * the first render, or it can miss the event. A downgrade drops writes too — any difference counts.
+     * tell the user. Hydrate starts as soon as the client is constructed, so these events can come before
+     * any listener exists: the first `onMutationSettled` listener the client keeps is handed them, a turn after it
+     * registers (up to the first hundred), so a listener added in a framework effect after the first render still hears
+     * them. A `@lunora/db` outbox write is not held this way. A downgrade drops writes too — any difference counts.
      */
     persistenceVersion?: string;
 
