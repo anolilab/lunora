@@ -82,6 +82,9 @@ describe("alert admin RPCs", () => {
     /** While set, a write to the Issue triage table fails: the second half of a resolve or reopen. */
     let issueWritesFail: boolean;
 
+    /** Every time the shard asked the platform for an alarm, which is what wakes an idle tier. */
+    let alarmsSet: number[];
+
     const stateOf = (): ShardDOState => {
         const sql: SqlExec = {
             exec: <Row>(query: string, ...parameters: unknown[]) => {
@@ -109,6 +112,11 @@ describe("alert admin RPCs", () => {
                 return [];
             },
             storage: {
+                setAlarm(at: Date | number) {
+                    alarmsSet.push(typeof at === "number" ? at : at.getTime());
+
+                    return Promise.resolve();
+                },
                 sql: sql as unknown as ShardDOState["storage"]["sql"],
                 // The platform's atomic boundary, which the in-memory handle has no equivalent of: roll back when the closure throws.
                 transaction: async <T>(run: () => Promise<T>): Promise<T> => {
@@ -179,6 +187,7 @@ describe("alert admin RPCs", () => {
 
     beforeEach(() => {
         harness = createSqliteExec();
+        alarmsSet = [];
         revisions.of = (rule, subject) => {
             try {
                 const [row] = harness.raw(`SELECT updated_at FROM "${ALERT_STATE_TABLE}" WHERE rule_name = ? AND subject = ?`, rule, subject) as {
@@ -470,13 +479,18 @@ describe("alert admin RPCs", () => {
         });
 
         it("wakes an idle tier, so the next alarm sends what was requeued", async () => {
-            expect.assertions(2);
+            expect.assertions(3);
 
             const shard = await parkedShard();
 
             // The tier's in-memory next-due time is `undefined` after everything was delivered or parked.
             await shard.alarm();
+            alarmsSet = [];
             await requeue(shard);
+
+            // The requeue itself asked for the wake: without it the idle shard would never run the next alarm.
+            expect(alarmsSet).not.toHaveLength(0);
+
             vi.setSystemTime(T0 + 2 * ALERTS_TICK_INTERVAL_MS);
             await shard.alarm();
 
