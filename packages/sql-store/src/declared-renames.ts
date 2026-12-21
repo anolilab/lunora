@@ -10,11 +10,15 @@
  * names present is resolved only when one side holds no rows (the empty one is what an isolate of the other release
  * created, and dropping it loses nothing); two populated tables are refused, never merged, and so is an engine that
  * cannot rename in place. Neither falls back to a drop and an add of data.
+ *
+ * The retained changelog moves with the data: an entry recorded under the old table name is rewritten to the new one, and
+ * the old field key of a renamed column to the new key. A replay only knows the previous name each schema declares, so
+ * entries left under an older name than that (a chain `A` to `B` to `C`) could not be applied.
  */
 
 import { LunoraError } from "@lunora/errors";
 import type { SchemaLike } from "@lunora/shard-engine";
-import { declaredColumnRenames } from "@lunora/shard-engine";
+import { CDC_LOG_TABLE, declaredColumnRenames } from "@lunora/shard-engine";
 import type { SQL } from "drizzle-orm";
 import { sql } from "drizzle-orm";
 
@@ -24,7 +28,7 @@ import { probeColumns } from "./column-provisioning";
 import { globalTableIndexSpecs, INDEX_LEDGER_TABLE } from "./ctx-db-migrations";
 import type { SqlDialect } from "./dialect-types";
 import type { SqlCtxExec } from "./sql-exec";
-import { indexState, queryAll, queryRun } from "./sql-exec";
+import { indexState, queryAll, queryBatch, queryRun } from "./sql-exec";
 
 type TableDefinition = SchemaLike["tables"][string];
 
@@ -41,6 +45,166 @@ const tableExists = async (exec: SqlCtxExec, dialect: SqlDialect, tableName: str
     const rows = await queryAll(exec, dialect, probe);
 
     return rows.length > 0;
+};
+
+/** How many changelog entries one statement of a table rewrite moves. */
+const CHANGELOG_TABLE_CHUNK = 10_000;
+
+/** How many changelog entries a column rewrite reads, and updates in one batch, at a time. */
+const CHANGELOG_COLUMN_BATCH = 100;
+
+/** How many times a batch whose entries changed under the rewrite is read and rewritten again. */
+const CHANGELOG_COLUMN_RETRIES = 5;
+
+/**
+ * The most entries a column rewrite touches in one pass. Each batch is a round trip to the database, and a pass runs inside
+ * one request; entries past the cap keep the old key, as before this rewrite existed.
+ */
+const CHANGELOG_COLUMN_MAX_ENTRIES = 10_000;
+
+/** A rewrite that fails never stops the provisioning pass it rides on: the entries stay as recorded, which replay still maps one hop. */
+const bestEffort = async (what: string, run: () => Promise<void>): Promise<void> => {
+    try {
+        await run();
+    } catch (error) {
+        // eslint-disable-next-line no-console -- the rename itself is safe; only the retained entries keep their recorded names, and an operator should know.
+        console.warn(`[@lunora/sql-store] could not rewrite the changelog entries of ${what}; they keep the names they were recorded under.`, error);
+    }
+};
+
+/**
+ * Move the retained changelog entries of a renamed table onto its new name, a chunk at a time until none is left. Asked on
+ * every pass, whether or not the table moved on this one: the probe is the log's `(table, seq)` index, so a log with nothing
+ * left under the old name costs one statement, and a pass that failed midway is finished by the next.
+ */
+const renameChangelogTable = async (exec: SqlCtxExec, dialect: SqlDialect, source: string, tableName: string): Promise<void> => {
+    // A hint naming the table's own name moves nothing, and would match the same entries on every lap.
+    if (source === tableName) {
+        return;
+    }
+
+    const log = sql.identifier(CDC_LOG_TABLE);
+    const table = sql.identifier("table");
+    const seq = sql.identifier("seq");
+
+    await bestEffort(`table "${source}"`, async () => {
+        if (!(await tableExists(exec, dialect, CDC_LOG_TABLE))) {
+            return;
+        }
+
+        for (;;) {
+            // eslint-disable-next-line no-await-in-loop -- one chunk at a time: each probe asks what the previous one left.
+            const held = await queryAll(exec, dialect, sql`SELECT 1 AS ${sql.identifier("present")} FROM ${log} WHERE ${table} = ${source} LIMIT 1`);
+
+            if (held.length === 0) {
+                return;
+            }
+
+            // The bounded select sits in a derived table: MySQL rejects a `LIMIT` inside an `IN (subquery)`, as the retention sweep notes.
+            // eslint-disable-next-line no-await-in-loop -- sequential by design: the next probe depends on this chunk having landed.
+            await queryRun(
+                exec,
+                dialect,
+                sql`UPDATE ${log} SET ${table} = ${tableName} WHERE ${seq} IN (SELECT ${seq} FROM (SELECT ${seq} FROM ${log} WHERE ${table} = ${source} ORDER BY ${seq} ASC LIMIT ${sql.raw(String(CHANGELOG_TABLE_CHUNK))}) AS ${sql.identifier("moving")})`,
+            );
+        }
+    });
+};
+
+/**
+ * Move the old key of a renamed column to the new one in the retained changelog entries of its table. Done in code, in
+ * batches, because JSON editing in SQL differs on each engine; the `LIKE` only narrows what is read, and the parse decides.
+ * The values are left as recorded (wire-tagged or not): only a top-level key changes. An entry holding both keys is left
+ * alone, as the replay refuses it. Run in the pass that renames the column, where the old key is known to exist, and
+ * capped at {@link CHANGELOG_COLUMN_MAX_ENTRIES}. `tableNames` is the table's name and, when the same pass renames the
+ * table, its previous one: entries a failed table rewrite left under it are not skipped here, as the next pass could no
+ * longer find the old column to run this for.
+ */
+const renameChangelogColumn = async (
+    exec: SqlCtxExec,
+    dialect: SqlDialect,
+    tableNames: ReadonlyArray<string>,
+    column: string,
+    source: string,
+): Promise<void> => {
+    const log = sql.identifier(CDC_LOG_TABLE);
+    // eslint-disable-next-line no-restricted-syntax -- drizzle tagged-template SQL binding a value, not a string conversion
+    const boundTables = tableNames.map((name) => sql`${name}`);
+
+    await bestEffort(`column "${tableNames.join("/")}.${source}"`, async () => {
+        if (!(await tableExists(exec, dialect, CDC_LOG_TABLE))) {
+            return;
+        }
+
+        const readEntries = async (after: number, through?: number): Promise<Record<string, unknown>[]> =>
+            queryAll(
+                exec,
+                dialect,
+                sql`SELECT seq, doc FROM ${log} WHERE ${sql.identifier("table")} IN (${sql.join(boundTables, sql`, `)}) AND doc LIKE ${['%"', source, '"%'].join("")} AND seq > ${after}${through === undefined ? sql`` : sql` AND seq <= ${through}`} ORDER BY seq ASC LIMIT ${sql.raw(String(CHANGELOG_COLUMN_BATCH))}`,
+            );
+
+        /** The updates of the entries that still hold the old key and not the new one. */
+        const rewritesOf = (rows: ReadonlyArray<Record<string, unknown>>): SQL[] => {
+            const updates: SQL[] = [];
+
+            for (const row of rows) {
+                const document = typeof row["doc"] === "string" ? (JSON.parse(row["doc"]) as Record<string, unknown>) : undefined;
+
+                if (document !== undefined && Object.hasOwn(document, source) && !Object.hasOwn(document, column)) {
+                    const renamed = Object.fromEntries(Object.entries(document).map(([key, value]) => [key === source ? column : key, value]));
+
+                    // Matching the document as read: another isolate that finished this rewrite, and a later one, is never undone by a stale copy.
+                    updates.push(
+                        sql`UPDATE ${log} SET ${sql.identifier("doc")} = ${JSON.stringify(renamed)} WHERE seq = ${Number(row["seq"])} AND ${sql.identifier("doc")} = ${String(row["doc"])}`,
+                    );
+                }
+            }
+
+            return updates;
+        };
+
+        let after = 0;
+
+        for (let read = 0; read < CHANGELOG_COLUMN_MAX_ENTRIES;) {
+            // eslint-disable-next-line no-await-in-loop -- one batch at a time: each reads past the last seq the previous one covered.
+            let rows = await readEntries(after);
+            const last = rows.at(-1);
+
+            if (last === undefined) {
+                return;
+            }
+
+            const through = Number(last["seq"]);
+            const covered = rows.length;
+
+            // An update that finds the document changed does nothing, and the change may be another key's rewrite that left this
+            // one undone, after which no pass can find the old column: the batch is read again until nothing in it is left to rewrite.
+            for (let attempt = 0; attempt < CHANGELOG_COLUMN_RETRIES; attempt += 1) {
+                const updates = rewritesOf(rows);
+
+                if (updates.length === 0) {
+                    break;
+                }
+
+                // eslint-disable-next-line no-await-in-loop -- sequential by design: the next read must see these updates.
+                await queryBatch(exec, dialect, updates);
+                // eslint-disable-next-line no-await-in-loop -- sequential by design: this read is what the next lap judges.
+                rows = await readEntries(after, through);
+            }
+
+            const left = rewritesOf(rows).length;
+
+            if (left > 0) {
+                // eslint-disable-next-line no-console -- the rename goes on and no later pass can find the old column, so these entries keep the old key: an operator should know.
+                console.warn(
+                    `[@lunora/sql-store] ${String(left)} changelog entries of column "${tableNames.join("/")}.${source}" kept changing while they were rewritten; they keep the key "${source}".`,
+                );
+            }
+
+            after = through;
+            read += covered;
+        }
+    });
 };
 
 const refuse = (message: string): never => {
@@ -284,7 +448,14 @@ const renameTable = async (exec: SqlCtxExec, dialect: SqlDialect, source: string
  * below would find the "other" name present whichever spelling the table holds, and refuse the rename as a conflict with
  * itself. The catalog keeps the spelling, so it is what says whether the rename is still to do.
  */
-const renameCaseOnlyColumn = async (exec: SqlCtxExec, dialect: SqlDialect, tableName: string, column: string, source: string): Promise<void> => {
+const renameCaseOnlyColumn = async (
+    exec: SqlCtxExec,
+    dialect: SqlDialect,
+    tableName: string,
+    column: string,
+    source: string,
+    previousTable?: string,
+): Promise<void> => {
     const stored = async (): Promise<boolean> => {
         const rows = await queryAll(
             exec,
@@ -299,6 +470,8 @@ const renameCaseOnlyColumn = async (exec: SqlCtxExec, dialect: SqlDialect, table
         return;
     }
 
+    await renameChangelogColumn(exec, dialect, previousTable === undefined ? [tableName] : [tableName, previousTable], column, source);
+
     await renameStatement(
         exec,
         dialect,
@@ -308,13 +481,20 @@ const renameCaseOnlyColumn = async (exec: SqlCtxExec, dialect: SqlDialect, table
     );
 };
 
-const renameColumn = async (exec: SqlCtxExec, dialect: SqlDialect, tableName: string, column: string, source: string): Promise<void> => {
+const renameColumn = async (
+    exec: SqlCtxExec,
+    dialect: SqlDialect,
+    tableName: string,
+    column: string,
+    source: string,
+    previousTable?: string,
+): Promise<void> => {
     if (!(await tableExists(exec, dialect, tableName))) {
         return;
     }
 
     if (dialect.name === "mysql" && foldIdentifier(column) === foldIdentifier(source)) {
-        await renameCaseOnlyColumn(exec, dialect, tableName, column, source);
+        await renameCaseOnlyColumn(exec, dialect, tableName, column, source, previousTable);
 
         return;
     }
@@ -328,6 +508,9 @@ const renameColumn = async (exec: SqlCtxExec, dialect: SqlDialect, tableName: st
             `column "${tableName}.${column}" is declared .renamedFrom("${source}"), but the table holds both "${source}" and "${column}" — renaming would overwrite "${column}". Copy or drop one of them first.`,
         );
     }
+
+    // Before the column moves: a pass that dies between the two still finds the old column, and runs both again.
+    await renameChangelogColumn(exec, dialect, previousTable === undefined ? [tableName] : [tableName, previousTable], column, source);
 
     await renameStatement(
         exec,
@@ -357,11 +540,13 @@ const applyGlobalRenames = async (exec: SqlCtxExec, schema: SchemaLike, dialect:
         if (definition.renamedFromTable !== undefined) {
             // eslint-disable-next-line no-await-in-loop -- DDL runs sequentially on the single shared connection.
             await renameTable(exec, dialect, definition.renamedFromTable, tableName, definition);
+            // eslint-disable-next-line no-await-in-loop -- DDL runs sequentially on the single shared connection.
+            await renameChangelogTable(exec, dialect, definition.renamedFromTable, tableName);
         }
 
         for (const [column, source] of columns) {
             // eslint-disable-next-line no-await-in-loop -- DDL runs sequentially on the single shared connection.
-            await renameColumn(exec, dialect, tableName, column, source);
+            await renameColumn(exec, dialect, tableName, column, source, definition.renamedFromTable);
         }
     }
 };

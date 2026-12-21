@@ -18,6 +18,12 @@
  * A partial index over exactly those rows keeps that question a probe instead of a scan.
  *
  * Both names present is refused, never merged. Neither case falls back to dropping the old name and adding the new.
+ *
+ * The retained changelog moves with the data: an entry recorded under the old table name is rewritten to the new one, and
+ * the old field key of an entry of a renamed column to the new key. The replay side only knows the previous name each
+ * schema declares, so entries left under an older name than that (a chain `A` to `B` to `C`, replayed by a schema that
+ * declares only `C` renamed from `B`) could not be applied. Rewriting at each rename keeps every retained entry one hop
+ * from the declared name.
  */
 
 import { LunoraError } from "@lunora/errors";
@@ -25,6 +31,7 @@ import type { SQL } from "drizzle-orm";
 import { sql as dsql } from "drizzle-orm";
 
 import type { SchemaLike, SqlExec } from "./ctx-db";
+import { CDC_LOG_TABLE } from "./ctx-db-cdc";
 import { runDrizzle } from "./do-exec";
 import { BY_CREATION_INDEX_SUFFIX, DOC_COLUMN, DOC_ORIGINALS_KEY, INDEX_LEDGER_TABLE, looksFrameworkCreated, TTL_INDEX_SUFFIX } from "./do-sql";
 import declaredColumnRenames from "./renames";
@@ -100,6 +107,86 @@ const dropOldKeyIndexes = (sql: SqlExec, tableName: string): void => {
     }
 };
 
+/**
+ * How many changelog entries one statement rewrites. The log holds up to a million entries by default, and one statement
+ * over all of them would hold the Durable Object for as long as it takes to rewrite the table and its `(table, seq)` index.
+ */
+const CHANGELOG_REWRITE_CHUNK = 10_000;
+
+/**
+ * Run `update` over the entries `where` selects, `CHANGELOG_REWRITE_CHUNK` at a time, in `seq` order. Each chunk reads past
+ * the last `seq` the previous one covered, so a predicate on the document (which no index answers) is not rescanned from the
+ * first entry on every lap. A start that dies midway begins again from the first entry, and finds only what is left.
+ */
+const rewriteChangelog = (sql: SqlExec, where: SQL, update: SQL): void => {
+    const log = dsql.identifier(CDC_LOG_TABLE);
+    const seq = dsql.identifier("seq");
+    let after = 0;
+
+    for (;;) {
+        const chunk = runDrizzle<{ first: null | number; last: null | number }>(
+            sql,
+            dsql`SELECT min(${seq}) AS first, max(${seq}) AS last FROM (SELECT ${seq} FROM ${log} WHERE ${where} AND ${seq} > ${after} ORDER BY ${seq} LIMIT ${dsql.raw(String(CHANGELOG_REWRITE_CHUNK))})`,
+        ).toArray()[0];
+
+        const first = chunk?.first;
+        const last = chunk?.last;
+
+        // `min` and `max` of nothing are NULL: no entry is left past `after`.
+        if (typeof first !== "number" || typeof last !== "number") {
+            return;
+        }
+
+        runDrizzle(sql, dsql`UPDATE ${log} SET ${update} WHERE ${where} AND ${seq} BETWEEN ${first} AND ${last}`);
+
+        after = last;
+    }
+};
+
+/**
+ * Move the retained changelog entries of a renamed table onto its new name. Asked on every cold start, whether or not the
+ * table itself moved on this one: the lookup is the log's `(table, seq)` index, so a log with nothing left under the old
+ * name costs one probe, and entries a release that did not rewrite them left behind are moved on the next start.
+ */
+const renameChangelogTable = (sql: SqlExec, source: string, tableName: string): void => {
+    // A hint naming the table's own name moves nothing, and would match the same entries on every lap.
+    if (source === tableName || !tableExists(sql, CDC_LOG_TABLE)) {
+        return;
+    }
+
+    const table = dsql.identifier("table");
+
+    rewriteChangelog(sql, dsql`${table} = ${source}`, dsql`${table} = ${tableName}`);
+};
+
+/**
+ * Move the old key of a renamed column to the new one in the retained changelog entries of its table. Run only where the
+ * rows themselves still held the old key: the log can hold up to a million entries, and an unindexed probe of them on every
+ * cold start would cost more than the rename it answers. An entry holding both keys is left alone, as the replay refuses it.
+ */
+const renameChangelogColumn = (sql: SqlExec, tableName: string, column: string, source: string): void => {
+    if (!tableExists(sql, CDC_LOG_TABLE)) {
+        return;
+    }
+
+    const doc = dsql.identifier("doc");
+    const table = dsql`${dsql.identifier("table")} = ${tableName} AND ${doc} IS NOT NULL`;
+    const oldKeyOnly = dsql`json_type(${doc}, ${keyPath(source)}) IS NOT NULL AND json_type(${doc}, ${keyPath(column)}) IS NULL`;
+
+    // A projected field keeps its original value beside the scalar, in the entry as in the row (a `v.bigint()` is read back
+    // from it): moved first, so an entry is never left with the scalar under the new key and the original under the old.
+    rewriteChangelog(
+        sql,
+        dsql`${table} AND ${oldKeyOnly} AND json_type(${doc}, ${originalsPath(source)}) IS NOT NULL`,
+        dsql`${doc} = json_remove(json_set(${doc}, ${originalsPath(column)}, ${doc} -> ${originalsPath(source)}), ${originalsPath(source)})`,
+    );
+    rewriteChangelog(
+        sql,
+        dsql`${table} AND ${oldKeyOnly}`,
+        dsql`${doc} = json_remove(json_set(${doc}, ${keyPath(column)}, ${doc} -> ${keyPath(source)}), ${keyPath(source)})`,
+    );
+};
+
 const renameTable = (sql: SqlExec, source: string, tableName: string): void => {
     if (!tableExists(sql, source)) {
         return;
@@ -159,6 +246,9 @@ const renameColumn = (sql: SqlExec, tableName: string, column: string, source: s
             );
         }
 
+        // First: a start that dies between the two re-runs both, since the rows still hold the old key.
+        renameChangelogColumn(sql, tableName, column, source);
+
         const doc = dsql.raw(DOC_COLUMN);
         const table = dsql.identifier(tableName);
 
@@ -181,6 +271,7 @@ const applyShardRenames = (sql: SqlExec, tables: ReadonlyArray<readonly [string,
     for (const [tableName, definition] of tables) {
         if (definition.renamedFromTable !== undefined) {
             renameTable(sql, definition.renamedFromTable, tableName);
+            renameChangelogTable(sql, definition.renamedFromTable, tableName);
         }
 
         for (const [column, source] of declaredColumnRenames(definition)) {

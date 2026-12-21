@@ -269,8 +269,8 @@ no rows is dropped and the populated one kept, and when both are empty the new n
 stop the rename with an error naming both, and a Durable Object table is refused the same
 way. A `.renamedFrom()`
 whose old name is already gone changes nothing. On a `.global()` table you can delete
-the call once every database has moved; until then each provisioning pass spends one
-failed probe on it. On a root or `.shardBy()` table keep the call: nothing tells you
+the call once every database has moved; until then each provisioning pass spends a few
+cheap probes on it, including one on the changelog. On a root or `.shardBy()` table keep the call: nothing tells you
 that every Durable Object has woken since the release, and one that slept through it
 still holds the old name, which a later release without the hint would leave behind
 (and the table or column would start empty beside it). For the same reason do not
@@ -283,17 +283,33 @@ Policies are keyed on table names too: an `rls(...)` or `mask(...)` policy still
 name of a renamed table covers nothing, so `lunora codegen` refuses it until you key it on the new name
 (see [Policies are keyed on table names](/docs/concepts/rls#policies-are-keyed-on-table-names)).
 
-Changelog entries recorded before a rename keep the old table and field names. A
-replica catching up from its owner, an admin point-in-time replay and a `.global()`
-restore apply them under the names the schema declares now: an old table name that
-is no longer a table maps to the renamed one, and an old field key moves to the new
-one. A recorded document that holds both the old key and the new one is refused, since
-nothing says which value wins. Only the previous name is translated: after a chain
-(`A` to `B`, then `B` to `C`) a retained entry still named `A` is not, so let the
-changelog entries recorded under `A` age out (or replay them) before declaring the
-second rename. Anything the changelog no longer holds is unaffected, and consumers
-that read the changelog directly (an export, a warehouse mirror) see the names as
-recorded.
+The retained changelog moves with the rename. When a shard or a `.global()` store renames a
+table, the entries it kept under the old table name are rewritten to the new one, and
+when it renames a column, the old field key of its entries becomes the new key (a
+projected field's original value moves with it). So after a chain (`A` to `B`, then `B`
+to `C`) a store that ran both renames holds its retained entries under `C`, and a replica
+catching up from its owner, an admin point-in-time replay or a `.global()` restore
+applies them as they stand. A change that still names the previous name, from a log
+recorded elsewhere or before a rename, is applied under the names the schema declares
+now too: an old table name that is no longer a table maps to the renamed one, and an old
+field key moves to the new one. Only the previous name is translated there. A recorded
+document that holds both the old key and the new one is refused, since nothing says
+which value wins, and the rewrite leaves such an entry as it is.
+
+What the rewrite does not reach keeps the names it was recorded under, so a chained
+rename of the same table or column still needs those entries to age out (or be replayed)
+first: entries already archived to R2; the field keys of a column renamed by a release
+before the rewrite existed, and of a Durable Object column whose rows no longer held the
+old key at the rename; a column renamed by a hand-written D1 migration file instead of by
+the schema's hint; and, on a `.global()` store, the entries past the first 10,000 of one
+column rename, since each batch is a round trip inside one request; and, on a `.global()`
+store, an entry that another writer kept changing through all five attempts to rewrite it,
+which keeps its old key and is reported in a warning that names the table, the column and
+the count. A failed rewrite of a `.global()` store is logged and never stops the pass; a
+table rename's rewrite resumes on the next pass. The changelog holds up to a million entries by default, and a rewrite
+moves them in chunks. Consumers that read the changelog directly (an export, a warehouse
+mirror) see the retained entries under the new names, and keep what they already received
+as it was.
 
 A rename cannot be rolled back by redeploying the old code: the data already sits
 under the new name, and rows the old code writes land under the old one. Roll
