@@ -1,3 +1,7 @@
+## @lunora/client [1.0.0-alpha.334](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.333...@lunora/client@1.0.0-alpha.334) (2026-12-21)
+
+- fix(client): give a handle added to a followed live topic its window (#2033)
+
 ## @lunora/client [1.0.0-alpha.333](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.332...@lunora/client@1.0.0-alpha.333) (2026-12-21)
 
 - fix(client): retry frames the server rate-limits, and hand early hydrate drops to a listener (#2027)

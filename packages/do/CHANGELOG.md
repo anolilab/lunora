@@ -1,3 +1,7 @@
+## @lunora/do [1.0.0-alpha.337](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.336...@lunora/do@1.0.0-alpha.337) (2026-12-21)
+
+- fix(client): give a handle added to a followed live topic its window (#2033)
+
 ## @lunora/do [1.0.0-alpha.336](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.335...@lunora/do@1.0.0-alpha.336) (2026-12-21)
 
 - fix(alerts): cancel a timed-out send and report a delivery as one state (#2016)
