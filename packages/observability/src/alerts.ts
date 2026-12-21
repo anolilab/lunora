@@ -84,7 +84,7 @@ const ALERT_DELIVERY_BATCH = 20;
  * The `parked` column is a state, not a flag: still sendable, retries exhausted (a person can requeue it),
  * closed unsent because its rule was removed, or closed unsent because no channel it was queued for is left
  * (a person can requeue it once one is declared). Every reader that means "waiting" asks for `PENDING`, and
- * the retention trim keeps whatever is not.
+ * the retention trim drops whatever is not.
  */
 const DELIVERY_PENDING = 0;
 const DELIVERY_PARKED = 1;
@@ -190,8 +190,21 @@ type AlertStatus = "acked" | "cleared" | "firing" | "removed" | "resolved";
 /** The states a person can put an incident in; `cleared` and `removed` are the evaluator's own. */
 type SettableAlertStatus = Exclude<AlertStatus, "cleared" | "removed">;
 
-/** What {@link setAlertStatus} did: wrote the change, found no such incident, or found it changed since the caller read it. */
-type AlertStatusWrite = "missing" | "stale" | "updated";
+/**
+ * What {@link setAlertStatus} did: wrote the change (answering the incident as it now reads, and whether the Issue's triage state moved
+ * with it), found no such incident, or found it changed since the caller read it.
+ */
+type AlertStatusWrite = { issueTouched: boolean; kind: "updated"; state: AlertState } | { kind: "missing" } | { kind: "stale" };
+
+/** What {@link evaluateAlerts} did: the firings it queued, and whether it wrote anything a reader of the incidents sees. */
+interface AlertEvaluation {
+    /**
+     * An incident a reader sees was written: a firing, a clear, or a forgotten incident. The silent baseline of an Issue that
+     * predates its rule is not, so a tick that only recorded one leaves a live reader alone.
+     */
+    changed: boolean;
+    firings: AlertFiring[];
+}
 
 /** The persisted state of one `(rule, subject)` incident. */
 interface AlertState {
@@ -483,11 +496,12 @@ const registerAlertRules = (sql: SqlExec, rules: ReadonlyArray<AlertRule>, now: 
 /**
  * Drop incident rows of Issues that left the request log long ago. The visible hashes travel as one JSON parameter (a Durable
  * Object binds at most 100 per statement), and a read finds the rows first so a steady-state tick writes nothing.
+ * @returns whether a notified incident was dropped; a silent baseline row is not one a reader sees
  */
-const forgetStaleIssueStates = (sql: SqlExec, ruleName: string, visible: ReadonlyArray<string>, now: number): void => {
-    const stale = runSql<{ subject: string }>(
+const forgetStaleIssueStates = (sql: SqlExec, ruleName: string, visible: ReadonlyArray<string>, now: number): boolean => {
+    const stale = runSql<{ fired_count: number; subject: string }>(
         sql,
-        `SELECT subject FROM "${ALERT_STATE_TABLE}" WHERE rule_name = ? AND updated_at < ? AND subject NOT IN (SELECT value FROM json_each(?))`,
+        `SELECT subject, fired_count FROM "${ALERT_STATE_TABLE}" WHERE rule_name = ? AND updated_at < ? AND subject NOT IN (SELECT value FROM json_each(?))`,
         ruleName,
         now - ALERT_STATE_RETENTION_MS,
         JSON.stringify(visible),
@@ -496,6 +510,8 @@ const forgetStaleIssueStates = (sql: SqlExec, ruleName: string, visible: Readonl
     for (const { subject } of stale) {
         runSql(sql, `DELETE FROM "${ALERT_STATE_TABLE}" WHERE rule_name = ? AND subject = ?`, ruleName, subject);
     }
+
+    return stale.some((row) => row.fired_count > 0);
 };
 
 /** The firing for one new or regressed Issue. */
@@ -519,13 +535,8 @@ const issueFiring = (
     };
 };
 
-const evaluateIssueRule = (
-    sql: SqlExec,
-    rule: IssueAlertRule,
-    now: number,
-    firings: AlertFiring[],
-    channels: ReadonlyArray<AlertFiringChannel> | undefined,
-): void => {
+const evaluateIssueRule = (sql: SqlExec, rule: IssueAlertRule, now: number, channels: ReadonlyArray<AlertFiringChannel> | undefined): AlertEvaluation => {
+    const evaluation: AlertEvaluation = { changed: false, firings: [] };
     const [registered] = runSql<{ baselined_at: number }>(sql, `SELECT baselined_at FROM "${ALERT_RULES_TABLE}" WHERE rule_name = ?`, rule.name).toArray();
     const baselinedAt = registered?.baselined_at ?? now;
 
@@ -559,12 +570,17 @@ const evaluateIssueRule = (
             const dueAt = now + Math.floor(queued / ALERT_ISSUE_FIRINGS_PER_TICK) * ALERT_ISSUE_FIRING_SPACING_MS;
 
             recordFiring(sql, firing, dueAt);
-            firings.push(firing);
+            evaluation.firings.push(firing);
+            evaluation.changed = true;
             queued += 1;
         }
     }
 
-    forgetStaleIssueStates(sql, rule.name, hashes, now);
+    if (forgetStaleIssueStates(sql, rule.name, hashes, now)) {
+        evaluation.changed = true;
+    }
+
+    return evaluation;
 };
 
 interface MetricObservation {
@@ -625,9 +641,9 @@ const observeLatency = (sql: SqlExec, rule: LatencyAlertRule, now: number): Metr
  * so a rate hovering at the threshold cannot notify on every crossing; one a person resolved starts
  * over, so the next breach is news at once.
  */
-const closeIncident = (sql: SqlExec, ruleName: string, subject: string, existing: AlertState | undefined, now: number): void => {
+const closeIncident = (sql: SqlExec, ruleName: string, subject: string, existing: AlertState | undefined, now: number): boolean => {
     if (existing === undefined || existing.status === "cleared") {
-        return;
+        return false;
     }
 
     if (existing.status === "resolved") {
@@ -635,6 +651,8 @@ const closeIncident = (sql: SqlExec, ruleName: string, subject: string, existing
     } else {
         runSql(sql, `UPDATE "${ALERT_STATE_TABLE}" SET status = 'cleared', updated_at = ? WHERE rule_name = ? AND subject = ?`, now, ruleName, subject);
     }
+
+    return true;
 };
 
 /** Whether a breach is news: it starts an incident, repeats one after its cooldown, or re-opens a cleared one past the cooldown. */
@@ -656,23 +674,20 @@ const evaluateMetricRule = (
     sql: SqlExec,
     rule: ErrorRateAlertRule | LatencyAlertRule,
     now: number,
-    firings: AlertFiring[],
     channels: ReadonlyArray<AlertFiringChannel> | undefined,
-): void => {
+): AlertEvaluation => {
     const observation = rule.kind === "errorRate" ? observeErrorRate(sql, rule, now) : observeLatency(sql, rule, now);
     const subject = rule.path ?? "*";
     const existing = readState(sql, rule.name, subject);
 
     if (!observation.breached) {
-        closeIncident(sql, rule.name, subject, existing, now);
-
-        return;
+        return { changed: closeIncident(sql, rule.name, subject, existing, now), firings: [] };
     }
 
     const reason = metricFiringReason(existing, now, rule.cooldownMs ?? DEFAULT_COOLDOWN_MS);
 
     if (reason === undefined) {
-        return;
+        return { changed: false, firings: [] };
     }
 
     const firing: AlertFiring = {
@@ -688,12 +703,14 @@ const evaluateMetricRule = (
     };
 
     recordFiring(sql, firing);
-    firings.push(firing);
+
+    return { changed: true, firings: [firing] };
 };
 
 /**
  * Evaluate every rule at `now`, queueing each firing in the outbox and returning
- * them. Meant for a periodic background tick, after buffered metrics were
+ * them with whether anything a reader of the incidents sees was written (a clear, say,
+ * fires nothing and still changes what the Alerts view shows). Meant for a periodic background tick, after buffered metrics were
  * flushed so the error-rate denominator is current. With no rules it runs no SQL.
  *
  * An `issue` rule fires once per new Issue and once per regression; a metric rule
@@ -709,26 +726,24 @@ const evaluateAlerts = (
     rules: ReadonlyArray<AlertRule>,
     now: number,
     route?: (rule: AlertRule) => ReadonlyArray<AlertFiringChannel>,
-): AlertFiring[] => {
+): AlertEvaluation => {
+    const evaluation: AlertEvaluation = { changed: false, firings: [] };
+
     if (rules.length === 0) {
-        return [];
+        return evaluation;
     }
 
     ensureAlertTables(sql);
 
-    const firings: AlertFiring[] = [];
-
     for (const rule of rules) {
         const channels = route?.(rule);
+        const ruleEvaluation = rule.kind === "issue" ? evaluateIssueRule(sql, rule, now, channels) : evaluateMetricRule(sql, rule, now, channels);
 
-        if (rule.kind === "issue") {
-            evaluateIssueRule(sql, rule, now, firings, channels);
-        } else {
-            evaluateMetricRule(sql, rule, now, firings, channels);
-        }
+        evaluation.firings.push(...ruleEvaluation.firings);
+        evaluation.changed ||= ruleEvaluation.changed;
     }
 
-    return firings;
+    return evaluation;
 };
 
 /**
@@ -740,7 +755,9 @@ const evaluateAlerts = (
  * the incident it names: a firing, a clear, a reminder or another operator's decision all move
  * `updatedAt`, so a `revision` that no longer matches means the decision was taken on a state that
  * is gone. It answers `stale` and writes nothing. `missing` is a rule with no incident for
- * `subject`; it also writes nothing.
+ * `subject`; it also writes nothing. An `updated` answer carries the incident as it now reads and
+ * whether the Issue's triage state moved with it, so a caller marks the right tables changed
+ * without knowing which statuses touch which.
  */
 const setAlertStatus = (
     sql: SqlExec,
@@ -758,11 +775,11 @@ const setAlertStatus = (
     const existing = readState(sql, rule.name, subject);
 
     if (existing === undefined || existing.firedCount === 0 || existing.status === "removed") {
-        return "missing";
+        return { kind: "missing" };
     }
 
     if (existing.updatedAt !== revision) {
-        return "stale";
+        return { kind: "stale" };
     }
 
     runSql(
@@ -775,12 +792,27 @@ const setAlertStatus = (
         subject,
     );
 
-    if (rule.kind === "issue" && status !== "acked") {
+    // Only a resolve or a reopen moves the Issue's triage state; an acknowledge leaves it alone.
+    const issueTouched = rule.kind === "issue" && status !== "acked";
+
+    if (issueTouched) {
         // A reopen is a decision that the Issue is still a problem, so an error after it is not a regression of the resolve.
         upsertIssueState(sql, subject, status === "resolved" ? { status: "resolved" } : { forgetResolve: true, status: "open" }, now, updatedBy);
     }
 
-    return "updated";
+    // The row as the UPDATE left it, field by field: an omitted `updatedBy` is written as NULL, so the previous one must not carry over.
+    const state: AlertState = {
+        firedCount: existing.firedCount,
+        firstFiredAt: existing.firstFiredAt,
+        lastNotifiedAt: existing.lastNotifiedAt,
+        ruleName: existing.ruleName,
+        status,
+        subject: existing.subject,
+        updatedAt: now,
+        ...(updatedBy === undefined ? {} : { updatedBy }),
+    };
+
+    return { issueTouched, kind: "updated", state };
 };
 
 /** Most incidents one {@link readAlertStates} returns: the table grows with every Issue a rule notified, so a read is bounded like the delivery list. */
@@ -945,9 +977,25 @@ const nextAlertDeliveryAt = (sql: SqlExec): number | undefined => {
     return next ?? undefined;
 };
 
-/** Whether this shard ever created the alert tables. A read on a shard with no rules asks first, so it never creates them. */
+/**
+ * Whether this shard ever created the alert tables. The readers above create them, so a caller that must not (a read on a shard that
+ * declares no rules, a requeue on one that never had any) goes through {@link readAlerts} or a function that asks first, never a reader.
+ */
 const alertTablesExist = (sql: SqlExec): boolean =>
     runSql(sql, `SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = ?`, ALERT_STATE_TABLE).toArray().length > 0;
+
+/**
+ * The declared rules, every notified incident and the recent firings: what Studio and the MCP read tool show. With no rules the tables may
+ * still hold the incidents of rules that were removed, so a shard that declares none reads them; one that never had any runs a single
+ * probe and answers empty, so asking never creates the alert tables.
+ */
+const readAlerts = (sql: SqlExec, rules: ReadonlyArray<AlertRule>, deliveriesLimit?: number): AlertsResult => {
+    if (rules.length === 0 && !alertTablesExist(sql)) {
+        return { deliveries: [], rules: [], states: [] };
+    }
+
+    return { deliveries: readAlertDeliveries(sql, deliveriesLimit), rules: [...rules], states: readAlertStates(sql) };
+};
 
 /**
  * Close what belongs to rules that are no longer declared, and forget what a rule that is declared again
@@ -1028,8 +1076,14 @@ const closeRemovedAlertRules = (sql: SqlExec, rules: ReadonlyArray<AlertRule>, n
  * An undeliverable firing also loses its stored route, so the sender re-resolves it against the channels declared now:
  * the channels it was queued for are gone, and "retry once a channel exists" has nothing to retry otherwise. A parked
  * one keeps its route, so a channel declared after it still never receives it.
+ *
+ * Creates no table: a shard that never had alert rules has nothing parked, and answers 0.
  */
 const requeueParkedAlertDeliveries = (sql: SqlExec, now: number): number => {
+    if (!alertTablesExist(sql)) {
+        return 0;
+    }
+
     ensureAlertTables(sql);
 
     return runSql(
@@ -1055,6 +1109,7 @@ export {
     evaluateAlerts,
     nextAlertDeliveryAt,
     readAlertDeliveries,
+    readAlerts,
     readAlertStates,
     registerAlertRules,
     requeueParkedAlertDeliveries,
@@ -1065,6 +1120,7 @@ export {
 export type {
     AlertDelivery,
     AlertDeliveryReport,
+    AlertEvaluation,
     AlertFiring,
     AlertFiringChannel,
     AlertFiringReason,

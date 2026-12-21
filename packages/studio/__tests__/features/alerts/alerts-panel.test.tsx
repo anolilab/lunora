@@ -21,6 +21,7 @@ const delivery = (overrides: Partial<AlertDelivery> = {}): AlertDelivery => {
     return {
         attempts: 1,
         deliveredAt: T0,
+        dropped: false,
         firing: {
             detail: "12.0% of 40 calls to all functions failed in the last 5m",
             firedAt: T0,
@@ -34,6 +35,7 @@ const delivery = (overrides: Partial<AlertDelivery> = {}): AlertDelivery => {
         nextAttemptAt: T0,
         parked: false,
         seq: 1,
+        undeliverable: false,
         ...overrides,
     };
 };

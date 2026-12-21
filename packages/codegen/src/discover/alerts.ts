@@ -5,9 +5,8 @@ import type { CallExpression, Node as TsNode, Project } from "ts-morph";
 import { Node } from "ts-morph";
 
 import { isObservabilityModule } from "../module-specifiers";
-import { declaresRootModule, defaultExportDeclaration, lunoraRelativePath, propertyInitializer, unwrapExpression } from "./ast";
+import { declaredCallOf, declaresRootModule, defaultExportDeclaration, lunoraRelativePath, propertyInitializer, unwrapExpression } from "./ast";
 import { callsPackageFactory } from "./callee";
-import { catalogCallOf } from "./functions/internal/event-catalog";
 import { staticPropertyName } from "./property-name";
 
 /** The only file an app declares its alert rules in. */
@@ -27,25 +26,31 @@ const stringOf = (node: TsNode | undefined): string | undefined => {
  * and a re-export through the app's own module count). A function of that name declared or imported from anywhere
  * else is no declaration, and wiring it would hand the shard a value that is not an `AlertsDefinition`.
  */
-const isDefineAlertsCall = (call: CallExpression): boolean => callsPackageFactory(call, "defineAlerts", isObservabilityModule);
+const isDefineAlertsCall = (call: CallExpression): boolean => callsPackageFactory(call, "defineAlerts", isObservabilityModule, { followReexports: true });
 
 /** The `defineAlerts(...)` call a module's default export is, if it is one. */
 const defineAlertsCallOf = (project: Project, alertsPath: string): CallExpression | undefined => {
     const source = project.getSourceFile(alertsPath) ?? project.addSourceFileAtPath(alertsPath);
     // However the default export is written: `export default`, `export { x as default }`, through a `const` or an import.
-    const call = catalogCallOf(defaultExportDeclaration(source));
+    const call = declaredCallOf(defaultExportDeclaration(source));
 
     return call !== undefined && isDefineAlertsCall(call) ? call : undefined;
 };
 
 /**
- * Whether the project declares alert rules: `lunora/alerts.ts` exists, is not excluded by
- * `codegen.exclude`, and its default export is a `defineAlerts(...)` call. A module that only shares the
+ * The `defineAlerts(...)` call the project declares its alert rules with: `lunora/alerts.ts` exists, is not
+ * excluded by `codegen.exclude`, and its default export is that call. The one gate behind both
+ * {@link declaresAlerts} (what is wired) and {@link discoverAlerts} (what the advisor reads), so the two cannot disagree.
+ */
+const declaredAlertsCall = (project: Project, lunoraDirectory: string): CallExpression | undefined =>
+    declaresRootModule(lunoraDirectory, ALERTS_FILENAME) ? defineAlertsCallOf(project, join(lunoraDirectory, ALERTS_FILENAME)) : undefined;
+
+/**
+ * Whether the project declares alert rules (see {@link declaredAlertsCall}). A module that only shares the
  * name (an app's own `alerts` queries and mutations, with no default export) is not wired: the shard
  * imports the default export as the declaration.
  */
-const declaresAlerts = (project: Project, lunoraDirectory: string): boolean =>
-    declaresRootModule(lunoraDirectory, ALERTS_FILENAME) && defineAlertsCallOf(project, join(lunoraDirectory, ALERTS_FILENAME)) !== undefined;
+const declaresAlerts = (project: Project, lunoraDirectory: string): boolean => declaredAlertsCall(project, lunoraDirectory) !== undefined;
 
 /**
  * The channel names the config declares, or `undefined` when they cannot be read statically (a spread, a
@@ -121,11 +126,7 @@ const ruleOf = (node: TsNode): DiscoveredAlerts["rules"][number] | undefined => 
  * is not a static literal (a spread, a computed entry) is left out rather than guessed at.
  */
 const discoverAlerts = (project: Project, lunoraDirectory: string): DiscoveredAlerts | undefined => {
-    if (!declaresRootModule(lunoraDirectory, ALERTS_FILENAME)) {
-        return undefined;
-    }
-
-    const call = defineAlertsCallOf(project, join(lunoraDirectory, ALERTS_FILENAME));
+    const call = declaredAlertsCall(project, lunoraDirectory);
 
     if (call === undefined) {
         return undefined;

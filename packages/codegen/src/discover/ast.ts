@@ -951,6 +951,43 @@ const isTypeOnlyAlias = (declaration: Node): boolean => {
     return false;
 };
 
+/** The value expression a declaration (`export default …`, `const catalog = …`) holds. */
+const declaredValueOf = (declaration: Node | undefined): Node | undefined => {
+    if (Node.isExportAssignment(declaration)) {
+        return declaration.getExpression();
+    }
+
+    return Node.isVariableDeclaration(declaration) ? declaration.getInitializer() : undefined;
+};
+
+/**
+ * The call a declaration's value resolves to, through any `const` it is copied from or import it names. A `let` or `var`
+ * on the way resolves to nothing: its initializer need not be the value it holds when exported, and reading that one
+ * would accept a declaration the emitted code never sees.
+ */
+const declaredCallOf = (declaration: Node | undefined): CallExpression | undefined => {
+    let current = declaration;
+
+    for (let hop = 0; current !== undefined && hop < 8; hop += 1) {
+        if (Node.isVariableDeclaration(current) && current.getVariableStatement()?.getDeclarationKind() !== VariableDeclarationKind.Const) {
+            return undefined;
+        }
+
+        const expression = unwrapExpression(declaredValueOf(current));
+
+        if (Node.isCallExpression(expression)) {
+            return expression;
+        }
+
+        // An imported binding is an alias with no value declaration of its own; its target has one.
+        const symbol = Node.isIdentifier(expression) ? expression.getSymbol() : undefined;
+
+        current = (symbol?.isAlias() ? symbol.getAliasedSymbol() : symbol)?.getValueDeclaration();
+    }
+
+    return undefined;
+};
+
 /**
  * The declaration a module's default export resolves to, however it is written: `export default x`,
  * `export { x as default }` or a re-exported default. `undefined` for no default export or a
@@ -1099,6 +1136,8 @@ export {
     collectNodeRows,
     collectSecurityCallRows,
     declarationLineOf,
+    declaredCallOf,
+    declaredValueOf,
     declaresRootModule,
     defaultExportDeclaration,
     defaultExportExpression,

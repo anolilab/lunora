@@ -161,32 +161,6 @@ const resolveCalleeKind = (identifier: Identifier): string | undefined => {
  */
 const isServerImport = (callee: Node, exportName: string): boolean => TsNode.isIdentifier(callee) && surfaceImportNameOf(callee) === exportName;
 
-/**
- * Whether `call` invokes the `@lunora/server` factory `exportName`, proven by import and read syntactically (see
- * {@link importAliases}): a named import of it (an alias counts) or a member of a namespace import
- * (`server.defineX(...)`). A same-named function declared locally, or imported from anywhere else, is not one, which is what
- * separates it from {@link resolvesToImportedName}. Unlike {@link isServerImport} it reads the import declarations, not the symbol,
- * so it answers without type information, and it also accepts a namespace member.
- */
-const callsServerFactory = (call: CallExpression, exportName: string): boolean => {
-    const callee = call.getExpression();
-    const sourceFile = call.getSourceFile();
-
-    if (TsNode.isIdentifier(callee)) {
-        return importAliases(sourceFile, exportName, isServerPackageModule).has(callee.getText());
-    }
-
-    if (!TsNode.isPropertyAccessExpression(callee) || callee.getName() !== exportName) {
-        return false;
-    }
-
-    const namespace = callee.getExpression().getText();
-
-    return sourceFile
-        .getImportDeclarations()
-        .some((declaration) => declaration.getNamespaceImport()?.getText() === namespace && isServerPackageModule(declaration.getModuleSpecifierValue()));
-};
-
 /** How far a chain of re-exports through the project's own modules is followed. */
 const MAX_REEXPORT_HOPS = 4;
 
@@ -297,16 +271,24 @@ const bindsFactory = (sourceFile: SourceFile, localName: string, exportName: str
 
 /**
  * Whether `call` invokes the factory `exportName` of a module `accepts` names, proven by the imports and never by the
- * name alone: a named import (an alias counts), a member of a namespace import, or either reached through the
- * project's own re-export. A same-named function declared locally, or imported from anywhere else, is not one. Read
- * syntactically like {@link callsServerFactory}, so it answers without type information.
+ * name alone: a named import (an alias counts) or a member of a namespace import, and, with `followReexports`, either
+ * reached through the project's own re-export (without it, by the call's own imports alone). A same-named function declared locally, or imported from anywhere else,
+ * is not one, which is what separates it from {@link resolvesToImportedName}. Read syntactically (see {@link importAliases}),
+ * so it answers without type information.
  */
-const callsPackageFactory = (call: CallExpression, exportName: string, accepts: (moduleSpecifier: string) => boolean): boolean => {
+const callsPackageFactory = (
+    call: CallExpression,
+    exportName: string,
+    accepts: (moduleSpecifier: string) => boolean,
+    { followReexports }: { followReexports: boolean },
+): boolean => {
     const callee = call.getExpression();
     const sourceFile = call.getSourceFile();
 
     if (TsNode.isIdentifier(callee)) {
-        return bindsFactory(sourceFile, callee.getText(), exportName, accepts, 0);
+        return followReexports
+            ? bindsFactory(sourceFile, callee.getText(), exportName, accepts, 0)
+            : importAliases(sourceFile, exportName, accepts).has(callee.getText());
     }
 
     if (!TsNode.isPropertyAccessExpression(callee)) {
@@ -326,10 +308,18 @@ const callsPackageFactory = (call: CallExpression, exportName: string, accepts: 
             return member === exportName;
         }
 
-        const forwarded = declaration.getModuleSpecifierSourceFile();
+        const forwarded = followReexports ? declaration.getModuleSpecifierSourceFile() : undefined;
 
         return forwarded !== undefined && exportsFactory(forwarded, member, exportName, accepts, 1);
     });
 };
+
+/**
+ * Whether `call` invokes the `@lunora/server` factory `exportName`, by its own imports only: a named import of it (an alias
+ * counts) or a member of a namespace import. A re-export through the project's own module is not followed, so a wrapper a
+ * project builds around the factory is not taken for it.
+ */
+const callsServerFactory = (call: CallExpression, exportName: string): boolean =>
+    callsPackageFactory(call, exportName, isServerPackageModule, { followReexports: false });
 
 export { calleeName, callsPackageFactory, callsServerFactory, importAliases, isServerImport, resolveCalleeKind, resolvesToImportedName };

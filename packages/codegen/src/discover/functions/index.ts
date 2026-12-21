@@ -20,7 +20,7 @@ import declaredOutputWins from "../../declared-output";
 import type { ExposeCacheIR, FunctionIR, ValidatorIR } from "../../ir";
 import { parseFrom, parseValidatorReadingShapes, resolveObjectLiteral } from "../../parse-validator";
 import { sanitizeNamespace } from "../../paths";
-import { defaultExportDeclaration, isSameNode, listLunoraSourceFiles, lunoraRelativePath, outermostValueWrapper } from "../ast";
+import { declaredCallOf, defaultExportDeclaration, isSameNode, listLunoraSourceFiles, lunoraRelativePath, outermostValueWrapper } from "../ast";
 import { exportNamesByLocalOf, isAddressableExportName } from "../attribution";
 import { collectErasures, reportErasures } from "../erased-returns";
 import mayReadIp from "../ip-reads";
@@ -29,7 +29,7 @@ import type { LifecycleMoment, ProcedureClassification } from "./classify-proced
 import { classifyProcedureCall } from "./classify-procedure-call";
 import { procedureHandler } from "./handler";
 import { argsFromBuilderChain, outputFromBuilderChain, returnTypeFromBuilderCall, returnTypeFromCall } from "./internal/builder-chain";
-import { catalogCallOf, isDefineEventsCall } from "./internal/event-catalog";
+import { isDefineEventsCall } from "./internal/event-catalog";
 import { argsFromCall, exposeFromBuilderChain, x402FromBuilderChain } from "./internal/expose";
 import lazyMetadataFromBuilderChain from "./internal/lazy-metadata";
 import publishedFunctionIr from "./internal/published-function";
@@ -395,7 +395,7 @@ const listenerEventOf = (call: CallExpression, eventsFile: string): string => {
     // Only a catalog names its members after events: the member of any other object (`route.event`
     // over a literal codegen will not trace) is that object's key, and would wire no event.
     const written =
-        catalogCallOf(catalog) !== undefined || isWiredDeclaration(catalog, call.getProject().getSourceFile(eventsFile))
+        declaredCallOf(catalog) !== undefined || isWiredDeclaration(catalog, call.getProject().getSourceFile(eventsFile))
             ? writtenEventName(listenerEventSourceOf(argument))
             : undefined;
 
@@ -589,7 +589,7 @@ const listenerPayloadOf = (call: CallExpression, event: string, eventsFile: stri
             ? { kind: "any", sensitive: true, sourceText }
             : { ...parseFrom(argument, payloadType), sensitive: true, sourceText };
     const catalogDeclaration = listenerCatalogDeclarationOf(argument);
-    const catalogCall = catalogCallOf(catalogDeclaration);
+    const catalogCall = declaredCallOf(catalogDeclaration);
     const wiredSource = call.getProject().getSourceFile(eventsFile);
 
     if (catalogCall === undefined) {
@@ -601,7 +601,7 @@ const listenerPayloadOf = (call: CallExpression, event: string, eventsFile: stri
     // Compared by the call each resolves to, so a `const` copy of the wired catalog is that catalog.
     // A factory's call is checked too: another call can build a catalog with the same event names.
     // With no lunora/events.ts, a factory's listener is left for the collector to refuse.
-    if ((isDefineEvents || wiredSource !== undefined) && (wiredSource === undefined || catalogCall !== catalogCallOf(defaultExportDeclaration(wiredSource)))) {
+    if ((isDefineEvents || wiredSource !== undefined) && (wiredSource === undefined || catalogCall !== declaredCallOf(defaultExportDeclaration(wiredSource)))) {
         throw new LunoraError(
             "LISTENER_EVENT_UNRESOLVED",
             `defineListener listens to "${event}" from the event catalog in ${catalogCall.getSourceFile().getBaseName()}, but only the default export of lunora/events.ts is wired. Declare the event there.`,

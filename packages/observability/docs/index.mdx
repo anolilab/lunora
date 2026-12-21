@@ -125,15 +125,18 @@ Read the error issues that the request log groups by fingerprint.
 
 ### `evaluateAlerts(sql, rules, now, route?)` and `deliverPendingAlerts(sql, send, now)`
 
-**Type:** `(sql: SqlExec, rules: ReadonlyArray<AlertRule>, now: number, route?: (rule: AlertRule) => ReadonlyArray<AlertFiringChannel>) => AlertFiring[]`
+**Type:** `(sql: SqlExec, rules: ReadonlyArray<AlertRule>, now: number, route?: (rule: AlertRule) => ReadonlyArray<AlertFiringChannel>) => { changed: boolean; firings: AlertFiring[] }`
 
 Alert rules over data the shard already records. An app declares them with
 `defineAlerts` (below) and the shard runs these functions on its background alarm,
 delivering through `ctx.notify`; see [Alerts](/docs/concepts/observability#alerts).
-`validateAlertRules` checks the list when it loads, and `evaluateAlerts` never runs
+`defineAlerts` checks the list when it loads, and `evaluateAlerts` never runs
 on a request. It is a plain read of error issues, the minute buckets behind function
 metrics and the request log, and with no rules it runs no SQL. Each firing is
-written to a durable outbox and returned.
+written to a durable outbox and returned in `firings`. `changed` says whether
+anything a reader of the incidents sees was written, which a clear or a forgotten
+incident does without firing anything; an Issue recorded silently at a baseline is not
+one.
 
 There are three rule kinds, each with a `name` and a `severity`
 (`low | medium | high | critical`):
@@ -162,8 +165,10 @@ had resolved the incident. `setAlertStatus` acknowledges,
 resolves or reopens an incident; for an `issue` rule it also changes the issue's
 triage state, so a later error regresses it and fires again. A decision names the
 incident's `updatedAt` as it was read (its revision); an incident that changed since
-answers `stale` and changes nothing, so a decision taken on an old state never lands on a
-newer one under the same rule and subject.
+answers `{ kind: "stale" }` and changes nothing, so a decision taken on an old state never lands on a
+newer one under the same rule and subject. An incident the rule never notified answers
+`{ kind: "missing" }`; a write answers `{ kind: "updated", state, issueTouched }`, the incident as it now
+reads and whether the issue's triage state moved with it.
 
 Whether an error is a regression is decided by the Issue's stored resolve time (`resolvedAt`
 on `IssueState`, the `resolved_at` column of `__lunora_issue_state__`), not by `updatedAt`: an
@@ -195,7 +200,10 @@ resolves the channels declared at that time; a parked row keeps its route. The o
 delivered or parked and never trims one still waiting to be sent; the error text of
 a failing sender is cut to 300 characters. An issue incident whose issue left the request log
 more than 30 days ago is forgotten. `readAlertStates` and `readAlertDeliveries`
-list the most recently changed 500 incidents and the recent firings.
+list the most recently changed 500 incidents and the recent firings. `readAlerts(sql, rules)`
+is the read behind Studio and the MCP tool: those two plus the declared rules, answering empty
+without creating a table on a shard that declares no rules and never had any (and
+`requeueParkedAlertDeliveries` likewise answers 0 there).
 
 Each shard evaluates its own data, so one incident that spans several shards
 notifies once per shard.
@@ -215,14 +223,14 @@ the delivery), so nothing notifies about a rule that is gone and a requeue canno
 bring them back. It forgets the rule's silent baseline, so declaring the rule again
 starts fresh, and forgets incidents closed more than 30 days ago. It returns how many
 incidents it closed, does nothing the second time, and creates no table on a shard
-that never had any (`alertTablesExist` is the probe for that).
+that never had any.
 
 ### `defineAlerts(config)`
 
 **Type:** `(config: { channels?: Record<string, AlertChannel>; rules: ReadonlyArray<AlertRule> }) => AlertsDefinition`
 
 Declare an app's alert rules and the channels that carry them, as the default export of
-`lunora/alerts.ts`. It validates the rules (see `validateAlertRules`), requires at least
+`lunora/alerts.ts`. It validates the rules (unique names, positive windows and thresholds), requires at least
 one channel when there are rules, and rejects a rule that names a channel the file does not
 declare. A channel is `{ kind: "chat", provider?, to? }` or `{ kind: "webhook", url? }`, and
 sends through `ctx.notify`, so `lunora/notify.ts` supplies the credentials and defaults. A

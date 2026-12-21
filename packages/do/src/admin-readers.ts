@@ -13,16 +13,7 @@
  * is the trade a previous split of this file measured and rejected.
  */
 import type { AlertRule, AlertsResult, AuthMetrics, IssuesResult, RequestLogResult } from "@lunora/observability";
-import {
-    alertTablesExist,
-    ensureRequestLogTable,
-    findDanglingReferences,
-    readAlertDeliveries,
-    readAlertStates,
-    readAuthMetrics,
-    readErrorIssues,
-    readRequestLog,
-} from "@lunora/observability";
+import { ensureRequestLogTable, findDanglingReferences, readAlerts, readAuthMetrics, readErrorIssues, readRequestLog } from "@lunora/observability";
 import type { AuditLogResult, SqlExec } from "@lunora/shard-engine";
 import {
     ADMIN_FUNCTIONS,
@@ -131,19 +122,8 @@ const readAdminIssues = (sql: SqlExec, args: Record<string, unknown>): { result:
 /** Rows of firing history a `getAlerts` read returns. */
 const ALERT_DELIVERIES_READ_LIMIT = 50;
 
-/**
- * Resolve a `getAlerts` admin read: the declared rules, every incident they notified and the recent
- * firings with their delivery state. With no rules the tables may still hold the incidents of rules that were
- * removed, so a shard that declares none reads them; one that never had any runs a single probe and never creates
- * the alert tables just because Studio asked.
- */
-const readAdminAlerts = (sql: SqlExec, rules: ReadonlyArray<AlertRule>): AlertsResult => {
-    if (rules.length === 0 && !alertTablesExist(sql)) {
-        return { deliveries: [], rules: [], states: [] };
-    }
-
-    return { deliveries: readAlertDeliveries(sql, ALERT_DELIVERIES_READ_LIMIT), rules: [...rules], states: readAlertStates(sql) };
-};
+/** Resolve a `getAlerts` admin read: the declared rules, every incident they notified and the recent firings with their delivery state. */
+const readAdminAlerts = (sql: SqlExec, rules: ReadonlyArray<AlertRule>): AlertsResult => readAlerts(sql, rules, ALERT_DELIVERIES_READ_LIMIT);
 
 const readAdminAuthMetrics = (sql: SqlExec): { result: unknown; tables: Set<string> } => {
     let result: AuthMetrics;

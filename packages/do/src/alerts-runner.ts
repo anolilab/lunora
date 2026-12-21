@@ -19,7 +19,6 @@ import {
     deliverPendingAlerts,
     evaluateAlerts,
     nextAlertDeliveryAt,
-    readAlertStates,
     registerAlertRules,
 } from "@lunora/observability";
 import type { SqlExec } from "@lunora/shard-engine";
@@ -206,9 +205,10 @@ class AlertsRunner {
 
     /**
      * Close what belongs to rules the app no longer declares, then record when each `issue` rule came to
-     * exist on this shard. Runs once at shard start, before the first dispatch is served: taken later, a
-     * fresh shard's very first error would already be logged and be swallowed as backlog. The rules of
-     * an instance never change, so closing here is closing before the next evaluation.
+     * exist on this shard. Runs at shard start, before the first dispatch is served: taken later, a
+     * fresh shard's very first error would already be logged and be swallowed as backlog. A failed attempt
+     * is owed again, and the next evaluation runs it first. The rules of an instance never change, so
+     * closing here is closing before the next evaluation.
      */
     public register(): void {
         if (!this.host.active()) {
@@ -273,7 +273,8 @@ class AlertsRunner {
 
         this.armedAt = target;
         this.host.armAt(target).catch(() => {
-            // A host that reports a failed arm by rejecting. ShardDO's contains it, which the overdue rule above covers.
+            // A host that reports a failed arm by rejecting, as ShardDO's does: forget the arm so the next activity tries again. A
+            // host that swallows the failure instead is what the overdue rule above covers.
             this.armedAt = undefined;
         });
     }
@@ -393,11 +394,8 @@ class AlertsRunner {
             this.register();
         }
 
-        const before = JSON.stringify(readAlertStates(sql));
-        const fired = evaluateAlerts(sql, rules, now, (rule) => this.routeOf(rule)).length > 0;
-
-        // An incident that cleared fires nothing, yet the Alerts view still shows it as firing.
-        if (fired || JSON.stringify(readAlertStates(sql)) !== before) {
+        // An incident that cleared fires nothing, yet the Alerts view still shows it as firing: the evaluation says so itself.
+        if (evaluateAlerts(sql, rules, now, (rule) => this.routeOf(rule)).changed) {
             this.host.changed();
         }
     }
