@@ -1,0 +1,138 @@
+import type { FunctionReference } from "@lunora/client";
+import type { QuerySource } from "@lunora/client/query";
+import { act, render, screen } from "@testing-library/react";
+import type { ReactElement } from "react";
+import { describe, expect, it } from "vitest";
+
+import { LunoraProvider } from "../src/lunora-provider";
+import useSubscription from "../src/use-subscription";
+import { createReplicaMock } from "./mock-replica-client";
+
+const LIST: FunctionReference = { __lunoraRef: "todos:list" };
+const NO_ARGS: Record<string, unknown> = {};
+
+// What the server pushes, and what the replica holds for the same rows: a boolean is `0`/`1` and a nested object JSON text,
+// so a fixture of flat strings would pass for the wrong reason.
+const SERVER_ROWS = [{ done: true, id: "a", meta: { tag: "x" }, title: "network" }];
+const LOCAL_ROWS = [{ done: 1, id: "a", meta: '{"tag":"x"}', title: "local" }];
+
+const Display = ({ args = NO_ARGS, source }: { args?: Record<string, unknown> | "skip"; source?: QuerySource }): ReactElement => {
+    const { data, error } = useSubscription(LIST, args, { source });
+
+    if (error) {
+        return <div data-testid="display">error: {error.message}</div>;
+    }
+
+    return <div data-testid="display">{data === undefined ? "pending" : JSON.stringify(data)}</div>;
+};
+
+const text = (): string | null => screen.getByTestId("display").textContent;
+
+describe("useSubscription source", () => {
+    it.each([undefined, "network"] as const)("with source %s never opts into the replica or touches it", (source) => {
+        expect.hasAssertions();
+
+        const mock = createReplicaMock();
+
+        render(
+            <LunoraProvider client={mock.asClient}>
+                <Display source={source} />
+            </LunoraProvider>,
+        );
+
+        act(() => {
+            mock.emit("todos:list", SERVER_ROWS);
+        });
+
+        expect(text()).toBe(JSON.stringify(SERVER_ROWS));
+        expect(mock.localRows).not.toHaveBeenCalled();
+        expect(mock.subscribeLocal).not.toHaveBeenCalled();
+        expect(mock.replica.optIns).toHaveLength(0);
+    });
+
+    it('"local" shows the local rows and never the pushed value, and opts the query into the replica', () => {
+        expect.hasAssertions();
+
+        const mock = createReplicaMock();
+
+        mock.replica.open();
+        mock.replica.setRows("todos:list", LOCAL_ROWS);
+
+        render(
+            <LunoraProvider client={mock.asClient}>
+                <Display source="local" />
+            </LunoraProvider>,
+        );
+
+        expect(text()).toBe(JSON.stringify(LOCAL_ROWS));
+
+        act(() => {
+            mock.emit("todos:list", SERVER_ROWS);
+        });
+
+        expect(text()).toBe(JSON.stringify(LOCAL_ROWS));
+        expect(mock.replica.optIns.map((entry) => entry.ref)).toStrictEqual(["todos:list"]);
+    });
+
+    it('"local" still reports an error the server pushes', async () => {
+        expect.hasAssertions();
+
+        const mock = createReplicaMock();
+
+        mock.replica.open();
+        mock.replica.setRows("todos:list", LOCAL_ROWS);
+
+        render(
+            <LunoraProvider client={mock.asClient}>
+                <Display source="local" />
+            </LunoraProvider>,
+        );
+
+        await act(async () => {
+            mock.emitError("todos:list", { code: "FORBIDDEN", message: "denied" });
+        });
+
+        expect(text()).toBe("error: denied");
+    });
+
+    it('"local-then-network" shows the local rows until the pushed value arrives, then that value', () => {
+        expect.hasAssertions();
+
+        const mock = createReplicaMock();
+
+        mock.replica.open();
+        mock.replica.setRows("todos:list", LOCAL_ROWS);
+
+        render(
+            <LunoraProvider client={mock.asClient}>
+                <Display source="local-then-network" />
+            </LunoraProvider>,
+        );
+
+        expect(text()).toBe(JSON.stringify(LOCAL_ROWS));
+
+        act(() => {
+            mock.emit("todos:list", SERVER_ROWS);
+        });
+
+        expect(text()).toBe(JSON.stringify(SERVER_ROWS));
+    });
+
+    it('"local" reads nothing for a skipped subscription', () => {
+        expect.hasAssertions();
+
+        const mock = createReplicaMock();
+
+        mock.replica.open();
+        mock.replica.setRows("todos:list", LOCAL_ROWS);
+
+        render(
+            <LunoraProvider client={mock.asClient}>
+                <Display args="skip" source="local" />
+            </LunoraProvider>,
+        );
+
+        expect(text()).toBe("pending");
+        expect(mock.replica.optIns).toHaveLength(0);
+    });
+});

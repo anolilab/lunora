@@ -199,6 +199,42 @@ describe("useSubscription", () => {
         expect(unsubscribeSpy).toHaveBeenCalledTimes(1);
     });
 
+    it("keeps one subscription when keepWarmMs changes, as useQuery does: the window applies when a reader leaves", async () => {
+        expect.hasAssertions();
+
+        const mock = createMockClient();
+
+        const Windowed = ({ keepWarmMs }: { keepWarmMs: number }): ReactElement => {
+            const { data } = useSubscription(makeRef("messages:list"), EMPTY_ARGS, { keepWarmMs });
+
+            return <div data-testid="display">{data === undefined ? "pending" : JSON.stringify(data)}</div>;
+        };
+
+        const view = render(
+            <LunoraProvider client={mock.asClient}>
+                <Windowed keepWarmMs={100} />
+            </LunoraProvider>,
+        );
+
+        await waitFor(() => {
+            expect(mock.subscribe).toHaveBeenCalledTimes(1);
+        });
+
+        await act(async () => {
+            mock.emit("messages:list", { count: 1 });
+        });
+
+        view.rerender(
+            <LunoraProvider client={mock.asClient}>
+                <Windowed keepWarmMs={5000} />
+            </LunoraProvider>,
+        );
+
+        // Not torn down and re-opened: a change of window must not flash the value away or ask the server again.
+        expect(mock.subscribe).toHaveBeenCalledTimes(1);
+        expect(screen.getByTestId("display").textContent).toBe('{"count":1}');
+    });
+
     it("surfaces a thrown subscribe error", async () => {
         expect.hasAssertions();
 

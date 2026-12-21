@@ -105,6 +105,7 @@ export function query<F extends FunctionReference, S extends QuerySource = "netw
     const args = (hasExplicitClient ? argumentsOrOptions : functionOrArguments) as ReactiveArgs<F>;
     const options = (hasExplicitClient ? maybeOptions : (argumentsOrOptions as QueryStoreOptions<S> | undefined)) ?? {};
 
+    const sourced = withSource(client, functionRef, options);
     const network = readable<ReturnOf<F> | undefined>(undefined, (set) => {
         // Server-render guard. Svelte's server runtime resolves `{$store}` by
         // calling `subscribe_to_store`, so this start callback *does* run during
@@ -126,7 +127,7 @@ export function query<F extends FunctionReference, S extends QuerySource = "netw
             // the new subscription's first frame lands.
             set(undefined);
 
-            return createQuerySubscription<F>(
+            const unsubscribe = createQuerySubscription<F>(
                 client,
                 functionRef,
                 resolved,
@@ -144,9 +145,17 @@ export function query<F extends FunctionReference, S extends QuerySource = "netw
                 },
                 { keepWarmMs: options.keepWarmMs, shardKey: options.shardKey },
             );
+            // The mirror opts in after the network subscription and is told the same resolved args.
+            const stopLocal = sourced.watch(resolved as Record<string, unknown> | "skip");
+
+            return () => {
+                unsubscribe();
+                stopLocal();
+            };
         };
 
         return subscribeReactiveArgs<ArgsOf<F> | "skip">(args, open);
     });
-    return withSource(client, functionRef, args, options, network) as QueryStore<F, S>;
+
+    return sourced.read(network) as QueryStore<F, S>;
 }

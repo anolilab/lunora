@@ -100,6 +100,7 @@ export const useQuery = <F extends FunctionReference, S extends QuerySource = "n
 ): Ref<QueryValue<ReturnOf<F>, S> | undefined> => {
     const client = useLunora();
     const data = shallowRef<ReturnOf<F> | undefined>(undefined) as Ref<ReturnOf<F> | undefined>;
+    const sourced = withSource(client, function_, options, data);
 
     // Re-subscribe whenever the (reactive) args change: `watch`'s `onCleanup`
     // tears down the previous subscription before opening the next, and also runs
@@ -129,10 +130,11 @@ export const useQuery = <F extends FunctionReference, S extends QuerySource = "n
             // the new subscription's first frame lands.
             data.value = undefined;
 
+            const resolved = toValue(args);
             const unsubscribe = createQuerySubscription(
                 client,
                 function_,
-                toValue(args),
+                resolved,
                 {
                     onData: (value) => {
                         data.value = value;
@@ -146,9 +148,11 @@ export const useQuery = <F extends FunctionReference, S extends QuerySource = "n
             );
 
             onCleanup(unsubscribe);
+            // The mirror opts in after the network subscription and is told the same resolved args.
+            onCleanup(sourced.watch(resolved as Record<string, unknown> | "skip"));
         },
         { immediate: true },
     );
 
-    return withSource(client, function_, args, options, data) as Ref<QueryValue<ReturnOf<F>, S> | undefined>;
+    return sourced.read as Ref<QueryValue<ReturnOf<F>, S> | undefined>;
 };

@@ -1,0 +1,107 @@
+import type { LunoraClient } from "@lunora/client";
+import type { Readable } from "svelte/store";
+import { writable } from "svelte/store";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+import { query } from "../src/query";
+import { subscription } from "../src/subscription";
+
+const REF = { __lunoraRef: "todos:list" };
+
+interface Call {
+    args: Record<string, unknown>;
+    mirror: boolean;
+}
+
+/** A client that records the args of every `subscribe`, whether it opted into the replica or not, and every release. */
+const recordingClient = (): { calls: Call[]; client: LunoraClient; events: string[] } => {
+    const calls: Call[] = [];
+    const events: string[] = [];
+    const client = {
+        localRows: vi.fn<() => unknown[]>(() => []),
+        subscribe: (_ref: unknown, args: Record<string, unknown>, _callback: unknown, options?: { mirror?: boolean }) => {
+            const mirror = options?.mirror === true;
+            const label = `${mirror ? "mirror" : "network"} ${JSON.stringify(args)}`;
+
+            calls.push({ args, mirror });
+            events.push(`open ${label}`);
+
+            return () => {
+                events.push(`close ${label}`);
+            };
+        },
+        subscribeLocal: () => () => undefined,
+    } as unknown as LunoraClient;
+
+    return { calls, client, events };
+};
+
+describe("@lunora/svelte source option with an args store that is not a pure function of its subscribers", () => {
+    // Every subscribing primitive gates on a browser `window` (SSR guard); the env is `node`.
+    beforeAll(() => {
+        Object.defineProperty(globalThis, "window", { configurable: true, value: {} });
+    });
+
+    afterAll(() => {
+        Reflect.deleteProperty(globalThis, "window");
+    });
+
+    const bindings = [
+        [
+            "query",
+            (client: LunoraClient, args: Readable<Record<string, unknown>>, source: "local" | "local-then-network"): Readable<unknown> =>
+                query(client, REF as never, args as never, { source }),
+        ],
+        [
+            "subscription",
+            (client: LunoraClient, args: Readable<Record<string, unknown>>, source: "local" | "local-then-network"): Readable<unknown> =>
+                subscription(client, REF as never, args as never, { source }).data,
+        ],
+    ] as const;
+
+    it.each(bindings)("%s reads the args store once, so the network subscription and the mirror carry the same args", (_name, bind) => {
+        expect.assertions(2);
+
+        const { calls, client } = recordingClient();
+        let reads = 0;
+        // A store that answers each subscriber with a different value, as a derived store over an impure source does.
+        const args: Readable<Record<string, unknown>> = {
+            subscribe: (run) => {
+                reads += 1;
+                run({ reads });
+
+                return () => undefined;
+            },
+        };
+
+        const stop = bind(client, args, "local-then-network").subscribe(() => undefined);
+
+        expect(calls.map((call) => call.mirror)).toStrictEqual([false, true]);
+        expect(calls[1]?.args).toStrictEqual(calls[0]?.args);
+
+        stop();
+    });
+
+    it.each(bindings)("%s on an args change closes the previous query's subscription and mirror, then opens the next one's", (_name, bind) => {
+        expect.assertions(2);
+
+        const { client, events } = recordingClient();
+        const args = writable<Record<string, unknown>>({ id: 1 });
+        const stop = bind(client, args, "local").subscribe(() => undefined);
+
+        args.set({ id: 2 });
+
+        expect(events).toStrictEqual([
+            'open network {"id":1}',
+            'open mirror {"id":1}',
+            'close network {"id":1}',
+            'close mirror {"id":1}',
+            'open network {"id":2}',
+            'open mirror {"id":2}',
+        ]);
+
+        stop();
+
+        expect(events.slice(-2)).toStrictEqual(['close network {"id":2}', 'close mirror {"id":2}']);
+    });
+});

@@ -41,6 +41,7 @@ const useSubscription = <F extends FunctionReference, S extends QuerySource = "n
     // would proxy the payload so each nested read in a render pays a proxy trap.
     const data = shallowRef<ReturnOf<F> | undefined>(undefined) as Ref<ReturnOf<F> | undefined>;
     const error = ref<Error | undefined>(undefined);
+    const sourced = withSource(client, function_, options, data);
 
     // Keyed on the args' CONTENT (`stableWireKey`), not object identity — a
     // getter that re-runs and produces equal args must not tear the live
@@ -56,6 +57,9 @@ const useSubscription = <F extends FunctionReference, S extends QuerySource = "n
             error.value = undefined;
 
             if (currentArgs === "skip") {
+                // Reads nothing: the mirror's rows reset and nothing opts in.
+                onCleanup(sourced.watch("skip"));
+
                 return;
             }
 
@@ -103,6 +107,8 @@ const useSubscription = <F extends FunctionReference, S extends QuerySource = "n
             );
 
             onCleanup(unsubscribe);
+            // The mirror opts in after the network subscription and is told the same resolved args.
+            onCleanup(sourced.watch(currentArgs as Record<string, unknown>));
         },
         { immediate: true },
     );
@@ -112,7 +118,7 @@ const useSubscription = <F extends FunctionReference, S extends QuerySource = "n
         error.value = undefined;
     });
 
-    return { data: withSource(client, function_, args, options, data) as Ref<QueryValue<ReturnOf<F>, S> | undefined>, error };
+    return { data: sourced.read as Ref<QueryValue<ReturnOf<F>, S> | undefined>, error };
 };
 
 export type { UseSubscriptionResult };

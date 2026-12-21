@@ -82,6 +82,7 @@ function subscription<F extends FunctionReference, S extends QuerySource = "netw
 
     // A writable error store that the data store's start/stop callback pushes into.
     const errorStore = writable<Error | undefined>();
+    const sourced = withSource(client, functionRef, options);
 
     const data = readable<ReturnOf<F> | undefined>(undefined, (set) => {
         // Server-render guard: svelte's server runtime subscribes to `{$store}`
@@ -102,7 +103,7 @@ function subscription<F extends FunctionReference, S extends QuerySource = "netw
             set(undefined);
             errorStore.set(undefined);
 
-            return createQuerySubscription(
+            const unsubscribe = createQuerySubscription(
                 client,
                 functionRef,
                 resolved,
@@ -133,6 +134,13 @@ function subscription<F extends FunctionReference, S extends QuerySource = "netw
                 },
                 { keepWarmMs, shardKey },
             );
+            // The mirror opts in after the network subscription and is told the same resolved args.
+            const stopLocal = sourced.watch(resolved as Record<string, unknown> | "skip");
+
+            return () => {
+                unsubscribe();
+                stopLocal();
+            };
         };
 
         const stopArgs = subscribeReactiveArgs<ArgsOf<F> | "skip">(args, open);
@@ -144,7 +152,7 @@ function subscription<F extends FunctionReference, S extends QuerySource = "netw
     });
 
     return {
-        data: withSource(client, functionRef, args, options, data) as Readable<QueryValue<ReturnOf<F>, S> | undefined>,
+        data: sourced.read(data) as Readable<QueryValue<ReturnOf<F>, S> | undefined>,
         error: { subscribe: errorStore.subscribe },
     };
 }
