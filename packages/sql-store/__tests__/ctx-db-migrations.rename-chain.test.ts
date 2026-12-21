@@ -24,7 +24,6 @@ const first = table("notes", { body: column("string") });
 const second = table("memos", { text: column("string", { renamedFrom: "body" }) }, { renamedFromTable: "notes" });
 const third = table("pages", { content: column("string", { renamedFrom: "text" }) }, { renamedFromTable: "memos" });
 
-const columnFirst = table("notes", { body: column("string") });
 const columnSecond = table("notes", { text: column("string", { renamedFrom: "body" }) });
 const columnThird = table("notes", { content: column("string", { renamedFrom: "text" }) });
 
@@ -81,7 +80,7 @@ describe.each(routes)("a rename chain on one global store (%s)", (_route, makeHa
     it("replays entries retained under the first key of a column-only chain", async () => {
         expect.assertions(1);
 
-        await deploy(columnFirst, "notes", { body: "under body" });
+        await deploy(first, "notes", { body: "under body" });
         await deploy(columnSecond, "notes", { text: "under text" });
         await deploy(columnThird, "notes", { content: "under content" });
 
@@ -117,7 +116,7 @@ describe.each(routes)("a rename chain on one global store (%s)", (_route, makeHa
     it("rewrites the field key of at most one pass's worth of entries, and leaves the rest as recorded", async () => {
         expect.assertions(2);
 
-        await deploy(columnFirst, "notes", { body: "a row" });
+        await deploy(first, "notes", { body: "a row" });
         await bulkLog("notes", 10_100, '{"body":"x"}');
 
         await deploy(columnSecond, "notes", { text: "another" });
@@ -129,7 +128,7 @@ describe.each(routes)("a rename chain on one global store (%s)", (_route, makeHa
     it("leaves an entry holding both the old and the new key as recorded", async () => {
         expect.assertions(1);
 
-        await deploy(columnFirst, "notes", { body: "a row" });
+        await deploy(first, "notes", { body: "a row" });
         await store.exec.run(`INSERT INTO __cdc_log (ts, "table", id, op, doc) VALUES (1, 'notes', 'both', 'insert', '{"body":"old","text":"new"}')`, []);
 
         await deploy(columnSecond, "notes", { text: "another" });
@@ -191,7 +190,7 @@ describe.each(routes)("a rename chain on one global store (%s)", (_route, makeHa
     it("never undoes an entry another isolate changed after this one read it", async () => {
         expect.assertions(1);
 
-        await deploy(columnFirst, "notes", { body: "a row" });
+        await deploy(first, "notes", { body: "a row" });
         await store.exec.run(`INSERT INTO __cdc_log (ts, "table", id, op, doc) VALUES (1, 'notes', 'raced', 'insert', '{"body":"x","other":1}')`, []);
 
         // What this pass read, and then a later deploy's pass changed under it.
@@ -255,7 +254,7 @@ describe.each(routes)("a rename chain on one global store (%s)", (_route, makeHa
     it("rewrites an entry another isolate changed in a different key after this one read it", async () => {
         expect.assertions(1);
 
-        await deploy(columnFirst, "notes", { body: "a row" });
+        await deploy(first, "notes", { body: "a row" });
         await store.exec.run(`INSERT INTO __cdc_log (ts, "table", id, op, doc) VALUES (1, 'notes', 'raced', 'insert', '{"body":"x","other":1}')`, []);
 
         // What this pass read, and then another rename's rewrite changed under it: not this key, so the entry still has to move.

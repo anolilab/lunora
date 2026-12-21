@@ -19,11 +19,9 @@ const first: SchemaLike = { tables: { notes: { indexes: [], shape: { body: strin
 const second: SchemaLike = { tables: { memos: { indexes: [], renamedFromTable: "notes", shape: { text: string({ renamedFrom: "body" }) } } } };
 const third: SchemaLike = { tables: { pages: { indexes: [], renamedFromTable: "memos", shape: { content: string({ renamedFrom: "text" }) } } } };
 
-const tableOnlyFirst: SchemaLike = { tables: { notes: { indexes: [], shape: { body: string() } } } };
 const tableOnlyThird: SchemaLike = { tables: { pages: { indexes: [], renamedFromTable: "memos", shape: { body: string() } } } };
 const tableOnlySecond: SchemaLike = { tables: { memos: { indexes: [], renamedFromTable: "notes", shape: { body: string() } } } };
 
-const columnOnlyFirst: SchemaLike = { tables: { notes: { indexes: [], shape: { body: string() } } } };
 const columnOnlySecond: SchemaLike = { tables: { notes: { indexes: [], shape: { text: string({ renamedFrom: "body" }) } } } };
 const columnOnlyThird: SchemaLike = { tables: { notes: { indexes: [], shape: { content: string({ renamedFrom: "text" }) } } } };
 
@@ -74,7 +72,7 @@ describe("a rename chain on one shard", () => {
     it("replays entries retained under the first name of a table-only chain", async () => {
         expect.assertions(1);
 
-        await deploy(tableOnlyFirst, "notes", { body: "under notes" });
+        await deploy(first, "notes", { body: "under notes" });
         await deploy(tableOnlySecond, "memos", { body: "under memos" });
         await deploy(tableOnlyThird, "pages", { body: "under pages" });
 
@@ -84,7 +82,7 @@ describe("a rename chain on one shard", () => {
     it("replays entries retained under the first key of a column-only chain", async () => {
         expect.assertions(1);
 
-        await deploy(columnOnlyFirst, "notes", { body: "under body" });
+        await deploy(first, "notes", { body: "under body" });
         await deploy(columnOnlySecond, "notes", { text: "under text" });
         await deploy(columnOnlyThird, "notes", { content: "under content" });
 
@@ -149,14 +147,11 @@ describe("the changelog rewrite of a rename", () => {
     it("leaves an entry holding both the old and the new key as recorded", async () => {
         expect.assertions(1);
 
-        const columnFirst: SchemaLike = { tables: { notes: { indexes: [], shape: { body: string() } } } };
-        const columnSecond: SchemaLike = { tables: { notes: { indexes: [], shape: { text: string({ renamedFrom: "body" }) } } } };
-
-        await deploy(columnFirst, "notes", { body: "a row" });
+        await deploy(first, "notes", { body: "a row" });
 
         harness.sql.exec(`INSERT INTO __cdc_log (ts, "table", id, op, doc) VALUES (1, 'notes', 'both', 'insert', '{"body":"old","text":"new"}')`);
 
-        runShardMigrations(harness.sql, columnSecond, { cdc: true });
+        runShardMigrations(harness.sql, columnOnlySecond, { cdc: true });
 
         expect(harness.sql.exec<{ doc: string }>(`SELECT doc FROM __cdc_log WHERE id = 'both'`).toArray()[0]?.doc).toBe('{"body":"old","text":"new"}');
     });
