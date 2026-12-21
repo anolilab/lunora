@@ -535,7 +535,8 @@ Before, only two of the handlers forced that off and a server served any other w
 to elicit.
 
 **Migration:** none for a server on a session transport (`connectStdio`, `connectFunctionStdio`,
-`connectLocalStdio`), which still asks the person. Drop `elicitWrites: true` from a stateless server.
+`connectLocalStdio`), which still asks the person when the client declared the MCP `elicitation`
+capability. Drop `elicitWrites: true` from a stateless server.
 See [Asking the person directly](/docs/packages/mcp#asking-the-person-directly).
 
 ### `@lunora/replica`: `ByteStore` has a fourth method, `removeIfMarked`
@@ -565,7 +566,11 @@ status, now, updatedBy?)` now takes the incident's `updatedAt` as read and answe
 
 Deliveries also gained a closed state, `undeliverable`, for a firing with no channel left to receive
 it, and `ALERT_UNDELIVERABLE` for a sender to answer with it. The Issue's resolve time is stored in a
-`resolved_at` column, which an existing table gains when it is next opened.
+`resolved_at` column, which an existing table gains when it is next opened. Several lists are now
+capped: the outbox keeps the newest 500 delivered or parked rows (never one still waiting), the
+incident read returns the 500 most recently changed (a delivery read takes at most 500, 50 by default), a failing sender's error text is cut to 300
+characters, an `issue` rule's firings fall due 10 per minute, and an incident whose issue left the
+request log more than 30 days ago is forgotten.
 
 **Migration:** read the incident, then pass its `updatedAt` as `revision`, and on `stale` reload and
 decide again. A caller of `setAlertStatus` that tested the boolean now tests `kind`. A custom sender

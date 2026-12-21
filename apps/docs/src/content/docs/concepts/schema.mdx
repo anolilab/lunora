@@ -56,8 +56,9 @@ the table. A name must be:
 - free of the framework prefix: a leading `__`, or the `__agg_`, `__rank_`, `__geo_` and
   `__fts_` infixes, name Lunora's own tables.
 
-To rename a table that holds one of these names and keep its rows, declare the old name with
-`.renamedFrom()`; see [Renaming a table or a column](/docs/concepts/migrations#renaming-a-table-or-a-column).
+A table that already exists under a name a later release reserves (a new `ctx.db` member) keeps
+its rows through a rename: declare the old name with `.renamedFrom()`. See
+[Renaming a table or a column](/docs/concepts/migrations#renaming-a-table-or-a-column).
 
 ## Validators
 
