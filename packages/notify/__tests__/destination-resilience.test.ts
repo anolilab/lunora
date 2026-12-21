@@ -241,6 +241,87 @@ describe("chat and webhook destinations", () => {
             expect(stub.calls).toHaveLength(0);
         });
 
+        it("reports a send cancelled while the destination is being validated as cancelled, not as an outage", async () => {
+            expect.hasAssertions();
+
+            const controller = new AbortController();
+            const requested: string[] = [];
+
+            // The caller gives up while the DNS lookup is in flight, and the lookup then fails.
+            vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+                requested.push(input instanceof Request ? input.url : String(input));
+                controller.abort();
+
+                throw new TypeError("dns down");
+            });
+
+            const receipt = await makeNotify({ webhook: {} }).webhook({ body: {}, signal: controller.signal, url: "https://validating.example.com/x" });
+
+            expect(receipt).toMatchObject({ reason: "rejected", successful: false });
+            // A rejected send is not retried, so the lookup ran once (an A and an AAAA query) and the destination was never called.
+            expect(requested).toHaveLength(2);
+            expect(requested.every((url) => url.startsWith("https://cloudflare-dns.com/dns-query"))).toBe(true);
+        });
+
+        it("reports a failure status whose body was cut short by the caller's cancel as cancelled", async () => {
+            expect.hasAssertions();
+
+            const notify = makeNotify({ webhook: {} });
+            let controller = new AbortController();
+
+            stubFetch(
+                () =>
+                    new Response(
+                        new ReadableStream({
+                            start: (stream) => {
+                                controller.abort();
+                                stream.error(new Error("cut"));
+                            },
+                        }),
+                        { status: 503 },
+                    ),
+            );
+
+            // More cancellations than the circuit's threshold of consecutive failures.
+            for (let attempt = 0; attempt < 6; attempt += 1) {
+                controller = new AbortController();
+
+                // eslint-disable-next-line no-await-in-loop -- one cancelled send settles before the next starts
+                const receipt = await notify.webhook({ body: {}, signal: controller.signal, url: "https://cut.example.com/x" });
+
+                expect(receipt).toMatchObject({ reason: "rejected", successful: false });
+            }
+
+            vi.restoreAllMocks();
+            stubFetch();
+
+            // A circuit charged by the cancelled sends would shed this one.
+            await expect(notify.webhook({ body: {}, url: "https://cut.example.com/x" })).resolves.toMatchObject({ successful: true });
+        });
+
+        it("keeps a 2xx whose body the caller's cancel cut short as delivered", async () => {
+            expect.hasAssertions();
+
+            const controller = new AbortController();
+
+            stubFetch(
+                () =>
+                    new Response(
+                        new ReadableStream({
+                            start: (stream) => {
+                                controller.abort();
+                                stream.error(new Error("cut"));
+                            },
+                        }),
+                        { status: 200 },
+                    ),
+            );
+
+            const receipt = await makeNotify({ webhook: {} }).webhook({ body: {}, signal: controller.signal, url: "https://accepted.example.com/x" });
+
+            expect(receipt).toMatchObject({ successful: true });
+        });
+
         it("does not count a cancelled send against the destination's circuit", async () => {
             expect.hasAssertions();
 
