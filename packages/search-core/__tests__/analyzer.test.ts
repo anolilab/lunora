@@ -439,5 +439,15 @@ describe("search analyzer — ascii fast path", () => {
             expect(analyzer.head("short text", 0)).toStrictEqual([]);
             expect(analyzer.head("word ".repeat(5000), 0)).toStrictEqual([]);
         });
+
+        it.each([1.5, 2.9, Number.NaN, Number.POSITIVE_INFINITY])("reads a limit of %s as `slice` does, on both paths", (limit) => {
+            expect.assertions(2);
+
+            const analyzer = createSearchAnalyzer(undefined);
+            const long = "word ".repeat(HEAD_MIN_TEXT_LENGTH);
+
+            expect(analyzer.head("alpha beta gamma", limit)).toStrictEqual(analyzer.document("alpha beta gamma").slice(0, limit));
+            expect(analyzer.head(long, limit)).toStrictEqual(analyzer.document(long).slice(0, limit));
+        });
     });
 });

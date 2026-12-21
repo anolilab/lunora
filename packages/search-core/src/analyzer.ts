@@ -311,13 +311,16 @@ const createSearchAnalyzer = (language: string | undefined): SearchAnalyzer => {
     // The first `limit` tokens `split` would return, without tokenizing past them: the indexed
     // stream is capped, so on a long body everything after the cap is analyzed only to be dropped.
     const head = (text: string, limit: number): string[] => {
-        if (limit < 1) {
+        // Truncated as `slice(0, limit)` reads it; NaN or a count below one keeps nothing (unlike `slice`, for a negative).
+        const count = Math.trunc(limit);
+
+        if (Number.isNaN(count) || count < 1) {
             return [];
         }
 
         // Short text is cheaper through the native `match` in `split` than through the exec loop below.
         if (text.length <= HEAD_MIN_TEXT_LENGTH) {
-            return split(text).slice(0, limit);
+            return split(text).slice(0, count);
         }
 
         const folded = foldText(text);
@@ -331,7 +334,7 @@ const createSearchAnalyzer = (language: string | undefined): SearchAnalyzer => {
                 if (token.length <= MAX_TOKEN_LENGTH && !stopwords.has(token)) {
                     tokens.push(token);
 
-                    if (tokens.length >= limit) {
+                    if (tokens.length >= count) {
                         return tokens;
                     }
                 }
