@@ -1,3 +1,7 @@
+## @lunora/solid [1.0.0-alpha.305](https://github.com/anolilab/lunora/compare/@lunora/solid@1.0.0-alpha.304...@lunora/solid@1.0.0-alpha.305) (2026-12-21)
+
+- fix(react): read keepWarmMs at attach, add source to useSubscription, one args resolution per mirror (#2026)
+
 ## @lunora/solid [1.0.0-alpha.304](https://github.com/anolilab/lunora/compare/@lunora/solid@1.0.0-alpha.303...@lunora/solid@1.0.0-alpha.304) (2026-12-20)
 
 - feat(client)!: read a persisted local replica through localQuery (#1984)
