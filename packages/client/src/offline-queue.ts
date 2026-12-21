@@ -47,10 +47,11 @@ interface QueuedMutation<T = unknown> {
     identity?: string | null;
 
     /**
-     * Position in the order this session ISSUED its writes, taken before the first send. A write whose
-     * direct send failed ambiguously is queued only once that send gives up, behind writes issued (and
-     * queued) while it was in flight; this puts it back ahead of them. Absent on hydrated records,
-     * which are older than anything issued this session.
+     * Position in the order this write was ISSUED, taken from {@link OfflineQueue.nextIssueSeq} before the
+     * first send. A write whose direct send failed ambiguously is queued only once that send gives up,
+     * behind writes issued (and queued) while it was in flight; this puts it back ahead of them. It is
+     * persisted (see {@link PersistedMutation.issueSeq}) and restored, so a reload replays by issue order
+     * rather than by the order the appends happened to land. Absent only on a record an older build wrote.
      */
     readonly issueSeq?: number;
 
@@ -255,6 +256,8 @@ class OfflineQueue {
     /** Ids whose append was rejected (a quota error, a closed connection), kept to be tried again — see {@link OfflineQueue.flushUnpersisted}. */
     private readonly unpersisted = new Set<string>();
 
+    private lastIssueSeq = 0;
+
     public constructor(options: OfflineQueueOptions = {}, deps: OfflineQueueDeps = {}) {
         this.maxItems = options.maxItems ?? 1000;
         this.queueBeforeFirstConnect = options.queueBeforeFirstConnect ?? false;
@@ -276,13 +279,28 @@ class OfflineQueue {
         return this.replayingIds.size;
     }
 
+    /**
+     * The next write's place in issue order. It is persisted, so it has to keep ordering across reloads
+     * and tabs, which a per-session counter does not: a fresh session would restart at 1 and sort its
+     * writes ahead of an earlier session's. The wall clock keeps sessions (and tabs, to clock accuracy)
+     * apart, `+ 1` keeps two writes in one millisecond distinct, and {@link OfflineQueue.hydrate} lifts
+     * the floor to the highest restored value, so a write issued after it resolves cannot sort behind
+     * a restored one when the clock stepped backwards. A write issued before it resolves has no such
+     * floor yet and is numbered by the clock alone.
+     */
+    public nextIssueSeq(): number {
+        this.lastIssueSeq = Math.max(Date.now(), this.lastIssueSeq + 1);
+
+        return this.lastIssueSeq;
+    }
+
     public enqueue<T>(entry: QueuedMutation<T>): void {
         const item = entry as QueuedMutation;
 
         item.id ??= nextId();
 
         // Behind everything issued before it, ahead of anything issued after it; a record without an
-        // issue number (hydrated from a prior session) is older than any numbered write.
+        // issue number (one an older build persisted) is older than any numbered write.
         let index = this.items.length;
 
         while (item.issueSeq !== undefined && index > 0 && (this.items[index - 1]?.issueSeq ?? -1) > item.issueSeq) {
@@ -346,7 +364,7 @@ class OfflineQueue {
     }
 
     /**
-     * Restore mutations persisted in a prior session and re-queue them in FIFO
+     * Restore mutations persisted in a prior session and re-queue them in issue
      * order. Restored entries already live in durable storage, so they are not
      * re-appended; they carry no-op `resolve`/`reject` (the original awaiter is
      * gone after a reload). No-op when no persistence adapter is configured.
@@ -357,11 +375,15 @@ class OfflineQueue {
      * load), so a mutation issued while offline during that boot window is
      * enqueued into `items` *before* this method's `await` resolves. Restored
      * records are therefore `unshift`-ed ahead of whatever is already queued
-     * rather than `push`-ed to the end: the durable store's persist order is
-     * authoritative (a prior-session write is always older than anything from
-     * this session), so replaying a same-session boot-time write before an
-     * older restored write on the same document would let last-writer-wins
-     * silently clobber the newer data with the stale one.
+     * rather than `push`-ed to the end: a prior-session write is always older
+     * than anything from this session, so replaying a same-session boot-time
+     * write before an older restored write on the same document would let
+     * last-writer-wins silently clobber the newer data with the stale one.
+     *
+     * Restored records are ordered by their persisted `issueSeq`, not by the
+     * store: a write whose append was rejected and retried later lands behind
+     * writes issued after it. A record an older build wrote carries none; those
+     * keep store order and go ahead of the numbered ones, as they predate them.
      */
     public async hydrate(): Promise<(string | undefined)[]> {
         if (!this.persistence) {
@@ -440,6 +462,10 @@ class OfflineQueue {
             // Added only on push — a version-gated record was never in
             // `restored`, so a later duplicate of it must not be deduped.
             seen.add(mutation.id);
+
+            // A store is outside the type system: anything but a finite number would poison the sort and the clock.
+            const issueSeq = Number.isFinite(mutation.issueSeq) ? mutation.issueSeq : undefined;
+
             restored.push({
                 args: mutation.args,
                 baselineSeq: mutation.baselineSeq,
@@ -447,12 +473,16 @@ class OfflineQueue {
                 functionPath: mutation.functionPath,
                 id: mutation.id,
                 identity: mutation.identity,
+                issueSeq,
                 reject: () => undefined,
                 resolve: () => undefined,
                 shardKey: mutation.shardKey,
             });
+            this.lastIssueSeq = Math.max(this.lastIssueSeq, issueSeq ?? 0);
         }
 
+        // Stable, so records without a number keep their store order.
+        restored.sort((left, right) => (left.issueSeq ?? -1) - (right.issueSeq ?? -1));
         this.items.unshift(...restored);
 
         // Reported after the survivors are queued, so an observer that throws cannot cost them.
@@ -700,6 +730,7 @@ class OfflineQueue {
             functionPath: item.functionPath,
             id,
             identity: item.identity,
+            ...(item.issueSeq === undefined ? {} : { issueSeq: item.issueSeq }),
             shardKey: item.shardKey,
             ...(this.version === undefined ? {} : { version: this.version }),
         };
