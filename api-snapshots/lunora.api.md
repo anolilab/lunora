@@ -3795,15 +3795,7 @@ Re-exported from `@cloudflare/flagship` — signature tracked at its source.
 
 ## `lunorash/observability`
 
-### `ALERT_DELIVERIES_TABLE` (const)
-
-Re-exported from `@lunora/observability` — signature tracked at its source.
-
 ### `ALERT_ISSUE_FIRINGS_PER_TICK` (const)
-
-Re-exported from `@lunora/observability` — signature tracked at its source.
-
-### `ALERT_RULES_TABLE` (const)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
@@ -3856,6 +3848,10 @@ Re-exported from `@lunora/observability` — signature tracked at its source.
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
 ### `AlertDeliveryReport` (interface)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
+### `AlertEvaluation` (interface)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
@@ -4307,10 +4303,6 @@ Re-exported from `@lunora/observability` — signature tracked at its source.
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
-### `alertTablesExist` (const)
-
-Re-exported from `@lunora/observability` — signature tracked at its source.
-
 ### `appendRequestLogRows` (const)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
@@ -4455,6 +4447,10 @@ Re-exported from `@lunora/observability` — signature tracked at its source.
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
+### `readAlerts` (const)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
 ### `readAuthMetrics` (const)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
@@ -4552,10 +4548,6 @@ Re-exported from `@lunora/observability` — signature tracked at its source.
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
 ### `upsertIssueState` (const)
-
-Re-exported from `@lunora/observability` — signature tracked at its source.
-
-### `validateAlertRules` (const)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 

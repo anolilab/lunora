@@ -9,22 +9,10 @@ here is a public-API change and must be reviewed as one (SemVer applies).
 
 ## `@lunora/observability`
 
-### `ALERT_DELIVERIES_TABLE` (const)
-
-```ts
-const ALERT_DELIVERIES_TABLE = "__lunora_alert_deliveries__";
-```
-
 ### `ALERT_ISSUE_FIRINGS_PER_TICK` (const)
 
 ```ts
 const ALERT_ISSUE_FIRINGS_PER_TICK = 10;
-```
-
-### `ALERT_RULES_TABLE` (const)
-
-```ts
-const ALERT_RULES_TABLE = "__lunora_alert_rules__";
 ```
 
 ### `ALERT_STATE_TABLE` (const)
@@ -126,6 +114,15 @@ interface AlertDeliveryReport {
 }
 ```
 
+### `AlertEvaluation` (interface)
+
+```ts
+interface AlertEvaluation {
+    changed: boolean;
+    firings: AlertFiring[];
+}
+```
+
 ### `AlertFiring` (interface)
 
 ```ts
@@ -194,7 +191,15 @@ type AlertStatus = "acked" | "cleared" | "firing" | "removed" | "resolved";
 ### `AlertStatusWrite` (type)
 
 ```ts
-type AlertStatusWrite = "missing" | "stale" | "updated";
+type AlertStatusWrite = {
+    issueTouched: boolean;
+    kind: "updated";
+    state: AlertState;
+} | {
+    kind: "missing";
+} | {
+    kind: "stale";
+};
 ```
 
 ### `AlertWebhookChannel` (interface)
@@ -1259,12 +1264,6 @@ interface TracerDeps {
 }
 ```
 
-### `alertTablesExist` (const)
-
-```ts
-const alertTablesExist: (sql: SqlExec) => boolean;
-```
-
 ### `appendRequestLogRows` (const)
 
 ```ts
@@ -1411,7 +1410,7 @@ const ensureRequestLogTable: (sql: SqlExec) => void;
 ### `evaluateAlerts` (const)
 
 ```ts
-const evaluateAlerts: (sql: SqlExec, rules: ReadonlyArray<AlertRule>, now: number, route?: (rule: AlertRule) => ReadonlyArray<AlertFiringChannel>) => AlertFiring[];
+const evaluateAlerts: (sql: SqlExec, rules: ReadonlyArray<AlertRule>, now: number, route?: (rule: AlertRule) => ReadonlyArray<AlertFiringChannel>) => AlertEvaluation;
 ```
 
 ### `explainIssue` (const)
@@ -1507,6 +1506,12 @@ const readAlertDeliveries: (sql: SqlExec, limit?: number) => AlertDelivery[];
 
 ```ts
 const readAlertStates: (sql: SqlExec) => AlertState[];
+```
+
+### `readAlerts` (const)
+
+```ts
+const readAlerts: (sql: SqlExec, rules: ReadonlyArray<AlertRule>, deliveriesLimit?: number) => AlertsResult;
 ```
 
 ### `readAuthMetrics` (const)
@@ -1666,12 +1671,6 @@ const setHostSpanAttributes: (span: HostSpanLike, attributes: Record<string, Log
 
 ```ts
 const upsertIssueState: (sql: SqlExec, hash: string, patch: IssueStatePatch, updatedAt: number, updatedBy?: string) => IssueState;
-```
-
-### `validateAlertRules` (const)
-
-```ts
-const validateAlertRules: (rules: ReadonlyArray<AlertRule>) => void;
 ```
 
 ## Referenced internal declarations
