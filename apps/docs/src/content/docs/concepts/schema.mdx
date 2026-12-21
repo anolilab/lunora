@@ -41,6 +41,25 @@ export default defineSchema({
 });
 ```
 
+## Table names
+
+`lunora codegen` refuses a table name that would break the generated code, and the error names
+the table. A name must be:
+
+- a JavaScript identifier (`[A-Za-z_$][A-Za-z0-9_$]*`), because it is used in generated type
+  names such as `Doc_messages`, and not a JavaScript reserved word;
+- not a member of `ctx.db`. The generated shard binds each table's facade onto the same object
+  that carries `ctx.db`'s own methods, so a table called `get`, `insert`, `patch`, `query`,
+  `count`, `delete`, `system`, `wipeShard` or `schemaColumns` would replace that method. The
+  full list is every member of the shard-engine's `DatabaseWriterLike`, and it grows when the
+  writer gains a member;
+- free of the framework prefix: a leading `__`, or the `__agg_`, `__rank_`, `__geo_` and
+  `__fts_` infixes, name Lunora's own tables.
+
+A table that already exists under a name a later release reserves (a new `ctx.db` member) keeps
+its rows through a rename: declare the old name with `.renamedFrom()`. See
+[Renaming a table or a column](/docs/concepts/migrations#renaming-a-table-or-a-column).
+
 ## Validators
 
 `v` exposes the primitive and composite validators used at the API boundary:

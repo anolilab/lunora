@@ -4,7 +4,7 @@
  * built without loading `@modelcontextprotocol/sdk`: the handlers `import()` the
  * server per request, which keeps the SDK out of a Worker's startup graph.
  */
-import { LunoraAdminClient } from "@lunora/client/admin";
+import type { LunoraAdminClient } from "@lunora/client/admin";
 import { LunoraError } from "@lunora/errors";
 
 import type { McpAgentExposure } from "./agent-tools";
@@ -106,14 +106,10 @@ interface LunoraMcpServerOptions {
 }
 
 /**
- * Build the `LunoraAdminClient` the tools dispatch against.
- *
- * Exported for the HTTP handlers, which build one client for the lifetime of
- * the handler instead of one per request: `listFunctionsCached` in `./tools`
- * keys its memo on client identity, so a fresh client per request turns every
- * tool call back into two admin round trips.
+ * Reject options that cannot yield an admin client, without loading the client. The HTTP handlers call it
+ * when they are built, so a misconfiguration throws there and not on the first request.
  */
-const resolveClient = (options: LunoraMcpServerOptions): LunoraAdminClient => {
+const assertClientOptions = (options: LunoraMcpServerOptions): void => {
     if (options.client !== undefined) {
         // The type already says so; this catches a JS caller or a cast, which would
         // otherwise fail on the first tool call with `listFunctions is not a function`.
@@ -123,7 +119,7 @@ const resolveClient = (options: LunoraMcpServerOptions): LunoraAdminClient => {
             throw new LunoraError("INTERNAL", "createLunoraMcpServer needs a LunoraAdminClient (`@lunora/client/admin`), not a plain LunoraClient.");
         }
 
-        return options.client;
+        return;
     }
 
     if (options.url === undefined) {
@@ -136,14 +132,35 @@ const resolveClient = (options: LunoraMcpServerOptions): LunoraAdminClient => {
             "createLunoraMcpServer requires a `token` (LUNORA_ADMIN_TOKEN) alongside `url`: every tool reaches admin-gated /_lunora/admin/* routes, so an unauthenticated server can only 403. Writes stay off unless `allowWrites` is set.",
         );
     }
+};
 
-    const client = new LunoraAdminClient({ fetch: options.fetch, url: options.url });
+/**
+ * Build the `LunoraAdminClient` the tools dispatch against.
+ *
+ * Exported for the HTTP handlers, which build one client for the lifetime of
+ * the handler instead of one per request: `listFunctionsCached` in `./tools`
+ * keys its memo on client identity, so a fresh client per request turns every
+ * tool call back into two admin round trips.
+ *
+ * Async because `@lunora/client/admin` is `import()`ed here, when a request needs a client, so a Worker that
+ * mounts an MCP handler keeps the client out of its startup graph.
+ */
+const resolveClient = async (options: LunoraMcpServerOptions): Promise<LunoraAdminClient> => {
+    assertClientOptions(options);
+
+    if (options.client !== undefined) {
+        return options.client;
+    }
+
+    const { LunoraAdminClient: AdminClient } = await import("@lunora/client/admin");
+    // `assertClientOptions` has proven both.
+    const client = new AdminClient({ fetch: options.fetch, url: options.url as string });
 
     // The operator's static admin credential: it has no user behind it, so the identity is named for the credential holder.
-    client.setAuthToken(options.token, "mcp-admin");
+    client.setAuthToken(options.token as string, "mcp-admin");
 
     return client;
 };
 
 export type { LunoraMcpServerOptions };
-export { resolveClient };
+export { assertClientOptions, resolveClient };
