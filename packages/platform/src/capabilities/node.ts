@@ -55,6 +55,10 @@ const NODE_CAPABILITIES: PlatformCapabilities = {
             level: "emulated",
             note: "One better-sqlite3 database per shard key, one process — no distributed placement or failover. Shard keys are percent-encoded into basenames with A-Z escaped, so `Tenant` and `tenant` stay two databases on a case-insensitive volume (APFS, NTFS) rather than folding into one. There is also no input gate, so each shard has a read/write lock instead: a query (an RPC or a subscription's first run) waits for an open mutation and then reads the committed rows, and a mutation waits for the queries already running, so a slow query delays every mutation on its shard, which it does not on Cloudflare. A query must not await same-shard work that needs the write side (a fetch to a mutation on its own shard): the two would wait on each other forever. Other SQL issued from another task while a transaction is open is still refused with a retryable `SHARD_UNAVAILABLE` (503) rather than reading rows that are about to roll back: a subscription refresh pass is latched and re-run with backoff, a failed alarm delivery is retried, and refused request-log rows are kept for the next flush",
         },
+        globalDatabases: {
+            level: "unsupported",
+            note: "The host opens one SQLite file for `.global()` tables (`globalTablesPath`); a file per named database is not wired, so every `.global()` table lives in that one database",
+        },
         globalTables: {
             level: "emulated",
             note: "The @lunora/sql-store core on its own SQLite file via the reference sqliteDialect — full store semantics, but one node with no replication",

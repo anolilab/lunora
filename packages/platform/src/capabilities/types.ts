@@ -32,7 +32,7 @@
  * `agents`, `ai`, `aiSearch`, `analytics`, `analyticsSql`, `artifacts`, `browser`, `cloudflareModules`, `commitOrderedTables`,
  * `containerEgressPolicy`, `containerRuntimeScheduling`, `containerSandboxTools`, `containers`,
  * `cronTriggers`, `cronWorkflowTriggers`, `crossShardFanout`,
- * `durableStreams`, `events`, `globalTables`, `hyperdrive`, `images`, `keyValueStore`,
+ * `durableStreams`, `events`, `globalDatabases`, `globalTables`, `hyperdrive`, `images`, `keyValueStore`,
  * `mail`, `objectStorage`, `pipelines`, `queues`, `relationGraph`,
  * `scheduler`, `secretValues`, `secrets`, `serviceIdentity`, `services`, `topics`, `vectorStore`, `workerLoaders`, `workflowRollback`,
  * `workflowSchedules`, `workflows`.
@@ -97,7 +97,7 @@
  * pass that diagnoses app-declared features with no `ctx.*` capability row
  * (`agents`, `commitOrderedTables`, `containerEgressPolicy`,
  * `containerRuntimeScheduling`, `containerSandboxTools`, `cronTriggers`,
- * `cronWorkflowTriggers`, `crossShardFanout`, `durableStreams`, `events`, `globalTables`, `queues`,
+ * `cronWorkflowTriggers`, `crossShardFanout`, `durableStreams`, `events`, `globalDatabases`, `globalTables`, `queues`,
  * `relationGraph`, `secretValues`, `secrets`, `serviceIdentity`, `services`, `topics`, `vectorStore`, `workflowRollback`,
  * `workflowSchedules`).
  * Promoting one is three lines there: a `PlatformSignals` field, plus its entry
@@ -464,6 +464,13 @@ export interface PlatformCapabilities {
          * declares `lunora/events.ts`.
          */
         events?: Capability;
+
+        /**
+         * Several named databases behind `.global()` tables (`.global({ database })`): each table lives in one of
+         * them, every database has its own binding, history and read-your-writes bookmark, and no operation spans two
+         * atomically. Gate-bearing: codegen sets the `globalDatabases` `PlatformSignals` flag when the schema names one.
+         */
+        globalDatabases?: Capability;
 
         /** Global (replicated) tables backed by a SQL store. */
         globalTables?: Capability;

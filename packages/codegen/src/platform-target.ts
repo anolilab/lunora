@@ -356,6 +356,8 @@ interface PlatformSignals {
     durableStreams?: boolean;
     /** A `lunora/events.ts` declaration: `ctx.events` and its `defineListener` listeners. */
     events?: boolean;
+    /** A `.global({ database })` table: the schema names a second D1 database. */
+    globalDatabases?: boolean;
     /** A `.global()` table. */
     globalTables?: boolean;
     /** A `ctx.live` read in a handler. Judged against {@link PlatformGateResult.liveStreamsWithheld}, not a feature key of its own. */
@@ -405,6 +407,7 @@ const PLATFORM_SIGNAL_KEYS = [
     "deliveryAuthorization",
     "durableStreams",
     "events",
+    "globalDatabases",
     "globalTables",
     "liveStreams",
     "queues",
@@ -434,6 +437,7 @@ const PLATFORM_SIGNAL_LABELS: Readonly<Record<keyof PlatformSignals, string>> = 
     crossShardFanout: "cross-shard fan-out queries (a `.shardBy(...)` schema)",
     durableStreams: "durable streams (`.stream(handler, { durable: true })`)",
     events: "application events (`lunora/events.ts` / `defineListener`)",
+    globalDatabases: "named global databases (`.global({ database })`)",
     globalTables: "global tables (`.global()`)",
     liveContext: "the live publisher (`ctx.live`)",
     cloudflareModuleImports: "imports of the Workers runtime's `cloudflare:*` built-in modules",
