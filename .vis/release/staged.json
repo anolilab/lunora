@@ -3,6 +3,10 @@
   "recentlyNotified": [],
   "recentlyWalked": [
     {
+      "at": "2026-12-21T22:09:26.858Z",
+      "key": "@lunora/seed@1.0.0-alpha.285"
+    },
+    {
       "at": "2026-12-21T21:48:26.970Z",
       "key": "@lunora/client@1.0.0-alpha.339"
     },
@@ -397,12 +401,8 @@
     {
       "at": "2026-12-20T19:06:03.168Z",
       "key": "@lunora/shard-engine@1.0.0-alpha.239"
-    },
-    {
-      "at": "2026-12-20T19:06:03.168Z",
-      "key": "@lunora/server@1.0.0-alpha.311"
     }
   ],
-  "updatedAt": "2026-12-21T21:48:26.971Z",
+  "updatedAt": "2026-12-21T22:09:26.859Z",
   "version": 1
 }
