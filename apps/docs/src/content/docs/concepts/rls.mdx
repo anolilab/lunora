@@ -71,6 +71,20 @@ row, and denies a `patch` or `replace` if it refuses that row. `restore()` is
 gated as an update too, and its patched row is the restored one: the marker
 cleared and any update hook applied.
 
+### Policies are keyed on table names
+
+A policy applies to the exact `table` it names. After a `.renamedFrom()` rename the rows live under the new name, so
+a policy still written for the old one matches nothing: unless the table declares `.rls("required")`, the renamed
+table is served unfiltered. `lunora codegen` therefore fails with `RLS_POLICY_UNKNOWN_TABLE` when an `rls(...)` policy
+names a table the schema does not declare. The message names the policy, its procedure and file, and says when the name
+is the previous name of a renamed table. Lunora does not re-key the policy for you: whether the old policy still
+describes the renamed table is yours to decide, so write the new name in the same change as the rename, or delete a
+policy whose table is gone.
+
+Codegen reads the `table` of a policy written as a literal (an inline array, `definePolicies([...])`, or a same-file
+`const` bound to one). A policy list built elsewhere is not checked here and is left to the
+`policy_references_unknown_table` advisory.
+
 ### How policies combine
 
 - **Reads OR.** A row is visible when any read policy grants it. When none

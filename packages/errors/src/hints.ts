@@ -83,6 +83,11 @@ const ERROR_HINTS: Readonly<Partial<Record<LunoraErrorCode, ErrorHint>>> = {
         "",
         "The local shard already pulled and re-ran the mutation a few times before giving up; retry it. If it keeps conflicting, the deployed table is being written faster than a round trip from your machine.",
     ],
+    RLS_POLICY_UNKNOWN_TABLE: [
+        'An `rls(...)` policy is keyed on a table name the schema does not declare, so it applies to nothing. The table it was written for is not gated by it: without `.rls("required")` a table with no matching policy is read unfiltered.',
+        "",
+        'If the table was renamed with `.renamedFrom("old")`, the policy still carries the old name. Key it on the new name once it is meant to protect the renamed table, or delete it if it is dead. A policy is never re-keyed for you.',
+    ],
     RLS_REQUIRED: [
         "This table is secure-by-default: it has no `.public()` marker and no RLS policy resolved for the caller, so the read fails closed.",
         "",

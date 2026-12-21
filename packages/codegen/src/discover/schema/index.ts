@@ -143,7 +143,12 @@ const discoverSchema = (project: Project, schemaPath: string, projectRoot?: stri
 
     // Merge chained `.extend(...)` extensions, mutating `tables` and collecting
     // their standalone vector indexes.
-    const extensionStandaloneVectorIndexes = applyExtensions(defineSchemaCall, tables, projectRoot, locate);
+    const { unresolved: unresolvedExtensions, vectorIndexes: extensionStandaloneVectorIndexes } = applyExtensions(
+        defineSchemaCall,
+        tables,
+        projectRoot,
+        locate,
+    );
 
     // Standalone aggregate indexes live in the optional third argument; extension
     // tables are merged above, so they are marked too.
@@ -171,6 +176,7 @@ const discoverSchema = (project: Project, schemaPath: string, projectRoot?: stri
         ...(pinsAuth(jurisdiction?.call) ? { jurisdictionPinsAuth: true as const } : {}),
         rlsMode: rlsModeOf(chain),
         tables,
+        ...(unresolvedExtensions ? { unresolvedExtensions: true as const } : {}),
         vectorIndexes,
     };
 };

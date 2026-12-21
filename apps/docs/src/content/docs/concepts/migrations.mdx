@@ -278,6 +278,10 @@ run the first. The deploy gate reads a rename as one safe change, not a breaking
 removal plus addition. The hint names a top-level column; one inside a `v.object`
 member is not read.
 
+Policies are keyed on table names too: an `rls(...)` or `mask(...)` policy still written for the old
+name of a renamed table covers nothing, so `lunora codegen` refuses it until you key it on the new name
+(see [Policies are keyed on table names](/docs/concepts/rls#policies-are-keyed-on-table-names)).
+
 Changelog entries recorded before a rename keep the old table and field names. A
 replica catching up from its owner, an admin point-in-time replay and a `.global()`
 restore apply them under the names the schema declares now: an old table name that
