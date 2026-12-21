@@ -265,7 +265,9 @@ second call writes.
     canonical, sorted-key encoding of the tool name, function path, arguments, shard key, idempotency key and that deadline, keyed by the deployment's own
     identity — so re-serializing `args` in a different key order still verifies, while changing the target, any argument, or the shard key produces a different
     digest and the confirmation is **refused with nothing written**. A digest minted against another deployment never verifies, a `lunora_run_mutation` digest can
-    never confirm a `lunora_run_action`, and an expired one is refused rather than silently re-proposed.
+    never confirm a `lunora_run_action`, and an expired one is refused rather than silently re-proposed. On a per-function server the signature also covers a
+    fingerprint of the function's argument schema, which the person is not shown: a reload that changes the schema between the proposal and the confirmation
+    needs a fresh proposal, so the same JSON can never be reviewed as text and then run as a bigint.
 </Callout>
 
 The digest carries its own proof rather than naming a stored record, because
@@ -709,7 +711,9 @@ Builds an MCP `Server` from a list of tools and an optional resource provider.
 **Type:** `(options: McpFetchHandlerOptions) => McpFetchHandler`
 
 Creates a fetch handler for the deployment server. Each request gets a new,
-stateless MCP server.
+stateless MCP server. The admin client behind it is built once, on the first request, so a
+Worker that mounts the handler keeps `@lunora/client` out of its startup. Options that cannot
+yield a client (no `url` or `token`, and no `client`) still throw when the handler is built.
 
 ### `serveStateless(server, request, options?)`
 

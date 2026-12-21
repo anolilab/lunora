@@ -564,8 +564,9 @@ status, now, updatedBy?)` now takes the incident's `updatedAt` as read and answe
 `__lunora_admin__:setAlertState` requires a finite numeric `revision` (400 without one) and answers
 409 `CONFLICT` for a stale one. Studio's Alerts page sends it for you.
 
-Deliveries also gained a closed state, `undeliverable`, for a firing with no channel left to receive
-it, and `ALERT_UNDELIVERABLE` for a sender to answer with it. The Issue's resolve time is stored in a
+Deliveries also gained a closed state, `undeliverable` (read from `AlertDelivery.state`; the entry below this one
+covers that field), for a firing with no channel left to receive it, and `ALERT_UNDELIVERABLE` for a sender to
+answer with it. The Issue's resolve time is stored in a
 `resolved_at` column, which an existing table gains when it is next opened. Several lists are now
 capped: the outbox keeps the newest 500 delivered or parked rows (never one still waiting), the
 incident read returns the 500 most recently changed (a delivery read takes at most 500, 50 by default), a failing sender's error text is cut to 300
@@ -576,6 +577,133 @@ request log more than 30 days ago is forgotten.
 decide again. A caller of `setAlertStatus` that tested the boolean now tests `kind`. A custom sender
 that treated "no recipient" as a failure can return `ALERT_UNDELIVERABLE` instead of retrying. See
 [Alerts](/docs/concepts/observability#alerts).
+
+### `@lunora/observability`: a delivery has one `state`
+
+`AlertDelivery` reported `parked`, `dropped` and `undeliverable` as three booleans that were one column in
+storage. They are replaced by a single `state`: `"pending" | "delivered" | "parked" | "undeliverable" | "dropped"`
+(exported as `AlertDeliveryState`). `pending` is a firing still to send or waiting for a retry, which the booleans
+left as "none of them set". The `__lunora_admin__:getAlerts` payload, the `lunora_get_alerts` tool and Studio's
+mirror type carry `state` the same way.
+
+**Migration:** read `delivery.state` where you read the booleans:
+
+```ts
+// Before
+const stuck = delivery.parked || delivery.undeliverable;
+
+// After
+const stuck = delivery.state === "parked" || delivery.state === "undeliverable";
+```
+
+`ctx.notify.chat` and `ctx.notify.webhook` also take an optional `signal`, which the alert tier now passes and aborts
+when a send runs out of its 5 seconds. An aborted send fails as `rejected`: the notify retry does not repeat it and
+the destination's circuit does not count it. A caller that never passes a `signal` is unaffected. See
+[Notifications](/docs/concepts/notifications).
+
+### `@lunora/mcp`: `callTool` takes an options bag
+
+`callTool(client, name, input, allowWrites?, allowObservability?, allowDataReads?, approve?)` took four positional
+values after the input. It is now `callTool(client, name, input, options?)`, where `options` is
+`{ allowWrites?, allowObservability?, allowDataReads?, approve? }`. A gate opens only for `true`; any other value
+keeps it closed.
+
+**Migration:** move the positional booleans into the bag.
+
+```ts
+// Before
+await callTool(client, name, input, true, false, false, approve);
+
+// After
+await callTool(client, name, input, { allowWrites: true, approve });
+```
+
+A server built by `createLunoraMcpServer` or `createFunctionMcpServer` is unaffected. A per-function server's
+digest now also covers a fingerprint of the function's argument schema, so a confirmation held across a reload that
+changed the schema is refused and the write must be proposed again. To keep the digest handshake on a stdio server
+where the client could ask the person instead, set `LUNORA_MCP_DIGEST_WRITES=1` or pass `lunora mcp serve
+--digest-writes`. See [Asking the person directly](/docs/packages/mcp#asking-the-person-directly).
+
+### `@lunora/client`: the record cipher moved to its own subpath
+
+`isSealedEnvelope`, `openText`, `resolveEncryptionKey`, `sealText` and the `SealScope` type are no longer exported from
+`@lunora/client` or `lunorash`. They exist so that `@lunora/db` can seal its outbox rows, and exporting them put the
+sealed-record layout under the root's SemVer promise.
+
+**Migration:** import them from `@lunora/client/record-cipher`. Application code rarely calls them; the `encryption`
+option of the client is unchanged. `@lunora/db` needs a `@lunora/client` that ships the subpath, so bump both together.
+
+```ts
+import { sealText } from "@lunora/client/record-cipher";
+```
+
+### `@lunora/client`: a rate-limited frame is retried, and reported once
+
+A socket may send `connect`, `subscribe`, `shape_subscribe` and `stream` frames at a bounded rate, and a frame past
+the budget is answered with `TOO_MANY_REQUESTS` and a `retryAfterMs`. The client used to re-send a refused subscribe
+without a bound, report every refusal to its subscribers (the hooks blanked their data each time) and mark it
+acknowledged meanwhile, fail a refused `stream` at once without the hint, and drop a refused `connect`. It now sends each
+of them again after the hint, up to five refusals in a row, counts the subscription as pending in `syncStatus` and
+tells nobody while it waits. `onError` fires once, with the refusal, when the retries are used up. A `stream` that
+runs out of retries fails with an error that keeps `retryAfterMs` (read it with `getRetryAfterMs`).
+An unsubscribe is never refused.
+
+The writes the offline queue drops while it hydrates (a stale `persistenceVersion`, a record that will not decrypt)
+happen when the client is constructed, before an app can register `onMutationSettled`. The first listener a client
+keeps is now handed them, up to the first hundred, a turn after it registers.
+
+**Migration:** a subscriber that counted `onError` calls to tell how often a subscribe was refused sees one call
+per refused subscription. A listener you registered where the client is created can stay; one registered in a framework
+effect after the first render now hears the early drops too. See [Realtime](/docs/concepts/realtime) and [Offline first](/docs/concepts/offline-first).
+
+### The non-JS SDKs: a refused shape is re-sent, and a stale write is reported
+
+All eight SDKs now re-send a `shape_subscribe` refused with `TOO_MANY_REQUESTS` from its checkpoint, at most five times
+in a row. Before, a refused shape reported `onError` once and stayed down until the socket reconnected. A refused
+`subscribe` is bounded the same way: it was re-sent at every refusal without limit, through the path a failed re-run
+uses, and it now stops after five in a row and stays down until the socket reconnects. A shape error that carries a retry hint now schedules a re-send where it scheduled nothing, so
+the batch a caller pulls from `retryDueSubscriptions` (`retry_due_subscriptions`) can hold shape frames as well as
+queries.
+
+A persisted write stamped with a different `version` than the queue's was purged silently on hydrate. It is now also
+returned as a discard coded `OFFLINE_VERSION_STALE`, which reaches the settled callback as a `rejected` event with no
+awaiter, the same path an overflow eviction takes.
+
+**Migration:** a timer that sends whatever `retryDueSubscriptions` returns needs no change; code that assumed every
+frame in the batch was a `subscribe` must also handle `shape_subscribe`. Register the settled callback before you hydrate
+if you want to tell the user a queued edit was dropped. See [Non-JS SDKs](/docs/concepts/non-js-sdks).
+
+### `@lunora/sql-store`: an empty side of a global rename is resolved
+
+A `.global()` table declared with `.renamedFrom()` that exists under both names no longer refuses at every start when
+one of them holds no rows. A rollout overlap makes this happen: a worker still on the other release provisions the
+name it knows, empty, beside the populated table. The empty table is dropped and the populated one kept (the old
+table is renamed into place when the new name is the empty one); with both empty, the new name stays. Two populated
+tables still refuse, naming both, and so does a drop the database rejects, such as a foreign key that points at the
+empty table. Index renames on Postgres and MySQL run on every pass that finds the table already renamed, so a pass
+that failed between the table and its indexes is finished by the next. A MySQL column renamed only in case is renamed
+in place instead of refused as a conflict with itself.
+
+**Migration:** none, unless you relied on the refusal to find a stray empty table; it is now dropped. See
+[Renaming a table or a column](/docs/concepts/migrations#renaming-a-table-or-a-column).
+
+### `@lunora/replica`: the mirror schema is version 5
+
+Owner records, the registry of table definitions and the mirror's own lookups now use a table name folded to ASCII
+lower case, as SQLite resolves it, so `fn_Todos` and `fn_todos` are one table with one owner. A primary-key column and
+a column in schema evolution are compared the same way. Mirror schema version 5 replaces 4. The reason an
+`onChange` listener of `LocalMirror` receives (experimental) gains `"drop"`, announced when one table is dropped
+because its saved shape no longer fits, and the listener now receives the table as a second argument. The Node
+`fileByteStore` stages each write in `.lunora-staging/<name>/<id>`, and an identity whose encoded form is longer than
+128 characters is named by a 64-bit digest (`lunora-replica-h-…`) where it used to overflow the file name.
+
+**Migration:** a saved mirror file of version 4 is dropped on open and refilled from the next frames, so an upgrade
+costs one refetch per user; there is nothing to convert. A listener that switched on `reason` handles `"drop"` by
+forgetting that table. Moving forward needs no cleaning: the `.tmp` file an earlier release staged in is still erased
+with its partition. The other direction does: a release that predates the staging directory never erases
+`.lunora-staging`, so if an older build may open a store directory a newer one used, delete `.lunora-staging` and
+`.lunora-staging.d` first (they hold only writes that did not finish), or the rows of a killed write outlive a sign-out.
+See [Durable storage](/docs/packages/replica/guides/durable-storage).
 
 ### `@lunora/angular`: `LiveQueryProvenanceOptions` has no `keepWarmMs`
 
