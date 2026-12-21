@@ -81,29 +81,28 @@ const measureSerialized = (value: unknown, lengthOf: (encoded: string) => number
  */
 const estimateBytes = (value: unknown): number | undefined => measureSerialized(value, (encoded) => encoded.length);
 
+const utf8Encoder = new TextEncoder();
+// One fixed buffer shared by every call: it is only used synchronously, so calls never overlap.
+const utf8Scratch = new Uint8Array(16_384);
+
 /**
- * Encoded (UTF-8) byte length of `text`: what a stored JSON string costs on disk and on the wire. Counted
- * from the code units rather than encoded, since every read charges each stored document and an encoded
- * copy of a near-cap read would be another cap's worth of allocation. A lone surrogate counts as the
- * three bytes of U+FFFD, which is what `TextEncoder` writes for it.
+ * Encoded (UTF-8) byte length of `text`: what a stored JSON string costs on disk and on the wire. Every read
+ * charges each stored document, so it is counted by encoding into a fixed scratch buffer a chunk at a time,
+ * never into a copy the size of the document (a near-cap read would otherwise allocate another cap's worth),
+ * and without the per-character work a code-point loop does. A lone surrogate counts as the three bytes of
+ * U+FFFD, which is what `TextEncoder` writes for it.
  */
 const utf8ByteLength = (text: string): number => {
     let bytes = 0;
+    let rest = text;
 
-    // Iterates code points, so a surrogate pair is one character of four bytes; a lone surrogate is one
-    // character of three, as U+FFFD.
-    for (const character of text) {
-        const codePoint = character.codePointAt(0) ?? 0;
+    // `encodeInto` never splits a surrogate pair across calls and writes a lone surrogate as U+FFFD, so the
+    // chunked count matches `TextEncoder#encode(text).length`, without allocating a copy of the document.
+    while (rest.length > 0) {
+        const { read, written } = utf8Encoder.encodeInto(rest, utf8Scratch);
 
-        if (codePoint < 0x80) {
-            bytes += 1;
-        } else if (codePoint < 0x8_00) {
-            bytes += 2;
-        } else if (codePoint < 0x1_00_00) {
-            bytes += 3;
-        } else {
-            bytes += 4;
-        }
+        bytes += written;
+        rest = read >= rest.length ? "" : rest.slice(read);
     }
 
     return bytes;
