@@ -3096,16 +3096,19 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
      * Without one (D1, node-pg, a single mysql2 connection) the row commits first and the companions follow as one
      * atomic `batch` on the sqlite dialect, so a failure between the two leaves the companions behind the row until
      * the next rebuild: D1 has no interactive transaction to hold the row write's `RETURNING` result open across.
+     * The exception is a plain-statement row write (an INSERT) on a sqlite `batch` exec with a change record: the
+     * row and its record are then one atomic batch, so neither lands without the other.
      * A row write abandoned at its deadline there may still land without its companions, so it evicts the
      * companions' rebuild memo the same way a failed companion write does, and the next companion read rebuilds.
      *
-     * `write` reports a CAS miss as `false`; nothing was written, so no companion statement runs. The companion
+     * `write` is the row write: a plain statement, which has no CAS result to read back, or a function that runs a
+     * guarded write and reports a CAS miss as `false`; nothing was written, so no companion statement runs. The companion
      * statements are ORDERED (a rank DELETE precedes its INSERT, an aggregate step precedes its prune), so they go
      * through `runInOrder`, not the unordered `queryBatch`.
      */
     const writeWithCompanions = async (
         tableName: string,
-        write: (on: SqlCtxExec) => Promise<boolean>,
+        write: SQL | ((on: SqlCtxExec) => Promise<boolean>),
         prepare: (on: SqlCtxExec) => Promise<SQL[]>,
         id: string,
         cdc: SQL[],
@@ -3115,11 +3118,27 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
         const hasCompanions = cdcEnabled || (definition?.aggregateIndexes?.length ?? 0) > 0 || (definition?.rankIndexes?.length ?? 0) > 0;
         // Without a transaction the row is already stored when its companions fail.
         const rowCommitsAlone = exec.transaction === undefined || !hasCompanions;
+        // A plain-statement row write rides in one atomic batch with its change record: a round trip fewer than the
+        // row followed by its record, and never a row without one.
+        const foldCdc = typeof write !== "function" && rowCommitsAlone && cdc.length > 0 && exec.batch !== undefined && dialect.name === "sqlite";
+        const writeRow = async (on: SqlCtxExec): Promise<boolean> => {
+            if (typeof write === "function") {
+                return write(on);
+            }
+
+            try {
+                await (foldCdc ? runInOrder(on, dialect, [write, ...cdc]) : queryRun(on, dialect, write));
+            } catch (error) {
+                mapWriteError(dialect, error, tableName);
+            }
+
+            return true;
+        };
         const apply = async (on: SqlCtxExec): Promise<boolean> => {
             let wrote: boolean;
 
             try {
-                wrote = await write(on);
+                wrote = await writeRow(on);
             } catch (error) {
                 settleAbandonedWrite(error, tableName, rowCommitsAlone);
 
@@ -3139,10 +3158,11 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             const progress = { batched: false, dispatched: false };
 
             try {
-                // Without a transaction the change record goes first, on its own, straight after the row: the later
-                // companion statements (and the reads that prepare them) can time out or fail, and must never leave a
-                // committed row without its record. Inside a transaction it commits with them, last.
-                if (rowCommitsAlone && cdc.length > 0) {
+                // Without a transaction the change record goes first, on its own, straight after the row (unless it
+                // already went with the row, see `foldCdc`): the later companion statements (and the reads that prepare
+                // them) can time out or fail, and must never leave a committed row without its record. Inside a
+                // transaction it commits with them, last.
+                if (rowCommitsAlone && cdc.length > 0 && !foldCdc) {
                     await runInOrder(on, dialect, cdc);
                 }
 
@@ -3258,18 +3278,6 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             await runTriggers({ ctx: triggerContext, event, op, schema, tableName: event.table, timing });
         } finally {
             triggerDepth -= 1;
-        }
-    };
-
-    /**
-     * Run a write, remapping a UNIQUE-index breach to a {@link ConflictError}
-     * (code `CONFLICT`, 409).
-     */
-    const runWrite = async (table: string, query: SQL, on: SqlCtxExec = exec): Promise<void> => {
-        try {
-            await queryRun(on, dialect, query);
-        } catch (error) {
-            mapWriteError(dialect, error, table);
         }
     };
 
@@ -4893,11 +4901,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
 
             await writeWithCompanions(
                 tableName,
-                async (on) => {
-                    await runWrite(tableName, sql`INSERT INTO ${sql.identifier(tableName)} (${identifierList(columns)}) VALUES (${bindList(values)})`, on);
-
-                    return true;
-                },
+                sql`INSERT INTO ${sql.identifier(tableName)} (${identifierList(columns)}) VALUES (${bindList(values)})`,
                 async (on) => [
                     ...(await aggregateStatements(tableName, undefined, documentWithMeta, on)),
                     ...(await rankStatements(tableName, id, undefined, documentWithMeta)),
