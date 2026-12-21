@@ -836,6 +836,10 @@
         # The kits leg pays the saas kit's cold boot of up to 4 minutes and a 3-minute
         # test budget with two retries.
         "timeout-minutes": 30
+        # The replica leg runs a second browser against storage that browser may not ship, and is not
+        # required: `test-required-check` fails on any failed `e2e` leg, so this one, and only this one,
+        # reports success to it. The other legs stay as they were.
+        "continue-on-error": "${{ matrix.leg == 'replica' }}"
         "strategy":
             "fail-fast": false
             "matrix":
