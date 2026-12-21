@@ -977,9 +977,25 @@ const nextAlertDeliveryAt = (sql: SqlExec): number | undefined => {
     return next ?? undefined;
 };
 
-/** Whether this shard ever created the alert tables. A read on a shard with no rules asks first, so it never creates them. */
+/**
+ * Whether this shard ever created the alert tables. The readers above create them, so a caller that must not (a read on a shard that
+ * declares no rules, a requeue on one that never had any) goes through {@link readAlerts} or a function that asks first, never a reader.
+ */
 const alertTablesExist = (sql: SqlExec): boolean =>
     runSql(sql, `SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = ?`, ALERT_STATE_TABLE).toArray().length > 0;
+
+/**
+ * The declared rules, every notified incident and the recent firings: what Studio and the MCP read tool show. With no rules the tables may
+ * still hold the incidents of rules that were removed, so a shard that declares none reads them; one that never had any runs a single
+ * probe and answers empty, so asking never creates the alert tables.
+ */
+const readAlerts = (sql: SqlExec, rules: ReadonlyArray<AlertRule>, deliveriesLimit?: number): AlertsResult => {
+    if (rules.length === 0 && !alertTablesExist(sql)) {
+        return { deliveries: [], rules: [], states: [] };
+    }
+
+    return { deliveries: readAlertDeliveries(sql, deliveriesLimit), rules: [...rules], states: readAlertStates(sql) };
+};
 
 /**
  * Close what belongs to rules that are no longer declared, and forget what a rule that is declared again
@@ -1060,8 +1076,14 @@ const closeRemovedAlertRules = (sql: SqlExec, rules: ReadonlyArray<AlertRule>, n
  * An undeliverable firing also loses its stored route, so the sender re-resolves it against the channels declared now:
  * the channels it was queued for are gone, and "retry once a channel exists" has nothing to retry otherwise. A parked
  * one keeps its route, so a channel declared after it still never receives it.
+ *
+ * Creates no table: a shard that never had alert rules has nothing parked, and answers 0.
  */
 const requeueParkedAlertDeliveries = (sql: SqlExec, now: number): number => {
+    if (!alertTablesExist(sql)) {
+        return 0;
+    }
+
     ensureAlertTables(sql);
 
     return runSql(
@@ -1087,6 +1109,7 @@ export {
     evaluateAlerts,
     nextAlertDeliveryAt,
     readAlertDeliveries,
+    readAlerts,
     readAlertStates,
     registerAlertRules,
     requeueParkedAlertDeliveries,

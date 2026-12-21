@@ -11,6 +11,7 @@ import {
     deliverPendingAlerts,
     nextAlertDeliveryAt,
     readAlertDeliveries,
+    readAlerts,
     readAlertStates,
     registerAlertRules,
     requeueParkedAlertDeliveries,
@@ -568,6 +569,59 @@ const runAlertOutboxScenarios = (factory: () => SqlHarness): void => {
 
             try {
                 expect(closeRemovedAlertRules(sql, [], T0)).toBe(0);
+                expect(statements.every((statement) => /^\s*SELECT/iu.test(statement))).toBe(true);
+                expect(alertTablesExist(sql)).toBe(false);
+            } finally {
+                close();
+            }
+        });
+    });
+
+    describe("reads and requeues on a shard that never had alert tables", () => {
+        it("answers a read with no rules empty after one probe, and creates nothing", () => {
+            expect.assertions(3);
+
+            const { close, sql, statements } = spy();
+
+            try {
+                expect(readAlerts(sql, [])).toStrictEqual({ deliveries: [], rules: [], states: [] });
+                expect(statements.every((statement) => /^\s*SELECT/iu.test(statement))).toBe(true);
+                expect(alertTablesExist(sql)).toBe(false);
+            } finally {
+                close();
+            }
+        });
+
+        it("still reads the incidents of a rule that was removed, and creates the tables for a shard that declares rules", async () => {
+            expect.assertions(4);
+
+            const { close, sql } = createHarness();
+
+            try {
+                // A shard that declares rules reads (and so creates) the tables, as the evaluator already does.
+                expect(readAlerts(sql, [errorRate])).toStrictEqual({ deliveries: [], rules: [errorRate], states: [] });
+                expect(alertTablesExist(sql)).toBe(true);
+
+                record(sql, T0, 20, 20);
+                evaluate(sql, [errorRate], T0 + MINUTE);
+                closeRemovedAlertRules(sql, [], T0 + 2 * MINUTE);
+
+                const removed = readAlerts(sql, [], 10);
+
+                expect(removed.rules).toStrictEqual([]);
+                expect(removed.states.map((state) => state.status)).toStrictEqual(["removed"]);
+            } finally {
+                close();
+            }
+        });
+
+        it("requeues nothing and creates nothing when the shard never had alert tables", () => {
+            expect.assertions(3);
+
+            const { close, sql, statements } = spy();
+
+            try {
+                expect(requeueParkedAlertDeliveries(sql, T0)).toBe(0);
                 expect(statements.every((statement) => /^\s*SELECT/iu.test(statement))).toBe(true);
                 expect(alertTablesExist(sql)).toBe(false);
             } finally {

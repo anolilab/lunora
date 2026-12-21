@@ -200,7 +200,10 @@ resolves the channels declared at that time; a parked row keeps its route. The o
 delivered or parked and never trims one still waiting to be sent; the error text of
 a failing sender is cut to 300 characters. An issue incident whose issue left the request log
 more than 30 days ago is forgotten. `readAlertStates` and `readAlertDeliveries`
-list the most recently changed 500 incidents and the recent firings.
+list the most recently changed 500 incidents and the recent firings. `readAlerts(sql, rules)`
+is the read behind Studio and the MCP tool: those two plus the declared rules, answering empty
+without creating a table on a shard that declares no rules and never had any (and
+`requeueParkedAlertDeliveries` likewise answers 0 there).
 
 Each shard evaluates its own data, so one incident that spans several shards
 notifies once per shard.
@@ -220,7 +223,7 @@ the delivery), so nothing notifies about a rule that is gone and a requeue canno
 bring them back. It forgets the rule's silent baseline, so declaring the rule again
 starts fresh, and forgets incidents closed more than 30 days ago. It returns how many
 incidents it closed, does nothing the second time, and creates no table on a shard
-that never had any (`alertTablesExist` is the probe for that).
+that never had any.
 
 ### `defineAlerts(config)`
 

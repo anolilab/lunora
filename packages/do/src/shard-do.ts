@@ -29,7 +29,6 @@ import type {
 } from "@lunora/observability";
 import {
     ALERT_STATE_TABLE,
-    alertTablesExist,
     appendRequestLogRows,
     applyHostRootSpan,
     buildRequestLogRow,
@@ -13122,8 +13121,7 @@ abstract class ShardDO {
      * plus `updatedBy` when given) only when something was requeued. Admin-gated like the other alert write.
      */
     private async handleRequeueParkedAlerts(args: Record<string, unknown>): Promise<Response> {
-        // A shard that never had alert rules has no tables, and asking to requeue must not create them.
-        const requeued = alertTablesExist(this.shardHost.sql) ? requeueParkedAlertDeliveries(this.shardHost.sql, Date.now()) : 0;
+        const requeued = requeueParkedAlertDeliveries(this.shardHost.sql, Date.now());
 
         if (requeued > 0) {
             this.alertsRunner.outboxChanged();
