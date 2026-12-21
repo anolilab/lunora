@@ -1,3 +1,7 @@
+## @lunora/react [1.0.0-alpha.321](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.320...@lunora/react@1.0.0-alpha.321) (2026-12-21)
+
+- fix(react): read keepWarmMs at attach, add source to useSubscription, one args resolution per mirror (#2026)
+
 ## @lunora/react [1.0.0-alpha.320](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.319...@lunora/react@1.0.0-alpha.320) (2026-12-20)
 
 - fix(client)!: stop warm queries and in-flight writes surviving a claims change or leadership regain (#2006)

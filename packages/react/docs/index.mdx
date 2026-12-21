@@ -56,7 +56,7 @@ const messages = useQuery(api.messages.list, { channelId });
 const profile = useQuery(api.users.me, signedIn ? {} : "skip");
 ```
 
-Pass `keepWarmMs` in `options` to keep the subscription, and its value, for that many milliseconds after the last component reading the query unmounts. Remounting inside the window shows the value at once, as `complete` for `useQueryProvenance`, with no new subscribe. The longest window any reader of the same query asked for wins, whichever mounted first, and `0` unsubscribes at once. To warm a query before it mounts, call `useLunora().preload(fn, args)`, for example on hover. See [Keeping a query warm](/docs/concepts/offline-first#keeping-a-query-warm).
+Pass `keepWarmMs` in `options` to keep the subscription, and its value, for that many milliseconds after the last component reading the query unmounts. Remounting inside the window shows the value at once, as `complete` for `useQueryProvenance`, with no new subscribe. The longest window any reader of the same query asked for wins, whichever mounted first, and `0` unsubscribes at once. To warm a query before it mounts, call `useLunora().preload(fn, args)`, for example on hover. The window is read each time the query attaches, and the replica mirror of a `source` option is attached with the same one. See [Keeping a query warm](/docs/concepts/offline-first#keeping-a-query-warm).
 
 ## `useQueryProvenance(fn, args, options?)`
 
@@ -154,10 +154,16 @@ write — it runs in the Worker, may call a third party, and has no declared
 effect on any query. Offering the option would imply a rollback guarantee
 nothing can honour.
 
-## `useSubscription(fn, args)`
+## `useSubscription(fn, args, options?)`
 
 Lower-level. Surfaces `{ data, error }` so you can render error states
 without a separate `useState`.
+
+It takes the same options as `useQuery`, `source` included: `"network"` (the default) returns what the server pushes, `"local"` returns the rows the client's
+[local replica](/docs/concepts/local-replica) holds for the query and never the pushed value, and `"local-then-network"` returns those rows until the
+first pushed value arrives. The subscription stays open in every mode, so the replica keeps up and a server error still lands on `error`. Once the
+subscription has pushed a value, `"local-then-network"` stays on the network, an error included, so rows in the replica's shape never replace objects
+you were rendering. `keepWarmMs` is read when the hook attaches, as in `useQuery`: a new value does not tear a live subscription down and open it again.
 
 ## `useAuth()`
 
@@ -650,9 +656,15 @@ Subscribes to a query and returns its value, or `undefined` until the first resp
 
 #### `UseQueryOptions`
 
-**Type:** `{ onError?: SubscriptionErrorCallback; shardKey?: string }`
+**Type:** `{ keepWarmMs?: number; onError?: SubscriptionErrorCallback; shardKey?: string }`
 
-Options for `useQuery`, `useSubscription` and `useSuspenseQuery`. `onError` receives the server-pushed `SubscriptionError`, and `shardKey` routes the subscription to one shard.
+Options for `useQuery`, `useSubscription` and `useSuspenseQuery`. `onError` receives the server-pushed `SubscriptionError`, and `shardKey` routes the subscription to one shard. `keepWarmMs` is how long the subscription stays held after the last reader leaves; it is read when the reader attaches.
+
+#### `UseQuerySourceOptions`
+
+**Type:** `UseQueryOptions & { source?: S }`, where `S` is `"network" | "local" | "local-then-network"`
+
+Options for `useQuery` and `useSubscription`: `UseQueryOptions` plus `source`, which picks where the returned value comes from. The generic `S` narrows the result type, so `"local"` gives rows in the replica's shape. See [Local replica](/docs/concepts/local-replica).
 
 #### `useSuspenseQuery`
 
@@ -662,9 +674,9 @@ Subscribes to a query inside a `<Suspense>` boundary and returns the value direc
 
 #### `useSubscription`
 
-**Type:** `<F extends FunctionReference>(function_: F, args: ArgsOf<F> | "skip", options?: UseQueryOptions) => UseSubscriptionResult<ReturnOf<F>>`
+**Type:** `<F extends FunctionReference, S extends QuerySource = "network">(function_: F, args: ArgsOf<F> | "skip", options?: UseQuerySourceOptions<S>) => UseSubscriptionResult<QueryValue<ReturnOf<F>, S>>`
 
-Lower-level hook that delivers only server-pushed values, with no initial HTTP fetch. It returns `{ data, error }`, so you can render an error state without extra `useState`.
+Lower-level hook that delivers only server-pushed values, with no initial HTTP fetch, unless `source` asks for the replica's rows. It returns `{ data, error }`, so you can render an error state without extra `useState`.
 
 #### `usePaginatedQuery`
 

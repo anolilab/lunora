@@ -719,6 +719,39 @@ with its partition. The other direction does: a release that predates the stagin
 `.lunora-staging.d` first (they hold only writes that did not finish), or the rows of a killed write outlive a sign-out.
 See [Durable storage](/docs/packages/replica/guides/durable-storage).
 
+### The framework bindings: a throwing `onError` of a local source is reported asynchronously
+
+A hook, store or primitive with `source: "local"` or `"local-then-network"` tells your `onError` when the replica
+refuses its query (another argument set of the function is already mirrored, or the client has no `localReplica`). If that
+handler threw, the throw left `subscribe`, `watch` or the store's open function (in Svelte that left the network
+subscription it had just opened with nothing to close it). A throw is now reported to the host on a later microtask, as an
+uncaught error (`window.onerror`, or `uncaughtException` in Node), and the hook is left refused as a refusal leaves it.
+The network subscription is not taken down. This applies to `@lunora/react` (and `@lunora/react-native`), `@lunora/vue`,
+`@lunora/solid` and `@lunora/svelte`.
+
+**Migration:** handle errors inside the `onError` you pass; do not rely on a `try`/`catch` around the hook to see its throw.
+A test that expected the throw to surface from `subscribe` or `watch` now sees an uncaught error on the next microtask.
+
+Three smaller changes ship with it. React's `useSubscription` takes `source` (`"network"` by default, `"local"`,
+`"local-then-network"`) like `useQuery`, so its signature gains a second generic, `S`, defaulted to `"network"`: a call that
+names only the function type still compiles and returns what it did. It also reads `keepWarmMs` when it attaches, as
+`useQuery` does, where a new value used to tear the subscription down and open it again. In Vue and Svelte, an args change
+now closes the old network subscription and the old mirror, then opens the new network subscription and the new mirror;
+the mirror used to be opened from a second read of the args. See [Local replica](/docs/concepts/local-replica) and
+[Keeping a query warm](/docs/concepts/offline-first#keeping-a-query-warm).
+
+### `@lunora/client`: a second handle on a followed live topic receives its own window
+
+A handle added to a retained [live stream](/docs/concepts/live-streams) topic that the connection already followed (a second
+hook mounted later, or a second subscription id for the topic) used to receive messages only from then on, because the
+shard skips the replay for a follow the connection already holds. It now asks the shard for the topic's window under a
+follow of its own and receives it, in order and once, before it continues live with the others. The handles already
+attached are not replayed to. If the connection drops before that window arrives, the handle is handed the part that did
+and is told with a `gap`.
+
+**Migration:** none is required. A handler on a later-mounted hook is now called with the retained messages first, so
+a handler that counted messages, or code that refetched on mount to fill in what the hook missed, can drop that workaround.
+
 ### `@lunora/angular`: `LiveQueryProvenanceOptions` has no `keepWarmMs`
 
 `liveQueryProvenance` always asks for no keep-warm window so that it never lengthens the one of the
