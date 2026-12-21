@@ -374,6 +374,37 @@ const runAlertOutboxScenarios = (factory: () => SqlHarness): void => {
         });
     });
 
+    describe("the outbox retention trim", () => {
+        it("trims a parked row that was never delivered, and keeps one still waiting", () => {
+            expect.assertions(4);
+
+            const { close, sql } = createHarness();
+
+            try {
+                record(sql, T0, 20, 20);
+
+                const rules = Array.from({ length: 501 }, (_, index): ErrorRateAlertRule => {
+                    return { ...errorRate, name: `rule-${String(index)}` };
+                });
+
+                expect(evaluate(sql, rules, T0 + MINUTE)).toHaveLength(501);
+
+                // The oldest row ran out of its retries and was never delivered; every other row still waits.
+                sql.exec(`UPDATE "${ALERT_DELIVERIES_TABLE}" SET parked = 1 WHERE seq = (SELECT MIN(seq) FROM "${ALERT_DELIVERIES_TABLE}")`);
+                evaluate(sql, [...rules, { ...errorRate, name: "one-more", path: "posts:list" }], T0 + 2 * MINUTE);
+
+                // 502 rows, 500 kept: the parked one goes, and the 501 that wait stay whatever the retention says.
+                expect(countRows(sql, ALERT_DELIVERIES_TABLE)).toBe(501);
+                expect(readAlertDeliveries(sql, 500).filter((delivery) => delivery.parked)).toHaveLength(0);
+                expect(sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM "${ALERT_DELIVERIES_TABLE}" WHERE delivered_at IS NULL AND parked = 0`).one().n).toBe(
+                    501,
+                );
+            } finally {
+                close();
+            }
+        });
+    });
+
     describe(nextAlertDeliveryAt, () => {
         it("reports the earliest waiting row and nothing once delivered or parked", async () => {
             expect.assertions(4);
