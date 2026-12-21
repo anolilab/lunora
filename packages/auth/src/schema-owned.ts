@@ -1,5 +1,6 @@
 import type { SchemaFinding } from "@better-auth/core/db/internal";
 import { diffSchema, getExpectedSchema } from "@better-auth/core/db/internal";
+import { LunoraError } from "@lunora/errors";
 
 import { requiresNotNull } from "../../../shared/requires-not-null";
 import { lunoraD1Adapter } from "./adapter";
@@ -12,7 +13,13 @@ import { d1Executor } from "./sql-store";
 /** The part of an app's Lunora schema the ownership check reads: each table's columns and shard mode. */
 interface AuthOwnershipSchema extends AuthDataSchema {
     readonly tables: Readonly<
-        Record<string, { readonly shape: Readonly<Record<string, unknown>>; readonly shardMode?: { readonly backend?: string; readonly kind: string } }>
+        Record<
+            string,
+            {
+                readonly shape: Readonly<Record<string, unknown>>;
+                readonly shardMode?: { readonly backend?: string; readonly database?: string; readonly kind: string };
+            }
+        >
     >;
 }
 
@@ -40,6 +47,21 @@ const describeFinding = (finding: SchemaFinding): string => {
  */
 const authTableOwnership = (options: LunoraAuthOptions, schema: AuthOwnershipSchema): AuthTableOwnership => {
     const expected = getExpectedSchema(resolveAuthOptions(options));
+
+    // The auth tables stay in the default database, where the adapter reads and writes them. The table set is the one the
+    // resolved options need (plugins and renamed models included), so none can be split across two databases unseen:
+    // the migrator would create it in the default one while `ctx.db` read the named copy.
+    const misplaced = Object.entries(schema.tables).filter(
+        ([name, table]) => name in expected && table.shardMode?.kind === "global" && table.shardMode.database !== undefined,
+    );
+
+    if (misplaced.length > 0) {
+        throw new LunoraError(
+            "MISCONFIGURED",
+            `global_database_auth_table: ${misplaced.map(([name, table]) => `"${name}" (database "${String(table.shardMode?.database)}")`).join(", ")} ${misplaced.length === 1 ? "is a table" : "are tables"} \`.auth()\` owns, and the auth tables stay in the default database; drop the \`database\` option.`,
+        );
+    }
+
     const declared = Object.entries(schema.tables)
         // The default database only: the auth tables stay there, so a same-named table of a named database is not auth's.
         .filter(([, table]) => table.shardMode?.kind === "global" && table.shardMode.backend !== "hyperdrive" && table.shardMode.database === undefined)
