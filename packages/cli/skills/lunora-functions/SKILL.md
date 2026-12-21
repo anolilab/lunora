@@ -470,9 +470,17 @@ const text = await ctx.services.llmGateway.complete(prompt); // typed from the G
 - The Worker name and entry come from `<dir>/wrangler.jsonc`; Lunora writes the
   `services[]` binding (`SERVICE_<KEY>`), runs it in the same `lunora dev` /
   `vite dev` session, and deploys it before the app.
-- A bound service needs no URL, no `*_URL` var and no HMAC: set
-  `"workers_dev": false` on it when it has no public route (`lunora doctor` warns
-  otherwise). Keep its HMAC check if it has a custom domain or route.
+- A bound service needs no URL and no `*_URL` var: set `"workers_dev": false` on
+  it when it has no public route (`lunora doctor` warns otherwise). The binding
+  settles who may reach the service, not who is calling it, so keep a check on
+  the caller wherever that matters (a custom domain or route, or a callee that
+  must know which app asked).
+- To tell a Lunora callee which app is calling, set `identity: true` on the
+  service and list the caller in the callee's `incomingCalls: { dashboard: true }`.
+  Calls then carry a signed 30 second token and the callee reads a verified
+  `ctx.caller` (`{ app, depth }`, `null` otherwise) with no user: `ctx.auth` stays
+  anonymous. `lunora services keygen --app <id>` makes the key pair; an RPC
+  entrypoint cannot carry an identity (`rpc: false` to use `fetch`).
 
 ## HTTP endpoints
 

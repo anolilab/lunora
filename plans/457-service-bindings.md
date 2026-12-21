@@ -134,12 +134,20 @@ export default defineConfig({
 - **Rejected:** a Lunora RPC wrapper with its own serialization. Cloudflare RPC
   already handles typed arguments, streams and errors.
 
-### 4.3 No auth layer between app and service
+### 4.3 The binding settles who may reach a service, not who is calling
 
 - A service-bound Worker sets `workers_dev: false` and has no route, so the
-  binding is its only way in. That's the point: delete the HMAC.
-- A service that must also be public (neore's `llm-gateway`) keeps its own route
-  and its own auth for that route. Lunora only binds the internal path.
+  binding is its only way in. That removes the network reason for a shared
+  signing secret and the `*_URL` variables; it does not tell the service which
+  app called it, and a service that is also public cannot tell a binding call
+  from an internet call at all.
+- A service that must also be public keeps its own route and its own auth for
+  that route. Lunora only binds the internal path.
+- A service that must know the calling app opts in to a signed call:
+  `identity` on the service in the caller's config and `incomingCalls` in a
+  Lunora callee's. The callee then reads a verified `ctx.caller`, never a header
+  the caller chose. Lunora does not sign a call by default, because an unsigned
+  call is the shape every existing service already handles.
 - Lunora warns (`lunora doctor`) when a bound service still has `workers_dev`
   enabled and no route, which is the HMAC-era default that leaves it on the
   internet for nothing.
