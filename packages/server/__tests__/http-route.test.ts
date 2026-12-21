@@ -423,6 +423,26 @@ describe("httpRoute composition", () => {
         await expect(response.text()).resolves.toBe("");
     });
 
+    it("narrows the declared Cache-Control to private for a verified service call, whose token the worker has already removed", async () => {
+        expect.assertions(2);
+
+        const route = httpRoute
+            .get("/api/me")
+            .cacheControl("public, max-age=300")
+            .handler(() => {
+                return { ok: true };
+            });
+        const app = httpRouter();
+
+        app.on("GET", "/api/me", route);
+
+        const asService = await app.fetch(new Request("https://x/api/me"), { __lunoraCtx: { ...context, caller: { app: "dashboard", depth: 1 } } });
+        const anonymous = await app.fetch(new Request("https://x/api/me"), { __lunoraCtx: context });
+
+        expect(asService.headers.get("cache-control")).toBe("private, max-age=300");
+        expect(anonymous.headers.get("cache-control")).toBe("public, max-age=300");
+    });
+
     it.each([
         ["cookie", { cookie: "session=abc" }, "public, max-age=300, stale-while-revalidate=3600", "private, max-age=300, stale-while-revalidate=3600"],
         ["authorization", { authorization: "Bearer t" }, "public, s-maxage=600, max-age=60, proxy-revalidate", "private, max-age=60"],

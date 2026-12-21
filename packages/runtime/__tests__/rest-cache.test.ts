@@ -27,6 +27,15 @@ describe("restCacheHeaders", () => {
         expect(headers?.["cache-control"]).toBe("private, max-age=60");
     });
 
+    it("downgrades scope:public to private when the request carries a service call token, and leaves Vary alone", () => {
+        expect.assertions(2);
+
+        const headers = restCacheHeaders(publicCache, get({ headers: { "x-lunora-call-token": "a.b.c" } }), 200);
+
+        expect(headers?.["cache-control"]).toBe("private, max-age=60");
+        expect(headers?.vary).toBe("authorization, cf-access-jwt-assertion, cookie, payment-signature, x-payment, x-d1-bookmark, x-lunora-shard-key");
+    });
+
     it("downgrades scope:public to private when the request carries a Cookie", () => {
         expect.assertions(1);
 

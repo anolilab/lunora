@@ -1,5 +1,6 @@
 import { RELAY_NAME_INFIX } from "../../../../shared/relay-name";
 import { REPLICA_NAME_INFIX } from "../../../../shared/replica-name";
+import type { ServiceCaller } from "../../../../shared/service-call-token";
 import { LunoraError } from "../errors";
 import type { ResolvedIdentity } from "../identity-resolvers";
 import { isRefusal, logRefusal } from "../refusal-log";
@@ -54,6 +55,7 @@ const assertShardAuthorized = async (
     shardKey: string,
     isAdmin = false,
     functionPath?: string,
+    caller?: ServiceCaller,
 ): Promise<void> => {
     // `::relay::` / `::replica::` are RESERVED: only the runtime mints those
     // names, and a DO reads its own name to learn its role. A client-supplied
@@ -71,7 +73,7 @@ const assertShardAuthorized = async (
     }
 
     if (context.authorizeShard) {
-        const allowed = await grants(context.authorizeShard({ functionPath, identity, shardKey }));
+        const allowed = await grants(context.authorizeShard({ ...(caller === undefined ? {} : { caller }), functionPath, identity, shardKey }));
 
         if (!allowed) {
             throw new LunoraError("Forbidden shard", { code: "FORBIDDEN_SHARD", status: 403 });
@@ -98,9 +100,10 @@ const authorizeFanOutEnvelope = async (
     fanOut: FanOutTarget,
     functionPath: string,
     identity: ResolvedIdentity | null,
+    caller?: ServiceCaller,
 ): Promise<void> => {
     if (context.authorizeFanOut) {
-        const allowed = await grants(context.authorizeFanOut(identity, fanOut.table, functionPath));
+        const allowed = await grants(context.authorizeFanOut(identity, fanOut.table, functionPath, caller));
 
         if (!allowed) {
             throw new LunoraError("Forbidden fan-out", { code: "FORBIDDEN_FANOUT", status: 403 });
@@ -140,7 +143,12 @@ const authorizeFanOutEnvelope = async (
     context.guardUnauthenticatedShardAccess("fan-out");
 };
 
-const authorizeRpcEnvelope = async (context: WorkerRuntimeContext, envelope: AuthorizableEnvelope, identity: ResolvedIdentity | null): Promise<void> => {
+const authorizeRpcEnvelope = async (
+    context: WorkerRuntimeContext,
+    envelope: AuthorizableEnvelope,
+    identity: ResolvedIdentity | null,
+    caller?: ServiceCaller,
+): Promise<void> => {
     // First, ahead of the fan-out branch below: every transport (RPC, batch, REST,
     // `serverQuery`, auth dispatch) funnels through here, and a fan-out reaches shards
     // a single-shard check never sees.
@@ -169,14 +177,14 @@ const authorizeRpcEnvelope = async (context: WorkerRuntimeContext, envelope: Aut
 
     try {
         if (envelope.fanOut) {
-            await authorizeFanOutEnvelope(context, envelope.fanOut, envelope.functionPath, identity);
+            await authorizeFanOutEnvelope(context, envelope.fanOut, envelope.functionPath, identity, caller);
 
             return;
         }
 
         // No per-shard gate and the caller named a non-default shard:
         // default-denied unless unauthenticated shard access is opted in.
-        await assertShardAuthorized(context, identity, shardKey, false, envelope.functionPath);
+        await assertShardAuthorized(context, identity, shardKey, false, envelope.functionPath, caller);
     } catch (error) {
         if (isRefusal(error)) {
             logRefusal(

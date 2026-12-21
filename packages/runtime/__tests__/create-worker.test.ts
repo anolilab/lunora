@@ -1340,7 +1340,7 @@ describe("createWorker", () => {
         expect(shard.calls).toHaveLength(0);
     });
 
-    it("invokes authorizeFanOut with identity, table, and functionPath", async () => {
+    it("invokes authorizeFanOut with identity, table, functionPath, and no caller", async () => {
         expect.assertions(3);
 
         const fanOut = vi.fn<() => Promise<unknown>>(async () => {
@@ -1379,7 +1379,8 @@ describe("createWorker", () => {
         );
 
         expect(authorizeFanOut).toHaveBeenCalledTimes(1);
-        expect(authorizeFanOut).toHaveBeenCalledWith({ userId: "user_42" }, "messages", "messages:list");
+        // The fourth argument is the verified service caller: absent here, since no token came with the request.
+        expect(authorizeFanOut).toHaveBeenCalledWith({ userId: "user_42" }, "messages", "messages:list", undefined);
         expect(fanOut).toHaveBeenCalledTimes(1);
     });
 

@@ -41,9 +41,24 @@ const executionContextOf = (c: RouteExchange): ExecutionContextLike | undefined 
     }
 };
 
+/**
+ * Whether the request is a verified service call. The worker removes the call token before a route sees the request, so the
+ * header can no longer say so; what it leaves is the `caller` the lifted action context carries.
+ */
+const isServiceCall = (c: RouteExchange): boolean => {
+    const { caller } = (c.env as { __lunoraCtx?: { caller?: unknown } } | undefined)?.__lunoraCtx ?? {};
+
+    return caller !== undefined && caller !== null;
+};
+
 /** Which credential the request presented, for the dev notice only. */
-const credentialLabel = (headers: Headers, extraHeaders: ReadonlyArray<string>): string =>
-    [...CREDENTIAL_HEADERS, ...extraHeaders].find((name) => headers.has(name)) ?? "cloudflare access";
+const credentialLabel = (headers: Headers, extraHeaders: ReadonlyArray<string>, serviceCall: boolean): string => {
+    if (serviceCall) {
+        return "service call token";
+    }
+
+    return [...CREDENTIAL_HEADERS, ...extraHeaders].find((name) => headers.has(name)) ?? "cloudflare access";
+};
 
 /**
  * The declared `Cache-Control`, or, when the request carries a credential, the
@@ -55,7 +70,9 @@ const routeCacheControl = (route: CachedRoute, declared: string, c: RouteExchang
     const { headers } = c.req.raw;
     const extraHeaders = route.credentialHeaders ?? [];
 
-    if (!carriesCredential(headers, executionContextOf(c), extraHeaders)) {
+    const serviceCall = isServiceCall(c);
+
+    if (!serviceCall && !carriesCredential(headers, executionContextOf(c), extraHeaders)) {
         return declared;
     }
 
@@ -65,7 +82,7 @@ const routeCacheControl = (route: CachedRoute, declared: string, c: RouteExchang
         warnedRoutes.add(route);
         // eslint-disable-next-line no-console -- one dev-only notice per route: the declared header is not what was sent
         console.warn(
-            `[lunora] httpRoute ${route.method} ${route.path}: sent Cache-Control "${narrowed}" instead of the declared "${declared}" because the request carries a credential (${credentialLabel(headers, extraHeaders)}). A shared cache must not store a per-caller response. Further downgrades on this route are not reported.`,
+            `[lunora] httpRoute ${route.method} ${route.path}: sent Cache-Control "${narrowed}" instead of the declared "${declared}" because the request carries a credential (${credentialLabel(headers, extraHeaders, serviceCall)}). A shared cache must not store a per-caller response. Further downgrades on this route are not reported.`,
         );
     }
 
