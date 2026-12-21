@@ -21,7 +21,7 @@
  * own writes) proceed unaffected.
  */
 import type { WebhookDeliveryIdentity } from "../../../shared/webhook-signature";
-import { signWebhookDelivery } from "../../../shared/webhook-signature";
+import { mergeWebhookHeaders, signWebhookDelivery } from "../../../shared/webhook-signature";
 import { shardCdcPageSize } from "./connector-cdc";
 import { toPortableDocument } from "./portable-json";
 import type { QueryCoordinator } from "./query-coordinator";
@@ -329,10 +329,6 @@ interface WebhookExportSinkConfig {
     url: string;
 }
 
-/** Header names are case-insensitive: lowercased, so a custom `X-Lunora-Signature` cannot sit next to the signing header and be merged into it by `fetch`. */
-const lowercaseKeys = (headers: Record<string, string> | undefined): Record<string, string> =>
-    Object.fromEntries(Object.entries(headers ?? {}).map(([name, value]) => [name.toLowerCase(), value]));
-
 const WEBHOOK_ACTIONS: ReadonlySet<string> = new Set<WebhookExportAction>(["delete", "insert", "update"]);
 
 /** Reject filter shapes that would silently subscribe to nothing. */
@@ -464,7 +460,7 @@ const webhookExportSink = (config: WebhookExportSinkConfig): ExportSink => {
 
             const response = await fetchImpl(config.url, {
                 body,
-                headers: { "content-type": "application/x-ndjson", ...lowercaseKeys(config.headers), ...identityHeaders },
+                headers: mergeWebhookHeaders({ "content-type": "application/x-ndjson" }, config.headers, identityHeaders),
                 method: "POST",
             });
 

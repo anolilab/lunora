@@ -86,6 +86,15 @@ const deliveryMessage = (timestamp: string, identity: WebhookDeliveryIdentity, b
 const signWebhookDelivery = async (secret: string, body: string, identity: WebhookDeliveryIdentity, timestamp: number): Promise<string> =>
     `t=${String(timestamp)},v2=${await signSiblingBody(secret, deliveryMessage(String(timestamp), identity, body))}`;
 
+/**
+ * The headers of an outbound webhook: every layer is lowercased and a later layer replaces an earlier one. Header names are
+ * case-insensitive, so a custom `X-Lunora-Signature` would otherwise sit beside the signing header and be merged into it by
+ * `fetch`. A sender puts the headers a receiver relies on (the signature, the delivery identity) in the last layer, so no
+ * custom header can replace or forge them.
+ */
+const mergeWebhookHeaders = (...layers: ReadonlyArray<Readonly<Record<string, string>> | undefined>): Record<string, string> =>
+    Object.fromEntries(layers.flatMap((layer) => Object.entries(layer ?? {}).map(([name, value]) => [name.toLowerCase(), value])));
+
 /** Options for {@link verifyWebhookSignature}. */
 interface VerifyWebhookSignatureOptions {
     /** The current time in ms (default `Date.now()`); a test passes its own. */
@@ -189,4 +198,4 @@ const verifyWebhookDelivery = async (
 };
 
 export type { VerifyWebhookSignatureOptions, WebhookDeliveryIdentity, WebhookHeaderSource };
-export { DELIVERY_IDENTITY_HEADERS, signWebhookBody, signWebhookDelivery, verifyWebhookDelivery, verifyWebhookSignature };
+export { DELIVERY_IDENTITY_HEADERS, mergeWebhookHeaders, signWebhookBody, signWebhookDelivery, verifyWebhookDelivery, verifyWebhookSignature };
