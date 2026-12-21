@@ -534,13 +534,18 @@ describe("lunora codegen", () => {
             expect(vi.mocked(inferExportedClasses).mock.calls[0]?.[0].declared?.workflows.map(({ exportName }) => exportName)).toStrictEqual(["orderPipeline"]);
         });
 
-        it("discovers the classes itself when the plugin names a schema directory codegen did not read", async () => {
+        // An absolute `schemaDir` is joined onto the project root by discovery, so it names another directory even when it
+        // resolves to `lunora/`.
+        it.each([
+            ["another directory", (): string => "backend"],
+            ["an absolute path", (): string => join(workdir, "lunora")],
+        ])("discovers the classes itself when the plugin's schemaDir is %s", async (_label, schemaDirectory) => {
             expect.assertions(2);
 
             seedWorkflow('import { createShardDO } from "../lunora/_generated/shard.js";\nexport const ShardDO = createShardDO();\n');
             writeFileSync(
                 join(workdir, "vite.config.ts"),
-                'import { lunora } from "@lunora/vite";\n\nexport default { plugins: [lunora({ schemaDir: "backend" })] };\n',
+                `import { lunora } from "@lunora/vite";\n\nexport default { plugins: [lunora({ schemaDir: ${JSON.stringify(schemaDirectory())} })] };\n`,
                 "utf8",
             );
             vi.mocked(inferExportedClasses).mockClear();
@@ -549,7 +554,7 @@ describe("lunora codegen", () => {
 
             const [options] = vi.mocked(inferExportedClasses).mock.calls[0] ?? [];
 
-            expect(options?.schemaDir).toBe("backend");
+            expect(options?.schemaDir).toBe(schemaDirectory());
             expect(options?.declared).toBeUndefined();
         });
 

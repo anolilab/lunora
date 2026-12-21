@@ -1,4 +1,4 @@
-import { resolve } from "node:path";
+import { join } from "node:path";
 
 import type { Finding } from "@lunora/codegen";
 import { runCodegen } from "@lunora/codegen";
@@ -213,7 +213,8 @@ const warnAboutExportGaps = async (projectRoot: string, logger: Logger, declared
     let gaps: ReadonlyArray<ExportGap>;
     const schemaDirectory = resolveSchemaDirectory(projectRoot);
     // Codegen's classes stand in only when it read the schema directory this check reads, which a plugin's `schemaDir` can move.
-    const reusable = resolve(projectRoot, schemaDirectory, "_generated") === resolve(outputDirectory) ? declared : undefined;
+    // `join`, not `resolve`: both sides build the path that way, and an absolute `schemaDir` is joined onto the root.
+    const reusable = join(projectRoot, schemaDirectory, "_generated") === outputDirectory ? declared : undefined;
 
     try {
         gaps = collectExportGaps(await inferExportedClasses({ declared: reusable, projectRoot, schemaDir: schemaDirectory }));
