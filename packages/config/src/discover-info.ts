@@ -8,6 +8,7 @@
  */
 import { existsSync } from "node:fs";
 
+import type { ProjectOptions } from "ts-morph";
 import { Project } from "ts-morph";
 
 import join from "./path";
@@ -18,6 +19,13 @@ interface DiscoverIrResult<T> {
     /** The discovery result; absent when the file is missing or parsing failed. */
     value?: T;
 }
+
+/**
+ * Project options for a discoverer that only reads the declaring file and the import bindings written in it, so the
+ * program need not load the import graph or the lib files behind it (100 to 300 files for a scaffolded app) to answer a
+ * syntax question. Not for a discoverer that follows an import into another module: it would lose what that module holds.
+ */
+const LOCAL_FILE_PROJECT = { compilerOptions: { noResolve: true }, skipFileDependencyResolution: true, skipLoadingLibFiles: true } satisfies ProjectOptions;
 
 /**
  * `filename` is the declaring file to probe for; `undefined` probes only the
@@ -45,4 +53,4 @@ const discoverIr = <T>(
 };
 
 export type { DiscoverIrResult };
-export { discoverIr };
+export { discoverIr, LOCAL_FILE_PROJECT };
