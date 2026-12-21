@@ -1,6 +1,7 @@
 import { stableWireKey } from "@lunora/wire";
 
 import type { LocalMirror } from "./local-mirror";
+import { foldTableName } from "./local-mirror";
 import type { RowChange } from "./table-diff";
 
 // ── Helpers ──────────────────────────────────────────────────────────────
@@ -132,11 +133,11 @@ const createMirrorFrameSink = (mirror: LocalMirror, functionRef: { __lunoraRef: 
     let clearGeneration = 0;
 
     // A `clearData()` sweep deletes the rows this frame memory claims are in the
-    // mirror, and so does the drop of this sink's own table (`"drop"` names the table: another table's drop leaves these
-    // rows alone). Forget them so the next frame is diffed against an empty table and
+    // mirror, and so does the drop of this sink's own table (`"drop"` names the table, in whatever spelling SQLite took for
+    // it: another table's drop leaves these rows alone). Forget them so the next frame is diffed against an empty table and
     // re-inserts everything, instead of matching `known` and applying nothing.
     const unsubscribeMirror = mirror.onChange((reason, table) => {
-        if (reason === "clear" || (reason === "drop" && table === tableName)) {
+        if (reason === "clear" || (reason === "drop" && table !== undefined && foldTableName(table) === foldTableName(tableName))) {
             clearGeneration += 1;
             known = new Map();
             // The sweep emptied the table: no persisted key is left to reconcile.

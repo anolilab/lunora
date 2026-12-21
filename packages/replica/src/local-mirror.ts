@@ -206,7 +206,8 @@ type ChangeSubscriber = (reason: MirrorChangeReason, table?: string) => void;
  */
 class LocalMirror {
     readonly #db: SqliteAdapter;
-    readonly #tables: Record<string, MirrorTableDef>;
+    /** The definitions, by the folded name SQLite knows a table by, with the spelling it was first given. */
+    readonly #tables: Record<string, MirrorTableDef & { name: string }> = {};
     readonly #eventLog: EventLog;
     readonly #changeListeners = new Set<ChangeSubscriber>();
 
@@ -252,7 +253,11 @@ class LocalMirror {
 
     public constructor(options: LocalMirrorOptions) {
         this.#db = options.db;
-        this.#tables = { ...options.tables };
+
+        for (const [name, definition] of Object.entries(options.tables ?? {})) {
+            this.registerTable(name, definition);
+        }
+
         this.#eventLog = new EventLog({ maxEntries: options.maxEventLogEntries ?? DEFAULT_MAX_EVENT_LOG_ENTRIES });
 
         ensureMetaTable(this.#db);
@@ -452,9 +457,9 @@ class LocalMirror {
 
         const pk = this.primaryKeyOf(table);
         // SQLite folds the case of a column name, as it does a table's.
-        const wanted = pk.toLowerCase();
+        const wanted = foldTableName(pk);
 
-        if (!this.#db.query<{ name: string }>(`SELECT name FROM pragma_table_info(?)`, [table]).some((column) => column.name.toLowerCase() === wanted)) {
+        if (!this.#db.query<{ name: string }>(`SELECT name FROM pragma_table_info(?)`, [table]).some((column) => foldTableName(column.name) === wanted)) {
             this.dropTable(table);
 
             return [];
@@ -508,19 +513,21 @@ class LocalMirror {
      * user-supplied `primaryKey`.
      */
     public registerTable(name: string, definition: MirrorTableDef): void {
-        this.#tables[name] = { ...this.#tables[name], ...definition };
+        const key = foldTableName(name);
+
+        this.#tables[key] = { ...this.#tables[key], ...definition, name: this.#tables[key]?.name ?? name };
     }
 
     /** The primary-key column of a mirrored table (`"id"` unless registered otherwise). */
     public primaryKeyOf(table: string): string {
-        return this.#tables[table]?.primaryKey ?? "id";
+        return this.#tables[foldTableName(table)]?.primaryKey ?? "id";
     }
 
     /**
      * Return the list of mirrored table names.
      */
     public get mirroredTables(): ReadonlyArray<string> {
-        return Object.keys(this.#tables);
+        return Object.values(this.#tables).map((definition) => definition.name);
     }
 
     // ── Internal ───────────────────────────────────────────────────────
@@ -707,10 +714,13 @@ class LocalMirror {
             this.#db.exec(`CREATE TABLE IF NOT EXISTS ${escapeIdentifier_(diff.table)} (${columnDefs})`);
         } else if (requiredColumns.size > 0) {
             // Schema evolution: add any missing columns
-            const existingColumns = new Set(this.#db.query<{ name: string }>(`PRAGMA table_info(${escapeIdentifier_(diff.table)})`).map((row) => row.name));
+            // Folded like the table's name: `title` is `Title` to SQLite, and adding it would be refused. The SQL keeps the spelling the diff used.
+            const existingColumns = new Set(
+                this.#db.query<{ name: string }>(`PRAGMA table_info(${escapeIdentifier_(diff.table)})`).map((row) => foldTableName(row.name)),
+            );
 
             for (const key of requiredColumns) {
-                if (!existingColumns.has(key)) {
+                if (!existingColumns.has(foldTableName(key))) {
                     this.#db.exec(`ALTER TABLE ${escapeIdentifier_(diff.table)} ADD COLUMN ${escapeIdentifier_(key)} ${columnTypeSql(affinities.get(key))}`);
                 }
             }

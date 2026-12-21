@@ -60,6 +60,69 @@ describe.each(engines)("local mirror table ownership (%s)", (_name, makeEngine) 
         expect(mirror.query("SELECT key FROM __lunora_mirror_meta WHERE key = 'schema_version'")).toHaveLength(1);
     });
 
+    it("reads a table's configured primary key under any spelling of its name", async () => {
+        expect.assertions(3);
+
+        const database = await makeEngine().open();
+        const mirror = new LocalMirror({ db: database.adapter, tables: { fn_Todos: { primaryKey: "key" } } });
+
+        mirror.applyDiff({ changes: [{ data: { key: "a", title: "one" }, type: "insert" }], table: "fn_Todos", timestamp: 0 });
+
+        expect(mirror.primaryKeyOf("fn_todos")).toBe("key");
+
+        // A sink for the other spelling registers `fn_todos`: it must find the key, and must not take the populated table for a misfit.
+        const sink = createMirrorFrameSink(mirror, { __lunoraRef: "todos" });
+
+        expect(mirror.persistedKeysOf("fn_todos")).toStrictEqual(["a"]);
+
+        sink.apply([{ key: "a", title: "one" }]);
+
+        expect(mirror.query("SELECT key FROM fn_Todos")).toStrictEqual([{ key: "a" }]);
+    });
+
+    it("lists a configured table under the spelling it was given", async () => {
+        expect.assertions(1);
+
+        const database = await makeEngine().open();
+        const mirror = new LocalMirror({ db: database.adapter, tables: { fn_Todos: { primaryKey: "key" } } });
+
+        mirror.registerTable("fn_todos", {});
+
+        expect(mirror.mirroredTables).toStrictEqual(["fn_Todos"]);
+    });
+
+    it("does not add a column that exists under another spelling", async () => {
+        expect.assertions(2);
+
+        const mirror = await open();
+
+        mirror.applyDiff({ changes: [{ data: { id: "1", Title: "old" }, type: "insert" }], table: "fn_Todos", timestamp: 0 });
+
+        // SQLite takes `title` for `Title`: adding it would be refused as a duplicate column, and the row written.
+        expect(() => {
+            mirror.applyDiff({ changes: [{ data: { id: "1", title: "new" }, type: "insert" }], table: "fn_todos", timestamp: 1 });
+        }).not.toThrow();
+        expect(mirror.query("SELECT Title FROM fn_Todos")).toStrictEqual([{ Title: "new" }]);
+    });
+
+    it("tells the sinks of a table that was dropped under another spelling of its name", async () => {
+        expect.assertions(2);
+
+        const mirror = await open();
+        const sink = createMirrorFrameSink(mirror, { __lunoraRef: "todos:list" });
+
+        sink.apply([{ id: "1", title: "a" }]);
+
+        // A direct caller names the table in capitals: SQLite drops the one table, and its sink must hear of it.
+        mirror.dropTable("FN_TODOS_LIST");
+
+        expect(mirror.query("SELECT name FROM sqlite_master WHERE name = 'fn_todos_list'")).toStrictEqual([]);
+
+        sink.apply([{ id: "1", title: "a" }]);
+
+        expect(mirror.query("SELECT id FROM fn_todos_list")).toStrictEqual([{ id: "1" }]);
+    });
+
     it("tells the sinks of a table it dropped, so the next frame builds the table again", async () => {
         expect.assertions(3);
 
