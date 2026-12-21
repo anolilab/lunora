@@ -334,6 +334,26 @@ class TestSubscriptionRetry < Minitest::Test
     end
   end
 
+  def test_a_socket_change_restarts_the_refusal_count
+    ConformanceManifest.covers("subscribe_refused_for_rate_is_retried_at_the_hint")
+    %i[query shape].product(%i[detach attach]).each do |kind, change|
+      client, = limited_client(kind)
+
+      limited["maxAttempts"].times do
+        client.handle_frame(JSON.generate(refusal(kind)))
+        client.retry_due_subscriptions(client.next_subscription_retry_at)
+      end
+      client.handle_frame(JSON.generate(refusal(kind)))
+      assert_nil client.next_subscription_retry_at, "#{kind}/#{change}: the bound is spent"
+
+      client.detach_socket if change == :detach
+      client.attach_socket(->(_frame) {})
+      client.handle_frame(JSON.generate(refusal(kind)))
+
+      refute_nil client.next_subscription_retry_at, "#{kind}/#{change}: a new socket owes its retries afresh"
+    end
+  end
+
   def test_unsubscribing_or_detaching_cancels_a_pending_shape_retry
     ConformanceManifest.covers("subscribe_refused_for_rate_is_retried_at_the_hint")
     client = Lunora::Client.new("https://app.example", client_id: "client-test")

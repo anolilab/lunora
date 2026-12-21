@@ -792,6 +792,49 @@ func TestAnswerRestartsTheRefusalCount(t *testing.T) {
 	}
 }
 
+func TestSocketChangeRestartsTheRefusalCount(t *testing.T) {
+	covers("subscribe_refused_for_rate_is_retried_at_the_hint")
+
+	golden := rateLimitFixture(t)
+	attempts := int(golden["maxAttempts"].(float64))
+
+	for _, kind := range []string{"query", "shape"} {
+		for _, change := range []string{"detach", "attach"} {
+			var (
+				sent []map[string]any
+				errs []SubscriptionError
+			)
+
+			client := openLimited(t, kind, false, &sent, &errs)
+			refusal, _ := limitedFrames(golden, kind, false)
+
+			for range attempts {
+				feedFrame(t, client, refusal)
+
+				due, _ := client.NextSubscriptionRetryAt()
+				_, _ = client.RetryDueSubscriptions(due)
+			}
+
+			feedFrame(t, client, refusal)
+
+			if _, ok := client.NextSubscriptionRetryAt(); ok {
+				t.Fatalf("%s/%s: the bound is spent", kind, change)
+			}
+
+			if change == "detach" {
+				client.DetachSocket(0, "")
+			}
+
+			client.AttachSocket(recordSubscriptionFrames(&sent), nil)
+			feedFrame(t, client, refusal)
+
+			if _, ok := client.NextSubscriptionRetryAt(); !ok {
+				t.Fatalf("%s/%s: a new socket owes its retries afresh", kind, change)
+			}
+		}
+	}
+}
+
 func TestShapeUnsubscribeAndDetachCancelAPendingRetry(t *testing.T) {
 	covers("subscribe_refused_for_rate_is_retried_at_the_hint")
 

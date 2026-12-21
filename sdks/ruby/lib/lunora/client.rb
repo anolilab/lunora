@@ -354,6 +354,7 @@ module Lunora
       due
     end
   end
+  private_constant :RetryBook
 
   # A Lunora deployment client.
   #

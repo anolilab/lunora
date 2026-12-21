@@ -619,6 +619,33 @@ final class SubscriptionRetryTest {
             check(sent.size() == attempts, "a full bound of retries after the answer");
         }
 
+        // A new socket owes its retries afresh, whether or not the old one was detached first.
+        for (boolean shape : new boolean[] {false, true}) {
+            for (boolean detachFirst : new boolean[] {true, false}) {
+                Client client = openRefusable(shape, false, new ArrayList<>(), new ArrayList<>());
+                String refusal =
+                        Json.write(golden.get(shape ? "shapeRefusalFrame" : "queryRefusalFrame"));
+
+                for (int attempt = 0; attempt < attempts; attempt++) {
+                    client.handleFrame(refusal);
+                    client.retryDueSubscriptions(client.nextSubscriptionRetryAtNanos());
+                }
+
+                client.handleFrame(refusal);
+                check(client.nextSubscriptionRetryAtNanos() == null, "the bound is spent");
+
+                if (detachFirst) {
+                    client.detachSocket(null, null);
+                }
+
+                client.attachSocket(frame -> {}, null);
+                client.handleFrame(refusal);
+                check(
+                        client.nextSubscriptionRetryAtNanos() != null,
+                        "a new socket owes its retries afresh");
+            }
+        }
+
         // Unsubscribing and detaching both cancel a pending shape retry.
         List<Map<String, Object>> sent = new ArrayList<>();
         Client client = new Client("https://app.example", null);

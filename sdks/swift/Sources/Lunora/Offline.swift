@@ -444,17 +444,9 @@ public final class LunoraOfflineQueue {
                 // Reported, not just purged: the user's queued edit is gone and only the app can
                 // tell them. `seen` already holds the id, so a duplicate record reports once.
                 dropped.append(
-                    LunoraDiscarded(
-                        entry: LunoraQueuedMutation(
-                            id: id,
-                            functionPath: record["functionPath"] as? String ?? "",
-                            args: nil,
-                            shardKey: record["shardKey"] as? String
-                        ),
-                        code: LunoraOfflineCode.versionStale,
-                        message: "offline write dropped: it was persisted under a different version"
-                    )
-                )
+                    discardedRecord(
+                        record, id: id, code: LunoraOfflineCode.versionStale,
+                        message: "offline write dropped: it was persisted under a different version"))
 
                 continue
             }
@@ -468,17 +460,9 @@ public final class LunoraOfflineQueue {
                 // different write than the one the caller made.
                 persist("remove", id) { try persistence.remove(id) }
                 dropped.append(
-                    LunoraDiscarded(
-                        entry: LunoraQueuedMutation(
-                            id: id,
-                            functionPath: record["functionPath"] as? String ?? "",
-                            args: nil,
-                            shardKey: record["shardKey"] as? String
-                        ),
-                        code: LunoraOfflineCode.writeUndecodable,
-                        message: "offline mutation restored from storage cannot be wire-decoded: \(error)"
-                    )
-                )
+                    discardedRecord(
+                        record, id: id, code: LunoraOfflineCode.writeUndecodable,
+                        message: "offline mutation restored from storage cannot be wire-decoded: \(error)"))
             }
         }
 
@@ -600,6 +584,21 @@ public final class LunoraOfflineQueue {
         }
 
         return evicted
+    }
+
+    /// A persisted record the queue drops unrestored. Its args are not decoded (they may be what is
+    /// wrong), so the entry carries only what identifies the write.
+    private func discardedRecord(_ record: [String: Any], id: String, code: String, message: String) -> LunoraDiscarded {
+        LunoraDiscarded(
+            entry: LunoraQueuedMutation(
+                id: id,
+                functionPath: record["functionPath"] as? String ?? "",
+                args: nil,
+                shardKey: record["shardKey"] as? String
+            ),
+            code: code,
+            message: message
+        )
     }
 
     private func persist(_ operation: String, _ mutationID: String?, _ call: () throws -> Void) {

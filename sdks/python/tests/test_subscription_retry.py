@@ -684,6 +684,26 @@ class TestRateLimitRetry(unittest.TestCase):
 
                 self.assertEqual(len(sent), LIMITED["maxAttempts"])
 
+    def test_a_socket_change_restarts_the_count(self):
+        covers("subscribe_refused_for_rate_is_retried_at_the_hint")
+        for kind in ("query", "shape"):
+            for change in ("detach", "attach"):
+                with self.subTest(kind=kind, change=change):
+                    client, _sent, _errors = _open_limited(kind)
+
+                    for _ in range(LIMITED["maxAttempts"]):
+                        client.handle_frame(_refusal(kind))
+                        client.retry_due_subscriptions(client.next_subscription_retry_at())
+                    client.handle_frame(_refusal(kind))
+                    self.assertIsNone(client.next_subscription_retry_at(), "the bound is spent")
+
+                    if change == "detach":
+                        client.detach_socket()
+                    client.attach_socket(lambda _frame: None)
+                    client.handle_frame(_refusal(kind))
+
+                    self.assertIsNotNone(client.next_subscription_retry_at(), "a new socket owes its retries afresh")
+
     def test_unsubscribe_cancels_a_pending_shape_retry(self):
         covers("subscribe_refused_for_rate_is_retried_at_the_hint")
         sent: list = []

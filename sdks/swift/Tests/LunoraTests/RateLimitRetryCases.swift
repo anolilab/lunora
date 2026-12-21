@@ -206,6 +206,29 @@ extension ConformanceTests {
             XCTAssertEqual(sent.value.count, attempts)
         }
 
+        // A new socket owes its retries afresh, whether or not the old one was detached first.
+        for kind in [RefusedKind.query, .shape(resume: false)] {
+            for detachFirst in [true, false] {
+                let client = try openRefusable(kind, sent: Box<[[String: Any]]>([]), errors: Box<[LunoraSubscriptionError]>([]))
+                let refusal = frameText(try XCTUnwrap(refusalFrame(kind, golden)))
+
+                for _ in 0..<attempts {
+                    _ = client.handleFrame(refusal)
+                    _ = client.retryDueSubscriptions(now: try XCTUnwrap(client.nextSubscriptionRetryAt))
+                }
+
+                _ = client.handleFrame(refusal)
+                XCTAssertNil(client.nextSubscriptionRetryAt, "the bound is spent")
+
+                if detachFirst { client.detachSocket() }
+
+                client.attachSocket { _ in }
+                _ = client.handleFrame(refusal)
+
+                XCTAssertNotNil(client.nextSubscriptionRetryAt, "a new socket owes its retries afresh")
+            }
+        }
+
         // Unsubscribing and detaching both cancel a pending shape retry.
         let sent = Box<[[String: Any]]>([])
         let client = LunoraClient(url: "https://app.example")

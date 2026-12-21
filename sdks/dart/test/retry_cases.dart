@@ -347,6 +347,30 @@ void caseSubscribeRefusedForRateIsRetriedAtTheHint() {
     equals(sent.length, attempts, 'a full bound of retries after the answer');
   }
 
+  // A new socket owes its retries afresh, whether or not the old one was detached first.
+  for (final shape in <bool>[false, true]) {
+    for (final detachFirst in <bool>[true, false]) {
+      final client = _openRefusable(shape: shape, resume: false, sent: <Map<String, Object?>>[], errors: <LunoraSubscriptionError>[]);
+      final refusal = jsonEncode(golden[shape ? 'shapeRefusalFrame' : 'queryRefusalFrame']);
+
+      for (var attempt = 0; attempt < attempts; attempt++) {
+        client.handleFrame(refusal);
+        client.retryDueSubscriptions(nowMs: client.nextSubscriptionRetryAt);
+      }
+
+      client.handleFrame(refusal);
+      check(client.nextSubscriptionRetryAt == null, 'the bound is spent');
+
+      if (detachFirst) {
+        client.detachSocket();
+      }
+
+      client.attachSocket((_) {});
+      client.handleFrame(refusal);
+      check(client.nextSubscriptionRetryAt != null, 'a new socket owes its retries afresh');
+    }
+  }
+
   // Unsubscribing and detaching both cancel a pending shape retry.
   final sent = <Map<String, Object?>>[];
   final client = LunoraClient(url: 'https://app.example');

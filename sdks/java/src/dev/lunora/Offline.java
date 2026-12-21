@@ -607,16 +607,9 @@ public final class Offline {
                     // Reported, not just purged: the user's queued edit is gone and only the app
                     // can tell them. seen already holds the id, so a duplicate record reports once.
                     dropped.add(
-                            new Discarded(
-                                    new QueuedMutation(
-                                            record.get("functionPath") instanceof String path
-                                                    ? path
-                                                    : "",
-                                            null,
-                                            record.get("shardKey") instanceof String shard
-                                                    ? shard
-                                                    : null,
-                                            id),
+                            discardedRecord(
+                                    record,
+                                    id,
                                     OFFLINE_VERSION_STALE,
                                     "offline write dropped: it was persisted under a different"
                                             + " version"));
@@ -632,16 +625,10 @@ public final class Offline {
                     // object would commit a different write than the one the caller made.
                     persist("remove", id, () -> persistence.remove(id));
 
-                    QueuedMutation husk =
-                            new QueuedMutation(
-                                    record.get("functionPath") instanceof String path ? path : "",
-                                    null,
-                                    record.get("shardKey") instanceof String shard ? shard : null,
-                                    id);
-
                     dropped.add(
-                            new Discarded(
-                                    husk,
+                            discardedRecord(
+                                    record,
+                                    id,
                                     OFFLINE_WRITE_UNDECODABLE,
                                     "offline mutation restored from storage cannot be wire-decoded:"
                                             + " "
@@ -798,6 +785,22 @@ public final class Offline {
             }
 
             return evicted;
+        }
+
+        /**
+         * A persisted record the queue drops unrestored. Its args are not decoded (they may be what
+         * is wrong), so the entry carries only what identifies the write.
+         */
+        private static Discarded discardedRecord(
+                Map<String, Object> record, String id, String code, String message) {
+            return new Discarded(
+                    new QueuedMutation(
+                            record.get("functionPath") instanceof String path ? path : "",
+                            null,
+                            record.get("shardKey") instanceof String shard ? shard : null,
+                            id),
+                    code,
+                    message);
         }
 
         private void persist(String operation, String mutationId, Runnable call) {

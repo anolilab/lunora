@@ -476,13 +476,7 @@ class OfflineQueue(
                 persist("remove", id) { store.remove(id) }
                 // Reported, not just purged: the user's queued edit is gone and only the app can
                 // tell them. `seen` already holds the id, so a duplicate record reports once.
-                dropped.add(
-                    Discarded(
-                        QueuedMutation(id, record["functionPath"] as? String ?: "", WireValue.Obj(emptyList()), record["shardKey"] as? String),
-                        OFFLINE_VERSION_STALE,
-                        "offline write dropped: it was persisted under a different version",
-                    ),
-                )
+                dropped.add(discardedRecord(record, id, OFFLINE_VERSION_STALE, "offline write dropped: it was persisted under a different version"))
 
                 continue
             }
@@ -496,11 +490,7 @@ class OfflineQueue(
                 // OTHER durable write in the store.
                 persist("remove", id) { store.remove(id) }
                 dropped.add(
-                    Discarded(
-                        QueuedMutation(id, record["functionPath"] as? String ?: "", WireValue.Obj(emptyList()), record["shardKey"] as? String),
-                        OFFLINE_WRITE_UNDECODABLE,
-                        "offline mutation restored from storage cannot be wire-decoded: ${error.message}",
-                    ),
+                    discardedRecord(record, id, OFFLINE_WRITE_UNDECODABLE, "offline mutation restored from storage cannot be wire-decoded: ${error.message}"),
                 )
             }
         }
@@ -621,6 +611,10 @@ class OfflineQueue(
 
         return evicted
     }
+
+    /** A persisted record the queue drops unrestored. Its args are not decoded (they may be what is wrong), so the entry carries only what identifies the write. */
+    private fun discardedRecord(record: Map<String, Any?>, id: String, code: String, message: String) =
+        Discarded(QueuedMutation(id, record["functionPath"] as? String ?: "", WireValue.Obj(emptyList()), record["shardKey"] as? String), code, message)
 
     private fun persist(operation: String, mutationId: String?, call: () -> Unit) {
         try {

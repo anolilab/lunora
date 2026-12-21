@@ -300,6 +300,28 @@ private fun refusedSubscribeIsRetriedAtTheHint() {
         check(sent.size == attempts, "a full bound of retries after the answer")
     }
 
+    // A new socket owes its retries afresh, whether or not the old one was detached first.
+    for (shape in listOf(false, true)) {
+        for (detachFirst in listOf(true, false)) {
+            val client = openRefusable(shape, false, mutableListOf(), mutableListOf())
+            val refusal = Json.write(golden[if (shape) "shapeRefusalFrame" else "queryRefusalFrame"])
+
+            repeat(attempts) {
+                client.handleFrame(refusal)
+                client.retryDueSubscriptions(checkNotNull(client.nextSubscriptionRetryAtNanos()))
+            }
+
+            client.handleFrame(refusal)
+            check(client.nextSubscriptionRetryAtNanos() == null, "the bound is spent")
+
+            if (detachFirst) client.detachSocket()
+
+            client.attachSocket { }
+            client.handleFrame(refusal)
+            check(client.nextSubscriptionRetryAtNanos() != null, "a new socket owes its retries afresh")
+        }
+    }
+
     // Unsubscribing and detaching both cancel a pending shape retry.
     val sent = mutableListOf<Map<String, Any?>>()
     val client = Client("https://app.example", null)

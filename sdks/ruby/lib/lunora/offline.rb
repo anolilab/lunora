@@ -319,12 +319,8 @@ module Lunora
           persist("remove", id) { @persistence.remove(id) }
           # Reported, not just purged: the user's queued edit is gone and only the app can
           # tell them. +seen+ already holds the id, so a duplicate record reports once.
-          dropped << Discarded.new(
-            QueuedMutation.new(function_path: record["functionPath"], id: id, live_awaiter: false,
-                               shard_key: record["shardKey"]),
-            OFFLINE_VERSION_STALE,
-            "offline write dropped: it was persisted under a different version"
-          )
+          dropped << discarded_record(record, id, OFFLINE_VERSION_STALE,
+                                      "offline write dropped: it was persisted under a different version")
           next
         end
 
@@ -336,12 +332,8 @@ module Lunora
           # an empty argument object would commit a DIFFERENT write than the one
           # the caller made.
           persist("remove", id) { @persistence.remove(id) }
-          dropped << Discarded.new(
-            QueuedMutation.new(function_path: record["functionPath"], id: id, live_awaiter: false,
-                               shard_key: record["shardKey"]),
-            OFFLINE_WRITE_UNDECODABLE,
-            "offline mutation restored from storage cannot be wire-decoded: #{e.message}"
-          )
+          dropped << discarded_record(record, id, OFFLINE_WRITE_UNDECODABLE,
+                                      "offline mutation restored from storage cannot be wire-decoded: #{e.message}")
         end
       end
 
@@ -430,6 +422,16 @@ module Lunora
     end
 
     private
+
+    # A persisted record the queue drops unrestored. Its args are not decoded (they may be what is
+    # wrong), so the entry carries only what identifies the write.
+    def discarded_record(record, id, code, message)
+      Discarded.new(
+        QueuedMutation.new(function_path: record["functionPath"], id: id, live_awaiter: false, shard_key: record["shardKey"]),
+        code,
+        message
+      )
+    end
 
     # Drop from the FRONT (the oldest) until the queue is within capacity. Shared
     # by +enqueue+ and +hydrate+ so an overflow always drops the same way

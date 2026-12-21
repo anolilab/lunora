@@ -505,6 +505,36 @@ pub fn an_answer_restarts_the_refusal_count() {
     }
 }
 
+pub fn a_socket_change_restarts_the_refusal_count() {
+    let golden = limited_fixture();
+    let attempts = golden["maxAttempts"].as_u64().expect("maxAttempts") as usize;
+
+    for kind in [Kind::Query, Kind::Shape { resume: false }] {
+        for detach_first in [true, false] {
+            let (mut client, sent, _codes) = open_limited(kind);
+
+            for _ in 0..attempts {
+                client.handle_frame(&wire_text(&refusal(kind))).expect("refusal");
+                let d = client.next_subscription_retry_at().expect("pending");
+
+                client.retry_due_subscriptions(d).expect("due");
+            }
+
+            client.handle_frame(&wire_text(&refusal(kind))).expect("refusal");
+            assert!(client.next_subscription_retry_at().is_none(), "the bound is spent");
+
+            if detach_first {
+                client.detach_socket(None, None);
+            }
+
+            client.attach_socket(recording_sender(&sent), None);
+            client.handle_frame(&wire_text(&refusal(kind))).expect("refusal");
+
+            assert!(client.next_subscription_retry_at().is_some(), "a new socket owes its retries afresh");
+        }
+    }
+}
+
 pub fn detaching_cancels_a_pending_shape_retry() {
     let (mut client, _sent, _codes) = open_limited(Kind::Shape { resume: false });
     client.handle_frame(&wire_text(&refusal(Kind::Shape { resume: false }))).expect("refusal");
@@ -522,5 +552,6 @@ pub fn subscribe_refused_for_rate_is_retried_at_the_hint() {
     an_app_level_rate_limit_without_a_hint_is_reported_once();
     a_refresh_failure_hint_is_never_bounded();
     an_answer_restarts_the_refusal_count();
+    a_socket_change_restarts_the_refusal_count();
     detaching_cancels_a_pending_shape_retry();
 }
