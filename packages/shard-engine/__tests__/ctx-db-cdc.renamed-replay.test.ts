@@ -69,6 +69,18 @@ describe("applyCdcChanges across a declared rename", () => {
         await expect(writer.get("notes", current.id)).resolves.toMatchObject({ text: "new key" });
     });
 
+    it("refuses a change whose document holds both the old and the new key, and stores nothing", async () => {
+        expect.assertions(2);
+
+        runShardMigrations(harness.sql, afterBoth);
+
+        const writer = createShardContextDatabase({ clock, schema: afterBoth, sql: harness.sql });
+        const change = recorded("77777777-7777-4777-8777-777777777777", { body: "old", text: "new" });
+
+        await expect(applyCdcChanges(writer, [change], afterBoth)).rejects.toThrow(/both "body" and "text"/u);
+        await expect(writer.get("memos", change.id)).resolves.toBeNull();
+    });
+
     it("replays a delete recorded under the old table name", async () => {
         expect.assertions(1);
 

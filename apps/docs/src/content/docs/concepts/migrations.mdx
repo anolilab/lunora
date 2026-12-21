@@ -269,8 +269,13 @@ Changelog entries recorded before a rename keep the old table and field names. A
 replica catching up from its owner, an admin point-in-time replay and a `.global()`
 restore apply them under the names the schema declares now: an old table name that
 is no longer a table maps to the renamed one, and an old field key moves to the new
-one. Anything the changelog no longer holds is unaffected, and consumers that read
-the changelog directly (an export, a warehouse mirror) see the names as recorded.
+one. A recorded document that holds both the old key and the new one is refused, since
+nothing says which value wins. Only the previous name is translated: after a chain
+(`A` to `B`, then `B` to `C`) a retained entry still named `A` is not, so let the
+changelog entries recorded under `A` age out (or replay them) before declaring the
+second rename. Anything the changelog no longer holds is unaffected, and consumers
+that read the changelog directly (an export, a warehouse mirror) see the names as
+recorded.
 
 A rename cannot be rolled back by redeploying the old code: the data already sits
 under the new name, and rows the old code writes land under the old one. Roll

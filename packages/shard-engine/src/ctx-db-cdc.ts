@@ -843,7 +843,8 @@ const renameAliases = (schema: SchemaLike): RenameAliases => {
 /**
  * A change recorded before a declared rename names the old table and carries the old field keys, which the current schema
  * rejects (`unknown table`) or stores as stray keys. Rewritten onto the names the schema holds now; a change that already
- * uses them, or whose table is unrenamed, is returned as is.
+ * uses them, or whose table is unrenamed, is returned as is. A document holding both an old key and its new one is refused:
+ * there is no rule for which value wins.
  */
 const currentChange = (change: CdcChange, aliases: RenameAliases): CdcChange => {
     const table = aliases.tables.get(change.table) ?? change.table;
@@ -852,6 +853,16 @@ const currentChange = (change: CdcChange, aliases: RenameAliases): CdcChange => 
 
     if (doc === undefined || renames === undefined) {
         return table === change.table ? change : { ...change, table };
+    }
+
+    // Stored as it is, a document holding both keys would stop the next cold start, which refuses a row with both.
+    for (const [column, source] of renames) {
+        if (Object.hasOwn(doc, source) && Object.hasOwn(doc, column)) {
+            throw new LunoraError(
+                "VALIDATION_ERROR",
+                `cannot replay ${change.op} of "${table}" row "${change.id}": the document holds both "${source}" and "${column}", and "${column}" is declared .renamedFrom("${source}")`,
+            );
+        }
     }
 
     const columnOf = new Map(renames.map(([column, source]) => [source, column] as const));
