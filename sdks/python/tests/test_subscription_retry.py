@@ -594,7 +594,7 @@ class TestRateLimitRetry(unittest.TestCase):
                 d = client.next_subscription_retry_at()
 
                 self.assertEqual(len(errors), 1, "the refusal still reaches the subscriber")
-                self.assertEqual(errors[0].code, "TOO_MANY_REQUESTS")
+                self.assertEqual(errors[0].code, "TOO_MANY_FRAMES")
                 self.assertIsNotNone(d)
                 self.assertTrue(t0 + LIMITED["retryAfterMs"] / 1000 <= d <= t1 + LIMITED["retryAfterMs"] / 1000)
                 self.assertEqual(client.retry_due_subscriptions(d - 0.001), 0)
@@ -625,6 +625,35 @@ class TestRateLimitRetry(unittest.TestCase):
                 self.assertEqual(client.retry_due_subscriptions(time.monotonic() + FAR_FUTURE), 0)
                 self.assertEqual(len(sent), LIMITED["maxAttempts"])
                 self.assertEqual(len(errors), LIMITED["maxAttempts"] + 1, "every refusal was reported")
+
+    def test_an_app_level_rate_limit_is_not_counted_as_a_frame_refusal(self):
+        covers("subscribe_refused_for_rate_is_retried_at_the_hint")
+        for kind in ("query", "shape"):
+            with self.subTest(kind=kind):
+                client, sent, errors = _open_limited(kind)
+                refusal = LIMITED["queryAppRefusalFrame"] if kind == "query" else LIMITED["shapeAppRefusalFrame"]
+                attempts = LIMITED["maxAttempts"] + 2
+
+                for _ in range(attempts):
+                    client.handle_frame(refusal)
+                    d = client.next_subscription_retry_at()
+                    self.assertIsNotNone(d, "the app's own limiter's hint is a refresh hint, never ended by the bound")
+                    self.assertEqual(client.retry_due_subscriptions(d), 1)
+
+                self.assertEqual(sent, [_retry_frame(kind)] * attempts)
+                self.assertEqual([e.code for e in errors], ["TOO_MANY_REQUESTS"] * attempts)
+
+    def test_an_app_level_rate_limit_without_a_hint_is_reported_once(self):
+        covers("subscribe_refused_for_rate_is_retried_at_the_hint")
+        for kind in ("query", "shape"):
+            with self.subTest(kind=kind):
+                client, sent, errors = _open_limited(kind)
+                client.handle_frame(LIMITED["queryAppSeedRefusalFrame"] if kind == "query" else LIMITED["shapeAppSeedRefusalFrame"])
+
+                self.assertIsNone(client.next_subscription_retry_at(), "a hint-less refusal schedules nothing")
+                self.assertEqual(client.retry_due_subscriptions(time.monotonic() + FAR_FUTURE), 0)
+                self.assertEqual(sent, [])
+                self.assertEqual([e.code for e in errors], ["TOO_MANY_REQUESTS"])
 
     def test_a_refresh_failure_hint_is_never_bounded(self):
         covers("subscribe_refused_for_rate_is_retried_at_the_hint")

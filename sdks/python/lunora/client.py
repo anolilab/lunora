@@ -615,7 +615,7 @@ class LunoraClient:
         #: The ``time.monotonic()`` deadline of the one re-subscribe a retry hint asked for,
         #: per query or shape id. See :meth:`retry_due_subscriptions`.
         self._pending_retries: dict[str, float] = {}
-        #: Consecutive ``TOO_MANY_REQUESTS`` refusals per subscription or shape id, which bounds the retries above.
+        #: Consecutive ``TOO_MANY_FRAMES`` refusals per subscription or shape id, which bounds the retries above.
         self._rate_limit_attempts: dict[str, int] = {}
         #: Query subscription ids a reconnect has yet to re-send, in order, and the ones it
         #: has sent and not yet heard back about, each with the ``time.monotonic()`` deadline
@@ -2470,7 +2470,7 @@ class LunoraClient:
         if shape is not None:
             deferred.extend(partial(cb, error) for cb in shape.error_callbacks)
         if (sub is not None or shape is not None) and (hint := _retry_after_ms(env)) is not None:
-            if code == "TOO_MANY_REQUESTS":
+            if code == "TOO_MANY_FRAMES":
                 # A refused subscribe is not registered on the shard. It is re-sent at the hint a bounded
                 # number of times in a row; past that the refusal stays reported, as before.
                 self._rate_limit_attempts[sub_id] = self._rate_limit_attempts.get(sub_id, 0) + 1

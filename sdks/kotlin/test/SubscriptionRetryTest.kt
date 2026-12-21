@@ -194,7 +194,7 @@ private fun refusedSubscribeIsRetriedAtTheHint() {
         val t1 = System.nanoTime()
         val due = checkNotNull(client.nextSubscriptionRetryAtNanos()) { "the refusal must schedule a retry" }
 
-        check(errors.map { it.code } == listOf("TOO_MANY_REQUESTS"), "the refusal still reaches the subscriber once")
+        check(errors.map { it.code } == listOf("TOO_MANY_FRAMES"), "the refusal still reaches the subscriber once")
         check(due - (t0 + delay) >= 0 && t1 + delay - due >= 0, "the deadline is the hint from now")
         check(client.retryDueSubscriptions(due - 1_000_000L) == 0 && sent.isEmpty(), "nothing is sent before the hint has elapsed")
         check(client.retryDueSubscriptions(due) == 1, "one frame at the hint")
@@ -235,6 +235,39 @@ private fun refusedSubscribeIsRetriedAtTheHint() {
         hinted.handleFrame(Json.write(hint))
 
         check(hinted.nextSubscriptionRetryAtNanos() != null, "only a rate-limit refusal is counted")
+    }
+
+    // The app's own limiter's code on a refresh failure is a refresh-failure hint too: every one is reported
+    // and its retry is never ended by the bound.
+    for (shape in listOf(false, true)) {
+        val sent = mutableListOf<Map<String, Any?>>()
+        val errors = mutableListOf<SubscriptionError>()
+        val client = openRefusable(shape, false, sent, errors)
+        val appRefusal = Json.write(golden[if (shape) "shapeAppRefusalFrame" else "queryAppRefusalFrame"])
+
+        repeat(attempts + 2) {
+            client.handleFrame(appRefusal)
+
+            val due = checkNotNull(client.nextSubscriptionRetryAtNanos()) { "the app's own limiter's hint is never ended by the bound" }
+
+            check(client.retryDueSubscriptions(due) == 1, "and it is sent")
+        }
+
+        check(sent.size == attempts + 2, "every app-level refusal is re-sent")
+        check(errors.all { it.code == "TOO_MANY_REQUESTS" } && errors.size == attempts + 2, "and reported")
+    }
+
+    // Its seed refused by the same limiter arrives with no hint: reported once, nothing scheduled.
+    for (shape in listOf(false, true)) {
+        val sent = mutableListOf<Map<String, Any?>>()
+        val errors = mutableListOf<SubscriptionError>()
+        val client = openRefusable(shape, false, sent, errors)
+
+        client.handleFrame(Json.write(golden[if (shape) "shapeAppSeedRefusalFrame" else "queryAppSeedRefusalFrame"]))
+
+        check(client.nextSubscriptionRetryAtNanos() == null, "a hint-less refusal schedules nothing")
+        check(client.retryDueSubscriptions(System.nanoTime() + 3600 * SECOND_NANOS) == 0 && sent.isEmpty(), "nothing is re-sent")
+        check(errors.map { it.code } == listOf("TOO_MANY_REQUESTS"), "reported once")
     }
 
     // An answer to the id restarts the count.

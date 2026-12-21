@@ -22,11 +22,19 @@ describe("error catalog integrity", () => {
         expect(codes).toContain("INTERNAL");
     });
 
-    it("has one HTTP 429 rate-limit code, TOO_MANY_REQUESTS, and no RATE_LIMITED", () => {
+    it("names the app's own rate limit TOO_MANY_REQUESTS (429) and has no RATE_LIMITED", () => {
         expect.assertions(2);
 
         expect(codes).not.toContain("RATE_LIMITED");
         expect(ERROR_CATALOG.TOO_MANY_REQUESTS.status).toBe(429);
+    });
+
+    it("keeps the shard's per-socket frame refusal apart from the app's own rate limit", () => {
+        expect.assertions(2);
+
+        // A client re-sends the first after its hint (the frame never ran) and reports the second at once.
+        expect(ERROR_CATALOG.TOO_MANY_FRAMES.status).toBe(429);
+        expect(ERROR_CATALOG.TOO_MANY_FRAMES.title).not.toBe(ERROR_CATALOG.TOO_MANY_REQUESTS.title);
     });
 
     it.each(codes)("%s maps to a real HTTP status and a non-empty title", (code) => {

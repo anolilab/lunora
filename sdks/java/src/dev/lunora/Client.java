@@ -298,7 +298,7 @@ public final class Client {
     private final Map<String, Long> pendingRetries = new HashMap<>();
 
     /**
-     * Consecutive {@code TOO_MANY_REQUESTS} refusals per subscription or shape id, which bounds
+     * Consecutive {@code TOO_MANY_FRAMES} refusals per subscription or shape id, which bounds
      * {@link #pendingRetries}. Any answer to the id, an unsubscribe, a re-attach or a close
      * restarts it.
      */
@@ -2635,7 +2635,7 @@ public final class Client {
                         // in a row, then stays reported.
                         boolean exhausted = false;
 
-                        if (delay != null && "TOO_MANY_REQUESTS".equals(error.code())) {
+                        if (delay != null && "TOO_MANY_FRAMES".equals(error.code())) {
                             exhausted =
                                     rateLimitAttempts.merge(id, 1, Integer::sum)
                                             > MAX_RATE_LIMIT_RETRIES;

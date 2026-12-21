@@ -111,7 +111,7 @@ handed that refusal too; `TOO_MANY_WHISPER_TOPICS` reaches only the listeners re
 it arrives. A listener's `on_error` goes with it.
 
 A `subscribe` or `shape_subscribe` the shard refuses for sending frames faster
-than the socket's budget (`TOO_MANY_REQUESTS`, `retryAfterMs` 1000) is re-sent
+than the socket's budget (`TOO_MANY_FRAMES`, `retryAfterMs` 1000) is re-sent
 at that hint by the same `retry_due_subscriptions()` timer: a query cold, a
 shape from its checkpoint. At most 5 re-sends in a row
 (`MAX_RATE_LIMIT_RETRIES`); the refusal reaches the `on_error` handler every

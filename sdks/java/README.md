@@ -76,7 +76,7 @@ to `handleFrame` and pull `retryDueSubscriptions()` on that deadline (a retry hi
 subscription error arms the same one). Shape subscriptions all go out at once.
 
 A `subscribe` or `shape_subscribe` the shard refuses for sending frames faster
-than the socket's budget (`TOO_MANY_REQUESTS`, `retryAfterMs` 1000) is re-sent
+than the socket's budget (`TOO_MANY_FRAMES`, `retryAfterMs` 1000) is re-sent
 at that hint by the same `retryDueSubscriptions()` timer: a query cold, a shape
 from its checkpoint. At most 5 re-sends in a row
 (`Client.MAX_RATE_LIMIT_RETRIES`); the refusal reaches `onError` every time, and

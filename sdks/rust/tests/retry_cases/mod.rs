@@ -365,7 +365,7 @@ pub fn a_refused_subscribe_is_re_sent_once_at_the_hint() {
 
         assert_eq!(
             *codes.lock().expect("codes"),
-            vec![Some("TOO_MANY_REQUESTS".to_string())],
+            vec![Some("TOO_MANY_FRAMES".to_string())],
             "the refusal still reaches the handler"
         );
         assert!(t0 + delay <= d && d <= t1 + delay, "deadline is the hint from now");
@@ -403,6 +403,54 @@ pub fn the_retries_are_bounded_and_the_last_refusal_stays_reported() {
         );
         assert!(take(&sent).is_empty());
         assert_eq!(codes.lock().expect("codes").len(), attempts + 1, "every refusal was reported");
+    }
+}
+
+/// A refresh failure that carries the app's own limiter's code is a refresh-failure hint, not the shard's
+/// frame-budget refusal: every one is reported and its retry is never ended by the bound.
+pub fn an_app_level_rate_limit_is_not_counted_as_a_frame_refusal() {
+    let attempts = limited_fixture()["maxAttempts"].as_u64().expect("maxAttempts") as usize + 2;
+
+    for kind in [Kind::Query, Kind::Shape { resume: false }] {
+        let (mut client, sent, codes) = open_limited(kind);
+        let frame = match kind {
+            Kind::Query => limited_fixture()["queryAppRefusalFrame"].clone(),
+            Kind::Shape { .. } => limited_fixture()["shapeAppRefusalFrame"].clone(),
+        };
+
+        for _ in 0..attempts {
+            client.handle_frame(&wire_text(&frame)).expect("app-level refusal");
+            let d = client
+                .next_subscription_retry_at()
+                .expect("the app's own limiter's hint is never ended by the bound");
+
+            assert_eq!(client.retry_due_subscriptions(d).expect("due"), 1);
+        }
+
+        assert_eq!(take(&sent), vec![retry_frame(kind); attempts]);
+        assert_eq!(*codes.lock().expect("codes"), vec![Some("TOO_MANY_REQUESTS".to_string()); attempts]);
+    }
+}
+
+/// The app's own limiter refusing a subscription's seed arrives with no hint: it is reported once and
+/// nothing is scheduled.
+pub fn an_app_level_rate_limit_without_a_hint_is_reported_once() {
+    for kind in [Kind::Query, Kind::Shape { resume: false }] {
+        let (mut client, sent, codes) = open_limited(kind);
+        let frame = match kind {
+            Kind::Query => limited_fixture()["queryAppSeedRefusalFrame"].clone(),
+            Kind::Shape { .. } => limited_fixture()["shapeAppSeedRefusalFrame"].clone(),
+        };
+
+        client.handle_frame(&wire_text(&frame)).expect("app-level seed refusal");
+
+        assert!(client.next_subscription_retry_at().is_none(), "a hint-less refusal schedules nothing");
+        assert_eq!(
+            client.retry_due_subscriptions(Instant::now() + Duration::from_secs(3600)).expect("nothing due"),
+            0
+        );
+        assert!(take(&sent).is_empty());
+        assert_eq!(*codes.lock().expect("codes"), vec![Some("TOO_MANY_REQUESTS".to_string())]);
     }
 }
 
@@ -458,6 +506,8 @@ pub fn detaching_cancels_a_pending_shape_retry() {
 pub fn subscribe_refused_for_rate_is_retried_at_the_hint() {
     a_refused_subscribe_is_re_sent_once_at_the_hint();
     the_retries_are_bounded_and_the_last_refusal_stays_reported();
+    an_app_level_rate_limit_is_not_counted_as_a_frame_refusal();
+    an_app_level_rate_limit_without_a_hint_is_reported_once();
     a_refresh_failure_hint_is_never_bounded();
     an_answer_restarts_the_refusal_count();
     detaching_cancels_a_pending_shape_retry();

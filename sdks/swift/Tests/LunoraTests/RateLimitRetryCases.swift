@@ -89,7 +89,7 @@ extension ConformanceTests {
             let after = ProcessInfo.processInfo.systemUptime
             let due = try XCTUnwrap(client.nextSubscriptionRetryAt, "the refusal must schedule a retry")
 
-            XCTAssertEqual(errors.value.map { $0.code }, ["TOO_MANY_REQUESTS"], "the refusal still reaches the subscriber")
+            XCTAssertEqual(errors.value.map { $0.code }, ["TOO_MANY_FRAMES"], "the refusal still reaches the subscriber")
             XCTAssertTrue(before + delay <= due && due <= after + delay, "the deadline is the hint from now")
             XCTAssertEqual(client.retryDueSubscriptions(now: due - 0.001), 0)
             XCTAssertTrue(sent.value.isEmpty, "nothing is sent before the hint has elapsed")
@@ -134,6 +134,50 @@ extension ConformanceTests {
             _ = hinted.handleFrame(try frameText(try XCTUnwrap(hint["hintFrame"])))
 
             XCTAssertNotNil(hinted.nextSubscriptionRetryAt, "only a rate-limit refusal is counted")
+        }
+
+        // The app's own limiter's code on a refresh failure is a refresh-failure hint too: every one is
+        // reported and its retry is never ended by the bound.
+        for kind in [RefusedKind.query, .shape(resume: false)] {
+            let sent = Box<[[String: Any]]>([])
+            let errors = Box<[LunoraSubscriptionError]>([])
+            let client = try openRefusable(kind, sent: sent, errors: errors)
+            let appKey: String
+            switch kind {
+            case .query: appKey = "queryAppRefusalFrame"
+            case .shape: appKey = "shapeAppRefusalFrame"
+            }
+            let appRefusal = try frameText(try XCTUnwrap(golden[appKey]))
+
+            for _ in 0..<(attempts + 2) {
+                _ = client.handleFrame(appRefusal)
+
+                let due = try XCTUnwrap(client.nextSubscriptionRetryAt, "the app's own limiter's hint is never ended by the bound")
+
+                XCTAssertEqual(client.retryDueSubscriptions(now: due), 1)
+            }
+
+            XCTAssertEqual(sent.value.count, attempts + 2, "every app-level refusal is re-sent")
+            XCTAssertEqual(errors.value.map { $0.code }, Array(repeating: "TOO_MANY_REQUESTS", count: attempts + 2))
+        }
+
+        // Its seed refused by the same limiter arrives with no hint: reported once, nothing scheduled.
+        for kind in [RefusedKind.query, .shape(resume: false)] {
+            let sent = Box<[[String: Any]]>([])
+            let errors = Box<[LunoraSubscriptionError]>([])
+            let client = try openRefusable(kind, sent: sent, errors: errors)
+            let seedKey: String
+            switch kind {
+            case .query: seedKey = "queryAppSeedRefusalFrame"
+            case .shape: seedKey = "shapeAppSeedRefusalFrame"
+            }
+
+            _ = client.handleFrame(try frameText(try XCTUnwrap(golden[seedKey])))
+
+            XCTAssertNil(client.nextSubscriptionRetryAt, "a hint-less refusal schedules nothing")
+            XCTAssertEqual(client.retryDueSubscriptions(now: ProcessInfo.processInfo.systemUptime + 3600), 0)
+            XCTAssertTrue(sent.value.isEmpty)
+            XCTAssertEqual(errors.value.map { $0.code }, ["TOO_MANY_REQUESTS"])
         }
 
         // An answer to the id restarts the count.

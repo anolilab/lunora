@@ -539,7 +539,7 @@ defaults to 1 MiB and closes with `1009`, on every reconnect) must raise it.
 An authenticated socket may send `connect`, `subscribe`, `shape_subscribe` and `stream` frames at a
 sustained 50 per second, after a burst of 100 (one bucket per socket, held in memory, so a hibernation
 refills it). A frame past that is not processed: the server answers it with an `error` frame carrying
-the frame's `id` (`"connect"` for `connect`), `code: "TOO_MANY_REQUESTS"` and `error.retryAfterMs` of 1000.
+the frame's `id` (`"connect"` for `connect`), `code: "TOO_MANY_FRAMES"` and `error.retryAfterMs` of 1000.
 A refused frame changes nothing: no `ack`, no `identity`, no registered subscription or stream. A client
 that honours the hint sends the same frame again once it elapses, whatever its type: a refused `subscribe`
 or `shape_subscribe` id is re-subscribed as for a failed re-run (§5.2), a refused `stream` is started again
@@ -550,6 +550,11 @@ subscriber's `onError` fires once for a refused subscription, a refused `stream`
 subscription waiting for its re-send is not reported and counts as pending, not answered. `unsubscribe` and
 `shape_unsubscribe` are never refused. A socket holds at most 32 subscriptions and 8 streams, so a full
 re-subscribe stays within the burst.
+
+Only `TOO_MANY_FRAMES` is this refusal. `TOO_MANY_REQUESTS` on a subscription is the app's own limiter
+(`@lunora/ratelimit`) answering the query, and a client MUST NOT count it as a refused frame: the subscriber
+hears it at once, every time. A refused seed carries no `retryAfterMs`, so it is reported once and nothing is
+scheduled; a refresh failure carries one (§5.2), which schedules a re-subscribe that the five-refusal bound does not end.
 
 `subscribe.query.args` is `encodeWire(args)`. `functionPath` selects the query
 the server re-executes; `table` addresses the legacy raw-delta fan-out

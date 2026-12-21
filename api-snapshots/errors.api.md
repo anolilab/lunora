@@ -89,6 +89,10 @@ const ERROR_CATALOG: {
         readonly status: 429;
         readonly title: "Too many requests";
     };
+    readonly TOO_MANY_FRAMES: {
+        readonly status: 429;
+        readonly title: "Too many frames";
+    };
     readonly UNPROCESSABLE: {
         readonly status: 422;
         readonly title: "Unprocessable";

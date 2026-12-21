@@ -301,7 +301,7 @@ class LunoraClient {
   /// [retryDueSubscriptions], as it does for a flush's retry.
   final Map<String, int> _pendingRetries = <String, int>{};
 
-  /// Consecutive `TOO_MANY_REQUESTS` refusals per subscription or shape id, which bounds
+  /// Consecutive `TOO_MANY_FRAMES` refusals per subscription or shape id, which bounds
   /// [_pendingRetries]. Any answer to the id, an unsubscribe, a re-attach or a close restarts it.
   final Map<String, int> _rateLimitAttempts = <String, int>{};
 
@@ -2298,7 +2298,7 @@ class LunoraClient {
           if (_subscriptions.containsKey(id) || _shapeRegistry.isOpen(id)) {
             final delay = _retryHintMs(coded);
             final exhausted =
-                delay != null && error.code == 'TOO_MANY_REQUESTS' && (_rateLimitAttempts[id] = (_rateLimitAttempts[id] ?? 0) + 1) > maxRateLimitRetries;
+                delay != null && error.code == 'TOO_MANY_FRAMES' && (_rateLimitAttempts[id] = (_rateLimitAttempts[id] ?? 0) + 1) > maxRateLimitRetries;
 
             // A late frame from a detached or closed socket must not arm a retry no sender can fire.
             if (exhausted) {

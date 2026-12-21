@@ -8733,7 +8733,7 @@ abstract class ShardDO {
             this.sendSubscriptionError(
                 ws,
                 envelope.id,
-                "TOO_MANY_REQUESTS",
+                "TOO_MANY_FRAMES",
                 `this socket is sending ${envelope.type} frames faster than ${String(ShardDO.FRAME_RATE_PER_SEC)} per second; retry shortly`,
                 undefined,
                 ShardDO.FRAME_RATE_RETRY_AFTER_MS,

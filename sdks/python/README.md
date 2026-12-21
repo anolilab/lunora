@@ -106,7 +106,7 @@ arms that timer itself; a caller with its own socket feeds every frame to `handl
 and pulls `retry_due_subscriptions()` on the deadline. Shape subscriptions all go out at once.
 
 A `subscribe` or `shape_subscribe` the shard refuses for sending frames faster
-than the socket's budget (`TOO_MANY_REQUESTS`, `retryAfterMs` 1000) is re-sent
+than the socket's budget (`TOO_MANY_FRAMES`, `retryAfterMs` 1000) is re-sent
 at that hint by the same `retry_due_subscriptions()` timer: a query cold, a
 shape from its checkpoint. At most 5 re-sends in a row
 (`MAX_RATE_LIMIT_RETRIES`); the refusal reaches `on_error` every time, and the

@@ -132,7 +132,7 @@ it. An `onError` must not wait for another goroutine that closes one of the same
 that close waits for the `onError` to return.
 
 A `subscribe` or `shape_subscribe` the shard refuses for sending frames faster
-than the socket's budget (`TOO_MANY_REQUESTS`, `retryAfterMs` 1000) is re-sent
+than the socket's budget (`TOO_MANY_FRAMES`, `retryAfterMs` 1000) is re-sent
 at that hint by the same `RetryDueSubscriptions` timer: a query cold, a shape
 from its checkpoint. At most 5 re-sends in a row (`MaxRateLimitRetries`); the
 refusal reaches the error handler every time, and the one after the last re-send

@@ -263,7 +263,7 @@ const MAX_HELD_SETTLED = 100;
 const refusalOf = (message: ServerErrorMessage): { hint: unknown; rateLimited: boolean } => {
     const body = message.error as { code?: unknown; retryAfterMs?: unknown } | undefined;
 
-    return { hint: body?.retryAfterMs, rateLimited: body?.code === "TOO_MANY_REQUESTS" };
+    return { hint: body?.retryAfterMs, rateLimited: body?.code === "TOO_MANY_FRAMES" };
 };
 
 /** One stream the client has started and not seen end. */
@@ -8705,8 +8705,10 @@ class LunoraClient {
         const { id } = message;
 
         // A refused `connect` carries the `"connect"` id this client sends it under: no subscription owns it.
-        if (errorCode === "TOO_MANY_REQUESTS" && id === "connect") {
-            this.retryRefusedConnect(shardKey, refusalOf(message).hint);
+        const refusal = refusalOf(message);
+
+        if (refusal.rateLimited && id === "connect") {
+            this.retryRefusedConnect(shardKey, refusal.hint);
 
             return;
         }

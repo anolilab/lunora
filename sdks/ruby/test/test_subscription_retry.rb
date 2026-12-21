@@ -224,7 +224,7 @@ class TestSubscriptionRetry < Minitest::Test
       t1 = Lunora.monotonic_now
       due = client.next_subscription_retry_at
 
-      assert_equal ["TOO_MANY_REQUESTS"], errors.map(&:code), "the refusal still reaches the subscriber"
+      assert_equal ["TOO_MANY_FRAMES"], errors.map(&:code), "the refusal still reaches the subscriber"
       refute_nil due, "#{kind}: the refusal must schedule a retry"
       assert_operator due, :>=, t0 + (limited["retryAfterMs"] / 1000.0)
       assert_operator due, :<=, t1 + (limited["retryAfterMs"] / 1000.0)
@@ -234,6 +234,41 @@ class TestSubscriptionRetry < Minitest::Test
       assert_equal [retry_frame(kind, resume: resume)], sent
       assert_equal 0, client.retry_due_subscriptions(due + 60), "the retry fires once"
       assert_nil client.next_subscription_retry_at
+    end
+  end
+
+  # A refresh failure that carries the app's own limiter's code is a refresh-failure hint, not the
+  # shard's frame-budget refusal: every one is reported and its retry is never ended by the bound.
+  def test_an_app_level_rate_limit_is_not_counted_as_a_frame_refusal
+    ConformanceManifest.covers("subscribe_refused_for_rate_is_retried_at_the_hint")
+    attempts = limited["maxAttempts"] + 2
+    %i[query shape].each do |kind|
+      client, sent, errors = limited_client(kind)
+      frame = limited[kind == :query ? "queryAppRefusalFrame" : "shapeAppRefusalFrame"]
+
+      attempts.times do
+        client.handle_frame(JSON.generate(frame))
+        due = client.next_subscription_retry_at
+
+        refute_nil due, "#{kind}: the app's own limiter's hint is never ended by the bound"
+        assert_equal 1, client.retry_due_subscriptions(due)
+      end
+
+      assert_equal [retry_frame(kind)] * attempts, sent
+      assert_equal ["TOO_MANY_REQUESTS"] * attempts, errors.map(&:code)
+    end
+  end
+
+  def test_an_app_level_rate_limit_without_a_hint_is_reported_once
+    ConformanceManifest.covers("subscribe_refused_for_rate_is_retried_at_the_hint")
+    %i[query shape].each do |kind|
+      client, sent, errors = limited_client(kind)
+      client.handle_frame(JSON.generate(limited[kind == :query ? "queryAppSeedRefusalFrame" : "shapeAppSeedRefusalFrame"]))
+
+      assert_nil client.next_subscription_retry_at, "#{kind}: a hint-less refusal schedules nothing"
+      assert_equal 0, client.retry_due_subscriptions(Lunora.monotonic_now + 3600)
+      assert_empty sent
+      assert_equal ["TOO_MANY_REQUESTS"], errors.map(&:code)
     end
   end
 

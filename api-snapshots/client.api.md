@@ -1880,7 +1880,7 @@ const isMutationDelta: (value: unknown) => value is MutationDelta;
 
 ```ts
 const isRateLimitedError: (error: unknown) => error is Error & {
-    code: "TOO_MANY_REQUESTS";
+    code: "TOO_MANY_FRAMES" | "TOO_MANY_REQUESTS";
 };
 ```
 

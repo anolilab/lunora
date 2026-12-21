@@ -234,7 +234,7 @@ void caseSubscribeRefusedForRateIsRetriedAtTheHint() {
     final due = client.nextSubscriptionRetryAt;
 
     check(due != null, 'the refusal must schedule a retry');
-    equals(canonical(errors.map((error) => error.code).toList()), canonical(<String?>['TOO_MANY_REQUESTS']), 'the refusal still reaches the subscriber once');
+    equals(canonical(errors.map((error) => error.code).toList()), canonical(<String?>['TOO_MANY_FRAMES']), 'the refusal still reaches the subscriber once');
     check(due != null && due >= before + delay && due <= after + delay, 'the deadline is the hint from now');
     equals(client.retryDueSubscriptions(nowMs: (due ?? 0) - 1), 0, 'not before the hint');
     equals(sent.length, 0, 'nothing is sent before the hint has elapsed');
@@ -277,6 +277,41 @@ void caseSubscribeRefusedForRateIsRetriedAtTheHint() {
     hinted.handleFrame(jsonEncode(_retryGoldens()['hintFrame']));
 
     check(hinted.nextSubscriptionRetryAt != null, 'only a rate-limit refusal is counted');
+  }
+
+  // The app's own limiter's code on a refresh failure is a refresh-failure hint too: every one is reported
+  // and its retry is never ended by the bound.
+  for (final shape in <bool>[false, true]) {
+    final sent = <Map<String, Object?>>[];
+    final errors = <LunoraSubscriptionError>[];
+    final client = _openRefusable(shape: shape, resume: false, sent: sent, errors: errors);
+    final appRefusal = jsonEncode(golden[shape ? 'shapeAppRefusalFrame' : 'queryAppRefusalFrame']);
+
+    for (var attempt = 0; attempt < attempts + 2; attempt++) {
+      client.handleFrame(appRefusal);
+
+      final due = client.nextSubscriptionRetryAt;
+
+      check(due != null, "the app's own limiter's hint is never ended by the bound");
+      equals(client.retryDueSubscriptions(nowMs: due), 1, 'and it is sent');
+    }
+
+    equals(sent.length, attempts + 2, 'every app-level refusal is re-sent');
+    equals(canonical(errors.map((error) => error.code).toList()), canonical(List<String?>.filled(attempts + 2, 'TOO_MANY_REQUESTS')), 'and reported');
+  }
+
+  // Its seed refused by the same limiter arrives with no hint: reported once, nothing scheduled.
+  for (final shape in <bool>[false, true]) {
+    final sent = <Map<String, Object?>>[];
+    final errors = <LunoraSubscriptionError>[];
+    final client = _openRefusable(shape: shape, resume: false, sent: sent, errors: errors);
+
+    client.handleFrame(jsonEncode(golden[shape ? 'shapeAppSeedRefusalFrame' : 'queryAppSeedRefusalFrame']));
+
+    equals(client.nextSubscriptionRetryAt, null, 'a hint-less refusal schedules nothing');
+    equals(client.retryDueSubscriptions(nowMs: client.retryClockMs + 3600000), 0, 'nothing is re-sent');
+    equals(sent.length, 0, 'and nothing was sent');
+    equals(canonical(errors.map((error) => error.code).toList()), canonical(<String?>['TOO_MANY_REQUESTS']), 'reported once');
   }
 
   // An answer to the id restarts the count.

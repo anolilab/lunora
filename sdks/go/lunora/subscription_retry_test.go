@@ -560,7 +560,7 @@ func TestRefusedSubscribeIsRetriedAtTheHint(t *testing.T) {
 			t.Fatalf("%v: the refusal must schedule a retry", probe)
 		}
 
-		if len(errs) != 1 || errs[0].Code != "TOO_MANY_REQUESTS" {
+		if len(errs) != 1 || errs[0].Code != "TOO_MANY_FRAMES" {
 			t.Fatalf("%v: the refusal must still reach the subscriber once, got %v", probe, errs)
 		}
 
@@ -586,6 +586,89 @@ func TestRefusedSubscribeIsRetriedAtTheHint(t *testing.T) {
 
 		if _, ok := client.NextSubscriptionRetryAt(); ok {
 			t.Fatalf("%v: nothing may remain pending once it has fired", probe)
+		}
+	}
+}
+
+// An app-level TOO_MANY_REQUESTS (a refresh failure that carries the app's own limiter's code) is a
+// refresh-failure hint, not the shard's frame-budget refusal: it is reported every time and its retry
+// is never ended by the bound.
+func TestAppLevelRateLimitIsNotCountedAsAFrameRefusal(t *testing.T) {
+	covers("subscribe_refused_for_rate_is_retried_at_the_hint")
+
+	golden := rateLimitFixture(t)
+	attempts := int(golden["maxAttempts"].(float64)) + 2
+
+	for _, kind := range []string{"query", "shape"} {
+		var (
+			sent []map[string]any
+			errs []SubscriptionError
+		)
+
+		client := openLimited(t, kind, false, &sent, &errs)
+		_, retry := limitedFrames(golden, kind, false)
+		refusal := golden["queryAppRefusalFrame"]
+
+		if kind == "shape" {
+			refusal = golden["shapeAppRefusalFrame"]
+		}
+
+		for range attempts {
+			feedFrame(t, client, refusal)
+
+			due, ok := client.NextSubscriptionRetryAt()
+			if !ok {
+				t.Fatalf("%s: an app-level refusal's hint must always schedule a retry", kind)
+			}
+
+			if n, err := client.RetryDueSubscriptions(due); err != nil || n != 1 {
+				t.Fatalf("%s: n=%d err=%v", kind, n, err)
+			}
+		}
+
+		if len(sent) != attempts || !reflect.DeepEqual(normalise(t, sent[attempts-1]), normalise(t, retry)) {
+			t.Fatalf("%s: sent %d frames, want %d re-sends of %v", kind, len(sent), attempts, retry)
+		}
+
+		if len(errs) != attempts {
+			t.Fatalf("%s: reported %d times, want %d", kind, len(errs), attempts)
+		}
+
+		for _, err := range errs {
+			if err.Code != "TOO_MANY_REQUESTS" {
+				t.Fatalf("%s: error code = %q, want TOO_MANY_REQUESTS", kind, err.Code)
+			}
+		}
+	}
+}
+
+// The app's own limiter refusing a subscription's seed arrives with no hint: it is reported once and
+// nothing is scheduled.
+func TestAppLevelRateLimitWithoutAHintIsReportedOnce(t *testing.T) {
+	covers("subscribe_refused_for_rate_is_retried_at_the_hint")
+
+	golden := rateLimitFixture(t)
+
+	for _, probe := range []struct{ kind, key string }{{"query", "queryAppSeedRefusalFrame"}, {"shape", "shapeAppSeedRefusalFrame"}} {
+		var (
+			sent []map[string]any
+			errs []SubscriptionError
+		)
+
+		client := openLimited(t, probe.kind, false, &sent, &errs)
+
+		feedFrame(t, client, golden[probe.key])
+
+		if _, ok := client.NextSubscriptionRetryAt(); ok {
+			t.Fatalf("%s: a hint-less refusal must schedule nothing", probe.kind)
+		}
+
+		if n, _ := client.RetryDueSubscriptions(time.Now().Add(time.Hour)); n != 0 || len(sent) != 0 {
+			t.Fatalf("%s: n=%d sent=%d, want nothing re-sent", probe.kind, n, len(sent))
+		}
+
+		if len(errs) != 1 || errs[0].Code != "TOO_MANY_REQUESTS" {
+			t.Fatalf("%s: reported %v, want TOO_MANY_REQUESTS once", probe.kind, errs)
 		}
 	}
 }
