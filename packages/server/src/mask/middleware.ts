@@ -320,12 +320,16 @@ const applyStrategy = <Context>(strategy: MaskColumns<Context>[string], value: u
 const maskRow = <Context>(row: Record<string, unknown>, columns: MaskColumns<Context>, base: MaskContext<Context>): Record<string, unknown> => {
     const out = { ...row };
 
-    for (const [column, strategy] of Object.entries(columns)) {
+    // `Object.keys` rather than `Object.entries`: no `[column, strategy]` pair is allocated per column per row.
+    for (const column of Object.keys(columns)) {
         if (!(column in out)) {
             continue;
         }
 
-        out[column] = applyStrategy(strategy, row[column], { ...base, column, row });
+        const strategy = columns[column] as MaskColumns<Context>[string];
+
+        // `"redact"` and `"hash"` never read the context, so only a custom `MaskFn` pays for building one.
+        out[column] = applyStrategy(strategy, row[column], typeof strategy === "function" ? { ...base, column, row } : base);
     }
 
     return out;

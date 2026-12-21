@@ -3821,6 +3821,14 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
     };
 
     /**
+     * The D1 writer's batch delete carries no `hard` flag, and `hard` changes a
+     * delete once any table is `.softDelete()`: the row itself, or a holder its
+     * cascade or restrict check reaches. Such a hard delete keeps the per-row path,
+     * which carries the flag.
+     */
+    const batchDropsHard = (hard: boolean | undefined): boolean => hard === true && softDeleteFields.size > 0;
+
+    /**
      * Delete `.global()` rows by id straight on the D1 writer, skipping the
      * shard-local probe. These deletes return before `onWrite`, so they charge
      * the meter here: a row and no bytes each, as `onWrite` charges a local
@@ -3832,7 +3840,8 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
      * `delete` leaves it undefined; anything that knows the table pins it, since
      * an unpinned D1 delete resolves the id across every `.global()` table.
      * `batched` sends the ids through the D1 writer's own batch delete if it
-     * has one; its caller has already held them to its batch cap.
+     * has one and it can carry the delete (see `batchDropsHard`); its caller has
+     * already held them to its batch cap.
      */
     const deleteGlobalByIds = async (
         global: DatabaseWriterLike,
@@ -3853,7 +3862,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 : await globalCascadeEffects(global, expectedTable, ids, { announced: new Set(), expanded: new Set() }, deleteOptions?.hard === true);
 
         try {
-            if (batched && global.deleteMany !== undefined) {
+            if (batched && global.deleteMany !== undefined && !batchDropsHard(deleteOptions?.hard)) {
                 const announced = new Set<string>();
 
                 try {
@@ -4450,6 +4459,21 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // A global table's ids never live in this DO, so they skip the local probe
             // and go straight to the D1 writer; shard-local tables keep the pinned path.
             const global = globalWriterFor(tableName, "deleteAll");
+            // A global page is one batched delete; the writer falls back to per-row deletes itself where a table's
+            // triggers, cascades or companions need them, and `deleteGlobalByIds` keeps a `hard` erase per-row
+            // wherever the flag matters.
+            const erasePage = async (ids: ReadonlyArray<string>): Promise<void> => {
+                if (global !== undefined) {
+                    await deleteGlobalByIds(global, tableName, ids, deleteOptions, true);
+
+                    return;
+                }
+
+                for (const id of ids) {
+                    // eslint-disable-next-line no-await-in-loop -- sequential by design: each row reuses the full delete pipeline (triggers, cascades, CDC, broadcast)
+                    await writer.delete(tableName, id, deleteOptions);
+                }
+            };
             let deleted = 0;
 
             // Resolve-then-delete in chunks until the table is empty. Deliberately
@@ -4474,11 +4498,9 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                     break;
                 }
 
-                for (const id of ids) {
-                    // eslint-disable-next-line no-await-in-loop -- sequential by design: each row reuses the full delete pipeline (triggers, cascades, CDC, broadcast)
-                    await (global === undefined ? writer.delete(tableName, id, deleteOptions) : deleteGlobalByIds(global, tableName, [id], deleteOptions));
-                    deleted += 1;
-                }
+                // eslint-disable-next-line no-await-in-loop -- one page of ids at a time, as the read above
+                await erasePage(ids);
+                deleted += ids.length;
 
                 // A short page means the table is drained. A hard erase pages with
                 // `includeDeleted` so rows soft-deleted earlier are erased too; the soft
