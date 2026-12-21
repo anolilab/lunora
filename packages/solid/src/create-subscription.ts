@@ -1,10 +1,10 @@
 import type { ArgsOf, FunctionReference, ReturnOf } from "@lunora/client";
+import type { QuerySource, QueryValue } from "@lunora/client/query";
 import { createQuerySubscription } from "@lunora/client/query";
 import { getCatalogEntry, LunoraError } from "@lunora/errors";
 import type { Accessor } from "solid-js";
 import { createSignal } from "solid-js";
 
-import type { QuerySource, QueryValue } from "../../../shared/local-source";
 import { useLunora } from "./context";
 import type { CreateQuerySourceOptions } from "./create-query";
 import { trackedArgsEffect } from "./reactive-args";

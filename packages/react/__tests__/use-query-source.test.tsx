@@ -1,4 +1,5 @@
 import type { FunctionReference } from "@lunora/client";
+import type { QuerySource } from "@lunora/client/query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { startTransition, StrictMode, useDeferredValue } from "react";
@@ -6,7 +7,6 @@ import { hydrateRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
-import type { QuerySource } from "../../../shared/local-source";
 import { LunoraProvider } from "../src/lunora-provider";
 import useQuery from "../src/use-query";
 import { createReplicaMock } from "./mock-replica-client";
@@ -169,6 +169,8 @@ describe("useQuery source", () => {
             act(() => {
                 mock.replica.setRows("todos:list", LOCAL_ROWS);
             });
+
+            expect(text()).toBe(JSON.stringify(LOCAL_ROWS));
 
             // The network read is off: only the subscription that feeds the replica is open, and it opted in.
             expect(mock.query).not.toHaveBeenCalled();
@@ -467,6 +469,8 @@ describe("useQuery source", () => {
                 [LIST_TWO, undefined],
             ]);
             expect(mock.replica.optIns.map((entry) => entry.active)).toStrictEqual([false, false, false, true]);
+            // The rows are read for the query that is mirrored now, not for the first args or shard.
+            expect(mock.localRows).toHaveBeenLastCalledWith(LIST, LIST_TWO, undefined);
         });
 
         it("reports a refusal to the onError of the render that changed the args, not the first one", () => {

@@ -1,7 +1,8 @@
+import type { LunoraClient } from "../index";
+
 /**
  * The one definition of a query hook's `source` option, shared by every framework
- * adapter (`@lunora/react`, `@lunora/vue`, `@lunora/solid`, `@lunora/svelte`, and the
- * local replica's own table naming in `@lunora/replica`).
+ * adapter (`@lunora/react`, `@lunora/vue`, `@lunora/solid` and `@lunora/svelte`).
  *
  * `"network"` is the default and never touches this file's runtime: a hook only
  * builds a {@link createLocalRows} store when the caller asked for `"local"` or
@@ -16,12 +17,9 @@
  * what the hook returns: `"local"` never returns the network value, `"local-then-network"`
  * returns the local rows until the network value arrives, and from then on the network value.
  *
- * Like the repo's other `shared/` helpers this is deliberately **not** a package:
- * consumers import it by relative path and the bundler inlines it. It stays
- * zero-dependency, which is why the `@lunora/client` surface it needs is mirrored
- * structurally below and `@lunora/replica` is never imported (an optional peer of the
- * client, absent from most apps). Consumers must drop `outDir`/`rootDir` from their
- * `tsconfig.json` (TS6059 for this out-of-package file under `tsc --noEmit`).
+ * It never imports `@lunora/replica` (an optional peer of the client, absent from most apps): a
+ * client built without a `localReplica` option (every server render, most apps) has local methods that
+ * throw, and the read below turns that into "no rows".
  */
 
 /** Where a query hook reads its value from. */
@@ -54,26 +52,13 @@ type LocalRow<R> = { [K in keyof R]: LocalValue<R[K]> };
  * one-row table, and anything else (a scalar, `null`, an array of scalars) as an empty one. Rows the server
  * sent without a primary key are stored under a derived `id`.
  */
-type LocalRowsOf<T> = T extends readonly (infer R)[] ? (R extends object ? LocalRow<R>[] : never[]) : T extends object ? LocalRow<T>[] : never[];
+type LocalRowsOf<T> = T extends ReadonlyArray<infer R> ? (R extends object ? LocalRow<R>[] : never[]) : T extends object ? LocalRow<T>[] : never[];
 
 /** What a query hook returns for `source` `S`, given the network value `T` (`undefined` while nothing is known yet). */
 type QueryValue<T, S extends QuerySource> = S extends "network" ? T : S extends "local" ? LocalRowsOf<T> : T | LocalRowsOf<T>;
 
-/**
- * The slice of `LunoraClient` a local read needs. Structural, so a client the app built without a
- * `localReplica` (every server render, most apps) still fits: its two local methods throw and the
- * read below turns that into "no rows".
- */
-interface LocalSourceClient {
-    localRows: (functionRef: { __lunoraRef: string }, args: Record<string, unknown>, shardKey?: string) => unknown[] | undefined;
-    subscribe: (
-        functionRef: { __lunoraRef: string },
-        args: Record<string, unknown>,
-        callback: (data: unknown) => void,
-        options?: { mirror?: boolean; shardKey?: string },
-    ) => () => void;
-    subscribeLocal: (listener: () => void) => () => void;
-}
+/** The slice of {@link LunoraClient} a local read needs. */
+type LocalSourceClient = Pick<LunoraClient, "localRows" | "subscribe" | "subscribeLocal">;
 
 /** What the binding for a query hands the replica: the query, and who to tell when the replica refuses it. */
 interface LocalQuery {
@@ -92,9 +77,6 @@ interface LocalRowsStore {
     subscribe: (listener: () => void) => () => void;
 }
 
-/** The replica's table for a function: `todos:list` is `fn_todos_list`. */
-const localTableName = (functionRef: string): string => `fn_${functionRef.replaceAll(/[/:.]/g, "_")}`;
-
 const noop = (): void => {};
 
 /** What a hook that does not read locally binds to, so its hooks stay unconditional. */
@@ -108,7 +90,7 @@ const resolveSourceValue = <N, L>(source: QuerySource, network: N | undefined, l
     source !== "local" && (source === "network" || network !== undefined) ? network : local;
 
 /**
- * "Cannot know" is `undefined`, never an empty list: the replica is still opening, the identity is not known, the
+ * Reads the mirrored rows. "Cannot know" is `undefined`, never an empty list: the replica is still opening, the identity is not known, the
  * table is not created yet, it holds only another query's rows (another argument set or shard of the function), or the
  * client has no `localReplica`. A real "no rows" is the empty array.
  */
@@ -141,7 +123,7 @@ const openMirror = (client: LocalSourceClient, query: LocalQuery, onChange: () =
     }
 };
 
-// Not generic: `<R>(…) =>` is read as JSX by the React build's Babel pass over this file. Callers type the rows they bind.
+// Not generic: callers type the rows they bind.
 const createLocalRows = (client: LocalSourceClient, query: LocalQuery): LocalRowsStore => {
     let rows: unknown[] | undefined;
     let fresh = false;
@@ -172,7 +154,7 @@ const createLocalRows = (client: LocalSourceClient, query: LocalQuery): LocalRow
 };
 
 /**
- * {@link createLocalRows} for a framework that holds its own state: calls `onRows` now and after every change; returns the
+ * The store of {@link createLocalRows} for a framework that holds its own state: calls `onRows` now and after every change; returns the
  * teardown. `"skip"` args read nothing: `onRows(undefined)` and no opt-in.
  */
 const watchLocalRows = (
@@ -198,4 +180,4 @@ const watchLocalRows = (
 };
 
 export type { LocalQuery, LocalRow, LocalRowsOf, LocalRowsStore, LocalSourceClient, LocalValue, QuerySource, QueryValue };
-export { createLocalRows, INERT_LOCAL_ROWS, localTableName, resolveSourceValue, watchLocalRows };
+export { createLocalRows, INERT_LOCAL_ROWS, resolveSourceValue, watchLocalRows };

@@ -1,8 +1,7 @@
 import { LocalMirror } from "../local-mirror";
 import { createMirrorFrameSink } from "../subscribe-mirror";
-import type { PartitionEraser } from "./client-replica";
 import { ClientReplica } from "./client-replica";
-import type { ByteStore, ReplicaOpenOptions, ReplicaSession, ReplicaStorage, SnapshotDatabase, SnapshotEngine } from "./types";
+import type { ByteStore, PartitionEraser, ReplicaOpenOptions, ReplicaSession, ReplicaStorage, SnapshotDatabase, SnapshotEngine } from "./types";
 
 /** File name of an identity's partition. `encodeURIComponent` keeps it valid on a file system and in OPFS. */
 const partitionName = (identity: string | null): string => `lunora-replica-${identity === null ? "anon" : `u-${encodeURIComponent(identity)}`}.sqlite`;
@@ -13,6 +12,9 @@ const partitionName = (identity: string | null): string => `lunora-replica-${ide
  * Its presence is the whole record, never its content: a marker that is unreadable as a database, or any other bytes, still owes the erase.
  */
 const RETIRED_MARK = new Uint8Array([1]);
+
+/** The name of the marker that says the erase of the partition `name` is unfinished. */
+const retirementMarkerOf = (name: string): string => `${name}.retired`;
 
 /**
  * Open the engine on what the store holds, or on nothing when there is no file or
@@ -76,7 +78,7 @@ const createSnapshotStorage = (options: { engine: SnapshotEngine; store: ByteSto
      */
     const eraserOf = (identity: string | null, settle?: () => Promise<void>): PartitionEraser => {
         const name = partitionName(identity);
-        const retired = `${name}.retired`;
+        const retired = retirementMarkerOf(name);
         const unfinished = settle === undefined ? owed.get(name) : undefined;
 
         // A retry goes on with the eraser that failed: it knows its marker was down, and that a gone marker means another
@@ -136,7 +138,7 @@ const createSnapshotStorage = (options: { engine: SnapshotEngine; store: ByteSto
 
     const open = async (identity: string | null, openOptions: ReplicaOpenOptions = {}): Promise<ReplicaSession> => {
         const name = partitionName(identity);
-        const retired = `${name}.retired`;
+        const retired = retirementMarkerOf(name);
 
         // An erase that failed in this page is run again, whatever the store holds: it may have failed to leave a marker too.
         await owed.get(name)?.erase();

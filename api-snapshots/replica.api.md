@@ -143,6 +143,16 @@ _Tagged `@experimental` — signature not tracked; churn here does not fail the 
 
 _Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
 
+### `MirrorFrameSink` (interface)
+
+```ts
+interface MirrorFrameSink {
+    apply: (data: unknown) => void;
+    clear: () => void;
+    dispose: () => void;
+}
+```
+
 ### `MirrorTableDef` (interface)
 
 _Tagged `@experimental` — signature not tracked; churn here does not fail the gate._

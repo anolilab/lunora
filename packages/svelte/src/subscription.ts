@@ -1,11 +1,11 @@
 import type { ArgsOf, FunctionReference, LunoraClient, ReturnOf, SubscriptionErrorCallback, Unsubscribe } from "@lunora/client";
+import type { QuerySource, QueryValue } from "@lunora/client/query";
 import { createQuerySubscription } from "@lunora/client/query";
 import { getCatalogEntry, LunoraError } from "@lunora/errors";
 import type { Readable } from "svelte/store";
 import { readable, writable } from "svelte/store";
 
 import { isBrowser } from "../../../shared/is-browser";
-import type { QuerySource, QueryValue } from "../../../shared/local-source";
 import { getLunoraClient } from "./context";
 import { isFunctionReference } from "./is-function-reference";
 import type { ReactiveArgs } from "./query";

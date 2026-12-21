@@ -1,10 +1,9 @@
 /**
- * Internal IndexedDB plumbing shared by the two durable adapters in this package
- * — the offline-mutation outbox (`./persistence`) and the read cache
- * (`./query-cache`). The two keep SEPARATE databases (their schemas evolve
- * independently — see the `VersionError` note in `./query-cache`); only the
- * request/transaction plumbing is shared here so the non-trivial
- * complete/error/abort handling can't drift between the two copies.
+ * IndexedDB plumbing shared by every durable adapter: `@lunora/client`'s offline-mutation outbox
+ * (`persistence.ts`) and read cache (`query-cache.ts`), and `@lunora/replica`'s IndexedDB byte store. Each keeps
+ * its OWN database (their schemas evolve independently — see the `VersionError` note in `query-cache.ts`); only the
+ * request/transaction plumbing is shared here so the non-trivial complete/error/abort handling can't drift between
+ * the copies. Like the repo's other `shared/` helpers it is bundler-inlined and zero-dependency.
  */
 
 /** Promisify an `IDBRequest`. */

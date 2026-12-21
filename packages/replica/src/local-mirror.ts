@@ -412,6 +412,41 @@ class LocalMirror {
         this.#notifyChange("diff");
     }
 
+    /**
+     * The primary keys `table` holds now, as strings, or none when the table does not exist yet. A table whose persisted
+     * shape no longer fits this build (it lacks the primary-key column, or its keys cannot be read) is dropped and answers
+     * none: its rows cannot be told apart by key, and the next frame creates it again.
+     */
+    public persistedKeysOf(table: string): string[] {
+        if (!this.#tableExists(table)) {
+            return [];
+        }
+
+        const pk = this.primaryKeyOf(table);
+        // SQLite folds the case of a column name, as it does a table's.
+        const wanted = pk.toLowerCase();
+
+        if (!this.#db.query<{ name: string }>(`SELECT name FROM pragma_table_info(?)`, [table]).some((column) => column.name.toLowerCase() === wanted)) {
+            this.dropTable(table);
+
+            return [];
+        }
+
+        try {
+            return this.#db.query<{ pk: unknown }>(`SELECT ${escapeIdentifier_(pk)} AS pk FROM ${escapeIdentifier_(table)}`).map((row) => String(row.pk));
+        } catch {
+            // Damaged pages, or a column a build declares differently: fail closed to an empty table rebuilt from the next
+            // frame, rather than a replica that cannot open on every reload.
+            this.dropTable(table);
+
+            return [];
+        }
+    }
+
+    #tableExists(table: string): boolean {
+        return this.#db.query<{ name: string }>(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`, [table]).length > 0;
+    }
+
     /** Bump {@link LocalMirror.version} and notify `onChange` subscribers (e.g. React hook subscriptions). */
     #notifyChange(reason: MirrorChangeReason): void {
         this.#version += 1;
@@ -623,10 +658,7 @@ class LocalMirror {
         const requiredColumns = LocalMirror.#collectDiffColumns(diff, pk);
         const affinities = LocalMirror.#inferColumnAffinities(diff, pk, requiredColumns);
 
-        // Check if the table already exists
-        const existing = this.#db.query<{ name: string }>(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`, [diff.table]);
-
-        if (existing.length === 0) {
+        if (!this.#tableExists(diff.table)) {
             // Create the table with all required columns. The pk's numeric
             // affinity is declared `INT`, not `INTEGER`: a column typed
             // exactly `INTEGER PRIMARY KEY` becomes SQLite's rowid alias,

@@ -2787,6 +2787,34 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
+### `INERT_LOCAL_ROWS` (const)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `LocalQuery` (interface)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `LocalRow` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `LocalRowsOf` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `LocalRowsStore` (interface)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `LocalSourceClient` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `LocalValue` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
 ### `LunoraQueryKey` (type)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
@@ -2799,11 +2827,19 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
+### `QuerySource` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
 ### `QuerySubscriptionOptions` (interface)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `QuerySubscriptionSinks` (interface)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `QueryValue` (type)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
@@ -2831,6 +2867,10 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
+### `createLocalRows` (const)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
 ### `createQuerySubscription` (const)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
@@ -2847,7 +2887,15 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
+### `resolveSourceValue` (const)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
 ### `toSubscriptionError` (const)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `watchLocalRows` (const)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 

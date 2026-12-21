@@ -192,8 +192,8 @@ receives, and **one tab writes it back**:
 
 - With `crossTabSync: true`, the cross-tab leader is the writer and the other tabs read their own copy. A
   follower holds only the queries the leader also holds, because it learns them from the leader.
-- A tab learns the role at its next frame: a tab that becomes the leader starts writing then, and a tab that
-  stops leading stops.
+- A tab that becomes the leader starts writing at its next frame. A tab that stops leading stops before its
+  next write, with no frame needed.
 - Without `crossTabSync`, every tab is a writer; the last write wins.
 - Every write persists the whole database, coalesced to one write per burst of changes.
 

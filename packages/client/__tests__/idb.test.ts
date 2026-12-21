@@ -1,7 +1,7 @@
 import { IDBFactory } from "fake-indexeddb";
 import { describe, expect, it } from "vitest";
 
-import { createDatabaseOpener } from "../src/idb-utility";
+import { createDatabaseOpener } from "../../../shared/idb";
 
 /** An `IDBFactory` whose first `open` fails with an `error` event; later opens delegate to a real one. */
 const flakyFactory = (failures: number): IDBFactory => {

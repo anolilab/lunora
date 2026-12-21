@@ -1,10 +1,10 @@
 import type { FunctionReference, LunoraClient } from "@lunora/client";
+import { resolveSourceValue, watchLocalRows } from "@lunora/client/query";
 import { stableWireKey } from "@lunora/wire";
 import type { MaybeRefOrGetter, Ref } from "vue";
 import { computed, shallowRef, toValue, watch } from "vue";
 
 import { isBrowser } from "../../../shared/is-browser";
-import { resolveSourceValue, watchLocalRows } from "../../../shared/local-source";
 import type { UseQuerySourceOptions } from "./types";
 
 /**

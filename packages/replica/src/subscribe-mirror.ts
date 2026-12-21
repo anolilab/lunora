@@ -1,17 +1,12 @@
 import { stableWireKey } from "@lunora/wire";
 
-import { localTableName } from "../../../shared/local-source";
-import { escapeIdentifier } from "./diff-applier";
 import type { LocalMirror } from "./local-mirror";
 import type { RowChange } from "./table-diff";
 
 // ── Helpers ──────────────────────────────────────────────────────────────
 
-/**
- * Derive a table name from a Lunora function ref (e.g. `"todos/list"` → `"fn_todos_list"`). One definition with the
- * framework hooks' `source` option, which read that table by name, so the two cannot drift.
- */
-const deriveTableName: (functionRef: string) => string = localTableName;
+/** Derive a table name from a Lunora function ref (e.g. `"todos/list"` → `"fn_todos_list"`). */
+const deriveTableName = (functionRef: string): string => `fn_${functionRef.replaceAll(/[/:.]/g, "_")}`;
 
 /** Normalise the server response into an array of row-like objects. */
 const asRowArray = (data: unknown): unknown[] => {
@@ -41,6 +36,16 @@ export interface SubscriptionClient {
     ) => () => void;
 }
 
+/** The write side of one mirrored query: see {@link createMirrorFrameSink}. */
+interface MirrorFrameSink {
+    /** Applies one full result frame. */
+    apply: (data: unknown) => void;
+    /** The server's value was withdrawn: every row of the table goes, un-keyed ones included. */
+    clear: () => void;
+    /** The query stops. */
+    dispose: () => void;
+}
+
 /** How many undisposed sinks write each table of a mirror. */
 interface TableSinks {
     live: number;
@@ -54,45 +59,10 @@ const sinksByMirror = new WeakMap<LocalMirror, Map<string, TableSinks>>();
  * The primary keys a persisted table already holds, mapped to an encoding no real
  * row ever produces, so the first frame treats each as "present, content unknown":
  * every row it carries is upserted and every key it lacks is deleted. A table that
- * does not exist yet seeds nothing, and neither does one without the primary-key
- * column (a build that renamed it without bumping the app's `version`), or whose
- * keys cannot be read: its rows cannot be told apart by key, so it is dropped and
- * the first frame creates it again.
+ * does not exist yet seeds nothing, and neither does one the mirror found unfit
+ * (see `LocalMirror.persistedKeysOf`): the first frame creates it again.
  */
-const seedKnown = (mirror: LocalMirror, table: string, pk: string): Map<string, string> => {
-    const known = new Map<string, string>();
-
-    if (mirror.query(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`, [table]).length === 0) {
-        return known;
-    }
-
-    // SQLite folds the case of a column name, as it does a table's.
-    const wanted = pk.toLowerCase();
-
-    if (!mirror.query<{ name: string }>(`SELECT name FROM pragma_table_info(?)`, [table]).some((column) => column.name.toLowerCase() === wanted)) {
-        mirror.dropTable(table);
-
-        return known;
-    }
-
-    let rows: Record<string, unknown>[];
-
-    try {
-        rows = mirror.query(`SELECT ${escapeIdentifier(pk)} AS pk FROM ${escapeIdentifier(table)}`);
-    } catch {
-        // The keys cannot be read (damaged pages, a column a build declares differently): fail closed to an empty table
-        // rebuilt from the next frame, rather than a replica that cannot open on every reload.
-        mirror.dropTable(table);
-
-        return known;
-    }
-
-    for (const row of rows) {
-        known.set(String(row.pk), "");
-    }
-
-    return known;
-};
+const seedKnown = (mirror: LocalMirror, table: string): Map<string, string> => new Map(mirror.persistedKeysOf(table).map((key) => [key, ""]));
 
 /**
  * The write side of {@link subscribeToMirror}: applies one full result frame of
@@ -107,12 +77,21 @@ const seedKnown = (mirror: LocalMirror, table: string, pk: string): Map<string, 
  * would sit in the file for good. The seed belongs to the table: it is read when no
  * sink of the table is live, taken by the first sink that applies a frame, and
  * dropped with the last sink, because rows a live sink wrote are not a file's.
+ *
+ * Rows are keyed by the table's primary key (`id` unless the table was
+ * registered with another `primaryKey`). A row without one still lands — the
+ * apply path derives a key from the ROW's own content — but it cannot be
+ * diffed: it is re-emitted on every frame, and only keyed rows are recorded for
+ * the delete pass. Repeating an identical frame is therefore a no-op upsert, but
+ * each distinct content the un-keyed row holds while one sink is live leaves a row
+ * behind until the sink is reopened (the seed reads a reopened file's derived
+ * `row-<hash>` keys, so its first frame deletes them) or `clear` removes the whole
+ * table. **Mirror a query that selects the primary key.** An un-keyed shape (an
+ * aggregate, or a projection that drops `id`) is supported only so that one such
+ * row cannot take the rest of the frame down with it.
  * @experimental
  */
-const createMirrorFrameSink = (
-    mirror: LocalMirror,
-    functionRef: { __lunoraRef: string },
-): { apply: (data: unknown) => void; clear: () => void; dispose: () => void } => {
+const createMirrorFrameSink = (mirror: LocalMirror, functionRef: { __lunoraRef: string }): MirrorFrameSink => {
     // Derive a table name from the function path (e.g. "todos/list" → "fn_todos_list")
     const tableName = deriveTableName(functionRef.__lunoraRef);
 
@@ -134,7 +113,7 @@ const createMirrorFrameSink = (
 
     // Before the sink is counted: a read that throws leaves nothing registered.
     if (shared.live === 0) {
-        shared.seed = seedKnown(mirror, tableName, pk);
+        shared.seed = seedKnown(mirror, tableName);
     }
 
     shared.live += 1;
@@ -211,7 +190,8 @@ const createMirrorFrameSink = (
                 // back the whole frame, every well-keyed row in it included,
                 // and (since `known` only advances after a successful apply)
                 // permanently emptied the mirror table. Content-derived means
-                // the re-emission upserts onto the same row; see the docblock
+                // the re-emission upserts onto the same row; see the docblock of
+                // `createMirrorFrameSink`
                 // for what it still cannot reconcile.
                 unkeyed.push({ type: "insert", data: record });
 
@@ -276,7 +256,7 @@ const createMirrorFrameSink = (
     // Every row of the table, whatever wrote it: `known` cannot name an un-keyed row (its key is derived from its
     // content), so a withdrawal that only replayed an empty frame would leave it behind.
     const clear = (): void => {
-        const present = [...seedKnown(mirror, tableName, pk).keys()];
+        const present = mirror.persistedKeysOf(tableName);
         const previous = known;
 
         clearGeneration += 1;
@@ -336,17 +316,6 @@ const createMirrorFrameSink = (
  * applies no diff — no event-log entry, no `version` bump, no re-query for the
  * hooks subscribed to the mirror.
  *
- * Rows are keyed by the table's primary key (`id` unless the table was
- * registered with another `primaryKey`). A row without one still lands — the
- * apply path derives a key from the ROW's own content — but it cannot be
- * diffed: it is re-emitted on every frame, and it is never reconciled on
- * removal because only keyed rows are recorded for the delete pass. Repeating an
- * identical frame is therefore a no-op upsert, but each distinct content the
- * un-keyed row ever holds leaves a row behind for the life of the mirror.
- * **Mirror a query that selects the primary key.** An un-keyed shape (an
- * aggregate, or a projection that drops `id`) is supported only so that one such
- * row cannot take the rest of the frame down with it.
- *
  * The mirror table name is derived from the function ref alone (not `args`), so
  * do NOT mirror two subscriptions to the same function with different `args`
  * into the same mirror: they'd share one table and the snapshot-delete pass of
@@ -392,4 +361,5 @@ const subscribeToMirror = (
     };
 };
 
+export type { MirrorFrameSink };
 export { createMirrorFrameSink, deriveTableName, subscribeToMirror };

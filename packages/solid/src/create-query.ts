@@ -1,9 +1,9 @@
 import type { ArgsOf, FunctionReference, ReturnOf, SubscriptionErrorCallback } from "@lunora/client";
+import type { QuerySource, QueryValue } from "@lunora/client/query";
 import { createQuerySubscription } from "@lunora/client/query";
 import type { Accessor } from "solid-js";
 import { createSignal } from "solid-js";
 
-import type { QuerySource, QueryValue } from "../../../shared/local-source";
 import { useLunora } from "./context";
 import { trackedArgsEffect } from "./reactive-args";
 import withSource from "./with-source";

@@ -2,9 +2,10 @@
 
 import type { FunctionReference, LunoraClient, SubscriptionErrorCallback } from "@lunora/client";
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef } from "react";
+import { useEffect } from "react";
 
 import { getSubscriptionRegistry } from "./cache";
+import useLatestCallback from "./use-latest-callback";
 
 interface QuerySubscriptionInput {
     args: Record<string, unknown>;
@@ -44,18 +45,7 @@ const useQuerySubscription = ({
     // `function_`/`args` object. `\u0001` marks an absent shardKey so it stays distinct from `""`, as in the queryKey.
     const subscriptionKey = `${function_.__lunoraRef}\u0000${argsKey}\u0000${shardKey ?? "\u0001"}`;
 
-    const onErrorRef = useRef(onError);
-
-    useEffect(() => {
-        onErrorRef.current = onError;
-    });
-
-    const stableOnError = useCallback<SubscriptionErrorCallback>(
-        (error) => {
-            onErrorRef.current?.(error);
-        },
-        [onErrorRef],
-    );
+    const stableOnError = useLatestCallback(onError);
 
     useEffect(() => {
         if (skipped) {

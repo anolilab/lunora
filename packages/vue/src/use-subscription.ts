@@ -1,4 +1,5 @@
 import type { ArgsOf, FunctionReference, ReturnOf } from "@lunora/client";
+import type { QuerySource, QueryValue } from "@lunora/client/query";
 import { createQuerySubscription } from "@lunora/client/query";
 import { getCatalogEntry, LunoraError } from "@lunora/errors";
 import { stableWireKey } from "@lunora/wire";
@@ -6,7 +7,6 @@ import type { MaybeRefOrGetter, Ref } from "vue";
 import { onScopeDispose, ref, shallowRef, toValue, watch } from "vue";
 
 import { isBrowser } from "../../../shared/is-browser";
-import type { QuerySource, QueryValue } from "../../../shared/local-source";
 import { useLunora } from "./lunora-provider";
 import type { UseQuerySourceOptions } from "./types";
 import withSource from "./with-source";

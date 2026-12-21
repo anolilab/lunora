@@ -1,8 +1,9 @@
 import { escapeIdentifier } from "../diff-applier";
 import type { LocalMirror } from "../local-mirror";
+import type { MirrorFrameSink } from "../subscribe-mirror";
 import { deriveTableName } from "../subscribe-mirror";
 import LocalReplicaNotReadyError from "./local-replica-not-ready-error";
-import type { ReplicaOpenOptions, ReplicaSession } from "./types";
+import type { PartitionEraser, ReplicaOpenOptions, ReplicaSession } from "./types";
 
 /** What a client lends its replica: its identity and its writer role. */
 interface ClientReplicaHost {
@@ -16,18 +17,25 @@ interface ClientReplicaHost {
     unresolved: () => boolean;
 }
 
-/**
- * The erase of one identity's partition through the byte store alone, with no session to open: what a retirement can
- * still do when the engine or the store's reads are down.
- */
-interface PartitionEraser {
-    /** Marker down, partition removed, marker cleared; rejects when the store cannot remove it. A repeat is a no-op once another session finished the erase. */
-    erase: () => Promise<void>;
-}
-
 interface Registration {
     functionRef: { __lunoraRef: string };
-    sink?: { apply: (data: unknown) => void; clear: () => void; dispose: () => void };
+    sink?: MirrorFrameSink;
+}
+
+/** One open of an identity's file, from the moment it is started until it is served, superseded or failed. */
+interface Opening {
+    /** A follower's open was told the claims were retired: the file it reads is the writer's, so it is emptied in memory once in. */
+    clearOnInstall: boolean;
+    /** Superseded by a retirement or an identity change: its file is erased when it finishes, even if the client closed since. */
+    doomed: boolean;
+    readonly generation: number;
+    readonly identity: string | null;
+}
+
+/** The open of `identity` failed: asked again only once the identity changes or is retired, not on every frame. */
+interface OpenFailure {
+    readonly error: Error;
+    readonly identity: string | null;
 }
 
 /** SQLite folds ASCII letter case in identifiers, so `fn_Todos` and `fn_todos` are one table: ownership is judged on the folded name. */
@@ -63,23 +71,18 @@ class ClientReplica {
      */
     #chain: Promise<void> = Promise.resolve();
     #session: { identity: string | null; session: ReplicaSession; unsubscribe: () => void } | undefined;
-    #opening: { generation: number; identity: string | null } | undefined;
+    /** The open in flight, if any. Whenever it is set, its generation is the current one: every other bump of `#generation` clears it. */
+    #opening: Opening | undefined;
     #generation = 0;
-    #failure: Error | undefined;
-    /** The identity whose open failed: asked again only once the identity changes or is retired, not on every frame. */
-    #failedFor: string | null | undefined;
+    #failed: OpenFailure | undefined;
 
     #closed = false;
-    /** A follower's open was told the claims were retired: the file it reads is the writer's, so it is emptied in memory once in. */
-    #clearOnInstall = false;
-    /** Opens superseded by a retirement or an identity change: their file is erased when they finish, even if the client closed since. */
-    readonly #doomed = new Set<number>();
 
     public constructor(
         open: (identity: string | null, options: ReplicaOpenOptions) => Promise<ReplicaSession>,
         eraserOf: (identity: string | null) => PartitionEraser,
         host: ClientReplicaHost,
-        options: { tables?: ReplicaOpenOptions["tables"]; version?: string } = {},
+        options: Pick<ReplicaOpenOptions, "tables" | "version"> = {},
     ) {
         // A Worker is a server, never a replica client.
         // eslint-disable-next-line n/no-unsupported-features/node-builtins -- a runtime sniff of the host, not a use of the Node `navigator`
@@ -155,7 +158,7 @@ class ClientReplica {
 
         const registration = this.#registrations.get(key);
 
-        if (registration === undefined || this.#closed || this.#failure !== undefined) {
+        if (registration === undefined || this.#closed || this.#failed !== undefined) {
             return;
         }
 
@@ -211,11 +214,7 @@ class ClientReplica {
             return;
         }
 
-        if (this.#opening?.identity === id && this.#opening.generation === this.#generation) {
-            return;
-        }
-
-        if (this.#failure !== undefined && this.#failedFor === id) {
+        if (this.#opening?.identity === id || this.#failed?.identity === id) {
             return;
         }
 
@@ -223,13 +222,13 @@ class ClientReplica {
         this.#discard();
 
         this.#generation += 1;
-        this.#opening = { generation: this.#generation, identity: id };
-        this.#clearOnInstall = false;
-        this.#failure = undefined;
 
-        const generation = this.#generation;
+        const opening: Opening = { clearOnInstall: false, doomed: false, generation: this.#generation, identity: id };
 
-        this.#chain = this.#chain.then(async () => this.#run(generation, id));
+        this.#opening = opening;
+        this.#failed = undefined;
+
+        this.#chain = this.#chain.then(async () => this.#run(opening));
     }
 
     /**
@@ -247,27 +246,28 @@ class ClientReplica {
 
         if (id !== undefined && !this.#host.isWriter()) {
             if (this.#session?.identity === id) {
-                this.#failure = undefined;
+                this.#failed = undefined;
                 this.#session.session.mirror.clearData();
 
                 return;
             }
 
             // Still opening the same identity's file: the open goes on, and what it read is emptied once it is in.
-            if (this.#opening?.identity === id && this.#opening.generation === this.#generation) {
-                this.#failure = undefined;
-                this.#clearOnInstall = true;
+            if (this.#opening?.identity === id) {
+                this.#failed = undefined;
+                this.#opening.clearOnInstall = true;
 
                 return;
             }
 
             // The open of this identity failed: the file is the writer's to erase, so open it again and empty what is read.
-            if (this.#failure !== undefined && this.#failedFor === id) {
-                this.#failure = undefined;
+            if (this.#failed?.identity === id) {
+                this.#failed = undefined;
                 this.reconcile();
 
-                // Set after `reconcile`, which resets it for the open it starts.
-                this.#clearOnInstall = this.#opening?.identity === id;
+                if (this.#opening?.identity === id) {
+                    this.#opening.clearOnInstall = true;
+                }
 
                 return;
             }
@@ -306,8 +306,8 @@ class ClientReplica {
         // First, as in `query`: a failure on record is only reported for the identity it happened to.
         this.reconcile();
 
-        if (this.#failure !== undefined) {
-            throw this.#failure;
+        if (this.#failed !== undefined) {
+            throw this.#failed.error;
         }
 
         if (!this.#readable()) {
@@ -342,10 +342,7 @@ class ClientReplica {
         this.#session = undefined;
         this.#pending.clear();
 
-        for (const registration of this.#registrations.values()) {
-            registration.sink?.dispose();
-            registration.sink = undefined;
-        }
+        this.#detachSinks();
 
         current?.unsubscribe();
         // The session is gone: a subscriber re-reads and finds it so, then is forgotten.
@@ -369,8 +366,8 @@ class ClientReplica {
         // First: the failure on record belongs to an identity, and the client may hold another one by now.
         this.reconcile();
 
-        if (this.#failure !== undefined) {
-            throw new LocalReplicaNotReadyError("@lunora/replica: the local replica could not be opened", { cause: this.#failure });
+        if (this.#failed !== undefined) {
+            throw new LocalReplicaNotReadyError("@lunora/replica: the local replica could not be opened", { cause: this.#failed.error });
         }
 
         if (!this.#readable() || this.#session === undefined) {
@@ -433,12 +430,11 @@ class ClientReplica {
 
         // An open that failed returned no session to erase, and the identity is being left or retired: its file is erased
         // through the store before anything is opened again, so the next open cannot read what it holds.
-        if (this.#failure !== undefined) {
-            // Always set together with `#failure`.
-            const failedFor = this.#failedFor as string | null;
+        if (this.#failed !== undefined) {
+            const { identity } = this.#failed;
 
-            this.#failure = undefined;
-            this.#chain = this.#chain.then(async () => this.#eraseUnopened(failedFor));
+            this.#failed = undefined;
+            this.#chain = this.#chain.then(async () => this.#eraseUnopened(identity));
         }
 
         // Frames held for the identity being left are not the next one's.
@@ -447,18 +443,15 @@ class ClientReplica {
         }
 
         // An open still in flight belongs to the identity being left: closing the client before it lands is no reason to keep its file.
-        if (this.#opening !== undefined && this.#opening.generation === this.#generation) {
-            this.#doomed.add(this.#opening.generation);
+        if (this.#opening !== undefined) {
+            this.#opening.doomed = true;
         }
 
         this.#session = undefined;
         this.#opening = undefined;
         this.#generation += 1;
 
-        for (const registration of this.#registrations.values()) {
-            registration.sink?.dispose();
-            registration.sink = undefined;
-        }
+        this.#detachSinks();
 
         if (current !== undefined) {
             current.unsubscribe();
@@ -467,14 +460,22 @@ class ClientReplica {
         }
     }
 
+    /** Every query stops writing: its sink belongs to the session being left. */
+    #detachSinks(): void {
+        for (const registration of this.#registrations.values()) {
+            registration.sink?.dispose();
+            registration.sink = undefined;
+        }
+    }
+
     /** `session` is the one being served: a listener woken while it installed may have retired it since. */
     #serves(session: ReplicaSession): boolean {
         return this.#session?.session === session;
     }
 
-    /** Whether the open started under `generation` is still the one wanted. Read after an await, where the state may have moved. */
-    #current(generation: number): boolean {
-        return generation === this.#generation && !this.#closed;
+    /** Whether `opening` is still the open wanted. Read after an await, where the state may have moved. */
+    #current(opening: Opening): boolean {
+        return opening.generation === this.#generation && !this.#closed;
     }
 
     /**
@@ -513,12 +514,13 @@ class ClientReplica {
     }
 
     /** Make `opened` the served session: sinks first, then the frames held while it opened. */
-    #install(identity: string | null, opened: ReplicaSession): void {
+    #install(opening: Opening, opened: ReplicaSession): void {
+        const { identity } = opening;
+
         this.#opening = undefined;
 
         // Before the sinks seed their memory from it: the rows were read under claims the writer has since retired.
-        if (this.#clearOnInstall) {
-            this.#clearOnInstall = false;
+        if (opening.clearOnInstall) {
             opened.mirror.clearData();
         }
 
@@ -598,17 +600,19 @@ class ClientReplica {
         }
     }
 
-    /** The open of `generation` was decided to be retired: its partition is erased even though no session of it is served. */
-    async #eraseIfOwed(generation: number, identity: string | null): Promise<void> {
-        if (this.#doomed.delete(generation)) {
-            await this.#eraseUnopened(identity);
+    /** The `opening` was decided to be retired: its partition is erased even though no session of it is served. */
+    async #eraseIfOwed(opening: Opening): Promise<void> {
+        if (opening.doomed) {
+            await this.#eraseUnopened(opening.identity);
         }
     }
 
-    async #run(generation: number, identity: string | null): Promise<void> {
+    async #run(opening: Opening): Promise<void> {
+        const { identity } = opening;
+
         // Superseded while it waited its turn: nothing to open. A retirement that decided it still owes the partition its erase.
-        if (!this.#current(generation)) {
-            await this.#eraseIfOwed(generation, identity);
+        if (!this.#current(opening)) {
+            await this.#eraseIfOwed(opening);
 
             return;
         }
@@ -621,10 +625,10 @@ class ClientReplica {
                 writer: () => this.#host.isWriter(),
             });
 
-            if (!this.#current(generation)) {
+            if (!this.#current(opening)) {
                 // The identity moved on while the file was opening: it is not the one being served, and its data goes. A plain
                 // `close()` of the client is the one reason to keep it, unless the retirement was already decided.
-                await ClientReplica.#retire(opened, !this.#closed || this.#doomed.has(generation));
+                await ClientReplica.#retire(opened, !this.#closed || opening.doomed);
 
                 return;
             }
@@ -642,24 +646,23 @@ class ClientReplica {
                 return;
             }
 
-            this.#install(identity, opened);
+            this.#install(opening, opened);
         } catch (error) {
-            if (generation === this.#generation) {
+            if (opening.generation === this.#generation) {
+                const failure: OpenFailure = { error: error instanceof Error ? error : new Error(String(error)), identity };
+
                 this.#opening = undefined;
-                this.#failure = error instanceof Error ? error : new Error(String(error));
-                this.#failedFor = identity;
+                this.#failed = failure;
                 this.#pending.clear();
 
                 for (const waiter of this.#waiters.splice(0)) {
-                    waiter.reject(this.#failure);
+                    waiter.reject(failure.error);
                 }
 
                 this.#notify();
             } else {
-                await this.#eraseIfOwed(generation, identity);
+                await this.#eraseIfOwed(opening);
             }
-        } finally {
-            this.#doomed.delete(generation);
         }
     }
 
@@ -675,4 +678,4 @@ class ClientReplica {
 }
 
 export { ClientReplica };
-export type { ClientReplicaHost, PartitionEraser };
+export type { ClientReplicaHost };

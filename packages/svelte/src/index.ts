@@ -1,4 +1,3 @@
-export type { LocalRow, LocalRowsOf, LocalValue, QuerySource, QueryValue } from "../../../shared/local-source";
 export type { ActionHandle } from "./action";
 export { action } from "./action";
 export type { AgentApi, AgentHandle, AgentOptions, AgentThreadRecord, AgentThreadStatus } from "./agent";
@@ -81,3 +80,4 @@ export type { VoiceAgentHandle, VoiceAgentOptions, VoiceAudioFormat, VoiceRefere
 export { voiceAgent } from "./voice-agent";
 // Re-export the core types adapters lean on, so consumers import them from one place.
 export type { ArgsOf, ConnectionStatus, FunctionReference, LunoraClient, MutationCallOptions, Preloaded, QueryProvenance, ReturnOf } from "@lunora/client";
+export type { LocalRow, LocalRowsOf, LocalValue, QuerySource, QueryValue } from "@lunora/client/query";

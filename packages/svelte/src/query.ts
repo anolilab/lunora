@@ -1,10 +1,10 @@
 import type { ArgsOf, FunctionReference, LunoraClient, ReturnOf, SubscriptionErrorCallback, Unsubscribe } from "@lunora/client";
+import type { QuerySource, QueryValue } from "@lunora/client/query";
 import { createQuerySubscription } from "@lunora/client/query";
 import type { Readable } from "svelte/store";
 import { readable } from "svelte/store";
 
 import { isBrowser } from "../../../shared/is-browser";
-import type { QuerySource, QueryValue } from "../../../shared/local-source";
 import { getLunoraClient } from "./context";
 import { isFunctionReference } from "./is-function-reference";
 import { subscribeReactiveArgs } from "./subscribe-reactive-args";
@@ -25,7 +25,6 @@ export type ReactiveArgs<F extends FunctionReference> = ArgsOf<F> | "skip" | Rea
  * network value arrives. A client without a replica, and every server render, read no local rows. The replica holds one
  * argument set per function, and a query that has only ever returned no rows has no table yet, which reads as `undefined`.
  */
-
 export interface QueryStoreOptions<S extends QuerySource = "network"> {
     /**
      * How long (ms) the query stays subscribed, holding its latest value, after the last consumer of

@@ -1,8 +1,7 @@
 import type { OptimisticUpdate, SubscriptionError, SubscriptionErrorCallback, User } from "@lunora/client";
 import type { AuthStatus } from "@lunora/client/auth";
 import type { PaginationStatus } from "@lunora/client/pagination";
-
-import type { QuerySource } from "../../../shared/local-source";
+import type { QuerySource } from "@lunora/client/query";
 
 export interface UseQueryOptions {
     /**
@@ -137,7 +136,6 @@ export interface UseAuthResult {
     user: User | null;
 }
 
-export type { LocalRow, LocalRowsOf, LocalValue, QuerySource, QueryValue } from "../../../shared/local-source";
 export {
     type ArgsOf,
     type AuthImpersonation,
@@ -160,3 +158,4 @@ export {
 } from "@lunora/client";
 export { type AuthStatus } from "@lunora/client/auth";
 export { type PaginationResult, type PaginationStatus } from "@lunora/client/pagination";
+export type { LocalRow, LocalRowsOf, LocalValue, QuerySource, QueryValue } from "@lunora/client/query";

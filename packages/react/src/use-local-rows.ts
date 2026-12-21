@@ -1,10 +1,11 @@
 "use client";
 
 import type { FunctionReference, LunoraClient, SubscriptionErrorCallback } from "@lunora/client";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { LocalRowsStore, QuerySource } from "@lunora/client/query";
+import { createLocalRows, INERT_LOCAL_ROWS } from "@lunora/client/query";
+import { useState, useSyncExternalStore } from "react";
 
-import type { LocalRowsStore, QuerySource } from "../../../shared/local-source";
-import { createLocalRows, INERT_LOCAL_ROWS } from "../../../shared/local-source";
+import useLatestCallback from "./use-latest-callback";
 
 interface LocalRowsHookInput {
     args: Record<string, unknown>;
@@ -19,23 +20,6 @@ interface LocalRowsHookInput {
 }
 
 const NO_ROWS = (): undefined => undefined;
-
-/**
- * `onError` as a function whose identity never changes and that calls the latest one. The ref is read only
- * when the returned function runs, which is why it is built here: handed on from a component body, the
- * compiler would see a ref-reading function passed along during render.
- */
-const useLatestCallback = (onError: SubscriptionErrorCallback | undefined): SubscriptionErrorCallback => {
-    const onErrorRef = useRef(onError);
-
-    useEffect(() => {
-        onErrorRef.current = onError;
-    });
-
-    return useCallback<SubscriptionErrorCallback>((error) => {
-        onErrorRef.current?.(error);
-    }, []);
-};
 
 /**
  * The rows of a query's local-replica table, for `useQuery`'s `"local"` and `"local-then-network"` sources, or

@@ -1,96 +1,22 @@
-import { readFileSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
-import { createRequire } from "node:module";
+import { mkdtemp, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import Database from "better-sqlite3";
-import { IDBFactory } from "fake-indexeddb";
-import initSqlJs from "sql.js";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { createBetterSqlite3Engine } from "../src/adapters/better-sqlite3";
 import { createSqliteWasmEngine } from "../src/adapters/sqlite-wasm";
 import { createSqlJsEngine } from "../src/adapters/sqljs";
-import { LocalMirror } from "../src/local-mirror";
-import { indexedDbByteStore, memoryByteStore, opfsByteStore } from "../src/storage/byte-stores";
+import { memoryByteStore } from "../src/storage/byte-stores";
 import { fileByteStore } from "../src/storage/node";
 import { createSnapshotStorage } from "../src/storage/snapshot-storage";
 import type { ByteStore, ReplicaStorage, SnapshotEngine } from "../src/storage/types";
-import { createMirrorFrameSink, subscribeToMirror } from "../src/subscribe-mirror";
-import { createTableDiff } from "../src/table-diff";
-import { fakeLocks, fakeOpfsDirectory } from "./_helpers/fake-opfs";
+import { combos, loadEngines, removeTemporaryDirectories, sqlJs, temporaryDirectories, todos } from "./_helpers/storage-fixtures";
 
-let SQL: Awaited<ReturnType<typeof initSqlJs>>;
-let wasmEngine: SnapshotEngine;
+// eslint-disable-next-line vitest/require-top-level-describe -- the WASM engines are shared by every `describe.each` block of the file, so their init is file-scoped
+beforeAll(loadEngines);
 
-/**
- * The real `@sqlite.org/sqlite-wasm` module. It assumes a browser global, so Node gets the two properties it reads off
- * `self`, and the binary is handed over instead of being fetched. Everything after init is the real engine.
- */
-const loadSqliteWasm = async (): Promise<SnapshotEngine> => {
-    const directory = join(createRequire(import.meta.url).resolve("@sqlite.org/sqlite-wasm/package.json"), "..", "sqlite-wasm", "jswasm");
-
-    Object.assign(globalThis, { self: globalThis });
-    Object.assign(globalThis, { location: { href: "http://localhost/", pathname: "/", search: "" } });
-
-    const module_ = (await import(join(directory, "sqlite3.mjs"))) as { default: (config: object) => Promise<never> };
-    const sqlite3 = await module_.default({ print: () => undefined, printErr: () => undefined, wasmBinary: readFileSync(join(directory, "sqlite3.wasm")) });
-
-    return createSqliteWasmEngine(sqlite3);
-};
-
-// eslint-disable-next-line vitest/require-top-level-describe -- the sql.js WASM engine is shared by every `describe.each` block below, so its init has to be file-scoped
-beforeAll(async () => {
-    SQL = await initSqlJs();
-    wasmEngine = await loadSqliteWasm();
-});
-
-const temporaryDirectories: string[] = [];
-
-// eslint-disable-next-line vitest/require-top-level-describe -- the temporary directories are shared by every block below, so the cleanup is file-scoped
-afterEach(async () => {
-    await Promise.all(temporaryDirectories.splice(0).map(async (directory) => rm(directory, { force: true, recursive: true })));
-});
-
-const engines: [name: string, make: () => SnapshotEngine][] = [
-    ["sql.js", () => createSqlJsEngine(SQL)],
-    ["better-sqlite3", () => createBetterSqlite3Engine(Database)],
-    ["sqlite-wasm", () => wasmEngine],
-];
-
-const stores: [name: string, make: () => Promise<ByteStore>][] = [
-    ["memory", async () => memoryByteStore()],
-    [
-        "file",
-        async () => {
-            const directory = await mkdtemp(join(tmpdir(), "lunora-replica-"));
-
-            temporaryDirectories.push(directory);
-
-            return fileByteStore(directory);
-        },
-    ],
-    ["indexedDB", async () => indexedDbByteStore({ factory: new IDBFactory() })],
-    [
-        "opfs",
-        async () => {
-            const directory = fakeOpfsDirectory();
-
-            return opfsByteStore({ directory: async () => directory, locks: fakeLocks() });
-        },
-    ],
-];
-
-const combos = engines.flatMap(([engineName, makeEngine]) =>
-    stores.map(([storeName, makeStore]) => [`${engineName} + ${storeName}`, makeEngine, makeStore] as const),
-);
-
-const todos = (...ids: string[]) =>
-    createTableDiff(
-        "todos",
-        ids.map((id) => ({ data: { id, title: `todo ${id}` }, type: "insert" as const })),
-    );
+// eslint-disable-next-line vitest/require-top-level-describe -- the temporary directories are shared by every block of the file, so the cleanup is file-scoped
+afterEach(removeTemporaryDirectories);
 
 describe.each(combos)("replica storage contract (%s)", (_name, makeEngine, makeStore) => {
     const fresh = async (): Promise<{ storage: ReplicaStorage; store: ByteStore }> => {
@@ -328,7 +254,7 @@ describe.each(combos)("replica storage contract (%s)", (_name, makeEngine, makeS
 
         // The bytes on disk, read without the mirror's own drop-on-open: only the write-back can have emptied them.
         const bytes = (await store.read(`lunora-replica-u-${encodeURIComponent("subj:a")}.sqlite`)) as Uint8Array;
-        const onDisk = new SQL.Database(bytes);
+        const onDisk = new (sqlJs().Database)(bytes);
 
         expect(onDisk.exec("SELECT name FROM sqlite_master WHERE name = 'todos'")).toStrictEqual([]);
 
@@ -430,7 +356,7 @@ describe("snapshot storage writes", () => {
 
         const inner = memoryByteStore();
         const write = vi.spyOn(inner, "write");
-        const storage = createSnapshotStorage({ engine: createSqlJsEngine(SQL), store: inner });
+        const storage = createSnapshotStorage({ engine: createSqlJsEngine(sqlJs()), store: inner });
         const session = await storage.open("subj:a");
 
         // The open itself writes the fresh file once.
@@ -458,7 +384,7 @@ describe("snapshot storage writes", () => {
 
         const inner = memoryByteStore();
         const write = vi.spyOn(inner, "write");
-        const storage = createSnapshotStorage({ engine: createSqlJsEngine(SQL), store: inner });
+        const storage = createSnapshotStorage({ engine: createSqlJsEngine(sqlJs()), store: inner });
         const session = await storage.open("subj:a");
 
         await session.flush();
@@ -485,7 +411,7 @@ describe("snapshot storage writes", () => {
 
         const inner = memoryByteStore();
         const write = vi.spyOn(inner, "write");
-        const session = await createSnapshotStorage({ engine: createSqlJsEngine(SQL), store: inner }).open("subj:a");
+        const session = await createSnapshotStorage({ engine: createSqlJsEngine(sqlJs()), store: inner }).open("subj:a");
 
         await session.flush();
 
@@ -508,7 +434,7 @@ describe("snapshot storage writes", () => {
 
         temporaryDirectories.push(directory);
 
-        const storage = createSnapshotStorage({ engine: createSqlJsEngine(SQL), store: fileByteStore(directory) });
+        const storage = createSnapshotStorage({ engine: createSqlJsEngine(sqlJs()), store: fileByteStore(directory) });
         const session = await storage.open("subj:a");
 
         session.mirror.applyDiff(todos("1"));
@@ -534,7 +460,7 @@ describe("snapshot storage edges", () => {
                 await inner.write(name, bytes);
             },
         };
-        const session = await createSnapshotStorage({ engine: createSqlJsEngine(SQL), store: slow }).open("subj:a");
+        const session = await createSnapshotStorage({ engine: createSqlJsEngine(sqlJs()), store: slow }).open("subj:a");
 
         // The open scheduled a write of the fresh file; it is parked on the gate.
         await Promise.resolve();
@@ -562,7 +488,7 @@ describe("snapshot storage edges", () => {
             ...inner,
             write: async () => gate,
         };
-        const session = await createSnapshotStorage({ engine: createSqlJsEngine(SQL), store: failing }).open("subj:a");
+        const session = await createSnapshotStorage({ engine: createSqlJsEngine(sqlJs()), store: failing }).open("subj:a");
 
         await inner.write("lunora-replica-u-subj%3Aa.sqlite", new Uint8Array([1]));
         await Promise.resolve();
@@ -579,267 +505,17 @@ describe("snapshot storage edges", () => {
         expect.assertions(1);
 
         const store = memoryByteStore();
-        const foreign = new SQL.Database();
+        const foreign = new (sqlJs().Database)();
 
         foreign.run("CREATE TABLE secrets (id TEXT PRIMARY KEY)");
         foreign.run("INSERT INTO secrets VALUES ('x')");
         await store.write("lunora-replica-anon.sqlite", foreign.export());
 
-        const session = await createSnapshotStorage({ engine: createSqlJsEngine(SQL), store }).open(null);
+        const session = await createSnapshotStorage({ engine: createSqlJsEngine(sqlJs()), store }).open(null);
 
         expect(session.mirror.query("SELECT name FROM sqlite_master WHERE name = 'secrets'")).toStrictEqual([]);
 
         await session.close();
-    });
-});
-
-// The request succeeds, then the commit fails (as a quota error does): only the transaction's outcome says whether it landed.
-const failCommit = (transaction: IDBTransaction): void => {
-    const objects = transaction.objectStore("snapshots");
-
-    Object.assign(transaction, {
-        objectStore: () => ({
-            put: (...arguments_: Parameters<IDBObjectStore["put"]>) => {
-                const request = objects.put(...arguments_);
-
-                request.addEventListener("success", () => {
-                    transaction.abort();
-                });
-
-                return request;
-            },
-        }),
-    });
-};
-
-const failCommits = (database: IDBDatabase): void => {
-    const original = database.transaction.bind(database);
-
-    Object.assign(database, {
-        transaction: (...arguments_: Parameters<IDBDatabase["transaction"]>) => {
-            const transaction = original(...arguments_);
-
-            failCommit(transaction);
-
-            return transaction;
-        },
-    });
-};
-
-describe("byte stores", () => {
-    afterEach(() => {
-        vi.unstubAllGlobals();
-    });
-
-    it("opfsByteStore reports an environment without the origin-private file system", async () => {
-        expect.assertions(1);
-
-        vi.stubGlobal("navigator", {});
-
-        await expect(opfsByteStore().read("x")).rejects.toThrow("origin-private file system is not available");
-    });
-
-    it("opfsByteStore uses navigator.storage.getDirectory by default", async () => {
-        expect.assertions(1);
-
-        const directory = fakeOpfsDirectory();
-
-        vi.stubGlobal("navigator", { storage: { getDirectory: async () => directory } });
-
-        const store = opfsByteStore();
-
-        await store.write("x", new Uint8Array([1, 2, 3]));
-
-        expect([...((await store.read("x")) ?? [])]).toStrictEqual([1, 2, 3]);
-    });
-
-    it("opfsByteStore rethrows a failure that is not a missing file", async () => {
-        expect.assertions(2);
-
-        const store = opfsByteStore({
-            directory: async () => {
-                throw new Error("quota");
-            },
-        });
-
-        await expect(store.read("x")).rejects.toThrow("quota");
-        await expect(store.remove("x")).rejects.toThrow("quota");
-    });
-
-    it("opfsByteStore.remove of a missing file is not an error", async () => {
-        expect.assertions(1);
-
-        const store = opfsByteStore({ directory: async () => fakeOpfsDirectory() });
-
-        await expect(store.remove("never-written")).resolves.toBeUndefined();
-    });
-
-    it("indexedDbByteStore retries an open that failed", async () => {
-        expect.assertions(2);
-
-        const real = new IDBFactory();
-        let failures = 1;
-        const factory = {
-            open: (name: string, version?: number) => {
-                if (failures > 0) {
-                    failures -= 1;
-
-                    const request = new EventTarget() as unknown as IDBOpenDBRequest;
-
-                    Object.assign(request, { error: new Error("blocked") });
-                    queueMicrotask(() => {
-                        request.dispatchEvent(new Event("error"));
-                    });
-
-                    return request;
-                }
-
-                return real.open(name, version);
-            },
-        } as unknown as IDBFactory;
-        const store = indexedDbByteStore({ factory });
-
-        await expect(store.read("x")).rejects.toThrow("blocked");
-
-        await store.write("x", new Uint8Array([9]));
-
-        expect([...((await store.read("x")) ?? [])]).toStrictEqual([9]);
-    });
-
-    it("indexedDbByteStore rejects a write whose transaction aborts", async () => {
-        expect.assertions(1);
-
-        const real = new IDBFactory();
-        const factory = {
-            open: (name: string, version?: number) => {
-                const request = real.open(name, version);
-
-                request.addEventListener("success", () => {
-                    failCommits(request.result);
-                });
-
-                return request;
-            },
-        } as unknown as IDBFactory;
-
-        await expect(indexedDbByteStore({ factory }).write("x", new Uint8Array([1]))).rejects.toBeInstanceOf(Error);
-    });
-
-    it("opfsByteStore aborts the swap file and surfaces the write failure even when the abort fails", async () => {
-        expect.assertions(2);
-
-        const abort = vi.fn<() => Promise<void>>(async () => {
-            throw new Error("abort failed");
-        });
-        const store = opfsByteStore({
-            directory: async () => ({
-                getFileHandle: async () => ({
-                    createWritable: async () => ({
-                        abort,
-                        close: async () => undefined,
-                        write: async () => {
-                            throw new Error("disk full");
-                        },
-                    }),
-                    getFile: async () => ({ arrayBuffer: async () => new ArrayBuffer(0) }),
-                }),
-                removeEntry: async () => undefined,
-            }),
-        });
-
-        await expect(store.write("x", new Uint8Array([1]))).rejects.toThrow("disk full");
-        expect(abort).toHaveBeenCalledTimes(1);
-    });
-
-    it("indexedDbByteStore releases its connection for another tab's upgrade and reopens on the next call", async () => {
-        expect.assertions(2);
-
-        const real = new IDBFactory();
-        // No version: after the upgrade below the database is at version 2, and a reopen at 1 would be refused.
-        const open = vi.fn<(name: string) => IDBOpenDBRequest>((name) => real.open(name));
-        const store = indexedDbByteStore({ factory: { open } as unknown as IDBFactory });
-
-        await store.write("x", new Uint8Array([7]));
-
-        // The upgrade stays blocked until every open connection closes, so it only completes if the store let go.
-        await new Promise<void>((resolve, reject) => {
-            const upgrade = real.open("lunora-replica", 2);
-
-            upgrade.addEventListener("success", () => {
-                upgrade.result.close();
-                resolve();
-            });
-            upgrade.addEventListener("error", () => {
-                reject(upgrade.error ?? new Error("upgrade failed"));
-            });
-        });
-
-        expect([...((await store.read("x")) ?? [])]).toStrictEqual([7]);
-        expect(open).toHaveBeenCalledTimes(2);
-    });
-
-    it("indexedDbByteStore.remove of a missing record is not an error", async () => {
-        expect.assertions(1);
-
-        await expect(indexedDbByteStore({ factory: new IDBFactory() }).remove("never-written")).resolves.toBeUndefined();
-    });
-
-    it("fileByteStore rethrows a failure that is not a missing file", async () => {
-        expect.assertions(1);
-
-        const directory = await mkdtemp(join(tmpdir(), "lunora-replica-"));
-
-        temporaryDirectories.push(directory);
-
-        // A directory where the file should be: readFile fails with EISDIR, not ENOENT.
-        await mkdir(join(directory, "x"));
-
-        await expect(fileByteStore(directory).read("x")).rejects.toThrow("EISDIR");
-    });
-});
-
-describe("file byte store erasure", () => {
-    it("removes a staging file a crash left behind together with the snapshot", async () => {
-        expect.assertions(1);
-
-        const directory = await mkdtemp(join(tmpdir(), "lunora-replica-"));
-
-        temporaryDirectories.push(directory);
-
-        const store = fileByteStore(directory);
-
-        await store.write("x", new Uint8Array([1]));
-        // A process killed between writing the staging file and renaming it leaves this behind, with rows in it.
-        await writeFile(join(directory, "x.tmp"), new Uint8Array([2]));
-        await store.remove("x");
-
-        await expect(readdir(directory)).resolves.toStrictEqual([]);
-    });
-
-    it("does not leave its staging file behind when the rename fails", async () => {
-        expect.assertions(2);
-
-        const directory = await mkdtemp(join(tmpdir(), "lunora-replica-"));
-
-        temporaryDirectories.push(directory);
-
-        // A non-empty directory where the snapshot should go: the rename cannot replace it.
-        await mkdir(join(directory, "x"));
-        await writeFile(join(directory, "x", "keep"), new Uint8Array([1]));
-
-        await expect(fileByteStore(directory).write("x", new Uint8Array([2]))).rejects.toBeInstanceOf(Error);
-        await expect(readdir(directory)).resolves.toStrictEqual(["x"]);
-    });
-
-    it("reports a removal that failed instead of treating the snapshot as erased", async () => {
-        expect.assertions(1);
-
-        const directory = await mkdtemp(join(tmpdir(), "lunora-replica-"));
-
-        temporaryDirectories.push(directory);
-        await mkdir(join(directory, "x"));
-
-        await expect(fileByteStore(directory).remove("x")).rejects.toBeInstanceOf(Error);
     });
 });
 
@@ -851,7 +527,7 @@ describe("snapshot storage restore failures", () => {
         const closed = vi.fn<() => void>();
         const engine: SnapshotEngine = {
             open: async (bytes) => {
-                const database = await createSqlJsEngine(SQL).open(bytes);
+                const database = await createSqlJsEngine(sqlJs()).open(bytes);
 
                 if (bytes === undefined) {
                     return database;
@@ -934,7 +610,7 @@ describe("snapshot storage flush", () => {
 
         const inner = memoryByteStore();
         const write = vi.spyOn(inner, "write");
-        const session = await createSnapshotStorage({ engine: createSqlJsEngine(SQL), store: inner }).open("subj:a");
+        const session = await createSnapshotStorage({ engine: createSqlJsEngine(sqlJs()), store: inner }).open("subj:a");
 
         await session.flush();
 
@@ -950,7 +626,7 @@ describe("snapshot storage flush", () => {
         // A later flush retries, and what landed is what the caller asked for.
         await expect(session.flush()).resolves.toBeUndefined();
 
-        const reopened = await createSnapshotStorage({ engine: createSqlJsEngine(SQL), store: inner }).open("subj:a", { writer: false });
+        const reopened = await createSnapshotStorage({ engine: createSqlJsEngine(sqlJs()), store: inner }).open("subj:a", { writer: false });
 
         expect(reopened.mirror.query("SELECT id FROM todos")).toStrictEqual([{ id: "1" }]);
 
@@ -963,7 +639,7 @@ describe("snapshot storage flush", () => {
 
         const inner = memoryByteStore();
         const write = vi.spyOn(inner, "write");
-        const session = await createSnapshotStorage({ engine: createSqlJsEngine(SQL), store: inner }).open("subj:a");
+        const session = await createSnapshotStorage({ engine: createSqlJsEngine(sqlJs()), store: inner }).open("subj:a");
 
         await session.flush();
 
@@ -985,7 +661,7 @@ describe("snapshot storage flush", () => {
 
         const inner = memoryByteStore();
         const write = vi.spyOn(inner, "write");
-        const session = await createSnapshotStorage({ engine: createSqlJsEngine(SQL), store: inner }).open("subj:a");
+        const session = await createSnapshotStorage({ engine: createSqlJsEngine(sqlJs()), store: inner }).open("subj:a");
 
         await session.flush();
 
@@ -1012,7 +688,7 @@ describe("snapshot storage flush", () => {
         expect.assertions(2);
 
         const inner = memoryByteStore();
-        const session = await createSnapshotStorage({ engine: createSqlJsEngine(SQL), store: inner }).open("subj:a", { writer: false });
+        const session = await createSnapshotStorage({ engine: createSqlJsEngine(sqlJs()), store: inner }).open("subj:a", { writer: false });
 
         session.mirror.applyDiff(todos("1"));
 
@@ -1020,336 +696,5 @@ describe("snapshot storage flush", () => {
         await expect(inner.read("lunora-replica-u-subj%3Aa.sqlite")).resolves.toBeUndefined();
 
         await session.close();
-    });
-});
-
-describe.each(engines)("mirror frame sink withdrawing a value (%s)", (_name, makeEngine) => {
-    const reference = { __lunoraRef: "todos/list" };
-    const withRow = async (): Promise<{ ids: () => string[]; mirror: LocalMirror; sink: ReturnType<typeof createMirrorFrameSink> }> => {
-        const database = await makeEngine().open();
-        const mirror = new LocalMirror({ db: database.adapter });
-        const sink = createMirrorFrameSink(mirror, reference);
-
-        sink.apply([{ id: "x" }]);
-
-        return { ids: () => mirror.query<{ id: unknown }>("SELECT id FROM fn_todos_list ORDER BY id").map((row) => String(row.id)), mirror, sink };
-    };
-
-    it("keeps its memory of the rows when deleting them failed, so a later empty frame still removes them", async () => {
-        expect.assertions(3);
-
-        const { ids, mirror, sink } = await withRow();
-        const applyDiff = vi.spyOn(mirror, "applyDiff").mockImplementationOnce(() => {
-            throw new Error("storage unavailable");
-        });
-
-        expect(() => {
-            sink.clear();
-        }).toThrow("storage unavailable");
-        expect(ids()).toStrictEqual(["x"]);
-
-        applyDiff.mockRestore();
-        // The recovery frame: the server's value is now empty, and the row the withdrawal could not delete goes.
-        sink.apply([]);
-
-        expect(ids()).toStrictEqual([]);
-    });
-
-    it("does not restore its memory over a clear that landed while the withdrawal was deleting", async () => {
-        expect.assertions(2);
-
-        const { ids, mirror, sink } = await withRow();
-
-        vi.spyOn(mirror, "applyDiff").mockImplementationOnce(() => {
-            // Another listener swept the table meanwhile, then the delete itself failed.
-            mirror.clearData();
-
-            throw new Error("storage unavailable");
-        });
-
-        expect(() => {
-            sink.clear();
-        }).toThrow("storage unavailable");
-
-        // The sweep emptied the table: the next frame has to insert its rows again, which needs the memory to stay empty.
-        sink.apply([{ id: "x" }]);
-
-        expect(ids()).toStrictEqual(["x"]);
-    });
-});
-
-describe.each(engines)("mirror frame sink after a reopen (%s)", (_name, makeEngine) => {
-    // The first id decides the primary-key column's affinity, so SQLite may store the second one under another spelling
-    // than the frame uses: the persisted key reads back as it was stored, while the frame still says what the server sent.
-    it.each([
-        ["an integer then a zero-padded string", [{ id: 2 }, { id: "01" }], [1, 2]],
-        ["a bigint then a zero-padded string", [{ id: 2n }, { id: "01" }], [1, 2]],
-        ["two strings", [{ id: "2" }, { id: "01" }], ["01", "2"]],
-    ] as const)("keeps every row of a frame whose keys are %s", async (_label, frame, expected) => {
-        expect.assertions(2);
-
-        const database = await makeEngine().open();
-        const mirror = new LocalMirror({ db: database.adapter });
-        const reference = { __lunoraRef: "todos/list" };
-        const ids = (): unknown[] =>
-            mirror.query<{ id: unknown }>("SELECT id FROM fn_todos_list ORDER BY id").map((row) => (typeof row.id === "bigint" ? Number(row.id) : row.id));
-        const first = createMirrorFrameSink(mirror, reference);
-
-        first.apply([...frame]);
-        first.dispose();
-
-        // A reopened file: a new sink seeds its memory from the rows that are already there.
-        const reopened = createMirrorFrameSink(mirror, reference);
-
-        reopened.apply([...frame]);
-
-        expect(ids()).toStrictEqual(expected);
-
-        // Repeating the frame changes nothing: no row was lost to an alias.
-        reopened.apply([...frame]);
-
-        expect(ids()).toStrictEqual(expected);
-    });
-
-    // A build that renamed a table's primary key without bumping `version` leaves a file whose table has no such column.
-    it("drops a persisted table that lacks the primary-key column instead of failing to build the sink", async () => {
-        expect.assertions(4);
-
-        const database = await makeEngine().open();
-        const reference = { __lunoraRef: "todos/list" };
-        const before = new LocalMirror({ db: database.adapter });
-        const old = createMirrorFrameSink(before, reference);
-
-        old.apply([{ id: "1", title: "old" }]);
-        before.setOwner("fn_todos_list", "k");
-        old.dispose();
-
-        // The same file, reopened by a build whose primary key for the table is `uuid`.
-        const mirror = new LocalMirror({ db: database.adapter, tables: { fn_todos_list: { primaryKey: "uuid" } } });
-        const sink = createMirrorFrameSink(mirror, reference);
-
-        // The rows of the old shape are gone with their claim, so nothing reads them as the new query's.
-        expect(mirror.query("SELECT name FROM sqlite_master WHERE name = 'fn_todos_list'")).toStrictEqual([]);
-        expect(mirror.ownerOf("fn_todos_list")).toBeUndefined();
-
-        sink.apply([{ title: "new", uuid: "u1" }]);
-
-        expect(mirror.query("SELECT uuid, title FROM fn_todos_list")).toStrictEqual([{ title: "new", uuid: "u1" }]);
-
-        // The next frame is diffed against what was written, not against the old keys.
-        sink.apply([{ title: "new", uuid: "u2" }]);
-
-        expect(mirror.query("SELECT uuid FROM fn_todos_list")).toStrictEqual([{ uuid: "u2" }]);
-    });
-
-    it("drops a persisted table whose keys cannot be read instead of failing to build the sink", async () => {
-        expect.assertions(2);
-
-        const database = await makeEngine().open();
-        const reference = { __lunoraRef: "todos/list" };
-        const before = new LocalMirror({ db: database.adapter });
-        const old = createMirrorFrameSink(before, reference);
-
-        old.apply([{ id: "1" }]);
-        old.dispose();
-
-        const query = vi.spyOn(before, "query");
-
-        query.mockImplementation((sql, params) => {
-            if (sql.includes("AS pk")) {
-                throw new Error("database disk image is malformed");
-            }
-
-            return Reflect.apply(Object.getPrototypeOf(before).query, before, [sql, params]);
-        });
-
-        const sink = createMirrorFrameSink(before, reference);
-
-        query.mockRestore();
-        sink.apply([{ id: "2" }]);
-
-        expect(before.query("SELECT id FROM fn_todos_list")).toStrictEqual([{ id: "2" }]);
-        expect(before.ownerOf("fn_todos_list")).toBeUndefined();
-    });
-
-    // The table is named from the function alone, so a second argument set shares it. Seeding the newcomer with every
-    // key already in the table would delete the first set's rows on its first frame.
-    it("does not seed a sink from rows a live sink of the same table wrote", async () => {
-        expect.assertions(3);
-
-        const database = await makeEngine().open();
-        const mirror = new LocalMirror({ db: database.adapter });
-        const reference = { __lunoraRef: "todos/list" };
-        const ids = (): unknown[] => mirror.query<{ id: unknown }>("SELECT id FROM fn_todos_list ORDER BY id").map((row) => Number(row.id));
-        const first = createMirrorFrameSink(mirror, reference);
-
-        first.apply([{ id: 1 }, { id: 2 }]);
-
-        const second = createMirrorFrameSink(mirror, reference);
-
-        second.apply([{ id: 3 }]);
-        first.apply([{ id: 1 }, { id: 2 }]);
-
-        expect(ids()).toStrictEqual([1, 2, 3]);
-
-        // Once every sink of the table is gone, a new one is a reopen again and seeds from the file.
-        first.dispose();
-        second.dispose();
-
-        const reopened = createMirrorFrameSink(mirror, reference);
-
-        reopened.apply([{ id: 3 }]);
-
-        expect(ids()).toStrictEqual([3]);
-
-        // A disposed sink is not counted twice.
-        reopened.dispose();
-        reopened.dispose();
-
-        const again = createMirrorFrameSink(mirror, reference);
-
-        again.apply([]);
-
-        expect(ids()).toStrictEqual([]);
-    });
-
-    /** A mirror whose table holds rows `1` and `old` from an earlier session, with no sink live. */
-    const reopenedMirror = async (): Promise<{ ids: () => string[]; mirror: LocalMirror }> => {
-        const database = await makeEngine().open();
-        const mirror = new LocalMirror({ db: database.adapter });
-        const earlier = createMirrorFrameSink(mirror, { __lunoraRef: "todos/list" });
-
-        earlier.apply([{ id: "1" }, { id: "old" }]);
-        earlier.dispose();
-
-        return { ids: () => mirror.query<{ id: unknown }>("SELECT id FROM fn_todos_list ORDER BY id").map((row) => String(row.id)), mirror };
-    };
-
-    it("lets the sink that is still live reconcile the persisted rows when the one that seeded stops before a frame", async () => {
-        expect.assertions(1);
-
-        const { ids, mirror } = await reopenedMirror();
-        const reference = { __lunoraRef: "todos/list" };
-        const stopped = createMirrorFrameSink(mirror, reference);
-        const remaining = createMirrorFrameSink(mirror, reference);
-
-        stopped.dispose();
-        remaining.apply([{ id: "1" }]);
-
-        // The server dropped `old` while the client was away: the first frame of the surviving sink removes it.
-        expect(ids()).toStrictEqual(["1"]);
-    });
-
-    it("releases a sink whose subscription could not be created, so a retry still reconciles the persisted rows", async () => {
-        expect.assertions(2);
-
-        const { ids, mirror } = await reopenedMirror();
-        const reference = { __lunoraRef: "todos/list" };
-        const refusing = {
-            subscribe: (): (() => void) => {
-                throw new Error("unsupported argument");
-            },
-        };
-
-        expect(() => subscribeToMirror(refusing, mirror, reference, {})).toThrow("unsupported argument");
-
-        createMirrorFrameSink(mirror, reference).apply([{ id: "1" }]);
-
-        expect(ids()).toStrictEqual(["1"]);
-    });
-
-    it("registers no sink when reading the persisted keys fails, so a retry still reconciles them", async () => {
-        expect.assertions(2);
-
-        const { ids, mirror } = await reopenedMirror();
-        const reference = { __lunoraRef: "todos/list" };
-        const query = vi.spyOn(mirror, "query").mockImplementationOnce(() => {
-            throw new Error("storage unavailable");
-        });
-
-        expect(() => createMirrorFrameSink(mirror, reference)).toThrow("storage unavailable");
-
-        query.mockRestore();
-        createMirrorFrameSink(mirror, reference).apply([{ id: "1" }]);
-
-        expect(ids()).toStrictEqual(["1"]);
-    });
-});
-
-describe.each(engines)("a local read cannot change the replica (%s)", (_name, makeEngine) => {
-    const open = async () => {
-        const replica = createSnapshotStorage({ engine: makeEngine(), store: memoryByteStore() }).connect({
-            fingerprint: () => "subj:a",
-            isWriter: () => true,
-            unresolved: () => false,
-        });
-
-        replica.register("k", { __lunoraRef: "todos:list" });
-        await replica.whenReady();
-        replica.confirmed("k", [{ id: "1" }, { id: "2" }]);
-
-        return replica;
-    };
-
-    type Replica = Awaited<ReturnType<typeof open>>;
-
-    const ids = (replica: Replica): string[] => replica.query<{ id: unknown }>("SELECT id FROM fn_todos_list ORDER BY id").map((row) => String(row.id));
-
-    it.each([
-        ["a second statement", "SELECT 1; DELETE FROM fn_todos_list", /more than one/],
-        ["a statement behind a comment that hides a semicolon", "SELECT 1 -- ;\n; DELETE FROM fn_todos_list", /more than one/],
-        ["a delete", "DELETE FROM fn_todos_list", /SELECT, WITH or VALUES/],
-        ["a delete behind a common table expression", "WITH gone AS (SELECT 1) DELETE FROM fn_todos_list", /readonly|does not return data/],
-        ["an insert that returns rows", "INSERT INTO fn_todos_list (id) VALUES ('9') RETURNING id", /SELECT, WITH or VALUES/],
-        ["an update", "UPDATE fn_todos_list SET id = id || 'x' WHERE id = '1'", /SELECT, WITH or VALUES/],
-        ["a write behind a leading comment", "/* read */ DELETE FROM fn_todos_list", /SELECT, WITH or VALUES/],
-        ["a drop", "DROP TABLE fn_todos_list", /SELECT, WITH or VALUES/],
-        ["a pragma", "PRAGMA writable_schema = 1", /SELECT, WITH or VALUES/],
-        ["an attach", "ATTACH DATABASE ':memory:' AS other", /SELECT, WITH or VALUES/],
-        ["an empty statement", "  -- nothing\n ", /needs a statement/],
-    ])("refuses %s and leaves the rows alone", async (_label, sql, message) => {
-        expect.assertions(2);
-
-        const replica = await open();
-
-        expect(() => replica.query(sql)).toThrow(message);
-        expect(ids(replica)).toStrictEqual(["1", "2"]);
-
-        await replica.close();
-    });
-
-    it.each([
-        ["a select", "SELECT id FROM fn_todos_list ORDER BY id"],
-        ["a trailing semicolon", "SELECT id FROM fn_todos_list ORDER BY id;"],
-        ["a common table expression", "WITH t AS (SELECT id FROM fn_todos_list) SELECT id FROM t ORDER BY id"],
-        ["a semicolon inside a string", "SELECT id FROM fn_todos_list WHERE ';' = ';' ORDER BY id"],
-        ["a write keyword inside a quoted name", `SELECT id AS "delete; drop" FROM fn_todos_list ORDER BY id`],
-        ["a leading comment", "-- all\nSELECT id FROM fn_todos_list ORDER BY id"],
-        ["a values list", "VALUES (1), (2)"],
-    ])("still answers %s", async (_label, sql) => {
-        expect.assertions(1);
-
-        const replica = await open();
-
-        expect(replica.query(sql)).toHaveLength(2);
-
-        await replica.close();
-    });
-
-    it("keeps mirroring after a refused read, a failed read and a successful one", async () => {
-        expect.assertions(3);
-
-        const replica = await open();
-
-        expect(() => replica.query("WITH gone AS (SELECT 1) DELETE FROM fn_todos_list")).toThrow(/readonly|does not return data/);
-        expect(() => replica.query("SELECT * FROM no_such_table")).toThrow(/no_such_table/);
-
-        replica.query("SELECT 1");
-        // A read that left the database read-only would make this frame fail silently, as a frame the mirror cannot take is dropped.
-        replica.confirmed("k", [{ id: "1" }, { id: "2" }, { id: "3" }]);
-
-        expect(ids(replica)).toStrictEqual(["1", "2", "3"]);
-
-        await replica.close();
     });
 });
