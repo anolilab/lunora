@@ -1,7 +1,6 @@
 "use client";
 
 import type { ArgsOf, FunctionReference, ReturnOf } from "@lunora/client";
-import { useRef } from "react";
 
 import type { UsePaginatedQueryOptions, UsePaginatedQueryResult } from "./types";
 import usePaginatedCore from "./use-paginated-core";
@@ -11,6 +10,35 @@ type PaginatedArgs<F> = Omit<ArgsOf<F>, "paginationOpts">;
 
 /** The element type of the `page` array a paginated query returns. */
 type PageItemOf<F> = ReturnOf<F> extends { page: (infer T)[] } ? T : unknown;
+
+/**
+ * The last flattened list built from a run of pages starting with this first page. The pages come out of
+ * the query cache by reference, so the same pages flatten to the same list across renders. A pure lookup
+ * on the pages themselves, unlike a ref, which would read component state during render.
+ */
+const flattenedByFirstPage = new WeakMap<object, { pages: ReadonlyArray<unknown[]>; results: unknown[] }>();
+
+// eslint-disable-next-line @typescript-eslint/no-unnecessary-type-constraint -- `extends unknown` keeps the build's TSX-mode babel from reading `<T>(…)` as a JSX tag (see `use-client-query.ts`).
+const flattenPages = <T extends unknown>(pages: T[][]): T[] => {
+    const [firstPage] = pages;
+
+    if (firstPage === undefined) {
+        return [];
+    }
+
+    const cached = flattenedByFirstPage.get(firstPage);
+
+    if (cached?.pages.length === pages.length && cached.pages.every((page, index) => Object.is(page, pages[index]))) {
+        // The entry was stored from these very page arrays, so its items are theirs.
+        return cached.results as T[];
+    }
+
+    const results = pages.flat();
+
+    flattenedByFirstPage.set(firstPage, { pages, results });
+
+    return results;
+};
 
 /**
  * Subscribe to a reactively-paginated query and grow the feed page by page.
@@ -51,8 +79,6 @@ const usePaginatedQuery = <F extends FunctionReference>(
 ): UsePaginatedQueryResult<PageItemOf<F>> => {
     const { error, loadMore, pageResults, status } = usePaginatedCore<PageItemOf<F>>(function_, args === "skip" ? "skip" : args, options);
 
-    // The pages come out of the query cache by reference, so unchanged pages keep their identity
-    // and the flattened list is rebuilt only when one of them moved, not on every render.
     const loadedPages: PageItemOf<F>[][] = [];
 
     for (const result of pageResults) {
@@ -61,18 +87,7 @@ const usePaginatedQuery = <F extends FunctionReference>(
         }
     }
 
-    const flattened = useRef<{ pages: PageItemOf<F>[][]; results: PageItemOf<F>[] } | undefined>(undefined);
-    const previous = flattened.current;
-    let results: PageItemOf<F>[];
-
-    if (previous?.pages.length === loadedPages.length && previous.pages.every((page, index) => page === loadedPages[index])) {
-        ({ results } = previous);
-    } else {
-        results = loadedPages.flat();
-        // react-doctor-disable-next-line react-doctor/no-ref-current-in-render, react-hooks-js/refs -- intentional: an idempotent memo cache; a discarded render only leaves an entry the next render would compute identically.
-        flattened.current = { pages: loadedPages, results };
-    }
-
+    const results = flattenPages(loadedPages);
     const skipped = args === "skip";
 
     return {
