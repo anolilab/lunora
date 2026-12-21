@@ -25,7 +25,7 @@ const withSource = (
     options: UseQuerySourceOptions,
     network: Ref<unknown>,
 ): { read: Ref<unknown>; watch: (args: Record<string, unknown> | "skip") => () => void } => {
-    const { onError, shardKey, source = "network" } = options;
+    const { keepWarmMs, onError, shardKey, source = "network" } = options;
 
     if (source === "network") {
         return { read: network, watch: () => noop };
@@ -37,7 +37,7 @@ const withSource = (
         // Read-only by construction; typed as the `Ref` the composable has always returned.
         read: computed(() => resolveSourceValue(source, network.value, local.value)),
         watch: (args) =>
-            watchLocalRows(client, { args, fn: function_, onError, shardKey }, (rows) => {
+            watchLocalRows(client, { args, fn: function_, keepWarmMs, onError, shardKey }, (rows) => {
                 local.value = rows;
             }),
     };

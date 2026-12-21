@@ -13,6 +13,7 @@ interface LocalRowsHookInput {
     argsKey: string;
     client: LunoraClient;
     function_: FunctionReference;
+    keepWarmMs: number | undefined;
     onError: SubscriptionErrorCallback | undefined;
     shardKey: string | undefined;
     skipped: boolean;
@@ -31,7 +32,7 @@ const NO_ROWS = (): undefined => undefined;
  * leave exactly the opt-ins of the components that are mounted. A render never reads the replica on the server:
  * the server snapshot is `undefined`, which is also what the first client render of a hydration sees.
  */
-const useLocalRows = ({ args, argsKey, client, function_, onError, shardKey, skipped, source }: LocalRowsHookInput): unknown[] | undefined => {
+const useLocalRows = ({ args, argsKey, client, function_, keepWarmMs, onError, shardKey, skipped, source }: LocalRowsHookInput): unknown[] | undefined => {
     const reportError = useLatestCallback(onError);
     const active = source !== "network" && !skipped;
     // Content hash of the query identity, as `useQuerySubscription` keys its subscription: a fresh `args` object does not rebuild the store.
@@ -42,7 +43,11 @@ const useLocalRows = ({ args, argsKey, client, function_, onError, shardKey, ski
 
     // The store is rebuilt when the identity changes, and its creation is pure: opting in is its `subscribe`.
     if (bound?.key !== key || bound.client !== client) {
-        bound = { client, key, store: active ? createLocalRows(client, { args, fn: function_, onError: reportError, shardKey }) : INERT_LOCAL_ROWS };
+        bound = {
+            client,
+            key,
+            store: active ? createLocalRows(client, { args, fn: function_, keepWarmMs, onError: reportError, shardKey }) : INERT_LOCAL_ROWS,
+        };
         setHeld(bound);
     }
 

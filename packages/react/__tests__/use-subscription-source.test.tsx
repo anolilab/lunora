@@ -118,6 +118,46 @@ describe("useSubscription source", () => {
         expect(text()).toBe(JSON.stringify(SERVER_ROWS));
     });
 
+    it("gives the replica the window the reader asked for, and none it did not", () => {
+        expect.assertions(2);
+
+        const mock = createReplicaMock();
+
+        mock.replica.open();
+        mock.replica.setRows("todos:list", LOCAL_ROWS);
+
+        const Windowed = ({ keepWarmMs }: { keepWarmMs?: number }): ReactElement => {
+            useSubscription(LIST, NO_ARGS, { keepWarmMs, source: "local" });
+
+            return <div />;
+        };
+        const mirrored = (): { keepWarmMs?: number } | undefined =>
+            mock.subscribe.mock.calls
+                .map((call) => call[3] as { keepWarmMs?: number; mirror?: boolean } | undefined)
+                .find((options) => options?.mirror === true);
+
+        const { unmount } = render(
+            <LunoraProvider client={mock.asClient}>
+                <Windowed keepWarmMs={0} />
+            </LunoraProvider>,
+        );
+
+        // The mirror is the reader's own attachment: a reader that asked for no window must not be given the client's by it.
+        expect(mirrored()?.keepWarmMs).toBe(0);
+
+        unmount();
+        mock.subscribe.mockClear();
+
+        render(
+            <LunoraProvider client={mock.asClient}>
+                <Windowed />
+            </LunoraProvider>,
+        );
+
+        // A reader that named none counts as the client's own: the option is left out, and the client applies its default.
+        expect(mirrored()?.keepWarmMs).toBeUndefined();
+    });
+
     it('"local" reads nothing for a skipped subscription', () => {
         expect.hasAssertions();
 

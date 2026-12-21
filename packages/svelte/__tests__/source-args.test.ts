@@ -10,20 +10,25 @@ const REF = { __lunoraRef: "todos:list" };
 
 interface Call {
     args: Record<string, unknown>;
+    keepWarmMs?: number;
     mirror: boolean;
 }
 
 /** A client that records the args of every `subscribe`, whether it opted into the replica or not, and every release. */
-const recordingClient = (): { calls: Call[]; client: LunoraClient; events: string[] } => {
+const recordingClient = (refuseMirror = false): { calls: Call[]; client: LunoraClient; events: string[] } => {
     const calls: Call[] = [];
     const events: string[] = [];
     const client = {
         localRows: vi.fn<() => unknown[]>(() => []),
-        subscribe: (_ref: unknown, args: Record<string, unknown>, _callback: unknown, options?: { mirror?: boolean }) => {
+        subscribe: (_ref: unknown, args: Record<string, unknown>, _callback: unknown, options?: { keepWarmMs?: number; mirror?: boolean }) => {
             const mirror = options?.mirror === true;
             const label = `${mirror ? "mirror" : "network"} ${JSON.stringify(args)}`;
 
-            calls.push({ args, mirror });
+            if (mirror && refuseMirror) {
+                throw new Error("the replica refuses the query");
+            }
+
+            calls.push({ args, keepWarmMs: options?.keepWarmMs, mirror });
             events.push(`open ${label}`);
 
             return () => {
@@ -49,13 +54,13 @@ describe("@lunora/svelte source option with an args store that is not a pure fun
     const bindings = [
         [
             "query",
-            (client: LunoraClient, args: Readable<Record<string, unknown>>, source: "local" | "local-then-network"): Readable<unknown> =>
-                query(client, REF as never, args as never, { source }),
+            (client: LunoraClient, args: Readable<Record<string, unknown>>, source: "local" | "local-then-network", onError?: () => void): Readable<unknown> =>
+                query(client, REF as never, args as never, { onError, source }),
         ],
         [
             "subscription",
-            (client: LunoraClient, args: Readable<Record<string, unknown>>, source: "local" | "local-then-network"): Readable<unknown> =>
-                subscription(client, REF as never, args as never, { source }).data,
+            (client: LunoraClient, args: Readable<Record<string, unknown>>, source: "local" | "local-then-network", onError?: () => void): Readable<unknown> =>
+                subscription(client, REF as never, args as never, { onError, source }).data,
         ],
     ] as const;
 
@@ -78,6 +83,19 @@ describe("@lunora/svelte source option with an args store that is not a pure fun
 
         expect(calls.map((call) => call.mirror)).toStrictEqual([false, true]);
         expect(calls[1]?.args).toStrictEqual(calls[0]?.args);
+
+        stop();
+    });
+
+    it("gives the replica the window its reader asked for", () => {
+        expect.assertions(2);
+
+        const { calls, client } = recordingClient();
+        const stop = query(client, REF as never, {} as never, { keepWarmMs: 0, source: "local" }).subscribe(() => undefined);
+
+        // The mirror is the reader's own attachment: a reader that asked for none must not be given the client's by it.
+        expect(calls.map((call) => call.mirror)).toStrictEqual([false, true]);
+        expect(calls[1]?.keepWarmMs).toBe(0);
 
         stop();
     });

@@ -10,6 +10,7 @@ const REF = { __lunoraRef: "todos:list" };
 
 interface Call {
     args: Record<string, unknown>;
+    keepWarmMs?: number;
     mirror: boolean;
 }
 
@@ -18,8 +19,8 @@ const recordingClient = (): { calls: Call[]; client: LunoraClient } => {
     const calls: Call[] = [];
     const client = {
         localRows: vi.fn<() => unknown[]>(() => []),
-        subscribe: (_ref: unknown, args: Record<string, unknown>, _callback: unknown, options?: { mirror?: boolean }) => {
-            calls.push({ args, mirror: options?.mirror === true });
+        subscribe: (_ref: unknown, args: Record<string, unknown>, _callback: unknown, options?: { keepWarmMs?: number; mirror?: boolean }) => {
+            calls.push({ args, keepWarmMs: options?.keepWarmMs, mirror: options?.mirror === true });
 
             return () => undefined;
         },
@@ -54,5 +55,29 @@ describe("@lunora/solid source option with an args accessor that is not a pure f
 
         expect(calls.map((call) => call.mirror)).toStrictEqual([false, true]);
         expect(calls[1]?.args).toStrictEqual(calls[0]?.args);
+    });
+
+    it.each([
+        ["createQuery", (args: () => Record<string, unknown>) => createQuery(REF as never, args as never, { keepWarmMs: 0, source: "local" })],
+        ["createSubscription", (args: () => Record<string, unknown>) => createSubscription(REF as never, args as never, { keepWarmMs: 0, source: "local" })],
+    ])("%s gives the replica the window its reader asked for", (_name, bind) => {
+        expect.assertions(2);
+
+        const { calls, client } = recordingClient();
+
+        render(
+            () => {
+                bind(() => {
+                    return {};
+                });
+
+                return <div />;
+            },
+            { wrapper: (props) => <LunoraProvider client={client}>{props.children}</LunoraProvider> },
+        );
+
+        // The mirror is the reader's own attachment: a reader that asked for none must not be given the client's by it.
+        expect(calls.map((call) => call.mirror)).toStrictEqual([false, true]);
+        expect(calls[1]?.keepWarmMs).toBe(0);
     });
 });

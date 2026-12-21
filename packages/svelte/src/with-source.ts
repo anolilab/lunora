@@ -25,7 +25,7 @@ const withSource = (
     function_: FunctionReference,
     options: QueryStoreOptions<QuerySource>,
 ): { read: (network: Readable<unknown>) => Readable<unknown>; watch: (args: Record<string, unknown> | "skip") => () => void } => {
-    const { onError, shardKey, source = "network" } = options;
+    const { keepWarmMs, onError, shardKey, source = "network" } = options;
 
     if (source === "network") {
         return { read: (network) => network, watch: () => noop };
@@ -36,7 +36,7 @@ const withSource = (
     return {
         read: (network) => derived([network, local], ([value, rows]) => resolveSourceValue(source, value, rows)),
         watch: (args) =>
-            watchLocalRows(client, { args, fn: function_, onError, shardKey }, (rows) => {
+            watchLocalRows(client, { args, fn: function_, keepWarmMs, onError, shardKey }, (rows) => {
                 local.set(rows);
             }),
     };

@@ -141,6 +141,7 @@ const useSubscription = <F extends FunctionReference, S extends QuerySource = "n
         argsKey: serialized,
         client,
         function_,
+        keepWarmMs: options.keepWarmMs,
         onError: options.onError,
         shardKey: options.shardKey,
         skipped,

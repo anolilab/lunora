@@ -25,7 +25,7 @@ const withSource = (
     options: CreateQuerySourceOptions,
     network: Accessor<unknown>,
 ): { read: Accessor<unknown>; watch: (args: Record<string, unknown> | "skip") => () => void } => {
-    const { onError, shardKey, source = "network" } = options;
+    const { keepWarmMs, onError, shardKey, source = "network" } = options;
 
     if (source === "network") {
         return { read: network, watch: () => noop };
@@ -38,7 +38,7 @@ const withSource = (
 
     return {
         read: () => resolveSourceValue(source, network(), local()),
-        watch: (args) => watchLocalRows(client, { args, fn: function_, onError, shardKey }, onRows),
+        watch: (args) => watchLocalRows(client, { args, fn: function_, keepWarmMs, onError, shardKey }, onRows),
     };
 };
 
