@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { exportGlobalRows } from "../src/admin-export-import";
 import { createD1CtxDb as createD1ContextDatabase, runD1GlobalTableMigrations } from "../src/d1-ctx-db";
-import { listGlobalTables } from "../src/introspect";
+import { listGlobalTables, readGlobalTablePage } from "../src/introspect";
 import { createD1Exec } from "./_helpers/node-sqlite-d1";
 
 /**
@@ -93,12 +93,26 @@ describe("a d1 writer over one of several global databases", () => {
         expect(exported).toStrictEqual(["audit_log"]);
     });
 
-    it("answers a by-id read of a table in a sibling database as absent", async () => {
-        expect.assertions(1);
+    it("answers a by-id read of a table in a sibling database as absent, without creating it", async () => {
+        expect.assertions(2);
 
         const writer = createD1ContextDatabase({ exec: primary.exec, schema });
 
         await expect(writer.get("audit_log", "any-id")).resolves.toBeNull();
+        await expect(tablesOf(primary)).resolves.not.toContain("audit_log");
+    });
+
+    it("treats a physical table that shares a name with a sibling database's schema table as external", async () => {
+        expect.assertions(1);
+
+        // `users` is a default-database schema table, but in the audit database it is a foreign table: its
+        // sensitive columns must still be redacted, as they are for any table the schema does not own there.
+        audit.ddl(`CREATE TABLE "users" ("id" TEXT PRIMARY KEY, "password_hash" TEXT)`);
+        audit.ddl(`INSERT INTO "users" ("id", "password_hash") VALUES ('u1', 'secret')`);
+
+        const page = await readGlobalTablePage(audit.exec, schema, { database: "audit", table: "users" });
+
+        expect(page.rows[0]).toMatchObject({ id: "u1", password_hash: "•••" });
     });
 
     it("loads a relation into a sibling database through the injected crossDatabaseReader", async () => {

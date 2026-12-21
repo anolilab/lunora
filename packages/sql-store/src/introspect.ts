@@ -24,7 +24,7 @@
 
 import { LunoraError } from "@lunora/errors";
 import type { SchemaLike } from "@lunora/shard-engine";
-import { DEFAULT_GLOBAL_DATABASE, isInternalTableName } from "@lunora/shard-engine";
+import { DEFAULT_GLOBAL_DATABASE, holdsGlobalRows, isInternalTableName } from "@lunora/shard-engine";
 import { encodeWire, needsWireEncoding } from "@lunora/wire";
 import type { SQL } from "drizzle-orm";
 import { sql } from "drizzle-orm";
@@ -268,10 +268,10 @@ const isRedactedColumn = (table: string, column: string): boolean =>
  * ({@link buildEqPredicate}'s equality oracle and {@link facetSqlGlobalColumn}'s
  * masked bucket). Same test the admin export/import path applies.
  */
-const globalTableDefinition = (schema: SchemaLike, table: string): SchemaLike["tables"][string] | undefined => {
+const globalTableDefinition = (schema: SchemaLike, database: string, table: string): SchemaLike["tables"][string] | undefined => {
     const definition = schema.tables[table];
 
-    return definition?.shardMode?.kind === "global" ? definition : undefined;
+    return holdsGlobalRows(definition, database) ? definition : undefined;
 };
 
 /** List every browsable table name (internal/companion tables excluded), sorted. */
@@ -317,12 +317,12 @@ const countRows = async (exec: SqlContextExec, dialect: SqlDialect, table: strin
  * is stored under its own name. The caller validates membership first; this only
  * resolves the storage name so a quoted identifier never leaks `_id`.
  */
-const physicalColumnName = (schema: SchemaLike, table: string, displayColumn: string): string =>
-    globalTableDefinition(schema, table) !== undefined && displayColumn === "_id" ? "id" : displayColumn;
+const physicalColumnName = (schema: SchemaLike, database: string, table: string, displayColumn: string): string =>
+    globalTableDefinition(schema, database, table) !== undefined && displayColumn === "_id" ? "id" : displayColumn;
 
 /** Declared storage kind of a `.global()` table's field, or `undefined` for a framework column or an external table. */
-const globalColumnKind = (schema: SchemaLike, table: string, column: string): string | undefined => {
-    const validator = globalTableDefinition(schema, table)?.shape[column];
+const globalColumnKind = (schema: SchemaLike, database: string, table: string, column: string): string | undefined => {
+    const validator = globalTableDefinition(schema, database, table)?.shape[column];
 
     return validator === undefined ? undefined : effectiveColumnKind(validator);
 };
@@ -404,13 +404,14 @@ const assertEqOnlyClause = (filter: GlobalFilterClause): void => {
  */
 const buildEqPredicate = (
     schema: SchemaLike,
+    database: string,
     dialect: SqlDialect,
     table: string,
     displayColumns: string[],
     filters: GlobalFilterClause[] | undefined,
 ): { bound: number; where: SQL } => {
     const clauses: SQL[] = [];
-    const nativeStorage = globalTableDefinition(schema, table) === undefined && dialect.name !== "sqlite";
+    const nativeStorage = globalTableDefinition(schema, database, table) === undefined && dialect.name !== "sqlite";
     let bound = 0;
 
     for (const filter of filters ?? []) {
@@ -425,16 +426,16 @@ const buildEqPredicate = (
         // value matched, bypassing the '•••' redaction. Reject it, mirroring the
         // facet path's masked-bucket collapse. Declared `.global()` tables (whose
         // values are not redacted) intentionally bypass this guard.
-        if (globalTableDefinition(schema, table) === undefined && isRedactedColumn(table, filter.column)) {
+        if (globalTableDefinition(schema, database, table) === undefined && isRedactedColumn(table, filter.column)) {
             throw new LunoraError("FORBIDDEN", `cannot filter on a redacted column: ${filter.column}`, { status: 403 });
         }
 
-        const column = sql.identifier(physicalColumnName(schema, table, filter.column));
+        const column = sql.identifier(physicalColumnName(schema, database, table, filter.column));
 
         if (filter.value === null || filter.value === undefined) {
             clauses.push(sql`${column} IS NULL`);
         } else {
-            const value = bindGlobalFilterValue(filter.value, globalColumnKind(schema, table, filter.column), nativeStorage);
+            const value = bindGlobalFilterValue(filter.value, globalColumnKind(schema, database, table, filter.column), nativeStorage);
 
             // A Postgres driver reads a zone-less `timestamp`/`date` as local time but binds a `Date` as
             // UTC text, whose offset such a column drops, so outside a UTC process the two never meet.
@@ -457,8 +458,8 @@ const buildEqPredicate = (
  * any other table (e.g. a better-auth table) is passed through with its real
  * columns, redacting obviously-sensitive values.
  */
-const decodeRow = (schema: SchemaLike, table: string, row: Record<string, unknown>): Record<string, unknown> => {
-    const definition = globalTableDefinition(schema, table);
+const decodeRow = (schema: SchemaLike, database: string, table: string, row: Record<string, unknown>): Record<string, unknown> => {
+    const definition = globalTableDefinition(schema, database, table);
 
     if (definition) {
         return decodeGlobalRow(definition, row);
@@ -487,9 +488,10 @@ const resolveColumns = async (
     exec: SqlContextExec,
     dialect: SqlDialect,
     schema: SchemaLike,
+    database: string,
     table: string,
 ): Promise<{ columns: string[]; primaryKey: () => Promise<string[]> }> => {
-    const definition = globalTableDefinition(schema, table);
+    const definition = globalTableDefinition(schema, database, table);
 
     if (definition) {
         return { columns: ["_id", "_creationTime", ...Object.keys(definition.shape)], primaryKey: () => Promise.resolve([]) };
@@ -513,8 +515,14 @@ const resolveColumns = async (
  * schema diagram draw their global→global edges. Returns `undefined` when there
  * are no foreign keys, so callers can omit the field rather than send `{}`.
  */
-const resolveReferences = async (exec: SqlContextExec, dialect: SqlDialect, schema: SchemaLike, table: string): Promise<Record<string, string> | undefined> => {
-    if (globalTableDefinition(schema, table)) {
+const resolveReferences = async (
+    exec: SqlContextExec,
+    dialect: SqlDialect,
+    schema: SchemaLike,
+    database: string,
+    table: string,
+): Promise<Record<string, string> | undefined> => {
+    if (globalTableDefinition(schema, database, table)) {
         return undefined;
     }
 
@@ -575,11 +583,12 @@ const listSqlGlobalTables = async (
 const pageOrderKey = async (
     dialect: SqlDialect,
     schema: SchemaLike,
+    database: string,
     table: string,
     columns: ReadonlyArray<string>,
     readPrimaryKey: () => Promise<string[]>,
 ): Promise<SQL> => {
-    if (globalTableDefinition(schema, table) !== undefined) {
+    if (globalTableDefinition(schema, database, table) !== undefined) {
         // eslint-disable-next-line no-restricted-syntax -- `sql` is the drizzle tagged-template builder, not a string conversion
         return sql`${sql.identifier("id")}`;
     }
@@ -630,13 +639,14 @@ const readSqlGlobalTablePage = async (
     options: ReadGlobalTablePageOptions,
 ): Promise<GlobalTablePage> => {
     const { table } = options;
+    const database = options.database ?? DEFAULT_GLOBAL_DATABASE;
 
-    await assertBrowsableTable(exec, dialect, schema, table, options.database);
+    await assertBrowsableTable(exec, dialect, schema, table, database);
 
     const limit = pagingBound(options.limit, DEFAULT_PAGE_SIZE, 1, MAX_PAGE_SIZE);
     const offset = pagingBound(options.offset, 0, 0, Number.MAX_SAFE_INTEGER);
-    const { columns, primaryKey } = await resolveColumns(exec, dialect, schema, table);
-    const { bound, where } = buildEqPredicate(schema, dialect, table, columns, options.filters);
+    const { columns, primaryKey } = await resolveColumns(exec, dialect, schema, database, table);
+    const { bound, where } = buildEqPredicate(schema, database, dialect, table, columns, options.filters);
 
     assertParameterBudget(table, bound);
 
@@ -646,7 +656,7 @@ const readSqlGlobalTablePage = async (
     // are free to disagree — so a row can show up on two pages, or on none. The
     // shard browser keyset-paginates for the same reason. See `pageOrderKey`
     // for how the ordering column is chosen for each table kind.
-    const orderColumn = await pageOrderKey(dialect, schema, table, columns, primaryKey);
+    const orderColumn = await pageOrderKey(dialect, schema, database, table, columns, primaryKey);
     // LIMIT/OFFSET are clamped integers inlined as literals: mysql2's prepared
     // statements reject a bound `LIMIT ?`.
     const raw = await queryAll(
@@ -661,11 +671,11 @@ const readSqlGlobalTablePage = async (
     // same treatment for their BLOB columns. `needsWireEncoding` leaves a
     // pure-JSON row untouched.
     const rows = raw.map((row) => {
-        const decoded = decodeRow(schema, table, row);
+        const decoded = decodeRow(schema, database, table, row);
 
         return needsWireEncoding(decoded) ? (encodeWire(decoded) as Record<string, unknown>) : decoded;
     });
-    const references = await resolveReferences(exec, dialect, schema, table);
+    const references = await resolveReferences(exec, dialect, schema, database, table);
 
     return references === undefined ? { columns, rows, total } : { columns, refs: references, rows, total };
 };
@@ -696,29 +706,30 @@ const facetSqlGlobalColumn = async (
     options: FacetGlobalColumnOptions,
 ): Promise<GlobalFacetResult> => {
     const { column, table } = options;
+    const database = options.database ?? DEFAULT_GLOBAL_DATABASE;
 
-    await assertBrowsableTable(exec, dialect, schema, table, options.database);
+    await assertBrowsableTable(exec, dialect, schema, table, database);
 
-    const { columns } = await resolveColumns(exec, dialect, schema, table);
+    const { columns } = await resolveColumns(exec, dialect, schema, database, table);
 
     if (!columns.includes(column)) {
         throw new LunoraError("UNKNOWN_COLUMN", `unknown column: ${column}`, { status: 404 });
     }
 
-    const { bound, where } = buildEqPredicate(schema, dialect, table, columns, options.filters);
+    const { bound, where } = buildEqPredicate(schema, database, dialect, table, columns, options.filters);
 
     assertParameterBudget(table, bound);
 
     // Faceting a sensitive column on an external table would expose the very
     // values the page browser redacts — collapse it to one masked bucket instead.
-    if (globalTableDefinition(schema, table) === undefined && isRedactedColumn(table, column)) {
+    if (globalTableDefinition(schema, database, table) === undefined && isRedactedColumn(table, column)) {
         const total = await countRows(exec, dialect, table, where);
 
         return { truncated: false, values: total === 0 ? [] : [{ count: total, value: "•••" }] };
     }
 
     const limit = pagingBound(options.limit, DEFAULT_FACET_LIMIT, 1, MAX_FACET_LIMIT);
-    const physical = sql.identifier(physicalColumnName(schema, table, column));
+    const physical = sql.identifier(physicalColumnName(schema, database, table, column));
 
     // Over-fetch one row past the cap to detect (and report) truncation. The
     // `${physical} ASC` tiebreaker is what makes the cut deterministic: on
@@ -737,7 +748,7 @@ const facetSqlGlobalColumn = async (
     // A `v.bigint()` value is stored as its 40-character sort key; the facet reads
     // `4200n`, not that key, and a click on it re-encodes to the same key. Every
     // other kind stays the raw stored scalar, which already binds back as-is.
-    const isBigint = globalColumnKind(schema, table, column) === "bigint";
+    const isBigint = globalColumnKind(schema, database, table, column) === "bigint";
     const values = kept.map((row) => {
         return { count: Number(row["count"]), value: isBigint ? sqliteDecode(row["value"], "bigint") : row["value"] };
     });

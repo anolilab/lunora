@@ -65,7 +65,7 @@ core's own `sqliteEncode`/`sqliteDecode`. Full-text search is declared, not
 probed: the dialect carries `supportsFts5`, and the core picks the FTS5 or
 portable inverted-index layout from it.
 
-Reactivity is engine-independent: the writer is injected as `globalDb` into
+Reactivity is engine-independent: the writer is injected, through a `createGlobalDatabaseRouter`, as `globalDb` into
 `createShardCtxDb`, whose `broadcast` hook drives live queries no matter which
 backend stores the row.
 
