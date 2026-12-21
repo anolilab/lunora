@@ -391,6 +391,7 @@ class ClientReplica {
         ClientReplica.#guard(() => {
             const table = deriveTableName(registration.functionRef.__lunoraRef);
             const owned = mirror.ownerOf(table) === key;
+            const { version } = mirror;
 
             if (!owned) {
                 mirror.setOwner(table, claim ? key : undefined);
@@ -404,6 +405,12 @@ class ClientReplica {
                 }
 
                 throw error;
+            }
+
+            // A claim with no row to change (an empty result) has no diff to announce it: readers that cached "no result" and the
+            // file's dirty tracking would never hear of it.
+            if (!owned && claim && mirror.version === version) {
+                mirror.notifyOwnerChange();
             }
         });
     }

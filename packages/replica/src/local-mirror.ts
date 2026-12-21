@@ -363,6 +363,16 @@ class LocalMirror {
     }
 
     /**
+     * Tell `onChange` subscribers that who owns a table changed while its rows did not (a confirmed empty result that
+     * claims the table again after the claims were retired): a reader that cached "no result" has to read again, and the
+     * persisted file differs by an owner record. {@link LocalMirror.setOwner} is silent because a frame's own diff
+     * announces the change, and a frame with nothing to diff has none.
+     */
+    public notifyOwnerChange(): void {
+        this.#notifyChange("diff");
+    }
+
+    /**
      * Runs a query for a caller that must not change the mirror (the client's `localQuery`): one `SELECT`,
      * `WITH` or `VALUES` statement, run with the database held read-only. The statement check cannot see what a `WITH`
      * ends in (`WITH … DELETE`), `query_only` makes the engine refuse that, and no later statement can lift it because
