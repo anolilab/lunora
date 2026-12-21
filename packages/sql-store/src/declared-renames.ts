@@ -53,6 +53,9 @@ const CHANGELOG_TABLE_CHUNK = 10_000;
 /** How many changelog entries a column rewrite reads, and updates in one batch, at a time. */
 const CHANGELOG_COLUMN_BATCH = 100;
 
+/** How many times a batch whose entries changed under the rewrite is read and rewritten again. */
+const CHANGELOG_COLUMN_RETRIES = 5;
+
 /**
  * The most entries a column rewrite touches in one pass. Each batch is a round trip to the database, and a pass runs inside
  * one request; entries past the cap keep the old key, as before this rewrite existed.
@@ -133,15 +136,15 @@ const renameChangelogColumn = async (
             return;
         }
 
-        let after = 0;
-
-        for (let read = 0; read < CHANGELOG_COLUMN_MAX_ENTRIES;) {
-            // eslint-disable-next-line no-await-in-loop -- one batch at a time: each reads past the last seq the previous one covered.
-            const rows = await queryAll(
+        const readEntries = async (after: number, through?: number): Promise<Record<string, unknown>[]> =>
+            queryAll(
                 exec,
                 dialect,
-                sql`SELECT seq, doc FROM ${log} WHERE ${sql.identifier("table")} IN (${sql.join(boundTables, sql`, `)}) AND doc LIKE ${['%"', source, '"%'].join("")} AND seq > ${after} ORDER BY seq ASC LIMIT ${sql.raw(String(CHANGELOG_COLUMN_BATCH))}`,
+                sql`SELECT seq, doc FROM ${log} WHERE ${sql.identifier("table")} IN (${sql.join(boundTables, sql`, `)}) AND doc LIKE ${['%"', source, '"%'].join("")} AND seq > ${after}${through === undefined ? sql`` : sql` AND seq <= ${through}`} ORDER BY seq ASC LIMIT ${sql.raw(String(CHANGELOG_COLUMN_BATCH))}`,
             );
+
+        /** The updates of the entries that still hold the old key and not the new one. */
+        const rewritesOf = (rows: ReadonlyArray<Record<string, unknown>>): SQL[] => {
             const updates: SQL[] = [];
 
             for (const row of rows) {
@@ -157,17 +160,40 @@ const renameChangelogColumn = async (
                 }
             }
 
-            // eslint-disable-next-line no-await-in-loop -- sequential by design: the next read starts past this batch.
-            await queryBatch(exec, dialect, updates);
+            return updates;
+        };
 
+        let after = 0;
+
+        for (let read = 0; read < CHANGELOG_COLUMN_MAX_ENTRIES;) {
+            // eslint-disable-next-line no-await-in-loop -- one batch at a time: each reads past the last seq the previous one covered.
+            let rows = await readEntries(after);
             const last = rows.at(-1);
 
             if (last === undefined) {
                 return;
             }
 
-            after = Number(last["seq"]);
-            read += rows.length;
+            const through = Number(last["seq"]);
+            const covered = rows.length;
+
+            // An update that finds the document changed does nothing, and the change may be another key's rewrite that left this
+            // one undone, after which no pass can find the old column: the batch is read again until nothing in it is left to rewrite.
+            for (let attempt = 0; attempt < CHANGELOG_COLUMN_RETRIES; attempt += 1) {
+                const updates = rewritesOf(rows);
+
+                if (updates.length === 0) {
+                    break;
+                }
+
+                // eslint-disable-next-line no-await-in-loop -- sequential by design: the next read must see these updates.
+                await queryBatch(exec, dialect, updates);
+                // eslint-disable-next-line no-await-in-loop -- sequential by design: this read is what the next lap judges.
+                rows = await readEntries(after, through);
+            }
+
+            after = through;
+            read += covered;
         }
     });
 };

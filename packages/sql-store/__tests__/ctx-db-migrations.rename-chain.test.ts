@@ -251,4 +251,34 @@ describe.each(routes)("a rename chain on one global store (%s)", (_route, makeHa
 
         warn.mockRestore();
     });
+
+    it("rewrites an entry another isolate changed in a different key after this one read it", async () => {
+        expect.assertions(1);
+
+        await deploy(columnFirst, "notes", { body: "a row" });
+        await store.exec.run(`INSERT INTO __cdc_log (ts, "table", id, op, doc) VALUES (1, 'notes', 'raced', 'insert', '{"body":"x","other":1}')`, []);
+
+        // What this pass read, and then another rename's rewrite changed under it: not this key, so the entry still has to move.
+        let raced = false;
+        const racing: SqlCtxExec = {
+            ...store.exec,
+            all: async (query, parameters) => {
+                const rows = await store.exec.all(query, parameters);
+
+                if (query.includes("doc LIKE") && !raced) {
+                    raced = true;
+
+                    await store.exec.run(`UPDATE __cdc_log SET doc = '{"body":"x","other":2}' WHERE id = 'raced'`, []);
+                }
+
+                return rows;
+            },
+        };
+
+        await createSqlCtxDb({ cdc: true, clock: () => 1, dialect, exec: racing, schema: columnSecond }).insert("notes", { text: "another" });
+
+        const rows = await store.exec.all(`SELECT doc FROM __cdc_log WHERE id = 'raced'`, []);
+
+        expect(rows[0]?.["doc"]).toBe('{"text":"x","other":2}');
+    });
 });
