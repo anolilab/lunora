@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { encodeCallerHeader } from "../../../shared/service-call-token";
 import { parseBaselineSeqHeader } from "../src/admin-rpc-args";
 import { buildBatchEntryRequest, SHARED_BATCH_HEADERS } from "../src/batch";
 
@@ -16,6 +17,16 @@ describe(buildBatchEntryRequest, () => {
 
         expect(request.headers.get("x-lunora-userid")).toBe("user-1");
         expect(request.headers.get("x-d1-bookmark")).toBe("bk-1");
+    });
+
+    it("hands every entry the verified service caller of the batch request", () => {
+        expect.assertions(2);
+
+        const caller = encodeCallerHeader({ app: "dashboard", depth: 1 });
+        const request = buildBatchEntryRequest(batchRequest({ "x-lunora-caller": caller }), { functionPath: "docs:rename", id: 0 });
+
+        expect(request.headers.get("x-lunora-caller")).toBe(caller);
+        expect(buildBatchEntryRequest(batchRequest(), { functionPath: "docs:rename", id: 0 }).headers.get("x-lunora-caller")).toBeNull();
     });
 
     // The baseline is PER ENTRY, never an outer header: one batch carries writes
