@@ -1597,9 +1597,7 @@ module Lunora
       # The server answered the subscription, so a retry it was waiting on is moot. A +data+,
       # +delta+, +resume+ or +settled+ cancels it only once applied: one that cannot be applied
       # answers nothing, and the retry's snapshot is what unfreezes the subscription.
-      if kind == "ack"
-        @retries.cancel(frame["id"])
-      end
+      @retries.cancel(frame["id"]) if kind == "ack"
       # A frame of the old stream, handled while the query's replay waits behind an owed write: applied,
       # it would move the base and cursor past the position the replay was built to resume from.
       if HELD_REPLAY_FRAMES.include?(kind) && @unsent_replays.include?(frame["id"])
