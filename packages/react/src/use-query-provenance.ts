@@ -1,16 +1,12 @@
 "use client";
 
 import type { ArgsOf, FunctionReference, QueryProvenance } from "@lunora/client";
-import { createQuerySubscription } from "@lunora/client/query";
+import { createProvenanceSubscription, LOADING } from "@lunora/client/query";
 import { useEffect, useRef, useState } from "react";
 
 import { useLunora } from "./lunora-provider";
 import { stableWireKey } from "./query-key";
 import type { UseQueryProvenanceOptions } from "./types";
-
-const LOADING: QueryProvenance = Object.freeze({ status: "loading" });
-
-const ignore = (): void => {};
 
 /**
  * Where the value of a live query comes from: `loading` (nothing held yet), `cached` (a value the
@@ -63,20 +59,14 @@ const useQueryProvenance = <F extends FunctionReference>(function_: F, args: Arg
 
         const { args: currentArgs, fn: currentFunction, shardKey } = subscribeRef.current;
 
-        const unsubscribe = createQuerySubscription(
+        const unsubscribe = createProvenanceSubscription(
             client,
             currentFunction,
             currentArgs,
-            {
-                onData: ignore,
-                onProvenance: (value) => {
-                    setState((previous) =>
-                        previous?.client === client && previous.key === key && previous.value === value ? previous : { client, key, value },
-                    );
-                },
+            (value) => {
+                setState((previous) => (previous?.client === client && previous.key === key && previous.value === value ? previous : { client, key, value }));
             },
-            // `keepWarmMs: 0`: this sibling holds nothing a consumer would show, so it must not lengthen the window of the value hook it rides beside.
-            { keepWarmMs: 0, shardKey },
+            { shardKey },
         );
 
         return () => {

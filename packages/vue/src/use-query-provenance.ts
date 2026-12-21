@@ -1,5 +1,5 @@
 import type { ArgsOf, FunctionReference, QueryProvenance } from "@lunora/client";
-import { createQuerySubscription } from "@lunora/client/query";
+import { createProvenanceSubscription, LOADING } from "@lunora/client/query";
 import { stableWireKey } from "@lunora/wire";
 import type { MaybeRefOrGetter, Ref } from "vue";
 import { shallowRef, toValue, watch } from "vue";
@@ -7,10 +7,6 @@ import { shallowRef, toValue, watch } from "vue";
 import { isBrowser } from "../../../shared/is-browser";
 import { useLunora } from "./lunora-provider";
 import type { UseQueryProvenanceOptions } from "./types";
-
-const LOADING: QueryProvenance = Object.freeze({ status: "loading" });
-
-const ignore = (): void => {};
 
 /**
  * Where the value of a live query comes from, as a `ref`: `loading` (nothing held yet), `cached`
@@ -45,21 +41,14 @@ const useQueryProvenance = <F extends FunctionReference>(
             }
 
             onCleanup(
-                createQuerySubscription(
+                createProvenanceSubscription(
                     client,
                     function_,
                     toValue(args),
-                    {
-                        onData: ignore,
-                        onProvenance: (value) => {
-                            provenance.value = value;
-                        },
-                        onReset: () => {
-                            provenance.value = LOADING;
-                        },
+                    (value) => {
+                        provenance.value = value;
                     },
-                    // `keepWarmMs: 0`: this sibling holds nothing a consumer would show, so it must not lengthen the window of the value hook it rides beside.
-                    { keepWarmMs: 0, shardKey: options.shardKey },
+                    { shardKey: options.shardKey },
                 ),
             );
         },

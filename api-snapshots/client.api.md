@@ -1351,12 +1351,6 @@ interface SchedulerStatus {
 }
 ```
 
-### `SealScope` (type)
-
-```ts
-type SealScope = "mutation" | "outbox" | "query";
-```
-
 ### `SealedEnvelope` (interface)
 
 ```ts
@@ -1890,12 +1884,6 @@ const isRateLimitedError: (error: unknown) => error is Error & {
 };
 ```
 
-### `isSealedEnvelope` (const)
-
-```ts
-const isSealedEnvelope: (value: unknown) => value is SealedEnvelope;
-```
-
 ### `isUnauthorizedError` (const)
 
 ```ts
@@ -1919,12 +1907,6 @@ const liveTopicSubscription: <Payload>(client: {
 const maxSeq: (messages: ReadonlyArray<{
     seq: number;
 }>) => number;
-```
-
-### `openText` (const)
-
-```ts
-const openText: (key: CryptoKey, envelope: SealedEnvelope, scope: SealScope, storageKey: string, version: string | undefined) => Promise<string>;
 ```
 
 ### `preloadQuery` (const)
@@ -1951,18 +1933,6 @@ const queryCacheKey: (functionPath: string, argsKey: string, shardKey?: string) 
 
 ```ts
 const reconcileOptimistic: (optimistic: ReadonlyArray<OptimisticMessage>, durable: ReadonlyArray<ReconcileDurableMessage>) => OptimisticMessage[];
-```
-
-### `resolveEncryptionKey` (const)
-
-```ts
-const resolveEncryptionKey: (encryption: PersistenceEncryption) => Promise<CryptoKey>;
-```
-
-### `sealText` (const)
-
-```ts
-const sealText: (key: CryptoKey, plaintext: string, scope: SealScope, storageKey: string, version: string | undefined) => Promise<SealedEnvelope>;
 ```
 
 ### `setAuthTokenProvider` (const)
@@ -2609,6 +2579,12 @@ Re-exported from `@lunora/client` — signature tracked in that section.
 const INERT_LOCAL_ROWS: LocalRowsStore;
 ```
 
+### `LOADING` (const)
+
+```ts
+const LOADING: QueryProvenance;
+```
+
 ### `LocalQuery` (interface)
 
 ```ts
@@ -2745,6 +2721,12 @@ Re-exported from `@lunora/client` — signature tracked in that section.
 const createLocalRows: (client: LocalSourceClient, query: LocalQuery) => LocalRowsStore;
 ```
 
+### `createProvenanceSubscription` (const)
+
+```ts
+const createProvenanceSubscription: <F extends FunctionReference>(client: LunoraClient, function_: F, args: ResolvedArgs<F>, onProvenance: (provenance: QueryProvenance) => void, options?: Pick<QuerySubscriptionOptions, "shardKey">) => Unsubscribe;
+```
+
 ### `createQuerySubscription` (const)
 
 ```ts
@@ -2789,6 +2771,56 @@ const toSubscriptionError: (error: unknown) => SubscriptionError;
 const watchLocalRows: (client: LocalSourceClient, query: Omit<LocalQuery, "args"> & {
     args: LocalQuery["args"] | "skip";
 }, onRows: (rows: unknown[] | undefined) => void) => (() => void);
+```
+
+## `@lunora/client/record-cipher`
+
+### `ENVELOPE_FORMAT` (const)
+
+```ts
+const ENVELOPE_FORMAT = "lunora.enc.v1";
+```
+
+### `SealScope` (type)
+
+```ts
+type SealScope = "mutation" | "outbox" | "query";
+```
+
+### `assertEncryptionSupported` (const)
+
+```ts
+const assertEncryptionSupported: (encryption: PersistenceEncryption) => void;
+```
+
+### `digestStorageKey` (const)
+
+```ts
+const digestStorageKey: (storageKey: string) => Promise<string>;
+```
+
+### `isSealedEnvelope` (const)
+
+```ts
+const isSealedEnvelope: (value: unknown) => value is SealedEnvelope;
+```
+
+### `openText` (const)
+
+```ts
+const openText: (key: CryptoKey, envelope: SealedEnvelope, scope: SealScope, storageKey: string, version: string | undefined) => Promise<string>;
+```
+
+### `resolveEncryptionKey` (const)
+
+```ts
+const resolveEncryptionKey: (encryption: PersistenceEncryption) => Promise<CryptoKey>;
+```
+
+### `sealText` (const)
+
+```ts
+const sealText: (key: CryptoKey, plaintext: string, scope: SealScope, storageKey: string, version: string | undefined) => Promise<SealedEnvelope>;
 ```
 
 ## `@lunora/client/service`

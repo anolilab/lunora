@@ -1,14 +1,10 @@
 import type { ArgsOf, FunctionReference, QueryProvenance } from "@lunora/client";
-import { createQuerySubscription } from "@lunora/client/query";
+import { createProvenanceSubscription, LOADING } from "@lunora/client/query";
 import type { Accessor } from "solid-js";
 import { createSignal } from "solid-js";
 
 import { useLunora } from "./context";
 import { trackedArgsEffect } from "./reactive-args";
-
-const LOADING: QueryProvenance = Object.freeze({ status: "loading" });
-
-const ignore = (): void => {};
 
 export interface CreateQueryProvenanceOptions {
     /** Route to a specific shard when the target function is `.shardBy(...)`-partitioned. */
@@ -40,19 +36,12 @@ export const createQueryProvenance = <F extends FunctionReference>(
 
     const resolveArgs = (): ArgsOf<F> | "skip" => (typeof args === "function" ? (args as Accessor<ArgsOf<F> | "skip">)() : args);
 
-    // The `() => …` setter forms keep Solid from mistaking a function-valued answer for an updater.
-    const sinks = {
-        onData: ignore,
-        onProvenance: (value: QueryProvenance): void => {
-            setProvenance(() => value);
-        },
-        onReset: (): void => {
-            setProvenance(() => LOADING);
-        },
+    // The `() => …` setter form keeps Solid from mistaking a function-valued answer for an updater.
+    const onProvenance = (value: QueryProvenance): void => {
+        setProvenance(() => value);
     };
 
-    // `keepWarmMs: 0`: this sibling holds nothing a consumer would show, so it must not lengthen the window of the value hook it rides beside.
-    trackedArgsEffect(resolveArgs, (current) => createQuerySubscription<F>(client, function_, current, sinks, { keepWarmMs: 0, shardKey: options.shardKey }));
+    trackedArgsEffect(resolveArgs, (current) => createProvenanceSubscription<F>(client, function_, current, onProvenance, { shardKey: options.shardKey }));
 
     return provenance;
 };
