@@ -1,5 +1,6 @@
 import { LunoraError } from "@lunora/errors";
 
+import mapWithConcurrency from "./map-with-concurrency";
 import { isGoneError, kindOfId } from "./subscriptions/normalize";
 import type { BroadcastOutcome, BroadcastResult, LunoraPush, PushContent, SubscriptionFilter } from "./types";
 
@@ -198,14 +199,14 @@ const retryOne = async (push: LunoraPush, payload: PushContent, id: string): Pro
     }
 };
 
+/** Sends in flight during a retry job; the default `concurrency` a broadcast page uses. */
+const RETRY_CONCURRENCY = 10;
+
 /** Redeliver to an explicit set of subscription ids (a previous page's failures). */
 const runRetryIds = async (push: LunoraPush, payload: PushContent, ids: ReadonlyArray<string>): Promise<PushBroadcastPageOutcome> => {
-    const outcomes: BroadcastOutcome[] = [];
-
-    for (const id of ids) {
-        // eslint-disable-next-line no-await-in-loop -- a retry set is a handful of ids; serial keeps the failing provider unpressured
-        outcomes.push(await retryOne(push, payload, id));
-    }
+    // A retry set can be a whole page of an outage (up to `broadcastPageSize` ids), so it is bounded
+    // like the page itself rather than serial: each id costs a store read, a send and a status write.
+    const outcomes = await mapWithConcurrency(ids, RETRY_CONCURRENCY, async (id) => retryOne(push, payload, id));
 
     const failedIds = failedIdsOf(outcomes);
     const pruned = outcomes.filter((outcome) => outcome.status === "expired").length;
