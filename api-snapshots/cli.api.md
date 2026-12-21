@@ -922,7 +922,7 @@ const runRpcCommand: (options: RunCommandOptions) => Promise<RunCommandResult>;
 ### `schemaIrToSnapshot` (const)
 
 ```ts
-const schemaIrToSnapshot: (ir: SchemaIR) => SchemaSnapshot;
+const schemaIrToSnapshot: (ir: SchemaIR, database?: string) => SchemaSnapshot;
 ```
 
 ### `validateWrangler` (const)

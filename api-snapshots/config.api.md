@@ -1614,6 +1614,12 @@ const createConfirm: (prefix?: string) => ((message: string) => Promise<boolean>
 const createDiscoveryCache: () => DiscoveryCache;
 ```
 
+### `d1PlaceholderId` (const)
+
+```ts
+const d1PlaceholderId: (binding: string) => string;
+```
+
 ### `deployTargetIds` (const)
 
 ```ts
@@ -1834,6 +1840,12 @@ const interpretRemote: (value: unknown) => RemotePreference;
 
 ```ts
 const isCodegenDisabled: (value: string | undefined) => boolean;
+```
+
+### `isD1ReconcilePlaceholderId` (const)
+
+```ts
+const isD1ReconcilePlaceholderId: (databaseId: string) => boolean;
 ```
 
 ### `isDevServerReady` (const)

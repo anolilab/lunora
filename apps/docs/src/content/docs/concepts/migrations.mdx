@@ -188,8 +188,8 @@ the next run a first capture.
 
 ## Schema migrations (global tables)
 
-`lunora migrate generate` parses `lunora/schema.ts`, filters to `.global()`
-tables, and diffs the result against `lunora/migrations/.snapshot.json`. When
+`lunora migrate generate` parses `lunora/schema.ts`, filters to the `.global()`
+tables of the default database, and diffs the result against `lunora/migrations/.snapshot.json`. When
 the diff is non-empty it writes a timestamped SQL file and updates the snapshot.
 
 ```bash

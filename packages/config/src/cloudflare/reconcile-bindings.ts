@@ -29,7 +29,7 @@ import type { DurableObjectSpec, GeneratedClassModule } from "../worker-entry";
 import bindingNameOwner from "./binding-name-owner";
 import type { Manifest } from "./lunora-manifest";
 import { readManifest } from "./lunora-manifest";
-import { D1_PLACEHOLDER_ID, HYPERDRIVE_PLACEHOLDER_ID } from "./placeholder-ids";
+import { d1PlaceholderId, HYPERDRIVE_PLACEHOLDER_ID } from "./placeholder-ids";
 import { reconcileAssetRouting } from "./reconcile-assets";
 import { planDevConfigResources, readOwnedDevResources, recordOwnedDevResources } from "./reconcile-dev-resources";
 import type { OwnedTuning } from "./reconcile-queues";
@@ -242,10 +242,14 @@ const createsCloudflareResources = (target: string | undefined): boolean => targ
 
 /** The placeholder-id advisory for a DB binding reconcile just wrote. Cloudflare only: celld projects the placeholder onto the database name. */
 const placeholderWarnings = (added: ReadonlyArray<string>, target: string | undefined): string[] =>
-    added.includes("DB (D1)") && createsCloudflareResources(target)
-        ? [
-              `wrote a DB binding with a placeholder database_id ("${D1_PLACEHOLDER_ID}") — set LUNORA_D1_ID_DB to the database's id, or run \`wrangler d1 create <name>\` and replace it, before deploying.`,
-          ]
+    createsCloudflareResources(target)
+        ? added
+              .filter((label) => label.endsWith(" (D1)"))
+              .map((label) => label.slice(0, -" (D1)".length))
+              .map(
+                  (binding) =>
+                      `wrote a ${binding} binding with a placeholder database_id ("${d1PlaceholderId(binding)}") — set LUNORA_D1_ID_${binding.replaceAll(/[^A-Za-z0-9]/gu, "_").toUpperCase()} to the database's id, or run \`wrangler d1 create <name>\` and replace it, before deploying.`,
+              )
         : [];
 
 /**
@@ -259,25 +263,38 @@ const reconcileD1 = (text: string, parsed: WranglerShape, namedDatabases: Readon
     const projectName = typeof parsed.name === "string" && parsed.name.length > 0 ? parsed.name : "lunora";
     // The default database's `DB`, then one `DB_<NAME>` per named database. A binding already there is left alone, so a
     // project that points it at a real database keeps it; each one gets a placeholder id the deploy step replaces.
-    const wanted = [
+    const missing = [
         { binding: "DB", database_name: projectName },
         ...namedDatabases.map((database) => {
             return { binding: globalDatabaseBinding(database), database_name: `${projectName}-${database}` };
         }),
     ].filter((entry) => !d1Bindings.some((binding) => binding.binding === entry.binding));
+    // Another section holding the name makes wrangler reject the config, so the binding is not written over it.
+    const owners = new Map(missing.map((entry) => [entry.binding, bindingNameOwner(parsed, entry.binding)]));
+    const wanted = missing.filter((entry) => owners.get(entry.binding) === undefined);
+    const warnings = missing
+        .filter((entry) => owners.get(entry.binding) !== undefined)
+        .map(
+            (entry) =>
+                `not adding the ${entry.binding} (D1) binding — the name is already bound by \`${String(owners.get(entry.binding))}\` in wrangler.jsonc. Rename that binding.`,
+        );
 
     if (wanted.length === 0) {
-        return { added: [], text };
+        return { added: [], text, ...(warnings.length === 0 ? {} : { warnings }) };
     }
 
     const nextD1 = [
         ...d1Bindings,
         ...wanted.map((entry) => {
-            return { ...entry, database_id: D1_PLACEHOLDER_ID };
+            return { ...entry, database_id: d1PlaceholderId(entry.binding) };
         }),
     ];
 
-    return { added: wanted.map((entry) => `${entry.binding} (D1)`), text: applyModify(text, ["d1_databases"], nextD1) };
+    return {
+        added: wanted.map((entry) => `${entry.binding} (D1)`),
+        text: applyModify(text, ["d1_databases"], nextD1),
+        ...(warnings.length === 0 ? {} : { warnings }),
+    };
 };
 
 /**
@@ -1008,7 +1025,7 @@ const planWranglerBindings = (
     // un-mintable remote resource.
     const pipeline: ReadonlyArray<{ enabled: boolean; run: (text: string) => ReconcileStep }> = [
         { enabled: true, run: (text) => reconcileDurableObjects(text, parsed, requiredDurableObjects) },
-        { enabled: inferred.needsD1 || inferred.namedD1Databases.length > 0, run: (text) => reconcileD1(text, parsed, inferred.namedD1Databases) },
+        { enabled: inferred.needsD1, run: (text) => reconcileD1(text, parsed, inferred.namedD1Databases) },
         { enabled: inferred.usesKv, run: (text) => reconcileKv(text, parsed, inferred.jurisdiction, target) },
         { enabled: inferred.usesHyperdrive, run: (text) => reconcileHyperdrive(text, parsed, target) },
         { enabled: inferred.usesArtifacts, run: (text) => reconcileArtifacts(text, parsed, inferred.jurisdiction, target) },

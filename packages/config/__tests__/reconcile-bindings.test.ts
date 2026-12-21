@@ -6,7 +6,7 @@ import { parse as parseJsonc } from "jsonc-parser";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { reconcileWranglerBindings } from "../src/cloudflare/apply-bindings";
-import { HYPERDRIVE_PLACEHOLDER_ID } from "../src/cloudflare/placeholder-ids";
+import { HYPERDRIVE_PLACEHOLDER_ID, isD1ReconcilePlaceholderId } from "../src/cloudflare/placeholder-ids";
 import { planWranglerBindings } from "../src/cloudflare/reconcile-bindings";
 import type { InferredBindings } from "../src/infer-bindings";
 import type { DurableObjectSpec } from "../src/worker-entry";
@@ -567,18 +567,40 @@ describe("reconcileWranglerBindings", () => {
         expect(result.warnings.join(" ")).toMatch(/placeholder database_id/u);
     });
 
-    it("adds one placeholder binding per named global database beside DB, and leaves a binding that is already there", () => {
-        expect.assertions(4);
+    it("adds one placeholder binding per named global database beside DB, each with its own id, and leaves a binding that is already there", () => {
+        expect.assertions(6);
 
         const first = reconcileWranglerBindings(root, baseInferred({ namedD1Databases: ["audit", "billing"], needsD1: true }));
+        const ids = readConfig().d1_databases.map((entry: { database_id: string }) => entry.database_id);
 
         expect(first.added).toStrictEqual(expect.arrayContaining(["DB (D1)", "DB_AUDIT (D1)", "DB_BILLING (D1)"]));
         expect(readConfig().d1_databases.map((entry: { binding: string }) => entry.binding)).toStrictEqual(["DB", "DB_AUDIT", "DB_BILLING"]);
+        // wrangler keys a local D1 by its id, so a shared placeholder would serve every database from one SQLite file.
+        expect(new Set(ids).size).toBe(3);
+        // Every one is recognised as unfinished at deploy time, the plain one included.
+        expect(ids.every((id: string) => isD1ReconcilePlaceholderId(id))).toBe(true);
+        expect(first.warnings.filter((line) => line.includes("placeholder database_id")).map((line) => line.split(" binding")[0])).toStrictEqual([
+            "wrote a DB",
+            "wrote a DB_AUDIT",
+            "wrote a DB_BILLING",
+        ]);
 
         const second = reconcileWranglerBindings(root, baseInferred({ namedD1Databases: ["audit", "billing"], needsD1: true }));
 
         expect(second.changed).toBe(false);
-        expect(readConfig().d1_databases).toHaveLength(3);
+    });
+
+    it("does not add a named database's binding over a name another section already binds", () => {
+        expect.assertions(4);
+
+        writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify({ name: "app", vars: { DB_AUDIT: "x" } }));
+
+        const result = reconcileWranglerBindings(root, baseInferred({ namedD1Databases: ["audit"], needsD1: true }));
+
+        expect(result.added).toContain("DB (D1)");
+        expect(result.added).not.toContain("DB_AUDIT (D1)");
+        expect(readConfig().d1_databases.map((entry: { binding: string }) => entry.binding)).toStrictEqual(["DB"]);
+        expect(result.warnings.join(" ")).toContain("DB_AUDIT");
     });
 
     it("writes the placeholder D1 id on celld, which projects it onto the database name, and does not warn", () => {

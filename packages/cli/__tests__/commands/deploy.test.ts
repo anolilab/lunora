@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import type { CodegenResult, PlatformDiagnostic } from "@lunora/codegen";
 import { runCodegen } from "@lunora/codegen";
 import type { DevProcessSpawner, DiscoveryCache } from "@lunora/config";
-import { createDiscoveryCache, D1_PLACEHOLDER_ID, parseDevVariableEntries, probeCelldToolchain } from "@lunora/config";
+import { createDiscoveryCache, D1_PLACEHOLDER_ID, d1PlaceholderId, parseDevVariableEntries, probeCelldToolchain } from "@lunora/config";
 import { CLOUDFLARE_CLI_CONFIG_WARNING_ENV, HYPERDRIVE_PLACEHOLDER_ID } from "@lunora/config/cloudflare";
 import { parse as parseJsonc } from "jsonc-parser";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -382,6 +382,31 @@ describe("lunora deploy", () => {
                 });
 
                 expect(result.error ?? "").not.toMatch(/placeholder database_id/u);
+            });
+
+            // Reconcile writes each named database's binding with a placeholder of its own, so a deploy has to recognise every one.
+            it("blocks a Cloudflare deploy whose named database's D1 binding still has its own placeholder", async () => {
+                expect.assertions(3);
+
+                writeFileSync(
+                    join(workdir, "wrangler.jsonc"),
+                    JSON.stringify({
+                        ...JSON.parse(VALID_WRANGLER),
+                        d1_databases: [
+                            { binding: "DB", database_id: "00000000-aaaa-bbbb-cccc-000000000001" },
+                            { binding: "DB_AUDIT", database_id: d1PlaceholderId("DB_AUDIT") },
+                        ],
+                    }),
+                    "utf8",
+                );
+
+                const { calls, spawner } = createRecordingSpawner();
+                const { logger } = silentLogger();
+                const result = await runDeployCommand({ cwd: workdir, logger, secretLister: noRemoteSecrets, spawner, target: "cloudflare" });
+
+                expect(result).toMatchObject({ code: 2, error: expect.stringMatching(/placeholder database_id/u) });
+                expect(result.error).toContain("DB_AUDIT");
+                expect(calls).toHaveLength(0);
             });
 
             it("aborts a celld deploy before spawning when a required secret is not in the vars", async () => {

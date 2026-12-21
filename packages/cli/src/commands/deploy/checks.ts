@@ -11,7 +11,7 @@ import type { AdvisorOpenShardAccess } from "@lunora/advisor";
 import { openShardAccess, runAdvisor } from "@lunora/advisor";
 import { isTestPath, PROJECT_CONFIG_FILENAMES } from "@lunora/codegen";
 import type { DiscoveryCache } from "@lunora/config";
-import { COMPOSED_WORKER_ENTRY, D1_PLACEHOLDER_ID, discoverContainerInfo, resolveSchemaDirectory } from "@lunora/config";
+import { COMPOSED_WORKER_ENTRY, D1_PLACEHOLDER_ID, discoverContainerInfo, isD1ReconcilePlaceholderId, resolveSchemaDirectory } from "@lunora/config";
 import type { WranglerConfig } from "@lunora/config/cloudflare";
 import { findWranglerFile, mergeWranglerEnvironment, readWranglerJsonc } from "@lunora/config/cloudflare";
 import { dirname, join, relative } from "@visulima/path";
@@ -218,7 +218,7 @@ const isBlockingPlaceholder = (databaseId: string | undefined, target: string): 
         return typeof databaseId === "string" && databaseId !== D1_PLACEHOLDER_ID && isUnfinishedD1Id(databaseId);
     }
 
-    return target === "cloudflare" && databaseId === D1_PLACEHOLDER_ID;
+    return target === "cloudflare" && typeof databaseId === "string" && isD1ReconcilePlaceholderId(databaseId);
 };
 
 /**
