@@ -12,6 +12,7 @@ interface Call {
     args: Record<string, unknown>;
     keepWarmMs?: number;
     mirror: boolean;
+    shardKey?: string;
 }
 
 /** A client that records the args of every `subscribe`, whether it opted into the replica or not. */
@@ -19,8 +20,13 @@ const recordingClient = (): { calls: Call[]; client: LunoraClient } => {
     const calls: Call[] = [];
     const client = {
         localRows: vi.fn<() => unknown[]>(() => []),
-        subscribe: (_ref: unknown, args: Record<string, unknown>, _callback: unknown, options?: { keepWarmMs?: number; mirror?: boolean }) => {
-            calls.push({ args, keepWarmMs: options?.keepWarmMs, mirror: options?.mirror === true });
+        subscribe: (
+            _ref: unknown,
+            args: Record<string, unknown>,
+            _callback: unknown,
+            options?: { keepWarmMs?: number; mirror?: boolean; shardKey?: string },
+        ) => {
+            calls.push({ args, keepWarmMs: options?.keepWarmMs, mirror: options?.mirror === true, shardKey: options?.shardKey });
 
             return () => undefined;
         },
@@ -149,5 +155,47 @@ describe("@lunora/vue source option with an args getter that is not a pure funct
         scope.stop();
 
         expect(events.slice(-2)).toStrictEqual(['close network {"id":2}', 'close mirror {"id":2}']);
+    });
+
+    it.each([
+        ["useQuery", (args: () => Record<string, unknown>, options: Record<string, unknown>) => useQuery(REF as never, args as never, options as never)],
+        [
+            "useSubscription",
+            (args: () => Record<string, unknown>, options: Record<string, unknown>) => useSubscription(REF as never, args as never, options as never),
+        ],
+    ])("%s gives the network subscription and the mirror the window and shard the options hold when each is attached", async (_name, bind) => {
+        expect.assertions(1);
+
+        const { calls, client } = recordingClient();
+        const app = createApp({});
+        const id = ref(1);
+        // The caller keeps this object and changes it: the next attachment, network and mirror alike, is made with the new values.
+        const options = { keepWarmMs: 5000, shardKey: "a", source: "local" };
+
+        app.provide(LUNORA_INJECTION_KEY, client);
+
+        const scope = effectScope();
+
+        app.runWithContext(() =>
+            scope.run(() => {
+                bind(() => {
+                    return { id: id.value };
+                }, options);
+            }),
+        );
+
+        options.keepWarmMs = 0;
+        options.shardKey = "b";
+        id.value = 2;
+        await nextTick();
+
+        expect(calls.map((call) => [call.mirror, call.keepWarmMs, call.shardKey])).toStrictEqual([
+            [false, 5000, "a"],
+            [true, 5000, "a"],
+            [false, 0, "b"],
+            [true, 0, "b"],
+        ]);
+
+        scope.stop();
     });
 });

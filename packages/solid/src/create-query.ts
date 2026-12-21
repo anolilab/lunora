@@ -80,7 +80,7 @@ export const createQuery = <F extends FunctionReference, S extends QuerySource =
     options: CreateQuerySourceOptions<S> = {},
 ): Accessor<QueryValue<ReturnOf<F>, S> | undefined> => {
     const client = useLunora();
-    const { keepWarmMs, onError, shardKey } = options;
+    const { onError } = options;
 
     const [value, setValue] = createSignal<ReturnOf<F> | undefined>(undefined);
 
@@ -101,6 +101,7 @@ export const createQuery = <F extends FunctionReference, S extends QuerySource =
         // new subscription's first frame lands.
         setValue(() => undefined as ReturnOf<F> | undefined);
 
+        const attachment = { keepWarmMs: options.keepWarmMs, shardKey: options.shardKey };
         const unsubscribe = createQuerySubscription<F>(
             client,
             function_,
@@ -114,11 +115,11 @@ export const createQuery = <F extends FunctionReference, S extends QuerySource =
                     setValue(() => undefined as ReturnOf<F> | undefined);
                 },
             },
-            { keepWarmMs, shardKey },
+            attachment,
         );
 
         // The mirror opts in after the network subscription and is told the same resolved args.
-        const stopLocal = sourced.watch(current as Record<string, unknown> | "skip");
+        const stopLocal = sourced.watch(current as Record<string, unknown> | "skip", attachment);
 
         return () => {
             stopLocal();

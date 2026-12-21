@@ -78,7 +78,7 @@ function subscription<F extends FunctionReference, S extends QuerySource = "netw
     const args = (hasExplicitClient ? argsOrOptions : functionOrArgs) as ReactiveArgs<F>;
     const options = (hasExplicitClient ? maybeOptions : (argsOrOptions as SubscriptionStoreOptions<S> | undefined)) ?? {};
 
-    const { keepWarmMs, shardKey, onError } = options;
+    const { onError } = options;
 
     // A writable error store that the data store's start/stop callback pushes into.
     const errorStore = writable<Error | undefined>();
@@ -103,6 +103,8 @@ function subscription<F extends FunctionReference, S extends QuerySource = "netw
             set(undefined);
             errorStore.set(undefined);
 
+            // Read once per attachment: the network subscription and the mirror below are made with this object.
+            const attachment = { keepWarmMs: options.keepWarmMs, shardKey: options.shardKey };
             const unsubscribe = createQuerySubscription(
                 client,
                 functionRef,
@@ -132,19 +134,10 @@ function subscription<F extends FunctionReference, S extends QuerySource = "netw
                         set(undefined);
                     },
                 },
-                { keepWarmMs, shardKey },
+                attachment,
             );
-            // The mirror opts in after the network subscription and is told the same resolved args.
-            let stopLocal: () => void;
-
-            try {
-                stopLocal = sourced.watch(resolved as Record<string, unknown> | "skip");
-            } catch (error) {
-                // The refusal handler of the app threw: nothing would own the network subscription just opened.
-                unsubscribe();
-
-                throw error;
-            }
+            // The mirror opts in after the network subscription, with the same resolved args and the same attachment.
+            const stopLocal = sourced.watch(resolved as Record<string, unknown> | "skip", attachment);
 
             return () => {
                 unsubscribe();

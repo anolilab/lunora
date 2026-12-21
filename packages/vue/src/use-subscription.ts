@@ -58,7 +58,7 @@ const useSubscription = <F extends FunctionReference, S extends QuerySource = "n
 
             if (currentArgs === "skip") {
                 // Reads nothing: the mirror's rows reset and nothing opts in.
-                onCleanup(sourced.watch("skip"));
+                onCleanup(sourced.watch("skip", {}));
 
                 return;
             }
@@ -71,6 +71,7 @@ const useSubscription = <F extends FunctionReference, S extends QuerySource = "n
                 return;
             }
 
+            const attachment = { keepWarmMs: options.keepWarmMs, shardKey: options.shardKey };
             const unsubscribe = createQuerySubscription(
                 client,
                 function_,
@@ -103,12 +104,12 @@ const useSubscription = <F extends FunctionReference, S extends QuerySource = "n
                         data.value = undefined;
                     },
                 },
-                { keepWarmMs: options.keepWarmMs, shardKey: options.shardKey },
+                attachment,
             );
 
             onCleanup(unsubscribe);
             // The mirror opts in after the network subscription and is told the same resolved args.
-            onCleanup(sourced.watch(currentArgs as Record<string, unknown>));
+            onCleanup(sourced.watch(currentArgs as Record<string, unknown>, attachment));
         },
         { immediate: true },
     );

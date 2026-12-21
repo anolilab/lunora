@@ -127,6 +127,8 @@ export function query<F extends FunctionReference, S extends QuerySource = "netw
             // the new subscription's first frame lands.
             set(undefined);
 
+            // Read once per attachment: the network subscription and the mirror below are made with this object.
+            const attachment = { keepWarmMs: options.keepWarmMs, shardKey: options.shardKey };
             const unsubscribe = createQuerySubscription<F>(
                 client,
                 functionRef,
@@ -143,19 +145,10 @@ export function query<F extends FunctionReference, S extends QuerySource = "netw
                         set(undefined);
                     },
                 },
-                { keepWarmMs: options.keepWarmMs, shardKey: options.shardKey },
+                attachment,
             );
-            // The mirror opts in after the network subscription and is told the same resolved args.
-            let stopLocal: () => void;
-
-            try {
-                stopLocal = sourced.watch(resolved as Record<string, unknown> | "skip");
-            } catch (error) {
-                // The refusal handler of the app threw: nothing would own the network subscription just opened.
-                unsubscribe();
-
-                throw error;
-            }
+            // The mirror opts in after the network subscription, with the same resolved args and the same attachment.
+            const stopLocal = sourced.watch(resolved as Record<string, unknown> | "skip", attachment);
 
             return () => {
                 unsubscribe();

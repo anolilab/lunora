@@ -8,6 +8,15 @@ import type { UseQuerySourceOptions } from "./types";
 const noop = (): void => {};
 
 /**
+ * What one network attachment is made with, read once from the options when it is made: the mirror of the same attachment
+ * is given this object, so the two cannot differ by an option changed in between.
+ */
+interface Attachment {
+    keepWarmMs?: number;
+    shardKey?: string;
+}
+
+/**
  * Layer a query's `source` over its network ref. `"network"` (the default) hands the ref back untouched, so the
  * default path allocates nothing and the composable behaves exactly as it did. The local modes add a second ref fed
  * by the client's local replica and a computed that picks between the two; `source` is read once, in `setup()`.
@@ -24,8 +33,8 @@ const withSource = (
     function_: FunctionReference,
     options: UseQuerySourceOptions,
     network: Ref<unknown>,
-): { read: Ref<unknown>; watch: (args: Record<string, unknown> | "skip") => () => void } => {
-    const { keepWarmMs, onError, shardKey, source = "network" } = options;
+): { read: Ref<unknown>; watch: (args: Record<string, unknown> | "skip", attachment: Attachment) => () => void } => {
+    const { onError, source = "network" } = options;
 
     if (source === "network") {
         return { read: network, watch: () => noop };
@@ -36,8 +45,8 @@ const withSource = (
     return {
         // Read-only by construction; typed as the `Ref` the composable has always returned.
         read: computed(() => resolveSourceValue(source, network.value, local.value)),
-        watch: (args) =>
-            watchLocalRows(client, { args, fn: function_, keepWarmMs, onError, shardKey }, (rows) => {
+        watch: (args, attachment) =>
+            watchLocalRows(client, { args, fn: function_, onError, ...attachment }, (rows) => {
                 local.value = rows;
             }),
     };

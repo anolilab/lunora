@@ -123,7 +123,15 @@ const openMirror = (client: LocalSourceClient, query: LocalQuery, onChange: () =
             release();
         };
     } catch (error) {
-        query.onError?.({ message: (error as Error).message });
+        try {
+            query.onError?.({ message: (error as Error).message });
+        } catch (handlerError) {
+            // The app's handler is not the replica's to take down: a throw leaves `watch` and the store as a refusal does, and
+            // reaches the host as any uncaught error would, instead of unwinding whatever attached the network subscription.
+            queueMicrotask(() => {
+                throw handlerError;
+            });
+        }
 
         return undefined;
     }

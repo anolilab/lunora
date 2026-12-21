@@ -12,6 +12,7 @@ interface Call {
     args: Record<string, unknown>;
     keepWarmMs?: number;
     mirror: boolean;
+    shardKey?: string;
 }
 
 /** A client that records the args of every `subscribe`, whether it opted into the replica or not, and every release. */
@@ -20,7 +21,12 @@ const recordingClient = (refuseMirror = false): { calls: Call[]; client: LunoraC
     const events: string[] = [];
     const client = {
         localRows: vi.fn<() => unknown[]>(() => []),
-        subscribe: (_ref: unknown, args: Record<string, unknown>, _callback: unknown, options?: { keepWarmMs?: number; mirror?: boolean }) => {
+        subscribe: (
+            _ref: unknown,
+            args: Record<string, unknown>,
+            _callback: unknown,
+            options?: { keepWarmMs?: number; mirror?: boolean; shardKey?: string },
+        ) => {
             const mirror = options?.mirror === true;
             const label = `${mirror ? "mirror" : "network"} ${JSON.stringify(args)}`;
 
@@ -28,7 +34,7 @@ const recordingClient = (refuseMirror = false): { calls: Call[]; client: LunoraC
                 throw new Error("the replica refuses the query");
             }
 
-            calls.push({ args, keepWarmMs: options?.keepWarmMs, mirror });
+            calls.push({ args, keepWarmMs: options?.keepWarmMs, mirror, shardKey: options?.shardKey });
             events.push(`open ${label}`);
 
             return () => {
@@ -87,19 +93,67 @@ describe("@lunora/svelte source option with an args store that is not a pure fun
         stop();
     });
 
-    it.each(bindings)("%s releases the network subscription when the replica's refusal handler throws", (_name, bind) => {
-        expect.assertions(2);
+    it.each(bindings)("%s keeps the network subscription live when the replica's refusal handler throws, and reports the throw", (_name, bind) => {
+        expect.assertions(4);
 
         const { client, events } = recordingClient(true);
-        const failing = (): void => {
-            bind(client, writable({}), "local", () => {
+        const queued: (() => void)[] = [];
+        const microtask = vi.spyOn(globalThis, "queueMicrotask").mockImplementation((callback) => {
+            queued.push(callback);
+        });
+
+        try {
+            const stop = bind(client, writable({}), "local", () => {
                 throw new Error("handler failed");
             }).subscribe(() => undefined);
-        };
 
-        // The mirror refuses the query and the app's `onError` throws: nobody holds the teardown of what was opened.
-        expect(failing).toThrow("handler failed");
-        expect(events).toStrictEqual(["open network {}", "close network {}"]);
+            // The mirror refuses the query and the app's `onError` throws: the network subscription is not the replica's to take down.
+            expect(events).toStrictEqual(["open network {}"]);
+            expect(queued).toHaveLength(1);
+            expect(() => {
+                queued[0]?.();
+            }).toThrow("handler failed");
+
+            stop();
+
+            expect(events).toStrictEqual(["open network {}", "close network {}"]);
+        } finally {
+            microtask.mockRestore();
+        }
+    });
+
+    it.each([
+        [
+            "query",
+            (client: LunoraClient, args: Readable<Record<string, unknown>>, options: Record<string, unknown>): Readable<unknown> =>
+                query(client, REF as never, args as never, options as never),
+        ],
+        [
+            "subscription",
+            (client: LunoraClient, args: Readable<Record<string, unknown>>, options: Record<string, unknown>): Readable<unknown> =>
+                subscription(client, REF as never, args as never, options as never).data,
+        ],
+    ])("%s gives the mirror the window and shard the options hold when it attaches, as the network subscription", (_name, bind) => {
+        expect.assertions(1);
+
+        const { calls, client } = recordingClient();
+        const args = writable<Record<string, unknown>>({ id: 1 });
+        // The caller keeps this object and changes it: the next attachment, network and mirror alike, is made with the new values.
+        const options = { keepWarmMs: 5000, shardKey: "a", source: "local" };
+        const stop = bind(client, args, options).subscribe(() => undefined);
+
+        options.keepWarmMs = 0;
+        options.shardKey = "b";
+        args.set({ id: 2 });
+
+        expect(calls.map((call) => [call.mirror, call.keepWarmMs, call.shardKey])).toStrictEqual([
+            [false, 5000, "a"],
+            [true, 5000, "a"],
+            [false, 0, "b"],
+            [true, 0, "b"],
+        ]);
+
+        stop();
     });
 
     it("gives the replica the window its reader asked for", () => {

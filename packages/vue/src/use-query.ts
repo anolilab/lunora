@@ -131,6 +131,7 @@ export const useQuery = <F extends FunctionReference, S extends QuerySource = "n
             data.value = undefined;
 
             const resolved = toValue(args);
+            const attachment = { keepWarmMs: options.keepWarmMs, shardKey: options.shardKey };
             const unsubscribe = createQuerySubscription(
                 client,
                 function_,
@@ -144,12 +145,12 @@ export const useQuery = <F extends FunctionReference, S extends QuerySource = "n
                         data.value = undefined;
                     },
                 },
-                { keepWarmMs: options.keepWarmMs, shardKey: options.shardKey },
+                attachment,
             );
 
             onCleanup(unsubscribe);
             // The mirror opts in after the network subscription and is told the same resolved args.
-            onCleanup(sourced.watch(resolved as Record<string, unknown> | "skip"));
+            onCleanup(sourced.watch(resolved as Record<string, unknown> | "skip", attachment));
         },
         { immediate: true },
     );

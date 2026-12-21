@@ -8,6 +8,15 @@ import type { CreateQuerySourceOptions } from "./create-query";
 const noop = (): void => {};
 
 /**
+ * What one network attachment is made with, read once from the options when it is made: the mirror of the same attachment
+ * is given this object, so the two cannot differ by an option changed in between.
+ */
+interface Attachment {
+    keepWarmMs?: number;
+    shardKey?: string;
+}
+
+/**
  * Layer a query's `source` over its network accessor. `"network"` (the default) hands the accessor back untouched, so
  * the default path allocates nothing and the primitive behaves exactly as it did. The local modes add a signal fed by
  * the client's local replica and an accessor that picks between the two; `source` is read once, when the primitive is created.
@@ -24,8 +33,8 @@ const withSource = (
     function_: FunctionReference,
     options: CreateQuerySourceOptions,
     network: Accessor<unknown>,
-): { read: Accessor<unknown>; watch: (args: Record<string, unknown> | "skip") => () => void } => {
-    const { keepWarmMs, onError, shardKey, source = "network" } = options;
+): { read: Accessor<unknown>; watch: (args: Record<string, unknown> | "skip", attachment: Attachment) => () => void } => {
+    const { onError, source = "network" } = options;
 
     if (source === "network") {
         return { read: network, watch: () => noop };
@@ -38,7 +47,7 @@ const withSource = (
 
     return {
         read: () => resolveSourceValue(source, network(), local()),
-        watch: (args) => watchLocalRows(client, { args, fn: function_, keepWarmMs, onError, shardKey }, onRows),
+        watch: (args, attachment) => watchLocalRows(client, { args, fn: function_, onError, ...attachment }, onRows),
     };
 };
 
