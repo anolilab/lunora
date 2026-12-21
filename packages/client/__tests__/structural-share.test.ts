@@ -52,6 +52,18 @@ describe(shareStructure, () => {
         expect(shareStructure([1, 2], [1, 2, 3])).toStrictEqual([1, 2, 3]);
     });
 
+    it("delivers a record whose keys only changed order in the new order, keeping each value", () => {
+        expect.hasAssertions();
+
+        const tags = ["x"];
+        const previous = { a: { tags }, b: 2 };
+        const next = shareStructure(previous, { b: 2, a: { tags: ["x"] } }) as Record<string, unknown>;
+
+        expect(next).not.toBe(previous);
+        expect(Object.keys(next)).toStrictEqual(["b", "a"]);
+        expect(next["a"]).toBe(previous.a);
+    });
+
     it("takes anything that is not a plain object or array as it is", () => {
         expect.hasAssertions();
 

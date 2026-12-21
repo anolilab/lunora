@@ -1,17 +1,8 @@
+import { isPlainObject } from "../../../shared/is-plain-object";
 import { ID_FIELD } from "../../../shared/page-result";
 
-const isPlainRecord = (value: unknown): value is Record<string, unknown> => {
-    if (typeof value !== "object" || value === null) {
-        return false;
-    }
-
-    const prototype = Object.getPrototypeOf(value) as unknown;
-
-    return prototype === Object.prototype || prototype === null;
-};
-
 const idOf = (value: unknown): string | undefined => {
-    if (!isPlainRecord(value)) {
+    if (!isPlainObject(value)) {
         return undefined;
     }
 
@@ -88,8 +79,10 @@ const shareArray = (previous: ReadonlyArray<unknown>, next: ReadonlyArray<unknow
 
 const shareRecord = (previous: Record<string, unknown>, next: Record<string, unknown>): Record<string, unknown> => {
     const keys = Object.keys(next);
+    const previousKeys = Object.keys(previous);
     // Allocated at the first field that differs, so an unchanged row costs one pass and no copy.
     let result: Record<string, unknown> | undefined;
+    let position = 0;
 
     for (const key of keys) {
         // `in` would also find `constructor` or `__proto__` on the prototype and share against it.
@@ -97,21 +90,20 @@ const shareRecord = (previous: Record<string, unknown>, next: Record<string, unk
         // eslint-disable-next-line @typescript-eslint/no-use-before-define -- mutual recursion with shareStructure
         const shared = known ? shareStructure(previous[key], next[key]) : next[key];
 
-        if (result === undefined && (!known || shared !== previous[key])) {
+        // A key that moved counts as a change: the order of a record's keys can carry meaning.
+        if (result === undefined && (!known || shared !== previous[key] || previousKeys[position] !== key)) {
             result = copyFields(previous, keys, key);
         }
 
         if (result !== undefined) {
             setField(result, key, shared);
         }
+
+        position += 1;
     }
 
-    if (result !== undefined) {
-        return result;
-    }
-
-    // Every field of `next` is `previous`'s own; equal counts mean `next` dropped none of them.
-    return keys.length === Object.keys(previous).length ? previous : copyFields(previous, keys);
+    // Same keys in the same order and every value shared: `previous` itself, unless `next` dropped keys.
+    return result ?? (keys.length === previousKeys.length ? previous : copyFields(previous, keys));
 };
 
 /**
@@ -129,7 +121,7 @@ const shareStructure = (previous: unknown, next: unknown): unknown => {
         return shareArray(previous, next);
     }
 
-    if (isPlainRecord(previous) && isPlainRecord(next)) {
+    if (isPlainObject(previous) && isPlainObject(next)) {
         return shareRecord(previous, next);
     }
 

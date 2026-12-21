@@ -5,7 +5,8 @@
  *
  * 1. Server re-execution (subscriptions carrying a `functionPath`) pushes a
  * full `data` snapshot whenever a write touches a table the query reads. These
- * already carry the authoritative result and are applied wholesale.
+ * already carry the authoritative result and replace the value, though every
+ * subtree equal to the held one keeps its reference (see `structural-share.ts`).
  * 2. Legacy delta fan-out (`broadcastDelta`) pushes a structured `MutationDelta`
  * as a `delta` frame to subscribers matched by table + args. The delta describes
  * a single row change (`insert` / `update` / `delete`) keyed by row id, so the
