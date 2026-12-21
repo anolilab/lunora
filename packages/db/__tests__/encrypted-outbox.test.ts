@@ -414,6 +414,41 @@ describe("encrypted durable outbox", () => {
         expect(storedRows()).toHaveLength(1);
     });
 
+    // Pins what already happens, so a change to the adapter cannot start dropping the row or answer the peek with a short list.
+    it("keeps a stored row when the executor's outbox peek cannot open it, and fails the peek with the provider's own error", async () => {
+        expect.hasAssertions();
+
+        const key = await generateKey();
+        let locked = false;
+        const encryption = {
+            getKey: async () => {
+                if (locked) {
+                    throw new Error("keystore locked");
+                }
+
+                return key;
+            },
+        };
+        const { database, mutation, onWriteRejected } = await boot({ encryption, mutation: never });
+
+        await createExecutorOutboxSink(database.executor).enqueue(write());
+        await vi.waitFor(() => {
+            expect(mutation).toHaveBeenCalledTimes(1);
+        });
+
+        locked = true;
+
+        // Not the boot restoration, so the row is not deleted or reported dropped. The peek fails rather than answer with a
+        // short list: the executor's own retry reads the same row through the same store and needs the throw to try again.
+        await expect(database.executor.peekOutbox()).rejects.toThrow("keystore locked");
+        expect(onWriteRejected).not.toHaveBeenCalled();
+        expect(storedRows()).toHaveLength(1);
+
+        locked = false;
+
+        await expect(database.executor.peekOutbox()).resolves.toHaveLength(1);
+    });
+
     it("does not report a write as dropped when its row could not be deleted", async () => {
         const written = createEncryptedOutboxStorage({ encryption: { getKey: async () => generateKey() }, onUnreadable: () => undefined }).storage;
         const onUnreadable = vi.fn<(storageKey: string) => void>();
