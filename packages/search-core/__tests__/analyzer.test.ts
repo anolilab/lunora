@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { createSearchAnalyzer, MAX_TOKEN_LENGTH } from "../src/analyzer";
+import { createSearchAnalyzer, HEAD_MIN_TEXT_LENGTH, MAX_TOKEN_LENGTH } from "../src/analyzer";
 import { planBackfillPass } from "../src/backfill";
 import { SEARCH_LANGUAGES } from "../src/languages";
 
@@ -391,7 +391,7 @@ describe("search analyzer — ascii fast path", () => {
                 const text = Array.from({ length: next() % 6000 }, () => pieces[next() % pieces.length]).join(next() % 2 === 0 ? " " : ", ");
                 const limit = [1, 7, 1000][next() % 3] as number;
 
-                longTexts += text.length > 16_384 ? 1 : 0;
+                longTexts += text.length > HEAD_MIN_TEXT_LENGTH ? 1 : 0;
 
                 expect(analyzer.head(text, limit)).toStrictEqual(analyzer.document(text).slice(0, limit));
             }
@@ -403,7 +403,7 @@ describe("search analyzer — ascii fast path", () => {
             expect.assertions(3);
 
             const analyzer = createSearchAnalyzer(undefined);
-            const text = `${"filler ".repeat(3000)}北京大学は東京にある tail`;
+            const text = `${"filler ".repeat(Math.ceil(HEAD_MIN_TEXT_LENGTH / 7) + 1)}北京大学は東京にある tail`;
             const before = analyzer.document(text).indexOf("北京");
 
             for (const limit of [before + 1, before + 3, before + 20]) {

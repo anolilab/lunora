@@ -376,4 +376,4 @@ const createSearchAnalyzer = (language: string | undefined): SearchAnalyzer => {
 };
 
 export type { SearchAnalyzer };
-export { createSearchAnalyzer, MAX_TOKEN_LENGTH };
+export { createSearchAnalyzer, HEAD_MIN_TEXT_LENGTH, MAX_TOKEN_LENGTH };
