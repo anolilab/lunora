@@ -91,7 +91,7 @@
         "fallow:health": "fallow health --score"
     },
     "dependencies": {
-        "@lunora/errors": ">=1.0.0-alpha.51 <2.0.0-0",
+        "@lunora/errors": ">=1.0.0-alpha.114 <2.0.0-0",
         "@lunora/wire": "^1.0.0-alpha.9",
         "@visulima/storage-client": "catalog:storage"
     },
