@@ -7,7 +7,7 @@
  * is discovered and run through the full `lunora add` flow into a throwaway
  * project. New registry items get this coverage automatically — no edit here.
  */
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -400,6 +400,38 @@ const uncodedAuthorizationThrows = (): string[] =>
 
 let workdir: string;
 
+/**
+ * The schema step an item's docs leave to the user because its tables ship in an npm package that `add` cannot merge.
+ * The sweep takes that step as a consumer would, so codegen reads the tables the item's `rls()` policies name. The
+ * package is linked from `@lunora/cli`'s own devDependencies: unresolved, the extension would be skipped, and with
+ * it the check that a policy's table exists.
+ */
+const PACKAGE_SCHEMA_EXTENSIONS: Readonly<Record<string, { binding: string; packageName: string }>> = {
+    payment: { binding: "paymentExtension", packageName: "@lunora/payment" },
+};
+
+const applyPackageSchemaExtension = (item: string): void => {
+    const extension = PACKAGE_SCHEMA_EXTENSIONS[item];
+
+    if (extension === undefined) {
+        return;
+    }
+
+    const link = join(workdir, "node_modules", ...extension.packageName.split("/"));
+
+    mkdirSync(dirname(link), { recursive: true });
+    symlinkSync(realpathSync(resolve(testDirectory, "..", "..", "node_modules", extension.packageName)), link, "dir");
+
+    const schemaPath = join(workdir, "lunora", "schema.ts");
+    const schema = readFileSync(schemaPath, "utf8");
+
+    writeFileSync(
+        schemaPath,
+        `import { ${extension.binding} } from "${extension.packageName}";\n${schema.replace("});\n", `}).extend(${extension.binding});\n`)}`,
+        "utf8",
+    );
+};
+
 const seedProject = (schema: string = BASE_SCHEMA): void => {
     const lunoraDirectory = join(workdir, "lunora");
 
@@ -788,6 +820,7 @@ describe("shipped registry items", () => {
             // real `runCodegen` discovery feeds the real advisor. `dryRun`, so
             // nothing is emitted.
             await runAddCommand({ cwd: workdir, from: registryRoot, logger: silentLogger(), names: [name], yes: true });
+            applyPackageSchemaExtension(name);
 
             const { advisories } = runCodegen({ dryRun: true, projectRoot: workdir, wranglerQueueProducers: [] });
 
