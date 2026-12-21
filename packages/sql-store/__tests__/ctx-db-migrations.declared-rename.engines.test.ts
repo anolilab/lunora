@@ -32,14 +32,21 @@ const caseRenamedColumn = {
 interface FakeTable {
     columns: string[];
     indexes: string[];
+    rows?: number;
 }
 
+/** Postgres cuts an identifier to 63 bytes wherever it is written, in the DDL and in a lookup alike. */
+const postgresName = (name: string): string => name.slice(0, 63);
+
 /** An in-memory catalog that answers the probes a rename pass makes and applies the statements it issues. */
-const catalog = (name: "mysql" | "postgres", tables: Record<string, FakeTable>, failOn?: (statement: string) => boolean) => {
+const catalog = (name: "mysql" | "postgres", tables: Record<string, FakeTable>, failOn?: (statement: string) => boolean, withTransaction = false) => {
     const held = new Map(Object.entries(tables));
     const statements: string[] = [];
+    const transactional: string[] = [];
+    let inTransaction = false;
     const insensitive = name === "mysql";
-    const same = (left: string, right: string): boolean => (insensitive ? left.toLowerCase() === right.toLowerCase() : left === right);
+    const spell = (identifier: string): string => (name === "postgres" ? postgresName(identifier) : identifier);
+    const same = (left: string, right: string): boolean => (insensitive ? left.toLowerCase() === right.toLowerCase() : spell(left) === spell(right));
     const find = (tableName: string): FakeTable | undefined => held.get(tableName);
 
     const dialect = {
@@ -55,10 +62,17 @@ const catalog = (name: "mysql" | "postgres", tables: Record<string, FakeTable>, 
                 return held.has(first ?? "") ? [{ present: 1 }] : [];
             }
 
-            if (query.includes("pg_indexes") || query.includes("information_schema.statistics")) {
-                return (find(first ?? "")?.indexes ?? []).map((index) => {
-                    return { name: index };
-                });
+            // `indexState`: the table and the index name are the two parameters, and the engine matches the name.
+            if (query.includes("information_schema.statistics") || query.includes("FROM pg_index")) {
+                const wanted = parameters[1] as string;
+
+                return find(first ?? "")?.indexes.some((index) => same(index, wanted)) === true ? [{ indisvalid: true, present: 1 }] : [];
+            }
+
+            if (/SELECT 1 AS present FROM [`"].+?[`"] LIMIT 1/u.test(query)) {
+                const probed = /FROM [`"](.+?)[`"] LIMIT 1/u.exec(query)?.[1] ?? "";
+
+                return (find(probed)?.rows ?? 0) > 0 ? [{ present: 1 }] : [];
             }
 
             if (query.includes("information_schema.columns")) {
@@ -88,17 +102,24 @@ const catalog = (name: "mysql" | "postgres", tables: Record<string, FakeTable>, 
 
             statements.push(query);
 
+            if (inTransaction) {
+                transactional.push(query);
+            }
+
+            const dropped = /DROP TABLE (?:IF EXISTS )?[`"](.+?)[`"]/u.exec(query);
             const table = /ALTER TABLE [`"](.+?)[`"] RENAME TO [`"](.+?)[`"]/u.exec(query);
             const index =
                 /ALTER INDEX IF EXISTS [`"](.+?)[`"] RENAME TO [`"](.+?)[`"]/u.exec(query) ?? /RENAME INDEX [`"](.+?)[`"] TO [`"](.+?)[`"]/u.exec(query);
             const renamedColumn = /ALTER TABLE [`"](.+?)[`"] RENAME COLUMN [`"](.+?)[`"] TO [`"](.+?)[`"]/u.exec(query);
 
-            if (table?.[1] !== undefined && table[2] !== undefined) {
+            if (dropped?.[1] !== undefined) {
+                held.delete(dropped[1]);
+            } else if (table?.[1] !== undefined && table[2] !== undefined) {
                 held.set(table[2], held.get(table[1]) as FakeTable);
                 held.delete(table[1]);
             } else if (index?.[1] !== undefined && index[2] !== undefined) {
                 for (const entry of held.values()) {
-                    entry.indexes = entry.indexes.map((current) => (current === index[1] ? (index[2] as string) : current));
+                    entry.indexes = entry.indexes.map((current) => (same(current, index[1] as string) ? spell(index[2] as string) : current));
                 }
             } else if (renamedColumn?.[1] !== undefined) {
                 const target = find(renamedColumn[1]);
@@ -110,7 +131,32 @@ const catalog = (name: "mysql" | "postgres", tables: Record<string, FakeTable>, 
         },
     };
 
-    return { dialect, exec, find, statements };
+    // Rolls the catalog back when `work` throws, as a transactional-DDL engine does.
+    const transaction: SqlCtxExec["transaction"] = async (work) => {
+        const snapshot = [...held].map(([key, value]) => [key, structuredClone(value)] as const);
+
+        inTransaction = true;
+
+        try {
+            return await work(exec);
+        } catch (error) {
+            held.clear();
+
+            for (const [key, value] of snapshot) {
+                held.set(key, value);
+            }
+
+            throw error;
+        } finally {
+            inTransaction = false;
+        }
+    };
+
+    if (withTransaction) {
+        exec.transaction = transaction;
+    }
+
+    return { dialect, exec, find, statements, transactional };
 };
 
 const indexRenames = (statements: string[]): string[] => statements.filter((statement) => /RENAME (?:INDEX|TO)/u.test(statement) && /INDEX/u.test(statement));
@@ -191,5 +237,84 @@ describe("a declared column rename that changes only case", () => {
         await applyGlobalRenames(exec, caseRenamedColumn, dialect);
 
         expect(statements).toHaveLength(0);
+    });
+});
+
+const longIndex = "by_a_name_long_enough_that_the_table_prefix_pushes_it_past_sixty_three";
+
+const longNamed = {
+    tables: {
+        memos: {
+            indexes: [{ fields: ["text"], name: longIndex }],
+            renamedFromTable: "notes",
+            shape: { text: column("string") },
+            shardMode: { kind: "global" },
+        },
+    },
+} as unknown as SchemaLike;
+
+describe("a declared table rename whose index names are longer than Postgres keeps", () => {
+    it("finds the old index under the name the catalog truncated it to, and renames it", async () => {
+        expect.assertions(2);
+
+        const { dialect, exec, find, statements } = catalog("postgres", {
+            memos: { columns: ["text"], indexes: ["memos__by_creation", postgresName(`notes_${longIndex}`)] },
+        });
+
+        await applyGlobalRenames(exec, longNamed, dialect);
+
+        expect(indexRenames(statements)).toHaveLength(1);
+        expect(find("memos")?.indexes).toContain(postgresName(`memos_${longIndex}`));
+    });
+});
+
+describe("a declared table rename on mysql whose catalog spells an index with other case", () => {
+    it("renames the index the engine matches by collation", async () => {
+        expect.assertions(1);
+
+        const { dialect, exec, statements } = catalog("mysql", { memos: { columns: ["text"], indexes: ["memos__by_creation", "Notes_by_text"] } });
+
+        await applyGlobalRenames(exec, renamedTable, dialect);
+
+        expect(indexRenames(statements)).toHaveLength(1);
+    });
+});
+
+describe("a declared table rename that replaces an empty table on postgres", () => {
+    it("drops it and renames the populated one in a single transaction", async () => {
+        expect.assertions(3);
+
+        const { dialect, exec, find, transactional } = catalog(
+            "postgres",
+            { memos: { columns: ["text"], indexes: [], rows: 0 }, notes: { columns: ["text"], indexes: [], rows: 1 } },
+            undefined,
+            true,
+        );
+
+        await applyGlobalRenames(exec, renamedTable, dialect);
+
+        expect(transactional.map((statement) => statement.replaceAll(/\s+/gu, " "))).toStrictEqual([
+            'DROP TABLE "memos"',
+            'ALTER TABLE "notes" RENAME TO "memos"',
+        ]);
+        expect(find("notes")).toBeUndefined();
+        expect(find("memos")?.rows).toBe(1);
+    });
+
+    it("takes the drop back when the rename fails, and reports that nothing changed", async () => {
+        expect.assertions(3);
+
+        const { dialect, exec, find } = catalog(
+            "postgres",
+            { memos: { columns: ["text"], indexes: [], rows: 0 }, notes: { columns: ["text"], indexes: [], rows: 1 } },
+            (statement) => statement.includes('ALTER TABLE "notes" RENAME TO'),
+            true,
+        );
+
+        await expect(applyGlobalRenames(exec, renamedTable, dialect)).rejects.toThrow(
+            /could not be replaced by "notes" \(connection lost\)\. Nothing was changed/u,
+        );
+        expect(find("memos")).toBeDefined();
+        expect(find("notes")?.rows).toBe(1);
     });
 });
