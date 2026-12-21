@@ -1049,6 +1049,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `SchemaColumns` (type)
+
+Re-exported from `@lunora/shard-engine` — signature tracked at its source.
+
 ### `SchemaExtension` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -5873,6 +5877,10 @@ Re-exported from `@lunora/runtime` — signature tracked at its source.
 
 Re-exported from `@lunora/runtime` — signature tracked at its source.
 
+### `WebhookDeliveryIdentity` (interface)
+
+Re-exported from `@lunora/runtime` — signature tracked at its source.
+
 ### `WebhookExportAction` (type)
 
 Re-exported from `@lunora/runtime` — signature tracked at its source.
@@ -6138,6 +6146,10 @@ Re-exported from `@lunora/runtime` — signature tracked at its source.
 Re-exported from `@lunora/runtime` — signature tracked at its source.
 
 ### `toFivetranResponse` (const)
+
+Re-exported from `@lunora/runtime` — signature tracked at its source.
+
+### `verifyWebhookDelivery` (const)
 
 Re-exported from `@lunora/runtime` — signature tracked at its source.
 
@@ -7198,6 +7210,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 ### `Schema` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `SchemaColumns` (type)
+
+Re-exported from `@lunora/shard-engine` — signature tracked at its source.
 
 ### `SchemaExtension` (interface)
 
