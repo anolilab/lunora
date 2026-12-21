@@ -2,6 +2,7 @@ import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
 import { LIVE_CONNECT_PATH, LIVE_CONNECTION_HEADER, LIVE_CONTROL_PATH, LIVE_PUBLISH_PATH } from "../../../../shared/live-stream";
+import { SseReader } from "../_helpers/sse-reader";
 import signLiveControl from "./live-signing";
 
 /**
@@ -100,32 +101,19 @@ describe("a retained live topic (workerd e2e)", () => {
 
         expect(subscribed.status).toBe(200);
 
-        const reader = (connect.body as ReadableStream<Uint8Array>).getReader();
-        const decoder = new TextDecoder();
+        const reader = new SseReader<Record<string, unknown>>(connect);
         const events: { data: Record<string, unknown>; event: string }[] = [];
-        let buffer = "";
 
         while (!events.some((event) => event.event === "synced" || event.event === "gap")) {
             // eslint-disable-next-line no-await-in-loop -- sequential read off one stream
-            const { done, value } = await reader.read();
+            const block = await reader.next();
 
-            if (done) {
+            if (block.event === "eof") {
                 break;
             }
 
-            buffer += decoder.decode(value, { stream: true });
-
-            for (let index = buffer.indexOf("\n\n"); index !== -1; index = buffer.indexOf("\n\n")) {
-                const block = buffer.slice(0, index);
-
-                buffer = buffer.slice(index + 2);
-
-                const name = /^event: (.+)$/mu.exec(block)?.[1];
-                const data = /^data: (.+)$/mu.exec(block)?.[1];
-
-                if (name !== undefined && data !== undefined) {
-                    events.push({ data: JSON.parse(data) as Record<string, unknown>, event: name });
-                }
+            if (block.data !== undefined) {
+                events.push({ data: block.data, event: block.event });
             }
         }
 

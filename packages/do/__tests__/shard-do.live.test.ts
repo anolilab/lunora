@@ -7,6 +7,7 @@ import { claimsFingerprint } from "../../../shared/claims-fingerprint";
 import type { LiveStreamDeclaration, ShardDOState } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
 import { LIVE_ENV, signedControl } from "./_helpers/live-signing";
+import { SseReader } from "./_helpers/sse-reader";
 
 /**
  * Live topic streams over the shard DO's SSE + control endpoints. A server
@@ -113,87 +114,6 @@ const makeShard = (sockets: FakeSocket[]): LiveShard => {
 
     return new LiveShard(state, LIVE_ENV);
 };
-
-interface SseBlock {
-    data: unknown;
-    event: string;
-}
-
-/** Parse one SSE block. Empty blocks return `undefined` (skip); comments get `event: "comment"`. */
-const parseBlock = (block: string): SseBlock | undefined => {
-    if (block.trim() === "") {
-        return undefined;
-    }
-
-    if (block.startsWith(":")) {
-        return { data: undefined, event: "comment" };
-    }
-
-    let event = "message";
-    const dataLines: string[] = [];
-
-    for (const line of block.split("\n")) {
-        if (line.startsWith("event: ")) {
-            event = line.slice("event: ".length);
-        } else if (line.startsWith("data: ")) {
-            dataLines.push(line.slice("data: ".length));
-        }
-    }
-
-    return { data: dataLines.length > 0 ? JSON.parse(dataLines.join("\n")) : undefined, event };
-};
-
-/** Reads complete SSE blocks (separated by `\n\n`) off a live response body. */
-class SseReader {
-    private buffer = "";
-
-    private readonly decoder = new TextDecoder();
-
-    private readonly reader: ReadableStreamDefaultReader<Uint8Array>;
-
-    public constructor(response: Response) {
-        const { body } = response;
-
-        if (body === null) {
-            throw new Error("live response had no body");
-        }
-
-        this.reader = body.getReader();
-    }
-
-    /**
-     * Read the next SSE block. Comment blocks (`:…`) come back with
-     * `event: "comment"`; a closed stream returns `event: "eof"`.
-     */
-    public async next(): Promise<SseBlock> {
-        for (;;) {
-            const separator = this.buffer.indexOf("\n\n");
-
-            if (separator === -1) {
-                // eslint-disable-next-line no-await-in-loop -- sequential read off one stream
-                const { done, value } = await this.reader.read();
-
-                if (done) {
-                    return { data: undefined, event: "eof" };
-                }
-
-                this.buffer += this.decoder.decode(value, { stream: true });
-
-                continue;
-            }
-
-            const block = this.buffer.slice(0, separator);
-
-            this.buffer = this.buffer.slice(separator + 2);
-
-            const parsed = parseBlock(block);
-
-            if (parsed !== undefined) {
-                return parsed;
-            }
-        }
-    }
-}
 
 const connect = async (shard: LiveShard): Promise<{ connectionId: string; response: Response }> => {
     const response = await shard.fetch(new Request("https://x/_lunora/live/connect", { method: "GET" }));
