@@ -1629,7 +1629,7 @@ class TestSocketSessionBehaviour(unittest.TestCase):
         client.attach_socket(send)
         for index in range(5):
             client.subscribe("messages:list", {"channel": f"c{index}"}, lambda _value: None)
-        client._pending_retries[next(iter(client._subs))] = 0.0
+        client._retries.deadlines[next(iter(client._subs))] = 0.0
         client._owed_unsubscribes["gone"] = build_unsubscribe_frame("gone")
         client.next_subscription_retry_at()
         del old[:]
@@ -1649,14 +1649,14 @@ class TestSocketSessionBehaviour(unittest.TestCase):
         client.attach_socket(send)
         client.subscribe("messages:list", {}, lambda _value: None)
         sub_id = next(iter(client._subs))
-        client._pending_retries[sub_id] = 0.0
+        client._retries.deadlines[sub_id] = 0.0
         client._owed_unsubscribes["gone"] = build_unsubscribe_frame("gone")
         client.next_subscription_retry_at()
 
         with self.assertRaises(asyncio.CancelledError):
             client.retry_due_subscriptions(time.monotonic() + 3600)
 
-        self.assertIn(sub_id, client._pending_retries, "the retry still has a deadline on this socket")
+        self.assertIn(sub_id, client._retries.deadlines, "the retry still has a deadline on this socket")
 
     def test_a_close_during_an_owed_write_at_its_retry_deadline_writes_nothing_more(self):
         written: list = []

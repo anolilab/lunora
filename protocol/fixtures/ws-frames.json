@@ -1686,7 +1686,7 @@
         ]
     },
     "rateLimitRetry": {
-        "$comment": "A subscribe or shape_subscribe the shard refused for sending frames faster than the socket's budget (protocol/README.md 5.1): the frame was not processed, so nothing is registered on the shard, and the answer is an `error` frame carrying the frame's id, code TOO_MANY_FRAMES and `retryAfterMs` 1000. A client that honours the hint re-sends the SAME subscribe once at the hint (`queryRefusalFrame` -> `queryRetryFrame`, COLD; `shapeRefusalFrame` -> `shapeColdRetryFrame`, or `shapeResumeRetryFrame` once the shape view holds a checkpoint, because a shape retry resumes where the view is). Nothing is sent before the hint has elapsed, and the error still reaches the subscriber's error callback on every refusal. The retries are bounded: after `maxAttempts` refusals in a row at one id, each re-sent at the hint, the next refusal is reported and schedules nothing. Only a TOO_MANY_FRAMES refusal is counted: a refresh-failure hint (`subscriptionRetry.hintFrame`) schedules a retry however many arrive in a row. Any frame that answers the id (`resetFrames`: a query's `ack`, and a shape's `ack`, which the shard sends after the seed poke once a `shape_subscribe` is accepted) restarts the count, and so does an unsubscribe. `unsubscribe` and `shape_unsubscribe` are never refused, so cancelling a pending retry needs nothing from the server. Setup: `sub_1` subscribes `messages:list` {\"channel\":\"general\"}; `shape_1` subscribes shape `roomMessages` {\"room\":\"general\"} (`shape.shape-subscribe-cold`), and for `shapeResumeRetryFrame` has applied `shape.pokeSequence` first (checkpoint 5, epoch e1).",
+        "$comment": "A subscribe or shape_subscribe the shard refused for sending frames faster than the socket's budget (protocol/README.md 5.1): the frame was not processed, so nothing is registered on the shard, and the answer is an `error` frame carrying the frame's id, code TOO_MANY_FRAMES and `retryAfterMs` 1000. A client that honours the hint re-sends the SAME subscribe once at the hint (`queryRefusalFrame` -> `queryRetryFrame`, COLD; `shapeRefusalFrame` -> `shapeColdRetryFrame`, or `shapeResumeRetryFrame` once the shape view holds a checkpoint, because a shape retry resumes where the view is). Nothing is sent before the hint has elapsed, and these eight ports report every refusal to the subscriber's error callback; `@lunora/client` reports none while a re-send is pending and the refusal after the last one once (protocol/README.md 5.1). The retries are bounded: after `maxAttempts` refusals in a row at one id, each re-sent at the hint, the next refusal is reported and schedules nothing. Only a TOO_MANY_FRAMES refusal is counted: a refresh-failure hint (`subscriptionRetry.hintFrame`) schedules a retry however many arrive in a row. Any frame that answers the id restarts the count (`resetFrames`, each with the `kind` it answers: a query's `ack`, `data`, `delta`, `resume` or `settled`, applied to the base `querySeedFrame` gave it, and a shape's `ack`, which the shard sends after the seed poke once a `shape_subscribe` is accepted), and so does an unsubscribe. `unsubscribe` and `shape_unsubscribe` are never refused, so cancelling a pending retry needs nothing from the server. Setup: `sub_1` subscribes `messages:list` {\"channel\":\"general\"}; `shape_1` subscribes shape `roomMessages` {\"room\":\"general\"} (`shape.shape-subscribe-cold`), and for `shapeResumeRetryFrame` has applied `shape.pokeSequence` first (checkpoint 5, epoch e1).",
         "maxAttempts": 5,
         "retryAfterMs": 1000,
         "queryRefusalFrame": {
@@ -1754,9 +1754,22 @@
             "type": "error",
             "error": { "code": "TOO_MANY_REQUESTS", "message": "rate limit exceeded" }
         },
+        "querySeedFrame": { "id": "sub_1", "type": "data", "data": { "n": 1 }, "cursor": 12, "epoch": "e1" },
         "resetFrames": [
-            { "name": "ack", "frame": { "id": "sub_1", "type": "ack" } },
-            { "name": "shape-ack", "frame": { "id": "shape_1", "type": "ack" } }
+            { "name": "ack", "kind": "query", "frame": { "id": "sub_1", "type": "ack" } },
+            { "name": "shape-ack", "kind": "shape", "frame": { "id": "shape_1", "type": "ack" } },
+            {
+                "name": "data",
+                "kind": "query",
+                "frame": { "id": "sub_1", "type": "data", "data": { "n": 2 }, "cursor": 13, "epoch": "e1" }
+            },
+            {
+                "name": "delta",
+                "kind": "query",
+                "frame": { "id": "sub_1", "type": "delta", "delta": { "n": 2 }, "cursor": 13, "epoch": "e1" }
+            },
+            { "name": "resume", "kind": "query", "frame": { "id": "sub_1", "type": "resume", "cursor": 13, "epoch": "e1" } },
+            { "name": "settled", "kind": "query", "frame": { "id": "sub_1", "type": "settled", "cursor": 13, "epoch": "e1" } }
         ]
     }
 }

@@ -292,7 +292,7 @@ class TestSubscriptionRetry(unittest.TestCase):
         # Read off the real clock: the hint is clamped to a minute from it, and a runner booted moments
         # ago reads a small monotonic clock.
         now = time.monotonic()
-        client._pending_retries["sub_1"] = 0.0
+        client._retries.deadlines["sub_1"] = 0.0
         client._owed_unsubscribes["gone"] = gone
         client._owed_flush_at = now + 1
         sent.clear()
@@ -422,7 +422,7 @@ class TestSubscriptionRetry(unittest.TestCase):
         client.subscribe("messages:list", {"channel": "a"}, lambda _value: None)
         client.subscribe("messages:list", {"channel": "b"}, lambda _value: None)
         for sub_id in client._subs:
-            client._pending_retries[sub_id] = 0.0
+            client._retries.deadlines[sub_id] = 0.0
         sent.clear()
         built: list = []
 
@@ -436,7 +436,7 @@ class TestSubscriptionRetry(unittest.TestCase):
             client.retry_due_subscriptions(time.monotonic())
 
         self.assertEqual(sent, [], "the interrupt lands before any retry is written")
-        self.assertEqual(set(client._pending_retries), set(client._subs), "every retry taken is due again")
+        self.assertEqual(set(client._retries.deadlines), set(client._subs), "every retry taken is due again")
 
     def test_an_expired_owed_deadline_is_not_due_while_a_drain_holds_the_flush(self):
         """A retry call skips the flush while another thread drains, so the deadline must not read as due."""
@@ -470,13 +470,13 @@ class TestSubscriptionRetry(unittest.TestCase):
 
     def test_an_interrupt_as_the_due_retries_are_taken_leaves_them_due(self):
         client, sent, _errors, _unsubscribe = _open()
-        client._pending_retries["sub_1"] = 0.0
+        client._retries.deadlines["sub_1"] = 0.0
         lock = _ReleaseHookedLock()
         client._lock = lock
 
         def interrupt() -> None:
             # The release of the critical section that took the due retries, before any is written.
-            if "sub_1" not in client._pending_retries:
+            if "sub_1" not in client._retries.deadlines:
                 lock.after_release = None
                 raise KeyboardInterrupt
 
@@ -547,10 +547,6 @@ class TestSubscriptionRetry(unittest.TestCase):
         sent.clear()
         self.assertEqual(client.retry_due_subscriptions(d), 1)
         self.assertEqual(sent, [RETRY["retryFrame"]])
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 def _open_limited(kind: str, *, resume: bool = False):
@@ -666,9 +662,13 @@ class TestRateLimitRetry(unittest.TestCase):
 
     def test_an_answer_restarts_the_count(self):
         covers("subscribe_refused_for_rate_is_retried_at_the_hint")
-        for kind, reset in (("query", LIMITED["resetFrames"][0]), ("shape", LIMITED["resetFrames"][1])):
-            with self.subTest(kind=kind):
+        for reset in LIMITED["resetFrames"]:
+            kind = reset["kind"]
+            with self.subTest(answer=reset["name"]):
                 client, sent, _errors = _open_limited(kind)
+                if kind == "query":
+                    # `delta`, `resume` and `settled` only apply to a subscription that holds a base.
+                    client.handle_frame(LIMITED["querySeedFrame"])
 
                 for _ in range(LIMITED["maxAttempts"]):
                     client.handle_frame(_refusal(kind))
@@ -683,6 +683,26 @@ class TestRateLimitRetry(unittest.TestCase):
                     client.retry_due_subscriptions(d)
 
                 self.assertEqual(len(sent), LIMITED["maxAttempts"])
+
+    def test_a_socket_change_restarts_the_count(self):
+        covers("subscribe_refused_for_rate_is_retried_at_the_hint")
+        for kind in ("query", "shape"):
+            for change in ("detach", "attach"):
+                with self.subTest(kind=kind, change=change):
+                    client, _sent, _errors = _open_limited(kind)
+
+                    for _ in range(LIMITED["maxAttempts"]):
+                        client.handle_frame(_refusal(kind))
+                        client.retry_due_subscriptions(client.next_subscription_retry_at())
+                    client.handle_frame(_refusal(kind))
+                    self.assertIsNone(client.next_subscription_retry_at(), "the bound is spent")
+
+                    if change == "detach":
+                        client.detach_socket()
+                    client.attach_socket(lambda _frame: None)
+                    client.handle_frame(_refusal(kind))
+
+                    self.assertIsNotNone(client.next_subscription_retry_at(), "a new socket owes its retries afresh")
 
     def test_unsubscribe_cancels_a_pending_shape_retry(self):
         covers("subscribe_refused_for_rate_is_retried_at_the_hint")
@@ -707,3 +727,7 @@ class TestRateLimitRetry(unittest.TestCase):
         client.detach_socket()
 
         self.assertIsNone(client.next_subscription_retry_at())
+
+
+if __name__ == "__main__":
+    unittest.main()

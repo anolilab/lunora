@@ -315,17 +315,24 @@ void caseSubscribeRefusedForRateIsRetriedAtTheHint() {
   }
 
   // An answer to the id restarts the count.
-  for (final (index, shape) in <(int, bool)>[(0, false), (1, true)]) {
+  for (final entry in resets) {
+    final reset = entry! as Map<String, Object?>;
+    final shape = reset['kind'] == 'shape';
     final sent = <Map<String, Object?>>[];
     final client = _openRefusable(shape: shape, resume: false, sent: sent, errors: <LunoraSubscriptionError>[]);
     final refusal = jsonEncode(golden[shape ? 'shapeRefusalFrame' : 'queryRefusalFrame']);
+
+    // `delta`, `resume` and `settled` only apply to a subscription that holds a base.
+    if (!shape) {
+      client.handleFrame(jsonEncode(golden['querySeedFrame']));
+    }
 
     for (var attempt = 0; attempt < attempts; attempt++) {
       client.handleFrame(refusal);
       client.retryDueSubscriptions(nowMs: client.nextSubscriptionRetryAt);
     }
 
-    client.handleFrame(jsonEncode((resets[index]! as Map<String, Object?>)['frame']));
+    client.handleFrame(jsonEncode(reset['frame']));
     sent.clear();
 
     for (var attempt = 0; attempt < attempts; attempt++) {
@@ -333,11 +340,35 @@ void caseSubscribeRefusedForRateIsRetriedAtTheHint() {
 
       final due = client.nextSubscriptionRetryAt;
 
-      check(due != null, 'the count starts over after an answer');
+      check(due != null, 'the count starts over after ${reset['name']}');
       client.retryDueSubscriptions(nowMs: due);
     }
 
     equals(sent.length, attempts, 'a full bound of retries after the answer');
+  }
+
+  // A new socket owes its retries afresh, whether or not the old one was detached first.
+  for (final shape in <bool>[false, true]) {
+    for (final detachFirst in <bool>[true, false]) {
+      final client = _openRefusable(shape: shape, resume: false, sent: <Map<String, Object?>>[], errors: <LunoraSubscriptionError>[]);
+      final refusal = jsonEncode(golden[shape ? 'shapeRefusalFrame' : 'queryRefusalFrame']);
+
+      for (var attempt = 0; attempt < attempts; attempt++) {
+        client.handleFrame(refusal);
+        client.retryDueSubscriptions(nowMs: client.nextSubscriptionRetryAt);
+      }
+
+      client.handleFrame(refusal);
+      check(client.nextSubscriptionRetryAt == null, 'the bound is spent');
+
+      if (detachFirst) {
+        client.detachSocket();
+      }
+
+      client.attachSocket((_) {});
+      client.handleFrame(refusal);
+      check(client.nextSubscriptionRetryAt != null, 'a new socket owes its retries afresh');
+    }
   }
 
   // Unsubscribing and detaching both cancel a pending shape retry.

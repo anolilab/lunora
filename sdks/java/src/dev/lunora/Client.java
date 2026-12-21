@@ -291,24 +291,74 @@ public final class Client {
 
     private final Map<String, Subscription> subscriptions = new LinkedHashMap<>();
 
-    /**
-     * The {@link System#nanoTime} deadline of the one re-subscribe a retry hint asked for, per
-     * query or shape id. Guarded by {@code lock}.
-     */
-    private final Map<String, Long> pendingRetries = new HashMap<>();
-
-    /**
-     * Consecutive {@code TOO_MANY_FRAMES} refusals per subscription or shape id, which bounds
-     * {@link #pendingRetries}. Any answer to the id, an unsubscribe, a re-attach or a close
-     * restarts it.
-     */
-    private final Map<String, Integer> rateLimitAttempts = new HashMap<>();
+    /** The re-subscribes a retry hint asked for, per query or shape id. Guarded by {@code lock}. */
+    private final RetryBook retries = new RetryBook();
 
     /**
      * How many times in a row a subscribe refused for sending frames too fast is re-sent at the
      * server's hint before the refusal stays reported and nothing more is sent.
      */
     public static final int MAX_RATE_LIMIT_RETRIES = 5;
+
+    /**
+     * The one owner of the re-subscribes a retry hint asked for: the {@link System#nanoTime}
+     * deadline of each, and how many {@code TOO_MANY_FRAMES} refusals in a row were answered by a
+     * re-send, which bounds them. The two end together ({@link #cancel}), so no caller clears one
+     * and forgets the other. Only a deadline that fires keeps its count, because the refusal it
+     * re-sends has not been answered yet.
+     */
+    private static final class RetryBook {
+        final Map<String, Long> deadlines = new HashMap<>();
+        private final Map<String, Integer> refusals = new HashMap<>();
+
+        /** The id was answered, unsubscribed or is sent anew. */
+        void cancel(String id) {
+            deadlines.remove(id);
+            refusals.remove(id);
+        }
+
+        /** The socket changed or the client closed. */
+        void clear() {
+            deadlines.clear();
+            refusals.clear();
+        }
+
+        /**
+         * Records a refusal carrying a hint. A rate limit's retries used up leave the refusal
+         * reported and drop any pending retry. {@code armable} is false when no sender is attached,
+         * so a late frame from a detached socket arms nothing.
+         */
+        void refuse(String id, long delayNanos, boolean rateLimited, boolean armable) {
+            if (rateLimited && refusals.merge(id, 1, Integer::sum) > MAX_RATE_LIMIT_RETRIES) {
+                deadlines.remove(id);
+                return;
+            }
+
+            if (armable) {
+                deadlines.put(id, System.nanoTime() + delayNanos);
+            }
+        }
+
+        /** Puts back a retry taken but not sent; a newer hint recorded meanwhile wins. */
+        void restore(String id, long deadline) {
+            deadlines.putIfAbsent(id, deadline);
+        }
+
+        /** Removes and returns the ids due at {@code nowNanos}, keeping their counts. */
+        List<String> takeDue(long nowNanos) {
+            List<String> due = new ArrayList<>();
+
+            for (Map.Entry<String, Long> retry : deadlines.entrySet()) {
+                if (retry.getValue() - nowNanos <= 0) {
+                    due.add(retry.getKey());
+                }
+            }
+
+            deadlines.keySet().removeAll(due);
+
+            return due;
+        }
+    }
 
     /**
      * Query subscription ids a reconnect has yet to re-send, in order, and the ones it has sent and
@@ -436,6 +486,14 @@ public final class Client {
         final Consumer<SubscriptionError> onError;
         Object checkpoint;
         Object epoch;
+
+        /**
+         * The frame that re-opens the view from where it stands: a reconnect's resend and a retry
+         * hint's re-send both resume from the checkpoint and epoch it holds.
+         */
+        Map<String, Object> resubscribeFrame(String id) {
+            return buildShapeSubscribeFrame(id, name, args, checkpoint, epoch);
+        }
 
         Shape(
                 String name,
@@ -676,8 +734,7 @@ public final class Client {
             this.sender = null;
             discardRuns();
             generation = ++this.attachGeneration;
-            pendingRetries.clear();
-            rateLimitAttempts.clear();
+            retries.clear();
             clearResubscribes();
             // The rejoins below hear this socket's own verdicts.
             whisperRefusals.clear();
@@ -767,8 +824,7 @@ public final class Client {
         synchronized (lock) {
             this.sender = null;
             this.attachGeneration++;
-            pendingRetries.clear();
-            rateLimitAttempts.clear();
+            retries.clear();
             clearResubscribes();
             discardRuns();
             whisperRefusals.clear();
@@ -1322,8 +1378,7 @@ public final class Client {
         synchronized (lock) {
             closed = true;
             sender = null;
-            pendingRetries.clear();
-            rateLimitAttempts.clear();
+            retries.clear();
             clearResubscribes();
             discardRuns();
             discarded = offlineQueue.clear();
@@ -1765,8 +1820,7 @@ public final class Client {
 
             synchronized (lock) {
                 subscriptions.remove(id);
-                pendingRetries.remove(id);
-                rateLimitAttempts.remove(id);
+                retries.cancel(id);
                 current = sender;
 
                 // Its frame will never be answered now, so the slot it holds goes to the next one.
@@ -1926,8 +1980,7 @@ public final class Client {
 
             synchronized (lock) {
                 shapes.remove(id);
-                pendingRetries.remove(id);
-                rateLimitAttempts.remove(id);
+                retries.cancel(id);
                 current = sender;
             }
 
@@ -1968,13 +2021,7 @@ public final class Client {
             for (Map.Entry<String, Shape> entry : shapes.entrySet()) {
                 Shape shape = entry.getValue();
 
-                shapeFrames.add(
-                        buildShapeSubscribeFrame(
-                                entry.getKey(),
-                                shape.name,
-                                shape.args,
-                                shape.checkpoint,
-                                shape.epoch));
+                shapeFrames.add(shape.resubscribeFrame(entry.getKey()));
             }
         }
 
@@ -2140,32 +2187,16 @@ public final class Client {
                 return 0;
             }
 
-            Iterator<Map.Entry<String, Long>> pending = pendingRetries.entrySet().iterator();
-
-            while (pending.hasNext()) {
-                Map.Entry<String, Long> retry = pending.next();
-
-                if (retry.getValue() - nowNanos > 0) {
-                    continue;
-                }
-
-                pending.remove();
-
-                Subscription subscription = subscriptions.get(retry.getKey());
+            for (String retryId : retries.takeDue(nowNanos)) {
+                Subscription subscription = subscriptions.get(retryId);
 
                 if (subscription == null) {
                     // A shape view resumes from its checkpoint, as a reconnect's resend does.
-                    Shape shape = shapes.get(retry.getKey());
+                    Shape shape = shapes.get(retryId);
 
                     if (shape != null) {
-                        ids.add(retry.getKey());
-                        frames.add(
-                                buildShapeSubscribeFrame(
-                                        retry.getKey(),
-                                        shape.name,
-                                        shape.args,
-                                        shape.checkpoint,
-                                        shape.epoch));
+                        ids.add(retryId);
+                        frames.add(shape.resubscribeFrame(retryId));
                     }
 
                     continue;
@@ -2173,10 +2204,10 @@ public final class Client {
 
                 subscription.cursor = null;
                 subscription.epoch = null;
-                ids.add(retry.getKey());
+                ids.add(retryId);
                 frames.add(
                         buildSubscribeFrame(
-                                retry.getKey(),
+                                retryId,
                                 subscription.functionPath,
                                 subscription.args,
                                 null,
@@ -2198,7 +2229,7 @@ public final class Client {
                 if (sender == socket) {
                     for (String id : ids.subList(sent, ids.size())) {
                         if (subscriptions.containsKey(id) || shapes.containsKey(id)) {
-                            pendingRetries.putIfAbsent(id, nowNanos);
+                            retries.restore(id, nowNanos);
                         }
                     }
                 }
@@ -2257,7 +2288,7 @@ public final class Client {
         synchronized (lock) {
             Long earliest = null;
 
-            for (Map<String, Long> deadlines : List.of(pendingRetries, resubscribeSlots)) {
+            for (Map<String, Long> deadlines : List.of(retries.deadlines, resubscribeSlots)) {
                 for (long deadline : deadlines.values()) {
                     if (earliest == null || deadline - earliest < 0) {
                         earliest = deadline;
@@ -2382,8 +2413,7 @@ public final class Client {
         // applied answers nothing, and the retry's snapshot is what unfreezes the subscription.
         if ("ack".equals(kind)) {
             synchronized (lock) {
-                pendingRetries.remove(id);
-                rateLimitAttempts.remove(id);
+                retries.cancel(id);
             }
         }
 
@@ -2516,8 +2546,7 @@ public final class Client {
 
                     // Advanced only once the frame is applied: a poisoned subscription returned
                     // above and leaves the resume cursor where it was.
-                    pendingRetries.remove(id);
-                    rateLimitAttempts.remove(id);
+                    retries.cancel(id);
                     advance(entry, frame);
 
                     // `cursor` is OPTIONAL on data/delta frames, so a frame without one LEAVES the
@@ -2572,8 +2601,7 @@ public final class Client {
                         discardRun(entry);
                     }
 
-                    pendingRetries.remove(id);
-                    rateLimitAttempts.remove(id);
+                    retries.cancel(id);
                     advance(entry, frame);
 
                     // A resume/settled frame advances the cursor without a value change — but a
@@ -2630,28 +2658,20 @@ public final class Client {
                     Long delay = retryAfterNanos(envelope);
 
                     if (entry != null || shape != null) {
-                        // A refusal for sending frames too fast is re-sent a bounded number of
-                        // times
-                        // in a row, then stays reported.
-                        boolean exhausted = false;
-
-                        if (delay != null && "TOO_MANY_FRAMES".equals(error.code())) {
-                            exhausted =
-                                    rateLimitAttempts.merge(id, 1, Integer::sum)
-                                            > MAX_RATE_LIMIT_RETRIES;
-                        }
-
-                        if (exhausted) {
-                            pendingRetries.remove(id);
-                        } else if (delay != null && !closed && sender != null) {
-                            // A late frame from a detached or closed socket must not arm a retry no
-                            // sender can fire: it would sit due until the next attach, or forever.
-                            pendingRetries.put(id, System.nanoTime() + delay);
-                        } else if (delay == null) {
+                        if (delay == null) {
                             // A hint-less error ends the subscription: drop an earlier hint's
                             // retry.
-                            pendingRetries.remove(id);
-                            rateLimitAttempts.remove(id);
+                            retries.cancel(id);
+                        } else {
+                            // A refusal for sending frames too fast is re-sent a bounded number of
+                            // times in a row, then stays reported. A late frame from a detached or
+                            // closed socket must not arm a retry no sender can fire: it would sit
+                            // due until the next attach, or forever.
+                            retries.refuse(
+                                    id,
+                                    delay,
+                                    "TOO_MANY_FRAMES".equals(error.code()),
+                                    !closed && sender != null);
                         }
                     }
 

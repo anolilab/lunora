@@ -131,6 +131,58 @@ class _Subscription implements OptimisticTarget {
 /// A queued re-subscribe built for sending, with the freeze its send lifted.
 typedef _Resubscribe = ({String id, _Subscription entry, Map<String, Object?> frame, bool wasPoisoned});
 
+/// The one owner of the re-subscribes a retry hint asked for: the deadline of each, per query or
+/// shape id, and how many `TOO_MANY_FRAMES` refusals in a row were answered by a re-send, which
+/// bounds them. The two end together ([cancel]), so no caller clears one and forgets the other. Only
+/// a deadline that fires keeps its count, because the refusal it re-sends has not been answered yet.
+class _RetryBook {
+  /// One deadline per id: a newer hint replaces it.
+  final Map<String, int> deadlines = <String, int>{};
+  final Map<String, int> _refusals = <String, int>{};
+
+  /// The id was answered, unsubscribed or is sent anew.
+  void cancel(String? id) {
+    deadlines.remove(id);
+    _refusals.remove(id);
+  }
+
+  /// The socket changed or the client closed.
+  void clear() {
+    deadlines.clear();
+    _refusals.clear();
+  }
+
+  /// Records a refusal carrying a hint. A rate limit's retries used up leave the refusal reported and
+  /// drop any pending retry. [armable] is false when no sender is attached, so a late frame from a
+  /// detached socket arms nothing.
+  void refuse(String id, int deadline, {required bool rateLimited, required bool armable}) {
+    if (rateLimited && (_refusals[id] = (_refusals[id] ?? 0) + 1) > maxRateLimitRetries) {
+      deadlines.remove(id);
+
+      return;
+    }
+
+    if (armable) {
+      deadlines[id] = deadline;
+    }
+  }
+
+  /// Puts back a retry taken but not sent; a newer hint recorded meanwhile wins.
+  void restore(String id, int deadline) => deadlines.putIfAbsent(id, () => deadline);
+
+  /// Removes and returns the ids due at [now], keeping their counts.
+  List<String> takeDue(int now) {
+    final due = <String>[
+      for (final entry in deadlines.entries)
+        if (entry.value <= now) entry.key,
+    ];
+
+    due.forEach(deadlines.remove);
+
+    return due;
+  }
+}
+
 /// A Lunora deployment client.
 class LunoraClient {
   LunoraClient({required String url, LunoraHttpPoster? post, String? authToken, String? authSubject, String? clientId, OfflineQueue? offlineQueue})
@@ -296,14 +348,10 @@ class LunoraClient {
   _Attachment? _attachment;
   final Map<String, _Subscription> _subscriptions = <String, _Subscription>{};
 
-  /// The live-query retry hint's deadline per query or shape id, in milliseconds on [_retryClock].
-  /// One per id: a newer hint replaces it. Nothing here arms a timer; the caller pulls
-  /// [retryDueSubscriptions], as it does for a flush's retry.
-  final Map<String, int> _pendingRetries = <String, int>{};
-
-  /// Consecutive `TOO_MANY_FRAMES` refusals per subscription or shape id, which bounds
-  /// [_pendingRetries]. Any answer to the id, an unsubscribe, a re-attach or a close restarts it.
-  final Map<String, int> _rateLimitAttempts = <String, int>{};
+  /// The re-subscribes a retry hint asked for, per query or shape id, with deadlines in milliseconds
+  /// on [_retryClock]. Nothing here arms a timer; the caller pulls [retryDueSubscriptions], as it
+  /// does for a flush's retry.
+  final _RetryBook _retries = _RetryBook();
 
   /// Query subscription ids a reconnect has yet to re-send, in subscribe order, and the ones it has
   /// sent and not yet heard back about, each with the deadline on [_retryClock] after which it stops
@@ -351,8 +399,7 @@ class LunoraClient {
     // Offline until every write below has returned: a write that throws leaves the client offline, and a
     // detach the sender makes during the writes supersedes this attach.
     _send = null;
-    _pendingRetries.clear();
-    _rateLimitAttempts.clear();
+    _retries.clear();
     _clearResubscribes();
     _discardHeldRuns();
     // The rejoins below hear this socket's own verdicts.
@@ -424,8 +471,7 @@ class LunoraClient {
     // Offline before any listener runs, so a listener that reattaches is not
     // undone by this method clearing the sender afterwards.
     _send = null;
-    _pendingRetries.clear();
-    _rateLimitAttempts.clear();
+    _retries.clear();
     _clearResubscribes();
     _attachGeneration++;
     _discardHeldRuns();
@@ -605,8 +651,7 @@ class LunoraClient {
     _owedFlushAt = null;
     _attachment = null;
     _subscriptions.clear();
-    _pendingRetries.clear();
-    _rateLimitAttempts.clear();
+    _retries.clear();
     _clearResubscribes();
     _whisperListeners.clear();
 
@@ -852,8 +897,7 @@ class LunoraClient {
     _send?.call(buildSubscribeFrame(id, functionPath, args));
 
     return () {
-      _pendingRetries.remove(id);
-      _rateLimitAttempts.remove(id);
+      _retries.cancel(id);
       _pacedResends.remove(id);
       _unsentReplays.remove(id);
 
@@ -929,8 +973,7 @@ class LunoraClient {
         onRows: onRows,
         onError: onError,
         onUnsubscribe: (id) {
-          _pendingRetries.remove(id);
-          _rateLimitAttempts.remove(id);
+          _retries.cancel(id);
         },
       );
 
@@ -1193,13 +1236,7 @@ class LunoraClient {
     // Built before any is sent, for the reason [resendSubscriptions] gives.
     final frames = <(String, Map<String, Object?>)>[];
 
-    for (final id in List<String>.of(_pendingRetries.keys)) {
-      if (_pendingRetries[id]! > now) {
-        continue;
-      }
-
-      _pendingRetries.remove(id);
-
+    for (final id in _retries.takeDue(now)) {
       final entry = _subscriptions[id];
 
       if (entry == null) {
@@ -1237,7 +1274,7 @@ class LunoraClient {
         if (!_closed && generation == _attachGeneration) {
           for (final (unsent, _) in frames.skip(index)) {
             if (_subscriptions.containsKey(unsent) || _shapeRegistry.isOpen(unsent)) {
-              _pendingRetries.putIfAbsent(unsent, () => now);
+              _retries.restore(unsent, now);
             }
           }
         }
@@ -1285,7 +1322,7 @@ class LunoraClient {
 
     int? next;
 
-    for (final deadline in <int>[..._pendingRetries.values, ..._resubscribeSlots.values, if (_owedFlushAt case final owedAt?) owedAt]) {
+    for (final deadline in <int>[..._retries.deadlines.values, ..._resubscribeSlots.values, if (_owedFlushAt case final owedAt?) owedAt]) {
       if (next == null || deadline < next) {
         next = deadline;
       }
@@ -1763,7 +1800,7 @@ class LunoraClient {
       if (paced == null) {
         // A slot it held would otherwise wait out the ack deadline of a frame never sent.
         _releaseResubscribeSlot(id);
-        _pendingRetries.putIfAbsent(id, () => _retryClock.elapsedMilliseconds);
+        _retries.restore(id, _retryClock.elapsedMilliseconds);
 
         return;
       }
@@ -2101,8 +2138,7 @@ class LunoraClient {
     // nothing, and the retry's snapshot is what unfreezes the subscription. `error` cancels only by
     // carrying no hint, which the error case decides.
     if (id != null && kind == 'ack') {
-      _pendingRetries.remove(id);
-      _rateLimitAttempts.remove(id);
+      _retries.cancel(id);
     }
 
     // A frame of the old stream, handled while the query's replay waits behind an owed write: applied,
@@ -2223,8 +2259,7 @@ class LunoraClient {
 
           entry.serverBase = value;
           entry.hasServerBase = true;
-          _pendingRetries.remove(id);
-          _rateLimitAttempts.remove(id);
+          _retries.cancel(id);
           _advance(entry, frame);
           dropConfirmedLayers(entry, entry.serverCursor);
           notifyTarget(entry, foldOptimistic(value, entry.layers));
@@ -2254,8 +2289,7 @@ class LunoraClient {
             return kind;
           }
 
-          _pendingRetries.remove(id);
-          _rateLimitAttempts.remove(id);
+          _retries.cancel(id);
           _advance(entry, frame);
 
           // A `resume`/`settled` frame advances the cursor without a value
@@ -2297,17 +2331,12 @@ class LunoraClient {
           // stays reported.
           if (_subscriptions.containsKey(id) || _shapeRegistry.isOpen(id)) {
             final delay = _retryHintMs(coded);
-            final exhausted =
-                delay != null && error.code == 'TOO_MANY_FRAMES' && (_rateLimitAttempts[id] = (_rateLimitAttempts[id] ?? 0) + 1) > maxRateLimitRetries;
 
-            // A late frame from a detached or closed socket must not arm a retry no sender can fire.
-            if (exhausted) {
-              _pendingRetries.remove(id);
-            } else if (delay == null) {
-              _pendingRetries.remove(id);
-              _rateLimitAttempts.remove(id);
-            } else if (_send != null) {
-              _pendingRetries[id] = _retryClock.elapsedMilliseconds + delay;
+            if (delay == null) {
+              _retries.cancel(id);
+            } else {
+              // A late frame from a detached or closed socket must not arm a retry no sender can fire.
+              _retries.refuse(id, _retryClock.elapsedMilliseconds + delay, rateLimited: error.code == 'TOO_MANY_FRAMES', armable: _send != null);
             }
           }
 

@@ -43,7 +43,7 @@ extension ConformanceTests {
                 let shape = try XCTUnwrap(fixture("ws-frames.json")["shape"] as? [String: Any])
 
                 for frame in try XCTUnwrap(shape["pokeSequence"] as? [[String: Any]]) {
-                    _ = client.handleFrame(try frameText(frame))
+                    _ = client.handleFrame(frameText(frame))
                 }
             }
         }
@@ -51,10 +51,6 @@ extension ConformanceTests {
         sent.value.removeAll()
 
         return client
-    }
-
-    private func frameText(_ value: Any) throws -> String {
-        String(decoding: try JSONSerialization.data(withJSONObject: value), as: UTF8.self)
     }
 
     private func refusalFrame(_ kind: RefusedKind, _ golden: [String: Any]) -> Any? {
@@ -84,7 +80,7 @@ extension ConformanceTests {
             let client = try openRefusable(kind, sent: sent, errors: errors)
             let before = ProcessInfo.processInfo.systemUptime
 
-            _ = client.handleFrame(try frameText(try XCTUnwrap(refusalFrame(kind, golden))))
+            _ = client.handleFrame(frameText(try XCTUnwrap(refusalFrame(kind, golden))))
 
             let after = ProcessInfo.processInfo.systemUptime
             let due = try XCTUnwrap(client.nextSubscriptionRetryAt, "the refusal must schedule a retry")
@@ -105,7 +101,7 @@ extension ConformanceTests {
             let sent = Box<[[String: Any]]>([])
             let errors = Box<[LunoraSubscriptionError]>([])
             let client = try openRefusable(kind, sent: sent, errors: errors)
-            let refusal = try frameText(try XCTUnwrap(refusalFrame(kind, golden)))
+            let refusal = frameText(try XCTUnwrap(refusalFrame(kind, golden)))
 
             for _ in 0..<attempts {
                 _ = client.handleFrame(refusal)
@@ -131,7 +127,7 @@ extension ConformanceTests {
         let hint = try XCTUnwrap(fixture("ws-frames.json")["subscriptionRetry"] as? [String: Any])
 
         for _ in 0..<(attempts + 2) {
-            _ = hinted.handleFrame(try frameText(try XCTUnwrap(hint["hintFrame"])))
+            _ = hinted.handleFrame(frameText(try XCTUnwrap(hint["hintFrame"])))
 
             XCTAssertNotNil(hinted.nextSubscriptionRetryAt, "only a rate-limit refusal is counted")
         }
@@ -147,7 +143,7 @@ extension ConformanceTests {
             case .query: appKey = "queryAppRefusalFrame"
             case .shape: appKey = "shapeAppRefusalFrame"
             }
-            let appRefusal = try frameText(try XCTUnwrap(golden[appKey]))
+            let appRefusal = frameText(try XCTUnwrap(golden[appKey]))
 
             for _ in 0..<(attempts + 2) {
                 _ = client.handleFrame(appRefusal)
@@ -172,7 +168,7 @@ extension ConformanceTests {
             case .shape: seedKey = "shapeAppSeedRefusalFrame"
             }
 
-            _ = client.handleFrame(try frameText(try XCTUnwrap(golden[seedKey])))
+            _ = client.handleFrame(frameText(try XCTUnwrap(golden[seedKey])))
 
             XCTAssertNil(client.nextSubscriptionRetryAt, "a hint-less refusal schedules nothing")
             XCTAssertEqual(client.retryDueSubscriptions(now: ProcessInfo.processInfo.systemUptime + 3600), 0)
@@ -181,29 +177,56 @@ extension ConformanceTests {
         }
 
         // An answer to the id restarts the count.
-        for (index, kind) in [RefusedKind.query, .shape(resume: false)].enumerated() {
+        for reset in resets {
+            let kind: RefusedKind = reset["kind"] as? String == "shape" ? .shape(resume: false) : .query
             let sent = Box<[[String: Any]]>([])
             let errors = Box<[LunoraSubscriptionError]>([])
             let client = try openRefusable(kind, sent: sent, errors: errors)
-            let refusal = try frameText(try XCTUnwrap(refusalFrame(kind, golden)))
+            let refusal = frameText(try XCTUnwrap(refusalFrame(kind, golden)))
+
+            // `delta`, `resume` and `settled` only apply to a subscription that holds a base.
+            if case .query = kind { _ = client.handleFrame(frameText(try XCTUnwrap(golden["querySeedFrame"]))) }
 
             for _ in 0..<attempts {
                 _ = client.handleFrame(refusal)
                 _ = client.retryDueSubscriptions(now: try XCTUnwrap(client.nextSubscriptionRetryAt))
             }
 
-            _ = client.handleFrame(try frameText(try XCTUnwrap(resets[index]["frame"])))
+            _ = client.handleFrame(frameText(try XCTUnwrap(reset["frame"])))
             sent.value.removeAll()
 
             for _ in 0..<attempts {
                 _ = client.handleFrame(refusal)
 
-                let due = try XCTUnwrap(client.nextSubscriptionRetryAt, "the count starts over after an answer")
+                let due = try XCTUnwrap(client.nextSubscriptionRetryAt, "the count starts over after \(reset["name"] as? String ?? "an answer")")
 
                 _ = client.retryDueSubscriptions(now: due)
             }
 
             XCTAssertEqual(sent.value.count, attempts)
+        }
+
+        // A new socket owes its retries afresh, whether or not the old one was detached first.
+        for kind in [RefusedKind.query, .shape(resume: false)] {
+            for detachFirst in [true, false] {
+                let client = try openRefusable(kind, sent: Box<[[String: Any]]>([]), errors: Box<[LunoraSubscriptionError]>([]))
+                let refusal = frameText(try XCTUnwrap(refusalFrame(kind, golden)))
+
+                for _ in 0..<attempts {
+                    _ = client.handleFrame(refusal)
+                    _ = client.retryDueSubscriptions(now: try XCTUnwrap(client.nextSubscriptionRetryAt))
+                }
+
+                _ = client.handleFrame(refusal)
+                XCTAssertNil(client.nextSubscriptionRetryAt, "the bound is spent")
+
+                if detachFirst { client.detachSocket() }
+
+                client.attachSocket { _ in }
+                _ = client.handleFrame(refusal)
+
+                XCTAssertNotNil(client.nextSubscriptionRetryAt, "a new socket owes its retries afresh")
+            }
         }
 
         // Unsubscribing and detaching both cancel a pending shape retry.
@@ -214,7 +237,7 @@ extension ConformanceTests {
 
         let unsubscribe = client.subscribeShape("roomMessages", args: ["room": "general"], onRows: nil, onError: nil)
 
-        _ = client.handleFrame(try frameText(try XCTUnwrap(golden["shapeRefusalFrame"])))
+        _ = client.handleFrame(frameText(try XCTUnwrap(golden["shapeRefusalFrame"])))
         sent.value.removeAll()
         unsubscribe()
 
@@ -228,7 +251,7 @@ extension ConformanceTests {
         var second = try XCTUnwrap(golden["shapeRefusalFrame"] as? [String: Any])
 
         second["id"] = "shape_2"
-        _ = client.handleFrame(try frameText(second))
+        _ = client.handleFrame(frameText(second))
         client.detachSocket()
 
         XCTAssertNil(client.nextSubscriptionRetryAt, "a detach cancels the pending retry")

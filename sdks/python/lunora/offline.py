@@ -326,6 +326,15 @@ def replay_identity_verdict(stamped: Identity, current: Identity) -> str:
     return "unknown" if current is None else "mismatch"
 
 
+def _discarded_record(record: dict, record_id: Any, code: str, message: str) -> Discarded:
+    """A persisted record the queue drops unrestored: its args are not decoded (they may be what is wrong), so the entry only identifies the write."""
+    return Discarded(
+        QueuedMutation(args=None, function_path=record.get("functionPath", ""), mutation_id=record_id, shard_key=record.get("shardKey")),
+        code,
+        message,
+    )
+
+
 class OfflineQueue:
     """A bounded FIFO of writes waiting for the socket, optionally durable.
 
@@ -427,13 +436,7 @@ class OfflineQueue:
                 self._persist("remove", record_id, lambda rid=record_id: self.persistence.remove(rid))
                 # Reported, not just purged: the user's queued edit is gone, and the app is the only
                 # one who can tell them. ``seen`` already holds the id, so a duplicate record reports once.
-                stale.append(
-                    Discarded(
-                        QueuedMutation(args=None, function_path=record.get("functionPath", ""), mutation_id=record_id, shard_key=record.get("shardKey")),
-                        OFFLINE_VERSION_STALE,
-                        "offline write dropped: it was persisted under a different version",
-                    )
-                )
+                stale.append(_discarded_record(record, record_id, OFFLINE_VERSION_STALE, "offline write dropped: it was persisted under a different version"))
                 continue
 
             try:
@@ -445,11 +448,7 @@ class OfflineQueue:
                 # different write than the one the caller made.
                 self._persist("remove", record_id, lambda rid=record_id: self.persistence.remove(rid))
                 undecodable.append(
-                    Discarded(
-                        QueuedMutation(args=None, function_path=record.get("functionPath", ""), mutation_id=record_id, shard_key=record.get("shardKey")),
-                        OFFLINE_WRITE_UNDECODABLE,
-                        f"offline mutation restored from storage cannot be wire-decoded: {error}",
-                    )
+                    _discarded_record(record, record_id, OFFLINE_WRITE_UNDECODABLE, f"offline mutation restored from storage cannot be wire-decoded: {error}")
                 )
 
         self._items[:0] = restored

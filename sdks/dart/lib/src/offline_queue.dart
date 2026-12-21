@@ -459,6 +459,18 @@ class OfflineQueue {
     _notifySize();
   }
 
+  /// A persisted record the queue drops unrestored. Its args are not decoded (they may be what is
+  /// wrong), so the entry carries only what identifies the write.
+  QueuedMutation _discardedRecord(PersistedMutation record) => QueuedMutation(
+        id: record.id,
+        functionPath: record.functionPath,
+        args: null,
+        shardKey: record.shardKey,
+        clientId: record.clientId,
+        identity: record.identity,
+        identityStamped: record.identityStamped,
+      )..onSettled = onSettled;
+
   /// Restore mutations persisted in a prior session and re-queue them in FIFO
   /// order. Returns how many were restored.
   ///
@@ -504,17 +516,7 @@ class OfflineQueue {
         );
         // Reported, not just purged: the user's queued edit is gone and only the app can tell
         // them. `seen` already holds the id, so a duplicate record reports once.
-        QueuedMutation(
-          id: record.id,
-          functionPath: record.functionPath,
-          args: null,
-          shardKey: record.shardKey,
-          clientId: record.clientId,
-          identity: record.identity,
-          identityStamped: record.identityStamped,
-        )
-          ..onSettled = onSettled
-          ..reject(LunoraApiException(offlineVersionStale, 'offline write dropped: it was persisted under a different version'));
+        _discardedRecord(record).reject(LunoraApiException(offlineVersionStale, 'offline write dropped: it was persisted under a different version'));
 
         continue;
       }
@@ -533,17 +535,7 @@ class OfflineQueue {
         // Settled where it is found, exactly as an overflow eviction is: a
         // restored write has no awaiter, so `onSettled` is the only place its
         // verdict can be heard at all.
-        QueuedMutation(
-          id: record.id,
-          functionPath: record.functionPath,
-          args: null,
-          shardKey: record.shardKey,
-          clientId: record.clientId,
-          identity: record.identity,
-          identityStamped: record.identityStamped,
-        )
-          ..onSettled = onSettled
-          ..reject(LunoraApiException(offlineWriteUndecodable, 'offline mutation restored from storage cannot be wire-decoded: $error'));
+        _discardedRecord(record).reject(LunoraApiException(offlineWriteUndecodable, 'offline mutation restored from storage cannot be wire-decoded: $error'));
 
         continue;
       }

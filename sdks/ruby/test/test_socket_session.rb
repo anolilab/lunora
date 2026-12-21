@@ -1924,7 +1924,7 @@ class TestSocketSession < Minitest::Test
     # Due for both calls; what is owed is due only for the second. Read off the real clock: the hint
     # is clamped to a minute from it, and a runner booted moments ago reads a small monotonic clock.
     now = Lunora.monotonic_now
-    client.instance_variable_get(:@pending_retries)["sub_1"] = 0.0
+    client.instance_variable_get(:@retries).deadlines["sub_1"] = 0.0
     client.instance_variable_get(:@owed_unsubscribes)["gone"] = gone
     client.instance_variable_set(:@owed_flush_at, now + 1)
     sent.clear
@@ -1964,7 +1964,7 @@ class TestSocketSession < Minitest::Test
     client.attach_socket(->(frame) { written << frame })
     client.subscribe("messages:list", {}, ->(_value) {})
     id = client.instance_variable_get(:@subscriptions).keys.first
-    client.instance_variable_get(:@pending_retries)[id] = 0.0
+    client.instance_variable_get(:@retries).deadlines[id] = 0.0
     armed = true
     interrupt_after(client, :take_due_retries, interrupted, lambda do |_batch|
       fire = armed
@@ -2062,7 +2062,7 @@ class TestSocketSession < Minitest::Test
     client.subscribe("messages:list", { "channel" => "a" }, ->(_value) {})
     client.subscribe("messages:list", { "channel" => "b" }, ->(_value) {})
     ids = client.instance_variable_get(:@subscriptions).keys
-    ids.each { |id| client.instance_variable_get(:@pending_retries)[id] = 0.0 }
+    ids.each { |id| client.instance_variable_get(:@retries).deadlines[id] = 0.0 }
     blocking = true
     written.clear
     worker = Thread.new { client.retry_due_subscriptions(1.0) }
@@ -2095,7 +2095,7 @@ class TestSocketSession < Minitest::Test
     end)
     client.subscribe("messages:list", {}, ->(_value) {})
     id = client.instance_variable_get(:@subscriptions).keys.first
-    client.instance_variable_get(:@pending_retries)[id] = 0.0
+    client.instance_variable_get(:@retries).deadlines[id] = 0.0
     client.instance_variable_get(:@owed_whisper_leaves) << "cursors"
     owing = true
     interrupt_after(client, :hold_freeze, interrupted, lambda do |_result|
@@ -2121,7 +2121,7 @@ class TestSocketSession < Minitest::Test
     client.attach_socket(->(frame) { written << frame })
     client.subscribe("messages:list", {}, ->(_value) {})
     id = client.instance_variable_get(:@subscriptions).keys.first
-    client.instance_variable_get(:@pending_retries)[id] = 0.0
+    client.instance_variable_get(:@retries).deadlines[id] = 0.0
     written.clear
     path, = Lunora::Client.instance_method(:retry_due_subscriptions).source_location
     source = File.readlines(path)
