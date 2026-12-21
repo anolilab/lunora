@@ -135,7 +135,16 @@ function subscription<F extends FunctionReference, S extends QuerySource = "netw
                 { keepWarmMs, shardKey },
             );
             // The mirror opts in after the network subscription and is told the same resolved args.
-            const stopLocal = sourced.watch(resolved as Record<string, unknown> | "skip");
+            let stopLocal: () => void;
+
+            try {
+                stopLocal = sourced.watch(resolved as Record<string, unknown> | "skip");
+            } catch (error) {
+                // The refusal handler of the app threw: nothing would own the network subscription just opened.
+                unsubscribe();
+
+                throw error;
+            }
 
             return () => {
                 unsubscribe();

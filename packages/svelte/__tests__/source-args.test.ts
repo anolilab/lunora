@@ -87,6 +87,21 @@ describe("@lunora/svelte source option with an args store that is not a pure fun
         stop();
     });
 
+    it.each(bindings)("%s releases the network subscription when the replica's refusal handler throws", (_name, bind) => {
+        expect.assertions(2);
+
+        const { client, events } = recordingClient(true);
+        const failing = (): void => {
+            bind(client, writable({}), "local", () => {
+                throw new Error("handler failed");
+            }).subscribe(() => undefined);
+        };
+
+        // The mirror refuses the query and the app's `onError` throws: nobody holds the teardown of what was opened.
+        expect(failing).toThrow("handler failed");
+        expect(events).toStrictEqual(["open network {}", "close network {}"]);
+    });
+
     it("gives the replica the window its reader asked for", () => {
         expect.assertions(2);
 
