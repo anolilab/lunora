@@ -23,7 +23,7 @@ import { probeColumns } from "./column-provisioning";
 import { foldIdentifier, globalTableIndexSpecs, INDEX_LEDGER_TABLE } from "./ctx-db-migrations";
 import type { SqlDialect } from "./dialect-types";
 import type { SqlCtxExec } from "./sql-exec";
-import { queryAll, queryRun } from "./sql-exec";
+import { indexState, queryAll, queryRun } from "./sql-exec";
 
 type TableDefinition = SchemaLike["tables"][string];
 
@@ -110,19 +110,6 @@ const dropStrandedIndexes = async (exec: SqlCtxExec, dialect: SqlDialect, source
     }
 };
 
-/** The index names `tableName` holds, as the catalog spells them. Postgres and MySQL only. */
-const heldIndexNames = async (exec: SqlCtxExec, dialect: SqlDialect, tableName: string): Promise<string[]> => {
-    const rows = await queryAll(
-        exec,
-        dialect,
-        dialect.name === "postgres"
-            ? sql`SELECT indexname AS name FROM pg_indexes WHERE schemaname = current_schema() AND tablename = ${tableName}`
-            : sql`SELECT DISTINCT index_name AS name FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = ${tableName}`,
-    );
-
-    return rows.map((row) => String(row["name"]));
-};
-
 /**
  * Carry a renamed Postgres or MySQL table's indexes to their new names. Idempotent, so it runs on every pass that finds the
  * table under its new name, not only in the one that renamed it: a pass that died between the `ALTER TABLE` and these
@@ -130,15 +117,13 @@ const heldIndexNames = async (exec: SqlCtxExec, dialect: SqlDialect, tableName: 
  * was never there, is left alone, and the provisioner creates whichever is missing.
  */
 const renameIndexes = async (exec: SqlCtxExec, dialect: SqlDialect, source: string, tableName: string, definition: TableDefinition): Promise<void> => {
-    // MySQL resolves index names case-insensitively, Postgres exactly.
-    const spelled = (name: string): string => (dialect.name === "mysql" ? foldIdentifier(name) : name);
-    const present = await heldIndexNames(exec, dialect, tableName);
-    const held = new Set(present.map((name) => spelled(name)));
-
     for (const spec of globalTableIndexSpecs(tableName, definition, dialect)) {
         const oldName = `${source}${spec.name.slice(tableName.length)}`;
 
-        if (!held.has(spelled(oldName)) || held.has(spelled(spec.name))) {
+        // The engine's own lookup decides what a name matches: Postgres cuts a name past 63 bytes the way the DDL cut it, and
+        // MySQL compares names by collation, so a JS comparison against the catalog's spelling would miss both.
+        // eslint-disable-next-line no-await-in-loop -- DDL runs sequentially on the single shared connection.
+        if ((await indexState(exec, dialect, tableName, oldName)) === "absent" || (await indexState(exec, dialect, tableName, spec.name)) !== "absent") {
             continue;
         }
 
@@ -172,19 +157,79 @@ const hasRows = async (exec: SqlCtxExec, dialect: SqlDialect, tableName: string)
  * ledger of its own). A drop the database refuses (another table's foreign key points at it) is reported as the refusal
  * of the rename, naming both tables, since nothing was changed.
  */
+const refuseDrop = (error: unknown, tableName: string, source: string, target: string, what = "dropped"): never => {
+    const cause = error instanceof Error ? error.message : String(error);
+
+    return refuse(
+        `table "${target}" is declared .renamedFrom("${source}"), the database holds both and "${tableName}" is empty, but it could not be ${what} (${cause}). Nothing was changed; drop "${tableName}" yourself, or move "${source}"'s rows by hand.`,
+    );
+};
+
+/** The ledger rows that vouch for a dropped SQLite table's indexes; empty when the database predates the ledger. */
+const ledgerCleanup = async (exec: SqlCtxExec, dialect: SqlDialect, tableName: string): Promise<SQL[]> =>
+    dialect.name === "sqlite" && (await tableExists(exec, dialect, INDEX_LEDGER_TABLE))
+        ? [sql`DELETE FROM ${sql.identifier(INDEX_LEDGER_TABLE)} WHERE "table_name" = ${tableName} COLLATE NOCASE`]
+        : [];
+
 const dropEmptyTable = async (exec: SqlCtxExec, dialect: SqlDialect, tableName: string, source: string, target: string): Promise<void> => {
     try {
-        await queryRun(exec, dialect, sql`DROP TABLE ${sql.identifier(tableName)}`);
+        // `IF EXISTS`: another isolate's pass may have dropped it between the probe and here, which is the state wanted.
+        await queryRun(exec, dialect, sql`DROP TABLE IF EXISTS ${sql.identifier(tableName)}`);
     } catch (error) {
-        const cause = error instanceof Error ? error.message : String(error);
-
-        refuse(
-            `table "${target}" is declared .renamedFrom("${source}"), the database holds both and "${tableName}" is empty, but it could not be dropped (${cause}). Drop "${tableName}" yourself, or move "${source}"'s rows by hand.`,
-        );
+        refuseDrop(error, tableName, source, target);
     }
 
-    if (dialect.name === "sqlite" && (await tableExists(exec, dialect, INDEX_LEDGER_TABLE))) {
-        await queryRun(exec, dialect, sql`DELETE FROM ${sql.identifier(INDEX_LEDGER_TABLE)} WHERE "table_name" = ${tableName} COLLATE NOCASE`);
+    for (const cleanup of await ledgerCleanup(exec, dialect, tableName)) {
+        // eslint-disable-next-line no-await-in-loop -- DDL runs sequentially on the single shared connection.
+        await queryRun(exec, dialect, cleanup);
+    }
+};
+
+/**
+ * Drop the empty `tableName` and rename the populated `source` onto it as one unit. Two isolates that cold-start together
+ * both probe "source has rows, target is empty"; run apart, the slower one's drop lands after the faster one's rename and
+ * drops the populated table. Together, the loser's rename fails (the source is gone) and takes its drop back with it, and
+ * the failure is then read as the other isolate having finished the rename. SQLite runs the unit as the exec's `batch` (D1's
+ * ordered transaction) and Postgres in a transaction. MySQL commits DDL implicitly, so there, and on an exec with neither,
+ * the source is probed again right before the drop, which narrows the window and does not close it.
+ */
+const replaceEmptyTable = async (exec: SqlCtxExec, dialect: SqlDialect, source: string, tableName: string): Promise<void> => {
+    const rename = sql`ALTER TABLE ${sql.identifier(source)} RENAME TO ${sql.identifier(tableName)}`;
+    const landed = async (): Promise<boolean> => !(await tableExists(exec, dialect, source)) && (await tableExists(exec, dialect, tableName));
+    const unit = [sql`DROP TABLE ${sql.identifier(tableName)}`, ...(await ledgerCleanup(exec, dialect, tableName)), rename];
+    const batch = dialect.name === "sqlite" ? exec.batch : undefined;
+    const transaction = dialect.name === "postgres" ? exec.transaction : undefined;
+
+    if (batch === undefined && transaction === undefined) {
+        if (!(await tableExists(exec, dialect, source))) {
+            return;
+        }
+
+        await dropEmptyTable(exec, dialect, tableName, source, tableName);
+        await renameStatement(exec, dialect, rename, landed, `table "${source}" to "${tableName}"`);
+
+        return;
+    }
+
+    try {
+        await (batch === undefined
+            ? transaction?.call(exec, async (tx) => {
+                  for (const statement of unit) {
+                      // eslint-disable-next-line no-await-in-loop -- DDL runs in order inside the one transaction.
+                      await queryRun(tx, dialect, statement);
+                  }
+              })
+            : batch.call(
+                  exec,
+                  unit.map((statement) => dialect.render(statement)),
+              ));
+    } catch (error) {
+        // A probe that cannot answer leaves the outcome unknown, so the unit's own failure is what surfaces.
+        if (await landed().catch(() => false)) {
+            return;
+        }
+
+        refuseDrop(error, tableName, source, tableName, `replaced by "${source}"`);
     }
 };
 
@@ -217,16 +262,16 @@ const renameTable = async (exec: SqlCtxExec, dialect: SqlDialect, source: string
             return;
         }
 
-        await dropEmptyTable(exec, dialect, tableName, source, tableName);
+        await replaceEmptyTable(exec, dialect, source, tableName);
+    } else {
+        await renameStatement(
+            exec,
+            dialect,
+            sql`ALTER TABLE ${sql.identifier(source)} RENAME TO ${sql.identifier(tableName)}`,
+            async () => !(await tableExists(exec, dialect, source)) && (await tableExists(exec, dialect, tableName)),
+            `table "${source}" to "${tableName}"`,
+        );
     }
-
-    await renameStatement(
-        exec,
-        dialect,
-        sql`ALTER TABLE ${sql.identifier(source)} RENAME TO ${sql.identifier(tableName)}`,
-        async () => !(await tableExists(exec, dialect, source)) && (await tableExists(exec, dialect, tableName)),
-        `table "${source}" to "${tableName}"`,
-    );
 
     await (dialect.name === "sqlite"
         ? dropStrandedIndexes(exec, dialect, source, tableName, definition)
