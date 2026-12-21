@@ -25,6 +25,9 @@ type IndexFieldsByTable = Readonly<
     >
 >;
 
+/** Table name → the column names it declares (see {@link describeSchemaColumns}). */
+type SchemaColumns = Readonly<Record<string, ReadonlyArray<string>>>;
+
 /** Fold one kind's entries into a name→fields record, or `undefined` when the table declares none of it. */
 const kindFieldMap = <Entry extends { name: string }>(
     entries: ReadonlyArray<Entry> | undefined,
@@ -96,5 +99,20 @@ const describeIndexFields = (schema: IndexDeclaringSchema): IndexFieldsByTable =
     return Object.freeze(result);
 };
 
-export { describeIndexFields };
-export type { IndexFieldsByTable };
+/**
+ * The columns each table currently declares, by name: the keys of its `shape`, so a column that was renamed
+ * with `.renamedFrom()` appears under its new name only. Published on the writer so `mask()` can refuse a policy that
+ * names a table or column the schema no longer holds. Deep-frozen for the same reason as {@link describeIndexFields}.
+ */
+const describeSchemaColumns = (schema: { readonly tables: Readonly<Record<string, { readonly shape: Readonly<Record<string, unknown>> }>> }): SchemaColumns => {
+    const result: Record<string, ReadonlyArray<string>> = {};
+
+    for (const [tableName, table] of Object.entries(schema.tables)) {
+        result[tableName] = Object.freeze(Object.keys(table.shape));
+    }
+
+    return Object.freeze(result);
+};
+
+export { describeIndexFields, describeSchemaColumns };
+export type { IndexFieldsByTable, SchemaColumns };

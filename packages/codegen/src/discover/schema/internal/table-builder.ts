@@ -83,6 +83,7 @@ const RESERVED_TABLE_NAMES = new Set([
     "relationWrites",
     "replace",
     "restore",
+    "schemaColumns",
     "softDeleteFields",
     "system",
     "wipeShard",

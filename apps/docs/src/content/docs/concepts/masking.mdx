@@ -172,6 +172,18 @@ is recorded, and the value is forgotten then. Nothing else outside the call keep
 The scrub does not yet cover a live subscription's re-runs: their records carry
 the arguments as the subscription sent them.
 
+## Renaming a masked table or column
+
+A policy is keyed on the names in your schema. When you rename a masked table or
+column with `.renamedFrom()`, the stored values move to the new name, so a policy
+still written for the old one would cover nothing and serve them in the clear.
+`mask()` therefore refuses a policy naming a table or column the schema does not
+declare: `lunora codegen` fails with `MASK_UNSUPPORTED`, and so does the first
+request, whoever the caller is and even when `bypass` would skip the mask. Update
+the policy to the new name in the same change as the rename. The engine's own columns (`_id`, `_creationTime`, `_commitSeq`) are not checked. A writer
+that publishes no schema (a hand-built test double) leaves the runtime check
+off; the codegen check reads literal policy keys only.
+
 ## Tooling
 
 - **Studio**: the [data browser](/docs/packages/studio#database) shows a "Mask

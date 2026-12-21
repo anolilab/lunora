@@ -244,6 +244,9 @@ const WRITER_METHOD_GATING = {
 
     /** Schema-derived metadata for the mask guard: names tables and columns, reaches no row. */
     indexFields: "ungated",
+
+    /** Schema-derived metadata for the mask guard: the columns each table declares, no row. */
+    schemaColumns: "ungated",
     lookupById: "id-gated",
     /** Pure id validator/parser — returns the id or `null`, reads no row. */
     normalizeId: "ungated",

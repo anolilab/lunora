@@ -798,6 +798,7 @@ interface DatabaseWriterLike {
     restore?: (table: string, id: string, options?: {
         verify?: PatchVerifier;
     }) => Promise<void>;
+    schemaColumns?: SchemaColumns;
     softDeleteFields?: ReadonlyMap<string, string>;
     system?: SystemDatabaseReader;
     wipeShard?: (options?: {
@@ -3161,6 +3162,12 @@ interface SchedulerLike {
 }
 ```
 
+### `SchemaColumns` (type)
+
+```ts
+type SchemaColumns = Readonly<Record<string, ReadonlyArray<string>>>;
+```
+
 ### `SchemaLike` (interface)
 
 ```ts
@@ -4731,6 +4738,16 @@ const describeIndexFields: (schema: IndexDeclaringSchema) => IndexFieldsByTable;
 
 ```ts
 const describeRelationWrites: (schema: SchemaLike, inTransaction?: () => boolean) => RelationWriteMap;
+```
+
+### `describeSchemaColumns` (const)
+
+```ts
+const describeSchemaColumns: (schema: {
+    readonly tables: Readonly<Record<string, {
+        readonly shape: Readonly<Record<string, unknown>>;
+    }>>;
+}) => SchemaColumns;
 ```
 
 ### `diffExternalSource` (const)

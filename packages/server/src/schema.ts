@@ -1577,7 +1577,7 @@ export {
     validateTableModes,
 };
 
-export type { IndexFieldsByTable } from "@lunora/shard-engine";
+export type { IndexFieldsByTable, SchemaColumns } from "@lunora/shard-engine";
 
 export type {
     AggregateIndexOptions,

@@ -1,11 +1,18 @@
 import type { AdvisorExportSink } from "@lunora/advisor";
-import type { CallExpression, ObjectLiteralExpression, Project } from "ts-morph";
+import type { CallExpression, Expression, ObjectLiteralExpression, Project } from "ts-morph";
 import { Node, SyntaxKind } from "ts-morph";
 
 import { descendantsOfKind, listSecurityScanFiles, propertyKeyName } from "./ast";
 
 /** The three CDC export-sink factories the runtime ships (plan 170). */
 const SINK_FACTORIES = new Set<AdvisorExportSink["factory"]>(["defineExportSink", "r2Sink", "webhookExportSink"]);
+
+/** The initializer of a plain `name: value` property of an object literal, or `undefined` when it is absent or not that form. */
+const literalProperty = (object: ObjectLiteralExpression, name: string): Expression | undefined => {
+    const property = object.getProperties().find((candidate) => Node.isPropertyAssignment(candidate) && propertyKeyName(candidate) === name);
+
+    return property && Node.isPropertyAssignment(property) ? property.getInitializer() : undefined;
+};
 
 /** The factory name of a `<factory>({ … })` call, or `undefined` when the callee is not one of the sink factories. */
 const sinkFactoryOf = (call: CallExpression): AdvisorExportSink["factory"] | undefined => {
@@ -105,4 +112,51 @@ const discoverExportSinks = (project: Project, lunoraDirectory: string): Advisor
     return sinks;
 };
 
+/** A `webhookExportSink({ filter: { tables: [...] } })` call whose table list is written out as string literals. */
+interface WebhookFilterTables {
+    file: string;
+    line: number;
+    tables: string[];
+}
+
+/** The string-literal entries of a webhook sink's `filter.tables`, or `undefined` when it is absent or not a plain literal list. */
+const literalFilterTables = (call: CallExpression): string[] | undefined => {
+    const config = sinkFactoryOf(call) === "webhookExportSink" ? call.getArguments()[0] : undefined;
+    const filter = config && Node.isObjectLiteralExpression(config) ? literalProperty(config, "filter") : undefined;
+    const list = filter && Node.isObjectLiteralExpression(filter) ? literalProperty(filter, "tables") : undefined;
+
+    if (!list || !Node.isArrayLiteralExpression(list)) {
+        return undefined;
+    }
+
+    const entries = list.getElements();
+
+    return entries.every((entry) => Node.isStringLiteral(entry)) ? entries.map((entry) => entry.getLiteralText()) : undefined;
+};
+
+/**
+ * The literal `filter.tables` of every `webhookExportSink(...)` call. A list codegen cannot read whole (a variable, a
+ * spread, a computed entry) is skipped rather than half-read: this feeds a check that fails the build, so it only speaks
+ * about names it can see.
+ */
+const discoverWebhookFilterTables = (project: Project, lunoraDirectory: string): WebhookFilterTables[] => {
+    const found: WebhookFilterTables[] = [];
+
+    for (const { displayPath, filePath } of listSecurityScanFiles(lunoraDirectory)) {
+        const sourceFile = project.getSourceFile(filePath) ?? project.addSourceFileAtPath(filePath);
+
+        for (const call of descendantsOfKind(sourceFile, SyntaxKind.CallExpression)) {
+            const tables = literalFilterTables(call);
+
+            if (tables !== undefined) {
+                found.push({ file: displayPath, line: call.getStartLineNumber(), tables });
+            }
+        }
+    }
+
+    return found;
+};
+
+export type { WebhookFilterTables };
+export { discoverWebhookFilterTables };
 export default discoverExportSinks;

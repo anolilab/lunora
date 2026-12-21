@@ -2515,6 +2515,18 @@ interface VerifyWebhookSignatureOptions {
 }
 ```
 
+### `WebhookDeliveryIdentity` (interface)
+
+```ts
+interface WebhookDeliveryIdentity {
+    cursor: string;
+    deliveryId: string;
+    filter: string | undefined;
+    shard: string;
+    sink: string;
+}
+```
+
 ### `WebhookExportAction` (type)
 
 ```ts
@@ -3036,6 +3048,12 @@ const toErrorResponse: (error: unknown) => Response;
 
 ```ts
 const toFivetranResponse: (page: ConnectorSyncPage, primaryKey?: Record<string, string> | string) => FivetranResponse;
+```
+
+### `verifyWebhookDelivery` (const)
+
+```ts
+const verifyWebhookDelivery: (secret: string, body: string, headers: WebhookHeaderSource, options?: VerifyWebhookSignatureOptions) => Promise<boolean>;
 ```
 
 ### `verifyWebhookSignature` (const)
@@ -3841,6 +3859,14 @@ interface TraceSamplingDecision {
     isTraced: boolean;
     keepErrors: boolean;
 }
+```
+
+### `WebhookHeaderSource` (type)
+
+```ts
+type WebhookHeaderSource = Readonly<Record<string, string | string[] | undefined>> | {
+    get: (name: string) => null | string;
+};
 ```
 
 ### `WorkersCacheLike` (interface)

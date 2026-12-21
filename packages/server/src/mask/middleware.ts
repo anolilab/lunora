@@ -61,7 +61,8 @@
  * by `assertIndexDeclarationAllowed`, which reads an index→fields map. The
  * engine's writer publishes one derived from its own schema
  * (`DatabaseWriterLike.indexFields`), so an app passes nothing; `MaskOptions.indexFields`
- * (`indexFieldsFromSchema(schema)`, or a hand-written map) overrides it. An index
+ * (`indexFieldsFromSchema(schema)`, or a hand-written map) decides which indexes are known, while the writer's fields for a
+ * known index are always checked as well. An index
  * the map does not declare (a writer without a map, or a partial override) cannot be
  * told from a harmless one, so the guard REFUSES every such index, geo and rank
  * read of a masked table. A keyset cursor (`continueCursor` /
@@ -110,7 +111,7 @@ import type { ExplainLayer } from "../rls/explain-layers";
 import { tagExplainLayers } from "../rls/explain-layers";
 import type { AuthLike } from "../rls/middleware";
 import { indexRolePermissions, resolvePolicyAuth } from "../rls/middleware";
-import type { IndexFieldsByTable } from "../schema";
+import type { IndexFieldsByTable, SchemaColumns } from "../schema";
 import { tagMaskMiddleware } from "./policy-tag";
 import type { MaskColumns, MaskContext, MaskOptions, MaskPolicies } from "./types";
 
@@ -255,7 +256,15 @@ interface MaskDatabase {
     ) => Promise<{ continueCursor: null | string; isDone: boolean; nodes: { document: Record<string, unknown> }[] }>;
 
     relationWrites?: Readonly<Record<string, RelationWriteInfosLike>>;
+
     replace: (table: string, id: string, document: Record<string, unknown>) => Promise<void>;
+
+    /**
+     * The columns each table currently declares (see `@lunora/shard-engine`'s `DatabaseWriterLike.schemaColumns`).
+     * `mask()` refuses a policy naming a table or column that is not in it; a writer that lacks it leaves the policy
+     * names unchecked.
+     */
+    readonly schemaColumns?: SchemaColumns;
 }
 
 interface MaskContextIn {
@@ -499,7 +508,7 @@ const wrapDatabase = <Context>(
     base: MaskDatabase,
     perTable: Map<string, MaskColumns<Context>>,
     context: MaskContext<Context>,
-    indexFields: IndexFieldsByTable | undefined,
+    indexFields: { derived: IndexFieldsByTable | undefined; override: IndexFieldsByTable | undefined },
 ): MaskDatabase => {
     // `rankBefore`/`rankPageRows` are both optional (the D1 twin omits both) —
     // captured here so `optionalWriterOverride` below can call each without
@@ -589,7 +598,9 @@ const wrapDatabase = <Context>(
             return;
         }
 
-        const declaredFields = indexFields?.[tableName]?.[kind]?.[indexName];
+        const derivedFields = indexFields.derived?.[tableName]?.[kind]?.[indexName];
+        // A supplied map is the one consulted for WHICH indexes are known, so a partial one still refuses what it omits.
+        const declaredFields = indexFields.override === undefined ? derivedFields : indexFields.override[tableName]?.[kind]?.[indexName];
 
         // Refusing here, not passing, is what keeps the cursor leak closed: see the module docblock.
         if (!declaredFields) {
@@ -597,13 +608,15 @@ const wrapDatabase = <Context>(
 
             throw new LunoraError(
                 "MASK_UNSUPPORTED",
-                indexFields
+                indexFields.override
                     ? `${method}() reading masked table "${tableName}" via ${indexLabel} "${indexName}" cannot be checked because the index map has no ${indexLabel} of that name for the table: check the name, and if you pass an indexFields override, build it with indexFieldsFromSchema(schema)`
                     : `${method}() reading masked table "${tableName}" via index "${indexName}" cannot be checked because mask() has no declaration for it: pass indexFields — mask(policies, { indexFields: indexFieldsFromSchema(schema) })`,
             );
         }
 
-        const offending = declaredFields.find((field) => isMaskedField(columns, field));
+        // The writer's own derivation is authoritative about what the index orders by, so a stale or wrong override can
+        // add fields to the check but never remove one: a page cursor over the index carries the engine's sort key.
+        const offending = [...declaredFields, ...(derivedFields ?? [])].find((field) => isMaskedField(columns, field));
 
         if (offending !== undefined) {
             throw new LunoraError(
@@ -1208,18 +1221,60 @@ const wrapDatabase = <Context>(
  * IMPORTANT: a mask is in scope only for procedures whose builder chain
  * includes this middleware — opt-in, never global (the same invariant as RLS).
  */
+
+/** Columns the engine adds to every row; they are not in a table's declared shape and are never renamed. */
+const SYSTEM_COLUMNS: ReadonlySet<string> = new Set(["_commitSeq", "_creationTime", "_id"]);
+
+/**
+ * SECURITY: a policy keyed on a name the schema does not hold covers nothing. After a `.renamedFrom()` rename the stored
+ * values moved to the new name, so a mask still written for the old one would return every value in the clear under the
+ * new one, with no error anywhere. Naming the unknown table or column here turns that silence into a refusal. The
+ * engine's own columns are not part of a table's shape and are never renamed, so they pass; a user column that merely
+ * starts with an underscore does not.
+ */
+const assertPoliciesMatchSchema = <Context>(perTable: ReadonlyMap<string, MaskColumns<Context>>, schemaColumns: SchemaColumns): void => {
+    for (const [tableName, columns] of perTable) {
+        const known = Object.hasOwn(schemaColumns, tableName) ? schemaColumns[tableName] : undefined;
+
+        if (known === undefined) {
+            throw new LunoraError(
+                "MASK_UNSUPPORTED",
+                `mask() has a policy for table "${tableName}", which the schema does not declare: values the policy was written for would be returned unmasked. If the table was renamed (\`.renamedFrom()\`), key the policy on its new name.`,
+            );
+        }
+
+        for (const column of Object.keys(columns)) {
+            if (!SYSTEM_COLUMNS.has(column) && !known.includes(column)) {
+                throw new LunoraError(
+                    "MASK_UNSUPPORTED",
+                    `mask() has a policy for column "${tableName}.${column}", which the schema does not declare: values the policy was written for would be returned unmasked. If the column was renamed (\`.renamedFrom()\`), key the policy on its new name.`,
+                );
+            }
+        }
+    }
+};
+
 const mask = <Context extends MaskContextIn = MaskContextIn>(
     policies: MaskPolicies<Context>,
     options: MaskOptions<Context> = {},
 ): PolicyMiddleware<Omit<Context, "db">> => {
     const perTable = new Map<string, MaskColumns<Context>>(Object.entries(policies));
     const rolePermissions = indexRolePermissions(options.roles);
+    // The writer shares one map per schema, so one successful check covers every later request on it.
+    const checkedAgainst = new WeakSet<object>();
 
     const middleware: PolicyMiddleware<Omit<Context, "db">> = async ({ ctx, next }) => {
         // The policies were typed against their own `Context`; the procedure
         // context is the runtime object they are evaluated with.
         const context = ctx as unknown as Context;
         const maskContext: MaskContext<Context> = { auth: await resolvePolicyAuth(context.auth ?? {}, rolePermissions), ctx: context };
+        const { schemaColumns } = context.db;
+
+        // Before `bypass`: a stale name is a defect whoever the caller is, and the one bypassing it is the one who would not notice.
+        if (schemaColumns !== undefined && !checkedAgainst.has(schemaColumns)) {
+            assertPoliciesMatchSchema(perTable, schemaColumns);
+            checkedAgainst.add(schemaColumns);
+        }
 
         // Procedure-wide escape hatch: a privileged caller sees raw values, so
         // we forward the unwrapped ctx untouched (no wrap, no facade rebind).
@@ -1238,10 +1293,10 @@ const mask = <Context extends MaskContextIn = MaskContextIn>(
             return next();
         }
 
-        // An explicit map REPLACES the writer's, never merges with it: a partial override must keep refusing the
-        // indexes it omits. Read per request, because a stacked mask or an RLS wrapper hands this one a copy of the
-        // writer, and the copy still carries the engine's map.
-        const wrapped = wrapDatabase<Context>(context.db, perTable, maskContext, options.indexFields ?? context.db.indexFields);
+        // An explicit map decides which indexes are known (a partial one keeps refusing the ones it omits), but the
+        // writer's own map is still consulted for the fields of a known index. Read per request, because a stacked
+        // mask or an RLS wrapper hands this one a copy of the writer, and the copy still carries the engine's map.
+        const wrapped = wrapDatabase<Context>(context.db, perTable, maskContext, { derived: context.db.indexFields, override: options.indexFields });
         const extension: Record<string, unknown> = { db: wrapped };
         const { orm } = context as { orm?: unknown };
 

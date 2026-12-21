@@ -1,4 +1,4 @@
-import type { IndexFieldsByTable } from "./index-fields";
+import type { IndexFieldsByTable, SchemaColumns } from "./index-fields";
 import type { IndexKeyEntry } from "./read-write-set";
 import type { RelationWriteMap } from "./relation-writes";
 import type { SystemDatabaseReader } from "./system-reader";
@@ -1071,8 +1071,8 @@ export interface DatabaseWriterLike {
      * exists to prevent.
      */
     inTransaction?: () => boolean;
-    lookupById?: (id: string, expectedTable?: string) => Promise<null | { row: Record<string, unknown>; tableName: string }>;
 
+    lookupById?: (id: string, expectedTable?: string) => Promise<null | { row: Record<string, unknown>; tableName: string }>;
     normalizeId: (tableName: string, id: string) => null | string;
 
     patch: (table: string, id: string, patch: Record<string, unknown>, options?: PatchWriteOptions) => Promise<void>;
@@ -1114,12 +1114,12 @@ export interface DatabaseWriterLike {
         patches: ReadonlyArray<{ id: string; options?: PatchWriteOptions; patch: Record<string, unknown> }>,
         options?: { limit?: number; onStored?: (ids: ReadonlyArray<string>) => void },
     ) => Promise<{ patched: number }>;
+
     patchWhere?: (tableName: string, args: { patch: Record<string, unknown>; where: WhereInput }, options?: { limit?: number }) => Promise<{ patched: number }>;
     query: (tableName: string) => TableReaderLike;
     rank: (tableName: string, indexName: string, options: RankOptions) => Promise<null | RankResult>;
     rankBefore?: (tableName: string, indexName: string, options: RankBeforeOptions) => Promise<RankBeforeResult>;
     rankPage: (tableName: string, indexName: string, options?: RankPageOptions) => Promise<RankPage>;
-
     rankPageRows?: (tableName: string, indexName: string, options?: RankPageOptions) => Promise<ShardRankPageResult>;
 
     /**
@@ -1162,8 +1162,18 @@ export interface DatabaseWriterLike {
 
     /** `verify` is taken on the row the replace writes, after defaults and update hooks; `false` raises FORBIDDEN. */
     replace: (table: string, id: string, document: Record<string, unknown>, options?: ReplaceOptions) => Promise<void>;
+
     /** `verify` is taken on the restored row, after update hooks, as `patch`'s is; `false` raises FORBIDDEN. */
     restore?: (table: string, id: string, options?: { verify?: PatchVerifier }) => Promise<void>;
+
+    /**
+     * The columns each table currently declares, by name (a column renamed with `.renamedFrom()` appears under its new
+     * name only), derived from the schema once and shared. Published so `mask()` can refuse a policy that names a table
+     * or column the schema does not hold: a mask keyed on a name that stopped existing covers nothing, and the values
+     * it was written for come back in the clear under the new name. Absent on a writer that has no schema in hand.
+     * Metadata only: it names columns and reaches no row.
+     */
+    schemaColumns?: SchemaColumns;
 
     /**
      * Soft-delete marker column per table, for tables declared `.softDelete()`. The writer's `delete`

@@ -220,8 +220,8 @@ export {
     touchImportManifest,
     touchShardImportSession,
 } from "./import-staging";
-export type { IndexFieldsByTable } from "./index-fields";
-export { describeIndexFields } from "./index-fields";
+export type { IndexFieldsByTable, SchemaColumns } from "./index-fields";
+export { describeIndexFields, describeSchemaColumns } from "./index-fields";
 export type {
     AdvisoriesResult,
     AdvisorProcedure,

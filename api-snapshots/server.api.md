@@ -2726,6 +2726,10 @@ interface Schema<T extends Record<string, TableDefinition> = Record<string, Tabl
 }
 ```
 
+### `SchemaColumns` (type)
+
+Re-exported from `@lunora/shard-engine` — signature tracked at its source.
+
 ### `SchemaExtension` (interface)
 
 ```ts
@@ -7555,6 +7559,7 @@ interface MaskDatabase {
     }>;
     relationWrites?: Readonly<Record<string, RelationWriteInfosLike>>;
     replace: (table: string, id: string, document: Record<string, unknown>) => Promise<void>;
+    readonly schemaColumns?: SchemaColumns;
 }
 ```
 

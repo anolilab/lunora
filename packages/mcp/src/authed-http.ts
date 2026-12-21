@@ -331,8 +331,7 @@ const createAuthedMcpFetchHandler = (options: AuthedMcpFetchHandlerOptions): Mcp
         // `import()`ed here, not at module scope: see `createMcpFetchHandler`.
         const { createLunoraMcpServer } = await import("./server");
 
-        // Forced off: a stateless request carries no session, so there is no client to ask, whatever `server` returned.
-        return await serveStateless(await createLunoraMcpServer({ ...resolved, elicitWrites: false }), request, { maxRequestBytes, parsedBody });
+        return await serveStateless(await createLunoraMcpServer(resolved), request, { maxRequestBytes, parsedBody });
     });
 };
 
