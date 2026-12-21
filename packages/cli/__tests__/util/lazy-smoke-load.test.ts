@@ -77,6 +77,9 @@ const scaffoldProject = (dir: string): void => {
     writeFileSync(join(dir, "lunora", "_generated", "functions.ts"), "export const loadAllFunctions = async () => ({ checked: 0, failures: [] });\n");
     writeFileSync(join(dir, "src", "index.ts"), "export default {};\n");
     writeFileSync(join(dir, "wrangler.jsonc"), JSON.stringify({ main: "src/index.ts", name: "app" }));
+    // Names the package manager, so the check does not fall back on the one that launched the test run or on a probe of PATH,
+    // which this file's `spawnSync` mock answers with nothing.
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "app", packageManager: "pnpm@10.0.0" }));
 };
 
 /** The run id the smoke entry was written with; the probe must echo it back. */

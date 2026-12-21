@@ -1,3 +1,7 @@
+## @lunora/db [1.0.0-alpha.292](https://github.com/anolilab/lunora/compare/@lunora/db@1.0.0-alpha.291...@lunora/db@1.0.0-alpha.292) (2026-12-21)
+
+- fix(client): retry frames the server rate-limits, and hand early hydrate drops to a listener (#2027)
+
 ## @lunora/db [1.0.0-alpha.291](https://github.com/anolilab/lunora/compare/@lunora/db@1.0.0-alpha.290...@lunora/db@1.0.0-alpha.291) (2026-12-20)
 
 - fix(client)!: stop warm queries and in-flight writes surviving a claims change or leadership regain (#2006)

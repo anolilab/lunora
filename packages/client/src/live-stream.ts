@@ -71,7 +71,7 @@ interface LiveStreamEvent {
 /**
  * A retained topic could not catch this subscription up: its cursor is older than what the topic still holds, or newer than
  * anything published, or the replay was too large to send, or it arrived behind a message of the follow before it, or the
- * connection dropped before a fresh follow's first replay ended. Messages were missed, so refetch whatever state the topic describes.
+ * connection dropped before a fresh follow's first replay ended (or before the window a later handle asked for arrived). Messages were missed, so refetch whatever state the topic describes.
  * The subscription stays live and continues from the topic's newest message.
  */
 interface LiveStreamGap {
@@ -216,6 +216,46 @@ interface TopicState {
     replay?: { first?: number };
 }
 
+/** Put one handle's callbacks on a registration; a deferred handle's event and gap callbacks wait until its window has landed. */
+const registerHandle = (
+    entry: LiveSubscription,
+    handle: {
+        errorListener: LiveStreamErrorListener | undefined;
+        gapListener: ((gap: LiveStreamGap) => void) | undefined;
+        listener: ((payload: unknown) => void) | undefined;
+    },
+    deferred: boolean,
+): void => {
+    if (handle.errorListener !== undefined) {
+        entry.errors.add(handle.errorListener);
+    }
+
+    if (deferred) {
+        return;
+    }
+
+    if (handle.listener !== undefined) {
+        entry.handlers.add(handle.listener);
+    }
+
+    if (handle.gapListener !== undefined) {
+        entry.gaps.add(handle.gapListener);
+    }
+};
+
+/** A handle added to a topic that was already followed: it has the window to wait for that the first handle's replay already gave the rest. */
+interface LateHandle {
+    entry: LiveSubscription;
+    /** Every frame of the topic seen since the handle asked, by position, so the replay and the live stream meeting at one message deliver it once. */
+    frames: Map<number, unknown>;
+    gapListener: ((gap: LiveStreamGap) => void) | undefined;
+    listener: ((payload: unknown) => void) | undefined;
+    /** Whether its request for the window has gone out: one added during the topic's first replay waits for that replay to end. */
+    sent: boolean;
+    subscriptionId: string;
+    topic: string;
+}
+
 /**
  * Connect to a live topic stream. See the module docblock.
  * @param url the `connect` route URL (its sibling `control` route is derived)
@@ -240,6 +280,13 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
      * back: the next subscriber would send it as `since` and be told it is current, with none of the retained history.
      */
     const topics = new Map<string, TopicState>();
+
+    /**
+     * Handles added to a topic this stream already follows, keyed by the follow each asked the shard for. They are told apart from
+     * the topic's own replay: their window arrives on the connection the other handles already read, below the shared cursor, so
+     * it is held here until the `synced` or `gap` that names their follow.
+     */
+    const lateFollows = new Map<number, LateHandle>();
     let followCounter = 0;
     const eventHandlers = new Set<(event: LiveStreamEvent) => void>();
 
@@ -417,6 +464,114 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
         return { follow, since: resubscribing && state.replay !== undefined ? UNVERIFIED_CURSOR : since };
     };
 
+    /** Drop a subscription the shard refused for good, and tell the callers that asked for it. */
+    const refuse = (subscriptionId: string, entry: LiveSubscription, status: number, message?: string, code?: typeof LIVE_REVOKED_CODE): void => {
+        if (subscriptions.get(subscriptionId) !== entry) {
+            return;
+        }
+
+        subscriptions.delete(subscriptionId);
+        forgetTopicIfUnfollowed(entry.topic);
+
+        for (const [follow, late] of lateFollows) {
+            if (late.entry === entry) {
+                lateFollows.delete(follow);
+            }
+        }
+
+        for (const listener of entry.errors) {
+            try {
+                listener({
+                    ...(code === undefined ? {} : { code }),
+                    ...(message === undefined ? {} : { message }),
+                    status,
+                    subscriptionId,
+                    topic: entry.topic,
+                });
+            } catch {
+                // A user callback threw; the other listeners and the remaining registrations still run.
+            }
+        }
+    };
+
+    /**
+     * Register `entry` on the current connection and judge the reply. The reply is judged against the connection the subscribe was
+     * sent on: one that lands after a reconnect must not abort the connection that replaced it.
+     */
+    const sendSubscribe = (subscriptionId: string, entry: LiveSubscription, fields: { follow?: number; since?: number }): void => {
+        const sentOn = connectionId;
+        const sentAborter = aborter;
+
+        control(subscriptionId, { action: "subscribe", connectionId: sentOn, subscriptionId, topic: entry.topic, ...fields })
+            .then((status) => {
+                // A subscribe that never reached the shard, failed server-side, names a connection the shard
+                // no longer has, or was rejected for an expired credential is retried by reconnecting, which
+                // re-registers every active subscription. A reply for a connection that has since been replaced
+                // needs no retry: the new connection registers it too. Nor does a reply for a subscription
+                // that was released or re-registered meanwhile: a stale failure must not drop the live connection.
+                if (status === undefined || status === 401 || status === 404 || status >= 500) {
+                    if (sentOn === connectionId && subscriptions.get(subscriptionId) === entry) {
+                        sentAborter?.abort();
+                    }
+
+                    return undefined;
+                }
+
+                // A refusal (403, 409, 429) is final for this subscription: report it rather than leave it registered.
+                if (status >= 400) {
+                    refuse(subscriptionId, entry, status);
+                }
+
+                return undefined;
+            })
+            .catch(() => undefined);
+    };
+
+    /**
+     * End a late handle's catch-up: hand it the window it collected, in order, then let it share the topic's live delivery. `gap`
+     * says the shard could not give the whole window (or the connection dropped first), so the handle is told to refetch. A handle
+     * released while it waited is no longer in the map, and a registration the topic lost meanwhile takes nothing.
+     */
+    const settleLate = (follow: number, gap: boolean): void => {
+        const late = lateFollows.get(follow);
+
+        if (late === undefined) {
+            return;
+        }
+
+        lateFollows.delete(follow);
+
+        const { entry, frames, gapListener, listener, subscriptionId, topic } = late;
+
+        if (subscriptions.get(subscriptionId) !== entry) {
+            return;
+        }
+
+        for (const seq of [...frames.keys()].toSorted((a, b) => a - b)) {
+            try {
+                listener?.(decodeWire(frames.get(seq)));
+            } catch {
+                // A user handler threw; keep delivering the rest of the window.
+            }
+        }
+
+        if (listener !== undefined) {
+            entry.handlers.add(listener);
+        }
+
+        if (gapListener !== undefined) {
+            entry.gaps.add(gapListener);
+
+            if (gap) {
+                try {
+                    gapListener({ topic });
+                } catch {
+                    // A user handler threw.
+                }
+            }
+        }
+    };
+
     /** The shard's account of a retained topic: where it stands now (`synced`), or that this stream missed some of it (`gap`). */
     const handlePosition = (data: string, gap: boolean): void => {
         let position: { follow?: unknown; latest?: unknown; topic?: unknown };
@@ -433,6 +588,12 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
 
         const { latest, topic } = position;
 
+        if (typeof position.follow === "number" && lateFollows.get(position.follow)?.topic === topic) {
+            settleLate(position.follow, gap);
+
+            return;
+        }
+
         const state = topics.get(topic);
 
         // Not an answer to the follow now holding the topic: it was queued for one that released it.
@@ -442,6 +603,13 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
 
         state.replay = undefined;
 
+        for (const [follow, late] of lateFollows) {
+            if (!late.sent && late.topic === topic) {
+                late.sent = true;
+                sendSubscribe(late.subscriptionId, late.entry, { follow });
+            }
+        }
+
         if (gap) {
             // Continue from where the topic is now, not from where this stream last was. Zero is a position too: a topic that
             // is empty now still reports a gap to a cursor taken before its first messages expired.
@@ -450,30 +618,6 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
         } else if (latest > (state.cursor ?? -1)) {
             // A quiet topic still hands over its position, so a later drop is measured against it.
             state.cursor = latest;
-        }
-    };
-
-    /** Drop a subscription the shard refused for good, and tell the callers that asked for it. */
-    const refuse = (subscriptionId: string, entry: LiveSubscription, status: number, message?: string, code?: typeof LIVE_REVOKED_CODE): void => {
-        if (subscriptions.get(subscriptionId) !== entry) {
-            return;
-        }
-
-        subscriptions.delete(subscriptionId);
-        forgetTopicIfUnfollowed(entry.topic);
-
-        for (const listener of entry.errors) {
-            try {
-                listener({
-                    ...(code === undefined ? {} : { code }),
-                    ...(message === undefined ? {} : { message }),
-                    status,
-                    subscriptionId,
-                    topic: entry.topic,
-                });
-            } catch {
-                // A user callback threw; the other listeners and the remaining registrations still run.
-            }
         }
     };
 
@@ -560,8 +704,16 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
         try {
             const frame = JSON.parse(parsed.data) as { data: unknown; seq?: number; topic: string };
 
-            if (typeof frame.seq === "number" && !takeSequenced(frame.topic, frame.seq)) {
-                return;
+            if (typeof frame.seq === "number") {
+                for (const late of lateFollows.values()) {
+                    if (late.topic === frame.topic) {
+                        late.frames.set(frame.seq, frame.data);
+                    }
+                }
+
+                if (!takeSequenced(frame.topic, frame.seq)) {
+                    return;
+                }
             }
 
             dispatch(frame.topic, decodeWire(frame.data));
@@ -638,6 +790,23 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
         }
 
         return true;
+    };
+
+    /**
+     * The follow a handle added to a topic this stream already follows asks under, or `undefined` when it has no window to ask for.
+     * Such a handle (a second hook on the topic, or a second subscription id for it) hears none of the window unless it asks: the
+     * shard replays on a subscribe, and sees the follow it already holds. A topic that keeps nothing has no cursor and no window,
+     * and before there is a connection the connect registers the topic for every handle. During the first follow's replay the
+     * request waits for it to end (`handlePosition`): a window delivered to others already would otherwise read as a gap.
+     */
+    const lateFollowFor = (topic: string): number | undefined => {
+        if (connectionId === undefined || topics.get(topic)?.cursor === undefined) {
+            return undefined;
+        }
+
+        followCounter += 1;
+
+        return followCounter;
     };
 
     /**
@@ -795,6 +964,11 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
             // it would be refused, and its refusal would abort the next connect attempt.
             connectionId = undefined;
 
+            // The window a late handle asked for will not arrive on this connection, and the resubscribe that follows asks from the cursor.
+            for (const follow of lateFollows.keys()) {
+                settleLate(follow, true);
+            }
+
             if (isClosed() || streamingRefused()) {
                 return;
             }
@@ -840,6 +1014,7 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
             controlAborters.clear();
             subscriptions.clear();
             topics.clear();
+            lateFollows.clear();
             eventHandlers.clear();
 
             // Closed before the first connection: `ready` settles instead of hanging.
@@ -884,19 +1059,11 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
             const errorListener = wrapCallback(onError);
             const gapListener = wrapCallback(onGap);
 
+            const late = lateFollowFor(topic);
+
             entry.refs += 1;
-
-            if (listener !== undefined) {
-                entry.handlers.add(listener);
-            }
-
-            if (errorListener !== undefined) {
-                entry.errors.add(errorListener);
-            }
-
-            if (gapListener !== undefined) {
-                entry.gaps.add(gapListener);
-            }
+            // A late handle takes live delivery once its own window has landed (`settleLate`), so the window is not delivered twice.
+            registerHandle(entry, { errorListener, gapListener, listener }, late !== undefined);
 
             if (active === undefined) {
                 // Checked before the entry is registered: it is a fresh follow only when nothing else follows the topic.
@@ -919,35 +1086,18 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
 
                 // Before the first connect there is no connection id to name, so nothing is sent: the connect
                 // registers every active subscription (`resubscribeAll`) once it has one.
-                if (connectionId !== undefined) {
-                    // The reply is judged against the connection the subscribe was sent on. A reply that
-                    // lands after a reconnect must not abort the connection that replaced it.
-                    const sentOn = connectionId;
-                    const sentAborter = aborter;
+                if (connectionId !== undefined && late === undefined) {
+                    sendSubscribe(subscriptionId, entry, subscribeFieldsFor(topic));
+                }
+            }
 
-                    control(subscriptionId, { action: "subscribe", connectionId: sentOn, subscriptionId, topic, ...subscribeFieldsFor(topic) })
-                        .then((status) => {
-                            // A subscribe that never reached the shard, failed server-side, names a connection the shard
-                            // no longer has, or was rejected for an expired credential is retried by reconnecting, which
-                            // re-registers every active subscription. A reply for a connection that has since been replaced
-                            // needs no retry: the new connection registers it too. Nor does a reply for a subscription
-                            // that was released or re-registered meanwhile: a stale failure must not drop the live connection.
-                            if (status === undefined || status === 401 || status === 404 || status >= 500) {
-                                if (sentOn === connectionId && subscriptions.get(subscriptionId) === entry) {
-                                    sentAborter?.abort();
-                                }
+            if (late !== undefined) {
+                const waits = topics.get(topic)?.replay !== undefined;
 
-                                return undefined;
-                            }
+                lateFollows.set(late, { entry, frames: new Map(), gapListener, listener, sent: !waits, subscriptionId, topic });
 
-                            // A refusal (403, 409, 429) is final for this subscription: report it rather than leave it registered.
-                            if (status >= 400) {
-                                refuse(subscriptionId, entry, status);
-                            }
-
-                            return undefined;
-                        })
-                        .catch(() => undefined);
+                if (!waits) {
+                    sendSubscribe(subscriptionId, entry, { follow: late });
                 }
             }
 
@@ -959,6 +1109,10 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
                 }
 
                 released = true;
+
+                if (late !== undefined) {
+                    lateFollows.delete(late);
+                }
 
                 if (listener !== undefined) {
                     entry.handlers.delete(listener);

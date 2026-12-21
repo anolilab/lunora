@@ -303,6 +303,34 @@ describe("retained live topics: unsubscribe, revoke and follow", () => {
         });
     });
 
+    describe("a handle added to a follow the connection already holds, under the same subscription id", () => {
+        it("replays the window to it under its own follow, and still delivers each later message once", async () => {
+            expect.assertions(4);
+
+            const shard = makeShard(RetainingShard);
+
+            await publishAll(shard, ["a", "b"]);
+
+            const { connectionId, reader } = await connect(shard);
+
+            await subscribe(shard, connectionId, { follow: 1 });
+            await reader.take(3);
+
+            // The client's second handle shares the registration, so it asks again under the same id with a new name and no position.
+            await subscribe(shard, connectionId, { follow: 2 });
+
+            const blocks = await reader.take(3);
+
+            expect(eventsOf(blocks)).toStrictEqual(["live", "live", "synced"]);
+            expect([textOf(blocks[0] as Block), textOf(blocks[1] as Block)]).toStrictEqual(["a", "b"]);
+            expect(blocks[2]?.data).toMatchObject({ follow: 2, topic: "feed" });
+
+            await publish(shard, "c");
+
+            expect(textOf(await reader.next())).toBe("c");
+        });
+    });
+
     describe("a fresh follow that reaches the shard before the unsubscribe of the follow it replaces", () => {
         it("replays to the new follow, which names itself on the synced", async () => {
             expect.assertions(3);

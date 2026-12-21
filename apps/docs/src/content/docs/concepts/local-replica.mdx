@@ -167,7 +167,9 @@ other's rows:
   while the identity is unknown. A cookie-session app that has not resolved its session, with no network, cannot read the
   replica yet: a `null` identity may still become a user.
 - A file written under another `persistenceVersion` is dropped when it opens, so a build that changed
-  what it mirrors never reads rows shaped by the old one.
+  what it mirrors never reads rows shaped by the old one. So is a file written under another version of
+  the mirror's own schema, which an upgrade of Lunora can change: the replica then starts cold and
+  refills from the next frames.
 - A same-user change of claims (an organisation switch, a role change) erases the replica as a sign-out does, and a
   follower tab empties a query's rows the moment its value is withdrawn, so a read never outlives the claims the rows
   were read under. If a file cannot be erased, the partition is not opened again in that session:
