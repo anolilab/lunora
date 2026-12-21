@@ -20,6 +20,7 @@ import type { SQL } from "drizzle-orm";
 import { sql } from "drizzle-orm";
 
 import { requiresNotNull } from "../../../shared/requires-not-null";
+import { foldIdentifier } from "../../../shared/sql-identifier";
 import { addColumnIfMissing, alterGlobalTableDrift, globalColumnAffinity, relaxNullAcceptingColumns } from "./column-provisioning";
 import type { SqlDialect } from "./dialect-types";
 import type { SqlCtxExec } from "./sql-exec";
@@ -328,9 +329,6 @@ const indexShapeChanged = (dialect: SqlDialect, held: string, spec: { columns: S
 
     return wanted !== undefined && wanted !== indexColumnList(held);
 };
-
-/** An identifier as SQLite compares it: ASCII letters folded to lower case, everything else untouched. Not `toLowerCase()`, which also folds non-ASCII letters that SQLite keeps distinct. */
-const foldIdentifier = (name: string): string => name.replaceAll(/[A-Z]/gu, (letter) => letter.toLowerCase());
 
 /**
  * The `sqlite_master` rows one table's provisioning judges its DDL against: the table's own `CREATE TABLE` text and the
@@ -1282,7 +1280,6 @@ const runSqlRankMigrations = async (exec: SqlCtxExec, schema: SchemaLike, dialec
 export type { GlobalIndexSpec, LegacyColumnRewrite };
 export {
     declaredIndexColumnList,
-    foldIdentifier,
     globalTableColumnsDdl,
     globalTableIndexSpecs,
     INDEX_LEDGER_TABLE,

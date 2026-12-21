@@ -1,3 +1,4 @@
+import { foldIdentifier } from "../../../shared/sql-identifier";
 import { createSqlJsAdapter } from "./adapters/sqljs";
 import type { SqliteAdapter } from "./adapters/types";
 import { applyDiffToDb as applyDiffToDatabase, escapeIdentifier as escapeIdentifier_ } from "./diff-applier";
@@ -83,14 +84,12 @@ const STAMP_META_KEY = "stamp";
 const OWNER_META_PREFIX = "owner:";
 
 /**
- * SQLite folds ASCII letter case in identifiers, so `fn_Todos` and `fn_todos` are one table, and a record about a table
- * is keyed on the folded name: two spellings must not hold two claims on the same rows. A record written under an
- * upper-case spelling by an earlier build is not found under the folded name, which reads as "nobody's": the rows are
- * claimed again by the next frame, and nothing serves them as another query's meanwhile.
+ * A record about a table is keyed on its folded name (`fn_Todos` and `fn_todos` are one table to SQLite): two spellings must
+ * not hold two claims on the same rows. A record written under an upper-case spelling by an earlier build is not found under
+ * the folded name, which reads as "nobody's": the rows are claimed again by the next frame, and nothing serves them as
+ * another query's meanwhile.
  */
-const foldTableName = (table: string): string => table.replaceAll(/[A-Z]/g, (letter) => letter.toLowerCase());
-
-const ownerKey = (table: string): string => OWNER_META_PREFIX + foldTableName(table);
+const ownerKey = (table: string): string => OWNER_META_PREFIX + foldIdentifier(table);
 
 /**
  * Bump this when a change to `#ensureTableSchema`'s type-mapping makes
@@ -461,9 +460,9 @@ class LocalMirror {
 
         const pk = this.primaryKeyOf(table);
         // SQLite folds the case of a column name, as it does a table's.
-        const wanted = foldTableName(pk);
+        const wanted = foldIdentifier(pk);
 
-        if (!this.#db.query<{ name: string }>(`SELECT name FROM pragma_table_info(?)`, [table]).some((column) => foldTableName(column.name) === wanted)) {
+        if (!this.#db.query<{ name: string }>(`SELECT name FROM pragma_table_info(?)`, [table]).some((column) => foldIdentifier(column.name) === wanted)) {
             this.dropTable(table);
 
             return [];
@@ -517,7 +516,7 @@ class LocalMirror {
      * user-supplied `primaryKey`.
      */
     public registerTable(name: string, definition: MirrorTableDef): void {
-        const key = foldTableName(name);
+        const key = foldIdentifier(name);
         const registered = this.#tables.get(key);
 
         this.#tables.set(key, { ...registered, ...definition, name: registered?.name ?? name });
@@ -525,7 +524,7 @@ class LocalMirror {
 
     /** The primary-key column of a mirrored table (`"id"` unless registered otherwise). */
     public primaryKeyOf(table: string): string {
-        return this.#tables.get(foldTableName(table))?.primaryKey ?? "id";
+        return this.#tables.get(foldIdentifier(table))?.primaryKey ?? "id";
     }
 
     /**
@@ -721,11 +720,11 @@ class LocalMirror {
             // Schema evolution: add any missing columns
             // Folded like the table's name: `title` is `Title` to SQLite, and adding it would be refused. The SQL keeps the spelling the diff used.
             const existingColumns = new Set(
-                this.#db.query<{ name: string }>(`PRAGMA table_info(${escapeIdentifier_(diff.table)})`).map((row) => foldTableName(row.name)),
+                this.#db.query<{ name: string }>(`PRAGMA table_info(${escapeIdentifier_(diff.table)})`).map((row) => foldIdentifier(row.name)),
             );
 
             for (const key of requiredColumns) {
-                if (!existingColumns.has(foldTableName(key))) {
+                if (!existingColumns.has(foldIdentifier(key))) {
                     this.#db.exec(`ALTER TABLE ${escapeIdentifier_(diff.table)} ADD COLUMN ${escapeIdentifier_(key)} ${columnTypeSql(affinities.get(key))}`);
                 }
             }
@@ -741,5 +740,5 @@ const writeMirrorStamp = (database: SqliteAdapter, stamp: string): void => {
     database.exec(`INSERT OR REPLACE INTO ${MIRROR_META_TABLE} (key, value) VALUES (?, ?)`, [STAMP_META_KEY, stamp]);
 };
 
-export { foldTableName, LocalMirror, writeMirrorStamp };
+export { LocalMirror, writeMirrorStamp };
 export type { LocalMirrorOptions, MirrorTableDef };

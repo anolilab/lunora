@@ -1,6 +1,6 @@
+import { foldIdentifier } from "../../../../shared/sql-identifier";
 import { escapeIdentifier } from "../diff-applier";
 import type { LocalMirror } from "../local-mirror";
-import { foldTableName } from "../local-mirror";
 import type { MirrorFrameSink } from "../subscribe-mirror";
 import { deriveTableName } from "../subscribe-mirror";
 import LocalReplicaNotReadyError from "./local-replica-not-ready-error";
@@ -117,7 +117,7 @@ class ClientReplica {
 
         if (!this.#registrations.has(key)) {
             this.#registrations.set(key, { functionRef });
-            this.#keyByTable.set(foldTableName(deriveTableName(functionRef.__lunoraRef)), key);
+            this.#keyByTable.set(foldIdentifier(deriveTableName(functionRef.__lunoraRef)), key);
             this.#attachSink(key);
         }
 
@@ -129,7 +129,7 @@ class ClientReplica {
     /** Throws when `key` would share a table with a query that is mirrored now: another argument set, or another function with the same table name. */
     #assertFree(key: string, functionRef: { __lunoraRef: string }): void {
         const table = deriveTableName(functionRef.__lunoraRef);
-        const owner = this.#keyByTable.get(foldTableName(table));
+        const owner = this.#keyByTable.get(foldIdentifier(table));
 
         if (owner !== undefined && owner !== key) {
             throw new Error(
@@ -149,7 +149,7 @@ class ClientReplica {
         this.#pending.delete(key);
 
         if (registration !== undefined) {
-            this.#keyByTable.delete(foldTableName(deriveTableName(registration.functionRef.__lunoraRef)));
+            this.#keyByTable.delete(foldIdentifier(deriveTableName(registration.functionRef.__lunoraRef)));
         }
     }
 

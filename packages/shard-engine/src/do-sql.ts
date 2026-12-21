@@ -23,6 +23,7 @@ import type { RangeOperandType } from "../../../shared/json-field-path";
 import { FieldPathError, isFieldPath, splitFieldPath, SQLITE_JSON_TYPE_NAMES } from "../../../shared/json-field-path";
 import { jsonPathSegment } from "../../../shared/json-path-segment";
 import { quoteIdentifier } from "../../../shared/quote-identifier";
+import { foldIdentifier } from "../../../shared/sql-identifier";
 import type { ColumnMetaLike, SqlExec, TableDefinitionLike } from "./ctx-db";
 import { runDrizzle } from "./do-exec";
 import { renderSql } from "./drizzle";
@@ -494,9 +495,6 @@ const INDEX_SORT_KEYS = dsql`_creationTime, id`;
 /** How a sort-keyed index's `CREATE INDEX` statement ends, rendered from {@link INDEX_SORT_KEYS}. */
 const INDEX_SORT_KEYS_TAIL = `, ${renderSql("sqlite", INDEX_SORT_KEYS).sql})`;
 
-/** An identifier as SQLite compares it: ASCII letters folded, everything else untouched. Not `toLowerCase()`, which also equates `ä` and `Ä`. */
-const foldIdentifier = (name: string): string => name.replaceAll(/[A-Z]/gu, (letter) => letter.toLowerCase());
-
 /**
  * Whether an index that predates the ledger looks like one `ctx-db-migrations.ts` created: named `<table>_<something>` (bar the
  * default-order {@link BY_CREATION_INDEX_SUFFIX} index) and built over the document column's JSON path or ending in the
@@ -516,7 +514,6 @@ export {
     DOC_COLUMN,
     DOC_ORIGINALS_KEY,
     encodeDocJson,
-    foldIdentifier,
     geoTableName,
     INDEX_LEDGER_TABLE,
     INDEX_SORT_KEYS,

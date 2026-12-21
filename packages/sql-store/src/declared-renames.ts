@@ -18,9 +18,10 @@ import { declaredColumnRenames } from "@lunora/shard-engine";
 import type { SQL } from "drizzle-orm";
 import { sql } from "drizzle-orm";
 
+import { foldIdentifier } from "../../../shared/sql-identifier";
 import asSql from "./as-sql";
 import { probeColumns } from "./column-provisioning";
-import { foldIdentifier, globalTableIndexSpecs, INDEX_LEDGER_TABLE } from "./ctx-db-migrations";
+import { globalTableIndexSpecs, INDEX_LEDGER_TABLE } from "./ctx-db-migrations";
 import type { SqlDialect } from "./dialect-types";
 import type { SqlCtxExec } from "./sql-exec";
 import { queryAll, queryRun } from "./sql-exec";
