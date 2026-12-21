@@ -36,7 +36,14 @@ await session.destroy(); // sign-out: delete the file and close
 | `open(…, { version })`       | A file written under another `version` — or by another identity — is dropped on open, never read. The emptied file is written back, so the old rows do not stay on disk.                                            |
 
 A file that is not a database (a crashed write, foreign bytes) opens as an empty one; it costs a
-refetch, never the session.
+refetch, never the session. So does a file written under another mirror schema version, which is
+currently 5: after an upgrade every saved file starts cold and refills from the next frames, and a
+build still on version 4 drops a file the new one wrote in the same way, so two builds sharing one
+store take turns emptying it.
+
+Table names ignore ASCII case, as in SQLite: `fn_Todos` and `fn_todos` are one table, with one owner
+record and one registry entry, and a column or primary key is matched the same way. The mirror keeps
+the spelling a table was first given for what it reports.
 
 An identity is named in the store as `lunora-replica-u-<encodeURIComponent(identity)>.sqlite`. One whose
 encoded form is longer than 128 characters is named `lunora-replica-h-<64-bit digest>.sqlite` instead, so
@@ -120,7 +127,8 @@ and its staging directory's the same way, so an erase under another spelling of 
 `.lunora-staging` and `.lunora-staging.d` are the store's own and `write` refuses them as blob names; a file an earlier
 build published under the first moves staging to the second. `remove` and `removeIfMarked` delete every staging file of
 the name (and the `<name>.tmp` an earlier build staged in), so the rows of a write that was killed midway go with the
-partition. Empty per-blob directories stay.
+partition. Empty per-blob directories stay. A release that predates the staging directory does not erase it: delete
+`.lunora-staging` and `.lunora-staging.d` before an older build reuses a directory a newer one wrote to.
 
 A React Native store over a file-system module does the same with whatever that module offers (a rename to
 an aside name, or a mutex all of `write`, `remove` and `removeIfMarked` take), or rejects.
