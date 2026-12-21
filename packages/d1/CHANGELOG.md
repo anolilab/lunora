@@ -1,3 +1,7 @@
+## @lunora/d1 [1.0.0-alpha.248](https://github.com/anolilab/lunora/compare/@lunora/d1@1.0.0-alpha.247...@lunora/d1@1.0.0-alpha.248) (2026-12-21)
+
+- fix(shard-engine): stop declared renames splitting data, hiding rolled-back rows, or breaking replay (#2010)
+
 ## @lunora/d1 [1.0.0-alpha.247](https://github.com/anolilab/lunora/compare/@lunora/d1@1.0.0-alpha.246...@lunora/d1@1.0.0-alpha.247) (2026-12-20)
 
 - feat(schema): rename a table or column in place with .renamedFrom() (#1986)

@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.491](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.490...@lunora/codegen@1.0.0-alpha.491) (2026-12-21)
+
+- fix(shard-engine): stop declared renames splitting data, hiding rolled-back rows, or breaking replay (#2010)
+
 ## @lunora/codegen [1.0.0-alpha.490](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.489...@lunora/codegen@1.0.0-alpha.490) (2026-12-21)
 
 - security: stop masks, export signatures and approval prompts silently not applying (#2011)

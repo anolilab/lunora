@@ -1,3 +1,7 @@
+## @lunora/hyperdrive [1.0.0-alpha.237](https://github.com/anolilab/lunora/compare/@lunora/hyperdrive@1.0.0-alpha.236...@lunora/hyperdrive@1.0.0-alpha.237) (2026-12-21)
+
+- fix(shard-engine): stop declared renames splitting data, hiding rolled-back rows, or breaking replay (#2010)
+
 ## @lunora/hyperdrive [1.0.0-alpha.236](https://github.com/anolilab/lunora/compare/@lunora/hyperdrive@1.0.0-alpha.235...@lunora/hyperdrive@1.0.0-alpha.236) (2026-12-16)
 
 - feat(server): add forbid() policies and nudge towards rls("required") (#1901)

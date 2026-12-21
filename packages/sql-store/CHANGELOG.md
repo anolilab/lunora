@@ -1,3 +1,7 @@
+## @lunora/sql-store [1.0.0-alpha.261](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.260...@lunora/sql-store@1.0.0-alpha.261) (2026-12-21)
+
+- fix(shard-engine): stop declared renames splitting data, hiding rolled-back rows, or breaking replay (#2010)
+
 ## @lunora/sql-store [1.0.0-alpha.260](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.259...@lunora/sql-store@1.0.0-alpha.260) (2026-12-20)
 
 - feat(schema): rename a table or column in place with .renamedFrom() (#1986)

@@ -1,3 +1,7 @@
+## @lunora/do [1.0.0-alpha.335](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.334...@lunora/do@1.0.0-alpha.335) (2026-12-21)
+
+- fix(shard-engine): stop declared renames splitting data, hiding rolled-back rows, or breaking replay (#2010)
+
 ## @lunora/do [1.0.0-alpha.334](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.333...@lunora/do@1.0.0-alpha.334) (2026-12-20)
 
 - fix(live): stop a client choosing its replay window and fix the retained-topic replay path (#2007)
