@@ -93,6 +93,9 @@ const seed: ReadonlyArray<SeedRow> = [
     { _creationTime: 1, _id: "post_theirs", ownerId: "u2", table: "posts" },
 ];
 
+/** `seed` plus a second post the owner can write, for batches that touch two rows. */
+const batchSeed: ReadonlyArray<SeedRow> = [...seed, { _creationTime: 1, _id: "post_mine2", ownerId: "u1", table: "posts" }];
+
 const run = async (writer: unknown, body: (db: any) => Promise<unknown>): Promise<unknown> => {
     const handler = lunora.mutation.use(rlsForTest<TestContext>(policies)).mutation(async ({ ctx }) => body((ctx as TestContext & { db: any }).db));
 
@@ -247,8 +250,6 @@ describe("rls — a batch write to a table with a policy reads its rows together
         return { counting, maxInFlight: () => maxInFlight, writer };
     };
 
-    const batchSeed: ReadonlyArray<SeedRow> = [...seed, { _creationTime: 1, _id: "post_mine2", ownerId: "u1", table: "posts" }];
-
     it("deleteMany() starts every row read before the first one settles", async () => {
         expect.assertions(3);
 
@@ -285,6 +286,42 @@ describe("rls — a batch write to a table with a policy reads its rows together
         await expect(run(database.writer, (db) => db.deleteMany("posts", ["post_mine", "post_theirs"]))).rejects.toMatchObject({ code: "FORBIDDEN" });
 
         expect(database.counting.writes).toStrictEqual([]);
+    });
+});
+
+describe("rls — a batch with a repeated id is refused before any write", () => {
+    it("a repeat the policy denies writes nothing, not even the singleton before it", async () => {
+        expect.assertions(2);
+
+        const database = createCountingWriter(batchSeed);
+
+        await expect(
+            run(database.writer, (db) =>
+                db.patchMany("posts", [
+                    { id: "post_mine2", patch: { title: "a" } },
+                    { id: "post_mine", patch: { ownerId: "u2" } },
+                    { id: "post_mine", patch: { title: "b" } },
+                ]),
+            ),
+        ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+        expect(database.writes).toStrictEqual([]);
+    });
+
+    it("a repeat the policy allows writes every patch, in input order after the singletons", async () => {
+        expect.assertions(1);
+
+        const database = createCountingWriter(batchSeed);
+
+        await run(database.writer, (db) =>
+            db.patchMany("posts", [
+                { id: "post_mine", patch: { title: "a" } },
+                { id: "post_mine2", patch: { title: "b" } },
+                { id: "post_mine", patch: { title: "c" } },
+            ]),
+        );
+
+        expect(database.writes).toStrictEqual(["patch:post_mine2", "patch:post_mine", "patch:post_mine"]);
     });
 });
 

@@ -1395,6 +1395,41 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
     };
 
     /**
+     * Refuse a repeated id's patch the policy would deny, before the batch writes anything. Each repeat is checked on
+     * the row the earlier patches of its id would leave, so a later patch sees what it would really see, and an
+     * atomic operator adds up across the repeats. A row this cannot see (absent, or in a table without a policy)
+     * is left to the single-patch gate that runs after the batch.
+     */
+    const refuseDeniedRepeats = (
+        table: string,
+        repeated: ReadonlyArray<{ id: string; patch: Record<string, unknown> }>,
+        located: ReadonlyMap<string, LocatedRow>,
+    ): void => {
+        if (!policyTables.has(table)) {
+            return;
+        }
+
+        const simulated = new Map<string, Record<string, unknown>>();
+
+        for (const entry of repeated) {
+            const current = simulated.get(entry.id) ?? located.get(entry.id)?.row;
+
+            if (!current) {
+                continue;
+            }
+
+            const next = { ...current, ...previewPatch(entry.patch, current) };
+
+            if (!allowsWrite(table, "update", current, next)) {
+                // Same table-agnostic message as `decideById`.
+                throw new LunoraError("FORBIDDEN", "update denied by policy");
+            }
+
+            simulated.set(entry.id, next);
+        }
+    };
+
+    /**
      * Locate the row + table and evaluate the matching write policy against the
      * pre-write row (and the post-image for updates), choosing the writer that
      * performs the mutation; `gateById` then performs it. Split from the write so
@@ -2065,14 +2100,15 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
                 occurrences.set(id, (occurrences.get(id) ?? 0) + 1);
             }
 
-            // A later patch of a repeated id is decided on the row the earlier one leaves, which a gate run up front
-            // cannot see: those entries keep the single-patch path, gated and written one at a time, after the batch.
+            // A repeated id's patches are written one at a time after the batch, each gated on the row the one before
+            // it left. `refuseDeniedRepeats` judges them up front on that same simulated row, so a denial throws
+            // before any write.
             const repeated = patches.filter((entry) => (occurrences.get(entry.id) ?? 0) > 1);
 
             const singles = patches.filter((candidate) => (occurrences.get(candidate.id) ?? 0) === 1);
             const located = await locateRowsOf(
                 table,
-                singles.map((entry) => entry.id),
+                patches.map((entry) => entry.id),
             );
 
             for (const entry of singles) {
@@ -2090,6 +2126,8 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
                     writer,
                 });
             }
+
+            refuseDeniedRepeats(table, repeated, located);
 
             for (const [writer, group] of groupByWriter(decided)) {
                 // As for `deleteMany`: a structural writer may omit its batch patch despite the type.
