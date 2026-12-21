@@ -233,7 +233,7 @@ const readLiveRetention = (action: unknown, value: unknown): { response: Respons
 
     if (value === null || isLiveRetention(value)) {
         // Rebuilt from the two bounds, so no other field the body carried rides along.
-        // eslint-disable-next-line unicorn/no-null -- wire value, as above
+        // eslint-disable-next-line unicorn/no-null -- wire value: null is the worker's "keeps nothing", distinct from absent
         return { retention: value === null ? null : { maxAgeMs: value.maxAgeMs, maxMessages: value.maxMessages } };
     }
 
