@@ -20,6 +20,7 @@ import { ftsTableName } from "@lunora/search-core";
 import type { SQL } from "drizzle-orm";
 import { sql as dsql } from "drizzle-orm";
 
+import { foldIdentifier } from "../../../shared/sql-identifier";
 import { aggregateTableName } from "./aggregate-tally";
 // Type-only imports for the structural surfaces threaded in — value imports
 // would create a runtime cycle with `ctx-db.ts` (which imports this module).
@@ -40,7 +41,6 @@ import { runAll, runDrizzle } from "./do-exec";
 import {
     BY_CREATION_INDEX_SUFFIX,
     DOC_COLUMN,
-    foldIdentifier,
     geoTableName,
     INDEX_LEDGER_TABLE,
     INDEX_SORT_KEYS,

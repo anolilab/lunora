@@ -18,7 +18,7 @@
 import type { McpFetchHandler } from "./serve-stateless";
 import { serveStateless } from "./serve-stateless";
 import type { LunoraMcpServerOptions } from "./server-options";
-import { assertClientOptions, resolveClient } from "./server-options";
+import { lazyClient } from "./server-options";
 
 /** {@link createMcpFetchHandler} options: the server's, plus this transport's body limit. No `elicitWrites`: a stateless request has no session to ask. */
 export interface McpFetchHandlerOptions extends Omit<LunoraMcpServerOptions, "elicitWrites"> {
@@ -48,16 +48,12 @@ export interface McpFetchHandlerOptions extends Omit<LunoraMcpServerOptions, "el
  * mounts this handler keeps both out of its startup graph.
  */
 export const createMcpFetchHandler = (options: McpFetchHandlerOptions): McpFetchHandler => {
-    assertClientOptions(options);
-
-    let client: ReturnType<typeof resolveClient> | undefined;
+    const clientOf = lazyClient(options);
 
     return async (request: Request): Promise<Response> => {
         const { createLunoraMcpServer } = await import("./server");
 
-        client ??= resolveClient(options);
-
-        return await serveStateless(await createLunoraMcpServer({ ...options, client: await client }), request, {
+        return await serveStateless(await createLunoraMcpServer({ ...options, client: await clientOf() }), request, {
             maxRequestBytes: options.maxRequestBytes,
         });
     };

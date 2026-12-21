@@ -30,10 +30,10 @@ import type { SQL } from "drizzle-orm";
 import { sql } from "drizzle-orm";
 
 import { memoizePromise } from "../../../shared/promise-memo";
+import { foldIdentifier } from "../../../shared/sql-identifier";
 import { wantedGlobalColumns } from "./column-provisioning";
 import type { GlobalIndexSpec, LegacyColumnRewrite } from "./ctx-db-migrations";
 import {
-    foldIdentifier,
     globalTableColumnsDdl,
     globalTableIndexSpecs,
     INDEX_LEDGER_TABLE,

@@ -1678,8 +1678,8 @@ describe("discoverSchema", () => {
         expect(() => discoverSchema(project, schemaPath)).toThrow(/table "dup_items" already exists/u);
     });
 
-    it("skips a cross-package (.d.ts-only) extension with a warning instead of crashing", () => {
-        expect.assertions(2);
+    it("skips a cross-package (.d.ts-only) extension with a warning instead of crashing, and records that tables may be missing", () => {
+        expect.assertions(3);
 
         const project = new Project({ skipAddingFilesFromTsConfig: true, useInMemoryFileSystem: true });
 
@@ -1715,6 +1715,8 @@ describe("discoverSchema", () => {
             const schema = discoverSchema(project, schemaPath);
 
             expect(schema.tables.map((table) => table.name)).toEqual(["todos"]);
+            // The skipped extension's tables are absent: a check that needs the full list has to know.
+            expect(schema.unresolvedExtensions).toBe(true);
         } finally {
             // eslint-disable-next-line no-console -- restore the original implementation.
             console.warn = originalWarn;

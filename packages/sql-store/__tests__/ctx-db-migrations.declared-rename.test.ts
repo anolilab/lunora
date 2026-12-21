@@ -185,8 +185,75 @@ describe.each(routes)("global table renames (%s)", (_route, makeHarness) => {
         await expect(names("index")).resolves.not.toStrictEqual(expect.arrayContaining([expect.stringMatching(/^notes_/u)]));
     });
 
+    it("keeps the rows when a second isolate finishes the rename between this one's probe and its drop", async () => {
+        expect.assertions(3);
+
+        const id = await open(before).insert("notes", { body: "kept", score: 1 });
+
+        await open(afterUndeclared).findMany("memos", { limit: 1 });
+
+        // Both isolates have probed "notes holds rows, memos is empty". The other runs its whole pass now, so this one
+        // reaches its drop with `memos` already the renamed, populated table.
+        let overtaken = false;
+        const racing = createSqlCtxDb({
+            clock: () => 1,
+            dialect,
+            exec: {
+                ...harness.exec,
+                all: async (query, parameters) => {
+                    const rows = await harness.exec.all(query, parameters);
+
+                    if (!overtaken && query.includes(`FROM "memos" LIMIT 1`)) {
+                        overtaken = true;
+                        await open(afterTable).findMany("memos", { limit: 1 });
+                    }
+
+                    return rows;
+                },
+            },
+            schema: afterTable,
+        });
+
+        await expect(racing.get("memos", id)).resolves.toMatchObject({ score: 1, text: "kept" });
+        expect(overtaken).toBe(true);
+        await expect(names("table")).resolves.toStrictEqual(["memos"]);
+    });
+
+    it("accepts a second isolate having dropped the empty old table first", async () => {
+        expect.assertions(3);
+
+        const id = await open(before).insert("notes", { body: "moved", score: 1 });
+
+        await expect(open(afterTable).get("memos", id)).resolves.toMatchObject({ text: "moved" });
+
+        await open(before).findMany("notes", { limit: 1 });
+
+        let overtaken = false;
+        const racing = createSqlCtxDb({
+            clock: () => 1,
+            dialect,
+            exec: {
+                ...harness.exec,
+                all: async (query, parameters) => {
+                    const rows = await harness.exec.all(query, parameters);
+
+                    if (!overtaken && query.includes(`FROM "memos" LIMIT 1`)) {
+                        overtaken = true;
+                        await open(afterTable).findMany("memos", { limit: 1 });
+                    }
+
+                    return rows;
+                },
+            },
+            schema: afterTable,
+        });
+
+        await expect(racing.get("memos", id)).resolves.toMatchObject({ score: 1, text: "moved" });
+        expect(overtaken).toBe(true);
+    });
+
     it("drops the empty old table an old-code isolate recreated and keeps the populated new one", async () => {
-        expect.assertions(4);
+        expect.assertions(6);
 
         const id = await open(before).insert("notes", { body: "moved", score: 1 });
         const renamed = open(afterTable);
@@ -198,8 +265,13 @@ describe.each(routes)("global table renames (%s)", (_route, makeHarness) => {
 
         await expect(names("table")).resolves.toStrictEqual(["memos", "notes"]);
 
+        const ledgered = `SELECT name FROM "__lunora_framework_indexes" WHERE table_name = 'notes'`;
+
+        // The recreated table's indexes are vouched for until it is dropped, and not after.
+        await expect(harness.exec.all(ledgered, [])).resolves.not.toHaveLength(0);
         await expect(open(afterTable).get("memos", id)).resolves.toMatchObject({ score: 1, text: "moved" });
         await expect(names("table")).resolves.toStrictEqual(["memos"]);
+        await expect(harness.exec.all(ledgered, [])).resolves.toHaveLength(0);
     });
 
     it("keeps the new table when both are empty", async () => {
@@ -223,6 +295,10 @@ describe.each(routes)("global table renames (%s)", (_route, makeHarness) => {
             dialect,
             exec: {
                 ...harness.exec,
+                batch: (statements) =>
+                    statements.some((statement) => statement.sql.startsWith("DROP TABLE"))
+                        ? Promise.reject(new Error("FOREIGN KEY constraint failed"))
+                        : (harness.exec.batch?.(statements) ?? Promise.resolve()),
                 run: (query, parameters) =>
                     query.startsWith("DROP TABLE") ? Promise.reject(new Error("FOREIGN KEY constraint failed")) : harness.exec.run(query, parameters),
             },
@@ -230,7 +306,7 @@ describe.each(routes)("global table renames (%s)", (_route, makeHarness) => {
         });
 
         await expect(stubborn.findMany("memos", { limit: 1 })).rejects.toThrow(
-            /"memos" is empty, but it could not be dropped \(FOREIGN KEY constraint failed\)/u,
+            /"memos" is empty, but it could not be (?:dropped|replaced by "notes") \(FOREIGN KEY constraint failed\)/u,
         );
         await expect(names("table")).resolves.toStrictEqual(["memos", "notes"]);
     });

@@ -78,6 +78,7 @@ import type { FacadeEntry } from "../facade";
 import { bindOrm, copyDatabaseEntries } from "../facade";
 import { optionalWriterOverride } from "../optional-writer-override";
 import type { ShardRankPageResultLike } from "../rank-page-rows-shape";
+import type { SchemaColumns } from "../schema";
 import { tagRlsMiddleware } from "./policy-tag";
 import { deny } from "./predicates";
 import type { Permission, Policy, PolicyContext, RlsOptions, Role, WhereInput } from "./types";
@@ -2488,6 +2489,24 @@ const resolvePolicyAuth = async (auth: AuthLike, rolePermissions: ReadonlyMap<st
     // eslint-disable-next-line unicorn/no-null -- the public auth contexts carry `null` for the anonymous/no-resolver case
     buildPolicyAuth((await auth.getIdentity?.()) ?? null, auth, rolePermissions);
 
+/**
+ * SECURITY: a policy keyed on a table the schema does not declare applies to nothing. After a `.renamedFrom()` rename the
+ * rows live under the new name, so a policy still written for the old one filters nothing, and unless the table declares
+ * `.rls("required")` the renamed table is served unfiltered with no error anywhere. Refusing it turns that silence into a
+ * failure whoever the caller is. `lunora codegen` runs the same comparison over the literal policies it can read; this is
+ * the net for the ones it cannot (a list built elsewhere or imported).
+ */
+const assertPoliciesNameDeclaredTables = (perTable: ReadonlyMap<string, unknown>, schemaColumns: SchemaColumns): void => {
+    for (const tableName of perTable.keys()) {
+        if (!Object.hasOwn(schemaColumns, tableName)) {
+            throw new LunoraError(
+                "RLS_POLICY_UNKNOWN_TABLE",
+                `rls() has a policy for table "${tableName}", which the schema does not declare, so the policy applies to nothing and a table it was meant to protect would be served without it. If the table was renamed (\`.renamedFrom()\`), key the policy on its new name.`,
+            );
+        }
+    }
+};
+
 const rls = <Context extends RlsContextIn = RlsContextIn>(
     policies: ReadonlyArray<Policy<Context>>,
     options: RlsOptions = {},
@@ -2498,6 +2517,8 @@ const rls = <Context extends RlsContextIn = RlsContextIn>(
     const erased = policies as ReadonlyArray<Policy>;
     const perTable = indexByTable(erased);
     const rolePermissions = indexRolePermissions(options.roles);
+    // The writer shares one map per schema, so one successful check covers every later request on it.
+    const checkedAgainst = new WeakSet<object>();
 
     const middleware: PolicyMiddleware<Omit<Context, "db">> = async ({ ctx, next }) => {
         // The policies were typed against their own `Context`; the procedure
@@ -2519,6 +2540,14 @@ const rls = <Context extends RlsContextIn = RlsContextIn>(
         const chain = readChain(guarded);
         const base = chain?.base ?? guarded;
         const raw = chain?.raw ?? ((guarded as unknown as Record<PropertyKey, unknown>)[RLS_UNWRAP_SYMBOL] as RlsDatabase | undefined) ?? guarded;
+        const { schemaColumns } = raw as { schemaColumns?: SchemaColumns };
+
+        // A writer that publishes no schema (a hand-built test double) leaves the check off.
+        if (schemaColumns !== undefined && !checkedAgainst.has(schemaColumns)) {
+            assertPoliciesNameDeclaredTables(perTable, schemaColumns);
+            checkedAgainst.add(schemaColumns);
+        }
+
         const wrapped = wrapDatabase(base, raw, [...(chain?.steps ?? []), { context: policyContext, perTable }]);
         // `next({ ctx: extension })` expects an extension shape. We replace
         // `db` (carrying the re-bound per-table facade), and — when present —

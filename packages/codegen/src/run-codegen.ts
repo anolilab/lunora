@@ -17,6 +17,7 @@ import { buildArchitecture, emitArchitectureModule } from "./architecture";
 import assertExportFilterTablesExist from "./assert-export-filter-tables-exist";
 import assertMaskPoliciesMatchSchema from "./assert-mask-policies-match-schema";
 import assertNoNamespaceCollisions from "./assert-namespace-collisions";
+import assertRlsPoliciesMatchSchema from "./assert-rls-policies-match-schema";
 import { createCodegenProject } from "./codegen-project";
 import { COMPANION_FILES } from "./companion";
 import { buildDeclarationSurface } from "./declaration-surface";
@@ -662,6 +663,9 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
 
     // A mask keyed on a table or column the schema no longer holds covers nothing — the shape a rename leaves behind.
     assertMaskPoliciesMatchSchema(schema, maskMetadata);
+
+    // An rls() policy keyed on a table the schema no longer holds covers nothing: the shape a rename leaves behind.
+    assertRlsPoliciesMatchSchema(schema, rlsMetadata);
 
     // A webhook export sink filtering on a table the schema lacks acknowledges every batch and moves its cursor past unsent rows.
     assertExportFilterTablesExist(schema, discoverWebhookFilterTables(project, lunoraDirectory));

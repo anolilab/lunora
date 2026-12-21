@@ -29,7 +29,6 @@ import {
     IDLE_SHARD_CLOSE_MS,
     MAX_AMBIGUOUS_SEND_ATTEMPTS,
     MAX_PENDING_STREAMS,
-    MAX_RATE_LIMIT_RETRIES,
     MAX_WATERMARK_IDENTITIES,
     QUERY_CACHE_DEBOUNCE_MS,
     RESUBSCRIBE_ACK_TIMEOUT_MS,
@@ -51,6 +50,7 @@ import {
 import { TabCoordinator } from "./cross-tab";
 import { resolveDataPayload, UNMERGEABLE_DELTA } from "./delta-merge";
 import { isAuthReplayFailure, TransportError } from "./errors";
+import { FrameRetries, isUsableHint } from "./frame-retries";
 import { httpStream, pumpSseBody } from "./http-stream";
 import Listeners from "./listeners";
 import type { OptimisticUpdate } from "./local-store";
@@ -1125,14 +1125,8 @@ class LunoraClient {
     /** Default window (ms) a query stays warm after its last consumer; `0` unsubscribes at once. */
     private readonly keepWarmMs: number;
 
-    /** The re-subscribe a server retry hint asked for, per subscription id, until any frame for it shows the server has answered. */
-    private readonly pendingSubscriptionRetries = new Map<string, ReturnType<typeof setTimeout>>();
-
-    /**
-     * How many times in a row a frame, by id, has been re-sent after a `TOO_MANY_REQUESTS` refusal. Dropped with the
-     * retry timer by `cancelSubscriptionRetry`, which every answer, unsubscribe and reconnect reaches.
-     */
-    private readonly rateLimitRetries = new Map<string, number>();
+    /** The re-sends a server retry hint asked for, per frame id, until any frame for it shows the server has answered. */
+    private readonly frameRetries = new FrameRetries(() => this.closed);
 
     /**
      * Cross-tab coordinator; created only when `crossTabSync: true`. When the
@@ -3795,7 +3789,7 @@ class LunoraClient {
         // Only a snapshot actually asked for may hold joiners off the stale value. Without an open
         // socket (a cross-tab follower, or a dropped connection) nothing is coming to replace it.
         // This subscribe supersedes a pending hinted retry; left armed, the timer would send a second one.
-        this.cancelSubscriptionRetry(state.id);
+        this.frameRetries.cancel(state.id);
 
         if (this.resnapshotSubscription(state)) {
             state.awaitingSnapshot = true;
@@ -4031,7 +4025,7 @@ class LunoraClient {
             state = this.subscriptions.get(key);
 
             if (state !== undefined) {
-                this.warmQueries.preloaded.add(state);
+                this.warmQueries.adoptPreload(state);
             }
         } else {
             this.warmQueries.extend(state, ms);
@@ -4044,8 +4038,8 @@ class LunoraClient {
         const preloaded = state;
 
         return () => {
-            if (preloaded !== undefined && this.warmQueries.preloaded.has(preloaded) && this.warmQueries.has(preloaded)) {
-                this.warmQueries.evict(preloaded);
+            if (preloaded !== undefined) {
+                this.warmQueries.cancelPreload(preloaded);
             }
         };
     }
@@ -4133,7 +4127,7 @@ class LunoraClient {
 
         return () => {
             this.shapeSubscriptions.delete(id);
-            this.cancelSubscriptionRetry(id);
+            this.frameRetries.cancel(id);
             this.sendOrQueueUnsubscribe(state.shardKey, id, "shape_unsubscribe");
             this.releaseIdleShard(state.shardKey);
             this.emitSyncStatus();
@@ -4475,12 +4469,7 @@ class LunoraClient {
     public close(): void {
         this.closed = true;
 
-        for (const timer of this.pendingSubscriptionRetries.values()) {
-            clearTimeout(timer);
-        }
-
-        this.pendingSubscriptionRetries.clear();
-        this.rateLimitRetries.clear();
+        this.frameRetries.clear();
 
         for (const key of this.whisperJoins.keys()) {
             this.dropWhisperJoinWaiters(key);
@@ -5052,7 +5041,7 @@ class LunoraClient {
         const stream = this.streams.get(id);
 
         this.streams.delete(id);
-        this.cancelSubscriptionRetry(id);
+        this.frameRetries.cancel(id);
 
         if (stream) {
             this.releaseIdleShard(stream.shardKey);
@@ -6799,7 +6788,7 @@ class LunoraClient {
         // Only here, not when the last consumer detaches: a warm query keeps its replica table for the window.
         this.replica?.release(SubscriptionRegistry.keyOf(state));
         this.subscriptions.remove(state);
-        this.cancelSubscriptionRetry(state.id);
+        this.frameRetries.cancel(state.id);
 
         // Its frame will never be answered now: stand the watchdog down and free the pacing slot it holds.
         const conn = this.getConnection(state.shardKey);
@@ -8055,7 +8044,7 @@ class LunoraClient {
                 // this socket: the server refuses any frame that precedes `connect` on a
                 // socket that has not proved its credential, and `emitConnectionStatus`
                 // below lets listeners send frames of their own.
-                this.cancelSubscriptionRetry(connectRetryKey(shardKey));
+                this.frameRetries.cancel(connectRetryKey(shardKey));
                 this.sendConnectEnvelope(conn);
 
                 // Un-answer the shard's subscriptions FIRST: a listener told `"connected"` must not
@@ -8271,7 +8260,7 @@ class LunoraClient {
 
         for (const state of this.subscriptions.all()) {
             if (connectionKey(state.shardKey) === key) {
-                this.cancelSubscriptionRetry(state.id);
+                this.frameRetries.cancel(state.id);
                 setSubscriptionAck(state, "idle");
                 // A delta run is one socket's stream: whatever of it arrived ends with that socket.
                 state.pendingDeltaRun = undefined;
@@ -8589,6 +8578,9 @@ class LunoraClient {
                 const { data, generation, id, seq } = message;
                 const stream = this.streams.get(id);
 
+                // The server is running the stream, so an earlier refusal's retries are owed afresh.
+                this.frameRetries.resetCount(id);
+
                 if (stream && typeof seq === "number") {
                     stream.lastSeq = seq;
 
@@ -8628,7 +8620,7 @@ class LunoraClient {
             }
             case "identity": {
                 // The answer to `connect`: a refusal's retry, if one is pending, is no longer owed.
-                this.cancelSubscriptionRetry(connectRetryKey(shardKey));
+                this.frameRetries.cancel(connectRetryKey(shardKey));
                 this.handleIdentityFrame(message, shardKey);
                 this.adoptSocketConnectionId(message, shardKey);
                 // The identity is confirmed only after the handler above has acted on it: an
@@ -8762,7 +8754,7 @@ class LunoraClient {
     /** A stream's refusal: a frame-budget one is re-sent after the server's hint, any other (or the last) fails the stream. */
     private handleStreamError(id: string, stream: StreamRecord, message: ServerErrorMessage): void {
         const { hint, rateLimited } = refusalOf(message);
-        const delay = rateLimited ? this.takeRateLimitRetry(id, hint) : undefined;
+        const delay = rateLimited ? this.frameRetries.take(id, hint) : undefined;
 
         if (delay !== undefined) {
             this.retryRefusedStream(id, stream, delay);
@@ -8801,7 +8793,7 @@ class LunoraClient {
         const claims = this.getConnection(shardKey)?.claims;
 
         // A rate-limited frame is re-sent through a bounded number of refusals; any other hint is the server's own call.
-        const delay = rateLimited ? this.takeRateLimitRetry(state.id, hint) : undefined;
+        const delay = rateLimited ? this.frameRetries.take(state.id, hint) : undefined;
 
         if (delay !== undefined) {
             // The server did not register it, so it is not answered, let alone live: it waits for its retry, and
@@ -8840,7 +8832,7 @@ class LunoraClient {
     /** A shape subscription's refusal, reported to its subscribers and re-sent after the server's hint. */
     private handleShapeError(shapeState: ShapeSubscriptionState, message: ServerErrorMessage): void {
         const { hint, rateLimited } = refusalOf(message);
-        const delay = rateLimited ? this.takeRateLimitRetry(shapeState.id, hint) : undefined;
+        const delay = rateLimited ? this.frameRetries.take(shapeState.id, hint) : undefined;
 
         // A rate-limited shape that is to be re-sent is not answered, since the server did not register it, and
         // nobody is told yet, as for a query above.
@@ -9008,7 +9000,7 @@ class LunoraClient {
         const outcome = commitPokeSlice(state, buffer, message);
 
         // A poke proves the shape is registered: an earlier refusal's retries are owed afresh.
-        this.rateLimitRetries.delete(state.id);
+        this.frameRetries.resetCount(state.id);
 
         if (state.answered !== wasAnswered) {
             this.emitSyncStatus();
@@ -9056,23 +9048,19 @@ class LunoraClient {
      * usable hint cancels a pending retry: the server sends one when it has ended the subscription.
      */
     private scheduleSubscriptionRetry(state: SubscriptionState, retryAfterMs: unknown): void {
-        this.clearRetryTimer(state.id);
+        this.frameRetries.clearTimer(state.id);
 
-        if (this.closed || typeof retryAfterMs !== "number" || !Number.isFinite(retryAfterMs) || retryAfterMs < 0) {
+        if (this.closed || !isUsableHint(retryAfterMs)) {
             return;
         }
 
-        const timer = setTimeout(() => {
-            this.pendingSubscriptionRetries.delete(state.id);
-
+        this.frameRetries.after(state.id, retryAfterMs, () => {
             // A joiner waits for the retry's snapshot rather than taking the value the failure left behind.
-            if (!this.closed && this.subscriptions.getById(state.id) === state && this.resnapshotSubscription(state)) {
+            if (this.subscriptions.getById(state.id) === state && this.resnapshotSubscription(state)) {
                 // eslint-disable-next-line no-param-reassign -- the flag is the shared subscription's own state
                 state.awaitingSnapshot = true;
             }
-        }, retryAfterMs);
-
-        this.pendingSubscriptionRetries.set(state.id, timer);
+        });
     }
 
     /**
@@ -9081,16 +9069,14 @@ class LunoraClient {
      * Shares the query retries' timer map: shape ids are `shape_*`, so the two never collide, and close clears both.
      */
     private scheduleShapeRetry(state: ShapeSubscriptionState, retryAfterMs: unknown): void {
-        this.clearRetryTimer(state.id);
+        this.frameRetries.clearTimer(state.id);
 
-        if (this.closed || typeof retryAfterMs !== "number" || !Number.isFinite(retryAfterMs) || retryAfterMs < 0) {
+        if (this.closed || !isUsableHint(retryAfterMs)) {
             return;
         }
 
-        const timer = setTimeout(() => {
-            this.pendingSubscriptionRetries.delete(state.id);
-
-            if (!this.closed && this.shapeSubscriptions.get(state.id) === state) {
+        this.frameRetries.after(state.id, retryAfterMs, () => {
+            if (this.shapeSubscriptions.get(state.id) === state) {
                 // The refusal counted as an answer; the retry is a new subscribe, pending until the server answers it.
                 // eslint-disable-next-line no-param-reassign -- the flag is the shared shape subscription's own state
                 state.answered = false;
@@ -9102,63 +9088,12 @@ class LunoraClient {
                     this.sendShapeSubscribeIfOpen(state);
                 }
             }
-        }, retryAfterMs);
-
-        this.pendingSubscriptionRetries.set(state.id, timer);
-    }
-
-    /** Stop waiting to re-send `id`, and forget how often it was refused: it was answered, dropped or is being sent anew. */
-    private cancelSubscriptionRetry(id: string): void {
-        this.rateLimitRetries.delete(id);
-        this.clearRetryTimer(id);
-    }
-
-    private clearRetryTimer(id: string): void {
-        const timer = this.pendingSubscriptionRetries.get(id);
-
-        if (timer === undefined) {
-            return;
-        }
-
-        clearTimeout(timer);
-        this.pendingSubscriptionRetries.delete(id);
-    }
-
-    /**
-     * Whether a frame the server refused with `TOO_MANY_REQUESTS` is to be sent again, and after how long: the server's hint,
-     * for the first {@link MAX_RATE_LIMIT_RETRIES} refusals in a row. Counts this refusal. `undefined` once the retries are
-     * used up, or when the server named no hint a timer can use: the refusal then stands, as it always did.
-     */
-    private takeRateLimitRetry(id: string, hint: unknown): number | undefined {
-        const used = this.rateLimitRetries.get(id) ?? 0;
-
-        if (this.closed || typeof hint !== "number" || !Number.isFinite(hint) || hint < 0 || used >= MAX_RATE_LIMIT_RETRIES) {
-            return undefined;
-        }
-
-        this.rateLimitRetries.set(id, used + 1);
-
-        return hint;
-    }
-
-    /** Run `send` once after `delay`, unless the client closes or the retry is cancelled first. */
-    private resendAfter(id: string, delay: number, send: () => void): void {
-        this.clearRetryTimer(id);
-        this.pendingSubscriptionRetries.set(
-            id,
-            setTimeout(() => {
-                this.pendingSubscriptionRetries.delete(id);
-
-                if (!this.closed) {
-                    send();
-                }
-            }, delay),
-        );
+        });
     }
 
     /** Send a refused `stream` frame again after `delay`, if the stream is still waiting on this socket. */
     private retryRefusedStream(id: string, stream: StreamRecord, delay: number): void {
-        this.resendAfter(id, delay, () => {
+        this.frameRetries.after(id, delay, () => {
             const conn = this.getConnection(stream.shardKey);
 
             if (this.streams.get(id) === stream && conn?.wsState === "open") {
@@ -9174,10 +9109,10 @@ class LunoraClient {
     private retryRefusedConnect(shardKey: string | undefined, hint: unknown): void {
         const key = connectRetryKey(shardKey);
         const conn = this.getConnection(shardKey);
-        const delay = conn?.wsState === "open" ? this.takeRateLimitRetry(key, hint) : undefined;
+        const delay = conn?.wsState === "open" ? this.frameRetries.take(key, hint) : undefined;
 
         if (conn !== undefined && delay !== undefined) {
-            this.resendAfter(key, delay, () => {
+            this.frameRetries.after(key, delay, () => {
                 if (this.getConnection(shardKey) === conn && conn.wsState === "open") {
                     this.sendConnectEnvelope(conn);
                 }
@@ -9251,7 +9186,7 @@ class LunoraClient {
             return;
         }
 
-        this.cancelSubscriptionRetry(state.id);
+        this.frameRetries.cancel(state.id);
 
         let payload: unknown;
         const pendingRun = state.pendingDeltaRun;
@@ -9715,7 +9650,7 @@ class LunoraClient {
      * status is only recomputed when this is the acknowledgement that changes it.
      */
     private ackAndAdvanceCursor(state: SubscriptionState, cursor: number | undefined, epoch: string | undefined): void {
-        this.cancelSubscriptionRetry(state.id);
+        this.frameRetries.cancel(state.id);
 
         /* eslint-disable no-param-reassign -- advance the shared subscription state in place (same pattern as the optimistic-update path above) */
         const newlyAcked = state.ack !== "acked";
