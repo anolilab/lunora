@@ -322,13 +322,20 @@ worker still running the old code that provisions a `.global()` table after the 
 code renamed it creates the old name again, empty. The next start of the new code sees
 both names, drops the empty one and keeps the populated one, so a rollout overlap does
 not strand the app. This is the only case that drops anything: the dropped table held no
-rows, and if the database will not drop it (another table's foreign key points at it)
-the rename is refused instead. If both hold rows, the start refuses until you resolve it
+rows when the start looked, and if the database will not drop it (another table's foreign key points at it)
+the rename is refused instead. The drop checks again, at the moment it happens, that the table is still
+empty: on Postgres under a table lock, on MySQL under `LOCK TABLES`, on SQLite inside the same `batch` as the rename. A row
+the old code wrote in between makes the start refuse with nothing dropped, and a retry then finds both tables
+populated. Where the exec cannot hold the table, the drop can only look again right before it runs, so a write landing in
+that gap is still lost: a MySQL single connection or an account without the `LOCK TABLES` privilege, a Postgres client
+without `transaction`, and a SQLite exec without `batch`. If both hold rows, the start refuses until you resolve it
 or remove the hint. A refused rename (both names present) stops a Durable Object from
 booting until the conflict is resolved or the hint is removed. Postgres and MySQL
 `.global()` tables carry their indexes to the new names on every pass that finds the table
 renamed, so a pass that failed between the table and its indexes is finished by the next
-one. A MySQL column renamed only in case is renamed in place.
+one. A MySQL column renamed only in case is renamed in place, in any letters the server
+folds (`Ärger` to `ärger` as much as `Title` to `title`): the server's own comparison of
+the two names decides what counts as the same column.
 
 `defineSchema` refuses a rename it cannot honour, at module load: a table with a
 search, aggregate, rank or geo index, a vector index or a `.source()`, and a column

@@ -743,7 +743,7 @@
             # The one list both the coverage assertion and the run step read, so the
             # assertion checks what executes. Two hand copies drifted apart once: a
             # merge kept two suites in the asserted copy and dropped them from the run.
-            "MYSQL_SUITES": "__tests__/create-hyperdrive.test.ts __tests__/global-atomic-writes.integration.test.ts __tests__/global-collation-parity.test.ts __tests__/global-json-paths.test.ts __tests__/global-mysql.integration.test.ts __tests__/global-null-placement.test.ts"
+            "MYSQL_SUITES": "__tests__/create-hyperdrive.test.ts __tests__/global-atomic-writes.integration.test.ts __tests__/global-collation-parity.test.ts __tests__/global-json-paths.test.ts __tests__/global-mysql.integration.test.ts __tests__/global-null-placement.test.ts __tests__/global-rename-case.mysql.integration.test.ts __tests__/global-rename-race.integration.test.ts"
         "steps":
             - "name": "Harden Runner"
               "uses": "step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43" # v2.22.3

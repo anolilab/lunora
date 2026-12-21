@@ -24,7 +24,7 @@ interface MysqlHarness {
     /** Stop the connection and the mysqld process. */
     close: () => Promise<void>;
     /** Connection details, e.g. for building an `env.HYPERDRIVE`-shaped binding double. */
-    connection: { database: string; host: string; port: number; user: string };
+    connection: { database: string; host: string; password?: string; port: number; user: string };
     /** The {@link SqlExec} the store core / migrations run against (wraps `connection.query`). */
     exec: SqlExec;
     /** Raw query escape hatch (text protocol) for assertions + per-test table resets. */
@@ -33,15 +33,59 @@ interface MysqlHarness {
     singleConnectionExec: SqlExec;
 }
 
+/**
+ * Points the suites at a server you already run instead of downloading mysqld: set this variable to a `mysql://` URL that carries the
+ * server's credentials. The harness creates a database of its own on that server and drops it on close, so the server can be shared and long-lived.
+ */
+const MYSQL_URL_ENV = "LUNORA_MYSQL_URL";
+
+interface MysqlTarget {
+    database: string;
+    host: string;
+    password?: string;
+    port: number;
+    stop: () => Promise<void>;
+    user: string;
+}
+
+const provisionTarget = async (): Promise<MysqlTarget> => {
+    const url = process.env[MYSQL_URL_ENV];
+
+    if (url === undefined || url === "") {
+        const database = await createDB({ version: "8.0.x" });
+
+        return { database: database.dbName, host: "127.0.0.1", port: database.port, stop: async () => database.stop?.(), user: database.username };
+    }
+
+    const parsed = new URL(url);
+    const login = { password: decodeURIComponent(parsed.password), user: decodeURIComponent(parsed.username) };
+    const database = `lunora_${String(process.pid)}_${Date.now().toString(36)}`;
+    const admin = await mysql.createConnection({ host: parsed.hostname, ...login, port: Number(parsed.port || 3306) });
+
+    await admin.query(`CREATE DATABASE \`${database}\` CHARACTER SET utf8mb4`);
+
+    return {
+        database,
+        host: parsed.hostname,
+        ...login,
+        port: Number(parsed.port || 3306),
+        stop: async () => {
+            await admin.query(`DROP DATABASE IF EXISTS \`${database}\``);
+            await admin.end();
+        },
+    };
+};
+
 const createMysqlHarness = async (): Promise<MysqlHarness> => {
-    const database = await createDB({ version: "8.0.x" });
+    const database = await provisionTarget();
     const options = {
-        database: database.dbName,
+        database: database.database,
         // The store's affected-rows OCC guard needs matched- (not changed-) row counts.
         flags: ["FOUND_ROWS"],
-        host: "127.0.0.1",
+        host: database.host,
+        ...(database.password === undefined ? {} : { password: database.password }),
         port: database.port,
-        user: database.username,
+        user: database.user,
     };
     // A pool, as production hands one: a global write holds one pooled connection for its transaction.
     const connection = mysql.createPool(options);
@@ -51,9 +95,15 @@ const createMysqlHarness = async (): Promise<MysqlHarness> => {
         close: async () => {
             await single.end();
             await connection.end();
-            await database.stop?.();
+            await database.stop();
         },
-        connection: { database: database.dbName, host: "127.0.0.1", port: database.port, user: database.username },
+        connection: {
+            database: database.database,
+            host: database.host,
+            ...(database.password === undefined ? {} : { password: database.password }),
+            port: database.port,
+            user: database.user,
+        },
         exec: buildMysqlExec(() => connection),
         singleConnectionExec: buildMysqlExec(() => single),
         query: async (sql, parameters = []) => {

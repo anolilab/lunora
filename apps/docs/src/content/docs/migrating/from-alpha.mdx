@@ -710,9 +710,11 @@ one of them holds no rows. A rollout overlap makes this happen: a worker still o
 name it knows, empty, beside the populated table. The empty table is dropped and the populated one kept (the old
 table is renamed into place when the new name is the empty one); with both empty, the new name stays. Two populated
 tables still refuse, naming both, and so does a drop the database rejects, such as a foreign key that points at the
-empty table. Index renames on Postgres and MySQL run on every pass that finds the table already renamed, so a pass
-that failed between the table and its indexes is finished by the next. A MySQL column renamed only in case is renamed
-in place instead of refused as a conflict with itself.
+empty table. The drop looks at the table again at the moment it runs, and refuses with nothing dropped if a row
+arrived since the start probed it (see the limits in the linked section). Index renames on Postgres and MySQL run on every pass that finds the table already renamed, so a pass
+that failed between the table and its indexes is finished by the next. A MySQL column renamed only in case, in
+ASCII or in any letters the server folds (`Ärger` to `ärger`), is renamed in place instead of refused as a conflict
+with itself.
 
 **Migration:** none, unless you relied on the refusal to find a stray empty table; it is now dropped. See
 [Renaming a table or a column](/docs/concepts/migrations#renaming-a-table-or-a-column).

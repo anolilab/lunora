@@ -1,3 +1,4 @@
+import { LunoraError } from "@lunora/errors";
 import type { SchemaLike, ValidatorLike } from "@lunora/shard-engine";
 import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
@@ -25,6 +26,11 @@ const renamedTable = {
     },
 } as unknown as SchemaLike;
 
+const columnRenamedFrom = (field: string, source: string): SchemaLike =>
+    ({
+        tables: { notes: { indexes: [], shape: { [field]: column("string", { renamedFrom: source }) }, shardMode: { kind: "global" } } },
+    }) as unknown as SchemaLike;
+
 const caseRenamedColumn = {
     tables: { notes: { indexes: [], shape: { title: column("string", { renamedFrom: "Title" }) }, shardMode: { kind: "global" } } },
 } as unknown as SchemaLike;
@@ -37,6 +43,22 @@ interface FakeTable {
 
 /** Postgres cuts an identifier to 63 bytes wherever it is written, in the DDL and in a lookup alike. */
 const postgresName = (name: string): string => name.slice(0, 63);
+
+/** Both catalog reads of a table's columns: the list of them, and `isOneMysqlColumn`'s "one stored column the engine matches to both bound names". */
+const answerColumns = (
+    stored: string[],
+    query: string,
+    [, wanted = "", other = ""]: string[],
+    same: (left: string, right: string) => boolean,
+): Record<string, unknown>[] => {
+    if (!query.includes("column_name = ")) {
+        return stored.map((entry) => {
+            return { name: entry };
+        });
+    }
+
+    return stored.some((entry) => same(entry, wanted) && same(entry, other)) ? [{ present: 1 }] : [];
+};
 
 /** An in-memory catalog that answers the probes a rename pass makes and applies the statements it issues. */
 const catalog = (name: "mysql" | "postgres", tables: Record<string, FakeTable>, failOn?: (statement: string) => boolean, withTransaction = false) => {
@@ -76,9 +98,7 @@ const catalog = (name: "mysql" | "postgres", tables: Record<string, FakeTable>, 
             }
 
             if (query.includes("information_schema.columns")) {
-                return (find(first ?? "")?.columns ?? []).map((entry) => {
-                    return { name: entry };
-                });
+                return answerColumns(find(first ?? "")?.columns ?? [], query, parameters as string[], same);
             }
 
             // A column probe: `SELECT "t"."col" FROM "table" AS "t" LIMIT 0`, case-insensitive on MySQL as the engine is.
@@ -255,6 +275,48 @@ describe("a declared column rename that changes only case", () => {
         expect(statements[0]).toContain("`doc` =");
     });
 
+    // MySQL folds a column name by its catalog collation, which is case-insensitive and accent-sensitive: `Ä` and `ä`
+    // are one name, `a` and `ä` are two. A fold of ASCII letters only read the first pair as a conflict with itself.
+    it.each([
+        ["Ärger", "ärger"],
+        ["École", "école"],
+        ["ärger", "Ärger"],
+    ])("renames the MySQL column %s to %s in place instead of refusing it as a conflict with itself", async (source, target) => {
+        expect.assertions(3);
+
+        const { dialect, exec, find, statements } = catalog("mysql", { notes: { columns: [source], indexes: [] } });
+        const schema = columnRenamedFrom(target, source);
+
+        await applyGlobalRenames(exec, schema, dialect);
+
+        expect(find("notes")?.columns).toStrictEqual([target]);
+        expect(statements).toHaveLength(1);
+
+        await applyGlobalRenames(exec, schema, dialect);
+
+        expect(statements).toHaveLength(1);
+    });
+
+    it("renames a MySQL column to a name that differs by more than case as a rename between two names", async () => {
+        expect.assertions(2);
+
+        const { dialect, exec, find, statements } = catalog("mysql", { notes: { columns: ["arger"], indexes: [] } });
+
+        await applyGlobalRenames(exec, columnRenamedFrom("ärger", "arger"), dialect);
+
+        expect(find("notes")?.columns).toStrictEqual(["ärger"]);
+        expect(statements).toHaveLength(1);
+    });
+
+    it("refuses a MySQL rename onto a different column that only differs from the new name by case", async () => {
+        expect.assertions(2);
+
+        const { dialect, exec, find, statements } = catalog("mysql", { notes: { columns: ["name", "TITLE"], indexes: [] } });
+
+        await expect(applyGlobalRenames(exec, columnRenamedFrom("title", "name"), dialect)).rejects.toThrow(/holds both "name" and "title"/u);
+        expect([find("notes")?.columns, statements]).toStrictEqual([["name", "TITLE"], []]);
+    });
+
     it("does nothing once the column carries the new spelling", async () => {
         expect.assertions(1);
 
@@ -319,12 +381,60 @@ describe("a declared table rename that replaces an empty table on postgres", () 
 
         await applyGlobalRenames(exec, renamedTable, dialect);
 
+        // The lock comes first, so the emptiness read inside the transaction cannot be overtaken by an insert.
         expect(transactional.map((statement) => statement.replaceAll(/\s+/gu, " "))).toStrictEqual([
-            'DROP TABLE "memos"',
+            'LOCK TABLE "memos" IN ACCESS EXCLUSIVE MODE',
+            'DROP TABLE IF EXISTS "memos"',
             'ALTER TABLE "notes" RENAME TO "memos"',
         ]);
         expect(find("notes")).toBeUndefined();
         expect(find("memos")?.rows).toBe(1);
+    });
+
+    it("keeps a row the other release inserted into the empty table after it was probed, and refuses", async () => {
+        expect.assertions(4);
+
+        const { dialect, exec, find, statements } = catalog(
+            "postgres",
+            { memos: { columns: ["text"], indexes: [], rows: 0 }, notes: { columns: ["text"], indexes: [], rows: 1 } },
+            undefined,
+            true,
+        );
+        const opening = exec.transaction as NonNullable<SqlCtxExec["transaction"]>;
+
+        // The probe has answered "empty"; the insert lands before the transaction takes its lock.
+        exec.transaction = async (work) => {
+            (find("memos") as FakeTable).rows = 1;
+
+            return opening(work);
+        };
+
+        await expect(applyGlobalRenames(exec, renamedTable, dialect)).rejects.toThrow(/"memos" gained rows after it was found empty/u);
+        expect(statements.some((statement) => statement.startsWith("DROP"))).toBe(false);
+        expect(find("memos")?.rows).toBe(1);
+        expect(find("notes")?.rows).toBe(1);
+    });
+
+    it("refuses to drop the emptied old table when a row reached it after the probe", async () => {
+        expect.assertions(3);
+
+        const { dialect, exec, find, statements } = catalog(
+            "postgres",
+            { memos: { columns: ["text"], indexes: [], rows: 1 }, notes: { columns: ["text"], indexes: [], rows: 0 } },
+            undefined,
+            true,
+        );
+        const opening = exec.transaction as NonNullable<SqlCtxExec["transaction"]>;
+
+        exec.transaction = async (work) => {
+            (find("notes") as FakeTable).rows = 1;
+
+            return opening(work);
+        };
+
+        await expect(applyGlobalRenames(exec, renamedTable, dialect)).rejects.toThrow(/"notes" gained rows after it was found empty/u);
+        expect(statements.some((statement) => statement.startsWith("DROP"))).toBe(false);
+        expect(find("notes")?.rows).toBe(1);
     });
 
     it("takes the drop back when the rename fails, and reports that nothing changed", async () => {
@@ -342,5 +452,92 @@ describe("a declared table rename that replaces an empty table on postgres", () 
         );
         expect(find("memos")).toBeDefined();
         expect(find("notes")?.rows).toBe(1);
+    });
+});
+
+describe("a declared table rename that replaces an empty table on mysql", () => {
+    const tables = (): Record<string, FakeTable> => {
+        return { memos: { columns: ["text"], indexes: [], rows: 0 }, notes: { columns: ["text"], indexes: [], rows: 1 } };
+    };
+
+    it("locks the empty table, checks it, drops it and unlocks before the rename, which a locked connection could not run", async () => {
+        expect.assertions(3);
+
+        const { dialect, exec, find, statements } = catalog("mysql", tables(), undefined, true);
+
+        await applyGlobalRenames(exec, renamedTable, dialect);
+
+        expect(statements.map((statement) => statement.replaceAll(/\s+/gu, " "))).toStrictEqual([
+            "LOCK TABLES `memos` WRITE",
+            "DROP TABLE IF EXISTS `memos`",
+            "UNLOCK TABLES",
+            "ALTER TABLE `notes` RENAME TO `memos`",
+        ]);
+        expect(find("notes")).toBeUndefined();
+        expect(find("memos")?.rows).toBe(1);
+    });
+
+    it("keeps a row inserted after the probe, releases the lock, and refuses", async () => {
+        expect.assertions(4);
+
+        const { dialect, exec, find, statements } = catalog("mysql", tables(), undefined, true);
+        const opening = exec.transaction as NonNullable<SqlCtxExec["transaction"]>;
+
+        exec.transaction = async (work) => {
+            (find("memos") as FakeTable).rows = 1;
+
+            return opening(work);
+        };
+
+        await expect(applyGlobalRenames(exec, renamedTable, dialect)).rejects.toThrow(/"memos" gained rows after it was found empty/u);
+        expect(statements.some((statement) => statement.startsWith("DROP"))).toBe(false);
+        // A pooled connection that kept its lock would stall every later statement on that table.
+        expect(statements.at(-1)).toBe("UNLOCK TABLES");
+        expect(find("memos")?.rows).toBe(1);
+    });
+
+    it("falls back to looking again before the drop when the account may not lock tables, instead of refusing", async () => {
+        expect.assertions(3);
+
+        const { dialect, exec, find, statements } = catalog("mysql", tables(), (statement) => statement.startsWith("LOCK TABLES"), true);
+
+        await applyGlobalRenames(exec, renamedTable, dialect);
+
+        expect(statements.map((statement) => statement.replaceAll(/\s+/gu, " "))).toStrictEqual([
+            "DROP TABLE IF EXISTS `memos`",
+            "ALTER TABLE `notes` RENAME TO `memos`",
+        ]);
+        expect(find("notes")).toBeUndefined();
+        expect(find("memos")?.rows).toBe(1);
+    });
+
+    it("looks once more right before the drop when the connection cannot hold a transaction", async () => {
+        expect.assertions(3);
+
+        const { dialect, exec, find, statements } = catalog("mysql", tables());
+        const reading = exec.all;
+        let probes = 0;
+
+        exec.transaction = () => Promise.reject(new LunoraError("GLOBAL_TRANSACTION_UNSUPPORTED", "a single connection"));
+        // The second emptiness read is the one right before the drop: the late insert lands between the two.
+        exec.all = async (query, parameters) => {
+            if (query.includes("FROM `memos` LIMIT 1")) {
+                probes += 1;
+
+                if (probes === 1) {
+                    const rows = await reading(query, parameters);
+
+                    (find("memos") as FakeTable).rows = 1;
+
+                    return rows;
+                }
+            }
+
+            return reading(query, parameters);
+        };
+
+        await expect(applyGlobalRenames(exec, renamedTable, dialect)).rejects.toThrow(/"memos" gained rows after it was found empty/u);
+        expect(statements).toHaveLength(0);
+        expect(find("memos")?.rows).toBe(1);
     });
 });

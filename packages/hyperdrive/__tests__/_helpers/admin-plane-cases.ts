@@ -346,6 +346,8 @@ const d1PrefixedTableCase = (target: AdminPlaneTarget) => async (): Promise<void
 const crossSchemaForeignKeyCase = (target: AdminPlaneTarget) => async (): Promise<void> => {
     // `CREATE SCHEMA` is a separate database on MySQL and a namespace on Postgres; both may hold a same-named table.
     // A same-named table in the active schema must not become the link target for a reference into another schema.
+    // A MySQL schema is a database of the server, which outlives the harness's own database when the server is shared.
+    await target.query("DROP SCHEMA IF EXISTS ext_other");
     await target.query("CREATE SCHEMA ext_other");
     await target.query("CREATE TABLE ext_other.parents (id VARCHAR(8) PRIMARY KEY)");
     await target.query("CREATE TABLE parents (id VARCHAR(8) PRIMARY KEY)");
