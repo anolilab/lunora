@@ -529,11 +529,8 @@ const closedGate = (family: ToolFamily, gates: ToolGates): ToolGateSpec | undefi
  * invoke what it can't see — and {@link callTool} re-checks the same gate at
  * dispatch, so the guarantee does not depend on a client honouring this list.
  */
-const toolDefinitions = (allowWrites: boolean, allowObservability = false, allowDataReads = false): ReadonlyArray<ToolDefinition> => {
-    const gates: ToolGates = { allowDataReads, allowObservability, allowWrites };
-
-    return TOOL_FAMILIES.filter((family) => closedGate(family, gates) === undefined).flatMap((family) => family.definitions);
-};
+const toolDefinitions = (gates: ToolGates = {}): ReadonlyArray<ToolDefinition> =>
+    TOOL_FAMILIES.filter((family) => closedGate(family, gates) === undefined).flatMap((family) => family.definitions);
 
 /** What {@link callTool} is told besides the call itself: the opt-in gates, and how a write is confirmed. */
 interface CallToolOptions extends ToolGates {

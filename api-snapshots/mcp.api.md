@@ -916,7 +916,7 @@ Re-exported from `@lunora/mcp` — signature tracked in that section.
 ### `toolDefinitions` (const)
 
 ```ts
-const toolDefinitions: (allowWrites: boolean, allowObservability?: boolean, allowDataReads?: boolean) => ReadonlyArray<ToolDefinition>;
+const toolDefinitions: (gates?: ToolGates) => ReadonlyArray<ToolDefinition>;
 ```
 
 ## Referenced internal declarations

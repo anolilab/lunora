@@ -109,7 +109,7 @@ describe("toolDefinitions", () => {
     it("exposes only the read-only and error tools by default (writes disabled, no admin token)", () => {
         expect.assertions(3);
 
-        const names = toolDefinitions(false).map((tool) => tool.name);
+        const names = toolDefinitions().map((tool) => tool.name);
 
         expect(names).toStrictEqual([
             "lunora_list_functions",
@@ -122,13 +122,13 @@ describe("toolDefinitions", () => {
         // Not in the default tier: it returns raw rows through the ADMIN writer,
         // so RLS and column masks do not apply to what it hands the model.
         expect(names).not.toContain("lunora_find_related");
-        expect(toolDefinitions(false).every((tool) => tool.inputSchema.type === "object")).toBe(true);
+        expect(toolDefinitions().every((tool) => tool.inputSchema.type === "object")).toBe(true);
     });
 
     it("adds the mutation/action tools when writes are enabled", () => {
         expect.assertions(2);
 
-        const names = toolDefinitions(true).map((tool) => tool.name);
+        const names = toolDefinitions({ allowWrites: true }).map((tool) => tool.name);
 
         expect(names).toStrictEqual([
             "lunora_list_functions",
@@ -158,16 +158,7 @@ const GATED_FAMILIES = [
     { envVariable: "LUNORA_MCP_ALLOW_DATA_READS", flag: 2, tool: "lunora_find_related" },
 ] as const;
 
-/** The opt-in triple with `flag` set to `value` and every other gate closed. */
-const gates = (flag: number, value: unknown): [boolean, boolean, boolean] => {
-    const triple: unknown[] = [false, false, false];
-
-    triple[flag] = value;
-
-    return triple as [boolean, boolean, boolean];
-};
-
-/** The same one flag as an options bag: `callTool` takes the gates by name, `toolDefinitions` by position. */
+/** The opt-in gates with `flag` set to `value` and every other gate closed. */
 const gateOptions = (flag: number, value: unknown): ToolGates => {
     return { [(["allowWrites", "allowObservability", "allowDataReads"] as const)[flag] as string]: value };
 };
@@ -192,8 +183,8 @@ describe("tool family gates", () => {
     it.each(GATED_FAMILIES)("omits $tool from the advertised list until $envVariable opts in", ({ flag, tool }) => {
         expect.assertions(2);
 
-        expect(toolDefinitions(...gates(flag, false)).map((definition) => definition.name)).not.toContain(tool);
-        expect(toolDefinitions(...gates(flag, true)).map((definition) => definition.name)).toContain(tool);
+        expect(toolDefinitions(gateOptions(flag, false)).map((definition) => definition.name)).not.toContain(tool);
+        expect(toolDefinitions(gateOptions(flag, true)).map((definition) => definition.name)).toContain(tool);
     });
 
     it.each(GATED_FAMILIES)(
@@ -221,7 +212,7 @@ describe("tool family gates", () => {
         expect.assertions(10);
 
         for (const truthy of ["false", "0", 1]) {
-            expect(toolDefinitions(...gates(flag, truthy)).map((definition) => definition.name)).not.toContain(tool);
+            expect(toolDefinitions(gateOptions(flag, truthy)).map((definition) => definition.name)).not.toContain(tool);
         }
 
         const mock = mockClient();
@@ -241,7 +232,7 @@ describe("tool family gates", () => {
 
         const mock = mockClient();
 
-        expect(toolDefinitions(false).map((definition) => definition.name)).toContain("lunora_explain_error");
+        expect(toolDefinitions().map((definition) => definition.name)).toContain("lunora_explain_error");
 
         const result = await callTool(mock.asClient, "lunora_explain_error", { code: "CONFLICT" });
 
@@ -961,7 +952,7 @@ describe("write confirmation handshake", () => {
         expect(result.content[0]!.text).toContain("read-only");
         expect(mock.mutation).not.toHaveBeenCalled();
         // And the tools stay omitted from the advertised list, not merely refused.
-        expect(toolDefinitions(false).map((tool) => tool.name)).not.toContain("lunora_run_mutation");
+        expect(toolDefinitions().map((tool) => tool.name)).not.toContain("lunora_run_mutation");
     });
 
     /**

@@ -60,7 +60,7 @@ describe("observability-tier gating", () => {
     it("omits the observability tools from the advertised list without the opt-in", () => {
         expect.assertions(2);
 
-        const names = toolDefinitions(false).map((tool) => tool.name);
+        const names = toolDefinitions().map((tool) => tool.name);
 
         expect(names).toStrictEqual([
             "lunora_list_functions",
@@ -76,7 +76,7 @@ describe("observability-tier gating", () => {
     it("advertises them once opted in, without disturbing the write tier", () => {
         expect.assertions(2);
 
-        expect(toolDefinitions(false, true).map((tool) => tool.name)).toStrictEqual([
+        expect(toolDefinitions({ allowObservability: true }).map((tool) => tool.name)).toStrictEqual([
             "lunora_list_functions",
             "lunora_list_tables",
             "lunora_get_function_schema",
@@ -85,7 +85,7 @@ describe("observability-tier gating", () => {
             "lunora_explain_error",
             ...OBSERVABILITY_NAMES,
         ]);
-        expect(toolDefinitions(true, true).map((tool) => tool.name)).toStrictEqual([
+        expect(toolDefinitions({ allowObservability: true, allowWrites: true }).map((tool) => tool.name)).toStrictEqual([
             "lunora_list_functions",
             "lunora_list_tables",
             "lunora_get_function_schema",
@@ -102,7 +102,7 @@ describe("observability-tier gating", () => {
         expect.assertions(1);
 
         // `--allow-writes` must not smuggle in the privileged reads.
-        expect(toolDefinitions(true).map((tool) => tool.name)).toStrictEqual([
+        expect(toolDefinitions({ allowWrites: true }).map((tool) => tool.name)).toStrictEqual([
             "lunora_list_functions",
             "lunora_list_tables",
             "lunora_get_function_schema",
