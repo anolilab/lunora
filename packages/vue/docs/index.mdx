@@ -101,7 +101,7 @@ resolving to `"skip"`) to short-circuit: no network call, no socket. Multiple
 client de-dupes by `(fn, args, shardKey)`). Pass `keepWarmMs` in `options` to keep the
 subscription, and its value, for that many milliseconds after the last consumer goes away, so
 coming back inside the window shows the value at once with no new subscribe. To warm a query
-before it mounts, call `useLunora().preload(fn, args)`. See [Keeping a query warm](/docs/concepts/offline-first#keeping-a-query-warm).
+before it mounts, call `useLunora().preload(fn, args)`. The window is read each time the query attaches, and the replica mirror of a `source` option is attached with the same one. See [Keeping a query warm](/docs/concepts/offline-first#keeping-a-query-warm).
 
 ```vue
 <script setup lang="ts">
