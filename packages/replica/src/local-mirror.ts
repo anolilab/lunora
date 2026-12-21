@@ -83,6 +83,16 @@ const STAMP_META_KEY = "stamp";
 const OWNER_META_PREFIX = "owner:";
 
 /**
+ * SQLite folds ASCII letter case in identifiers, so `fn_Todos` and `fn_todos` are one table, and a record about a table
+ * is keyed on the folded name: two spellings must not hold two claims on the same rows. A record written under an
+ * upper-case spelling by an earlier build is not found under the folded name, which reads as "nobody's": the rows are
+ * claimed again by the next frame, and nothing serves them as another query's meanwhile.
+ */
+const foldTableName = (table: string): string => table.replaceAll(/[A-Z]/g, (letter) => letter.toLowerCase());
+
+const ownerKey = (table: string): string => OWNER_META_PREFIX + foldTableName(table);
+
+/**
  * Bump this when a change to `#ensureTableSchema`'s type-mapping makes
  * tables created by an older version stale.
  *
@@ -108,8 +118,12 @@ const OWNER_META_PREFIX = "owner:";
  * (`ORDER BY n` put 10 before 5, `WHERE n > 6` matched nothing). A typeless
  * column has BLOB affinity: SQLite stores what it is given without coercion, so
  * the numbers that arrive later compare and sort as numbers with no migration.
+ *
+ * Version 5: an owner record is keyed on the table's folded name, where it was keyed on the spelling the table was
+ * registered under. A file that holds records of the older key beside the new could name one query's rows as another's,
+ * so it is started cold, and a build of the older format that reads a newer file starts cold too.
  */
-const MIRROR_SCHEMA_VERSION = 4;
+const MIRROR_SCHEMA_VERSION = 5;
 
 /**
  * SQLite column type affinity declared for a mirrored table's column, or
@@ -154,13 +168,15 @@ const columnTypeSql = (affinity: ColumnAffinity | undefined): string => affinity
 
 /**
  * Why the mirror changed: `"diff"` for the rows an {@link LocalMirror.applyDiff}
- * wrote, `"clear"` for the wholesale {@link LocalMirror.clearData} sweep.
+ * wrote, `"clear"` for the wholesale {@link LocalMirror.clearData} sweep, `"drop"`
+ * for one table the mirror dropped because its persisted shape no longer fits.
  *
- * A subscriber that caches what it believes the mirror holds has to tell the two
- * apart: `"diff"` reports a change it usually made itself, while `"clear"` means
- * every row it was tracking is gone regardless of who wrote it.
+ * A subscriber that caches what it believes the mirror holds has to tell them
+ * apart: `"diff"` reports a change it usually made itself, `"clear"` means every
+ * row it was tracking is gone regardless of who wrote it, and `"drop"` (with the
+ * table's name) means the same for that one table.
  */
-type MirrorChangeReason = "clear" | "diff";
+type MirrorChangeReason = "clear" | "diff" | "drop";
 
 /**
  * Local SQLite mirror that maintains a client-side replica of server
@@ -186,7 +202,7 @@ type MirrorChangeReason = "clear" | "diff";
  * );
  * ```
  */
-type ChangeSubscriber = (reason: MirrorChangeReason) => void;
+type ChangeSubscriber = (reason: MirrorChangeReason, table?: string) => void;
 
 /**
  * `LocalMirror` is part of the experimental `@lunora/replica` API and may change without a major version bump.
@@ -194,7 +210,8 @@ type ChangeSubscriber = (reason: MirrorChangeReason) => void;
  */
 class LocalMirror {
     readonly #db: SqliteAdapter;
-    readonly #tables: Record<string, MirrorTableDef>;
+    /** The definitions, by the folded name SQLite knows a table by, with the spelling it was first given. A `Map`: a table may be called `constructor`. */
+    readonly #tables = new Map<string, MirrorTableDef & { name: string }>();
     readonly #eventLog: EventLog;
     readonly #changeListeners = new Set<ChangeSubscriber>();
 
@@ -240,7 +257,11 @@ class LocalMirror {
 
     public constructor(options: LocalMirrorOptions) {
         this.#db = options.db;
-        this.#tables = { ...options.tables };
+
+        for (const [name, definition] of Object.entries(options.tables ?? {})) {
+            this.registerTable(name, definition);
+        }
+
         this.#eventLog = new EventLog({ maxEntries: options.maxEventLogEntries ?? DEFAULT_MAX_EVENT_LOG_ENTRIES });
 
         ensureMetaTable(this.#db);
@@ -335,7 +356,7 @@ class LocalMirror {
      * applied to it, or one was interrupted. Stored in the mirror's meta table, so it persists with the rows.
      */
     public ownerOf(table: string): string | undefined {
-        return this.#db.query<{ value: string }>(`SELECT value FROM ${MIRROR_META_TABLE} WHERE key = ?`, [OWNER_META_PREFIX + table])[0]?.value;
+        return this.#db.query<{ value: string }>(`SELECT value FROM ${MIRROR_META_TABLE} WHERE key = ?`, [ownerKey(table)])[0]?.value;
     }
 
     /**
@@ -344,10 +365,20 @@ class LocalMirror {
      */
     public setOwner(table: string, owner: string | undefined): void {
         if (owner === undefined) {
-            this.#db.exec(`DELETE FROM ${MIRROR_META_TABLE} WHERE key = ?`, [OWNER_META_PREFIX + table]);
+            this.#db.exec(`DELETE FROM ${MIRROR_META_TABLE} WHERE key = ?`, [ownerKey(table)]);
         } else {
-            this.#db.exec(`INSERT OR REPLACE INTO ${MIRROR_META_TABLE} (key, value) VALUES (?, ?)`, [OWNER_META_PREFIX + table, owner]);
+            this.#db.exec(`INSERT OR REPLACE INTO ${MIRROR_META_TABLE} (key, value) VALUES (?, ?)`, [ownerKey(table), owner]);
         }
+    }
+
+    /**
+     * Tell `onChange` subscribers that who owns a table changed while its rows did not (a confirmed empty result that
+     * claims the table again after the claims were retired): a reader that cached "no result" has to read again, and the
+     * persisted file differs by an owner record. {@link LocalMirror.setOwner} is silent because a frame's own diff
+     * announces the change, and a frame with nothing to diff has none.
+     */
+    public notifyOwnerChange(): void {
+        this.#notifyChange("diff");
     }
 
     /**
@@ -381,6 +412,9 @@ class LocalMirror {
      * stale-schema tables it exists to drop. So hand the adapter a database
      * dedicated to the mirror, never one that also holds your own tables.
      *
+     * The owner records go with the rows: a record naming a table that holds nothing would read as "this query's, and it
+     * has no rows" instead of "nobody's".
+     *
      * Notifies `onChange` subscribers and bumps {@link LocalMirror.version}
      * (REPLICA-09) even though nothing is appended to the event log — a
      * consumer keyed only on `eventLog.size` would otherwise never learn the
@@ -393,6 +427,8 @@ class LocalMirror {
             for (const { name } of tables) {
                 this.#db.exec(`DELETE FROM ${escapeIdentifier_(name)}`);
             }
+
+            this.#db.exec(`DELETE FROM ${MIRROR_META_TABLE} WHERE key LIKE ?`, [`${OWNER_META_PREFIX}%`]);
         });
 
         this.#notifyChange("clear");
@@ -401,15 +437,16 @@ class LocalMirror {
     /**
      * Drop one mirrored table and the owner record that names it, for a table whose persisted shape no longer fits the
      * build (a primary-key column it does not have): the next frame creates it again. Notifies `onChange` subscribers as a
-     * diff, not a sweep: the other tables' rows are untouched, so no sink of theirs forgets what it holds.
+     * `"drop"` of this table, not a sweep: the other tables' rows are untouched, so no sink of theirs forgets what it
+     * holds, while a sink of this one forgets rows that are gone and rebuilds it from its next frame.
      */
     public dropTable(table: string): void {
         this.#db.transaction(() => {
             this.#db.exec(`DROP TABLE IF EXISTS ${escapeIdentifier_(table)}`);
-            this.#db.exec(`DELETE FROM ${MIRROR_META_TABLE} WHERE key = ?`, [OWNER_META_PREFIX + table]);
+            this.#db.exec(`DELETE FROM ${MIRROR_META_TABLE} WHERE key = ?`, [ownerKey(table)]);
         });
 
-        this.#notifyChange("diff");
+        this.#notifyChange("drop", table);
     }
 
     /**
@@ -424,9 +461,9 @@ class LocalMirror {
 
         const pk = this.primaryKeyOf(table);
         // SQLite folds the case of a column name, as it does a table's.
-        const wanted = pk.toLowerCase();
+        const wanted = foldTableName(pk);
 
-        if (!this.#db.query<{ name: string }>(`SELECT name FROM pragma_table_info(?)`, [table]).some((column) => column.name.toLowerCase() === wanted)) {
+        if (!this.#db.query<{ name: string }>(`SELECT name FROM pragma_table_info(?)`, [table]).some((column) => foldTableName(column.name) === wanted)) {
             this.dropTable(table);
 
             return [];
@@ -443,17 +480,18 @@ class LocalMirror {
         }
     }
 
+    /** `NOCASE` because SQLite resolves a table name without regard to ASCII case: `fn_Todos` finds `fn_todos`. */
     #tableExists(table: string): boolean {
-        return this.#db.query<{ name: string }>(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`, [table]).length > 0;
+        return this.#db.query<{ name: string }>(`SELECT name FROM sqlite_master WHERE type='table' AND name=? COLLATE NOCASE`, [table]).length > 0;
     }
 
     /** Bump {@link LocalMirror.version} and notify `onChange` subscribers (e.g. React hook subscriptions). */
-    #notifyChange(reason: MirrorChangeReason): void {
+    #notifyChange(reason: MirrorChangeReason, table?: string): void {
         this.#version += 1;
 
         for (const listener of this.#changeListeners) {
             try {
-                listener(reason);
+                listener(reason, table);
             } catch {
                 // Listener threw — keep notifying others.
             }
@@ -479,19 +517,22 @@ class LocalMirror {
      * user-supplied `primaryKey`.
      */
     public registerTable(name: string, definition: MirrorTableDef): void {
-        this.#tables[name] = { ...this.#tables[name], ...definition };
+        const key = foldTableName(name);
+        const registered = this.#tables.get(key);
+
+        this.#tables.set(key, { ...registered, ...definition, name: registered?.name ?? name });
     }
 
     /** The primary-key column of a mirrored table (`"id"` unless registered otherwise). */
     public primaryKeyOf(table: string): string {
-        return this.#tables[table]?.primaryKey ?? "id";
+        return this.#tables.get(foldTableName(table))?.primaryKey ?? "id";
     }
 
     /**
      * Return the list of mirrored table names.
      */
     public get mirroredTables(): ReadonlyArray<string> {
-        return Object.keys(this.#tables);
+        return [...this.#tables.values()].map((definition) => definition.name);
     }
 
     // ── Internal ───────────────────────────────────────────────────────
@@ -678,10 +719,13 @@ class LocalMirror {
             this.#db.exec(`CREATE TABLE IF NOT EXISTS ${escapeIdentifier_(diff.table)} (${columnDefs})`);
         } else if (requiredColumns.size > 0) {
             // Schema evolution: add any missing columns
-            const existingColumns = new Set(this.#db.query<{ name: string }>(`PRAGMA table_info(${escapeIdentifier_(diff.table)})`).map((row) => row.name));
+            // Folded like the table's name: `title` is `Title` to SQLite, and adding it would be refused. The SQL keeps the spelling the diff used.
+            const existingColumns = new Set(
+                this.#db.query<{ name: string }>(`PRAGMA table_info(${escapeIdentifier_(diff.table)})`).map((row) => foldTableName(row.name)),
+            );
 
             for (const key of requiredColumns) {
-                if (!existingColumns.has(key)) {
+                if (!existingColumns.has(foldTableName(key))) {
                     this.#db.exec(`ALTER TABLE ${escapeIdentifier_(diff.table)} ADD COLUMN ${escapeIdentifier_(key)} ${columnTypeSql(affinities.get(key))}`);
                 }
             }
@@ -689,5 +733,5 @@ class LocalMirror {
     }
 }
 
-export { LocalMirror };
+export { foldTableName, LocalMirror };
 export type { LocalMirrorOptions, MirrorTableDef };
