@@ -35,6 +35,23 @@ const executorFor = (database: DatabaseSync): SqlExecutor => {
     };
 };
 
+/** Run `statements` in one SQLite transaction, as D1's `batch` does. */
+const runInTransaction = async (database: DatabaseSync, statements: ReadonlyArray<{ params: ReadonlyArray<unknown>; sql: string }>): Promise<void> => {
+    database.exec("BEGIN");
+
+    try {
+        for (const { params, sql } of statements) {
+            database.prepare(sql).run(...(params as never[]));
+        }
+
+        database.exec("COMMIT");
+    } catch (error) {
+        database.exec("ROLLBACK");
+
+        throw error;
+    }
+};
+
 /** SQLite column affinity for a better-auth field type — `date` is REAL, as Lunora's own DDL declares `v.date()`. */
 const affinity = (type: ReadonlyArray<string> | string): string => {
     if (type === "number" || type === "date") {
@@ -69,4 +86,4 @@ const materialiseAuthSchema = (database: DatabaseSync, options: LunoraAuthOption
     }
 };
 
-export { executorFor, materialiseAuthSchema };
+export { executorFor, materialiseAuthSchema, runInTransaction };

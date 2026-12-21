@@ -95,7 +95,7 @@ const tokenBudget = <Names extends string>(limiter: RateLimiter<Names>, name: Na
             // like `{ kind: "sliding window", rate: 10_000, capacity: 50_000 }`
             // clamped to `capacity` still hands the limiter a count it throws on —
             // the exact outcome this clamp exists to prevent.
-            const { config } = await limiter.getValue(name, { key });
+            const config = limiter.configOf(name);
             // `limit` only accepts a positive integer, so the floor cannot go
             // below 1. A limit whose capacity is under one token is unusable by
             // ANY caller — `check` throws on it too — so that is a configuration

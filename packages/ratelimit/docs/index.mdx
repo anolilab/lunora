@@ -265,8 +265,13 @@ export const rateLimits = defineTable({
     .index("by_ts", ["ts"]);
 ```
 
-After each write the limiter deletes up to 32 rows whose `ts` is past the limit's retention, through `by_ts`. A row
-with a negative `value` (a reserved debt) is never deleted. A table declared without `by_ts` still works, but each
+After each write that creates a row, the limiter deletes up to 32 rows whose `ts` is past the limit's retention,
+through `by_ts`. A consume that updates an existing row adds nothing to the table, so it sweeps only when it moves that
+row into a later retention period: a hot key pays the sweep about once per retention horizon, not on every consume. The
+expired rows a burst of distinct keys leaves behind are therefore evicted 32 at a time as new keys arrive and as the
+keys that keep writing cross into a new period, rather than on the next write of any key. An expired row decides
+exactly as an absent one would, so this changes storage, never a decision. A row with a negative `value` (a reserved
+debt) is never deleted. A table declared without `by_ts` still works, but each
 sweep scans the whole table. Declare the table without `.softDelete()`: a tombstoned row keeps its deterministic id,
 so the next consume for that key conflicts forever.
 

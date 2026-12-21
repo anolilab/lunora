@@ -105,7 +105,9 @@ export interface RateLimitStore {
     setIf?: (storageKey: string, value: RateLimitValue, prior: RateLimitValue | undefined) => Promise<boolean>;
 
     /**
-     * Optional eviction hint, called by the limiter after each successful write.
+     * Optional eviction hint, called by the limiter after each successful write that
+     * created an entry, and after an update whose `ts` moved into a later retention
+     * period (an update adds no entry, so a hot key sweeps about once per horizon).
      * Remove up to `limit` entries whose `ts` is at or before `olderThanTs`, except
      * entries with a negative `value`: a reserved debt is kept, whatever its age.
      * The memory store examines up to `limit` entries from its oldest end; the
