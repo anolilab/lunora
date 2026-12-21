@@ -10,7 +10,7 @@ import { callRowReadTool, ROW_READ_TOOL_DEFINITIONS, ROW_READ_TOOL_NAMES } from 
 import { errorFromThrown, errorResult, ok } from "./tool-result";
 import type { ToolDefinition, ToolInputSchema, ToolResult } from "./tool-types";
 import type { HumanApproval } from "./write-confirmation";
-import { askPersonToApprove, readConfirmation, screenWriteConfirmation, WRITE_CONFIRMATION_PROPERTIES } from "./write-confirmation";
+import { confirmWrite, readConfirmation, WRITE_CONFIRMATION_PROPERTIES } from "./write-confirmation";
 
 /**
  * The tool surface this MCP server exposes, and the router in front of it. Each
@@ -318,9 +318,7 @@ const screenWrite = async (
 
     const proposal = { ...run, idempotencyKey: confirmation.idempotencyKey, kind, tool };
 
-    return approve === undefined
-        ? screenWriteConfirmation(client, proposal, confirmation, sensitiveArgs)
-        : askPersonToApprove(client, proposal, sensitiveArgs, approve);
+    return confirmWrite(client, proposal, sensitiveArgs, { approve, confirmation });
 };
 
 /**

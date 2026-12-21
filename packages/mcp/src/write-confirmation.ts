@@ -445,5 +445,23 @@ const screenWriteConfirmation = async (
     );
 };
 
+/**
+ * The one place that picks how a write is confirmed: the person is asked when the server can
+ * ask (`approve`), and otherwise the digest handshake runs. Both write paths go through here,
+ * so a rule that must hold before either mode is added once.
+ *
+ * `resendFields` names what the second call of the digest handshake must resend; it defaults to
+ * the generic tool's fields and is ignored when the person is asked.
+ */
+const confirmWrite = async (
+    client: LunoraClient,
+    proposal: ProposedWrite,
+    sensitiveArgs: ReadonlyArray<string>,
+    options: { approve: HumanApproval | undefined; confirmation: WriteConfirmation; resendFields?: ReadonlyArray<string> },
+): Promise<ToolResult | undefined> =>
+    options.approve === undefined
+        ? screenWriteConfirmation(client, proposal, options.confirmation, sensitiveArgs, options.resendFields)
+        : askPersonToApprove(client, proposal, sensitiveArgs, options.approve);
+
 export type { HumanApproval };
-export { askPersonToApprove, CONFIRMATION_TTL_MS, readConfirmation, screenWriteConfirmation, WRITE_CONFIRMATION_PROPERTIES };
+export { CONFIRMATION_TTL_MS, confirmWrite, readConfirmation, WRITE_CONFIRMATION_PROPERTIES };
