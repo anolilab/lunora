@@ -1,3 +1,7 @@
+## @lunora/notify [1.0.0-alpha.124](https://github.com/anolilab/lunora/compare/@lunora/notify@1.0.0-alpha.123...@lunora/notify@1.0.0-alpha.124) (2026-12-21)
+
+- fix(alerts): cancel a timed-out send and report a delivery as one state (#2016)
+
 ## @lunora/notify [1.0.0-alpha.123](https://github.com/anolilab/lunora/compare/@lunora/notify@1.0.0-alpha.122...@lunora/notify@1.0.0-alpha.123) (2026-12-21)
 
 - security: stop masks, export signatures and approval prompts silently not applying (#2011)
