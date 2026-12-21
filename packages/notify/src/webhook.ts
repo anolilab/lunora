@@ -103,7 +103,7 @@ const webhookProvider = (config: WebhookConfig): Provider<unknown, WebhookPayloa
                 const body = serialiseBody(sent.body);
                 // The signature covers the bytes that go out, so a GET or HEAD, which sends none, signs an empty body.
                 const sentBody = bodylessMethods.has(method) ? undefined : body;
-                // An empty secret sends unsigned, as it always has: only the export sink treats it as a configuration error.
+                // An empty secret sends unsigned here; only the export sink treats it as a configuration error.
                 const signature =
                     sent.secret !== undefined && sent.secret !== ""
                         ? { [signatureHeader]: await signWebhookBody(sent.secret, sentBody ?? "", Math.floor(Date.now() / 1000)) }

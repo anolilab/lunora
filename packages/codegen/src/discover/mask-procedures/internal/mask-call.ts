@@ -130,5 +130,4 @@ const hasComputedName = (member: TsNode): boolean => {
     return false;
 };
 
-export type { MaskCallSite };
 export { hasComputedName, isMaskCall, maskCallsInChain, maskCallSites, memberName, strategyOf };
