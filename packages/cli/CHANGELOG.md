@@ -1,3 +1,7 @@
+## @lunora/cli [1.0.0-alpha.555](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.554...@lunora/cli@1.0.0-alpha.555) (2026-12-21)
+
+- perf(cli,config): stop rediscovering project facts in doctor and codegen (#2061)
+
 ## @lunora/cli [1.0.0-alpha.554](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.553...@lunora/cli@1.0.0-alpha.554) (2026-12-21)
 
 - fix(config): refuse an assets directory that is the project root (#2053)
