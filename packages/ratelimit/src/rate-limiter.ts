@@ -4,7 +4,7 @@ import { ipRateLimitKey } from "../../../shared/ip-rate-limit-key";
 import { availableAt, enforcedCapacity, evaluate, retentionMs } from "./algorithms";
 import RateLimitError from "./error";
 import { createMemoryStore } from "./store";
-import type { RateLimitArgs, RateLimitConfig, RateLimitConfigMap, RateLimitStatus, RateLimitStore } from "./types";
+import type { RateLimitArgs, RateLimitConfig, RateLimitConfigMap, RateLimitStatus, RateLimitStore, RateLimitValue } from "./types";
 
 interface RateLimiterOptions<Names extends string> {
     config: RateLimitConfigMap<Names>;
@@ -258,19 +258,12 @@ class RateLimiter<Names extends string = string> {
                 return status;
             }
 
-            if (this.store.setIf === undefined) {
-                // eslint-disable-next-line no-await-in-loop -- returns on the first pass; only `setIf` loops
-                await this.store.set(storageKey, value);
-                // eslint-disable-next-line no-await-in-loop -- returns on the first pass
-                await this.sweep(now);
-
-                return status;
-            }
-
-            // eslint-disable-next-line no-await-in-loop -- see above
-            if (await this.store.setIf(storageKey, value, prior)) {
-                // eslint-disable-next-line no-await-in-loop -- returns on the first pass
-                await this.sweep(now);
+            // eslint-disable-next-line no-await-in-loop -- returns on the first pass; only a lost `setIf` loops
+            if (await this.write(storageKey, value, prior)) {
+                if (this.sweepDue(prior, value)) {
+                    // eslint-disable-next-line no-await-in-loop -- returns on the first pass
+                    await this.sweep(now);
+                }
 
                 return status;
             }
@@ -299,6 +292,29 @@ class RateLimiter<Names extends string = string> {
             // eslint-disable-next-line no-console -- intentional: no injected logger; a skipped sweep only delays eviction
             console.warn("@lunora/ratelimit: the retention sweep failed; the consume still stands", error);
         }
+    }
+
+    /**
+     * Whether a landed write should be followed by a sweep. A create adds a row, so it always sweeps.
+     * An update adds none, so it sweeps only when it moves the row's `ts` into a later retention
+     * period: a hot key then pays the sweep about once per horizon instead of on every consume, and
+     * a limiter that keeps writing still evicts its own expired rows without new keys. That matters
+     * on a shared table, where the durable sweeps read the oldest expired rows before filtering by
+     * owner, so one limiter's unswept rows hold back every other limiter's sweep.
+     */
+    private sweepDue(prior: RateLimitValue | undefined, value: RateLimitValue): boolean {
+        return prior === undefined || Math.floor(prior.ts / this.retention) !== Math.floor(value.ts / this.retention);
+    }
+
+    /** Persist one decided value: `true` when it landed, `false` when `setIf` lost it to another consume. */
+    private async write(storageKey: string, value: RateLimitValue, prior: RateLimitValue | undefined): Promise<boolean> {
+        if (this.store.setIf === undefined) {
+            await this.store.set(storageKey, value);
+
+            return true;
+        }
+
+        return this.store.setIf(storageKey, value, prior);
     }
 
     private normalizeKey(key: string | undefined): string | undefined {

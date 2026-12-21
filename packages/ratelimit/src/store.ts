@@ -158,14 +158,15 @@ const withLosslessKeys = (store: RateLimitStore): RateLimitStore => {
  * SQLite-backed store for durable, per-DO rate-limit state. Persists each
  * `(name, key)` pair as one row so limits survive hibernation and eviction.
  *
- * **Retention:** the limiter calls `sweep` after each write, which deletes up to 32
+ * **Retention:** the limiter calls `sweep` after each write that creates a row, and after an update that
+ * moves its row into a later retention period (see `RateLimitStore.sweep`). Each sweep deletes up to 32
  * rows older than its horizon. The index on `ts` covers only rows with a
  * non-negative `value`, so a reserved debt (never swept) adds nothing to the scan.
  * The table holds the live keys plus the expired ones not yet swept. Limiters may
  * share the table: each sweep deletes only the keys its own limiter owns, so a
  * shorter-window limiter cannot evict a longer-window one's rows. A sweep reads
  * candidates by `ts` before filtering by owner, so a long run of another limiter's
- * expired rows can use up the window for a while.
+ * expired rows can use up the window until that limiter's own sweeps clear them.
  *
  * **Atomicity:** `exec` is synchronous and the limiter does not yield between a
  * synchronous store's read and its write, so one consume's read, decision and
@@ -340,7 +341,7 @@ const isConflict = (error: unknown): boolean => (error as { code?: unknown } | n
  * **Table shape change:** `by_ts` is new. The sweep finds expired rows through it.
  * A table declared without it still works, but each sweep scans every row. Apps
  * that already declared the table add the index. The sweep deletes at most 32
- * expired rows per write; a reserved debt (negative `value`) is never deleted.
+ * expired rows per sweep; a reserved debt (negative `value`) is never deleted.
  * The ORM index cannot be partial, so debts stay in it: many old debts make each
  * sweep read past them. Reserves are rare, so this is accepted.
  *
