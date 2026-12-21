@@ -281,7 +281,7 @@ interface KvStorageLike {
  * type) is accepted without a cast.
  */
 interface SecretStorageLike extends KvStorageLike {
-    list: <T = unknown>(options?: { limit?: number; prefix?: string }) => Promise<Map<string, T>>;
+    list: <T = unknown>(options?: { end?: string; limit?: number; prefix?: string }) => Promise<Map<string, T>>;
     transaction: <T>(closure: (txn: KvStorageLike) => Promise<T>) => Promise<T>;
 }
 
@@ -389,8 +389,7 @@ const createShardKvStore = (storage: KvStorageLike): ShardKvStore => {
  *
  * Records live under {@link SECRET_VALUE_KEY_PREFIX} in the shard's own
  * key-value storage. Keys sort by expiry (a zero-padded `expiresAt` leads the
- * ref), so the sweep in `put` reads the earliest-expiring records first and stops
- * at the first live one in a page.
+ * ref), so the sweep in `put` lists only records already expired, oldest first.
  *
  * `take` runs its read, claimant bind and write inside `storage.transaction`, so
  * two takes cannot both observe the ref unbound. `options.now` exists for the
@@ -399,6 +398,8 @@ const createShardKvStore = (storage: KvStorageLike): ShardKvStore => {
 const createSecretValueStore = (storage: SecretStorageLike, options: { now?: () => number } = {}): SecretValueStore => {
     const now = options.now ?? Date.now;
     const keyOf = (ref: string): string => `${SECRET_VALUE_KEY_PREFIX}${ref}`;
+    // Fixed width so keys sort by expiry; the sweep's `end` bound in `put` depends on it.
+    const expiryPart = (ms: number): string => String(ms).padStart(15, "0");
 
     return {
         discard: async (ref) => {
@@ -414,7 +415,7 @@ const createSecretValueStore = (storage: SecretStorageLike, options: { now?: () 
         put: async (seal, put) => {
             const at = now();
             const expiresAt = at + clampSecretValueTtl(put.ttlMs);
-            const ref = `${String(expiresAt).padStart(15, "0")}.${crypto.randomUUID()}`;
+            const ref = `${expiryPart(expiresAt)}.${crypto.randomUUID()}`;
             const key = keyOf(ref);
             const sealed = await seal(ref);
 
@@ -426,7 +427,14 @@ const createSecretValueStore = (storage: SecretStorageLike, options: { now?: () 
 
             await storage.put(key, { expiresAt, scope: put.scope, value: sealed } satisfies SecretRecord);
 
-            const earliest = await storage.list({ limit: SECRET_VALUE_SWEEP_LIMIT, prefix: SECRET_VALUE_KEY_PREFIX });
+            // `end` is exclusive and refs lead with the zero-padded `expiresAt`, so this reads only records already expired at
+            // `at`: live ones, which would otherwise fill the page, are never read. The `expiresAt` filter below still runs,
+            // so a storage whose `list` ignores `end` removes only expired records too.
+            const earliest = await storage.list({
+                end: keyOf(expiryPart(at + 1)),
+                limit: SECRET_VALUE_SWEEP_LIMIT,
+                prefix: SECRET_VALUE_KEY_PREFIX,
+            });
             const expired = [...earliest].filter(([, record]) => isSecretRecord(record) && record.expiresAt <= at).map(([stored]) => stored);
 
             await Promise.all(expired.map(async (stored) => storage.delete(stored)));
