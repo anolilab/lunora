@@ -9,19 +9,18 @@ import {
     alertTablesExist,
     closeRemovedAlertRules,
     deliverPendingAlerts,
-    evaluateAlerts,
     nextAlertDeliveryAt,
     readAlertDeliveries,
     readAlertStates,
     registerAlertRules,
     requeueParkedAlertDeliveries,
-    setAlertStatus,
 } from "../../src/alerts";
 import {
     countRows,
     createHarness,
     DAY,
     errorRate,
+    evaluate,
     fired,
     HOUR,
     issues,
@@ -30,6 +29,7 @@ import {
     record,
     revisionOf,
     setHarnessFactory,
+    setStatus,
     spy,
     stateRows,
     T0,
@@ -47,7 +47,7 @@ const runAlertOutboxScenarios = (factory: () => SqlHarness): void => {
 
             try {
                 record(sql, T0, 20, 20);
-                evaluateAlerts(sql, [errorRate], T0 + MINUTE);
+                evaluate(sql, [errorRate], T0 + MINUTE);
 
                 const sent: string[] = [];
                 let down = true;
@@ -90,7 +90,7 @@ const runAlertOutboxScenarios = (factory: () => SqlHarness): void => {
 
             try {
                 record(sql, T0, 20, 20);
-                evaluateAlerts(sql, [errorRate], T0 + MINUTE);
+                evaluate(sql, [errorRate], T0 + MINUTE);
 
                 const failing = async (): Promise<void> => {
                     throw new Error("down");
@@ -125,7 +125,7 @@ const runAlertOutboxScenarios = (factory: () => SqlHarness): void => {
 
             try {
                 record(sql, T0, 20, 20);
-                evaluateAlerts(sql, [errorRate], T0 + MINUTE, () => [{ fingerprint: "gone", kind: "chat", name: "ops" }]);
+                evaluate(sql, [errorRate], T0 + MINUTE, () => [{ fingerprint: "gone", kind: "chat", name: "ops" }]);
 
                 const report = await deliverPendingAlerts(sql, () => ALERT_UNDELIVERABLE, T0 + MINUTE);
                 const [row] = readAlertDeliveries(sql);
@@ -152,7 +152,7 @@ const runAlertOutboxScenarios = (factory: () => SqlHarness): void => {
 
             try {
                 record(sql, T0, 20, 20);
-                evaluateAlerts(sql, [errorRate], T0 + MINUTE, () => [{ fingerprint: "f1", kind: "chat", name: "ops" }]);
+                evaluate(sql, [errorRate], T0 + MINUTE, () => [{ fingerprint: "f1", kind: "chat", name: "ops" }]);
 
                 await deliverPendingAlerts(
                     sql,
@@ -295,7 +295,7 @@ const runAlertOutboxScenarios = (factory: () => SqlHarness): void => {
                     return { ...errorRate, name: `errors-${String(index)}`, path };
                 });
 
-                evaluateAlerts(sql, rules, T0 + MINUTE);
+                evaluate(sql, rules, T0 + MINUTE);
 
                 let sends = 0;
 
@@ -331,7 +331,7 @@ const runAlertOutboxScenarios = (factory: () => SqlHarness): void => {
 
             try {
                 record(sql, T0, 20, 20);
-                evaluateAlerts(sql, [errorRate], T0 + MINUTE);
+                evaluate(sql, [errorRate], T0 + MINUTE);
                 await deliverPendingAlerts(
                     sql,
                     () => {
@@ -359,12 +359,12 @@ const runAlertOutboxScenarios = (factory: () => SqlHarness): void => {
                     return { ...errorRate, name: `rule-${String(index)}` };
                 });
 
-                expect(evaluateAlerts(sql, rules, T0 + MINUTE)).toHaveLength(501);
+                expect(evaluate(sql, rules, T0 + MINUTE)).toHaveLength(501);
                 expect(countRows(sql, ALERT_DELIVERIES_TABLE)).toBe(501);
 
                 // Once they are delivered the next firing trims the table back to its retention.
                 sql.exec(`UPDATE "${ALERT_DELIVERIES_TABLE}" SET delivered_at = ?`, T0);
-                evaluateAlerts(sql, [...rules, { ...errorRate, name: "one-more", path: "posts:list" }], T0 + 2 * MINUTE);
+                evaluate(sql, [...rules, { ...errorRate, name: "one-more", path: "posts:list" }], T0 + 2 * MINUTE);
 
                 expect(countRows(sql, ALERT_DELIVERIES_TABLE)).toBe(500);
             } finally {
@@ -383,7 +383,7 @@ const runAlertOutboxScenarios = (factory: () => SqlHarness): void => {
                 expect(nextAlertDeliveryAt(sql)).toBeUndefined();
 
                 record(sql, T0, 20, 20);
-                evaluateAlerts(sql, [errorRate], T0 + MINUTE);
+                evaluate(sql, [errorRate], T0 + MINUTE);
 
                 expect(nextAlertDeliveryAt(sql)).toBe(T0 + MINUTE);
 
@@ -413,7 +413,7 @@ const runAlertOutboxScenarios = (factory: () => SqlHarness): void => {
         /** Both rules fired once; only `errors` was delivered, the firing of `scoped` still waits for its retry. */
         const firedAndPartlyDelivered = async (sql: SqlExec): Promise<void> => {
             record(sql, T0, 20, 20);
-            evaluateAlerts(sql, [errorRate, scoped], T0 + MINUTE);
+            evaluate(sql, [errorRate, scoped], T0 + MINUTE);
             await deliverPendingAlerts(
                 sql,
                 async (firing) => {
@@ -495,7 +495,7 @@ const runAlertOutboxScenarios = (factory: () => SqlHarness): void => {
 
             try {
                 await firedAndPartlyDelivered(sql);
-                setAlertStatus(sql, scoped, "posts:list", revisionOf(sql, scoped.name, "posts:list"), "resolved", T0 + 2 * MINUTE);
+                setStatus(sql, scoped, "posts:list", revisionOf(sql, scoped.name, "posts:list"), "resolved", T0 + 2 * MINUTE);
                 closeRemovedAlertRules(sql, [errorRate], T0 + HOUR);
 
                 // Resolved by a person: not re-labelled `removed`.
@@ -526,7 +526,7 @@ const runAlertOutboxScenarios = (factory: () => SqlHarness): void => {
             try {
                 logError(sql, T0 - HOUR, "old failure");
                 registerAlertRules(sql, [issues], T0);
-                evaluateAlerts(sql, [issues], T0 + MINUTE);
+                evaluate(sql, [issues], T0 + MINUTE);
 
                 expect(stateRows(sql)).toBe(1);
 
@@ -546,7 +546,7 @@ const runAlertOutboxScenarios = (factory: () => SqlHarness): void => {
 
             try {
                 record(sql, T0, 20, 20);
-                evaluateAlerts(sql, [errorRate], T0 + MINUTE);
+                evaluate(sql, [errorRate], T0 + MINUTE);
                 closeRemovedAlertRules(sql, [], T0 + 2 * MINUTE);
 
                 expect(readAlertStates(sql)[0]?.status).toBe("removed");
@@ -555,7 +555,7 @@ const runAlertOutboxScenarios = (factory: () => SqlHarness): void => {
 
                 expect(readAlertStates(sql)).toStrictEqual([]);
                 // Still breached, and a `removed` row left behind would have silenced it for the whole breach.
-                expect(fired(evaluateAlerts(sql, [errorRate], T0 + 4 * MINUTE))).toStrictEqual(["errors:breach"]);
+                expect(fired(evaluate(sql, [errorRate], T0 + 4 * MINUTE))).toStrictEqual(["errors:breach"]);
             } finally {
                 close();
             }

@@ -55,7 +55,6 @@ import {
     MetricBuffer,
     NO_SENSITIVE_SCOPE,
     parseLogArgs,
-    readAlertStates,
     readErrorIssues,
     readFunctionMetricBuckets,
     readFunctionMetricIndexHits,
@@ -13082,38 +13081,26 @@ abstract class ShardDO {
         // One boundary for both writes: an incident moved without the Issue it triages (or the reverse) is never persisted,
         // because the evaluator reads the Issue's state to decide whether the next error is a regression. An admin request
         // is no part of a dispatch's call chain, so it queues behind a mutation that is mid-transaction rather than failing as nested.
-        // The answer is read inside it too: after the commit another writer may have moved the incident again, and a read then
-        // runs outside the gate, which a node host refuses while a transaction is open.
-        const { state, written } = await this.runLocalTransaction(
-            () => {
-                const result = setAlertStatus(sql, rule, subject, revision, status, Date.now(), updatedBy);
+        // The answer is the write's own, not a read after the commit: another writer may have moved the incident again by then,
+        // and a read then runs outside the gate, which a node host refuses while a transaction is open.
+        const written = await this.runLocalTransaction(() => setAlertStatus(sql, rule, subject, revision, status, Date.now(), updatedBy), {
+            independent: true,
+        });
 
-                return {
-                    state:
-                        result === "updated"
-                            ? readAlertStates(sql).find((candidate) => candidate.ruleName === ruleName && candidate.subject === subject)
-                            : undefined,
-                    written: result,
-                };
-            },
-            { independent: true },
-        );
-
-        if (written === "stale") {
+        if (written.kind === "stale") {
             throw new LunoraError(
                 "CONFLICT",
                 `setAlertState: the incident of rule "${ruleName}" for "${subject}" changed since it was read; reload and decide again`,
             );
         }
 
-        if (state === undefined) {
+        if (written.kind === "missing") {
             throw new LunoraError("NOT_FOUND", `setAlertState: rule "${ruleName}" has no notified incident for "${subject}"`);
         }
 
         this.recordChangedTable(ALERT_STATE_TABLE);
 
-        // Only a resolve or a reopen writes the Issue's triage state; an acknowledge leaves it alone.
-        if (rule.kind === "issue" && status !== "acked") {
+        if (written.issueTouched) {
             this.recordChangedTable(ISSUE_STATE_TABLE);
         }
 
@@ -13121,7 +13108,7 @@ abstract class ShardDO {
 
         this.recordAudit(args, "setAlertState", { detail: { rule: ruleName, status, subject } });
 
-        return adminResponse({ state });
+        return adminResponse({ state: written.state });
     }
 
     /**

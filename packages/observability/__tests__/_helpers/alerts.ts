@@ -1,7 +1,7 @@
 import type { SqlExec } from "@lunora/shard-engine";
 
-import type { AlertFiring, ErrorRateAlertRule, IssueAlertRule, LatencyAlertRule } from "../../src/alerts";
-import { ALERT_STATE_TABLE, readAlertStates } from "../../src/alerts";
+import type { AlertFiring, AlertFiringChannel, AlertRule, AlertStatusWrite, ErrorRateAlertRule, IssueAlertRule, LatencyAlertRule } from "../../src/alerts";
+import { ALERT_STATE_TABLE, evaluateAlerts, readAlertStates, setAlertStatus } from "../../src/alerts";
 import { recordFunctionMetric } from "../../src/function-metrics";
 import { appendRequestLogRows, buildRequestLogRow } from "../../src/request-log";
 import type { SqlHarness } from "./sql-harness";
@@ -79,6 +79,13 @@ const countRows = (sql: SqlExec, table: string): number => sql.exec<{ n: number 
 
 const stateRows = (sql: SqlExec): number => countRows(sql, ALERT_STATE_TABLE);
 
+/** The firings one evaluation queued, which is what most scenarios assert on; `evaluateAlerts` also says whether it changed anything. */
+const evaluate = (sql: SqlExec, rules: ReadonlyArray<AlertRule>, now: number, route?: (rule: AlertRule) => ReadonlyArray<AlertFiringChannel>): AlertFiring[] =>
+    evaluateAlerts(sql, rules, now, route).firings;
+
+/** What a decision on an incident came to (`updated`, `stale` or `missing`), without the state an update carries. */
+const setStatus = (...parameters: Parameters<typeof setAlertStatus>): AlertStatusWrite["kind"] => setAlertStatus(...parameters).kind;
+
 const fired = (firings: AlertFiring[]): string[] => firings.map((firing) => `${firing.ruleName}:${firing.reason}`);
 
 /** The revision of an incident as a reader sees it (its `updatedAt`), which is what a write has to name; `0` for one nobody has read. */
@@ -90,6 +97,7 @@ export {
     createHarness,
     DAY,
     errorRate,
+    evaluate,
     fired,
     HOUR,
     issues,
@@ -100,6 +108,7 @@ export {
     record,
     revisionOf,
     setHarnessFactory,
+    setStatus,
     spy,
     stateRows,
     T0,

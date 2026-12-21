@@ -19,7 +19,6 @@ import {
     deliverPendingAlerts,
     evaluateAlerts,
     nextAlertDeliveryAt,
-    readAlertStates,
     registerAlertRules,
 } from "@lunora/observability";
 import type { SqlExec } from "@lunora/shard-engine";
@@ -393,11 +392,8 @@ class AlertsRunner {
             this.register();
         }
 
-        const before = JSON.stringify(readAlertStates(sql));
-        const fired = evaluateAlerts(sql, rules, now, (rule) => this.routeOf(rule)).length > 0;
-
-        // An incident that cleared fires nothing, yet the Alerts view still shows it as firing.
-        if (fired || JSON.stringify(readAlertStates(sql)) !== before) {
+        // An incident that cleared fires nothing, yet the Alerts view still shows it as firing: the evaluation says so itself.
+        if (evaluateAlerts(sql, rules, now, (rule) => this.routeOf(rule)).changed) {
             this.host.changed();
         }
     }

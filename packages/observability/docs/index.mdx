@@ -125,7 +125,7 @@ Read the error issues that the request log groups by fingerprint.
 
 ### `evaluateAlerts(sql, rules, now, route?)` and `deliverPendingAlerts(sql, send, now)`
 
-**Type:** `(sql: SqlExec, rules: ReadonlyArray<AlertRule>, now: number, route?: (rule: AlertRule) => ReadonlyArray<AlertFiringChannel>) => AlertFiring[]`
+**Type:** `(sql: SqlExec, rules: ReadonlyArray<AlertRule>, now: number, route?: (rule: AlertRule) => ReadonlyArray<AlertFiringChannel>) => { changed: boolean; firings: AlertFiring[] }`
 
 Alert rules over data the shard already records. An app declares them with
 `defineAlerts` (below) and the shard runs these functions on its background alarm,
@@ -133,7 +133,10 @@ delivering through `ctx.notify`; see [Alerts](/docs/concepts/observability#alert
 `validateAlertRules` checks the list when it loads, and `evaluateAlerts` never runs
 on a request. It is a plain read of error issues, the minute buckets behind function
 metrics and the request log, and with no rules it runs no SQL. Each firing is
-written to a durable outbox and returned.
+written to a durable outbox and returned in `firings`. `changed` says whether
+anything a reader of the incidents sees was written, which a clear or a forgotten
+incident does without firing anything; an Issue recorded silently at a baseline is not
+one.
 
 There are three rule kinds, each with a `name` and a `severity`
 (`low | medium | high | critical`):
@@ -162,8 +165,10 @@ had resolved the incident. `setAlertStatus` acknowledges,
 resolves or reopens an incident; for an `issue` rule it also changes the issue's
 triage state, so a later error regresses it and fires again. A decision names the
 incident's `updatedAt` as it was read (its revision); an incident that changed since
-answers `stale` and changes nothing, so a decision taken on an old state never lands on a
-newer one under the same rule and subject.
+answers `{ kind: "stale" }` and changes nothing, so a decision taken on an old state never lands on a
+newer one under the same rule and subject. An incident the rule never notified answers
+`{ kind: "missing" }`; a write answers `{ kind: "updated", state, issueTouched }`, the incident as it now
+reads and whether the issue's triage state moved with it.
 
 Whether an error is a regression is decided by the Issue's stored resolve time (`resolvedAt`
 on `IssueState`, the `resolved_at` column of `__lunora_issue_state__`), not by `updatedAt`: an
