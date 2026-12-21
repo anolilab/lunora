@@ -2,10 +2,20 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { runCli } from "../../src/cli";
+import { runMcpServe } from "../../src/commands/mcp/serve";
 import { EXIT_CODE } from "../../src/util/exit-code";
+
+// `serve` blocks on a stdio transport, so the wiring tests read the options it was handed instead of starting it.
+vi.mock(import("../../src/commands/mcp/serve"), () => {
+    return {
+        runMcpServe: vi.fn<typeof runMcpServe>(async () => {
+            return { code: 0, deployment: undefined };
+        }),
+    };
+});
 
 let workdir: string;
 
@@ -41,6 +51,21 @@ describe("lunora mcp command wiring", () => {
 
     afterEach(() => {
         rmSync(workdir, { force: true, recursive: true });
+    });
+
+    it("hands `--digest-writes` to the server, and only when it is passed", async () => {
+        expect.assertions(3);
+
+        const serve = vi.mocked(runMcpServe);
+
+        serve.mockClear();
+
+        await runMcp(["mcp", "serve", "--allow-writes", "--digest-writes"]);
+        await runMcp(["mcp", "serve", "--allow-writes"]);
+
+        expect(serve).toHaveBeenCalledTimes(2);
+        expect(serve.mock.calls[0]?.[0].digestWrites).toBe(true);
+        expect(serve.mock.calls[1]?.[0].digestWrites).toBe(false);
     });
 
     it("registers `mcp` as a command", async () => {

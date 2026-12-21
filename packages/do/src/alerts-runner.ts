@@ -106,15 +106,18 @@ interface AlertsRunnerHost {
 }
 
 /**
- * Settle with `work`, or reject once `ms` have passed and run `onTimeout`, which is where the caller cancels the request: a
- * request left running could land after the retry has sent the alert again, and a chat sink has no
- * idempotency key to tell the two apart. Work that ignores the cancel runs on; its late failure is no one's to report.
+ * Settle with the work `start` begins, or reject once `ms` have passed and abort the signal it was given: a request left
+ * running could land after the retry has sent the alert again, and a chat sink has no idempotency key to tell the two
+ * apart. Work that ignores the abort runs on; its late failure is no one's to report.
  */
-const withTimeout = async <Result>(host: AlertsRunnerHost, work: Promise<Result>, ms: number, what: string, onTimeout: () => void): Promise<Result> => {
-    let cancel: () => void = () => {};
+const withTimeout = async <Result>(host: AlertsRunnerHost, start: (signal: AbortSignal) => Promise<Result>, ms: number, what: string): Promise<Result> => {
+    // One per send: aborting it cancels only the request that ran out of time, never a sibling channel's.
+    const cancel = new AbortController();
+    const work = start(cancel.signal);
+    let stopTimer: () => void = () => {};
     const timedOut = new Promise<never>((_resolve, reject) => {
-        cancel = host.startTimer(ms, () => {
-            onTimeout();
+        stopTimer = host.startTimer(ms, () => {
+            cancel.abort();
             reject(new Error(`${what} timed out after ${String(ms)} ms`));
         });
     });
@@ -124,7 +127,7 @@ const withTimeout = async <Result>(host: AlertsRunnerHost, work: Promise<Result>
     try {
         return await Promise.race([work, timedOut]);
     } finally {
-        cancel();
+        stopTimer();
     }
 };
 
@@ -502,13 +505,13 @@ class AlertsRunner {
 
         const outcomes = await Promise.all(
             targets.map(async ({ channel, name }) => {
-                // One per send: aborting it cancels only the request that ran out of time, never a sibling channel's.
-                const cancel = new AbortController();
-
                 try {
-                    await withTimeout(this.host, sendThrough(notify, channel, firing, name, shard, cancel.signal), ALERTS_SEND_TIMEOUT_MS, "the send", () => {
-                        cancel.abort();
-                    });
+                    await withTimeout(
+                        this.host,
+                        async (signal) => sendThrough(notify, channel, firing, name, shard, signal),
+                        ALERTS_SEND_TIMEOUT_MS,
+                        "the send",
+                    );
 
                     return undefined;
                 } catch (error) {

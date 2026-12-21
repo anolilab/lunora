@@ -481,10 +481,24 @@ class FetchStub {
 
     public dohLookups: string[] = [];
 
+    private waiters: { count: number; resolve: () => void }[] = [];
+
     public reset(): void {
         this.dns = {};
         this.calls = [];
         this.dohLookups = [];
+        this.waiters = [];
+    }
+
+    /** Settles once the handler has been reached `count` times: the milestone a test waits on instead of polling `calls`. */
+    public async reached(count: number): Promise<void> {
+        if (this.calls.length >= count) {
+            return;
+        }
+
+        await new Promise<void>((resolve) => {
+            this.waiters.push({ count, resolve });
+        });
     }
 
     public readonly stubFetch = (handler: Handler = () => new Response("ok")): void => {
@@ -512,6 +526,12 @@ class FetchStub {
             };
 
             this.calls.push(call);
+
+            for (const waiter of this.waiters.filter((entry) => this.calls.length >= entry.count)) {
+                waiter.resolve();
+            }
+
+            this.waiters = this.waiters.filter((entry) => this.calls.length < entry.count);
 
             return handler(call);
         });

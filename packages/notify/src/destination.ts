@@ -245,23 +245,24 @@ const settle = (response: Response, body: string, host: string, onFailure?: (res
 const cancelledByCaller = (): DestinationError =>
     new DestinationError("rejected", "@lunora/notify: the request to the destination was cancelled by the caller");
 
+// Read at each check rather than once: the caller's signal can abort during the lookup or the request, so a value
+// read earlier would let the later checks be narrowed away.
+const callerAborted = (request: GuardedRequest): boolean => request.signal?.aborted === true;
+
 /**
  * The destination guard, except that a send the caller already gave up on reads as cancelled. The validation can
  * fail on its own (its lookup is a network call), and that failure is not a verdict on the destination: reported as an
  * outage it would be retried and would count against the destination's circuit.
  */
 const assertUnlessCancelled = async (request: GuardedRequest, policy: DestinationPolicy): Promise<URL> => {
-    // A function, so the check in the `catch` is not narrowed by the one before the `try`: the signal can abort during the lookup.
-    const callerAborted = (): boolean => request.signal?.aborted === true;
-
-    if (callerAborted()) {
+    if (callerAborted(request)) {
         throw cancelledByCaller();
     }
 
     try {
         return await assertDestination(request.url, policy);
     } catch (error) {
-        if (callerAborted() && error instanceof DestinationError && error.reason === "unavailable") {
+        if (callerAborted(request) && error instanceof DestinationError && error.reason === "unavailable") {
             throw cancelledByCaller();
         }
 
@@ -281,9 +282,6 @@ const assertUnlessCancelled = async (request: GuardedRequest, policy: Destinatio
  */
 const guardedRequest = async (request: GuardedRequest, onFailure?: (response: GuardedResponse) => DestinationError | undefined): Promise<GuardedResponse> => {
     const policy = request.policy ?? {};
-    const cancelled = cancelledByCaller;
-    // A function, so the checks below are not narrowed by the first one: the signal can abort during the request.
-    const callerAborted = (): boolean => request.signal?.aborted === true;
     const url = await assertUnlessCancelled(request, policy);
     const host = normalizeHost(url.hostname);
 
@@ -296,8 +294,8 @@ const guardedRequest = async (request: GuardedRequest, onFailure?: (response: Gu
         throw new DestinationError("rejected", `@lunora/notify: the request headers for destination host "${host}" are not valid`);
     }
 
-    if (callerAborted()) {
-        throw cancelled();
+    if (callerAborted(request)) {
+        throw cancelledByCaller();
     }
 
     const deadline = abortDeadline(request.signal, policy.timeoutMs ?? DEFAULT_TIMEOUT_MS, () => new DOMException("timed out", "TimeoutError"));
@@ -314,8 +312,8 @@ const guardedRequest = async (request: GuardedRequest, onFailure?: (response: Gu
                 signal: deadline.signal,
             });
         } catch (error) {
-            if (callerAborted()) {
-                throw cancelled();
+            if (callerAborted(request)) {
+                throw cancelledByCaller();
             }
 
             // The cause is not forwarded: a fetch error can quote the URL, which is a credential.
@@ -332,8 +330,8 @@ const guardedRequest = async (request: GuardedRequest, onFailure?: (response: Gu
             // The status is already known. A 2xx whose body was cut off was still accepted, and failing it here would
             // make the retry middleware send the same message again; a failure status is classified as usual.
             // A failure status read short because the caller gave up is the caller's decision, not the destination's outage.
-            if (callerAborted() && (response.status < 200 || response.status >= 300)) {
-                throw cancelled();
+            if (callerAborted(request) && (response.status < 200 || response.status >= 300)) {
+                throw cancelledByCaller();
             }
         }
 

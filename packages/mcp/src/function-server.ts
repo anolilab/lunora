@@ -401,8 +401,6 @@ const clientFor = (options: FunctionMcpServerOptions): { acquire: () => Promise<
         }
     };
 
-    let clientModule: Promise<typeof import("@lunora/client")> | undefined;
-
     const acquire = async (): Promise<ClientLease | undefined> => {
         const url = typeof options.url === "function" ? options.url() : options.url;
 
@@ -415,9 +413,7 @@ const clientFor = (options: FunctionMcpServerOptions): { acquire: () => Promise<
 
         // Loaded on the first call, not at module scope, so a Worker that mounts this server keeps the client out of
         // its startup graph. Everything below the await is synchronous, so two first calls cannot each build one.
-        clientModule ??= import("@lunora/client");
-
-        const { LunoraClient: Client } = await clientModule;
+        const { LunoraClient: Client } = await import("@lunora/client");
 
         if (current?.url !== url) {
             retireCurrent();

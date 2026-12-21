@@ -1,7 +1,7 @@
 import type { FunctionDescriptor } from "@lunora/client";
 import type { LunoraAdminClient } from "@lunora/client/admin";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createAuthedMcpFetchHandler } from "../src/authed-http";
 import { createToolServer } from "../src/compose";
@@ -48,6 +48,11 @@ const textOf = async (response: Response): Promise<string> =>
     ((await response.json()) as { result: { content: { text: string }[] } }).result.content[0]?.text ?? "";
 
 describe("a stateless transport never elicits", () => {
+    // The prototype spies below are shared by every server the file builds; leaving them in place would colour the next test.
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
     it("on the tool server built by createLunoraMcpServer", async () => {
         expect.assertions(3);
 
