@@ -6391,7 +6391,7 @@ abstract class ShardDO {
      * Replay a batch of CDC changes into this shard (point-in-time recovery).
      * Schema-aware — it builds a `createShardCtxDb` writer — so the base class
      * can't implement it; the codegen-generated subclass overrides this to call
-     * `applyCdcChanges(writer, args.changes)`.
+     * `applyCdcChanges(writer, args.changes, schema)`.
      */
     // eslint-disable-next-line class-methods-use-this -- base-class override hook: the codegen subclass overrides this and uses `this` to build a schema-aware writer
     protected runShardApplyCdc(_args: RunShardApplyCdcArgs): Promise<RunShardApplyCdcResult> {

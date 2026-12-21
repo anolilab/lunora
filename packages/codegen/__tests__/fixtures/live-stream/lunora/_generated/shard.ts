@@ -983,7 +983,7 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
 
             const writer = this.adminWriter(undefined, undefined, { replay: args.replay === true });
 
-            await applyCdcChanges(writer, args.changes);
+            await applyCdcChanges(writer, args.changes, schema as unknown as SchemaLike);
 
             return { applied: args.changes.length };
         }

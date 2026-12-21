@@ -4217,7 +4217,7 @@ const applicationRowChanges: (sql: SqlExec) => number;
 ### `applyCdcChanges` (const)
 
 ```ts
-const applyCdcChanges: (writer: DatabaseWriterLike, changes: ReadonlyArray<CdcChange>) => Promise<void>;
+const applyCdcChanges: (writer: DatabaseWriterLike, changes: ReadonlyArray<CdcChange>, schema?: SchemaLike) => Promise<void>;
 ```
 
 ### `applyInsertDefaults` (const)

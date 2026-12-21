@@ -3,56 +3,8 @@ import { DatabaseSync } from "node:sqlite";
 import type { SchemaLike } from "@lunora/shard-engine";
 import { describe, expect, it } from "vitest";
 
-import type { D1DatabaseLike, D1PreparedStatementLike } from "../src/d1-client";
 import { applySqlMigrationFiles } from "../src/sql-file-migrations";
-
-/**
- * A {@link D1DatabaseLike} over a real `node:sqlite` connection, so the statements run through SQLite itself. `beforeBatch`
- * runs first on every batch, so a test can make a concurrent write, or a failure, land between the plan and the batch.
- */
-const createSqliteDatabase = (sqlite: DatabaseSync, beforeBatch: () => void = () => {}): D1DatabaseLike => {
-    const prepare = (sql: string): D1PreparedStatementLike => {
-        let bound: unknown[] = [];
-        const stmt: D1PreparedStatementLike = {
-            all: async () => {
-                return { results: sqlite.prepare(sql).all(...(bound as never[])) as never[], success: true };
-            },
-            bind: (...values) => {
-                bound = values;
-
-                return stmt;
-            },
-            first: async () => null,
-            raw: async () => [],
-            run: async () => {
-                sqlite.prepare(sql).all(...(bound as never[]));
-
-                return { success: true };
-            },
-        };
-
-        return stmt;
-    };
-
-    return {
-        batch: async (stmts: D1PreparedStatementLike[]) => {
-            beforeBatch();
-
-            const results = [];
-
-            for (const stmt of stmts) {
-                // eslint-disable-next-line no-await-in-loop -- D1 batches run their statements in order
-                results.push(await stmt.run());
-            }
-
-            return results;
-        },
-        prepare,
-        withSession: () => {
-            return { getBookmark: () => null, prepare };
-        },
-    };
-};
+import createSqliteDatabase from "./_helpers/sqlite-d1-database";
 
 const tables = (sqlite: DatabaseSync): string[] =>
     (sqlite.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all() as { name: string }[]).map((row) => row.name);
@@ -1291,6 +1243,86 @@ INSERT INTO posts (id) VALUES (1);`;
         // The first file's skipped rename must not make the second file's catalog read look stale.
         expect(plan.files.map((file) => file.statements)).toEqual([[], []]);
         expect(plan.files.map((file) => file.skipped.length)).toEqual([1, 1]);
+
+        sqlite.close();
+    });
+
+    it("skips a worker-done RENAME that follows a change to an unrelated table in the same file, and a second apply is a no-op", async () => {
+        expect.assertions(5);
+
+        const sqlite = new DatabaseSync(":memory:");
+        const database = createSqliteDatabase(sqlite);
+        const file = `-- lunora:allow-destructive\nALTER TABLE "orders" DROP COLUMN "legacy";\n-- lunora:allow-destructive\nALTER TABLE "emails" RENAME COLUMN "subject" TO "title";`;
+
+        await applySqlMigrationFiles(database, [{ name: "create.sql", sql: CREATE_FILE }]);
+        sqlite.exec(`CREATE TABLE "orders" ("_id" TEXT PRIMARY KEY, "legacy" TEXT)`);
+        // The worker renames a declared column on first use, before this file is applied.
+        sqlite.exec(`ALTER TABLE "emails" RENAME COLUMN "subject" TO "title"`);
+
+        const first = await applySqlMigrationFiles(database, [{ name: "rename.sql", sql: file }], { confirmDestructive: true });
+
+        expect(first.files[0]?.state).toBe("ran");
+        expect(first.files[0]?.skipped).toEqual([`-- lunora:allow-destructive\nALTER TABLE "emails" RENAME COLUMN "subject" TO "title"`]);
+        expect(trackedNames(sqlite)).toContain("rename.sql");
+
+        const second = await applySqlMigrationFiles(database, [{ name: "rename.sql", sql: file }], { confirmDestructive: true });
+
+        expect(second.files[0]?.state).toBe("applied");
+        expect(
+            sqlite
+                .prepare(`PRAGMA table_info("orders")`)
+                .all()
+                .map((row) => row["name"]),
+        ).toEqual(["_id"]);
+
+        sqlite.close();
+    });
+
+    it("skips a worker-done table RENAME that follows an unrelated table being created", async () => {
+        expect.assertions(2);
+
+        const sqlite = new DatabaseSync(":memory:");
+        const database = createSqliteDatabase(sqlite);
+        const file = `CREATE TABLE "audit" ("_id" TEXT PRIMARY KEY);\n-- lunora:allow-destructive\nALTER TABLE "emails" RENAME TO "messages";`;
+
+        await applySqlMigrationFiles(database, [{ name: "create.sql", sql: CREATE_FILE }]);
+        sqlite.exec(`ALTER TABLE "emails" RENAME TO "messages"`);
+
+        const result = await applySqlMigrationFiles(database, [{ name: "rename.sql", sql: file }], { confirmDestructive: true });
+
+        expect(result.files[0]?.skipped).toEqual([`-- lunora:allow-destructive\nALTER TABLE "emails" RENAME TO "messages"`]);
+        expect(tables(sqlite)).toEqual(expect.arrayContaining(["audit", "messages"]));
+
+        sqlite.close();
+    });
+
+    it("still runs a RENAME that finishes a table rebuild earlier in the file", async () => {
+        expect.assertions(3);
+
+        const sqlite = new DatabaseSync(":memory:");
+        const database = createSqliteDatabase(sqlite);
+        const file = [
+            `CREATE TABLE "emails__rebuild" ("_id" TEXT PRIMARY KEY, "title" TEXT);`,
+            `INSERT INTO "emails__rebuild" ("_id", "title") SELECT "_id", "subject" FROM "emails";`,
+            `-- lunora:allow-destructive\nDROP TABLE "emails";`,
+            `-- lunora:allow-destructive\nALTER TABLE "emails__rebuild" RENAME TO "emails";`,
+        ].join("\n");
+
+        await applySqlMigrationFiles(database, [{ name: "create.sql", sql: CREATE_FILE }]);
+        sqlite.prepare(`INSERT INTO "emails" ("_id", "subject") VALUES ('e1', 'hello')`).run();
+
+        const result = await applySqlMigrationFiles(database, [{ name: "rebuild.sql", sql: file }], { confirmDestructive: true });
+
+        expect(result.files[0]?.skipped).toEqual([]);
+        expect(tables(sqlite)).not.toContain("emails__rebuild");
+        expect(
+            sqlite
+                .prepare(`SELECT "title" FROM "emails"`)
+                .all()
+                .map((row) => {
+                    return { ...row };
+                }),
+        ).toEqual([{ title: "hello" }]);
 
         sqlite.close();
     });

@@ -35,7 +35,7 @@ import { migrateRelayShapes } from "./ctx-db-relay-shapes";
 import { migrateScheduleOutbox } from "./ctx-db-schedule-outbox";
 import { migrateSearchState } from "./ctx-db-search-state";
 import { migrateShapePokeCursor } from "./ctx-db-shape-poke-cursor";
-import { applyShardRenames } from "./declared-renames";
+import applyShardRenames from "./declared-renames";
 import { runAll, runDrizzle } from "./do-exec";
 import { BY_CREATION_INDEX_SUFFIX, DOC_COLUMN, geoTableName, INDEX_LEDGER_TABLE, isFtsAvailable, tableColumns, TTL_INDEX_SUFFIX } from "./do-sql";
 import { AGG_COUNT, AGG_KEY, AGG_VALUE, createIndexSql, jsonPathSql } from "./do-sql-drizzle";

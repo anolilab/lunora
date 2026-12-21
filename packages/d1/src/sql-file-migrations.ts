@@ -57,6 +57,9 @@ const TABLE_CHANGE_RE = new RegExp(
     "iu",
 );
 
+/** `CREATE TABLE IF NOT EXISTS`, which creates the table only where it is absent. */
+const CREATE_IF_NOT_EXISTS_RE = new RegExp(String.raw`^CREATE${GAP}TABLE${GAP}IF${GAP}NOT${GAP}EXISTS${GAP}${SCHEMA_PREFIX}(${IDENTIFIER})`, "iu");
+
 /**
  * Row-writing statements. Replaying one over rows written since it first ran changes data a second time. A leading
  * `WITH` counts as one: its common table expression can wrap any of these, and finding the operation after it would
@@ -316,6 +319,22 @@ const isAdditiveStatement = (scan: ReturnType<typeof scanStatement>): boolean =>
     return CREATE_TABLE_CODE_RE.test(scan.code);
 };
 
+/** A `RENAME` statement: of a column (`table`, `from`, `to`) or of a table (`from`, `to`). */
+type RenameStatement = { from: string; kind: "column"; table: string; to: string } | { from: string; kind: "table"; to: string };
+
+const renameOf = (statementText: string): RenameStatement | undefined => {
+    const body = bodyOf(statementText);
+    const column = RENAME_COLUMN_RE.exec(body);
+
+    if (column !== null) {
+        return { from: unquoteIdentifier(column[2] ?? ""), kind: "column", table: unquoteIdentifier(column[1] ?? ""), to: unquoteIdentifier(column[3] ?? "") };
+    }
+
+    const renamed = RENAME_TABLE_RE.exec(body);
+
+    return renamed === null ? undefined : { from: unquoteIdentifier(renamed[1] ?? ""), kind: "table", to: unquoteIdentifier(renamed[2] ?? "") };
+};
+
 /** Records the table a statement creates, drops or renames, so a later ADD COLUMN on it is not skipped from a stale catalog. */
 const rememberChangedTable = (statementText: string, changed: Set<string>): void => {
     const table = changedTable(statementText);
@@ -336,6 +355,21 @@ const writesRows = (statementText: string): boolean => {
 const replaysData = (statementText: string, isDestructive: boolean): boolean => isDestructive || writesRows(statementText);
 
 /**
+ * What the statements of this run that WILL EXECUTE change, as folded names: `tables` that are created, dropped or renamed
+ * (both names of a rename), and `columns` (`table NUL column`) that are added, dropped or renamed (both names). A statement
+ * the planner skips changes nothing and is not recorded, which is what keeps an observation of a column the database
+ * already has apart from a change.
+ */
+interface ScheduledChanges {
+    columns: Set<string>;
+    /** Tables named by a `CREATE TABLE IF NOT EXISTS`, which creates one only where it is absent. */
+    created: Set<string>;
+    tables: Set<string>;
+}
+
+const columnKey = (table: string, column: string): string => `${foldIdentifier(table)}\u0000${foldIdentifier(column)}`;
+
+/**
  * What the pending files planned before a file in the same run leave the catalog as. A dry run plans every file against the
  * catalog it has now, while apply replans each file after the ones before it ran. So a later `ADD COLUMN` could be reported
  * as skipped when apply runs it, or the reverse. `present` holds the columns those files added or dropped, keyed by folded
@@ -343,11 +377,13 @@ const replaysData = (statementText: string, isDestructive: boolean): boolean => 
  */
 interface RunSchema {
     present: Map<string, Map<string, boolean>>;
+    /** The tables and columns the statements this run will execute change; see {@link ScheduledChanges}. */
+    scheduled: ScheduledChanges;
     stale: Set<string>;
 }
 
 const emptyRunSchema = (): RunSchema => {
-    return { present: new Map(), stale: new Set() };
+    return { present: new Map(), scheduled: { columns: new Set(), created: new Set(), tables: new Set() }, stale: new Set() };
 };
 
 const DROP_COLUMN_RE = new RegExp(String.raw`^ALTER${GAP}TABLE${GAP}${SCHEMA_PREFIX}(${IDENTIFIER})${GAP}DROP${GAP}(?:COLUMN${GAP})?(${IDENTIFIER})`, "iu");
@@ -393,38 +429,103 @@ const tableExists = async (client: D1Client, table: string): Promise<boolean> =>
  * touches it (the schema's `.renamedFrom()`), so a file applied after that finds nothing left to rename. Read from the
  * catalog, never guessed: the statement is skipped only when the old name is gone AND the new one is there.
  */
-const isRenameAlreadyDone = async (client: D1Client, statementText: string): Promise<boolean> => {
-    const body = bodyOf(statementText);
-    const column = RENAME_COLUMN_RE.exec(body);
-
-    if (column !== null) {
-        const table = unquoteIdentifier(column[1] ?? "");
-
-        return (
-            (await columnExists(client, table, unquoteIdentifier(column[3] ?? ""))) && !(await columnExists(client, table, unquoteIdentifier(column[2] ?? "")))
-        );
+const isRenameAlreadyDone = async (client: D1Client, rename: RenameStatement): Promise<boolean> => {
+    if (rename.kind === "column") {
+        return (await columnExists(client, rename.table, rename.to)) && !(await columnExists(client, rename.table, rename.from));
     }
 
-    const renamed = RENAME_TABLE_RE.exec(body);
+    return (await tableExists(client, rename.to)) && !(await tableExists(client, rename.from));
+};
 
-    if (renamed === null) {
-        return false;
+/**
+ * Whether a rename of a column or table the worker may already have performed is skipped, run, or refused with its file.
+ *
+ * The catalog is read once, before the batch runs, so what it shows only holds where nothing earlier in the run changes it.
+ * A rename reads two facts: for a column rename of `t.old` to `t.new`, that `t.new` exists and `t.old` does not; for a table
+ * rename of `old` to `new`, that `new` exists and `old` does not. Over (old there?, new there?) and "an earlier statement
+ * that RUNS changes one of those facts?" the rule is:
+ *
+ * - old gone, new there, nothing changed it: skip. The rename already happened.
+ * - old there, new gone, nothing changed it: run. It is pending.
+ * - old and new both there, or both gone, nothing changed it: run, and the batch refuses it (occupied destination, missing
+ * source), rolling the file back with its tracking row.
+ * - an earlier statement that runs changed one of the facts, in any of the four states: run, since the catalog cannot vouch
+ * for what the batch has not yet done. It refuses the same way unless the file itself makes the rename possible, as the
+ * rebuild recipe does.
+ *
+ * So a file is never recorded as applied with a rename left out, and a completed rename is never run again for a change
+ * that does not touch it. What changes a fact: for a column rename, a table-level change to `t` or a change to the column
+ * `old` or `new`; for a table rename, a table-level change to `old` or `new`, or a `CREATE TABLE IF NOT EXISTS` of `old`
+ * (which, with `old` gone, creates it). Another column, a column added to a destination table, a conditional create of a table
+ * that is there, and any statement the planner skips change none. A file with no recorded migration before it is refused
+ * before any of this when a statement would run, which happens later in `applySqlMigrationFiles`.
+ */
+const renameIsSkipped = async (client: D1Client, rename: RenameStatement, scheduled: ScheduledChanges): Promise<boolean> => {
+    const changed =
+        rename.kind === "column"
+            ? scheduled.tables.has(foldIdentifier(rename.table)) ||
+              scheduled.columns.has(columnKey(rename.table, rename.from)) ||
+              scheduled.columns.has(columnKey(rename.table, rename.to))
+            : scheduled.tables.has(foldIdentifier(rename.from)) ||
+              scheduled.tables.has(foldIdentifier(rename.to)) ||
+              scheduled.created.has(foldIdentifier(rename.from));
+
+    return !changed && (await isRenameAlreadyDone(client, rename));
+};
+
+/** Records what a statement that will run changes, for {@link renameIsSkipped}. */
+const scheduleChange = (statementText: string, scheduled: ScheduledChanges): void => {
+    const conditional = CREATE_IF_NOT_EXISTS_RE.exec(bodyOf(statementText));
+
+    if (conditional !== null) {
+        scheduled.created.add(foldIdentifier(unquoteIdentifier(conditional[1] ?? "")));
+
+        return;
     }
 
-    return (await tableExists(client, unquoteIdentifier(renamed[2] ?? ""))) && !(await tableExists(client, unquoteIdentifier(renamed[1] ?? "")));
+    const column = addedColumn(statementText) ?? droppedColumn(statementText);
+
+    if (column !== undefined) {
+        scheduled.columns.add(columnKey(column.table, column.column));
+
+        return;
+    }
+
+    const rename = renameOf(statementText);
+
+    if (rename?.kind === "column") {
+        scheduled.columns.add(columnKey(rename.table, rename.from));
+        scheduled.columns.add(columnKey(rename.table, rename.to));
+
+        return;
+    }
+
+    if (rename?.kind === "table") {
+        scheduled.tables.add(foldIdentifier(rename.from));
+        scheduled.tables.add(foldIdentifier(rename.to));
+
+        return;
+    }
+
+    const table = changedTable(statementText);
+
+    if (table !== undefined) {
+        scheduled.tables.add(foldIdentifier(table));
+    }
 };
 
 /**
  * Whether a statement adds a column the table already has, or renames something already renamed, so the file can leave it
- * out. A table an earlier statement of this file, or an earlier file in the run, changed is read as stale, unless that
- * run's column change says otherwise.
+ * out. An `ADD COLUMN` reads a table an earlier statement of this file, or an earlier file in the run, changed as stale,
+ * unless that run's column change says otherwise; a rename follows {@link renameIsSkipped}.
  */
 const isAlreadyPresent = async (client: D1Client, statementText: string, changed: ReadonlySet<string>, prior: RunSchema): Promise<boolean> => {
     const added = addedColumn(statementText);
 
     if (added === undefined) {
-        // Only while no earlier statement of the run has changed the catalog this read would see.
-        return changed.size === 0 && prior.stale.size === 0 && (await isRenameAlreadyDone(client, statementText));
+        const rename = renameOf(statementText);
+
+        return rename !== undefined && (await renameIsSkipped(client, rename, prior.scheduled));
     }
 
     const table = foldIdentifier(added.table);
@@ -563,6 +664,7 @@ const planPendingFile = async (
         runs.push(...runsOf(statementText, schema));
         replayUnsafe ||= replaysData(statementText, isDestructive);
         rememberChangedTable(statementText, changed);
+        scheduleChange(statementText, prior.scheduled);
     }
 
     carryInto(prior, observed, tableWide);

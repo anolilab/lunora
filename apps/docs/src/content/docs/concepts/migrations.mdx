@@ -237,15 +237,27 @@ Every place a table can live honours the declaration:
   `-- lunora:allow-destructive` line a `DROP` does, so `apply` needs
   `--allow-destructive`. The worker also performs a declared rename itself the first
   time it touches the table, the way it adds a column; `apply` then finds nothing
-  left to rename and skips the statement.
+  left to rename and skips the statement. A rename is skipped only when the database
+  shows it done (the new name there, the old one gone) and no earlier statement of the
+  run that will actually execute changes what that read depends on: for a column
+  rename, its table being created, dropped or renamed, or either of its two columns
+  being added, dropped or renamed; for a table rename, either of its two names being
+  created, dropped or renamed, or a `CREATE TABLE IF NOT EXISTS` of its old name. A
+  change to some other column, a `CREATE TABLE IF NOT EXISTS` of a table that is
+  there, and a statement `apply` itself skips change nothing. In every other case the rename runs, and if the
+  database cannot take it (the new name occupied, the old one missing) the file is
+  rolled back whole, tracking row included, so a file is never recorded as applied
+  with a rename left out.
 - **`.global({ backend: "hyperdrive" })` tables** (Postgres, MySQL, PlanetScale): the
   worker renames them in place on first use. It refuses, rather than falling back to a
   drop and an add, when the database rejects the rename, and the error says so.
 - **Root and `.shardBy()` tables**: each Durable Object renames on its next cold
   start. A table is `ALTER TABLE … RENAME TO` and its indexes are rebuilt under the new
-  name. A column is rewritten in every row's stored document, once, in one statement:
-  that is O(rows) on that shard, and a marker row makes every later start a single
-  lookup. Rows and live subscribers are not notified, so deploy a rename with the
+  name. A column is rewritten in every row's stored document in one statement: that is
+  O(rows) on that shard the first time. What says "done" is the data, not a remembered
+  flag: every start asks, through a small partial index over the rows that still hold
+  the old key, whether any does, so a row written under the old name after the rename
+  is moved on the next start at the cost of a lookup. Rows and live subscribers are not notified, so deploy a rename with the
   client change that uses the new name. An app that wires `.shardRegistry(...)`
   registers each `.shardBy()` table by name, so after a table rename a shard key is
   listed for cross-shard reads of the new name only once it has written to it again.
@@ -263,9 +275,25 @@ run the first. The deploy gate reads a rename as one safe change, not a breaking
 removal plus addition. The hint names a top-level column; one inside a `v.object`
 member is not read.
 
+Changelog entries recorded before a rename keep the old table and field names. A
+replica catching up from its owner, an admin point-in-time replay and a `.global()`
+restore apply them under the names the schema declares now: an old table name that
+is no longer a table maps to the renamed one, and an old field key moves to the new
+one. A recorded document that holds both the old key and the new one is refused, since
+nothing says which value wins. Only the previous name is translated: after a chain
+(`A` to `B`, then `B` to `C`) a retained entry still named `A` is not, so let the
+changelog entries recorded under `A` age out (or replay them) before declaring the
+second rename. Anything the changelog no longer holds is unaffected, and consumers
+that read the changelog directly (an export, a warehouse mirror) see the names as
+recorded.
+
 A rename cannot be rolled back by redeploying the old code: the data already sits
 under the new name, and rows the old code writes land under the old one. Roll
-forward, or declare the reverse rename. The same applies during a gradual rollout: a
+forward, or declare the reverse rename. Rolling forward again is safe on a root or
+`.shardBy()` table: the next cold start moves the rows the old code wrote under the
+old column name, and stops with an error naming both names if one row holds both (the
+old code patched a row that already carried the new key), which you resolve by hand.
+The same applies during a gradual rollout: a
 worker still running the old code that provisions a `.global()` table after the new
 code renamed it creates the old name again, empty, and every later start then
 refuses because both names exist. Deploy a rename to all workers at once, not as a

@@ -12,22 +12,22 @@
  * physical name embeds the table's).
  *
  * A column: rows hold their fields as JSON, so the old key is rewritten to the new one in every row (and in the
- * `__originals__` blob that holds a projected field's original value). That is O(rows) once, and a marker row makes
- * every later cold start a single primary-key probe.
+ * `__originals__` blob that holds a projected field's original value). That is O(rows) once. What says "done" is the
+ * data, never a remembered flag: every cold start asks whether any row still holds the old key, so a row an older release
+ * wrote under it after the rename (a rollback, then a roll forward) is moved, or refused when it also holds the new key.
+ * A partial index over exactly those rows keeps that question a probe instead of a scan.
  *
  * Both names present is refused, never merged. Neither case falls back to dropping the old name and adding the new.
  */
 
 import { LunoraError } from "@lunora/errors";
+import type { SQL } from "drizzle-orm";
 import { sql as dsql } from "drizzle-orm";
 
 import type { SchemaLike, SqlExec } from "./ctx-db";
 import { runDrizzle } from "./do-exec";
 import { BY_CREATION_INDEX_SUFFIX, DOC_COLUMN, DOC_ORIGINALS_KEY, INDEX_LEDGER_TABLE, TTL_INDEX_SUFFIX } from "./do-sql";
 import declaredColumnRenames from "./renames";
-
-/** Reserved table recording the column renames already applied. Auto-hidden from the data browser by the `__lunora` prefix. */
-const RENAME_MARKER_TABLE = "__lunora_declared_renames";
 
 /** `$."a"` — the JSON path of a top-level key. The names are bare identifiers, so quoting is for the grammar, not for safety. */
 const keyPath = (key: string): string => `$."${key}"`;
@@ -86,6 +86,23 @@ const dropRenamedTableIndexes = (sql: SqlExec, source: string, tableName: string
     }
 };
 
+/** Prefix of the partial index that answers "does a row still hold this old key?"; `__lunora` keeps it out of the data browser. */
+const OLD_KEY_INDEX_PREFIX = "__lunora_oldkey__";
+
+const oldKeyIndexName = (tableName: string, source: string): string => `${OLD_KEY_INDEX_PREFIX}${tableName}__${source}`;
+
+/** A renamed table keeps its indexes under their old names; the column pass that follows recreates these under the new one. */
+const dropOldKeyIndexes = (sql: SqlExec, tableName: string): void => {
+    const held = runDrizzle<{ name: string }>(
+        sql,
+        dsql`SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = ${tableName} COLLATE NOCASE AND substr(name, 1, ${OLD_KEY_INDEX_PREFIX.length}) = ${OLD_KEY_INDEX_PREFIX}`,
+    ).toArray();
+
+    for (const { name } of held) {
+        runDrizzle(sql, dsql`DROP INDEX IF EXISTS ${dsql.identifier(name)}`);
+    }
+};
+
 const renameTable = (sql: SqlExec, source: string, tableName: string, looksFrameworkCreated: LooksFrameworkCreated): void => {
     if (!tableExists(sql, source)) {
         return;
@@ -98,31 +115,48 @@ const renameTable = (sql: SqlExec, source: string, tableName: string, looksFrame
     }
 
     runDrizzle(sql, dsql`ALTER TABLE ${dsql.identifier(source)} RENAME TO ${dsql.identifier(tableName)}`);
+    dropOldKeyIndexes(sql, tableName);
     dropRenamedTableIndexes(sql, source, tableName, looksFrameworkCreated);
 };
 
-const hasKey = (sql: SqlExec, tableName: string, path: string, other?: string): boolean => {
-    const extra = other === undefined ? dsql`` : dsql` AND json_type(${dsql.raw(DOC_COLUMN)}, ${other}) IS NOT NULL`;
+/**
+ * `json_type(<doc>, '$."key"') IS NOT NULL` with the path as a literal: SQLite matches a partial index to a query only when
+ * the query repeats the index's expression, and a bound parameter never matches. The names are bare identifiers, so the
+ * quote doubling is for the grammar, not for safety.
+ */
+const keyPresent = (key: string): SQL => dsql`json_type(${dsql.raw(DOC_COLUMN)}, ${dsql.raw(`'${keyPath(key).replaceAll("'", "''")}'`)}) IS NOT NULL`;
 
-    return (
+const hasKey = (sql: SqlExec, tableName: string, key: string, other?: string): boolean => {
+    const extra = other === undefined ? dsql`` : dsql` AND json_type(${dsql.raw(DOC_COLUMN)}, ${keyPath(other)}) IS NOT NULL`;
+
+    return runDrizzle(sql, dsql`SELECT 1 AS present FROM ${dsql.identifier(tableName)} WHERE ${keyPresent(key)}${extra} LIMIT 1`).toArray().length > 0;
+};
+
+/**
+ * Index the rows that hold `source`, so the next cold start's probe reads an empty index instead of every row. Best
+ * effort: the rename never depends on it, and a failure leaves the probe a scan of the table.
+ */
+const ensureOldKeyIndex = (sql: SqlExec, tableName: string, source: string): void => {
+    try {
         runDrizzle(
             sql,
-            dsql`SELECT 1 AS present FROM ${dsql.identifier(tableName)} WHERE json_type(${dsql.raw(DOC_COLUMN)}, ${path}) IS NOT NULL${extra} LIMIT 1`,
-        ).toArray().length > 0
-    );
+            dsql`CREATE INDEX IF NOT EXISTS ${dsql.identifier(oldKeyIndexName(tableName, source))} ON ${dsql.identifier(tableName)} (id) WHERE ${keyPresent(source)}`,
+        );
+    } catch {
+        // Without the index the probe is a scan of the table, which is slower and still correct.
+    }
 };
 
 const renameColumn = (sql: SqlExec, tableName: string, column: string, source: string): void => {
-    const marker = `column:${tableName}:${source}>${column}`;
-
-    runDrizzle(sql, dsql`CREATE TABLE IF NOT EXISTS ${dsql.identifier(RENAME_MARKER_TABLE)} (key TEXT PRIMARY KEY, applied_at INTEGER NOT NULL)`);
-
-    if (runDrizzle(sql, dsql`SELECT 1 AS done FROM ${dsql.identifier(RENAME_MARKER_TABLE)} WHERE key = ${marker}`).toArray().length > 0) {
+    if (!tableExists(sql, tableName)) {
         return;
     }
 
-    if (tableExists(sql, tableName) && hasKey(sql, tableName, keyPath(source))) {
-        if (hasKey(sql, tableName, keyPath(source), keyPath(column))) {
+    // `column` is a live key again if it was once the old key of the opposite rename, which makes that index a full one.
+    runDrizzle(sql, dsql`DROP INDEX IF EXISTS ${dsql.identifier(oldKeyIndexName(tableName, column))}`);
+
+    if (hasKey(sql, tableName, source)) {
+        if (hasKey(sql, tableName, source, column)) {
             refuse(
                 `column "${tableName}.${column}" is declared .renamedFrom("${source}"), but some rows hold both "${source}" and "${column}" — renaming would overwrite "${column}". Copy or drop one of them first.`,
             );
@@ -138,13 +172,11 @@ const renameColumn = (sql: SqlExec, tableName: string, column: string, source: s
         );
         runDrizzle(
             sql,
-            dsql`UPDATE ${table} SET ${doc} = json_remove(json_set(${doc}, ${keyPath(column)}, ${doc} -> ${keyPath(source)}), ${keyPath(source)}) WHERE json_type(${doc}, ${keyPath(source)}) IS NOT NULL`,
+            dsql`UPDATE ${table} SET ${doc} = json_remove(json_set(${doc}, ${keyPath(column)}, ${doc} -> ${keyPath(source)}), ${keyPath(source)}) WHERE ${keyPresent(source)}`,
         );
     }
 
-    runDrizzle(sql, dsql`INSERT OR IGNORE INTO ${dsql.identifier(RENAME_MARKER_TABLE)} (key, applied_at) VALUES (${marker}, ${Date.now()})`);
-    // The opposite rename is no longer done once this one has run, so renaming back and forth is not skipped as "applied".
-    runDrizzle(sql, dsql`DELETE FROM ${dsql.identifier(RENAME_MARKER_TABLE)} WHERE key = ${`column:${tableName}:${column}>${source}`}`);
+    ensureOldKeyIndex(sql, tableName, source);
 };
 
 /** Apply every declared rename of a Durable Object table, the table first so its columns are rewritten under the new name. */
@@ -164,4 +196,4 @@ const applyShardRenames = (
     }
 };
 
-export { applyShardRenames, RENAME_MARKER_TABLE };
+export default applyShardRenames;
