@@ -753,13 +753,8 @@ class OfflineQueue {
             return;
         }
 
-        const turn = this.encryption ? this.sealTurn : undefined;
-        const landing = (async (): Promise<boolean> => {
+        const landing = this.sealed(async (): Promise<boolean> => {
             try {
-                if (turn) {
-                    await turn;
-                }
-
                 await persistence.append(this.encryption ? await sealMutation(record, this.encryption) : record);
                 this.unpersisted.delete(record.id);
 
@@ -775,12 +770,7 @@ class OfflineQueue {
 
                 return false;
             }
-        })();
-
-        if (this.encryption) {
-            // `landing` reports its own failures and never rejects.
-            this.sealTurn = landing;
-        }
+        });
 
         this.appending.set(record.id, landing);
         landing
@@ -820,33 +810,44 @@ class OfflineQueue {
         }
 
         const { encryption } = this;
-        const turn = encryption ? this.sealTurn : undefined;
-        // Taken before the first await: a retry of a failed append that starts while this waits queues behind
+        // Taken before `sealed` yields: a retry of a failed append that starts while this waits queues behind
         // this rewrite on `sealTurn`, so reading it afterwards would wait on a write that waits on this one.
         const appended = this.appending.get(id);
-        const write = async (): Promise<void> => {
-            if (turn) {
-                await turn;
+
+        await this.sealed(async () => {
+            try {
+                // A `replace` of a record that has not landed is a no-op, which
+                // would leave the old stamp behind when the append does land.
+                await appended;
+                await store.replace(encryption ? await sealMutation(record, encryption) : record);
+            } catch (error: unknown) {
+                reportPersistenceError(this.onPersistenceError, "replace", error, id);
             }
+        });
+    }
 
-            // A `replace` of a record that has not landed is a no-op, which would
-            // leave the old stamp behind when the append does land.
-            await appended;
-            await store.replace(encryption ? await sealMutation(record, encryption) : record);
-        };
-
-        try {
-            const written = write();
-
-            if (encryption) {
-                // Behind the appends already in flight and ahead of any later one, so a stamp never lands over a newer write.
-                this.sealTurn = written.catch(() => undefined);
-            }
-
-            await written;
-        } catch (error: unknown) {
-            reportPersistenceError(this.onPersistenceError, "replace", error, id);
+    /**
+     * Run a durable write in the order it was issued. With a key provider it starts behind the sealed
+     * writes already in flight and ahead of any later one, so a stamp never lands over a newer write;
+     * without one there is no chain and `task` starts at once.
+     *
+     * `task` reports its own failures and never rejects: the next write waits on its result.
+     */
+    private sealed<T>(task: () => Promise<T>): Promise<T> {
+        if (!this.encryption) {
+            return task();
         }
+
+        const turn = this.sealTurn;
+        const run = (async (): Promise<T> => {
+            await turn;
+
+            return task();
+        })();
+
+        this.sealTurn = run;
+
+        return run;
     }
 
     /**

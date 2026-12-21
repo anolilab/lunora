@@ -809,5 +809,12 @@ const encodeArgsOrThrow = (label: string, path: string, args: unknown): unknown 
     }
 };
 
+/**
+ * The subscriptions (live queries and shapes together) one socket may hold before the server refuses
+ * the next. The client reads the same number to free a warm query's slot before a real subscribe
+ * would be refused, so the two cannot drift apart.
+ */
+const MAX_SUBSCRIPTIONS_PER_SOCKET = 32;
+
 export { isPlainObject } from "../../../shared/is-plain-object";
-export { decodeDocument, decodeWire, encodeArgsOrThrow, encodeWire, needsWireEncoding, parseWire, TAG as WIRE_TAG };
+export { decodeDocument, decodeWire, encodeArgsOrThrow, encodeWire, MAX_SUBSCRIPTIONS_PER_SOCKET, needsWireEncoding, parseWire, TAG as WIRE_TAG };

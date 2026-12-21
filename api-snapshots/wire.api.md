@@ -9,6 +9,12 @@ here is a public-API change and must be reviewed as one (SemVer applies).
 
 ## `@lunora/wire`
 
+### `MAX_SUBSCRIPTIONS_PER_SOCKET` (const)
+
+```ts
+const MAX_SUBSCRIPTIONS_PER_SOCKET = 32;
+```
+
 ### `WIRE_TAG` (const)
 
 ```ts
