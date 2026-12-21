@@ -327,7 +327,8 @@ returns it as a discard coded `OFFLINE_VERSION_STALE`, which reaches the client'
 listener as a `rejected` event with `hadAwaiter: false` — the same path an overflow eviction takes.
 The caller that queued the write did not survive the restart, so that event is the only report it
 ever gets; register the listener before hydrating. A record persisted twice is reported once, because
-the id is marked seen before the version check. The event carries the write's id and the code; it
+the id is marked seen before the version check; `@lunora/client` marks it only when it keeps the
+write, so it reports each duplicate. The event carries the write's id and the code; it
 does not carry the function path, args or shard key the reference client's event adds. The
 goldens are `hydrate` in `protocol/fixtures/offline-optimistic.json`, required by
 `offline_queue_hydrate_stale_settles_discarded`.

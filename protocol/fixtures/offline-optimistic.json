@@ -174,7 +174,7 @@
             "queuedAfterHydrate": ["p1", "p3", "m1"],
             "purged": ["p2"],
             "shardKeys": [null, "room-1"],
-            "$staleComment": "The purge is not silent: the dropped write is RETURNED as a discard with the code below and reaches the client-level settled listener once, `rejected`, stamped `hadAwaiter: false` (its caller did not survive the restart). `persisted` holds `p2` twice, so a port that reports per record rather than per write fires twice; `purged` and `settledFromClient` both name it once.",
+            "$staleComment": "The purge is not silent: the dropped write is RETURNED as a discard with the code below and reaches the client-level settled listener once, `rejected`, stamped `hadAwaiter: false` (its caller did not survive the restart). `persisted` holds `p2` twice, so a port that reports per record rather than per write fires twice; `purged` and `settledFromClient` both name it once. This is a deliberate divergence: `@lunora/client` marks an id seen only when it keeps the write, so it reports each duplicate stale record.",
             "discardedStale": ["p2"],
             "settledFromClient": ["p2"],
             "settledCode": "OFFLINE_VERSION_STALE",
