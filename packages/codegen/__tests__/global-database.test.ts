@@ -1,0 +1,132 @@
+import { describe, expect, it } from "vitest";
+
+import { diffSchemaSnapshots } from "../../../shared/schema-snapshot";
+import assertGlobalDatabases from "../src/assert-global-databases";
+import { globalDatabaseOf, namedGlobalDatabases } from "../src/global-backend";
+import type { KeyedRelationIR, SchemaIR, TableIR } from "../src/ir";
+import { buildSchemaSnapshot } from "../src/schema-drift";
+
+const table = (name: string, extra: Partial<TableIR> = {}): TableIR => {
+    return {
+        globalBackend: "d1",
+        indexes: [],
+        name,
+        rankIndexes: [],
+        relations: [],
+        searchIndexes: [],
+        shape: { note: { kind: "string" } },
+        shardMode: "global",
+        vectorIndexes: [],
+        ...extra,
+    };
+};
+
+const schema = (...tables: TableIR[]): SchemaIR => {
+    return { tables, vectorIndexes: [] };
+};
+
+const holder = (onDelete: KeyedRelationIR["onDelete"]): KeyedRelationIR => {
+    return { field: "trailId", kind: "one", name: "trail", onDelete, references: "_id", table: "audit_log" };
+};
+
+describe("which database a global table lives in", () => {
+    it("is the default one unless the table names another", () => {
+        expect.assertions(2);
+
+        expect(globalDatabaseOf(table("users"))).toBe("default");
+        expect(globalDatabaseOf(table("audit_log", { globalDatabase: "audit" }))).toBe("audit");
+    });
+
+    it("lists the named databases once, sorted, ignoring the default and the Hyperdrive backend", () => {
+        expect.assertions(1);
+
+        expect(
+            namedGlobalDatabases([
+                table("a", { globalDatabase: "zeta" }),
+                table("b", { globalDatabase: "audit" }),
+                table("c", { globalDatabase: "audit" }),
+                table("d"),
+                table("e", { globalBackend: "hyperdrive", globalDatabase: "ignored" }),
+                table("f", { shardMode: "root" }),
+            ]),
+        ).toStrictEqual(["audit", "zeta"]);
+    });
+});
+
+describe("the schema snapshot of a table's database", () => {
+    const encoded = (tables: TableIR[]): (string | undefined)[] =>
+        Object.values(buildSchemaSnapshot(schema(...tables), []).tables).map((entry) => entry.shardMode);
+
+    it("keeps the default database's encoding byte for byte", () => {
+        expect.assertions(1);
+
+        expect(encoded([table("users")])).toStrictEqual(["global:d1"]);
+    });
+
+    it("adds the name for a named database", () => {
+        expect.assertions(1);
+
+        expect(encoded([table("audit_log", { globalDatabase: "audit" })])).toStrictEqual(["global:d1:audit"]);
+    });
+
+    it("reports a table moved between databases as a breaking shard-mode change", () => {
+        expect.assertions(2);
+
+        const before = buildSchemaSnapshot(schema(table("audit_log")), []);
+        const after = buildSchemaSnapshot(schema(table("audit_log", { globalDatabase: "audit" })), []);
+        const { changes } = diffSchemaSnapshots(before, after);
+
+        expect(changes.map((change) => change.type)).toContain("changedShardMode");
+        expect(changes.find((change) => change.type === "changedShardMode")?.severity).toBe("breaking");
+    });
+});
+
+describe("assertGlobalDatabases", () => {
+    it("accepts a schema that names no database and one that names several", () => {
+        expect.assertions(2);
+
+        expect(() => {
+            assertGlobalDatabases(schema(table("users")));
+        }).not.toThrow();
+        expect(() => {
+            assertGlobalDatabases(schema(table("users"), table("audit_log", { globalDatabase: "audit" }), table("billing", { globalDatabase: "billing" })));
+        }).not.toThrow();
+    });
+
+    it.each(["Audit", "audit-log", "1audit", "default", "a".repeat(33)])("refuses the name %j", (name) => {
+        expect.assertions(1);
+
+        expect(() => {
+            assertGlobalDatabases(schema(table("audit_log", { globalDatabase: name })));
+        }).toThrow(/global_database_name_invalid/u);
+    });
+
+    it("refuses a named database on the Hyperdrive backend", () => {
+        expect.assertions(1);
+
+        expect(() => {
+            assertGlobalDatabases(schema(table("audit_log", { globalBackend: "hyperdrive", globalDatabase: "audit" })));
+        }).toThrow(/global_database_on_hyperdrive/u);
+    });
+
+    it.each(["cascade", "set null", "restrict"] as const)("refuses an onDelete %s between two databases", (action) => {
+        expect.assertions(1);
+
+        expect(() => {
+            assertGlobalDatabases(schema(table("users", { relations: [holder(action)] }), table("audit_log", { globalDatabase: "audit" })));
+        }).toThrow(/global_database_cross_cascade/u);
+    });
+
+    it("accepts an onDelete between two tables of one database, and a relation with no action across databases", () => {
+        expect.assertions(2);
+
+        expect(() => {
+            assertGlobalDatabases(
+                schema(table("users", { globalDatabase: "audit", relations: [holder("cascade")] }), table("audit_log", { globalDatabase: "audit" })),
+            );
+        }).not.toThrow();
+        expect(() => {
+            assertGlobalDatabases(schema(table("users", { relations: [holder(undefined)] }), table("audit_log", { globalDatabase: "audit" })));
+        }).not.toThrow();
+    });
+});

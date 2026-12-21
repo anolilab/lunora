@@ -347,6 +347,12 @@ Re-read the row and retry the mutation with the fresh value. Lunora serializes a
 
 `500` — Cron schedule is not statically analyzable
 
+### `CROSS_DATABASE_UNSUPPORTED`
+
+`400` — Operation spans more than one global database
+
+One SQL statement cannot read two `.global()` databases, so an aggregate over a relation whose rows live in another database is refused. Read each side through its own table instead.
+
 ### `CROSS_SHARD_RANK_UNSUPPORTED`
 
 `400` — Cross-shard rank() is unsupported
@@ -482,6 +488,12 @@ The message names each failed shard key and its error. Re-run the export once th
 ### `GLOBALS_NOT_CONFIGURED`
 
 `400` — Global-table introspector not configured
+
+### `GLOBAL_DATABASE_PLANE_UNSUPPORTED`
+
+`400` — Admin plane does not cover this global database
+
+Changelog sync, point-in-time apply and a replace import that spans databases cover the default `.global()` database only; a table that names another database through `.global({ database })` is refused there until the plane learns per-database cursors. Table-addressed reads, writes, listing and export/import already follow the table's database.
 
 ### `GLOBAL_DRY_RUN_UNSUPPORTED`
 

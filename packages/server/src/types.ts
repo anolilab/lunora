@@ -35,7 +35,7 @@ type GlobalBackend = "d1" | "hyperdrive";
 type DurableObjectJurisdiction = "eu" | "fedramp" | "us";
 
 /** How a table is routed at runtime. */
-type ShardMode = { backend?: GlobalBackend; kind: "global" } | { field: string; kind: "shardBy" } | { kind: "root" };
+type ShardMode = { backend?: GlobalBackend; database?: string; kind: "global" } | { field: string; kind: "shardBy" } | { kind: "root" };
 
 /** Poll cadence for a sourced table — `"manual"` (pull only on an explicit trigger) or a fixed interval. */
 type ExternalSourceRefresh = "manual" | { everyMs: number };

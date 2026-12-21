@@ -550,6 +550,12 @@ const ERROR_CATALOG = {
     CASCADE_LIMIT: { status: 400, title: "Cascade limit exceeded" },
     CROSS_SHARD_RANK_UNSUPPORTED: { status: 400, title: "Cross-shard rank() is unsupported" },
 
+    /** A read or write that one SQL statement cannot make across two `.global()` databases (a relation `_count` spanning them). */
+    CROSS_DATABASE_UNSUPPORTED: { status: 400, title: "Operation spans more than one global database" },
+
+    /** An admin plane (changelog sync, point-in-time apply, a replace import) that covers a single `.global()` database only was asked to cover a named one. */
+    GLOBAL_DATABASE_PLANE_UNSUPPORTED: { status: 400, title: "Admin plane does not cover this global database" },
+
     /**
      * The `/_lunora/scheduler/dispatch` entry rejected the request's own
      * signature/bearer — a worker/scheduler MISCONFIGURATION (missing, wrong, or

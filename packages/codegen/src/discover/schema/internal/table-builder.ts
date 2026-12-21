@@ -490,6 +490,13 @@ const parseGlobalBackend = (args: ReadonlyArray<Node>): TableIR["globalBackend"]
     return "d1";
 };
 
+/** Read the optional `{ database }` argument of a `.global({ database })` call; absent for the default database. */
+const parseGlobalDatabase = (args: ReadonlyArray<Node>): string | undefined => {
+    const optionsExpression = args[0];
+
+    return optionsExpression && Node.isObjectLiteralExpression(optionsExpression) ? getStringProperty(optionsExpression, "database") : undefined;
+};
+
 /** Accumulator the builder-chain walk mutates as it unwinds a `defineTable(...)` chain. */
 interface TableBuilderAccumulator {
     aggregateIndexed: boolean;
@@ -498,6 +505,7 @@ interface TableBuilderAccumulator {
     externalSource?: ExternalSourceIR;
     geoIndexes: GeoIndexIR[];
     globalBackend?: TableIR["globalBackend"];
+    globalDatabase?: string;
     indexes: IndexIR[];
     isPublic: boolean;
     /** Resolves a node to its declaration site; the index and relation rows record theirs through it. */
@@ -626,6 +634,7 @@ const applyTableMethod = (accumulator: TableBuilderAccumulator, method: string, 
         case "global": {
             accumulator.shardMode = "global";
             accumulator.globalBackend = parseGlobalBackend(args);
+            accumulator.globalDatabase = parseGlobalDatabase(args);
 
             break;
         }
@@ -1061,6 +1070,7 @@ const parseTableBuilder = (expression: Expression, name: string, locate: SiteLoc
         geoIndexes: accumulator.geoIndexes,
         ...(site === undefined ? {} : { site }),
         globalBackend: accumulator.shardMode === "global" ? (accumulator.globalBackend ?? "d1") : undefined,
+        ...(accumulator.shardMode === "global" && accumulator.globalDatabase !== undefined ? { globalDatabase: accumulator.globalDatabase } : {}),
         indexes: accumulator.indexes,
         isPublic: accumulator.isPublic,
         memory: accumulator.memory,
