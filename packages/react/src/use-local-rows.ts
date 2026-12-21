@@ -72,14 +72,16 @@ const useLocalRows = ({
         setTaken(captured);
     }
 
-    const [held, setHeld] = useState<{ client: LunoraClient; key: string; store: LocalRowsStore }>();
+    const [held, setHeld] = useState<{ client: LunoraClient; key: string; store: LocalRowsStore; taken: unknown }>();
     let bound = held;
 
-    // The store is rebuilt when the identity changes, and its creation is pure: opting in is its `subscribe`.
-    if (bound?.key !== key || bound.client !== client) {
+    // The store is rebuilt when the identity changes, and when the window is taken again (a new cache, for one) so the
+    // mirror is attached with the window the network attachment has. Its creation is pure: opting in is its `subscribe`.
+    if (bound?.key !== key || bound.client !== client || bound.taken !== captured) {
         bound = {
             client,
             key,
+            taken: captured,
             store: active
                 ? createLocalRows(client, { args, fn: function_, keepWarmMs: captured.keepWarmMs, onError: reportError, shardKey })
                 : INERT_LOCAL_ROWS,

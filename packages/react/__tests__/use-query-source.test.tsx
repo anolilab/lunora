@@ -181,6 +181,12 @@ describe("useQuery source", () => {
             </LunoraProvider>
         );
 
+        const withQueryClient = (client: ReturnType<typeof createReplicaMock>["asClient"], queryClient: QueryClient, props: Props): ReactElement => (
+            <LunoraProvider client={client} queryClient={queryClient}>
+                <Windowed args={props.args} keepWarmMs={props.keepWarmMs} source={props.source} />
+            </LunoraProvider>
+        );
+
         it("is kept when it switches to a replica source and names none", () => {
             expect.assertions(2);
 
@@ -295,21 +301,30 @@ describe("useQuery source", () => {
             expect(mirrorWindows(second)).toStrictEqual([5]);
         });
 
+        it("moves the replica to the new window when the query client is swapped under a replica source", () => {
+            expect.assertions(3);
+
+            const mock = openMock();
+            const view = render(withQueryClient(mock.asClient, new QueryClient(), { keepWarmMs: 5, source: "local" }));
+
+            // The network attachment is made again against the new cache with `0`: the mirror is the same reader's, so it follows.
+            view.rerender(withQueryClient(mock.asClient, new QueryClient(), { keepWarmMs: 0, source: "local" }));
+
+            expect(mirrorWindows(mock)).toStrictEqual([5, 0]);
+            expect(mock.replica.optIns.map((entry) => entry.active)).toStrictEqual([false, true]);
+            expect(mock.replica.optIns).toHaveLength(2);
+        });
+
         it("is taken again when the query client is swapped, as the network attachment is", () => {
             expect.assertions(1);
 
             const mock = openMock();
-            const attach = (queryClient: QueryClient, props: Props): ReactElement => (
-                <LunoraProvider client={mock.asClient} queryClient={queryClient}>
-                    <Windowed args={props.args} keepWarmMs={props.keepWarmMs} source={props.source} />
-                </LunoraProvider>
-            );
             const swapped = new QueryClient();
-            const view = render(attach(new QueryClient(), { keepWarmMs: 0, source: "network" }));
+            const view = render(withQueryClient(mock.asClient, new QueryClient(), { keepWarmMs: 0, source: "network" }));
 
             // The network attachment is made again against the new cache, with the window named now.
-            view.rerender(attach(swapped, { keepWarmMs: 5, source: "network" }));
-            view.rerender(attach(swapped, { keepWarmMs: 5, source: "local" }));
+            view.rerender(withQueryClient(mock.asClient, swapped, { keepWarmMs: 5, source: "network" }));
+            view.rerender(withQueryClient(mock.asClient, swapped, { keepWarmMs: 5, source: "local" }));
 
             expect(mirrorWindows(mock)).toStrictEqual([5]);
         });
