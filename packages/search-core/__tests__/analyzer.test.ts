@@ -368,4 +368,56 @@ describe("search analyzer — ascii fast path", () => {
         expect(analyzer.document("the quick brown fox jumps")).toStrictEqual(first);
         expect(first.length).toBeGreaterThan(0);
     });
+
+    describe("head", () => {
+        // `head` is how an indexed write analyzes its field, so it must return exactly the prefix `document`
+        // would: any divergence is frozen into stored indexes. Long text takes a separate lazy path.
+        const pieces = ["the", "a", "Café", "über", "naïve", "日本語のテキスト", "한국어", "x".repeat(300), "word1", "WORD2", "und", "der", "résumé", "!!", "—", "42", "de", "la", "and"];
+
+        it.each([undefined, "en", "de", "fr"])("returns the prefix of `document` on both sides of the lazy path (language %s)", (language) => {
+            expect.hasAssertions();
+
+            const analyzer = createSearchAnalyzer(language);
+            // A fixed linear congruential sequence: the same texts on every run.
+            let seed = 12_345;
+            const next = (): number => {
+                seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+
+                return seed;
+            };
+            let longTexts = 0;
+
+            for (let round = 0; round < 120; round += 1) {
+                const text = Array.from({ length: next() % 6000 }, () => pieces[next() % pieces.length]).join(next() % 2 === 0 ? " " : ", ");
+                const limit = [1, 7, 1000][next() % 3] as number;
+
+                longTexts += text.length > 16_384 ? 1 : 0;
+
+                expect(analyzer.head(text, limit)).toStrictEqual(analyzer.document(text).slice(0, limit));
+            }
+
+            expect(longTexts).toBeGreaterThan(20);
+        });
+
+        it("stops inside a CJK run's bigrams exactly where `document` would be cut", () => {
+            expect.assertions(3);
+
+            const analyzer = createSearchAnalyzer(undefined);
+            const text = `${"filler ".repeat(3000)}北京大学は東京にある tail`;
+            const before = analyzer.document(text).indexOf("北京");
+
+            for (const limit of [before + 1, before + 3, before + 20]) {
+                expect(analyzer.head(text, limit)).toStrictEqual(analyzer.document(text).slice(0, limit));
+            }
+        });
+
+        it("returns nothing for a limit below one", () => {
+            expect.assertions(2);
+
+            const analyzer = createSearchAnalyzer(undefined);
+
+            expect(analyzer.head("short text", 0)).toStrictEqual([]);
+            expect(analyzer.head("word ".repeat(5000), 0)).toStrictEqual([]);
+        });
+    });
 });

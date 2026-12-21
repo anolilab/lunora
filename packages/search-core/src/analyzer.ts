@@ -253,11 +253,25 @@ const MAX_TOKEN_LENGTH = 256;
 interface SearchAnalyzer {
     /** Tokens for an indexed document, in order, repeats intact. */
     document: (text: string) => string[];
+    /** The first `limit` of {@link SearchAnalyzer.document}'s tokens, without analyzing the rest of the text. */
+    head: (text: string, limit: number) => string[];
     /** Identity of this analysis, recorded with a companion's backfill progress. */
     profile: string;
     /** Tokens for a search query: de-duplicated, last occurrence kept last. */
     query: (query: string) => string[];
 }
+
+/**
+ * Text longer than this is tokenized lazily by {@link SearchAnalyzer.head}. The native `match` in `split` measured
+ * faster at 4 KB and the lazy walk 3-8x faster at 100 KB; the crossover between them was not pinned down.
+ */
+const HEAD_MIN_TEXT_LENGTH = 16_384;
+
+/**
+ * {@link TOKEN_RUN} for the `exec` walk in {@link SearchAnalyzer.head}. A separate instance because `exec` resumes
+ * from `lastIndex` and the walk stops early, so it would leave the shared one mid-string.
+ */
+const TOKEN_RUN_WALK = new RegExp(TOKEN_RUN.source, TOKEN_RUN.flags);
 
 const analyzerCache = new Map<string, SearchAnalyzer>();
 
@@ -294,8 +308,43 @@ const createSearchAnalyzer = (language: string | undefined): SearchAnalyzer => {
         return stopwords.size === 0 ? tokens : tokens.filter((token) => !stopwords.has(token));
     };
 
+    // The first `limit` tokens `split` would return, without tokenizing past them: the indexed
+    // stream is capped, so on a long body everything after the cap is analyzed only to be dropped.
+    const head = (text: string, limit: number): string[] => {
+        if (limit < 1) {
+            return [];
+        }
+
+        // Short text is cheaper through the native `match` in `split` than through the exec loop below.
+        if (text.length <= HEAD_MIN_TEXT_LENGTH) {
+            return split(text).slice(0, limit);
+        }
+
+        const folded = foldText(text);
+        const expand = HAS_CJK.test(folded);
+        const tokens: string[] = [];
+        const runs = TOKEN_RUN_WALK;
+
+        runs.lastIndex = 0;
+
+        for (let match = runs.exec(folded); match !== null; match = runs.exec(folded)) {
+            for (const token of expand ? expandCjkRuns(match[0]) : [match[0]]) {
+                if (token.length <= MAX_TOKEN_LENGTH && !stopwords.has(token)) {
+                    tokens.push(token);
+
+                    if (tokens.length >= limit) {
+                        return tokens;
+                    }
+                }
+            }
+        }
+
+        return tokens;
+    };
+
     const analyzer: SearchAnalyzer = {
         document: split,
+        head,
         profile: `${resolved}-v${String(ANALYZER_VERSION)}`,
         query: (query) => {
             const raw = split(query);
