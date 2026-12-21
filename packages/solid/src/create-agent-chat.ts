@@ -3,6 +3,7 @@ import { maxSeq, reconcileOptimistic } from "@lunora/client";
 import type { Accessor } from "solid-js";
 import { createMemo, createSignal } from "solid-js";
 
+import { createStreamingText } from "../../../shared/streaming-text";
 import type { AgentThreadRecord, AgentThreadStatus, MaybeAccessor } from "./create-agent";
 import { NO_MUTATION_REF, resolveMaybe } from "./create-agent";
 import { createMutation } from "./create-mutation";
@@ -358,15 +359,13 @@ const createAgentChat = (options: CreateAgentChatOptions): CreateAgentChatResult
     // the turn's message lands the count advances and its deltas fall away — the
     // persisted message becomes the source of truth. Token deltas only — progress
     // events (`kind === "progress"`) ride the same stream but carry no turn text;
-    // `createAgentToolEvents` surfaces those.
+    // `createAgentToolEvents` surfaces those. Folded incrementally: re-joining every
+    // chunk per token is quadratic in the reply.
+    const foldStreamingText = createStreamingText();
     const streamingText = createMemo<string>(() => {
-        const key = resolveMaybe(threadKey);
         const assistantCount = durable().filter((message) => message.role === "assistant").length;
 
-        return chunks()
-            .filter((event): event is AgentTokenDelta => event.kind !== "progress" && event.threadKey === key && event.turn >= assistantCount)
-            .map((delta) => delta.text)
-            .join("");
+        return foldStreamingText(chunks(), resolveMaybe(threadKey), assistantCount);
     });
 
     const send = async (input: string, arguments_?: Record<string, unknown>): Promise<void> => {

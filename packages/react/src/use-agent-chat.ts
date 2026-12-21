@@ -4,6 +4,7 @@ import type { FunctionReference, OptimisticMessage, SubscriptionErrorCallback } 
 import { maxSeq, reconcileOptimistic } from "@lunora/client";
 import { useRef, useState } from "react";
 
+import { createStreamingText } from "../../../shared/streaming-text";
 import { useLunora } from "./lunora-provider";
 import type { AgentThreadRecord, AgentThreadStatus } from "./use-agent";
 import { useMutation } from "./use-mutation";
@@ -338,12 +339,11 @@ const useAgentChat = (options: UseAgentChatOptions): UseAgentChatResult => {
     // the turn's message lands the count advances and its deltas fall away — the
     // persisted message becomes the source of truth.
     const assistantCount = durable.filter((message) => message.role === "assistant").length;
-    const streamingText = chunks
-        // Token deltas only — progress events (`kind === "progress"`) ride the same
-        // stream but carry no turn text; `useAgentToolEvents` surfaces those.
-        .filter((event): event is AgentTokenDelta => event.kind !== "progress" && event.threadKey === threadKey && event.turn >= assistantCount)
-        .map((delta) => delta.text)
-        .join("");
+    // Token deltas only — progress events (`kind === "progress"`) ride the same
+    // stream but carry no turn text; `useAgentToolEvents` surfaces those. Folded
+    // incrementally: re-joining every chunk per token is quadratic in the reply.
+    const [foldStreamingText] = useState(createStreamingText);
+    const streamingText = foldStreamingText(chunks, threadKey, assistantCount);
 
     const { mutate: sendMutate } = sendMutation;
     const { mutate: cancelMutate } = cancelMutation;

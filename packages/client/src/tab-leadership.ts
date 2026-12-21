@@ -327,6 +327,8 @@ export const onFollowerSubscriptionError = (
         state.valueReceived = true;
         // Held for a subscriber that joins this tab later: a follower sends no subscribe frame of its own.
         state.refusal = error;
+        // Its subscribers drop their data on the error; the value is owed to them even if it comes back unchanged.
+        state.redeliverValue = true;
         fanSubscriptionError(state.errorCallbacks, error);
 
         if (firstAnswer) {

@@ -146,6 +146,38 @@ describe("live query provenance", () => {
         client.close();
     });
 
+    it("completes on a snapshot of rows equal to the cached rows, keeping the cached value and firing no value callback", async () => {
+        expect.hasAssertions();
+
+        const rows = [
+            { _id: "a", tags: ["x"], text: "first" },
+            { _id: "b", tags: ["y"], text: "second" },
+        ];
+        const client = makeClient(await savedCache(rows));
+
+        await client.whenReady();
+
+        const { log } = watch(client);
+        const socket = fixture.socket();
+
+        socket?.open();
+        socket?.receive({ cursor: 5, data: structuredClone(rows), id: subscribeIdOf(), type: "data" });
+
+        expect(log).toStrictEqual([{ value: rows }, { cachedAt: SAVED_AT, status: "cached" }, { status: "complete" }]);
+
+        // A subscriber joining now is handed the value the cache seeded, not a decoded copy of it.
+        const late: unknown[] = [];
+
+        client.subscribe(QUERY, {}, (value) => {
+            late.push(value);
+        });
+
+        expect(late).toHaveLength(1);
+        expect(late[0]).toBe((log[0] as { value: unknown }).value);
+
+        client.close();
+    });
+
     it("stays cached on a bare ack, which carries no value", async () => {
         expect.hasAssertions();
 

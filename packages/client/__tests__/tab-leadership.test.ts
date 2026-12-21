@@ -4,6 +4,7 @@ import type { ConnectionStatus } from "../src/connection-state";
 import { provenanceOf } from "../src/query-provenance";
 import type { ShapeSubscriptionState } from "../src/shape-state";
 import type { SubscriptionCallback, SubscriptionState, SyncWatermark } from "../src/subscription";
+import { owesValue } from "../src/subscription";
 import type { LeaderMirror, TabLeadershipHost } from "../src/tab-leadership";
 import {
     onBecomeLeader,
@@ -548,6 +549,19 @@ describe("onFollowerSubscriptionData", () => {
             onFollowerSubscriptionData(host, "s1", [{ id: "a" }], 5, "e1", "subj:a");
 
             expect(state.refusal).toBeUndefined();
+        });
+
+        it("owes this tab's subscribers the next value after the leader's error, so an unchanged one still reaches them", () => {
+            expect.assertions(2);
+
+            const state = liveSubscription();
+            const { host } = fakeHost({ subscription: () => state });
+
+            expect(owesValue(state)).toBe(false);
+
+            onFollowerSubscriptionError(host, "s1", { code: "FORBIDDEN", message: "no" }, "subj:a");
+
+            expect(owesValue(state)).toBe(true);
         });
 
         it("does not take an error the leader found under claims this tab does not hold", () => {

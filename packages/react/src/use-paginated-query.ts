@@ -1,6 +1,7 @@
 "use client";
 
 import type { ArgsOf, FunctionReference, ReturnOf } from "@lunora/client";
+import { useRef } from "react";
 
 import type { UsePaginatedQueryOptions, UsePaginatedQueryResult } from "./types";
 import usePaginatedCore from "./use-paginated-core";
@@ -50,12 +51,26 @@ const usePaginatedQuery = <F extends FunctionReference>(
 ): UsePaginatedQueryResult<PageItemOf<F>> => {
     const { error, loadMore, pageResults, status } = usePaginatedCore<PageItemOf<F>>(function_, args === "skip" ? "skip" : args, options);
 
-    const results: PageItemOf<F>[] = [];
+    // The pages come out of the query cache by reference, so unchanged pages keep their identity
+    // and the flattened list is rebuilt only when one of them moved, not on every render.
+    const loadedPages: PageItemOf<F>[][] = [];
 
     for (const result of pageResults) {
         if (result) {
-            results.push(...result.page);
+            loadedPages.push(result.page);
         }
+    }
+
+    const flattened = useRef<{ pages: PageItemOf<F>[][]; results: PageItemOf<F>[] } | undefined>(undefined);
+    const previous = flattened.current;
+    let results: PageItemOf<F>[];
+
+    if (previous?.pages.length === loadedPages.length && previous.pages.every((page, index) => page === loadedPages[index])) {
+        ({ results } = previous);
+    } else {
+        results = loadedPages.flat();
+        // react-doctor-disable-next-line react-doctor/no-ref-current-in-render, react-hooks-js/refs -- intentional: an idempotent memo cache; a discarded render only leaves an entry the next render would compute identically.
+        flattened.current = { pages: loadedPages, results };
     }
 
     const skipped = args === "skip";

@@ -106,9 +106,11 @@ import type { SubscriptionCallback, SubscriptionErrorCallback, SubscriptionState
 import {
     failSubscription,
     fanSubscriptionError,
+    owesValue,
     releaseSubscribeFrame,
     replaySubscriptionRefusal,
     setSubscriptionAck,
+    settleOwedValue,
     SubscriptionRegistry,
     wrapSubscriber,
 } from "./subscription";
@@ -3787,8 +3789,8 @@ class LunoraClient {
 
     /**
      * Subscribe to a live query. The callback fires with the current value (from
-     * the durable read cache, when one is hydrated) and again on every server
-     * frame; the returned function unsubscribes.
+     * the durable read cache, when one is hydrated) and again whenever a server
+     * frame changes it; the returned function unsubscribes.
      *
      * Subscriptions are deduped by `(functionPath, args, shardKey)` — a second
      * `subscribe` for the same triple joins the existing registration and shares
@@ -9225,6 +9227,8 @@ class LunoraClient {
 
         // Over the polling fallback a polled value is the only evidence a subscription was answered.
         const firstPolledValue = snapshotMark !== undefined && !state.valueReceived;
+        // Read before the commit clears `awaitingSnapshot`.
+        const owed = owesValue(state);
 
         commitDataFrame(state, payload, { claims: this.frameClaims, cursor: message.cursor, epoch: message.epoch });
 
@@ -9258,6 +9262,7 @@ class LunoraClient {
             dropAcknowledgedLayers(state, snapshotMark);
         }
 
+        settleOwedValue(state, owed);
         refoldSubscription(state, payload);
 
         // When cross-tab sync is active and we're the WS leader, broadcast
