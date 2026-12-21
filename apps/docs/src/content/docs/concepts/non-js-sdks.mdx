@@ -113,7 +113,11 @@ All eight also implement the two client-side write features, ported from
   before it replays, and a write queued under one identity never replays under
   another. A flush of two or more writes coalesces into `/_lunora/rpc-batch`
   round trips rather than one request per write. Give the client a persistence
-  adapter to survive a process restart.
+  adapter to survive a process restart. A restored write stamped with a different
+  `version` than the queue's is purged rather than replayed against a schema it was
+  not written for, and the client's settled callback reports it once as
+  `OFFLINE_VERSION_STALE`, with no awaiter. Register that callback before you
+  hydrate, because it is the only report that edit ever produces.
 
 Two deliberate gaps:
 

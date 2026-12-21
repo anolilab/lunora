@@ -168,11 +168,17 @@
                 { "id": "p1", "version": "v2", "shardKey": null },
                 { "id": "p2", "version": "v1", "shardKey": "room-1" },
                 { "id": "p3", "version": "v2", "shardKey": "room-1" },
-                { "id": "p1", "version": "v2", "shardKey": null }
+                { "id": "p1", "version": "v2", "shardKey": null },
+                { "id": "p2", "version": "v1", "shardKey": "room-1" }
             ],
             "queuedAfterHydrate": ["p1", "p3", "m1"],
             "purged": ["p2"],
-            "shardKeys": [null, "room-1"]
+            "shardKeys": [null, "room-1"],
+            "$staleComment": "The purge is not silent: the dropped write is RETURNED as a discard with the code below and reaches the client-level settled listener once, `rejected`, stamped `hadAwaiter: false` (its caller did not survive the restart). `persisted` holds `p2` twice, so a port that reports per record rather than per write fires twice; `purged` and `settledFromClient` both name it once.",
+            "discardedStale": ["p2"],
+            "settledFromClient": ["p2"],
+            "settledCode": "OFFLINE_VERSION_STALE",
+            "settledHadAwaiter": false
         },
         "hydrateOverflow": {
             "$comment": "A durable store holding more than maxItems (the cap was lowered between sessions, or writes piled up across restarts) must not bypass it — hydrate evicts from the front exactly as enqueue does, and reports only the shard keys of the records that SURVIVED.",
