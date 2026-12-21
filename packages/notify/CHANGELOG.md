@@ -1,3 +1,7 @@
+## @lunora/notify [1.0.0-alpha.125](https://github.com/anolilab/lunora/compare/@lunora/notify@1.0.0-alpha.124...@lunora/notify@1.0.0-alpha.125) (2026-12-21)
+
+- perf(notify,search-core,observability): bound push retries, lazy tokenizing, one issue read per tick (#2060)
+
 ## @lunora/notify [1.0.0-alpha.124](https://github.com/anolilab/lunora/compare/@lunora/notify@1.0.0-alpha.123...@lunora/notify@1.0.0-alpha.124) (2026-12-21)
 
 - fix(alerts): cancel a timed-out send and report a delivery as one state (#2016)
