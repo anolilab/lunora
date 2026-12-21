@@ -192,6 +192,15 @@ const renameChangelogColumn = async (
                 rows = await readEntries(after, through);
             }
 
+            const left = rewritesOf(rows).length;
+
+            if (left > 0) {
+                // eslint-disable-next-line no-console -- the rename goes on and no later pass can find the old column, so these entries keep the old key: an operator should know.
+                console.warn(
+                    `[@lunora/sql-store] ${String(left)} changelog entries of column "${tableNames.join("/")}.${source}" kept changing while they were rewritten; they keep the key "${source}".`,
+                );
+            }
+
             after = through;
             read += covered;
         }

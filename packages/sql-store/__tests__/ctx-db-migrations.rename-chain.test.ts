@@ -280,4 +280,36 @@ describe.each(routes)("a rename chain on one global store (%s)", (_route, makeHa
 
         expect(rows[0]?.["doc"]).toBe('{"text":"x","other":2}');
     });
+
+    it("warns, naming the column and the count, when an entry keeps changing through every attempt", async () => {
+        expect.assertions(2);
+
+        await deploy(first, "notes", { body: "a row" });
+        await store.exec.run(`INSERT INTO __cdc_log (ts, "table", id, op, doc) VALUES (1, 'notes', 'busy', 'insert', '{"body":"x","other":0}')`, []);
+
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        let writes = 0;
+        // A writer that changes the entry after every read of it, in a key other than the one being renamed.
+        const busy: SqlCtxExec = {
+            ...store.exec,
+            all: async (query, parameters) => {
+                const rows = await store.exec.all(query, parameters);
+
+                if (query.includes("doc LIKE")) {
+                    writes += 1;
+
+                    await store.exec.run(`UPDATE __cdc_log SET doc = '{"body":"x","other":${String(writes)}}' WHERE id = 'busy'`, []);
+                }
+
+                return rows;
+            },
+        };
+
+        await createSqlCtxDb({ cdc: true, clock: () => 1, dialect, exec: busy, schema: columnSecond }).insert("notes", { text: "another" });
+
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('1 changelog entries of column "notes.body" kept changing'));
+        await expect(logCount(`id = 'busy' AND doc LIKE '%"body"%'`)).resolves.toBe(1);
+
+        warn.mockRestore();
+    });
 });

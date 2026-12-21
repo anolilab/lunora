@@ -302,9 +302,11 @@ first: entries already archived to R2; the field keys of a column renamed by a r
 before the rewrite existed, and of a Durable Object column whose rows no longer held the
 old key at the rename; a column renamed by a hand-written D1 migration file instead of by
 the schema's hint; and, on a `.global()` store, the entries past the first 10,000 of one
-column rename, since each batch is a round trip inside one request. A failed rewrite of a
-`.global()` store is logged and never stops the pass; a table rename's rewrite resumes on
-the next pass. The changelog holds up to a million entries by default, and a rewrite
+column rename, since each batch is a round trip inside one request; and, on a `.global()`
+store, an entry that another writer kept changing through all five attempts to rewrite it,
+which keeps its old key and is reported in a warning that names the table, the column and
+the count. A failed rewrite of a `.global()` store is logged and never stops the pass; a
+table rename's rewrite resumes on the next pass. The changelog holds up to a million entries by default, and a rewrite
 moves them in chunks. Consumers that read the changelog directly (an export, a warehouse
 mirror) see the retained entries under the new names, and keep what they already received
 as it was.
