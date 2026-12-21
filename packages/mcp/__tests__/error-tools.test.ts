@@ -52,9 +52,9 @@ describe("error tool definitions", () => {
     it("sits in the always-exposed tier, behind neither gate", () => {
         expect.assertions(3);
 
-        expect(toolDefinitions(false).map((tool) => tool.name)).toContain("lunora_explain_error");
-        expect(toolDefinitions(false, false).map((tool) => tool.name)).toContain("lunora_explain_error");
-        expect(toolDefinitions(true, true).map((tool) => tool.name)).toContain("lunora_explain_error");
+        expect(toolDefinitions().map((tool) => tool.name)).toContain("lunora_explain_error");
+        expect(toolDefinitions({ allowObservability: false, allowWrites: false }).map((tool) => tool.name)).toContain("lunora_explain_error");
+        expect(toolDefinitions({ allowObservability: true, allowWrites: true }).map((tool) => tool.name)).toContain("lunora_explain_error");
     });
 });
 

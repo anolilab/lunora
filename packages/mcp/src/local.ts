@@ -196,7 +196,7 @@ const lazyDeploymentTools = (
     // one that was told about a deployment. Filtered out here rather than left
     // to `createToolServer`'s first-registration-wins rule, so the advertised
     // list has one entry per name and nothing depends on registration order.
-    return toolDefinitions(allowWrites, hasAdminToken(resolve()))
+    return toolDefinitions({ allowObservability: hasAdminToken(resolve()), allowWrites })
         .filter((definition) => !ERROR_TOOL_NAMES.has(definition.name))
         .map((definition) => {
             return {
