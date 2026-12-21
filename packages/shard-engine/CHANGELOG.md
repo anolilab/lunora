@@ -1,3 +1,7 @@
+## @lunora/shard-engine [1.0.0-alpha.241](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.240...@lunora/shard-engine@1.0.0-alpha.241) (2026-12-21)
+
+- security: stop masks, export signatures and approval prompts silently not applying (#2011)
+
 ## @lunora/shard-engine [1.0.0-alpha.240](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.239...@lunora/shard-engine@1.0.0-alpha.240) (2026-12-20)
 
 - fix(live): stop a client choosing its replay window and fix the retained-topic replay path (#2007)

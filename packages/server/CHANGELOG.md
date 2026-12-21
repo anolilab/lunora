@@ -1,3 +1,7 @@
+## @lunora/server [1.0.0-alpha.313](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.312...@lunora/server@1.0.0-alpha.313) (2026-12-21)
+
+- security: stop masks, export signatures and approval prompts silently not applying (#2011)
+
 ## @lunora/server [1.0.0-alpha.312](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.311...@lunora/server@1.0.0-alpha.312) (2026-12-20)
 
 - fix(live): stop a client choosing its replay window and fix the retained-topic replay path (#2007)

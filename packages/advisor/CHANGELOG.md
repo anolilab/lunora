@@ -1,3 +1,7 @@
+## @lunora/advisor [1.0.0-alpha.309](https://github.com/anolilab/lunora/compare/@lunora/advisor@1.0.0-alpha.308...@lunora/advisor@1.0.0-alpha.309) (2026-12-21)
+
+- security: stop masks, export signatures and approval prompts silently not applying (#2011)
+
 ## @lunora/advisor [1.0.0-alpha.308](https://github.com/anolilab/lunora/compare/@lunora/advisor@1.0.0-alpha.307...@lunora/advisor@1.0.0-alpha.308) (2026-12-20)
 
 - feat(do): evaluate alert rules on the shard alarm and list them in Studio (#1993)

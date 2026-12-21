@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.490](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.489...@lunora/codegen@1.0.0-alpha.490) (2026-12-21)
+
+- security: stop masks, export signatures and approval prompts silently not applying (#2011)
+
 ## @lunora/codegen [1.0.0-alpha.489](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.488...@lunora/codegen@1.0.0-alpha.489) (2026-12-20)
 
 - fix(live): stop a client choosing its replay window and fix the retained-topic replay path (#2007)
