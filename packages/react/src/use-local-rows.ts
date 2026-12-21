@@ -1,7 +1,7 @@
 "use client";
 
 import type { FunctionReference, LunoraClient, SubscriptionErrorCallback } from "@lunora/client";
-import type { LocalRowsStore, QuerySource } from "@lunora/client/query";
+import type { LocalQuery, LocalRowsStore, QuerySource } from "@lunora/client/query";
 import { createLocalRows, INERT_LOCAL_ROWS } from "@lunora/client/query";
 import type { QueryClient } from "@tanstack/react-query";
 import type { RefObject } from "react";
@@ -26,6 +26,29 @@ interface LocalRowsHookInput {
 }
 
 const NO_ROWS = (): undefined => undefined;
+
+/**
+ * The query a mirror attaches with. Its window is a getter because the mirror reads `keepWarmMs` when it subscribes, which
+ * is after this object is built. It is not written inline in the hook: the React Compiler cannot lower a getter in an object
+ * literal, and would stop memoizing the component.
+ */
+const mirroredQuery = ({
+    args,
+    attachedWindow,
+    fn,
+    onError,
+    shardKey,
+}: Pick<LocalQuery, "args" | "fn" | "onError" | "shardKey"> & { attachedWindow: RefObject<number | undefined> }): LocalQuery => {
+    return {
+        args,
+        fn,
+        get keepWarmMs() {
+            return attachedWindow.current;
+        },
+        onError,
+        shardKey,
+    };
+};
 
 /**
  * The rows of a query's local-replica table, for `useQuery`'s `"local"` and `"local-then-network"` sources, or
@@ -69,17 +92,7 @@ const useLocalRows = ({
             client,
             key,
             queryClient,
-            store: active
-                ? createLocalRows(client, {
-                      args,
-                      fn: function_,
-                      get keepWarmMs() {
-                          return attachedWindow.current;
-                      },
-                      onError: reportError,
-                      shardKey,
-                  })
-                : INERT_LOCAL_ROWS,
+            store: active ? createLocalRows(client, mirroredQuery({ args, attachedWindow, fn: function_, onError: reportError, shardKey })) : INERT_LOCAL_ROWS,
         };
         setHeld(bound);
     }
