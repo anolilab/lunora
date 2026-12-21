@@ -130,4 +130,47 @@ describe("live topic log on workerd SQLite", () => {
 
         expect(log.read(KEY, held, retention)).toMatchObject({ outcome: "gap" });
     });
+
+    it("sweeps at most one bounded batch of another topic's expired rows per append, oldest first", () => {
+        expect.assertions(3);
+
+        const retention = keep(10, MINUTE);
+        const quiet = (index: number): string => JSON.stringify(["posts", `quiet-${String(index)}`]);
+        const rowsLeft = (): number => Number(harness.sql.exec(`SELECT COUNT(*) AS n FROM "__live_topic_log" WHERE k != ?`, KEY).toArray()[0]?.["n"]);
+
+        for (let index = 0; index < 40; index += 1) {
+            log.append(quiet(index), JSON.stringify({ text: "x" }), retention);
+            clock += 1;
+        }
+
+        clock += 2 * MINUTE;
+        publish("fresh", retention);
+
+        // The sweep is `rowid IN (SELECT … ORDER BY expires_at LIMIT 32)`: a topic nobody publishes to is cleaned up without the
+        // append that triggered it paying for the whole backlog.
+        expect(rowsLeft()).toBe(8);
+
+        // The oldest went first, so what is left is the newest of the quiet topics.
+        expect(Number(harness.sql.exec(`SELECT MIN(seq) AS lowest FROM "__live_topic_log" WHERE k != ?`, KEY).toArray()[0]?.["lowest"])).toBeGreaterThan(
+            T0 + 31,
+        );
+
+        publish("again", retention);
+
+        expect(rowsLeft()).toBe(0);
+    });
+
+    it("forgets the head of a topic that stayed silent past the age ceiling, so a returning cursor is a gap", () => {
+        expect.assertions(2);
+
+        const retention = keep(10, MINUTE);
+        const held = publish("a", retention);
+
+        clock += 8 * 24 * 60 * MINUTE;
+        log.append(JSON.stringify(["posts", "elsewhere"]), JSON.stringify({ text: "b" }), retention);
+
+        // The topic's head row expired and was swept with its messages, so the old cursor can neither be current nor continued.
+        expect(Number(harness.sql.exec(`SELECT COUNT(*) AS n FROM "__live_topic_heads"`).toArray()[0]?.["n"])).toBe(1);
+        expect(log.read(KEY, held, retention)).toMatchObject({ outcome: "gap" });
+    });
 });

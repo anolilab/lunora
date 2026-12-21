@@ -200,7 +200,9 @@ resolves the channels declared at that time; a parked row keeps its route. The o
 delivered or parked and never trims one still waiting to be sent; the error text of
 a failing sender is cut to 300 characters. An issue incident whose issue left the request log
 more than 30 days ago is forgotten. `readAlertStates` and `readAlertDeliveries`
-list the most recently changed 500 incidents and the recent firings. `readAlerts(sql, rules)`
+list the most recently changed 500 incidents and the recent firings. A firing's `state` is `pending`
+(still to send or to retry), `delivered`, `parked` (retries ran out), `undeliverable` (no channel left) or
+`dropped` (its rule was removed). `readAlerts(sql, rules)`
 is the read behind Studio and the MCP tool: those two plus the declared rules, answering empty
 without creating a table on a shard that declares no rules and never had any (and
 `requeueParkedAlertDeliveries` likewise answers 0 there).
@@ -218,7 +220,7 @@ be counted as backlog.
 `closeRemovedAlertRules(sql, rules, now)` is the pass for a rule that is no longer
 declared: a shard calls it once as it starts, with the rules it declares (an empty
 list when the last one was removed). The rule's open incidents become `removed`, and
-its firings that were never delivered, waiting or parked, are dropped (`dropped` on
+its firings that were never delivered, waiting or parked, are dropped (`state: "dropped"` on
 the delivery), so nothing notifies about a rule that is gone and a requeue cannot
 bring them back. It forgets the rule's silent baseline, so declaring the rule again
 starts fresh, and forgets incidents closed more than 30 days ago. It returns how many

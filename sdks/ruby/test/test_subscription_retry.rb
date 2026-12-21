@@ -10,6 +10,7 @@ require "minitest/autorun"
 
 require_relative "../lib/lunora"
 require_relative "fixtures"
+require_relative "manifest"
 
 class TestSubscriptionRetry < Minitest::Test
   include FixtureLoader
@@ -184,16 +185,137 @@ class TestSubscriptionRetry < Minitest::Test
     assert_nil client.next_subscription_retry_at
   end
 
-  def test_a_shape_error_schedules_nothing
+  def limited
+    @limited ||= fixture("ws-frames.json")["rateLimitRetry"]
+  end
+
+  # An attached client holding sub_1 (:query) or shape_1 (:shape), with the frames it sent cleared
+  # and the errors its callback heard collected. A resumed shape has applied the shape poke sequence.
+  def limited_client(kind, resume: false)
     client = Lunora::Client.new("https://app.example", client_id: "client-test")
-    client.attach_socket(->(_frame) {})
-    client.subscribe_shape("messages", {}, ->(_rows) {})
-    frame = { "id" => "shape_1", "type" => "error",
-              "error" => { "code" => "SUBSCRIPTION_REFRESH_FAILED", "message" => "refresh failed", "retryAfterMs" => 5000 } }
+    sent = []
+    errors = []
+    client.attach_socket(->(frame) { sent << frame })
+    if kind == :query
+      client.subscribe("messages:list", { "channel" => "general" }, ->(_value) {}, ->(error) { errors << error })
+    else
+      client.subscribe_shape("roomMessages", { "room" => "general" }, ->(_rows) {}, ->(error) { errors << error })
+      fixture("ws-frames.json")["shape"]["pokeSequence"].each { |frame| client.handle_frame(JSON.generate(frame)) } if resume
+    end
+    sent.clear
+    [client, sent, errors]
+  end
 
-    client.handle_frame(JSON.generate(frame))
+  def refusal(kind) = limited[kind == :query ? "queryRefusalFrame" : "shapeRefusalFrame"]
 
-    assert_nil client.next_subscription_retry_at, "a shape is not a query, so its hint is not honoured"
+  def retry_frame(kind, resume: false)
+    return limited["queryRetryFrame"] if kind == :query
+
+    limited[resume ? "shapeResumeRetryFrame" : "shapeColdRetryFrame"]
+  end
+
+  def test_a_refused_subscribe_is_re_sent_once_at_the_hint
+    ConformanceManifest.covers("subscribe_refused_for_rate_is_retried_at_the_hint")
+    [[:query, false], [:shape, false], [:shape, true]].each do |kind, resume|
+      client, sent, errors = limited_client(kind, resume: resume)
+
+      t0 = Lunora.monotonic_now
+      client.handle_frame(JSON.generate(refusal(kind)))
+      t1 = Lunora.monotonic_now
+      due = client.next_subscription_retry_at
+
+      assert_equal ["TOO_MANY_REQUESTS"], errors.map(&:code), "the refusal still reaches the subscriber"
+      refute_nil due, "#{kind}: the refusal must schedule a retry"
+      assert_operator due, :>=, t0 + (limited["retryAfterMs"] / 1000.0)
+      assert_operator due, :<=, t1 + (limited["retryAfterMs"] / 1000.0)
+      assert_equal 0, client.retry_due_subscriptions(due - 0.001)
+      assert_empty sent, "nothing is sent before the hint has elapsed"
+      assert_equal 1, client.retry_due_subscriptions(due)
+      assert_equal [retry_frame(kind, resume: resume)], sent
+      assert_equal 0, client.retry_due_subscriptions(due + 60), "the retry fires once"
+      assert_nil client.next_subscription_retry_at
+    end
+  end
+
+  def test_the_retries_are_bounded_and_the_last_refusal_stays_reported
+    ConformanceManifest.covers("subscribe_refused_for_rate_is_retried_at_the_hint")
+    attempts = limited["maxAttempts"]
+    %i[query shape].each do |kind|
+      client, sent, errors = limited_client(kind)
+
+      attempts.times do
+        client.handle_frame(JSON.generate(refusal(kind)))
+        due = client.next_subscription_retry_at
+
+        refute_nil due, "#{kind}: a refusal within the bound must schedule a retry"
+        assert_equal 1, client.retry_due_subscriptions(due)
+      end
+      assert_equal [retry_frame(kind)] * attempts, sent
+
+      client.handle_frame(JSON.generate(refusal(kind)))
+
+      assert_nil client.next_subscription_retry_at, "#{kind}: past the bound nothing is scheduled"
+      assert_equal 0, client.retry_due_subscriptions(Lunora.monotonic_now + 3600)
+      assert_equal attempts, sent.size
+      assert_equal attempts + 1, errors.size, "every refusal was reported"
+    end
+  end
+
+  def test_a_refresh_failure_hint_is_never_bounded
+    ConformanceManifest.covers("subscribe_refused_for_rate_is_retried_at_the_hint")
+    client, = limited_client(:query)
+
+    (limited["maxAttempts"] + 2).times do
+      client.handle_frame(JSON.generate(retry_fixture["hintFrame"]))
+
+      refute_nil client.next_subscription_retry_at, "only a rate-limit refusal is counted"
+    end
+  end
+
+  def test_an_answer_restarts_the_refusal_count
+    ConformanceManifest.covers("subscribe_refused_for_rate_is_retried_at_the_hint")
+    attempts = limited["maxAttempts"]
+    { query: 0, shape: 1 }.each do |kind, index|
+      client, sent, = limited_client(kind)
+
+      attempts.times do
+        client.handle_frame(JSON.generate(refusal(kind)))
+        client.retry_due_subscriptions(client.next_subscription_retry_at)
+      end
+      client.handle_frame(JSON.generate(limited["resetFrames"][index]["frame"]))
+      sent.clear
+
+      attempts.times do
+        client.handle_frame(JSON.generate(refusal(kind)))
+        due = client.next_subscription_retry_at
+
+        refute_nil due, "#{kind}: the count must start over after an answer"
+        client.retry_due_subscriptions(due)
+      end
+      assert_equal attempts, sent.size
+    end
+  end
+
+  def test_unsubscribing_or_detaching_cancels_a_pending_shape_retry
+    ConformanceManifest.covers("subscribe_refused_for_rate_is_retried_at_the_hint")
+    client = Lunora::Client.new("https://app.example", client_id: "client-test")
+    sent = []
+    client.attach_socket(->(frame) { sent << frame })
+    unsubscribe = client.subscribe_shape("roomMessages", { "room" => "general" }, ->(_rows) {}, ->(_error) {})
+    client.handle_frame(JSON.generate(limited["shapeRefusalFrame"]))
+    sent.clear
+
+    unsubscribe.call
+
+    assert_nil client.next_subscription_retry_at
+    assert_equal 0, client.retry_due_subscriptions(Lunora.monotonic_now + 3600)
+    assert_equal [{ "id" => "shape_1", "type" => "shape_unsubscribe" }], sent
+
+    client.subscribe_shape("roomMessages", { "room" => "general" }, ->(_rows) {}, ->(_error) {})
+    client.handle_frame(JSON.generate(limited["shapeRefusalFrame"].merge("id" => "shape_2")))
+    client.detach_socket
+
+    assert_nil client.next_subscription_retry_at
   end
 
   def test_an_hour_long_hint_is_clamped_to_sixty_seconds

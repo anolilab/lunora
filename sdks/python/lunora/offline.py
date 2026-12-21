@@ -48,6 +48,9 @@ OFFLINE_WRITE_UNENCODABLE = "OFFLINE_WRITE_UNENCODABLE"
 #: A restored record's args are not readable as wire values — the store was
 #: corrupted, or written by an incompatible build.
 OFFLINE_WRITE_UNDECODABLE = "OFFLINE_WRITE_UNDECODABLE"
+#: A persisted write was stamped with another ``version`` than the client's, so it was purged
+#: rather than replayed against a schema it was not written for.
+OFFLINE_VERSION_STALE = "OFFLINE_VERSION_STALE"
 #: The client was closed while the write was still queued.
 CLIENT_CLOSED = "CLIENT_CLOSED"
 
@@ -400,7 +403,9 @@ class OfflineQueue:
 
         Returns the distinct shard keys of the records that SURVIVED — so the
         caller can open exactly those sockets to trigger a flush — alongside
-        whatever the capacity cap evicted. A no-op with no adapter configured.
+        whatever the queue let go of: a record stamped under another ``version``
+        (purged, ``OFFLINE_VERSION_STALE``), one that no longer decodes, and what
+        the capacity cap evicted. A no-op with no adapter configured.
         """
 
         if self.persistence is None:
@@ -409,6 +414,7 @@ class OfflineQueue:
         persisted = self.persistence.load()
         restored: list[QueuedMutation] = []
         undecodable: list = []
+        stale: list = []
         seen = {item.id for item in self._items}
 
         for record in persisted:
@@ -419,6 +425,15 @@ class OfflineQueue:
 
             if is_stale_version(self.version, record.get("version")):
                 self._persist("remove", record_id, lambda rid=record_id: self.persistence.remove(rid))
+                # Reported, not just purged: the user's queued edit is gone, and the app is the only
+                # one who can tell them. ``seen`` already holds the id, so a duplicate record reports once.
+                stale.append(
+                    Discarded(
+                        QueuedMutation(args=None, function_path=record.get("functionPath", ""), mutation_id=record_id, shard_key=record.get("shardKey")),
+                        OFFLINE_VERSION_STALE,
+                        "offline write dropped: it was persisted under a different version",
+                    )
+                )
                 continue
 
             try:
@@ -441,7 +456,7 @@ class OfflineQueue:
 
         # A store holding more than ``max_items`` (the cap was lowered between
         # sessions, or writes piled up across restarts) must not bypass it.
-        evicted = undecodable + self._evict_overflow()
+        evicted = stale + undecodable + self._evict_overflow()
         self._notify_size()
 
         # Shard keys are read AFTER eviction, from the entries that actually

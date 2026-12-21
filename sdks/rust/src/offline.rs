@@ -50,6 +50,9 @@ pub const CODE_OFFLINE_WRITE_UNENCODABLE: &str = "OFFLINE_WRITE_UNENCODABLE";
 /// A restored record's args are not readable as wire values — the store was
 /// corrupted, or written by an incompatible build.
 pub const CODE_OFFLINE_WRITE_UNDECODABLE: &str = "OFFLINE_WRITE_UNDECODABLE";
+/// A persisted write was stamped under another version than the client's, so it
+/// was purged rather than replayed against a schema it was not written for.
+pub const CODE_OFFLINE_VERSION_STALE: &str = "OFFLINE_VERSION_STALE";
 /// The client was closed while the write was still queued.
 pub const CODE_CLIENT_CLOSED: &str = "CLIENT_CLOSED";
 /// The server COMMITTED a replayed write but its result does not decode. Rides a
@@ -483,7 +486,9 @@ impl OfflineQueue {
     ///
     /// Returns the distinct shard keys of the records that SURVIVED — so the
     /// caller can open exactly those sockets to trigger a flush — alongside
-    /// whatever the capacity cap evicted. A no-op with no adapter configured.
+    /// whatever the queue let go of: a record stamped under another version (purged,
+    /// `OFFLINE_VERSION_STALE`), one that no longer decodes, and what the capacity cap
+    /// evicted. A no-op with no adapter configured.
     ///
     /// Restored records are prepended rather than appended. `hydrate` runs after
     /// construction (a durable load takes time), so a write submitted during that
@@ -508,7 +513,7 @@ impl OfflineQueue {
         let mut seen: HashSet<String> = self.items.iter().map(|item| item.id.clone()).collect();
         let mut restored = Vec::new();
         let mut purge_errors = Vec::new();
-        let mut undecodable = Vec::new();
+        let mut dropped = Vec::new();
 
         for record in &persisted {
             let id = record.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
@@ -524,6 +529,14 @@ impl OfflineQueue {
                     purge_errors.push((error, id));
                 }
 
+                // Reported, not just purged: the user's queued edit is gone and only the app can
+                // tell them. `seen` already holds the id, so a duplicate record reports once.
+                dropped.push(Discarded {
+                    code: CODE_OFFLINE_VERSION_STALE,
+                    entry: QueuedMutation::from_record(record, WireValue::Null),
+                    message: "offline write dropped: it was persisted under a different version",
+                });
+
                 continue;
             }
 
@@ -538,7 +551,7 @@ impl OfflineQueue {
                         purge_errors.push((purge, id.clone()));
                     }
 
-                    undecodable.push(Discarded {
+                    dropped.push(Discarded {
                         code: CODE_OFFLINE_WRITE_UNDECODABLE,
                         entry: QueuedMutation::from_record(record, WireValue::Null),
                         message: "offline mutation restored from storage cannot be wire-decoded",
@@ -558,7 +571,7 @@ impl OfflineQueue {
 
         // A store holding more than `max_items` (the cap was lowered between
         // sessions, or writes piled up across restarts) must not bypass it.
-        let mut evicted = undecodable;
+        let mut evicted = dropped;
 
         evicted.extend(self.evict_overflow());
 

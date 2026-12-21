@@ -252,7 +252,11 @@ class TestQueueHydration < Minitest::Test
 
     shard_keys, evicted = queue.hydrate
 
-    assert_empty evicted, "nothing exceeded the default capacity"
+    # The stale write is purged AND returned, once although the store holds it twice.
+    assert_equal(
+      case_data["discardedStale"].map { |id| [id, case_data["settledCode"]] },
+      evicted.map { |item| [item.entry.id, item.code] }
+    )
     # The durable store's order is authoritative: a prior-session write is always
     # older, so replaying the boot-time write first would let last-writer-wins
     # clobber newer data with stale.
@@ -308,6 +312,24 @@ class TestQueueHydration < Minitest::Test
     assert_equal case_data["settledCode"], settled.first.error.code
     # Read from the entry's own live_awaiter, never restated here: it is the one
     # field that tells a restored write's ONLY report from a live caller's second.
+    assert_equal case_data["settledHadAwaiter"], settled.first.had_awaiter
+  end
+
+  def test_a_hydrated_write_dropped_for_a_stale_version_settles_through_the_client
+    ConformanceManifest.covers("offline_queue_hydrate_stale_settles_discarded")
+    case_data = queue_case("hydrate")
+    store = MemoryStore.new(persisted_records(case_data))
+    settled = []
+
+    client = Lunora::Client.new("https://app.example")
+    client.offline_queue = Lunora::OfflineQueue.new(persistence: store, version: case_data["version"])
+    client.on_mutation_settled(->(event) { settled << event })
+
+    client.hydrate_offline_queue
+
+    assert_equal case_data["purged"], store.removed
+    assert_equal case_data["settledFromClient"], settled.map(&:mutation_id)
+    assert_equal case_data["settledCode"], settled.first.error.code
     assert_equal case_data["settledHadAwaiter"], settled.first.had_awaiter
   end
 

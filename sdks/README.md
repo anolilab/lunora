@@ -156,6 +156,7 @@ change that adds or removes a capability.
 | Identity frame adopted        | ➖¹²   | ➖¹² | ➖¹² | ➖¹² | ➖¹²  | ➖¹² | ➖¹²   | ➖¹² |
 | 503 at upgrade retried        | ✅¹¹   | ➖¹¹ | ➖¹¹ | ➖¹¹ | ➖¹¹  | ➖¹¹ | ➖¹¹   | ➖¹¹ |
 | Subscription retry hint       | ✅¹³   | ✅¹³ | ✅¹³ | ✅¹³ | ✅¹³  | ✅¹³ | ✅¹³   | ✅¹³ |
+| Stale-version drop reported   | ✅¹⁴   | ✅¹⁴ | ✅¹⁴ | ✅¹⁴ | ✅¹⁴  | ✅¹⁴ | ✅¹⁴   | ✅¹⁴ |
 | Multi-tab leader election     | ❌     | ❌   | ❌   | ❌   | ❌    | ❌   | ❌     | ❌   |
 | Built-in HTTP / socket        | ✅⁴    | ❌   | ❌   | ❌   | ❌    | ❌   | ❌     | ❌   |
 | Several sockets per client    | ❌³    | ❌³  | ❌³  | ❌³  | ❌³   | ❌³  | ❌³    | ❌³  |
@@ -305,11 +306,23 @@ until, after the backoff window, a write lands in the ranges the query read, or 
 reconnects. The same frame also answers a `subscribe` or `shape_subscribe` refused with
 `TOO_MANY_REQUESTS` for sending those frames faster than the socket's budget (protocol/README.md
 §5.1); that subscription is not registered on the shard, so a client that ignores the hint holds
-it dead until the socket reconnects. None of the eight ports retries a refused `shape_subscribe`
-(a shape view is never a query re-run), so a refused shape reports `onError` once and stays down
-until the socket reconnects. The goldens are
-`subscriptionRetry` in `protocol/fixtures/ws-frames.json`; it is not yet required by `conformance-cases.json`: the Go, Ruby, Kotlin and Dart ports were written without
-their toolchains, so the name is added once CI has run all eight suites green. Python, Ruby, Go,
+it dead until the socket reconnects. All eight ports re-send such a refusal at the hint through the
+same pulled deadline: a `subscribe` cold, a `shape_subscribe` from the checkpoint the view holds. The
+re-sends are bounded, which the reference client's are not: at most 5 in a row per id, and the
+refusal after the last one is only reported, so that subscription stays down until the socket
+reconnects. Only a `TOO_MANY_REQUESTS` refusal is bounded; a live query's refresh-failure hint is
+not, because the shard already paces it with a growing hint. The refusal reaches the error callback
+every time. Any answer to the id (an `ack`, which the shard sends for a shape after its seed poke
+once the `shape_subscribe` is accepted, or an applied `data`, `delta`, `resume` or `settled`), an
+unsubscribe, and a socket attach, detach or close restart the count. A refused frame registers
+nothing on the shard and no port marks the subscription live for it: only Python keeps an `acked`
+flag, which an `ack` sets and a re-subscribe clears, and a refusal never sets it. The refused
+subscription stays in the client's registry, waiting on the retry or the reconnect's resend. The
+goldens are `subscriptionRetry` and `rateLimitRetry` in `protocol/fixtures/ws-frames.json`.
+`rateLimitRetry` is required by `conformance-cases.json` as
+`subscribe_refused_for_rate_is_retried_at_the_hint`; `subscriptionRetry` is not yet: the Go, Ruby,
+Kotlin and Dart ports were written without their toolchains, so the name is added once CI has run
+all eight suites green. Python, Ruby, Go,
 Rust, Java, Kotlin, Swift and Dart honour it through a pulled deadline: the client records one per
 subscription, `retry_due_subscriptions(now)` (Python, Ruby and Rust; Java and Kotlin
 `retryDueSubscriptions`, Go `RetryDueSubscriptions(now)`, Swift `retryDueSubscriptions(now:)`,
@@ -319,6 +332,18 @@ Dart `retryDueSubscriptions(nowMs:)`) sends the due re-subscribes, and
 `nextSubscriptionRetryAt`, the Dart one on the clock `retryClockMs` reads) says when to call it
 next: the caller's timer, as for a flush's `retry_after_ms`. Python's `connect_and_run` arms that
 timer itself; Ruby, Go, Rust, Java, Kotlin, Swift and Dart callers arm their own.
+
+¹⁴ **A persisted write purged for a stale `version` is reported, once.** Hydrating a record
+stamped with a different `version` than the queue's drops and purges it, as before, and now also
+returns it as a discard coded `OFFLINE_VERSION_STALE`, which reaches the client's settled
+listener as a `rejected` event with `hadAwaiter: false` — the same path an overflow eviction takes.
+The caller that queued the write did not survive the restart, so that event is the only report it
+ever gets; register the listener before hydrating. A record persisted twice is reported once, because
+the id is marked seen before the version check; `@lunora/client` marks it only when it keeps the
+write, so it reports each duplicate. The event carries the write's id and the code; it
+does not carry the function path, args or shard key the reference client's event adds. The
+goldens are `hydrate` in `protocol/fixtures/offline-optimistic.json`, required by
+`offline_queue_hydrate_stale_settles_discarded`.
 
 **The two argument rows are one problem with two halves, and no port can pass
 both by a rule applied at the transport.** An unset `v.optional()` must reach the

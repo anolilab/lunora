@@ -1,0 +1,195 @@
+import type { SchemaLike, ValidatorLike } from "@lunora/shard-engine";
+import { sql } from "drizzle-orm";
+import { describe, expect, it } from "vitest";
+
+import applyGlobalRenames from "../src/declared-renames";
+import type { SqlCtxExec } from "../src/sql-exec";
+import { makeSqliteDialect } from "./_helpers/sqlite";
+
+/**
+ * Index and column handling of a declared rename on Postgres and MySQL, against a scripted catalog: the two engines hold
+ * their indexes under names the SQLite harness cannot show, and a CI run has no server of either.
+ */
+const column = (kind: string, extra: Record<string, unknown> = {}): ValidatorLike => {
+    return { _meta: { column: { notNull: true, ...extra } }, kind };
+};
+
+const renamedTable = {
+    tables: {
+        memos: {
+            indexes: [{ fields: ["text"], name: "by_text" }],
+            renamedFromTable: "notes",
+            shape: { text: column("string") },
+            shardMode: { kind: "global" },
+        },
+    },
+} as unknown as SchemaLike;
+
+const caseRenamedColumn = {
+    tables: { notes: { indexes: [], shape: { title: column("string", { renamedFrom: "Title" }) }, shardMode: { kind: "global" } } },
+} as unknown as SchemaLike;
+
+interface FakeTable {
+    columns: string[];
+    indexes: string[];
+}
+
+/** An in-memory catalog that answers the probes a rename pass makes and applies the statements it issues. */
+const catalog = (name: "mysql" | "postgres", tables: Record<string, FakeTable>, failOn?: (statement: string) => boolean) => {
+    const held = new Map(Object.entries(tables));
+    const statements: string[] = [];
+    const insensitive = name === "mysql";
+    const same = (left: string, right: string): boolean => (insensitive ? left.toLowerCase() === right.toLowerCase() : left === right);
+    const find = (tableName: string): FakeTable | undefined => held.get(tableName);
+
+    const dialect = {
+        ...makeSqliteDialect(name),
+        tableExists: (table: string) => sql`SELECT 1 AS present FROM tables_probe WHERE name = ${table}`,
+    };
+
+    const exec: SqlCtxExec = {
+        all: async (query, parameters) => {
+            const [first] = parameters as string[];
+
+            if (query.includes("tables_probe")) {
+                return held.has(first ?? "") ? [{ present: 1 }] : [];
+            }
+
+            if (query.includes("pg_indexes") || query.includes("information_schema.statistics")) {
+                return (find(first ?? "")?.indexes ?? []).map((index) => {
+                    return { name: index };
+                });
+            }
+
+            if (query.includes("information_schema.columns")) {
+                return (find(first ?? "")?.columns ?? []).map((entry) => {
+                    return { name: entry };
+                });
+            }
+
+            // A column probe: `SELECT "t"."col" FROM "table" AS "t" LIMIT 0`, case-insensitive on MySQL as the engine is.
+            const probed = /FROM [`"](.+?)[`"] AS/u.exec(query)?.[1];
+            const wanted = /[`"]t[`"]\.[`"](.+?)[`"]/u.exec(query)?.[1];
+
+            if (probed !== undefined && wanted !== undefined) {
+                if (find(probed)?.columns.some((entry) => same(entry, wanted)) !== true) {
+                    throw new Error(`Unknown column '${wanted}' in 'field list'`);
+                }
+
+                return [];
+            }
+
+            throw new Error(`unscripted read: ${query}`);
+        },
+        run: async (query) => {
+            if (failOn?.(query) === true) {
+                throw new Error("connection lost");
+            }
+
+            statements.push(query);
+
+            const table = /ALTER TABLE [`"](.+?)[`"] RENAME TO [`"](.+?)[`"]/u.exec(query);
+            const index =
+                /ALTER INDEX IF EXISTS [`"](.+?)[`"] RENAME TO [`"](.+?)[`"]/u.exec(query) ?? /RENAME INDEX [`"](.+?)[`"] TO [`"](.+?)[`"]/u.exec(query);
+            const renamedColumn = /ALTER TABLE [`"](.+?)[`"] RENAME COLUMN [`"](.+?)[`"] TO [`"](.+?)[`"]/u.exec(query);
+
+            if (table?.[1] !== undefined && table[2] !== undefined) {
+                held.set(table[2], held.get(table[1]) as FakeTable);
+                held.delete(table[1]);
+            } else if (index?.[1] !== undefined && index[2] !== undefined) {
+                for (const entry of held.values()) {
+                    entry.indexes = entry.indexes.map((current) => (current === index[1] ? (index[2] as string) : current));
+                }
+            } else if (renamedColumn?.[1] !== undefined) {
+                const target = find(renamedColumn[1]);
+
+                if (target !== undefined) {
+                    target.columns = target.columns.map((current) => (current === renamedColumn[2] ? (renamedColumn[3] as string) : current));
+                }
+            }
+        },
+    };
+
+    return { dialect, exec, find, statements };
+};
+
+const indexRenames = (statements: string[]): string[] => statements.filter((statement) => /RENAME (?:INDEX|TO)/u.test(statement) && /INDEX/u.test(statement));
+
+describe.each([["postgres"], ["mysql"]] as const)("a declared table rename on %s", (engine) => {
+    it("renames the old-named indexes of a table that is already under its new name", async () => {
+        expect.assertions(2);
+
+        // What a pass that died between the `ALTER TABLE` and the index renames leaves.
+        const { dialect, exec, find, statements } = catalog(engine, { memos: { columns: ["text"], indexes: ["notes__by_creation", "notes_by_text"] } });
+
+        await applyGlobalRenames(exec, renamedTable, dialect);
+
+        expect(find("memos")?.indexes.toSorted()).toStrictEqual(["memos__by_creation", "memos_by_text"]);
+        expect(indexRenames(statements)).toHaveLength(2);
+    });
+
+    it("renames only the index a failed pass left behind, and leaves a finished one alone", async () => {
+        expect.assertions(2);
+
+        const { dialect, exec, find, statements } = catalog(engine, { memos: { columns: ["text"], indexes: ["memos__by_creation", "notes_by_text"] } });
+
+        await applyGlobalRenames(exec, renamedTable, dialect);
+
+        expect(find("memos")?.indexes.toSorted()).toStrictEqual(["memos__by_creation", "memos_by_text"]);
+        expect(indexRenames(statements)).toHaveLength(1);
+    });
+
+    it("renames nothing when every index already carries its new name", async () => {
+        expect.assertions(1);
+
+        const { dialect, exec, statements } = catalog(engine, { memos: { columns: ["text"], indexes: ["memos__by_creation", "memos_by_text"] } });
+
+        await applyGlobalRenames(exec, renamedTable, dialect);
+
+        expect(statements).toHaveLength(0);
+    });
+});
+
+describe("a declared table rename on postgres that fails between the table and an index", () => {
+    it("finishes on the next pass", async () => {
+        expect.assertions(3);
+
+        let failing = true;
+        const { dialect, exec, find } = catalog(
+            "postgres",
+            { notes: { columns: ["text"], indexes: ["notes__by_creation", "notes_by_text"] } },
+            (statement) => failing && statement.includes("ALTER INDEX") && statement.includes("notes_by_text"),
+        );
+
+        await expect(applyGlobalRenames(exec, renamedTable, dialect)).rejects.toThrow(/connection lost/u);
+        expect(find("memos")?.indexes).toContain("notes_by_text");
+
+        failing = false;
+        await applyGlobalRenames(exec, renamedTable, dialect);
+
+        expect(find("memos")?.indexes.toSorted()).toStrictEqual(["memos__by_creation", "memos_by_text"]);
+    });
+});
+
+describe("a declared column rename that changes only case", () => {
+    it("renames a MySQL column whose name differs from its source only by case, instead of refusing it as a conflict with itself", async () => {
+        expect.assertions(2);
+
+        const { dialect, exec, find, statements } = catalog("mysql", { notes: { columns: ["Title"], indexes: [] } });
+
+        await applyGlobalRenames(exec, caseRenamedColumn, dialect);
+
+        expect(find("notes")?.columns).toStrictEqual(["title"]);
+        expect(statements).toHaveLength(1);
+    });
+
+    it("does nothing once the column carries the new spelling", async () => {
+        expect.assertions(1);
+
+        const { dialect, exec, statements } = catalog("mysql", { notes: { columns: ["title"], indexes: [] } });
+
+        await applyGlobalRenames(exec, caseRenamedColumn, dialect);
+
+        expect(statements).toHaveLength(0);
+    });
+});

@@ -20,6 +20,9 @@ module Lunora
   # A restored record's args are not readable as wire values — the store was
   # corrupted, or written by an incompatible build.
   OFFLINE_WRITE_UNDECODABLE = "OFFLINE_WRITE_UNDECODABLE"
+  # A persisted write was stamped under another version than the client's, so it
+  # was purged rather than replayed against a schema it was not written for.
+  OFFLINE_VERSION_STALE = "OFFLINE_VERSION_STALE"
 
   # The coded errors a replay must NOT treat as the server's final word.
   #
@@ -287,7 +290,9 @@ module Lunora
     #
     # Returns the distinct shard keys of the records that SURVIVED — so the caller
     # can open exactly those sockets to trigger a flush — alongside whatever the
-    # capacity cap evicted. A no-op with no adapter configured.
+    # capacity cap evicted, a record stamped under another version (purged,
+    # +OFFLINE_VERSION_STALE+) or one that no longer decodes. A no-op with no
+    # adapter configured.
     #
     # Restored records are UNSHIFTED ahead of whatever is already queued.
     # +hydrate+ runs after construction (a durable load takes time), so a write
@@ -302,7 +307,7 @@ module Lunora
       # where Set is not yet autoloaded.
       seen = @items.to_h { |item| [item.id, true] }
       restored = []
-      undecodable = []
+      dropped = []
 
       @persistence.load.each do |record|
         id = record["id"]
@@ -312,6 +317,14 @@ module Lunora
 
         if Lunora.stale_version?(@version, record["version"])
           persist("remove", id) { @persistence.remove(id) }
+          # Reported, not just purged: the user's queued edit is gone and only the app can
+          # tell them. +seen+ already holds the id, so a duplicate record reports once.
+          dropped << Discarded.new(
+            QueuedMutation.new(function_path: record["functionPath"], id: id, live_awaiter: false,
+                               shard_key: record["shardKey"]),
+            OFFLINE_VERSION_STALE,
+            "offline write dropped: it was persisted under a different version"
+          )
           next
         end
 
@@ -323,7 +336,7 @@ module Lunora
           # an empty argument object would commit a DIFFERENT write than the one
           # the caller made.
           persist("remove", id) { @persistence.remove(id) }
-          undecodable << Discarded.new(
+          dropped << Discarded.new(
             QueuedMutation.new(function_path: record["functionPath"], id: id, live_awaiter: false,
                                shard_key: record["shardKey"]),
             OFFLINE_WRITE_UNDECODABLE,
@@ -336,7 +349,7 @@ module Lunora
 
       # A store holding more than max_items (the cap was lowered between
       # sessions, or writes piled up across restarts) must not bypass it.
-      evicted = undecodable + evict_overflow
+      evicted = dropped + evict_overflow
       notify_size
 
       # Shard keys are read AFTER eviction, from the entries that actually
