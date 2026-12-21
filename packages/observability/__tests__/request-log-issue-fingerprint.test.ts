@@ -50,7 +50,9 @@ describe("readErrorIssues fingerprinting", () => {
         const database = createSqliteExec();
 
         try {
-            // Rows are read newest-written first, so the ts 5000 row is folded after the ts 1000 one and replaces its sample.
+            // Rows are read newest-written first: the ts 1000 row seeds the Issue, the ts 5000 row is newer and replaces
+            // its sample, and the ts 3000 row is older than that sample, so it needs no title.
+            appendRequestLogRows(database.sql, [buildRequestLogRow(failure("messages:list", "Timed out after 3 s", 3000))]);
             appendRequestLogRows(database.sql, [buildRequestLogRow(failure("messages:list", "Timed out after 5 s", 5000))]);
             appendRequestLogRows(database.sql, [buildRequestLogRow(failure("messages:list", "Timed out after 1 s", 1000))]);
 
@@ -60,7 +62,7 @@ describe("readErrorIssues fingerprinting", () => {
 
             const [issue] = readErrorIssues(database.sql);
 
-            expect(issue).toMatchObject({ count: 2, firstSeen: 1000, lastSeen: 5000, sampleMessage: "Timed out after 5 s" });
+            expect(issue).toMatchObject({ count: 3, firstSeen: 1000, lastSeen: 5000, sampleMessage: "Timed out after 5 s" });
             expect(issue?.title).toBe(title);
             expect(fingerprintError).toHaveBeenCalledTimes(2);
         } finally {
