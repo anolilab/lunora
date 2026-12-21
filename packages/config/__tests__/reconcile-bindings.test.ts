@@ -42,6 +42,8 @@ const baseInferred = (overrides: Partial<InferredBindings> = {}): InferredBindin
         usesNotifyFcmTokenSource: false,
         usesNotifyWebPush: false,
         usesRequestSecretTool: false,
+        acceptsServiceCalls: false,
+        callsWithIdentity: false,
         usesResend: false,
         usesPaymentAutumn: false,
         usesPaymentCreem: false,

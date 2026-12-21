@@ -127,6 +127,33 @@ const PACKAGE_SECRETS_REGISTRY: Readonly<Record<string, ReadonlyArray<SecretEntr
             placeholderValue: "http://localhost:8787",
         },
     ],
+    // The calling side of a signed service call. Not mintable: the private key is PKCS#8, not a random hex string,
+    // and the callee needs the matching public key, so `lunora services keygen` makes the pair and prints both halves.
+    "@lunora/server:serviceIdentity": [
+        {
+            description:
+                "Ed25519 private key (PKCS#8, base64url) this app signs service calls with. Generate a pair with: lunora services keygen. Keep it a secret; give the callee only the public half.",
+            docsUrl: "https://lunora.sh/docs/concepts/services#calls-with-an-identity",
+            key: "LUNORA_SERVICE_SIGNING_KEY",
+            placeholderValue: "<your-service-signing-key>",
+        },
+        {
+            description: "Names the public key a callee should check this app's calls with. Not secret; it appears in the callee's LUNORA_SERVICE_CALLER_KEYS.",
+            docsUrl: "https://lunora.sh/docs/concepts/services#calls-with-an-identity",
+            key: "LUNORA_SERVICE_KEY_ID",
+            placeholderValue: "<your-service-key-id>",
+        },
+    ],
+    // The called side: the public keys of every app listed in `incomingCalls`, as JSON. Public keys, so not a secret.
+    "@lunora/runtime:incomingCalls": [
+        {
+            description:
+                'JSON of the public keys of the apps this one accepts calls from: { "<app>": [{ "kid": "…", "key": "<base64url public key>" }] }. `lunora services keygen` prints the line. With none, every service call is refused.',
+            docsUrl: "https://lunora.sh/docs/concepts/services#calls-with-an-identity",
+            key: "LUNORA_SERVICE_CALLER_KEYS",
+            placeholderValue: "<your-service-caller-keys>",
+        },
+    ],
     // `requestSecretTool` seals the value a human supplies under this key. It is
     // base64 of 32 random bytes, not hex: a hex value is 64 characters that also
     // decode as base64, but to 48 bytes, which the host refuses. The angle-bracket

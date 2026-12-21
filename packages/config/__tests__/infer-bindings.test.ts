@@ -3049,6 +3049,32 @@ export const mailer = () => createMailerFromEnv(env, { cloudflareSend });
         expect(secretSourcesFromBindings(bindings)).toContain("@lunora/agent:requestSecretTool");
     });
 
+    it("asks for the signing key and key id only when a service declares identity, and for the caller keys only with incomingCalls", async () => {
+        expect.assertions(6);
+
+        write("wrangler.jsonc", WRANGLER);
+        write("src/server/index.ts", ENTRY_SHARD_ONLY);
+
+        const none = await inferLunoraBindings({ projectRoot: root });
+
+        expect(none.callsWithIdentity).toBe(false);
+        expect(none.acceptsServiceCalls).toBe(false);
+
+        write("lunora.config.ts", `export default { services: { parser: { dir: "./parser", identity: true }, plain: { dir: "./plain" } } };`);
+
+        const calls = await inferLunoraBindings({ projectRoot: root });
+
+        expect(secretSourcesFromBindings(calls)).toContain("@lunora/server:serviceIdentity");
+        expect(secretSourcesFromBindings(calls)).not.toContain("@lunora/runtime:incomingCalls");
+
+        write("lunora.config.ts", `export default { incomingCalls: { dashboard: true }, services: { plain: { dir: "./plain" } } };`);
+
+        const accepts = await inferLunoraBindings({ projectRoot: root });
+
+        expect(secretSourcesFromBindings(accepts)).toContain("@lunora/runtime:incomingCalls");
+        expect(secretSourcesFromBindings(accepts)).not.toContain("@lunora/server:serviceIdentity");
+    });
+
     it("finds a capability reached through one barrel that several lunora/ files import", async () => {
         expect.assertions(2);
 
