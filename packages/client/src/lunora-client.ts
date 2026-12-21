@@ -3789,8 +3789,8 @@ class LunoraClient {
 
     /**
      * Subscribe to a live query. The callback fires with the current value (from
-     * the durable read cache, when one is hydrated) and again on every server
-     * frame; the returned function unsubscribes.
+     * the durable read cache, when one is hydrated) and again whenever a server
+     * frame changes it; the returned function unsubscribes.
      *
      * Subscriptions are deduped by `(functionPath, args, shardKey)` — a second
      * `subscribe` for the same triple joins the existing registration and shares
