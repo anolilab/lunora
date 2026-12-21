@@ -117,7 +117,10 @@ A mirror opt-in is released when the last hook that mirrors the query leaves, ev
 `useQuery` of the same function and arguments stays subscribed. When no subscriber stays, the query is held
 for its warm window (`keepWarmMs`) and released when it is dropped, so a local hook that changes to other
 arguments in that time is refused with the one-table error. A refused hook reads `undefined` and stays
-refused until it is remounted or its arguments change again.
+refused until it is remounted or its arguments change again. If your `onError` throws while it is told of
+a refusal, the throw is not raised out of the hook, `subscribe` or `watch`: it is reported on a later microtask as an
+uncaught error, so it reaches `window.onerror` or your process's `uncaughtException` handler, and the live subscription
+the hook opened stays up.
 
 | Package                                 | Where `source` is accepted                   |
 | --------------------------------------- | -------------------------------------------- |
