@@ -1230,7 +1230,7 @@ const useStream: <F extends FunctionReference<"stream">>(function_: F, args: "sk
 ### `useSubscription` (const)
 
 ```ts
-const useSubscription: <F extends FunctionReference>(function_: F, args: ArgsOf<F> | "skip", options?: UseQueryOptions) => UseSubscriptionResult<ReturnOf<F>>;
+const useSubscription: <F extends FunctionReference, S extends QuerySource = "network">(function_: F, args: ArgsOf<F> | "skip", options?: UseQuerySourceOptions<S>) => UseSubscriptionResult<QueryValue<ReturnOf<F>, S>>;
 ```
 
 ### `useSuspenseQuery` (const)

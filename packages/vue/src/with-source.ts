@@ -1,16 +1,29 @@
 import type { FunctionReference, LunoraClient } from "@lunora/client";
 import { resolveSourceValue, watchLocalRows } from "@lunora/client/query";
-import { stableWireKey } from "@lunora/wire";
-import type { MaybeRefOrGetter, Ref } from "vue";
-import { computed, shallowRef, toValue, watch } from "vue";
+import type { Ref } from "vue";
+import { computed, shallowRef } from "vue";
 
-import { isBrowser } from "../../../shared/is-browser";
 import type { UseQuerySourceOptions } from "./types";
+
+const noop = (): void => {};
+
+/**
+ * What one network attachment is made with, read once from the options when it is made: the mirror of the same attachment
+ * is given this object, so the two cannot differ by an option changed in between.
+ */
+interface Attachment {
+    keepWarmMs?: number;
+    shardKey?: string;
+}
 
 /**
  * Layer a query's `source` over its network ref. `"network"` (the default) hands the ref back untouched, so the
  * default path allocates nothing and the composable behaves exactly as it did. The local modes add a second ref fed
  * by the client's local replica and a computed that picks between the two; `source` is read once, in `setup()`.
+ *
+ * `watch` opts one resolved args value into the replica and returns its teardown. The caller runs it from the same
+ * watcher callback that opens the network subscription, so both read one resolution of the args: a getter that is not
+ * a pure function of its sources would otherwise hand the mirror a different query than the one subscribed.
  *
  * The network subscription stays as it was in every mode: it feeds the replica, and it is where a server error for
  * the query is reported, so the local read opts into the replica without reporting those errors a second time.
@@ -18,36 +31,25 @@ import type { UseQuerySourceOptions } from "./types";
 const withSource = (
     client: LunoraClient,
     function_: FunctionReference,
-    args: MaybeRefOrGetter<unknown>,
     options: UseQuerySourceOptions,
     network: Ref<unknown>,
-): Ref<unknown> => {
-    const { onError, shardKey, source = "network" } = options;
+): { read: Ref<unknown>; watch: (args: Record<string, unknown> | "skip", attachment: Attachment) => () => void } => {
+    const { onError, source = "network" } = options;
 
     if (source === "network") {
-        return network;
+        return { read: network, watch: () => noop };
     }
 
     const local = shallowRef<unknown[] | undefined>(undefined);
 
-    // Keyed on the args' content like the network watch: an equal-but-new args object keeps the opt-in.
-    watch(
-        () => stableWireKey(toValue(args)),
-        (_key, _previousKey, onCleanup) => {
-            // Client-only, like the network subscription: a server render has no replica to read and nothing to tear down.
-            if (isBrowser()) {
-                onCleanup(
-                    watchLocalRows(client, { args: toValue(args) as Record<string, unknown> | "skip", fn: function_, onError, shardKey }, (rows) => {
-                        local.value = rows;
-                    }),
-                );
-            }
-        },
-        { immediate: true },
-    );
-
-    // Read-only by construction; typed as the `Ref` the composable has always returned.
-    return computed(() => resolveSourceValue(source, network.value, local.value));
+    return {
+        // Read-only by construction; typed as the `Ref` the composable has always returned.
+        read: computed(() => resolveSourceValue(source, network.value, local.value)),
+        watch: (args, attachment) =>
+            watchLocalRows(client, { args, fn: function_, onError, ...attachment }, (rows) => {
+                local.value = rows;
+            }),
+    };
 };
 
 export default withSource;

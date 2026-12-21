@@ -64,6 +64,12 @@ type LocalSourceClient = Pick<LunoraClient, "localRows" | "subscribe" | "subscri
 interface LocalQuery {
     args: Record<string, unknown>;
     fn: { __lunoraRef: string };
+
+    /**
+     * The window the reader asked for, passed to the mirror's own attachment, which is the reader's: left out, the client counts
+     * the reader's window as its own, and an attachment that asked for `0` would be given that default by this one.
+     */
+    keepWarmMs?: number;
     /** Told when the replica refuses the query (another argument set of the function is already mirrored, or no `localReplica`). */
     onError?: (error: { message: string }) => void;
     shardKey?: string;
@@ -109,7 +115,7 @@ const readRows = (client: LocalSourceClient, { args, fn, shardKey }: LocalQuery)
  */
 const openMirror = (client: LocalSourceClient, query: LocalQuery, onChange: () => void): (() => void) | undefined => {
     try {
-        const release = client.subscribe(query.fn, query.args, noop, { mirror: true, shardKey: query.shardKey });
+        const release = client.subscribe(query.fn, query.args, noop, { keepWarmMs: query.keepWarmMs, mirror: true, shardKey: query.shardKey });
         const stop = client.subscribeLocal(onChange);
 
         return () => {
@@ -117,7 +123,15 @@ const openMirror = (client: LocalSourceClient, query: LocalQuery, onChange: () =
             release();
         };
     } catch (error) {
-        query.onError?.({ message: (error as Error).message });
+        try {
+            query.onError?.({ message: (error as Error).message });
+        } catch (handlerError) {
+            // The app's handler is not the replica's to take down: a throw leaves `watch` and the store as a refusal does, and
+            // reaches the host as any uncaught error would, instead of unwinding whatever attached the network subscription.
+            queueMicrotask(() => {
+                throw handlerError;
+            });
+        }
 
         return undefined;
     }

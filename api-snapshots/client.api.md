@@ -2593,6 +2593,7 @@ interface LocalQuery {
     fn: {
         __lunoraRef: string;
     };
+    keepWarmMs?: number;
     onError?: (error: {
         message: string;
     }) => void;

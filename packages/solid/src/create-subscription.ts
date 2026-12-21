@@ -49,9 +49,10 @@ const createSubscription = <F extends FunctionReference, S extends QuerySource =
         setError(() => undefined);
 
         if (currentArgs === "skip") {
-            return sourced.watch("skip");
+            return sourced.watch("skip", {});
         }
 
+        const attachment = { keepWarmMs: options.keepWarmMs, shardKey: options.shardKey };
         const unsubscribe = createQuerySubscription(
             client,
             function_,
@@ -86,11 +87,11 @@ const createSubscription = <F extends FunctionReference, S extends QuerySource =
                     setData(() => undefined);
                 },
             },
-            { keepWarmMs: options.keepWarmMs, shardKey: options.shardKey },
+            attachment,
         );
 
         // The mirror opts in after the network subscription and is told the same resolved args.
-        const stopLocal = sourced.watch(currentArgs as Record<string, unknown>);
+        const stopLocal = sourced.watch(currentArgs as Record<string, unknown>, attachment);
 
         return () => {
             stopLocal();
