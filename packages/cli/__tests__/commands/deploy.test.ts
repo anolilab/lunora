@@ -2219,6 +2219,35 @@ export const agentComputer = defineContainer({ schedulingPolicy: "durable_object
             expect(errors.some((line) => line.includes("compatibility_date"))).toBe(true);
         });
 
+        it("aborts before wrangler runs when assets.directory is the project root", async () => {
+            expect.assertions(3);
+
+            // Wrangler would upload `.env` and `.git` from the project root as public assets.
+            writeFileSync(
+                join(workdir, "wrangler.jsonc"),
+                `{
+    "name": "x",
+    "main": "src/index.ts",
+    "compatibility_date": "2026-04-07",
+    "assets": { "directory": "." },
+    "durable_objects": {
+        "bindings": [{ "name": "SHARD", "class_name": "ShardDO" }]
+    },
+    "d1_databases": [{ "binding": "DB", "database_name": "x", "database_id": "real-id-xyz" }]
+}`,
+                "utf8",
+            );
+
+            const { calls, spawner } = createRecordingSpawner();
+            const { errors, logger } = silentLogger();
+
+            const result = await runDeployCommand({ cwd: workdir, secretLister: noRemoteSecrets, logger, spawner });
+
+            expect(result.code).toBe(EXIT_CODE.USAGE);
+            expect(calls).toHaveLength(0);
+            expect(errors.some((line) => line.includes("is the project root or contains it"))).toBe(true);
+        });
+
         it("blocks deploy when D1 binding has placeholder database_id", async () => {
             expect.assertions(4);
 

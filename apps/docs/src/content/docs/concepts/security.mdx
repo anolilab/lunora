@@ -478,3 +478,11 @@ through wrangler `vars`:
 
 This is the build-time twin of the runtime construction throw, so the
 misconfiguration surfaces before you deploy.
+
+The validator also refuses an `assets.directory` that is the project root or a
+parent of it, with symlinks resolved. Wrangler uploads every file under that
+directory and skips only `.assetsignore`, `_redirects` and `_headers`, so
+`"directory": "."` would publish `.env`, `.git` and `.npmrc` to a public URL.
+Point it at the client build output (for example `./dist/client`). The check is
+structural: it does not look inside a dedicated directory, so keep secrets out
+of `public/`, which the client build copies into the output.
