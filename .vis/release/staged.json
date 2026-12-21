@@ -3,6 +3,14 @@
   "recentlyNotified": [],
   "recentlyWalked": [
     {
+      "at": "2026-12-21T21:22:17.176Z",
+      "key": "@lunora/config@1.0.0-alpha.502"
+    },
+    {
+      "at": "2026-12-21T21:22:17.176Z",
+      "key": "@lunora/cli@1.0.0-alpha.554"
+    },
+    {
       "at": "2026-12-21T18:53:09.895Z",
       "key": "@lunora/client@1.0.0-alpha.338"
     },
@@ -393,16 +401,8 @@
     {
       "at": "2026-12-20T17:43:35.299Z",
       "key": "@lunora/studio@1.0.0-alpha.407"
-    },
-    {
-      "at": "2026-12-20T16:34:09.892Z",
-      "key": "@lunora/errors@1.0.0-alpha.110"
-    },
-    {
-      "at": "2026-12-20T16:34:09.892Z",
-      "key": "@lunora/client@1.0.0-alpha.326"
     }
   ],
-  "updatedAt": "2026-12-21T18:53:09.896Z",
+  "updatedAt": "2026-12-21T21:22:17.176Z",
   "version": 1
 }
