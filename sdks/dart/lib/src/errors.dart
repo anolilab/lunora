@@ -115,6 +115,13 @@ const String payloadTooLarge = 'PAYLOAD_TOO_LARGE';
 /// caller made.
 const String offlineWriteUndecodable = 'OFFLINE_WRITE_UNDECODABLE';
 
+/// A persisted write was stamped under another version than the queue's, so it
+/// was purged rather than replayed against a schema it was not written for.
+///
+/// Terminal, and reported through `onSettled` with no awaiter: the caller that
+/// queued it did not survive the restart, so this is the only report it gets.
+const String offlineVersionStale = 'OFFLINE_VERSION_STALE';
+
 /// The server answered with a success whose `result` does not wire-decode.
 ///
 /// The write COMMITTED — only its value is unreadable — so a replay settles it

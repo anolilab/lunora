@@ -144,6 +144,7 @@ Future<void> main() async {
   await run(caseGoldenOfflineQueuePrecondition);
   await run(caseGoldenOfflineQueueHydrate);
   await run(caseGoldenOfflineQueueHydrateOverflow);
+  await run(caseGoldenOfflineQueueHydrateStale);
   await run(caseGoldenOfflineQueueIdentityGate);
   await run(caseGoldenOfflineFlushReplay);
   await run(caseGoldenOfflineFlushUnencodableWrite);

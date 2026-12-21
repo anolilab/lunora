@@ -708,7 +708,9 @@ private fun offlineQueueHydratesPersistedWrites() {
     val hydrated = queue.hydrate()
     val shardKeys = hydrated.shardKeys
 
-    check(hydrated.evicted.isEmpty(), "nothing exceeded the default capacity")
+    // The stale write is purged AND returned, once although the store holds it twice.
+    check(hydrated.evicted.map { it.entry.id } == ids(case["discardedStale"]), "the stale-version write is returned as a discard, once")
+    check(hydrated.evicted.all { it.code == case["settledCode"] }, "carrying the stale-version code")
     // The durable store's order is authoritative: a prior-session write is always
     // older, so replaying the boot-time write first would let last-writer-wins
     // clobber newer data with stale.
@@ -983,6 +985,30 @@ private fun offlineQueueHydrateOverflowSettlesDiscarded() {
     // Read from the entry's own liveAwaiter, so a restored write's ONLY report is
     // distinguishable from a live caller's second one.
     check(settled[0].hadAwaiter == case["settledHadAwaiter"], "and marked as having had no live awaiter")
+}
+
+/**
+ * A restored write dropped for a stale version still reports, through the client's
+ * settled listener, once, as a rejection with no live awaiter. Driven through
+ * [Client.hydrateOfflineQueue] for the reason the overflow case above is.
+ */
+private fun offlineQueueHydrateStaleSettlesDiscarded() {
+    covers("offline_queue_hydrate_stale_settles_discarded")
+
+    val case = scenario("offlineQueue", "hydrate")
+    val store = MemoryStore(persistedRecords(case))
+    val settled = mutableListOf<MutationSettled>()
+    val client = Client("https://app.example")
+
+    client.offlineQueue = OfflineQueue(persistence = store, version = case["version"] as String)
+    client.onMutationSettled { settled.add(it) }
+    client.hydrateOfflineQueue()
+
+    check(settled.map { it.mutationId } == ids(case["settledFromClient"]), "the stale write settles through the client's listener, once")
+    check(settled.all { it.status == MutationStatus.REJECTED }, "as a rejection")
+    check(settledCodes(settled) == listOf(case["settledCode"]), "carrying the stale-version code")
+    check(settled[0].hadAwaiter == case["settledHadAwaiter"], "and marked as having had no live awaiter")
+    check(store.removed == ids(case["purged"]), "and it is purged")
 }
 
 private fun offlineQueueIdentityGateRejectsReplay() {
@@ -2018,6 +2044,7 @@ internal fun runOptimisticOfflineCases() {
     typedArgsSurviveASerialisingStore()
     undecodablePersistedRecordSettlesRejected()
     offlineQueueHydrateOverflowSettlesDiscarded()
+    offlineQueueHydrateStaleSettlesDiscarded()
     offlineQueueIdentityGateRejectsReplay()
     offlineFlushReplaysAndConfirmsOptimistic()
     onlineOnlyWriteIsRefusedWhenDisconnected()

@@ -252,6 +252,14 @@ retried forever, and every discard — including one the capacity cap evicts out
 a _restored_ queue, which has no caller left to tell — reaches the queue's
 `onSettled`.
 
+A restored record stamped with a different `version` than the queue's is purged,
+not replayed against a schema it was not written for, and reported through the
+`onSettled` callback of `OfflineQueue` once as a rejection with the code
+`offlineVersionStale` (`OFFLINE_VERSION_STALE`) and no awaiter: its caller did
+not survive the restart, so that report is the only way the app learns the
+user's queued edit was dropped. Register the listener before hydrating. A record
+that was persisted twice is reported once.
+
 A write that must never sit on disk — a credential, a one-time token — passes
 `onlineOnly: true` to `mutation`. It is never queued, persisted or replayed:
 where a normal write would be queued, the Future fails at once with a

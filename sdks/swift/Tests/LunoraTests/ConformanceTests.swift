@@ -111,6 +111,7 @@ final class ConformanceTests: XCTestCase {
             case "offline_flush_batch_splits_on_payload_too_large": try caseOfflineFlushBatchSplitsOnPayloadTooLarge()
             case "optimistic_cursorless_frame_preserves_cursor": try caseOptimisticCursorlessFramePreservesCursor()
             case "offline_queue_hydrate_overflow_settles_discarded": try caseOfflineQueueHydrateOverflowSettlesDiscarded()
+            case "offline_queue_hydrate_stale_settles_discarded": try caseOfflineQueueHydrateStaleSettlesDiscarded()
             case "offline_flush_unencodable_write_settles_terminal": try caseOfflineFlushUnencodableWriteSettlesTerminal()
             case "batch_entry_cap_matches_protocol": try caseBatchEntryCapMatchesProtocol()
             case "offline_flush_empty_shard_key_routes_to_default": try caseOfflineFlushEmptyShardKeyRoutesToDefault()

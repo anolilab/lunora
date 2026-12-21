@@ -237,6 +237,14 @@ write rolls back. `client.flush_offline_queue(shard_key)` replays a shard's
 queued writes when its socket returns, and `client.hydrate_offline_queue`
 restores what a prior session persisted, returning the shard keys to flush.
 
+A restored record stamped with a different `version` than the queue's is purged,
+not replayed against a schema it was not written for, and reported through
+`client.on_mutation_settled` once as a rejection with the code
+`OFFLINE_VERSION_STALE` and no awaiter: its caller did not survive the restart,
+so that report is the only way the app learns the user's queued edit was
+dropped. Register the listener before hydrating. A record that was persisted
+twice is reported once.
+
 A queued write whose args cannot be wire-encoded settles terminally on the first
 flush (`OFFLINE_WRITE_UNENCODABLE`) rather than being retried forever, and every
 discard — including one the capacity cap evicts out of a _restored_ queue, which
