@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import { RateLimiter } from "../src/rate-limiter";
+import { createMemoryStore } from "../src/store";
 import { tokenBudget } from "../src/token-budget";
+import type { RateLimitStore } from "../src/types";
 
 const limiter = () => new RateLimiter({ config: { tokens: { capacity: 1000, kind: "token bucket", period: 60_000, rate: 1000 } } });
 
@@ -60,6 +62,29 @@ describe("tokenBudget", () => {
 
         await expect(budget.record("user-w", 20_000)).resolves.toMatchObject({ ok: true });
         await expect(budget.check("user-w")).resolves.toMatchObject({ ok: false });
+    });
+
+    it("reads the stored balance once per record, not once for the config and again for the charge", async () => {
+        expect.assertions(1);
+
+        const inner = createMemoryStore();
+        let reads = 0;
+        const store: RateLimitStore = {
+            ...inner,
+            get: (storageKey) => {
+                reads += 1;
+
+                return inner.get(storageKey);
+            },
+        };
+        const budget = tokenBudget(
+            new RateLimiter({ config: { tokens: { capacity: 1000, kind: "token bucket", period: 60_000, rate: 1000 } }, store }),
+            "tokens",
+        );
+
+        await budget.record("user-e", 10);
+
+        expect(reads).toBe(1);
     });
 
     it("keeps budgets separate per key", async () => {

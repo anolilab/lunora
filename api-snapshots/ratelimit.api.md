@@ -178,6 +178,7 @@ interface RateLimitValue {
 class RateLimiter<Names extends string = string> {
     constructor(options: RateLimiterOptions<Names>);
     check(name: Names, args?: Omit<RateLimitArgs, "reserve" | "throws">): Promise<RateLimitStatus>;
+    configOf(name: Names): RateLimitConfig;
     getValue(name: Names, args?: {
         key?: string;
     }): Promise<{

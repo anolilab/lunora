@@ -196,6 +196,11 @@ class RateLimiter<Names extends string = string> {
         return this.run(name, args, false);
     }
 
+    /** The named limit's config, with no store read: for a caller that needs the ceiling, not the balance. */
+    public configOf(name: Names): RateLimitConfig {
+        return this.resolve(name);
+    }
+
     /**
      * Read the current config and the units admittable right now for a
      * `(name, key)` pair. The value is projected forward to the current clock
