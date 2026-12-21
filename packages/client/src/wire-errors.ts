@@ -135,37 +135,54 @@ const unreadableSlotError = (): TransportError => new TransportError("LunoraClie
 type RpcEnvelopeBody = { commitCursor?: number; error?: unknown; lastMutationId?: number; result?: unknown };
 
 /**
- * Pull the `code`/`message` off a server `error` frame — either the top-level
- * fields or the nested `error` envelope (the server uses both shapes) — falling
- * back to `fallbackMessage` when neither carries a usable message.
+ * A server `error` frame, read once. The server uses two shapes (top-level fields, or a nested `error` envelope), and
+ * every handler of a refusal wants the same few facts out of it, so they are narrowed here and nowhere else.
  */
-const parseServerError = (message: ServerErrorMessage, fallbackMessage: string): { code: string | undefined; messageText: string } => {
-    const errorEnvelope = message.error as { code?: unknown; message?: unknown } | undefined;
-    const code = typeof errorEnvelope?.code === "string" ? errorEnvelope.code : undefined;
-    const nestedMessage = typeof errorEnvelope?.message === "string" ? errorEnvelope.message : undefined;
+interface ErrorFrame {
+    /** What a subscriber's `onError` receives, less the message: the code, hint, docs link and `why` the frame carried, each only when well formed. */
+    details: Omit<SubscriptionError, "message">;
+    /** The frame's own message (the top-level one, else the envelope's), when it has one. */
+    message: string | undefined;
+    /** Whether it is the per-socket frame budget's refusal, which is re-sent a bounded number of times. */
+    rateLimited: boolean;
+    /** The server's retry hint, when it is a finite number. */
+    retryAfterMs: number | undefined;
+}
 
-    return { code, messageText: (typeof message.message === "string" ? message.message : undefined) ?? nestedMessage ?? fallbackMessage };
+/** Narrow a server `error` frame into an {@link ErrorFrame}. */
+const parseErrorFrame = (frame: ServerErrorMessage): ErrorFrame => {
+    const body = frame.error as { code?: unknown; docsUrl?: unknown; hint?: unknown; message?: unknown; retryAfterMs?: unknown; why?: unknown } | undefined;
+    const retryAfterMs = body?.retryAfterMs;
+
+    return {
+        details: {
+            ...(typeof body?.code === "string" ? { code: body.code } : {}),
+            ...frameHintOption(body?.hint),
+            ...frameDocumentationUrlOption(body?.docsUrl),
+            ...(typeof body?.why === "string" ? { why: body.why } : {}),
+        },
+        message: [frame.message, body?.message].find((text): text is string => typeof text === "string"),
+        rateLimited: body?.code === "TOO_MANY_FRAMES",
+        retryAfterMs: typeof retryAfterMs === "number" && Number.isFinite(retryAfterMs) ? retryAfterMs : undefined,
+    };
 };
 
 /** Build a coded `Error` from a stream-scoped server `error` frame, keeping the server's `why` explanation. */
-const buildStreamError = (message: ServerErrorMessage): Error => {
-    const { code, messageText } = parseServerError(message, "stream error");
-    const frame = message.error as { docsUrl?: unknown; hint?: unknown; retryAfterMs?: unknown; why?: unknown } | undefined;
-    const why = frame?.why;
-    const retryAfterMs = frame?.retryAfterMs;
+const buildStreamError = ({ details: { code, docsUrl, hint, why }, message, retryAfterMs }: ErrorFrame): Error => {
+    const text = message ?? "stream error";
     // The wire carries no status; passing one keeps this rebuild from warning about the code.
     const error: Error & { why?: string } =
         code === undefined
-            ? new Error(messageText)
-            : new LunoraError(code, messageText, {
+            ? new Error(text)
+            : new LunoraError(code, text, {
                   // Where `getRetryAfterMs` reads a refusal's retry hint, so a rate-limited stream keeps the server's.
-                  ...(typeof retryAfterMs === "number" && Number.isFinite(retryAfterMs) ? { data: { retryAfterMs } } : {}),
-                  ...frameHintOption(frame?.hint),
-                  ...frameDocumentationUrlOption(frame?.docsUrl),
+                  ...(retryAfterMs === undefined ? {} : { data: { retryAfterMs } }),
+                  docsUrl,
+                  hint,
                   status: getCatalogEntry(code)?.status ?? 500,
               });
 
-    if (typeof why === "string") {
+    if (why !== undefined) {
         error.why = why;
     }
 
@@ -177,18 +194,8 @@ const buildStreamError = (message: ServerErrorMessage): Error => {
  * frame, so an `onError` consumer can branch on a coded rejection instead of
  * only seeing the human message.
  */
-const buildSubscriptionError = (message: ServerErrorMessage): SubscriptionError => {
-    const { code, messageText } = parseServerError(message, "subscription error");
-    const frame = message.error as { docsUrl?: unknown; hint?: unknown; why?: unknown } | undefined;
-    const why = typeof frame?.why === "string" ? { why: frame.why } : {};
-
-    return {
-        message: messageText,
-        ...(code === undefined ? {} : { code }),
-        ...frameHintOption(frame?.hint),
-        ...frameDocumentationUrlOption(frame?.docsUrl),
-        ...why,
-    };
+const buildSubscriptionError = ({ details, message }: ErrorFrame): SubscriptionError => {
+    return { message: message ?? "subscription error", ...details };
 };
 
 /** The `Symbol.for` key `@lunora/mcp` reads to tell a server verdict from a caller's own error. */
@@ -341,6 +348,7 @@ export {
     buildSubscriptionError,
     errorEnvelopeOf,
     isUndecodableResult,
+    parseErrorFrame,
     reconstructError,
     reconstructErrorWithRetryAfter,
     responseHeadersRecord,
@@ -352,4 +360,4 @@ export {
     whyProperty,
     withResponseHeaders,
 };
-export type { LunoraClientError, RpcEnvelopeBody };
+export type { ErrorFrame, LunoraClientError, RpcEnvelopeBody };

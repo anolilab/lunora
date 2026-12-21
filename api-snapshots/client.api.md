@@ -3219,7 +3219,7 @@ interface ClientWhisperSubscribeMessage {
 ```ts
 type EvictHandler = (entry: QueuedMutation, error: Error & {
     code?: string;
-}) => void;
+}, droppedOnHydrate?: boolean) => void;
 ```
 
 ### `FunctionKind` (type)

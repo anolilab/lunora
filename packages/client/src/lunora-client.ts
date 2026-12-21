@@ -162,10 +162,12 @@ import type {
     WsTokenProvider,
 } from "./types";
 import { onSameSocket, WarmQueries, warmQueryCap, warmWindow } from "./warm-queries";
+import type { ErrorFrame } from "./wire-errors";
 import {
     buildStreamError,
     buildSubscriptionError,
     errorEnvelopeOf,
+    parseErrorFrame,
     reconstructError,
     reconstructErrorWithRetryAfter,
     withResponseHeaders,
@@ -250,21 +252,8 @@ interface SyncStatus {
     synced: boolean;
 }
 
-/**
- * The codes of a write the queue drops while it hydrates: nobody awaits it, and nothing reports it again. They are held
- * for the first `onMutationSettled` listener, since the app can only register one after the client is built.
- */
-const HYDRATE_DROP_CODES = new Set(["OFFLINE_DECRYPT_FAILED", "OFFLINE_VERSION_STALE"]);
-
 /** How many hydrate drops are held for a listener that has not attached yet: a persisted store can hold far more writes than anyone lists. */
 const MAX_HELD_SETTLED = 100;
-
-/** What a server `error` frame says about retrying: the hint it carries, and whether it is the per-socket frame budget's refusal, which is retried a bounded number of times. */
-const refusalOf = (message: ServerErrorMessage): { hint: unknown; rateLimited: boolean } => {
-    const body = message.error as { code?: unknown; retryAfterMs?: unknown } | undefined;
-
-    return { hint: body?.retryAfterMs, rateLimited: body?.code === "TOO_MANY_FRAMES" };
-};
 
 /** One stream the client has started and not seen end. */
 interface StreamRecord {
@@ -618,7 +607,7 @@ interface WhisperJoin {
      * The shard's refusal of this topic, for listeners that join after it: they send no join of their own. It holds
      * only while `socket`, the socket it came on, is still the connection's.
      */
-    refusal: undefined | { frame: ServerErrorMessage; socket: WebSocket };
+    refusal: undefined | { frame: ErrorFrame; socket: WebSocket };
     waiters: WhisperWaiter[];
 }
 
@@ -1377,7 +1366,10 @@ class LunoraClient {
     /** Subscribers to offline-queued mutation verdicts (see `onMutationSettled`). */
     private readonly mutationSettledListeners = new Listeners<MutationSettledEvent>();
 
-    /** Hydrate drops (see {@link HYDRATE_DROP_CODES}) that came before any listener; `undefined` once the first one has attached. */
+    /**
+     * Writes the queue dropped while it hydrated: nobody awaits them and nothing reports them again, and the app can only add a
+     * listener after the client is built. Held for the first one; `undefined` once it has attached.
+     */
     private heldSettled: MutationSettledEvent[] | undefined = [];
 
     /** The local SQLite replica; `undefined` unless `localReplica` was passed. */
@@ -1617,8 +1609,8 @@ class LunoraClient {
         }
         this.offlineQueue = new OfflineQueue(options.offlineQueue, {
             encryption: options.encryption,
-            onEvict: (entry, error) => {
-                this.emitItemSettled(entry, "rejected", error);
+            onEvict: (entry, error, droppedOnHydrate) => {
+                this.emitItemSettled(entry, "rejected", error, droppedOnHydrate);
                 // The evicted write may have been what held its shard's socket open.
                 this.releaseIdleShard(entry.shardKey);
             },
@@ -6641,7 +6633,7 @@ class LunoraClient {
      * a write settles (`enqueue`/`hydrate` guarantee it), so the `?? ""` fallback
      * is unreachable — present only to satisfy the optional queue-id type.
      */
-    private emitItemSettled(item: QueuedMutation, status: "committed" | "rejected", error?: unknown): void {
+    private emitItemSettled(item: QueuedMutation, status: "committed" | "rejected", error?: unknown, droppedOnHydrate = false): void {
         const event: MutationSettledEvent = {
             args: item.args,
             code: error === undefined ? undefined : (error as { code?: string }).code,
@@ -6653,7 +6645,7 @@ class LunoraClient {
             status,
         };
 
-        if (this.heldSettled !== undefined && HYDRATE_DROP_CODES.has(event.code ?? "")) {
+        if (this.heldSettled !== undefined && droppedOnHydrate) {
             if (this.heldSettled.length < MAX_HELD_SETTLED) {
                 this.heldSettled.push(event);
             }
@@ -8688,7 +8680,8 @@ class LunoraClient {
         // Token-expiry rejection (sent just before the server closes the socket
         // with code 4001). Surface it to listeners; the close handler also fires
         // and arms the reconnect, so nothing else to do here.
-        const errorCode = (message.error as { code?: unknown } | undefined)?.code;
+        const frame = parseErrorFrame(message);
+        const errorCode = frame.details.code;
 
         if (errorCode === "TOKEN_EXPIRED") {
             this.notifyTokenExpired();
@@ -8705,10 +8698,8 @@ class LunoraClient {
         const { id } = message;
 
         // A refused `connect` carries the `"connect"` id this client sends it under: no subscription owns it.
-        const refusal = refusalOf(message);
-
-        if (refusal.rateLimited && id === "connect") {
-            this.retryRefusedConnect(shardKey, refusal.hint);
+        if (frame.rateLimited && id === "connect") {
+            this.retryRefusedConnect(shardKey, frame.retryAfterMs);
 
             return;
         }
@@ -8718,7 +8709,7 @@ class LunoraClient {
         const stream = id === undefined ? undefined : this.streams.get(id);
 
         if (stream && id !== undefined) {
-            this.handleStreamError(id, stream, message);
+            this.handleStreamError(id, stream, frame);
 
             return;
         }
@@ -8731,7 +8722,7 @@ class LunoraClient {
         const state = id === undefined ? undefined : this.subscriptions.getById(id);
 
         if (state) {
-            this.handleSubscriptionError(state, message, shardKey);
+            this.handleSubscriptionError(state, frame, shardKey);
 
             return;
         }
@@ -8743,20 +8734,19 @@ class LunoraClient {
         const shapeState = id === undefined ? undefined : this.shapeSubscriptions.get(id);
 
         if (shapeState) {
-            this.handleShapeError(shapeState, message);
+            this.handleShapeError(shapeState, frame);
 
             return;
         }
 
         if (id === undefined) {
-            this.failWhispers(message, errorCode, shardKey);
+            this.failWhispers(message, frame, shardKey);
         }
     }
 
     /** A stream's refusal: a frame-budget one is re-sent after the server's hint, any other (or the last) fails the stream. */
-    private handleStreamError(id: string, stream: StreamRecord, message: ServerErrorMessage): void {
-        const { hint, rateLimited } = refusalOf(message);
-        const delay = rateLimited ? this.frameRetries.take(id, hint) : undefined;
+    private handleStreamError(id: string, stream: StreamRecord, frame: ErrorFrame): void {
+        const delay = frame.rateLimited ? this.frameRetries.take(id, frame.retryAfterMs) : undefined;
 
         if (delay !== undefined) {
             this.retryRefusedStream(id, stream, delay);
@@ -8764,18 +8754,18 @@ class LunoraClient {
             return;
         }
 
-        stream.handle.fail(buildStreamError(message));
+        stream.handle.fail(buildStreamError(frame));
         this.forgetStream(id);
     }
 
     /** A query subscription's refusal, reported to its subscribers and, from the leader, to the follower tabs. */
-    private handleSubscriptionError(state: SubscriptionState, message: ServerErrorMessage, shardKey: string | undefined): void {
-        const { hint, rateLimited } = refusalOf(message);
+    private handleSubscriptionError(state: SubscriptionState, frame: ErrorFrame, shardKey: string | undefined): void {
+        const { rateLimited, retryAfterMs } = frame;
 
         // The server answered with a rejection, so the frame is no longer outstanding.
         releaseSubscribeFrame(state);
 
-        const subscriptionError = buildSubscriptionError(message);
+        const subscriptionError = buildSubscriptionError(frame);
 
         // Snapshot the identity and key BEFORE fanning. `fanSubscriptionError`
         // runs subscriber `onError` callbacks synchronously, and one of them
@@ -8795,7 +8785,7 @@ class LunoraClient {
         const claims = this.getConnection(shardKey)?.claims;
 
         // A rate-limited frame is re-sent through a bounded number of refusals; any other hint is the server's own call.
-        const delay = rateLimited ? this.frameRetries.take(state.id, hint) : undefined;
+        const delay = rateLimited ? this.frameRetries.take(state.id, retryAfterMs) : undefined;
 
         if (delay !== undefined) {
             // The server did not register it, so it is not answered, let alone live: it waits for its retry, and
@@ -8816,7 +8806,7 @@ class LunoraClient {
 
         // Armed before fanning, so a callback that closes the client or drops the last subscriber cancels it. A
         // rate limit that stands has no retry left to arm, and cancels any that was.
-        this.scheduleSubscriptionRetry(state, rateLimited ? undefined : hint);
+        this.scheduleSubscriptionRetry(state, rateLimited ? undefined : retryAfterMs);
         failSubscription(state, subscriptionError);
 
         // Fan it to follower tabs too. `broadcastSubscriptionError` existed
@@ -8832,9 +8822,9 @@ class LunoraClient {
     }
 
     /** A shape subscription's refusal, reported to its subscribers and re-sent after the server's hint. */
-    private handleShapeError(shapeState: ShapeSubscriptionState, message: ServerErrorMessage): void {
-        const { hint, rateLimited } = refusalOf(message);
-        const delay = rateLimited ? this.frameRetries.take(shapeState.id, hint) : undefined;
+    private handleShapeError(shapeState: ShapeSubscriptionState, frame: ErrorFrame): void {
+        const { rateLimited, retryAfterMs } = frame;
+        const delay = rateLimited ? this.frameRetries.take(shapeState.id, retryAfterMs) : undefined;
 
         // A rate-limited shape that is to be re-sent is not answered, since the server did not register it, and
         // nobody is told yet, as for a query above.
@@ -8852,8 +8842,8 @@ class LunoraClient {
         }
 
         // Armed before fanning, as for a query: a callback that unsubscribes the shape cancels it.
-        this.scheduleShapeRetry(shapeState, rateLimited ? undefined : hint);
-        fanSubscriptionError(shapeState.errorCallbacks, buildSubscriptionError(message));
+        this.scheduleShapeRetry(shapeState, rateLimited ? undefined : retryAfterMs);
+        fanSubscriptionError(shapeState.errorCallbacks, buildSubscriptionError(frame));
     }
 
     /**
@@ -8861,7 +8851,7 @@ class LunoraClient {
      * id: a `NOT_IMPLEMENTED` refusal names its `topic`, and the socket's topic cap reaches every
      * topic on the shard. Other id-less errors are not whisper verdicts, topic or not, and are left alone.
      */
-    private failWhispers(message: ServerErrorMessage, errorCode: unknown, shardKey: string | undefined): void {
+    private failWhispers(message: ServerErrorMessage, frame: ErrorFrame, shardKey: string | undefined): void {
         const key = connectionKey(shardKey);
         const byTopic = this.whisperHandlers.get(key);
 
@@ -8871,11 +8861,11 @@ class LunoraClient {
 
         let registrations: (readonly [topic: string, registration: WhisperRegistration])[];
 
-        if (errorCode === "TOO_MANY_WHISPER_TOPICS") {
+        if (frame.details.code === "TOO_MANY_WHISPER_TOPICS") {
             registrations = [...byTopic].flatMap(([topic, topicRegistrations]) =>
                 [...topicRegistrations].map((registration) => [topic, registration] as const),
             );
-        } else if (errorCode === "NOT_IMPLEMENTED" && typeof message.topic === "string") {
+        } else if (frame.details.code === "NOT_IMPLEMENTED" && typeof message.topic === "string") {
             const { topic } = message;
 
             registrations = [...(byTopic.get(topic) ?? [])].map((registration) => [topic, registration] as const);
@@ -8883,7 +8873,7 @@ class LunoraClient {
             const source = this.connections.get(key)?.socket;
 
             if (registrations.length > 0 && source !== undefined) {
-                this.whisperJoinState(key, topic).refusal = { frame: message, socket: source };
+                this.whisperJoinState(key, topic).refusal = { frame, socket: source };
             }
         } else {
             return;
@@ -8891,7 +8881,7 @@ class LunoraClient {
 
         const conn = this.connections.get(key);
         const socket = conn?.socket;
-        const error = buildSubscriptionError(message);
+        const error = buildSubscriptionError(frame);
         // A callback shared by several registrations is told once.
         const told = new Set<SubscriptionErrorCallback>();
 
@@ -9049,7 +9039,7 @@ class LunoraClient {
      * a re-run that fails again is answered with a longer hint rather than retried on every write. An error without a
      * usable hint cancels a pending retry: the server sends one when it has ended the subscription.
      */
-    private scheduleSubscriptionRetry(state: SubscriptionState, retryAfterMs: unknown): void {
+    private scheduleSubscriptionRetry(state: SubscriptionState, retryAfterMs: number | undefined): void {
         this.frameRetries.clearTimer(state.id);
 
         if (this.closed || !isUsableHint(retryAfterMs)) {
@@ -9070,7 +9060,7 @@ class LunoraClient {
      * the server, so nothing there brings it back once the cause clears (a `--remote-data` follow that failed, say).
      * Shares the query retries' timer map: shape ids are `shape_*`, so the two never collide, and close clears both.
      */
-    private scheduleShapeRetry(state: ShapeSubscriptionState, retryAfterMs: unknown): void {
+    private scheduleShapeRetry(state: ShapeSubscriptionState, retryAfterMs: number | undefined): void {
         this.frameRetries.clearTimer(state.id);
 
         if (this.closed || !isUsableHint(retryAfterMs)) {
@@ -9108,7 +9098,7 @@ class LunoraClient {
      * Send `connect` again after the server's hint. The refused frame was not processed, so the socket has neither the
      * context nor the `identity` frame the client waits for; only a new socket or the answer ends the retries.
      */
-    private retryRefusedConnect(shardKey: string | undefined, hint: unknown): void {
+    private retryRefusedConnect(shardKey: string | undefined, hint: number | undefined): void {
         const key = connectRetryKey(shardKey);
         const conn = this.getConnection(shardKey);
         const delay = conn?.wsState === "open" ? this.frameRetries.take(key, hint) : undefined;

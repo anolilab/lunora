@@ -92,7 +92,9 @@ interface QueuedMutation<T = unknown> {
  * decrypt (`OFFLINE_DECRYPT_FAILED`; a sealed record's function path and args are
  * then empty, as they are unreadable) — so the client can
  * surface the dropped write on its terminal-verdict observer even when the entry
- * has no live awaiter (a hydrated record). The `error` carries the code.
+ * has no live awaiter (a hydrated record). The `error` carries the code, and
+ * `droppedOnHydrate` is set for those two purges: the app cannot have a listener yet, so
+ * the client holds them for its first one.
  *
  * The `sdks/*` ports deliberately do NOT mirror this shape — they return the
  * discarded entry from `enqueue`/`hydrate`/`drainConflict`/`clear` instead,
@@ -102,7 +104,7 @@ interface QueuedMutation<T = unknown> {
  * observer the queue fires itself is what covers the case a return value's
  * consumer can quietly miss — a hydrated entry whose `reject` is a no-op.
  */
-type EvictHandler = (entry: QueuedMutation, error: Error & { code?: string }) => void;
+type EvictHandler = (entry: QueuedMutation, error: Error & { code?: string }, droppedOnHydrate?: boolean) => void;
 
 /** Injected dependencies for {@link OfflineQueue} (kept off the user-facing {@link OfflineQueueOptions}). */
 interface OfflineQueueDeps {
@@ -458,7 +460,7 @@ class OfflineQueue {
             const error = new Error(message);
 
             (error as Error & { code?: string }).code = code;
-            this.onEvict?.(entry, error);
+            this.onEvict?.(entry, error, true);
         }
 
         // A durable store holding more than `maxItems` records (e.g. `maxItems`
@@ -825,7 +827,7 @@ class OfflineQueue {
      * writes already in flight and ahead of any later one, so a stamp never lands over a newer write;
      * without one there is no chain and `task` starts at once.
      *
-     * `task` reports its own failures and never rejects: the next write waits on its result.
+     * `task` reports its own failures. Should one reject anyway, the caller sees it, and the next write still runs.
      */
     private sealed<T>(task: () => Promise<T>): Promise<T> {
         if (!this.encryption) {
@@ -839,7 +841,8 @@ class OfflineQueue {
             return task();
         })();
 
-        this.sealTurn = run;
+        // Not `run` itself: a rejected tail would reject the `await turn` of every later write before its task started.
+        this.sealTurn = run.catch(() => undefined);
 
         return run;
     }

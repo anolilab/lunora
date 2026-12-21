@@ -441,6 +441,8 @@ describe("a refused connect", () => {
 
         expect(framesOf(socket, "connect")).toHaveLength(MAX_RETRIES + 2);
 
+        // The answer arrives while the next retry is still pending, and ends it.
+        socket.receive(refusal("connect"));
         socket.receive({ subject: null, type: "identity" });
         vi.advanceTimersByTime(60_000);
 

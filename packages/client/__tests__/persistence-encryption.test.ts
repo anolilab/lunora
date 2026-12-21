@@ -195,6 +195,53 @@ describe("offline queue encryption", () => {
         expect(stored.map((record) => record.id)).toStrictEqual(["first", "second"]);
     });
 
+    it("still persists the next write when a sealed turn rejects", async () => {
+        expect.assertions(2);
+
+        const key = await generateKey();
+        const store = createInMemoryPersistence();
+        const { adapter, landed } = tracked(store);
+        let appends = 0;
+        // The last-resort `console.warn` for a failed append is the one call a turn makes outside its own `try`, and a
+        // console that throws is what turns a reported failure into a rejected turn.
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {
+            throw new Error("console unavailable");
+        });
+
+        try {
+            const queue = new OfflineQueue(
+                {},
+                {
+                    encryption: encryptionWith(key),
+                    persistence: {
+                        ...adapter,
+                        append: async (record) => {
+                            appends += 1;
+
+                            if (appends === 1) {
+                                throw new Error("quota exceeded");
+                            }
+
+                            await adapter.append(record);
+                        },
+                    },
+                },
+            );
+
+            queue.enqueue({ ...mutation({ id: "first" }), reject: () => undefined, resolve: () => undefined });
+            queue.enqueue({ ...mutation({ id: "second" }), reject: () => undefined, resolve: () => undefined });
+
+            await landed();
+
+            const stored = await store.load();
+
+            expect(warn).toHaveBeenCalledTimes(1);
+            expect(stored.map((record) => record.id)).toStrictEqual(["second"]);
+        } finally {
+            warn.mockRestore();
+        }
+    });
+
     it("refuses a key that cannot decrypt instead of sealing records it could never open", async () => {
         expect.assertions(2);
 
