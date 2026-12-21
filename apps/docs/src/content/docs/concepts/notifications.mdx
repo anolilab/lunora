@@ -207,7 +207,12 @@ fails as `rejected`: the notify retry does not repeat it and the circuit breaker
   `x-lunora-signature: t=<unix seconds>,v1=<HMAC-SHA256(secret, "<t>.<body>")>`. Rename the header with
   `signature: { prefix }` or `signature: { header }`. The receiver calls
   `verifyWebhookSignature(secret, rawBody, header)`, which also refuses a timestamp more than 300 seconds
-  old and accepts several `v1` values while a secret is rotated.
+  old and accepts several `v1` values while a secret is rotated. Header names are compared in lowercase and
+  the signature is written last, so a `headers` entry with the same name cannot replace it.
+- **Default headers.** The `headers` set in `lunora/notify.ts` belong to the default destination. Pass
+  `omitDefaultHeaders: true` in a send that names its own `url` and the request carries only that send's
+  `headers`, so the credentials configured for the default destination never reach another host. Alert
+  channels that name their own `url` are sent this way.
 
 A destination URL is a credential: it is kept out of errors, logs and circuit keys.
 

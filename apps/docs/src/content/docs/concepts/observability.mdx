@@ -1078,6 +1078,18 @@ deliveries, acknowledges, resolves or reopens an incident, and requeues parked d
 same readout behind the MCP observability opt-in. Resolving an incident from an `issue` rule also resolves that
 issue, so a later error regresses it and notifies again.
 
+A decision names the revision it read. The admin call `__lunora_admin__:setAlertState` takes `rule`, `subject`,
+`status` (`acked`, `resolved`, or `firing` to reopen) and `revision`, the incident's `updatedAt` as the page
+or your call read it. It answers `BAD_REQUEST` (400) without a numeric `revision`, `NOT_FOUND` (404) for a rule the
+app does not declare or an incident the rule never notified, and `CONFLICT` (409) when the incident changed since
+it was read, writing nothing: a firing, a clear or another person's decision moves `updatedAt`, so reload and decide
+again. The call needs the admin token and is recorded in the admin audit log.
+
+**Platform parity.** Alert rules are rated `emulated` for `alertRules` in the capability matrix on the Cloudflare,
+Node and celld targets. The evaluator is Lunora's own code on the shard's SQL and alarm (`ShardHost.sql` and
+`ShardHost.alarms`) plus `fetch` through `ctx.notify`, so it runs wherever a shard has durable SQL and alarms. The
+rating is advisory: codegen omits nothing for it.
+
 <Callout type="info">
     Each shard evaluates its own data, so one incident that spans N shards notifies N times. An app with one Durable Object, the default, sends one
     notification.
