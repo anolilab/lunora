@@ -1747,7 +1747,7 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
             const located = await locateRowsOf(table, ids);
 
             for (const id of ids) {
-                // eslint-disable-next-line no-await-in-loop -- the rows are read above; this loop only decides, so the first denied id is the one reported
+                // eslint-disable-next-line no-await-in-loop -- each await settles on the row read above, with no I/O, so the first denied id is the one reported
                 const { owner, writer } = await decideById(table, id, "delete", undefined, located.get(id));
                 // An outer `rls()` step's verdict has to pass too, as on a single patch.
                 const verdict = bothRowVerify(options?.verify?.get(id), owner === undefined ? undefined : (row) => allowsWrite(owner, "delete", row));
@@ -2076,7 +2076,7 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
             );
 
             for (const entry of singles) {
-                // eslint-disable-next-line no-await-in-loop -- the rows are read above; this loop only decides, so the first denied id is the one reported
+                // eslint-disable-next-line no-await-in-loop -- each await settles on the row read above, with no I/O, so the first denied id is the one reported
                 const { options: writeOptions, writer } = await decidePatchById(table, entry.id, entry.patch, located.get(entry.id));
                 // The policy's verdict rides on the entry, for the store to take again on the row it reads; a
                 // caller's own (an outer `rls()` step's) has to pass too, as on a single `patch`.
