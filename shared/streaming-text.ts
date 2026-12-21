@@ -5,12 +5,7 @@
  */
 
 /** The fields of a live stream event the in-flight text is read from; a progress event carries no text. */
-interface StreamingTextEvent {
-    kind?: string;
-    text?: string;
-    threadKey?: string;
-    turn?: number;
-}
+type StreamingTextEvent = { kind: "progress" } | { kind?: "token"; text: string; threadKey: string; turn: number };
 
 /**
  * The in-flight turn's text: the token deltas of `threadKey` whose turn has not yet persisted
@@ -39,8 +34,8 @@ const createStreamingText = (): ((events: ReadonlyArray<StreamingTextEvent>, thr
         for (let index = seen; index < events.length; index += 1) {
             const event = events[index]!;
 
-            if (event.kind !== "progress" && event.threadKey === threadKey && event.turn !== undefined && event.turn >= assistantCount) {
-                text += event.text ?? "";
+            if (event.kind !== "progress" && event.threadKey === threadKey && event.turn >= assistantCount) {
+                text += event.text;
             }
         }
 

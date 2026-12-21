@@ -4,13 +4,17 @@ import type { StreamingTextEvent } from "../../../shared/streaming-text";
 import { createStreamingText } from "../../../shared/streaming-text";
 
 const naive = (events: ReadonlyArray<StreamingTextEvent>, threadKey: string, assistantCount: number): string =>
-    events
-        .filter((event) => event.kind !== "progress" && event.threadKey === threadKey && (event.turn ?? -1) >= assistantCount)
-        .map((delta) => delta.text)
-        .join("");
+    events.map((event) => (event.kind !== "progress" && event.threadKey === threadKey && event.turn >= assistantCount ? event.text : "")).join("");
 
 const token = (index: number, turn = 3, threadKey = "t1"): StreamingTextEvent => {
     return { kind: "token", text: `tok${(index % 7).toString()} `, threadKey, turn };
+};
+
+/** A progress event shaped like a matching token, so only its `kind` keeps it out of the text. */
+const progress = (threadKey: string, turn: number): StreamingTextEvent => {
+    const event = { data: { step: 1 }, kind: "progress" as const, text: "progress ", threadKey, turn };
+
+    return event;
 };
 
 interface History {
@@ -42,7 +46,7 @@ const advance = (history: History, roll: number, step: number, sameThread: boole
     }
 
     if (roll < 0.12) {
-        return { ...history, events: [...events, { kind: "progress", threadKey, turn: assistantCount }] };
+        return { ...history, events: [...events, progress(threadKey, assistantCount)] };
     }
 
     if (roll < 0.14) {
