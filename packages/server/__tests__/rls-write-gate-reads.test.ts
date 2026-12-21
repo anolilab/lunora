@@ -288,6 +288,44 @@ describe("rls — a batch write to a table with a policy reads its rows together
     });
 });
 
+describe("rls — a batch with a repeated id is refused before any write", () => {
+    const batchSeed: ReadonlyArray<SeedRow> = [...seed, { _creationTime: 1, _id: "post_mine2", ownerId: "u1", table: "posts" }];
+
+    it("a repeat the policy denies writes nothing, not even the singleton before it", async () => {
+        expect.assertions(2);
+
+        const database = createCountingWriter(batchSeed);
+
+        await expect(
+            run(database.writer, (db) =>
+                db.patchMany("posts", [
+                    { id: "post_mine2", patch: { title: "a" } },
+                    { id: "post_mine", patch: { ownerId: "u2" } },
+                    { id: "post_mine", patch: { title: "b" } },
+                ]),
+            ),
+        ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+        expect(database.writes).toStrictEqual([]);
+    });
+
+    it("a repeat the policy allows writes every patch, in input order after the singletons", async () => {
+        expect.assertions(1);
+
+        const database = createCountingWriter(batchSeed);
+
+        await run(database.writer, (db) =>
+            db.patchMany("posts", [
+                { id: "post_mine", patch: { title: "a" } },
+                { id: "post_mine2", patch: { title: "b" } },
+                { id: "post_mine", patch: { title: "c" } },
+            ]),
+        );
+
+        expect(database.writes).toStrictEqual(["patch:post_mine2", "patch:post_mine", "patch:post_mine"]);
+    });
+});
+
 describe("rls — secure-by-default schema", () => {
     /** Mirrors `@lunora/do`'s `guardWriter`: writes to a protected table throw; the raw writer hangs off the symbol. */
     const guard = (raw: ReturnType<typeof createCountingWriter>["writer"], protectedTables: ReadonlySet<string>) => {
