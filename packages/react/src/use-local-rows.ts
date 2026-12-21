@@ -23,6 +23,14 @@ interface LocalRowsHookInput {
     source: QuerySource;
 }
 
+interface Taken {
+    client: LunoraClient;
+    identity: string;
+    keepWarmMs: number | undefined;
+    queryClient: QueryClient | undefined;
+    skipped: boolean;
+}
+
 const NO_ROWS = (): undefined => undefined;
 
 /**
@@ -58,13 +66,7 @@ const useLocalRows = ({
     // client, the cache, the identity and the skip flag. A reader that later switches to a replica source and names none still
     // holds the window it attached with. `skipped` is here because `useQuery` encodes a skipped query as `{}`, so its identity
     // does not change when it attaches. Keep this list the attach effect's.
-    const [taken, setTaken] = useState<{
-        client: LunoraClient;
-        identity: string;
-        keepWarmMs: number | undefined;
-        queryClient: QueryClient | undefined;
-        skipped: boolean;
-    }>();
+    const [taken, setTaken] = useState<Taken>();
     let captured = taken;
 
     if (captured?.identity !== identity || captured.client !== client || captured.queryClient !== queryClient || captured.skipped !== skipped) {
@@ -72,7 +74,7 @@ const useLocalRows = ({
         setTaken(captured);
     }
 
-    const [held, setHeld] = useState<{ client: LunoraClient; key: string; store: LocalRowsStore; taken: unknown }>();
+    const [held, setHeld] = useState<{ client: LunoraClient; key: string; store: LocalRowsStore; taken: Taken }>();
     let bound = held;
 
     // The store is rebuilt when the identity changes, and when the window is taken again (a new cache, for one) so the
