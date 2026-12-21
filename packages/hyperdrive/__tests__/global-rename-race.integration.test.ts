@@ -8,6 +8,7 @@ import { fromPostgresJs } from "../src/create-hyperdrive";
 import { mysqlDialect, postgresDialect } from "../src/global-dialect";
 import { buildPgExec } from "../src/global-exec";
 import { tryCreateMysqlHarness } from "./_helpers/mysql-mem";
+import createPgliteHarness from "./_helpers/pglite-exec";
 
 /**
  * A declared table rename finds one of its two tables empty, then an isolate of the release that still writes to it inserts a
@@ -32,6 +33,8 @@ const renamed = schemaOf("memos", { score: text(), text: text("body") }, { renam
 
 interface Target {
     close: () => Promise<void>;
+    /** From a second connection: try to take a write-compatible lock on `memos` without waiting; the error code when refused. */
+    contend?: () => Promise<string | undefined>;
     dialect: SqlDialect;
     exec: SqlExec;
     query: (statement: string) => Promise<Record<string, unknown>[]>;
@@ -66,12 +69,15 @@ const idsOf = async (target: Target, table: string): Promise<string[]> => {
     return rows.map((row) => String(row["id"]));
 };
 
-const provisioned = (target: Target | undefined): Target => {
-    if (target === undefined) {
+/** A server that could not be provisioned is a string: the reason the cases skip. */
+type Provisioned = Target | string;
+
+const provisioned = (held: Provisioned | undefined): Target => {
+    if (held === undefined || typeof held === "string") {
         throw new Error("the engine was not provisioned");
     }
 
-    return target;
+    return held;
 };
 
 /** The exec, with `onProbe` run once, right after the first emptiness read of `table` has answered "empty". */
@@ -94,11 +100,11 @@ const racingExec = (target: Target, table: string, onProbe: () => Promise<void>)
     };
 };
 
-const provisionMysql = async (): Promise<Target | undefined> => {
-    const { harness } = await tryCreateMysqlHarness();
+const provisionMysql = async (): Promise<Provisioned> => {
+    const { harness, unavailable } = await tryCreateMysqlHarness();
 
     return harness === undefined
-        ? undefined
+        ? (unavailable ?? "mysqld is not available")
         : {
               close: async () => harness.close(),
               dialect: mysqlDialect,
@@ -111,9 +117,9 @@ const provisionMysql = async (): Promise<Target | undefined> => {
 const POSTGRES_URL = process.env["LUNORA_POSTGRES_URL"] ?? "";
 
 /** A database of its own on the server, so the case's tables never meet another suite's. */
-const provisionPostgres = async (): Promise<Target | undefined> => {
+const provisionPostgres = async (): Promise<Provisioned> => {
     if (POSTGRES_URL === "") {
-        return undefined;
+        return "LUNORA_POSTGRES_URL is not set";
     }
 
     const url = new URL(POSTGRES_URL);
@@ -132,6 +138,15 @@ const provisionPostgres = async (): Promise<Target | undefined> => {
             await admin.unsafe(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`);
             await admin.end();
         },
+        contend: async () => {
+            try {
+                await client.begin(async (other) => other.unsafe(`LOCK TABLE "memos" IN ROW EXCLUSIVE MODE NOWAIT`));
+            } catch (error) {
+                return (error as { code?: string }).code;
+            }
+
+            return undefined;
+        },
         dialect: postgresDialect,
         exec: buildPgExec(fromPostgresJs(() => client as never)),
         query: async (statement) => [...(await client.unsafe(statement))] as Record<string, unknown>[],
@@ -139,24 +154,38 @@ const provisionPostgres = async (): Promise<Target | undefined> => {
     };
 };
 
-/** Each engine case runs on an empty database; the Postgres case skips itself where no server URL is set. */
+/** An embedded Postgres, so the Postgres path runs where no server is configured. One connection: no lock contention to observe. */
+const provisionPglite = async (): Promise<Provisioned> => {
+    const harness = await createPgliteHarness();
+
+    return {
+        close: async () => harness.close(),
+        dialect: postgresDialect,
+        exec: harness.exec,
+        query: async (statement) => harness.query(statement),
+        quote: (identifier) => `"${identifier}"`,
+    };
+};
+
+/** Each engine case runs on an empty database; a case whose server is not there skips with the reason. */
 describe.each([
     ["MySQL", provisionMysql],
     ["Postgres (LUNORA_POSTGRES_URL)", provisionPostgres],
+    ["Postgres (pglite)", provisionPglite],
 ] as const)("a declared table rename racing the other release — %s", (_engine, provision) => {
-    let held: Target | undefined;
+    let held: Provisioned | undefined;
 
     beforeAll(async () => {
         held = await provision();
     }, STARTUP_TIMEOUT);
 
     beforeEach(async (context) => {
-        context.skip(held === undefined, "no server to run against");
+        context.skip(typeof held === "string", typeof held === "string" ? held : "");
         await resetTables(provisioned(held));
     });
 
     afterAll(async () => {
-        await held?.close();
+        await (typeof held === "string" ? undefined : held?.close());
     });
 
     it(
@@ -214,6 +243,61 @@ describe.each([
 
             await expect(runSqlGlobalTableMigrations(racing, renamed, dialect)).rejects.toThrow(/"notes" gained rows after it was found empty/u);
             await expect(idsOf(provisioned(held), "notes")).resolves.toStrictEqual(["late"]);
+        },
+        TEST_TIMEOUT,
+    );
+});
+
+/** Only a server with a second connection can show the lock: pglite is one connection, and the MySQL harness hides its pool. */
+describe.skipIf(POSTGRES_URL === "")("a declared table rename racing the other release — lock on Postgres (LUNORA_POSTGRES_URL)", () => {
+    let held: Provisioned | undefined;
+
+    beforeAll(async () => {
+        held = await provisionPostgres();
+    }, STARTUP_TIMEOUT);
+
+    afterAll(async () => {
+        await (typeof held === "string" ? undefined : held?.close());
+    });
+
+    it(
+        "holds the lock on the empty table while it re-checks it, so another connection cannot write meanwhile",
+        async () => {
+            expect.assertions(2);
+
+            const target = provisioned(held);
+
+            await runSqlGlobalTableMigrations(target.exec, oldRelease, target.dialect);
+            await insertRow(target, "notes", "n1", { body: "kept", score: "1" });
+            await runSqlGlobalTableMigrations(target.exec, newNameOnly, target.dialect);
+
+            // The re-check inside the transaction is the first read of `memos` made through its connection.
+            let refusal: string | undefined = "never tried";
+            let tried = false;
+            const probing: SqlExec = {
+                ...target.exec,
+                transaction: async (work) =>
+                    (target.exec.transaction as NonNullable<SqlExec["transaction"]>)(async (tx) =>
+                        work({
+                            ...tx,
+                            all: async (query, parameters) => {
+                                const rows = await tx.all(query, parameters);
+                                const due = !tried && query.includes(`FROM ${target.quote("memos")} LIMIT 1`);
+
+                                tried ||= due;
+                                refusal = due ? await target.contend?.() : refusal;
+
+                                return rows;
+                            },
+                        }),
+                    ),
+            };
+
+            await runSqlGlobalTableMigrations(probing, renamed, target.dialect);
+
+            // 55P03: lock_not_available.
+            expect(refusal).toBe("55P03");
+            await expect(idsOf(target, "memos")).resolves.toStrictEqual(["n1"]);
         },
         TEST_TIMEOUT,
     );

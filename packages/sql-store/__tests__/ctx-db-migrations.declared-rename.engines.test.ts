@@ -496,6 +496,21 @@ describe("a declared table rename that replaces an empty table on mysql", () => 
         expect(find("memos")?.rows).toBe(1);
     });
 
+    it("falls back to looking again before the drop when the account may not lock tables, instead of refusing", async () => {
+        expect.assertions(3);
+
+        const { dialect, exec, find, statements } = catalog("mysql", tables(), (statement) => statement.startsWith("LOCK TABLES"), true);
+
+        await applyGlobalRenames(exec, renamedTable, dialect);
+
+        expect(statements.map((statement) => statement.replaceAll(/\s+/gu, " "))).toStrictEqual([
+            "DROP TABLE IF EXISTS `memos`",
+            "ALTER TABLE `notes` RENAME TO `memos`",
+        ]);
+        expect(find("notes")).toBeUndefined();
+        expect(find("memos")?.rows).toBe(1);
+    });
+
     it("looks once more right before the drop when the connection cannot hold a transaction", async () => {
         expect.assertions(3);
 

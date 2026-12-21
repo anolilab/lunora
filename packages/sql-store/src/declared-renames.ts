@@ -350,9 +350,6 @@ const refusePopulated = (tableName: string, source: string, target: string): nev
 const sqliteEmptinessGuard = (tableName: string): SQL =>
     sql`SELECT CASE WHEN EXISTS (SELECT 1 FROM ${sql.identifier(tableName)}) THEN abs(-9223372036854775808) ELSE 0 END`;
 
-/** Whether the exec's own transaction cannot be had here (a single MySQL connection rejects it before running `work`). */
-const transactionUnsupported = (error: unknown): boolean => error instanceof LunoraError && error.code === "GLOBAL_TRANSACTION_UNSUPPORTED";
-
 /**
  * Drop `tableName`, then run `trailing`, only if the table still holds no row at the moment of the drop. The emptiness
  * the caller probed earlier is not enough: a worker of the other release can insert between that probe and the drop, and
@@ -361,12 +358,15 @@ const transactionUnsupported = (error: unknown): boolean => error instanceof Lun
  * - SQLite: one `batch` (D1's ordered transaction) opening with {@link sqliteEmptinessGuard}; a write from another
  *   connection cannot interleave inside it.
  * - Postgres: a transaction that takes `ACCESS EXCLUSIVE` on the table first and reads it second. An insert that committed
- *   earlier is seen; one that comes later waits for the lock and then fails on the dropped table instead of vanishing.
+ *   earlier is seen; one that comes later waits for the lock, and once the transaction commits it resolves the name again
+ *   and writes to whichever table holds it then, so it is not discarded.
  * - MySQL: DDL commits implicitly and a transaction holds nothing, so `LOCK TABLES … WRITE` on a pinned connection stands
  *   in for the lock. `trailing` runs after `UNLOCK TABLES`, because a connection holding table locks may touch only those
- *   tables. A write that lands between the unlock and the rename touches a table that no longer exists.
- * - An exec with neither primitive (a single MySQL connection, a SQLite exec without `batch`) can only look again right
- *   before the drop. That narrows the window and does not close it; no engine call can.
+ *   tables. A write that lands between the unlock and the rename touches a table that no longer exists. A server or
+ *   account that refuses `LOCK TABLES` (it needs the LOCK TABLES privilege) gets the look-again below instead of a refusal.
+ * - An exec without those primitives (a single MySQL connection, a Postgres client without `transaction`, a SQLite exec
+ *   without `batch`) can only look again right before the drop. That narrows the window and does not close it; no engine
+ *   call can from outside a transaction.
  */
 const dropWhileEmpty = async (exec: SqlCtxExec, dialect: SqlDialect, tableName: string, trailing: SQL[]): Promise<void> => {
     const table = sql.identifier(tableName);
@@ -401,9 +401,12 @@ const dropWhileEmpty = async (exec: SqlCtxExec, dialect: SqlDialect, tableName: 
     }
 
     if (dialect.name === "mysql" && exec.transaction !== undefined) {
+        const hold = { locked: false };
+
         try {
             await exec.transaction(async (tx) => {
                 await queryRun(tx, dialect, sql`LOCK TABLES ${table} WRITE`);
+                hold.locked = true;
 
                 try {
                     await ensureEmpty(tx);
@@ -417,7 +420,9 @@ const dropWhileEmpty = async (exec: SqlCtxExec, dialect: SqlDialect, tableName: 
 
             return;
         } catch (error) {
-            if (!transactionUnsupported(error)) {
+            // Before the lock is held nothing was decided: a pool-less connection rejects the transaction, and an account
+            // without the privilege rejects the lock. Past it, the failure is the drop's, or the table's rows.
+            if (hold.locked) {
                 throw error;
             }
         }
