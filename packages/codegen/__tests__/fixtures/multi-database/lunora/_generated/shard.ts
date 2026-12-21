@@ -1330,8 +1330,8 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
             };
             const globalDb: DatabaseWriterLike = this.handlerGlobalDb(config.d1?.(env, globalRequest) ?? globalDbStub);
             const namedGlobalRequest = {
-                ...this.globalCdcOptions(config.cdc ?? false),
                 bookmark: "first-primary",
+                cdc: false,
                 get identity(): Record<string, unknown> | undefined {
                     return readIdentity();
                 },

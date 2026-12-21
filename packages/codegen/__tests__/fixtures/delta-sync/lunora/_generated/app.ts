@@ -561,13 +561,13 @@ const buildExec = (database: D1DatabaseLike, bookmark?: string, onBookmark?: (bo
 };
 
 /** Introspect `.global()` (D1-backed) tables for the studio's global data browser. */
-const buildGlobalIntrospector = (database: D1DatabaseLike, databaseName = "default"): GlobalIntrospector => {
+const buildGlobalIntrospector = (database: D1DatabaseLike): GlobalIntrospector => {
     const exec = buildExec(database);
 
     return {
-        facetColumn: (options) => facetGlobalColumn(exec, schema as never, { ...options, database: databaseName }),
-        listTables: () => listGlobalTables(exec, schema as never, databaseName),
-        readTablePage: (options) => readGlobalTablePage(exec, schema as never, { ...options, database: databaseName }),
+        facetColumn: (options) => facetGlobalColumn(exec, schema as never, options),
+        listTables: () => listGlobalTables(exec, schema as never),
+        readTablePage: (options) => readGlobalTablePage(exec, schema as never, options),
     };
 };
 
@@ -589,15 +589,14 @@ const buildGlobalIntrospector = (database: D1DatabaseLike, databaseName = "defau
  * `op: "delete"` removes the stored row it names.
  */
 const buildGlobalImporter =
-    (database: D1DatabaseLike, cdc: boolean, databaseName = "default") =>
+    (database: D1DatabaseLike, cdc: boolean) =>
     (request: { dryRun?: boolean; onConflict?: "replace" | "skip"; rows: ReadonlyArray<{ doc: Record<string, unknown>; line: number; op?: "delete"; table: string }>; startLine?: number }) => {
         const exec = buildExec(database);
         // Same reason the PITR applier carries it: a bulk import that skips the
         // changelog restores rows no downstream consumer is ever told about.
-        const writer = createD1CtxDb({ cdc, database: databaseName, exec, schema: schema as unknown as D1CtxDbOptions["schema"] });
+        const writer = createD1CtxDb({ cdc, exec, schema: schema as unknown as D1CtxDbOptions["schema"] });
 
         return importGlobalRows(writer, schema as unknown as D1CtxDbOptions["schema"], {
-            database: databaseName,
             dryRun: request.dryRun === true,
             exec,
             onConflict: request.onConflict ?? "skip",
@@ -612,7 +611,7 @@ const buildGlobalImporter =
  * `importGlobals` uses (changelog included), then prunes. See `@lunora/d1`'s
  * `import-staging` for what the commit guarantees without a transaction.
  */
-const buildGlobalImportStaging = (database: D1DatabaseLike, cdc: boolean, databaseName = "default") => {
+const buildGlobalImportStaging = (database: D1DatabaseLike, cdc: boolean) => {
     const globalSchema = schema as unknown as D1CtxDbOptions["schema"];
 
     return {
@@ -620,7 +619,7 @@ const buildGlobalImportStaging = (database: D1DatabaseLike, cdc: boolean, databa
         commit: (request: { generation: string; session: string; staged: boolean; tables: ReadonlyArray<string> }) => {
             const exec = buildExec(database);
 
-            return commitStagedGlobalRows(createD1CtxDb({ cdc, database: databaseName, exec, schema: globalSchema }), exec, globalSchema, { ...request, database: databaseName });
+            return commitStagedGlobalRows(createD1CtxDb({ cdc, exec, schema: globalSchema }), exec, globalSchema, request);
         },
         stage: (request: {
             generation: string;
@@ -628,7 +627,7 @@ const buildGlobalImportStaging = (database: D1DatabaseLike, cdc: boolean, databa
             session: string;
             tables: ReadonlyArray<string>;
         }) =>
-            stageGlobalRows(buildExec(database), globalSchema, { ...request, database: databaseName }),
+            stageGlobalRows(buildExec(database), globalSchema, request),
     };
 };
 
@@ -644,9 +643,9 @@ const buildGlobalImportStaging = (database: D1DatabaseLike, cdc: boolean, databa
  * `selectGlobalTables` reads an empty allowlist as.
  */
 const buildGlobalExporter =
-    (database: D1DatabaseLike, databaseName = "default") =>
+    (database: D1DatabaseLike) =>
     (request: { tables: ReadonlyArray<string> }) =>
-        exportGlobalRows(buildExec(database), schema as unknown as D1CtxDbOptions["schema"], { database: databaseName, tables: request.tables });
+        exportGlobalRows(buildExec(database), schema as unknown as D1CtxDbOptions["schema"], { tables: request.tables });
 
 /**
  * `syncGlobals` for the admin CDC sync + warehouse-connector endpoints: pages

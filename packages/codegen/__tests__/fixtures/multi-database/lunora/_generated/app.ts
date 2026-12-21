@@ -2,14 +2,15 @@
 // Run `lunora codegen` to regenerate.
 
 import type { D1CtxDbOptions, D1DatabaseLike, D1Exec } from "@lunora/d1";
-import { abortStagedGlobalRows, applyCdcChanges, applySqlMigrationFiles, commitStagedGlobalRows, createD1CtxDb, emitD1QueryCost, exportGlobalRows, facetGlobalColumn, importGlobalRows, listGlobalTables, readD1CdcChanges, readGlobalTablePage, retryingExec, stageGlobalRows } from "@lunora/d1";
-import type { ExecutionContextLike, GlobalIntrospector, HttpRouterLike, LunoraWorker, Route, ScheduledControllerLike, SecurityOptions, ShardingInfo, ShardNamespaceLike, ShardRegistryRpc, WorkerOptions } from "@lunora/runtime";
+import { applySqlMigrationFiles, createD1CtxDb, emitD1QueryCost, retryingExec } from "@lunora/d1";
+import type { ExecutionContextLike, HttpRouterLike, LunoraWorker, Route, ScheduledControllerLike, SecurityOptions, ShardingInfo, ShardNamespaceLike, ShardRegistryRpc, WorkerOptions } from "@lunora/runtime";
 import { createCrossShardRelationCapabilities, createDynamicShardRegistry, createQueryCoordinator, createWorker, resolveLogArchiveFromEnv } from "@lunora/runtime";
 
 import schema from "../schema.js";
 import { LUNORA_CRONS } from "./crons.js";
 import { LUNORA_FUNCTIONS } from "./functions.js";
 import { createShardDO } from "./shard.js";
+import { assertDistinctGlobalBindings, createCrossDatabaseReader, createRoutedGlobalExporter, createRoutedGlobalImporter, createRoutedGlobalImportStaging, createRoutedGlobalIntrospector, refuseGlobalPlane } from "@lunora/d1";
 import { LunoraError } from "@lunora/server";
 
 /** Read a value off the per-request `env`. Returns `undefined` to leave the capability unconfigured (its `ctx.*`/admin surface stays a clear-error stub). */
@@ -80,10 +81,6 @@ class AppBuilder<Env extends object> {
      * It also changes how fresh a `.global()` shape is against writes made OUTSIDE `ctx.db` — an admin import, a PITR replay, an external ETL job, or a predicate over wall clock. With CDC off the poll re-reads every shape every 2s. With it on the poll asks the global changelog which tables moved and skips the rest, so a change the changelog never saw waits for the 30s unconditional resync instead. Writes through `ctx.db` are unaffected: they append, so the poll sees them on the next tick either way.
      */
     public cdc(enabled = true): this {
-        if (enabled) {
-            throw new LunoraError("GLOBAL_DATABASE_PLANE_UNSUPPORTED", ".cdc(): the changelog covers the default global database only, and this schema names another with .global({ database })");
-        }
-
         this.cdcEnabled = enabled;
 
         return this;
@@ -143,7 +140,13 @@ class AppBuilder<Env extends object> {
     public global(declaration: GlobalDeclaration<Env>): this {
         this.globalDeclaration = declaration;
         this.globalD1Selectors = new Map([["default", declaration.d1]]);
-        for (const [name, database] of Object.entries(declaration.databases)) {
+        for (const name of ["audit"] as const) {
+            const database = declaration.databases?.[name];
+
+            if (!database) {
+                throw new LunoraError("MISCONFIGURED", `.global(): the schema names the database "${name}", so databases must give it a D1 binding`);
+            }
+
             this.globalD1Selectors.set(name, database.d1);
         }
         // A new declaration starts over, and so does `.auth()`, which falls back to this binding.
@@ -264,7 +267,7 @@ class AppBuilder<Env extends object> {
         return bindings.get(database);
     }
 
-    /** Every `.global()` database's D1 binding for this env, the default database first. A database with no binding is a configuration error, not a skipped plane. */
+    /** Every `.global()` database's D1 binding for this env, the default database first. A database with no binding is a configuration error, not a skipped plane, and two databases on one binding are refused. */
     private globalDatabaseBindings(env: Env): Record<string, D1DatabaseLike> {
         const bindings: Record<string, D1DatabaseLike> = {};
 
@@ -277,6 +280,8 @@ class AppBuilder<Env extends object> {
 
             bindings[name] = binding;
         }
+
+        assertDistinctGlobalBindings(bindings);
 
         return bindings;
     }
@@ -291,12 +296,7 @@ class AppBuilder<Env extends object> {
                               return undefined;
                           }
 
-                          if (databaseName !== "default" && database === this.resolveGlobalD1(env)) {
-                              throw new LunoraError(
-                                  "MISCONFIGURED",
-                                  `.global({ databases }): "${databaseName}" resolves to the same D1 binding as the default database; give every database its own binding`,
-                              );
-                          }
+                          this.globalDatabaseBindings(env);
 
                           const origin = this.globalDeclaration?.origin?.(env);
                           const crossShard = origin
@@ -314,27 +314,17 @@ class AppBuilder<Env extends object> {
                           return createD1CtxDb({
                               database: databaseName,
                               ...(crossShard ? { crossShardCounter: crossShard.crossShardCounter, crossShardReader: crossShard.crossShardReader } : {}),
-                              crossDatabaseReader: async (table: string, args: NonNullable<D1CtxDbOptions["crossDatabaseReader"]> extends (table: string, args: infer Args) => unknown ? Args : never) => {
-                                  const target = (schema.tables as Record<string, { shardMode?: { database?: string } } | undefined>)[table]?.shardMode?.database ?? "default";
-                                  const sibling = this.globalWriter(target)(rawEnv, {
-                                      ...(target === "default" && request?.bookmark !== undefined ? { bookmark: request.bookmark } : { bookmark: "first-primary" }),
-                                      ...(request?.cdc === undefined ? {} : { cdc: request.cdc }),
+                              crossDatabaseReader: createCrossDatabaseReader(schema as unknown as D1CtxDbOptions["schema"], (name) =>
+                                  this.globalWriter(name)(rawEnv, {
+                                      bookmark: name === "default" && request?.bookmark !== undefined ? request.bookmark : "first-primary",
                                       get identity() {
                                           return request?.identity;
                                       },
                                       get userId() {
                                           return request?.userId ?? undefined;
                                       },
-                                  });
-
-                                  if (!sibling) {
-                                      throw new LunoraError("MISCONFIGURED", `.global({ databases }): no D1 binding resolves for the database holding "${table}"`);
-                                  }
-
-                                  const { relationPolicies = {}, ...rest } = args;
-
-                                  return sibling.findMany(table, { ...rest, relationBaseWhere: (relationTable: string) => relationPolicies[relationTable] });
-                              },
+                                  }),
+                              ),
                               ...(request?.cdcRetentionMs === undefined ? {} : { cdcRetentionMs: request.cdcRetentionMs }),
                               // Getters, like the cross-shard identity above: reading the
                               // request's caller marks the live query as caller-dependent, so
@@ -407,15 +397,18 @@ class AppBuilder<Env extends object> {
         }
 
         if (this.globalDeclaration) {
-            const database = this.resolveGlobalD1(env);
+            const bindings = this.globalDatabaseBindings(env);
+            const execs = Object.fromEntries(Object.entries(bindings).map(([name, binding]) => [name, buildExec(binding)]));
+            const globalSchema = schema as unknown as D1CtxDbOptions["schema"];
+            const database = bindings["default"];
 
             if (database) {
-                options.globalIntrospector = buildGlobalIntrospector(database);
+                options.globalIntrospector = createRoutedGlobalIntrospector(globalSchema, execs);
                 // `importGlobals` wires the admin bulk-import endpoint's global
                 // plane: the rows `resolveTableSharding` classifies as `.global()`
                 // land here, and without it they are reported, not written.
-                options.importGlobals = buildGlobalImporter(database, this.cdcEnabled);
-                options.importGlobalsStaging = buildGlobalImportStaging(database, this.cdcEnabled);
+                options.importGlobals = createRoutedGlobalImporter(globalSchema, execs, this.cdcEnabled);
+                options.importGlobalsStaging = createRoutedGlobalImportStaging(globalSchema, execs, this.cdcEnabled);
                 // The importer above skips the write for a dry run, overwrites an
                 // existing `_id` under `onConflict: "replace"`, and removes the row
                 // an `op: "delete"` row names.
@@ -430,22 +423,14 @@ class AppBuilder<Env extends object> {
                 // cleanly minus every global row), CDC sync answers with only
                 // shard changes, and point-in-time apply reports
                 // `globalApplied: 0`. Nothing here is project-specific either.
-                options.exportGlobals = buildGlobalExporter(database);
-                options.syncGlobals = buildGlobalCdcSync(database);
-                options.applyGlobals = buildGlobalCdcApplier(database, this.cdcEnabled);
+                options.exportGlobals = createRoutedGlobalExporter(globalSchema, execs);
+                options.syncGlobals = refuseGlobalPlane("changelog sync");
+                options.applyGlobals = refuseGlobalPlane("point-in-time apply");
                 // `lunora migrate apply` runs the generated SQL files against this binding, recording each in
                 // `__lunora_sql_migrations`. A file runs once per stage, and nothing else runs it. The schema lets a
                 // column a file adds be filled the way the runtime fills it, so its rows never read NULL.
                 options.applySqlMigrations = (request) =>
                     applySqlMigrationFiles(database, request.files, { ...request, schema: schema as unknown as D1CtxDbOptions["schema"] });
-                const bindings = this.globalDatabaseBindings(env);
-
-                options.globalIntrospector = buildRoutedGlobalIntrospector(bindings);
-                options.importGlobals = buildRoutedGlobalImporter(bindings, this.cdcEnabled);
-                options.importGlobalsStaging = buildRoutedGlobalImportStaging(bindings, this.cdcEnabled);
-                options.exportGlobals = buildRoutedGlobalExporter(bindings);
-                options.syncGlobals = refuseGlobalPlane("changelog sync");
-                options.applyGlobals = refuseGlobalPlane("point-in-time apply");
             }
         }
 
@@ -615,258 +600,6 @@ const buildExec = (database: D1DatabaseLike, bookmark?: string, onBookmark?: (bo
     }
 
     return { ...replica, primary: buildPrimaryExec(database) };
-};
-
-/** Introspect `.global()` (D1-backed) tables for the studio's global data browser. */
-const buildGlobalIntrospector = (database: D1DatabaseLike, databaseName = "default"): GlobalIntrospector => {
-    const exec = buildExec(database);
-
-    return {
-        facetColumn: (options) => facetGlobalColumn(exec, schema as never, { ...options, database: databaseName }),
-        listTables: () => listGlobalTables(exec, schema as never, databaseName),
-        readTablePage: (options) => readGlobalTablePage(exec, schema as never, { ...options, database: databaseName }),
-    };
-};
-
-/**
- * `importGlobals` for the admin bulk-import endpoint: routes `.global()` rows
- * through the same D1 writer `.global()` reads/writes already use, via
- * `@lunora/d1`'s `importGlobalRows`. Mirrors `runShardImport`'s shard-local
- * twin (`createShardCtxDb` + `importShardRows`) — same `{ rows, startLine }`
- * shape, same trusted-import `allowExplicitId` semantics, forwarded as-is.
- *
- * Passes each row's own `line` through rather than dropping it: the caller
- * (`@lunora/runtime`'s NDJSON import stream) already carries the row's true
- * physical source line, and global rows are typically interspersed with
- * shard-local ones it filtered out before calling here — a single
- * `startLine` plus positional counting would mis-attribute every row after
- * the first gap. `importGlobalRows` prefers `row.line` when present and
- * falls back to the position-derived count otherwise. A dry run is passed through and writes nothing;
- * `onConflict: "replace"` overwrites a row whose `_id` already exists instead of reporting a conflict, and a row's
- * `op: "delete"` removes the stored row it names.
- */
-const buildGlobalImporter =
-    (database: D1DatabaseLike, cdc: boolean, databaseName = "default") =>
-    (request: { dryRun?: boolean; onConflict?: "replace" | "skip"; rows: ReadonlyArray<{ doc: Record<string, unknown>; line: number; op?: "delete"; table: string }>; startLine?: number }) => {
-        const exec = buildExec(database);
-        // Same reason the PITR applier carries it: a bulk import that skips the
-        // changelog restores rows no downstream consumer is ever told about.
-        const writer = createD1CtxDb({ cdc, database: databaseName, exec, schema: schema as unknown as D1CtxDbOptions["schema"] });
-
-        return importGlobalRows(writer, schema as unknown as D1CtxDbOptions["schema"], {
-            database: databaseName,
-            dryRun: request.dryRun === true,
-            exec,
-            onConflict: request.onConflict ?? "skip",
-            rows: request.rows.map((row) => ({ doc: row.doc, line: row.line, ...(row.op === undefined ? {} : { op: row.op }), table: row.table })),
-            ...(request.startLine === undefined ? {} : { startLine: request.startLine }),
-        });
-    };
-
-/**
- * `importGlobalsStaging` for a staged replace import: the `.global()` rows wait
- * in D1's staging table until the commit writes them through the same writer
- * `importGlobals` uses (changelog included), then prunes. See `@lunora/d1`'s
- * `import-staging` for what the commit guarantees without a transaction.
- */
-const buildGlobalImportStaging = (database: D1DatabaseLike, cdc: boolean, databaseName = "default") => {
-    const globalSchema = schema as unknown as D1CtxDbOptions["schema"];
-
-    return {
-        abort: (request: { generation: string; session: string }) => abortStagedGlobalRows(buildExec(database), request.session, request.generation),
-        commit: (request: { generation: string; session: string; staged: boolean; tables: ReadonlyArray<string> }) => {
-            const exec = buildExec(database);
-
-            return commitStagedGlobalRows(createD1CtxDb({ cdc, database: databaseName, exec, schema: globalSchema }), exec, globalSchema, { ...request, database: databaseName });
-        },
-        stage: (request: {
-            generation: string;
-            rows: ReadonlyArray<{ doc: Record<string, unknown>; line: number; table: string }>;
-            session: string;
-            tables: ReadonlyArray<string>;
-        }) =>
-            stageGlobalRows(buildExec(database), globalSchema, { ...request, database: databaseName }),
-    };
-};
-
-/**
- * `exportGlobals` for the admin export endpoint (and the scheduled R2 backup,
- * which drains the same stream): the read twin of {@link buildGlobalImporter},
- * over the same D1 handle. `@lunora/d1`'s `exportGlobalRows` keyset-paginates
- * each table and provisions the schema's global tables first, so a table that
- * was never written exports as empty instead of throwing `no such table`.
- *
- * `tables` is forwarded as-is: the runtime passes an empty array for "every
- * table" (its `tables === undefined` case), which is exactly what
- * `selectGlobalTables` reads an empty allowlist as.
- */
-const buildGlobalExporter =
-    (database: D1DatabaseLike, databaseName = "default") =>
-    (request: { tables: ReadonlyArray<string> }) =>
-        exportGlobalRows(buildExec(database), schema as unknown as D1CtxDbOptions["schema"], { database: databaseName, tables: request.tables });
-
-/**
- * `syncGlobals` for the admin CDC sync + warehouse-connector endpoints: pages
- * the global `__cdc_log` past `sinceSeq`, the global-plane twin of the shard's
- * `runShardCdcSync`.
- *
- * Probes `sqlite_master` first, exactly as the shard twin does. The changelog
- * table is only created when the global writer runs with CDC enabled, so on
- * every other app a straight read would throw `no such table: __cdc_log` and
- * turn "nothing has changed yet" into a 500. Absent log ⇒ an empty page that
- * leaves the caller's cursor where it was.
- */
-const buildGlobalCdcSync =
-    (database: D1DatabaseLike) =>
-    async (request: { limit?: number; sinceSeq: number }): Promise<{ changes: ReadonlyArray<Record<string, unknown>>; cursor: number }> => {
-        const exec = buildExec(database);
-        const present = await exec.all(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`, ["__cdc_log"]);
-
-        if (present.length === 0) {
-            return { changes: [], cursor: request.sinceSeq };
-        }
-
-        const page = await readD1CdcChanges(exec, request);
-
-        // `as unknown as`, because `CdcChange` is an interface and interfaces carry
-        // no implicit index signature — the shapes are otherwise identical.
-        return { changes: page.changes as unknown as ReadonlyArray<Record<string, unknown>>, cursor: page.cursor };
-    };
-
-/**
- * `applyGlobals` for the admin point-in-time-recovery apply endpoint: replays a
- * batch of global CDC changes through the same D1 writer `.global()` writes go
- * through, and reports how many were replayed.
- *
- * `applyCdcChanges` is order-sensitive and idempotent per row (insert, falling
- * back to replace on conflict), so the batch is handed over in the order it
- * arrived — the caller already emits it in commit order — and the schema lets a
- * change recorded before a declared rename land under the names it holds now. The
- * changes arrive as plain parsed JSON off the wire, hence the cast to the
- * replayer's own change shape.
- *
- * The writer carries the app's own `cdc` setting, so a replay APPENDS to the
- * global changelog like any other write. Built without it the restored rows
- * reach the tables and nothing else: a warehouse connector's cursor walks past a
- * range that has no entries and its mirror silently diverges from the database,
- * with nothing on either side able to notice — and every live `.global()` shape
- * misses the restore until the next unconditional resync.
- */
-const buildGlobalCdcApplier =
-    (database: D1DatabaseLike, cdc: boolean) =>
-    async (request: { changes: ReadonlyArray<Record<string, unknown>> }): Promise<number> => {
-        const writer = createD1CtxDb({ cdc, exec: buildExec(database), schema: schema as unknown as D1CtxDbOptions["schema"] });
-
-        await applyCdcChanges(writer, request.changes as unknown as Parameters<typeof applyCdcChanges>[1], schema as unknown as D1CtxDbOptions["schema"]);
-
-        return request.changes.length;
-    };
-
-/** The database a `.global()` table lives in: its `database` option, or the default database. */
-const databaseOfTable = (table: string): string =>
-    (schema.tables as Record<string, { shardMode?: { database?: string } } | undefined>)[table]?.shardMode?.database ?? "default";
-
-/** Is this a `.global()` table, as opposed to a shard-local one that happens to share a replace import with it? */
-const isGlobalTable = (table: string): boolean => (schema.tables as Record<string, { shardMode?: { kind?: string } } | undefined>)[table]?.shardMode?.kind === "global";
-
-/** Every database's D1 binding, keyed by database name. */
-type GlobalBindings = Readonly<Record<string, D1DatabaseLike>>;
-
-/** The studio's global browser over every database: listing tags each table with its database, a table-addressed read follows the table's own. */
-const buildRoutedGlobalIntrospector = (bindings: GlobalBindings): GlobalIntrospector => {
-    const introspectors = Object.fromEntries(Object.entries(bindings).map(([name, binding]) => [name, buildGlobalIntrospector(binding, name)]));
-    const forTable = (table: string): GlobalIntrospector => introspectors[databaseOfTable(table)] ?? (introspectors["default"] as GlobalIntrospector);
-
-    return {
-        facetColumn: (options) => forTable(options.table).facetColumn(options),
-        listTables: async () =>
-            (await Promise.all(Object.entries(introspectors).map(async ([database, introspector]) => (await introspector.listTables()).map((entry) => ({ ...entry, database }))))).flat(),
-        readTablePage: (options) => forTable(options.table).readTablePage(options),
-    };
-};
-
-type GlobalImportRequest = Parameters<ReturnType<typeof buildGlobalImporter>>[0];
-type GlobalImportResult = Awaited<ReturnType<ReturnType<typeof buildGlobalImporter>>>;
-
-/** An import over every database: rows go to the database their table lives in, and the results add up. */
-const buildRoutedGlobalImporter = (bindings: GlobalBindings, cdc: boolean) => {
-    const importers = Object.fromEntries(Object.entries(bindings).map(([name, binding]) => [name, buildGlobalImporter(binding, cdc, name)]));
-
-    return async (request: GlobalImportRequest): Promise<GlobalImportResult> => {
-        const rowsByDatabase = new Map<string, GlobalImportRequest["rows"][number][]>();
-
-        for (const row of request.rows) {
-            const database = databaseOfTable(row.table);
-            const rows = rowsByDatabase.get(database) ?? [];
-
-            rows.push(row);
-            rowsByDatabase.set(database, rows);
-        }
-
-        const total: GlobalImportResult = { conflicts: 0, deleted: 0, errors: [], inserted: {}, replaced: 0 };
-
-        for (const [database, rows] of rowsByDatabase) {
-            const importer = importers[database];
-
-            if (importer === undefined) {
-                throw new LunoraError("MISCONFIGURED", `no D1 binding resolves for the global database "${database}"`);
-            }
-
-            // Sequential on purpose: each database commits on its own, and a failure leaves the earlier ones written.
-            const result = await importer({ ...request, rows });
-
-            total.conflicts += result.conflicts;
-            total.deleted += result.deleted;
-            total.errors.push(...result.errors);
-            total.replaced += result.replaced;
-
-            for (const [table, count] of Object.entries(result.inserted)) {
-                total.inserted[table] = (total.inserted[table] ?? 0) + count;
-            }
-        }
-
-        return total;
-    };
-};
-
-/** A staged replace import runs against one database: a replace that spans several cannot commit atomically, so it is refused. */
-const buildRoutedGlobalImportStaging = (bindings: GlobalBindings, cdc: boolean) => {
-    const stagings = Object.fromEntries(Object.entries(bindings).map(([name, binding]) => [name, buildGlobalImportStaging(binding, cdc, name)]));
-    const forTables = (tables: ReadonlyArray<string>): ReturnType<typeof buildGlobalImportStaging> => {
-        // Only `.global()` tables name a database; a shard-local table in the same replace is not a second one.
-        const names = new Set(tables.filter((table) => isGlobalTable(table)).map((table) => databaseOfTable(table)));
-
-        if (names.size > 1) {
-            throw new LunoraError("GLOBAL_DATABASE_PLANE_UNSUPPORTED", `a replace import cannot cover tables of more than one global database (${[...names].join(", ")}); import each database's tables in its own replace`);
-        }
-
-        return stagings[[...names][0] ?? "default"] as ReturnType<typeof buildGlobalImportStaging>;
-    };
-
-    return {
-        // A session names no table when it is abandoned, so every database drops what it staged under it.
-        abort: async (request: { generation: string; session: string }) => {
-            await Promise.all(Object.values(stagings).map((staging) => staging.abort(request)));
-        },
-        commit: (request: Parameters<ReturnType<typeof buildGlobalImportStaging>["commit"]>[0]) => forTables(request.tables).commit(request),
-        stage: (request: Parameters<ReturnType<typeof buildGlobalImportStaging>["stage"]>[0]) => forTables(request.tables).stage(request),
-    };
-};
-
-/** Export every database's tables, the default database first. */
-const buildRoutedGlobalExporter = (bindings: GlobalBindings) => {
-    const exporters = Object.entries(bindings).map(([name, binding]) => buildGlobalExporter(binding, name));
-
-    return async function* (request: { tables: ReadonlyArray<string> }) {
-        for (const exporter of exporters) {
-            yield* exporter(request);
-        }
-    };
-};
-
-/** An admin plane with one changelog cursor, which a named database does not have yet: answer with the reason rather than leave it unset. */
-const refuseGlobalPlane = (plane: string) => (): never => {
-    throw new LunoraError("GLOBAL_DATABASE_PLANE_UNSUPPORTED", `${plane} covers the default global database only, and this schema names another with .global({ database })`);
 };
 
 /**

@@ -1,7 +1,7 @@
 import { GENERATED_HEADER } from "./emit";
 import { buildDeclarationBlocks, buildFieldLines, buildGlobalWriterMethod, buildMethodBlocks, buildShardFactoryBody } from "./emit/app-builder";
 import type { EmitAppOptions, ResolvedAppOptions } from "./emit/app-helpers";
-import { buildD1Helpers, buildGlobalHelpers, buildNamedGlobalHelpers, buildSchedulerHelper, buildStorageHelpers } from "./emit/app-helpers";
+import { buildD1Helpers, buildGlobalHelpers, buildSchedulerHelper, buildStorageHelpers } from "./emit/app-helpers";
 import buildImportLines from "./emit/app-imports";
 import { buildBaseWorkerOptions, buildFrameworkHostLine, buildWorkerOptionLines } from "./emit/app-worker-options";
 
@@ -203,7 +203,7 @@ const buildExportedTypes = (options: ResolvedAppOptions): string =>
         ...(options.hasAuth ? ["AuthDeclaration"] : []),
         "ComposedApp",
         ...(options.hasGlobal ? ["GlobalDeclaration"] : []),
-        ...(options.hasGlobal && options.globalDatabases.length > 0 ? ["GlobalDatabaseName"] : []),
+        ...(options.hasNamedGlobalDatabases ? ["GlobalDatabaseName"] : []),
         "LunoraConfig",
         ...(options.hasScheduler ? ["SchedulerDeclaration"] : []),
         "Selector",
@@ -334,6 +334,13 @@ const buildSchemaAuthBlock = (options: ResolvedAppOptions): string =>
  * Verified against better-auth 1.7.3; `@better-auth/core/db/internal` is an
  * internal subpath, so re-check on a minor bump.
  */
+/** The named databases the app wires, and the one predicate every emitter asks about them: nothing without D1 `.global()` tables. */
+const resolveGlobalDatabases = (rawOptions: EmitAppOptions): Pick<ResolvedAppOptions, "globalDatabases" | "hasNamedGlobalDatabases"> => {
+    const globalDatabases = rawOptions.hasGlobal ? (rawOptions.globalDatabases ?? []) : [];
+
+    return { globalDatabases, hasNamedGlobalDatabases: globalDatabases.length > 0 };
+};
+
 const emitApp = (rawOptions: EmitAppOptions): string => {
     // `hasVectors` arrives as the platform gate's VERDICT and is consumed as
     // "emit `.vectors()`" — the AND with the app's own declaration happens once,
@@ -343,7 +350,7 @@ const emitApp = (rawOptions: EmitAppOptions): string => {
     // make it. The `vectors` usage flag (an `@lunora/bindings/vectors` import)
     // does not decide the method — no `appMethod` hangs off that row.
     const hasVectors = (rawOptions.hasVectors ?? true) && (rawOptions.vectorIndexCount ?? 0) > 0;
-    const options: ResolvedAppOptions = { ...rawOptions, globalDatabases: rawOptions.globalDatabases ?? [], hasVectors };
+    const options: ResolvedAppOptions = { ...rawOptions, ...resolveGlobalDatabases(rawOptions), hasVectors };
     const { hasAuth } = options;
 
     const declarationBlocks = buildDeclarationBlocks(options);
@@ -627,7 +634,7 @@ ${
         return options;
     }
 }
-${buildGlobalHelpers(options.hasGlobal)}${buildNamedGlobalHelpers(options)}
+${buildGlobalHelpers(options.hasGlobal, options.hasNamedGlobalDatabases)}
 /**
  * Shape of the project's root \`lunora.config.*\`.
  *

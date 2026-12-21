@@ -84,6 +84,28 @@ describe("the schema snapshot of a table's database", () => {
     });
 });
 
+describe("a legacy baseline that predates the backend in the encoding", () => {
+    const baselineOf = (mode: string) => {
+        const snapshot = buildSchemaSnapshot(schema(table("audit_log")), []);
+
+        return { ...snapshot, tables: { audit_log: { ...snapshot.tables["audit_log"]!, shardMode: mode } } };
+    };
+
+    it("still reads as unchanged against the default database's current encoding", () => {
+        expect.assertions(1);
+
+        expect(diffSchemaSnapshots(baselineOf("global"), buildSchemaSnapshot(schema(table("audit_log")), [])).changes).toStrictEqual([]);
+    });
+
+    it("reports a table that has since moved to a named database", () => {
+        expect.assertions(1);
+
+        const { changes } = diffSchemaSnapshots(baselineOf("global"), buildSchemaSnapshot(schema(table("audit_log", { globalDatabase: "audit" })), []));
+
+        expect(changes.map((change) => change.type)).toContain("changedShardMode");
+    });
+});
+
 describe("assertGlobalDatabases", () => {
     it("accepts a schema that names no database and one that names several", () => {
         expect.assertions(2);
@@ -110,19 +132,6 @@ describe("assertGlobalDatabases", () => {
         expect(() => {
             assertGlobalDatabases(schema(table("audit_log", { globalBackend: "hyperdrive", globalDatabase: "audit" })));
         }).toThrow(/global_database_on_hyperdrive/u);
-    });
-
-    it("refuses an auth table in a named database only when the app uses auth", () => {
-        expect.assertions(2);
-
-        const named = schema(table("user", { globalDatabase: "audit" }));
-
-        expect(() => {
-            assertGlobalDatabases(named, true);
-        }).toThrow(/global_database_auth_table/u);
-        expect(() => {
-            assertGlobalDatabases(named, false);
-        }).not.toThrow();
     });
 
     it.each(["cascade", "set null", "restrict"] as const)("refuses an onDelete %s between two databases", (action) => {
@@ -166,6 +175,15 @@ describe("discovering `.global({ database })`", () => {
 
         expect(discovered.tables.find((entry) => entry.name === "audit_log")?.globalDatabase).toBe("audit");
         expect(discovered.tables.find((entry) => entry.name === "users")?.globalDatabase).toBeUndefined();
+    });
+
+    it.each([
+        'const options = { database: "audit" };\nconst schema = defineSchema({ audit_log: defineTable({ note: v.string() }).global(options) });',
+        'const options = { database: "audit" };\nconst schema = defineSchema({ audit_log: defineTable({ note: v.string() }).global({ ...options }) });',
+    ])("refuses an options argument it cannot read statically, which would silently mean the default database (%#)", (body) => {
+        expect.assertions(1);
+
+        expect(() => discover(`${body}\nexport default schema;`)).toThrow(/global_database_name_invalid.*object literal/u);
     });
 
     it("refuses a database name codegen cannot read, rather than take the table for a default-database one", () => {

@@ -45,6 +45,10 @@ const ERROR_HINTS: Readonly<Partial<Record<LunoraErrorCode, ErrorHint>>> = {
     DELIVERY_RECEIPT_FENCED:
         "The operation committed, but its stored result belongs to an older authority epoch. Do not automatically retry with a new transport ID. Recover through the application's durable operation key under current authorization.",
     CONFLICT: CONFLICT_HINT,
+    CROSS_DATABASE_UNSUPPORTED:
+        "One SQL statement cannot read two `.global()` databases, so an aggregate over a relation whose rows live in another database is refused. Read each side through its own table instead.",
+    GLOBAL_DATABASE_PLANE_UNSUPPORTED:
+        "Changelog sync, point-in-time apply and a `defineShape` over a table of a named database are not available yet: a named database keeps no changelog, so they cover the default `.global()` database only. A replace import must also stay within one database. Table-addressed reads, writes, listing and export/import already follow the table's database, and `.cdc()` keeps governing the default database and every shard.",
     INVALID_CURSOR:
         "The page cursor was refused: its format prefix is one the engine no longer reads, its payload is not one the server minted, or it carries fewer sort keys than the query orders by now. The engine bumps the prefix whenever a format change would otherwise read old cursors as the wrong rows, so this usually follows a deploy. `usePaginatedQuery` restarts the feed from its first page when a page fails with this code; a hand-written pager should do the same rather than retry the cursor.",
     GLOBAL_TRANSACTION_UNSUPPORTED:

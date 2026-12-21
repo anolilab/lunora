@@ -8,44 +8,40 @@ const authD1Note = (hasGlobal: boolean): string =>
         ? ", or when `.global({ d1 })` is declared: auth then uses that binding, which is what lets the schema own the auth tables. An explicit `d1` must resolve to the same database object as `.global()`"
         : "";
 
-/**
- * \`.cdc()\` turns on the default database's changelog; a named database has none yet, so a write to it would never reach
- * the poll that keeps live \`.global()\` shapes and warehouse connectors current. Refuse it rather than look enabled.
- */
-const NAMED_DATABASE_CDC_GUARD = `        if (enabled) {
-            throw new LunoraError("GLOBAL_DATABASE_PLANE_UNSUPPORTED", ".cdc(): the changelog covers the default global database only, and this schema names another with .global({ database })");
-        }
-
-`;
-
 /** The union of the names a schema gives its \`.global({ database })\` databases; nothing when it names none. */
 const globalDatabaseNameType = (options: ResolvedAppOptions): string =>
-    options.globalDatabases.length === 0
-        ? ""
-        : `/** The names a schema gives its \`.global({ database })\` databases. */
+    options.hasNamedGlobalDatabases
+        ? `/** The names a schema gives its \`.global({ database })\` databases. */
 type GlobalDatabaseName = ${options.globalDatabases.map((name) => JSON.stringify(name)).join(" | ")};
 
-`;
+`
+        : "";
 
 /** The \`databases\` member of \`GlobalDeclaration\`, typed by the union above; nothing when the schema names none. */
 const globalDatabasesProperty = (options: ResolvedAppOptions): string =>
-    options.globalDatabases.length === 0
-        ? ""
-        : `
+    options.hasNamedGlobalDatabases
+        ? `
     /** One D1 binding per database the schema names with \`.global({ database })\`. A name the schema does not use, or one it uses and this omits, is a compile error. Each needs its own binding. */
-    databases: Record<GlobalDatabaseName, { d1: Selector<Env, D1DatabaseLike> }>;`;
+    databases: Record<GlobalDatabaseName, { d1: Selector<Env, D1DatabaseLike> }>;`
+        : "";
 
-/** Register each named database's binding selector beside the default one when \`.global()\` is called. */
+/**
+ * Register each named database's binding selector beside the default one when \`.global()\` is called. A name the schema
+ * uses but \`databases\` leaves out is refused here, with the name, rather than failing later on a missing binding.
+ */
 const globalDatabaseSelectors = (options: ResolvedAppOptions): string =>
-    options.globalDatabases.length === 0
-        ? ""
-        : `
-        for (const [name, database] of Object.entries(declaration.databases)) {
-            this.globalD1Selectors.set(name, database.d1);
-        }`;
+    options.hasNamedGlobalDatabases
+        ? `
+        for (const name of ${JSON.stringify(options.globalDatabases)} as const) {
+            const database = declaration.databases?.[name];
 
-/** Refuse \`.cdc()\` while a schema names another database; see {@link NAMED_DATABASE_CDC_GUARD}. */
-const namedDatabaseCdcGuard = (options: ResolvedAppOptions): string => (options.globalDatabases.length === 0 ? "" : NAMED_DATABASE_CDC_GUARD);
+            if (!database) {
+                throw new LunoraError("MISCONFIGURED", \`.global(): the schema names the database "\${name}", so databases must give it a D1 binding\`);
+            }
+
+            this.globalD1Selectors.set(name, database.d1);
+        }`
+        : "";
 
 const buildDeclarationBlocks = (options: ResolvedAppOptions): string[] => [
     ...(options.hasStorage
@@ -199,7 +195,7 @@ const buildMethodBlocks = (options: ResolvedAppOptions): string[] => [
      * It also changes how fresh a \`.global()\` shape is against writes made OUTSIDE \`ctx.db\` — an admin import, a PITR replay, an external ETL job, or a predicate over wall clock. With CDC off the poll re-reads every shape every 2s. With it on the poll asks the global changelog which tables moved and skips the rest, so a change the changelog never saw waits for the 30s unconditional resync instead. Writes through \`ctx.db\` are unaffected: they append, so the poll sees them on the next tick either way.
      */
     public cdc(enabled = true): this {
-${namedDatabaseCdcGuard(options)}        this.cdcEnabled = enabled;
+        this.cdcEnabled = enabled;
 
         return this;
     }`,
@@ -404,50 +400,35 @@ const buildGlobalWriterMethod = (options: ResolvedAppOptions): string => {
         return "";
     }
 
-    const hasNamedDatabases = options.globalDatabases.length > 0;
-    // Two names on one binding would share a provisioning scope and a bookmark domain, each database provisioning
-    // the other's tables into it: refuse it where the bindings are first compared.
+    const hasNamedDatabases = options.hasNamedGlobalDatabases;
+    // Two names on one binding would share a provisioning scope and a bookmark domain, each database provisioning the other's
+    // tables into it. Resolving every database's binding compares every pair, and throws for one that has no binding.
     const sameBindingGuard = hasNamedDatabases
         ? `
-                          if (databaseName !== "default" && database === this.resolveGlobalD1(env)) {
-                              throw new LunoraError(
-                                  "MISCONFIGURED",
-                                  \`.global({ databases }): "\${databaseName}" resolves to the same D1 binding as the default database; give every database its own binding\`,
-                              );
-                          }
+                          this.globalDatabaseBindings(env);
 `
         : "";
-    // A relation into a sibling database is read through that database's own writer, at the primary (its bookmark is
-    // not this one's), and the hop carries the child's read policy as data exactly as the cross-shard hop does.
+    // A relation into a sibling database is read through that database's own writer, at the primary (a bookmark names one
+    // database), and the hop carries the child's read policy as data exactly as the cross-shard hop does.
     const crossDatabaseReaderEntry = hasNamedDatabases
         ? `
-                              crossDatabaseReader: async (table: string, args: NonNullable<D1CtxDbOptions["crossDatabaseReader"]> extends (table: string, args: infer Args) => unknown ? Args : never) => {
-                                  const target = (schema.tables as Record<string, { shardMode?: { database?: string } } | undefined>)[table]?.shardMode?.database ?? "default";
-                                  const sibling = this.globalWriter(target)(rawEnv, {
-                                      ...(target === "default" && request?.bookmark !== undefined ? { bookmark: request.bookmark } : { bookmark: "first-primary" }),
-                                      ...(request?.cdc === undefined ? {} : { cdc: request.cdc }),
+                              crossDatabaseReader: createCrossDatabaseReader(schema as unknown as D1CtxDbOptions["schema"], (name) =>
+                                  this.globalWriter(name)(rawEnv, {
+                                      bookmark: name === "default" && request?.bookmark !== undefined ? request.bookmark : "first-primary",
                                       get identity() {
                                           return request?.identity;
                                       },
                                       get userId() {
                                           return request?.userId ?? undefined;
                                       },
-                                  });
-
-                                  if (!sibling) {
-                                      throw new LunoraError("MISCONFIGURED", \`.global({ databases }): no D1 binding resolves for the database holding "\${table}"\`);
-                                  }
-
-                                  const { relationPolicies = {}, ...rest } = args;
-
-                                  return sibling.findMany(table, { ...rest, relationBaseWhere: (relationTable: string) => relationPolicies[relationTable] });
-                              },`
+                                  }),
+                              ),`
         : "";
     const schedulerEntry = schedulerEntryForOptions(options, "D1CtxDbOptions");
 
     const bindingsMethod = hasNamedDatabases
         ? `
-    /** Every \`.global()\` database's D1 binding for this env, the default database first. A database with no binding is a configuration error, not a skipped plane. */
+    /** Every \`.global()\` database's D1 binding for this env, the default database first. A database with no binding is a configuration error, not a skipped plane, and two databases on one binding are refused. */
     private globalDatabaseBindings(env: Env): Record<string, D1DatabaseLike> {
         const bindings: Record<string, D1DatabaseLike> = {};
 
@@ -460,6 +441,8 @@ const buildGlobalWriterMethod = (options: ResolvedAppOptions): string => {
 
             bindings[name] = binding;
         }
+
+        assertDistinctGlobalBindings(bindings);
 
         return bindings;
     }
@@ -540,10 +523,9 @@ const buildShardFactoryBody = (options: ResolvedAppOptions): string => {
     // — one object, one call, two compile-time projections of it.
     const schedulerEntryFor = (optionsType: string): string => schedulerEntryForOptions(options, optionsType);
 
-    const databasesEntry =
-        options.globalDatabases.length === 0
-            ? ""
-            : `, d1Databases: { ${options.globalDatabases.map((name) => `${JSON.stringify(name)}: this.globalWriter(${JSON.stringify(name)})`).join(", ")} }`;
+    const databasesEntry = options.hasNamedGlobalDatabases
+        ? `, d1Databases: { ${options.globalDatabases.map((name) => `${JSON.stringify(name)}: this.globalWriter(${JSON.stringify(name)})`).join(", ")} }`
+        : "";
 
     const entries = [
         // The ONE switch behind both changelogs — the shard forwards it to the

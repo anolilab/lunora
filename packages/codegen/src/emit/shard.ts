@@ -727,6 +727,29 @@ ${broadcastBody}
     // one global backend (mixed is rejected above), so this is a single writer —
     // D1 by default, or Hyperdrive when `.global({ backend: "hyperdrive" })`.
     const globalDatabaseThunk = hasHyperdriveGlobal ? "config.hyperdriveGlobal" : "config.d1";
+    // The writers of the named databases, built beside the default one. Their request carries no bookmark callbacks
+    // and pins reads to the primary: a D1 bookmark is meaningful for one database only, so the default database's
+    // must never reach another binding, nor a named database's be echoed as the response's. It also carries no
+    // changelog: a named database has none yet, so `cdc: false` here leaves the default database's (and every
+    // shard's) governed by `.cdc()` as before.
+    const namedGlobalWriters =
+        namedDatabases.length === 0
+            ? ""
+            : `            const namedGlobalRequest = {
+                bookmark: "first-primary",
+                cdc: false,
+                get identity(): Record<string, unknown> | undefined {
+                    return readIdentity();
+                },
+                onWrite: (table: string, settledLate?: boolean) => { if (settledLate === true) { this.recordLateGlobalWrite(table); } else { this.recordGlobalWrite(table, undefined, globalWriteSession); } },
+                get userId(): string | undefined {
+                    return readUserId();
+                },
+            };
+            const globalDatabases: Record<string, DatabaseWriterLike> = {
+${namedDatabases.map((name) => `                ${renderObjectKey(name)}: this.handlerGlobalDb(config.d1Databases?.[${JSON.stringify(name)}]?.(env, namedGlobalRequest) ?? globalDbStub),`).join("\n")}
+            };
+`;
     // Widen the per-request context handed to the global-database thunk with the
     // D1 Sessions API bookmark: `bookmark` lets a D1-backed factory pin reads to
     // the caller's own prior writes (read-your-writes across replicas), and
@@ -753,27 +776,6 @@ ${broadcastBody}
     // handing it to the narrower Hyperdrive thunk's `request` parameter type —
     // which does not declare these fields — doesn't trip an excess-property
     // error; the Hyperdrive factory simply never reads the extra properties.
-    // The writers of the named databases, built beside the default one. Their request carries no bookmark callbacks
-    // and pins reads to the primary: a D1 bookmark is meaningful for one database only, so the default database's
-    // must never reach another binding, nor a named database's be echoed as the response's.
-    const namedGlobalWriters =
-        namedDatabases.length === 0
-            ? ""
-            : `            const namedGlobalRequest = {
-                ...this.globalCdcOptions(config.cdc ?? false),
-                bookmark: "first-primary",
-                get identity(): Record<string, unknown> | undefined {
-                    return readIdentity();
-                },
-                onWrite: (table: string, settledLate?: boolean) => { if (settledLate === true) { this.recordLateGlobalWrite(table); } else { this.recordGlobalWrite(table, undefined, globalWriteSession); } },
-                get userId(): string | undefined {
-                    return readUserId();
-                },
-            };
-            const globalDatabases: Record<string, DatabaseWriterLike> = {
-${namedDatabases.map((name) => `                ${renderObjectKey(name)}: this.handlerGlobalDb(config.d1Databases?.[${JSON.stringify(name)}]?.(env, namedGlobalRequest) ?? globalDbStub),`).join("\n")}
-            };
-`;
     const globalDatabaseLine = hasGlobalTables
         ? `            const bookmark = options.readBookmark ?? this.getInboundBookmark();
             let writeBookmark: string | undefined;

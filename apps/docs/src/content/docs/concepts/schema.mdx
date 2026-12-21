@@ -98,8 +98,9 @@ What changes with more than one database:
 - Reads, writes, queries, relations, listing and export/import follow the table's database. A mutation that writes two databases commits twice, with no rollback across them, as a mutation that writes a shard and D1 already does.
 - A relation may cross databases when it loads rows (`with`). A relation `onDelete` action between tables of different databases is refused when you run codegen, because a database applies it only to its own rows.
 - A named database reads at the primary, so read replication does not speed it up.
-- `.cdc()`, changelog sync, point-in-time apply and a `defineShape` over a named database's table are not available yet and answer `GLOBAL_DATABASE_PLANE_UNSUPPORTED`; a replace import covers the tables of one database at a time.
+- A named database keeps no changelog yet, so changelog sync, point-in-time apply and a `defineShape` over its tables answer `GLOBAL_DATABASE_PLANE_UNSUPPORTED`. `.cdc()` keeps working for the default database and every shard, and a replace import covers the tables of one database at a time (refused before anything is written when it spans two).
 - `lunora migrate generate` covers the default database only for now and names each database it skips; a named database's tables are created on first use.
+- Two databases must not share a D1 binding: the app refuses to start the first request that resolves them. The auth tables (including a plugin's) stay in the default database; declaring one with a `database` option is refused when auth initialises.
 - A table cannot move between databases: the drift gate reports it as a breaking change, because no rows follow it.
 - Node and celld targets do not offer named databases yet and report it at codegen time.
 

@@ -490,23 +490,39 @@ const parseGlobalBackend = (args: ReadonlyArray<Node>): TableIR["globalBackend"]
     return "d1";
 };
 
-/** Read the optional `{ database }` argument of a `.global({ database })` call; absent for the default database. */
+/**
+ * Read the optional `{ database }` argument of a `.global({ database })` call; absent for the default database.
+ *
+ * Codegen reads the schema without running it, so anything it cannot read statically would be taken for "no
+ * database" here while the runtime put the table in another one: its migration would land in the default database.
+ * An options argument that is not an object literal, one that spreads another object, and a `database` that is not
+ * a string literal are therefore refused instead of guessed at.
+ */
 const parseGlobalDatabase = (args: ReadonlyArray<Node>): string | undefined => {
     const optionsExpression = args[0];
 
-    if (!optionsExpression || !Node.isObjectLiteralExpression(optionsExpression)) {
+    if (optionsExpression === undefined) {
         return undefined;
+    }
+
+    const unreadable = (detail: string): CodegenDiagnosticError =>
+        diagnosticAt(
+            optionsExpression,
+            `global_database_name_invalid: ${detail}; spell the options out as an object literal with a string literal \`database\`.`,
+        );
+
+    if (!Node.isObjectLiteralExpression(optionsExpression)) {
+        throw unreadable("`.global(options)` takes an object literal, which codegen can read without running the schema");
+    }
+
+    if (optionsExpression.getProperties().some((property) => Node.isSpreadAssignment(property))) {
+        throw unreadable("`.global({ ...options })` may carry a `database` that codegen cannot see");
     }
 
     const database = getStringProperty(optionsExpression, "database");
 
-    // Codegen reads the schema without running it, so a name it cannot read would be taken for "no database" here
-    // while the runtime puts the table in another one: the two would disagree about where its rows live.
     if (database === undefined && optionsExpression.getProperty("database") !== undefined) {
-        throw diagnosticAt(
-            optionsExpression,
-            "global_database_name_invalid: `.global({ database })` takes a string literal, because codegen reads the schema without running it; spell the database name out (a name held in a variable cannot be tied to a binding).",
-        );
+        throw unreadable("`.global({ database })` takes a string literal");
     }
 
     return database;

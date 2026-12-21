@@ -33,13 +33,40 @@ const buildKvImports = (hasKvIntrospector: boolean): string[] =>
 const buildVectorImports = (hasVectors: boolean): string[] => (hasVectors ? [`import { createVectorAdminIntrospector } from "@lunora/bindings/vectors";`] : []);
 
 /** `@lunora/d1` imports for a D1-backed `.global()` app — the store factory, the admin/introspection helpers, and the retrying exec. */
-const buildGlobalImports = (hasGlobal: boolean, hasAuth: boolean): string[] =>
-    hasGlobal
-        ? [
-              `import type { D1CtxDbOptions, D1DatabaseLike, D1Exec } from "@lunora/d1";`,
-              `import { abortStagedGlobalRows, applyCdcChanges, applySqlMigrationFiles, commitStagedGlobalRows, createD1CtxDb, emitD1QueryCost, exportGlobalRows, facetGlobalColumn, importGlobalRows, listGlobalTables, readD1CdcChanges, readGlobalTablePage, retryingExec, ${hasAuth ? "runD1GlobalTableMigrationsOnce, " : ""}stageGlobalRows } from "@lunora/d1";`,
-          ]
-        : [];
+const buildGlobalImports = (hasGlobal: boolean, hasAuth: boolean, hasNamed: boolean): string[] => {
+    if (!hasGlobal) {
+        return [];
+    }
+
+    // An app that names a second database routes its admin planes through `@lunora/d1`'s routed functions, so the single-database plane helpers (and what they import) are not emitted.
+    const planeImports = hasNamed
+        ? []
+        : [
+              "abortStagedGlobalRows",
+              "applyCdcChanges",
+              "commitStagedGlobalRows",
+              "exportGlobalRows",
+              "facetGlobalColumn",
+              "importGlobalRows",
+              "listGlobalTables",
+              "readD1CdcChanges",
+              "readGlobalTablePage",
+              "stageGlobalRows",
+          ];
+    const names = [
+        ...planeImports,
+        "applySqlMigrationFiles",
+        "createD1CtxDb",
+        "emitD1QueryCost",
+        "retryingExec",
+        ...(hasAuth ? ["runD1GlobalTableMigrationsOnce"] : []),
+    ];
+
+    return [
+        `import type { D1CtxDbOptions, D1DatabaseLike, D1Exec } from "@lunora/d1";`,
+        `import { ${names.toSorted((left, right) => left.localeCompare(right)).join(", ")} } from "@lunora/d1";`,
+    ];
+};
 
 /** `lunora/notify.ts` default-export import — the `defineNotify(...)` config the worker reads its subscription store off (`createWorker({ notifySubscriptionStore })`). */
 const buildNotifyImports = (hasNotify: boolean): string[] => (hasNotify ? [`import notifyConfig from "../notify.js";`] : []);
@@ -94,7 +121,7 @@ const buildRuntimeImports = (options: ResolvedAppOptions): string[] => {
         // The queue consumer's fourth argument — the trigger's own trace, forwarded
         // so a handler's `ctx.run` dispatches join it.
         ...(hasQueue ? ["TriggerTrace"] : []),
-        ...(hasGlobal ? ["GlobalIntrospector"] : []),
+        ...(hasGlobal && !options.hasNamedGlobalDatabases ? ["GlobalIntrospector"] : []),
         ...(options.tables.length > 0 ? ["ShardingInfo"] : []),
         ...(hasFramework ? ["FrameworkHostHandler"] : []),
     ];
@@ -119,10 +146,13 @@ const buildRuntimeImports = (options: ResolvedAppOptions): string[] => {
     ];
 };
 
-/** A schema that names a second \`.global()\` database throws \`LunoraError\` from the builder, so the generated app imports it. */
+/** A schema that names a second \`.global()\` database routes its admin planes through \`@lunora/d1\` and throws \`LunoraError\` from the builder. */
 const namedDatabaseImports = (options: ResolvedAppOptions): string[] =>
-    options.hasGlobal && options.globalDatabases.length > 0
-        ? [`import { LunoraError } from "${options.useUmbrella ? "lunorash/server" : "@lunora/server"}";`]
+    options.hasNamedGlobalDatabases
+        ? [
+              `import { assertDistinctGlobalBindings, createCrossDatabaseReader, createRoutedGlobalExporter, createRoutedGlobalImporter, createRoutedGlobalImportStaging, createRoutedGlobalIntrospector, refuseGlobalPlane } from "@lunora/d1";`,
+              `import { LunoraError } from "${options.useUmbrella ? "lunorash/server" : "@lunora/server"}";`,
+          ]
         : [];
 
 /** Import lines — only what the enabled capabilities need. Add-ons via `@lunora/*`; the runtime via the umbrella subpath when the app depends on `lunora`. */
@@ -137,7 +167,7 @@ const buildImportLines = (options: ResolvedAppOptions): string[] => {
               ]
             : []),
         ...buildAccessImports(hasAccess, hasAuth),
-        ...buildGlobalImports(hasGlobal, hasAuth),
+        ...buildGlobalImports(hasGlobal, hasAuth, options.hasNamedGlobalDatabases),
         ...(hasHyperdriveGlobal
             ? [
                   `import type { HyperdriveEngine } from "@lunora/hyperdrive/global";`,

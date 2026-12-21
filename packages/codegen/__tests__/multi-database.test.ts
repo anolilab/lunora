@@ -2,10 +2,8 @@
  * The `multi-database` fixture: a schema that spreads its `.global()` tables over two D1 databases.
  *
  * The type-only import below pulls the fixture's whole generated shard tree into the program, where `lint:types` compiles
- * it: the builder's typed `databases` map, the shard's `d1Databases` thunks and the routed admin planes have to
- * type-check for a consumer, and a golden compare alone would not notice a tree that stopped compiling. Only the shard
- * is compiled here: the emitted `app.ts` imports `@lunora/runtime`, which this package does not depend on, so its wiring
- * is pinned by the golden and the assertions below and compiled by `test:templates`.
+ * it. The emitted `app.ts` imports `@lunora/runtime`, which this package does not depend on, so it is compiled by
+ * `@lunora/cli`'s `generated-multi-database.test.ts`; here it is pinned by the golden and the assertions below.
  */
 import { readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -24,11 +22,13 @@ const expectedDirectory = join(fixtureRoot, "lunora", "_generated");
 
 type ShardConfig = NonNullable<Parameters<typeof createShardDO>[0]>;
 
-/** The shard config's per-database thunks are keyed by the schema's database names, and only those. */
-const thunkNames: (keyof NonNullable<ShardConfig["d1Databases"]>)[] = ["audit"];
-
 let workdir: string;
 let generated: CodegenResult["generated"];
+
+/** Compile-time: the shard config takes a thunk for each database the schema names, and only those. */
+const namedThunks: Record<keyof NonNullable<ShardConfig["d1Databases"]>, true> = { audit: true };
+
+const assignments = (source: string, plane: string): number => source.split(`options.${plane} = `).length - 1;
 
 describe("multi-database fixture", () => {
     beforeAll(() => {
@@ -52,36 +52,44 @@ describe("multi-database fixture", () => {
     it("names the schema's database in the builder's declaration and the shard's config", () => {
         expect.assertions(3);
 
-        expect(thunkNames).toStrictEqual(["audit"]);
+        expect(Object.keys(namedThunks)).toStrictEqual(["audit"]);
         expect(generated.app).toContain('type GlobalDatabaseName = "audit";');
         expect(generated.shard).toContain("d1Databases?: { audit?: (env: Record<string, unknown>");
     });
 
-    it("hands the engine one writer per database, with no bookmark callbacks and a primary pin for the named one", () => {
-        expect.assertions(4);
+    it("hands the engine one writer per database, none sharing the default's bookmark, changelog or write session", () => {
+        expect.assertions(5);
 
         const { shard } = generated;
 
         expect(shard).toContain("createGlobalDatabaseRouter(schema as unknown as SchemaLike, { default: globalDb, ...globalDatabases })");
         expect(shard).toContain('config.d1Databases?.["audit"]?.(env, namedGlobalRequest)');
-        expect(shard).toContain('bookmark: "first-primary"');
+        // Pinned to the primary, no bookmark callbacks, and no changelog: a D1 bookmark and `__cdc_log` belong to one database.
+        expect(shard).toMatch(/const namedGlobalRequest = \{\s+bookmark: "first-primary",\s+cdc: false,/u);
+        expect(shard).not.toMatch(/const namedGlobalRequest = \{[^}]*onBookmark/u);
         // The default database's bookmark is read from `writeBookmark`; the named database's write must not record it.
         expect(shard).toContain("this.recordGlobalWrite(table, undefined, globalWriteSession)");
     });
 
-    it("routes every admin plane that follows a table, and refuses the two that keep one cursor", () => {
-        expect.assertions(7);
+    it("routes every admin plane once: by table, or with the coded refusal for the two that keep one cursor", () => {
+        expect.assertions(13);
 
         const { app } = generated;
 
-        expect(app).toContain("options.globalIntrospector = buildRoutedGlobalIntrospector(bindings);");
-        expect(app).toContain("options.importGlobals = buildRoutedGlobalImporter(bindings, this.cdcEnabled);");
-        expect(app).toContain("options.importGlobalsStaging = buildRoutedGlobalImportStaging(bindings, this.cdcEnabled);");
-        expect(app).toContain("options.exportGlobals = buildRoutedGlobalExporter(bindings);");
+        expect(app).toContain("options.globalIntrospector = createRoutedGlobalIntrospector(globalSchema, execs);");
+        expect(app).toContain("options.importGlobals = createRoutedGlobalImporter(globalSchema, execs, this.cdcEnabled);");
+        expect(app).toContain("options.importGlobalsStaging = createRoutedGlobalImportStaging(globalSchema, execs, this.cdcEnabled);");
+        expect(app).toContain("options.exportGlobals = createRoutedGlobalExporter(globalSchema, execs);");
         expect(app).toContain('options.syncGlobals = refuseGlobalPlane("changelog sync");');
         expect(app).toContain('options.applyGlobals = refuseGlobalPlane("point-in-time apply");');
-        // The routed planes are assigned after the single-database defaults, so none of the six is left to a default.
-        expect(app.indexOf("options.syncGlobals = refuseGlobalPlane")).toBeGreaterThan(app.indexOf("options.syncGlobals = buildGlobalCdcSync("));
+
+        // One assignment per plane: none is written for a single database and then overwritten.
+        for (const plane of ["globalIntrospector", "importGlobals", "importGlobalsStaging", "exportGlobals", "syncGlobals", "applyGlobals"]) {
+            expect(assignments(app, plane)).toBe(1);
+        }
+
+        // The single-database plane helpers are not emitted for an app that routes through `@lunora/d1`: they would be unused.
+        expect(app).not.toContain("buildGlobalCdcSync");
     });
 
     it("tells each database's writer which database it holds, or the named one would provision the default's tables", () => {
@@ -90,10 +98,16 @@ describe("multi-database fixture", () => {
         expect(generated.app).toMatch(/return createD1CtxDb\(\{\s+database: databaseName,/u);
     });
 
-    it("refuses two names that resolve to one binding, and a changelog the named database does not have", () => {
+    it("resolves every database's binding through one check that refuses two databases on one binding", () => {
         expect.assertions(2);
 
-        expect(generated.app).toContain("resolves to the same D1 binding as the default database");
-        expect(generated.app).toContain(".cdc(): the changelog covers the default global database only");
+        expect(generated.app).toContain("assertDistinctGlobalBindings(bindings);");
+        expect(generated.app).toContain("crossDatabaseReader: createCrossDatabaseReader(");
+    });
+
+    it("leaves `.cdc()` working for the default database", () => {
+        expect.assertions(1);
+
+        expect(generated.app).not.toContain("GLOBAL_DATABASE_PLANE_UNSUPPORTED");
     });
 });

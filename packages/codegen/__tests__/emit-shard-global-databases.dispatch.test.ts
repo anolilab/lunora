@@ -155,7 +155,7 @@ describe("emitted shard — a schema that names two global databases", () => {
         expect(audit.tables()).toStrictEqual([]);
     });
 
-    it("hands the named database a primary-pinned request with no bookmark callbacks, and never lends it the default one's", async () => {
+    it("hands the named database a primary-pinned request with no bookmark callbacks and no changelog, and never lends it the default one's", async () => {
         expect.assertions(4);
 
         const { auditRequests, defaultRequests, shard } = setup();
@@ -164,7 +164,7 @@ describe("emitted shard — a schema that names two global databases", () => {
         await call(shard, "notes:createBoard", { name: "board" });
 
         expect(auditRequests.length).toBeGreaterThan(0);
-        expect(auditRequests.every((request) => request.bookmark === "first-primary" && request.onBookmark === undefined)).toBe(true);
+        expect(auditRequests.every((request) => request.bookmark === "first-primary" && request.onBookmark === undefined && request.cdc === false)).toBe(true);
         expect(defaultRequests.length).toBeGreaterThan(0);
         expect(defaultRequests.every((request) => request.bookmark !== "first-primary" && request.onBookmark !== undefined)).toBe(true);
     });
