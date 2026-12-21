@@ -2,7 +2,7 @@ import { LunoraError } from "@lunora/errors";
 import type { NotificationResult, Provider, PushPayload, RecipientResult, Result } from "@visulima/notification";
 import type { FcmConfig } from "@visulima/notification/providers/fcm";
 
-import mapWithConcurrency from "./map-with-concurrency";
+import { mapWithConcurrency } from "./map-with-concurrency";
 
 /**
  * The per-platform blocks of an FCM HTTP v1 message, forwarded as sent. Only the

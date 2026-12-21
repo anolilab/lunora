@@ -1,4 +1,10 @@
-/** Run `task` over `items` with at most `limit` in flight; results keep the order of `items`. */
+/** Sends in flight on a broadcast page unless the app sets `concurrency`, and on a retry job always. */
+const DEFAULT_PUSH_CONCURRENCY = 10;
+
+/**
+ * Run `task` over `items` with at most `limit` in flight; results keep the order of `items`.
+ * `task` must not reject: the first rejection rejects the whole call while the other workers keep running.
+ */
 const mapWithConcurrency = async <T, R>(items: ReadonlyArray<T>, limit: number, task: (item: T) => Promise<R>): Promise<R[]> => {
     const results: R[] = Array.from({ length: items.length });
     let cursor = 0;
@@ -18,4 +24,4 @@ const mapWithConcurrency = async <T, R>(items: ReadonlyArray<T>, limit: number, 
     return results;
 };
 
-export default mapWithConcurrency;
+export { DEFAULT_PUSH_CONCURRENCY, mapWithConcurrency };

@@ -2,7 +2,7 @@
  * Augments `Cloudflare.Env` so `env` from `cloudflare:test` is typed as the test
  * worker's bindings (see `./test-worker.ts`).
  */
-import type { Env as TestEnv } from "./test-worker.ts";
+import type { Env as TestEnv } from "./test-worker";
 
 declare global {
     namespace Cloudflare {

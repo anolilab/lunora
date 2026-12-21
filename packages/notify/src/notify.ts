@@ -5,7 +5,7 @@ import { isDevelopmentEnvironment } from "../../../shared/dev-environment";
 import { failureReasonOf } from "./destination";
 import type { FcmTransport } from "./fcm-transport";
 import { assertFcmTarget, createFcmTransport } from "./fcm-transport";
-import mapWithConcurrency from "./map-with-concurrency";
+import { DEFAULT_PUSH_CONCURRENCY, mapWithConcurrency } from "./map-with-concurrency";
 import { assertPushPayloadFits } from "./payload-size";
 import type { ResolvedProviders } from "./providers";
 import { buildEngine, checkPushTtl, checkPushUrgency } from "./providers";
@@ -283,7 +283,7 @@ export const createNotify = (definition: NotifyDefinition, env: NotifyEnv, optio
     // `definition` before the defaults, `options` before both: the app's
     // `defineNotify` is the only seam an app has (codegen's call passes just
     // `{ log, metrics }`), while `options` stays the test/tuning override.
-    const concurrency = Math.max(1, options.concurrency ?? definition.concurrency ?? 10);
+    const concurrency = Math.max(1, options.concurrency ?? definition.concurrency ?? DEFAULT_PUSH_CONCURRENCY);
     const broadcastPageSize = Math.max(1, options.broadcastPageSize ?? definition.broadcastPageSize ?? DEFAULT_BROADCAST_PAGE_SIZE);
     const { log, metrics } = options;
 
