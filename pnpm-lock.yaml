@@ -3040,9 +3040,15 @@ importers:
       '@lunora/react':
         specifier: workspace:*
         version: link:../../packages/react
+      '@lunora/replica':
+        specifier: workspace:*
+        version: link:../../packages/replica
       '@lunora/vite':
         specifier: workspace:*
         version: link:../../packages/vite
+      '@sqlite.org/sqlite-wasm':
+        specifier: '*'
+        version: 3.41.2
       lunorash:
         specifier: workspace:*
         version: link:../../packages/lunora

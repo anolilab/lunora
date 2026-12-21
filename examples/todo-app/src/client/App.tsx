@@ -6,6 +6,25 @@ import { api } from "../../lunora/_generated/api";
 import type { Doc as Document_, Id } from "../../lunora/_generated/dataModel";
 
 /**
+ * The todos the local replica holds, never the network's: what a reload shows with no connection. Mounting it is what
+ * opts the query into the replica.
+ */
+const LocalTodos = (): ReactElement => {
+    const rows = useQuery(api.todos.list, {}, { source: "local" });
+
+    return (
+        <section aria-label="Local replica">
+            <h2>On this device</h2>
+            <ul data-testid="local-todos">
+                {(rows ?? []).map((row) => (
+                    <li key={row._id}>{row.text}</li>
+                ))}
+            </ul>
+        </section>
+    );
+};
+
+/**
  * Tiny CRUD demo: list + create + toggle + delete, with optimistic updates.
  *
  * The `optimisticUpdate` callback on each mutation paints the new list state
@@ -16,7 +35,7 @@ import type { Doc as Document_, Id } from "../../lunora/_generated/dataModel";
  * shortcut is a different tool: it patches only a subscription on the
  * mutation's own reference and args, which is not this shape.
  */
-export const App = (): ReactElement => {
+export const App = ({ localReplica = false }: { localReplica?: boolean }): ReactElement => {
     const [draft, setDraft] = useState("");
 
     const todos = useQuery(api.todos.list, {}) as Document_<"todos">[] | undefined;
@@ -137,6 +156,7 @@ export const App = (): ReactElement => {
                     </li>
                 ))}
             </ul>
+            {localReplica ? <LocalTodos /> : undefined}
         </main>
     );
 };

@@ -31,7 +31,12 @@ re-use the local browser cache.
 | `mail-reset.spec.ts`      | better-auth's password reset through `@lunora/mail`: captured mail → reset link → the new password signs in    |
 
 A second config, `playwright.examples.config.ts`, drives `examples/*` in a real
-browser (`pnpm run e2e:examples`). `feedback-board` needs a Cloudflare account
+browser (`pnpm run e2e:examples`). Its `todo-app` spec runs the local replica
+(`@lunora/replica`: SQLite compiled to WebAssembly over the origin-private file system) in
+Chromium, with the other examples, and in Firefox as the project `todo-app-firefox`, which a
+plain run leaves out because it provisions only Chromium (`--project todo-app-firefox`, or
+`E2E_FIREFOX=true`). A browser that has no `createWritable` on the origin-private file system, or
+no Web Locks, skips those scenarios with that reason. `feedback-board` needs a Cloudflare account
 for its Workers AI binding, so on a tokenless CI runner its dev server is not
 started and its tests report as **skipped** — visibly, in the run's skip count,
 rather than being dropped from the project list.

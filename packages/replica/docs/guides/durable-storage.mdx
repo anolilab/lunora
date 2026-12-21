@@ -75,6 +75,12 @@ one write per burst of changes.
 | Node client                         | `createBetterSqlite3Engine` | `fileByteStore(dir)` (`/storage/node`)      | native                               |
 | Workers (server)                    | not a client target         | —                                           | unsupported                          |
 
+The browser pair (`createSqliteWasmEngine` over `opfsByteStore`) runs in Chromium and Firefox in CI, against the
+`todo-app` example: opening, a write that survives a reload, the erase on sign-out and a retired partition that stays
+unreadable. In a Vite app, exclude `@sqlite.org/sqlite-wasm` from `optimizeDeps`, so the WebAssembly binary is found next
+to its module. The console warning that the module cannot install its own OPFS VFS (it asks for `SharedArrayBuffer`) is
+harmless: this storage never uses that VFS, and needs no cross-origin isolation headers.
+
 A `ByteStore` is four functions: `read(name)`, `write(name, bytes)`, `remove(name)` and
 `removeIfMarked(name, marker)`. `write` must replace the file in one step, so a reader never sees half of
 one; `opfsByteStore` and `fileByteStore` do, and `indexedDbByteStore` does in one transaction. Besides each
