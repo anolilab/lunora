@@ -218,6 +218,76 @@ describe("rls — write by id to a table with a policy", () => {
     });
 });
 
+describe("rls — a batch write to a table with a policy reads its rows together", () => {
+    /**
+     * A remote writer coalesces the `get`s issued in one tick into one read, so the gate has to start them
+     * together. `maxInFlight` is the most `get`s open at once: 1 means each read waited for the one before.
+     */
+    const createOverlappingWriter = (seedRows: ReadonlyArray<SeedRow>) => {
+        const counting = createCountingWriter(seedRows);
+        let inFlight = 0;
+        let maxInFlight = 0;
+
+        const writer = {
+            ...counting.writer,
+            async get(table: string, id: string) {
+                inFlight += 1;
+                maxInFlight = Math.max(maxInFlight, inFlight);
+
+                try {
+                    await Promise.resolve();
+
+                    return await counting.writer.get(table, id);
+                } finally {
+                    inFlight -= 1;
+                }
+            },
+        };
+
+        return { counting, maxInFlight: () => maxInFlight, writer };
+    };
+
+    const batchSeed: ReadonlyArray<SeedRow> = [...seed, { _creationTime: 1, _id: "post_mine2", ownerId: "u1", table: "posts" }];
+
+    it("deleteMany() starts every row read before the first one settles", async () => {
+        expect.assertions(3);
+
+        const database = createOverlappingWriter(batchSeed);
+
+        await run(database.writer, (db) => db.deleteMany("posts", ["post_mine", "post_mine2"]));
+
+        expect(database.maxInFlight()).toBe(2);
+        expect(database.counting.gets).toStrictEqual(["post_mine", "post_mine2"]);
+        expect(database.counting.writes).toStrictEqual(["delete:post_mine", "delete:post_mine2"]);
+    });
+
+    it("patchMany() starts every row read before the first one settles", async () => {
+        expect.assertions(2);
+
+        const database = createOverlappingWriter(batchSeed);
+
+        await run(database.writer, (db) =>
+            db.patchMany("posts", [
+                { id: "post_mine", patch: { title: "a" } },
+                { id: "post_mine2", patch: { title: "b" } },
+            ]),
+        );
+
+        expect(database.maxInFlight()).toBe(2);
+        expect(database.counting.writes).toStrictEqual(["patch:post_mine", "patch:post_mine2"]);
+    });
+
+    it("deleteMany() with one denied id throws FORBIDDEN and writes nothing", async () => {
+        expect.assertions(2);
+
+        const database = createOverlappingWriter(batchSeed);
+
+        await expect(run(database.writer, (db) => db.deleteMany("posts", ["post_mine", "post_theirs"]))).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+        expect(database.counting.writes).toStrictEqual([]);
+    });
+});
+
 describe("rls — secure-by-default schema", () => {
     /** Mirrors `@lunora/do`'s `guardWriter`: writes to a protected table throw; the raw writer hangs off the symbol. */
     const guard = (raw: ReturnType<typeof createCountingWriter>["writer"], protectedTables: ReadonlySet<string>) => {

@@ -479,6 +479,12 @@ interface DatabaseWriterLike {
  */
 type RlsDatabase = DatabaseWriterLike;
 
+/** A row read for the write gate, with the policy table that owns it (`undefined` when no policy applies). */
+interface LocatedRow {
+    row: null | Record<string, unknown>;
+    tableName: string | undefined;
+}
+
 /**
  * `BATCH_LIMIT_EXCEEDED`, the code the writer's own cap throws: a client that
  * catches it to chunk and retry must see the same code under `.rls()`.
@@ -1357,14 +1363,35 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
      * or not its row exists, so the read would decide nothing and only cost a
      * point read (a D1 round trip on a `.global()` table).
      */
-    const findRowTable = async (table: string, id: string): Promise<undefined | { row: Record<string, unknown>; tableName: string }> => {
+    const findRowTable = async (
+        table: string,
+        id: string,
+        prefetched?: LocatedRow,
+    ): Promise<undefined | { row: Record<string, unknown>; tableName: string }> => {
         if (!policyTables.has(table)) {
             return undefined;
         }
 
-        const located = await locateRow(table, id);
+        const located = prefetched ?? (await locateRow(table, id));
 
         return located.row && located.tableName !== undefined ? { row: located.row, tableName: located.tableName } : undefined;
+    };
+
+    /**
+     * Locate the rows of a batch together. Each `locateRow` is a `get`, and a remote writer answers the `get`s it sees
+     * in one tick with a single read; awaiting them one at a time pays a round trip per id. The decisions still run
+     * in input order over the rows read here, before any write, so the first denied id is the one reported. A table
+     * without a policy needs no read at all, so it gets an empty map.
+     */
+    const locateRowsOf = async (table: string, ids: ReadonlyArray<string>): Promise<ReadonlyMap<string, LocatedRow>> => {
+        if (!policyTables.has(table)) {
+            return new Map();
+        }
+
+        const unique = [...new Set(ids)];
+        const located = await Promise.all(unique.map(async (id) => [id, await locateRow(table, id)] as const));
+
+        return new Map(located);
     };
 
     /**
@@ -1392,8 +1419,9 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
         id: string,
         op: Exclude<Policy["on"], "insert" | "read">,
         computeNextRow?: (preRow: Record<string, unknown>) => Record<string, unknown>,
+        prefetched?: LocatedRow,
     ): Promise<{ owner: string | undefined; writer: RlsDatabase }> => {
-        const located = await findRowTable(table, id);
+        const located = await findRowTable(table, id, prefetched);
 
         if (!located) {
             // The id is in no policy-gated table (a non-policy table or absent).
@@ -1563,10 +1591,21 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
      * the two can differ, and an atomic operator (`{ increment: 1 }`) or a retry makes the post-image depend on
      * which. Without the second check a policy could approve one post-image while a different one lands.
      */
-    const decidePatchById = async (table: string, id: string, patch: Record<string, unknown>): Promise<{ options: PatchWriteOptions; writer: RlsDatabase }> => {
-        const { owner, writer } = await decideById(table, id, "update", (preRow) => {
-            return { ...preRow, ...previewPatch(patch, preRow) };
-        });
+    const decidePatchById = async (
+        table: string,
+        id: string,
+        patch: Record<string, unknown>,
+        prefetched?: LocatedRow,
+    ): Promise<{ options: PatchWriteOptions; writer: RlsDatabase }> => {
+        const { owner, writer } = await decideById(
+            table,
+            id,
+            "update",
+            (preRow) => {
+                return { ...preRow, ...previewPatch(patch, preRow) };
+            },
+            prefetched,
+        );
 
         return { options: { verify: owner === undefined ? undefined : (previous, next) => allowsWrite(owner, "update", previous, next) }, writer };
     };
@@ -1705,10 +1744,11 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
             // each id.
             const decided: { item: string; writer: RlsDatabase }[] = [];
             const verify = new Map<string, DeleteVerifier>();
+            const located = await locateRowsOf(table, ids);
 
             for (const id of ids) {
-                // eslint-disable-next-line no-await-in-loop -- sequential per-row policy gate, so the first denied id is the one reported
-                const { owner, writer } = await decideById(table, id, "delete");
+                // eslint-disable-next-line no-await-in-loop -- each await settles on the row read above, with no I/O, so the first denied id is the one reported
+                const { owner, writer } = await decideById(table, id, "delete", undefined, located.get(id));
                 // An outer `rls()` step's verdict has to pass too, as on a single patch.
                 const verdict = bothRowVerify(options?.verify?.get(id), owner === undefined ? undefined : (row) => allowsWrite(owner, "delete", row));
 
@@ -2029,9 +2069,15 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
             // cannot see: those entries keep the single-patch path, gated and written one at a time, after the batch.
             const repeated = patches.filter((entry) => (occurrences.get(entry.id) ?? 0) > 1);
 
-            for (const entry of patches.filter((candidate) => (occurrences.get(candidate.id) ?? 0) === 1)) {
-                // eslint-disable-next-line no-await-in-loop -- sequential per-row policy gate, so the first denied id is the one reported
-                const { options: writeOptions, writer } = await decidePatchById(table, entry.id, entry.patch);
+            const singles = patches.filter((candidate) => (occurrences.get(candidate.id) ?? 0) === 1);
+            const located = await locateRowsOf(
+                table,
+                singles.map((entry) => entry.id),
+            );
+
+            for (const entry of singles) {
+                // eslint-disable-next-line no-await-in-loop -- each await settles on the row read above, with no I/O, so the first denied id is the one reported
+                const { options: writeOptions, writer } = await decidePatchById(table, entry.id, entry.patch, located.get(entry.id));
                 // The policy's verdict rides on the entry, for the store to take again on the row it reads; a
                 // caller's own (an outer `rls()` step's) has to pass too, as on a single `patch`.
                 const verify = bothVerify(entry.options?.verify, writeOptions.verify);
