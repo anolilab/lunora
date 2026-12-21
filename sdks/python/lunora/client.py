@@ -515,6 +515,57 @@ class RoomHandle:
         self._leave()
 
 
+class _RetryBook:
+    """The one owner of the re-subscribes a retry hint asked for.
+
+    Holds the ``time.monotonic()`` deadline of each, per query or shape id, and how many
+    ``TOO_MANY_FRAMES`` refusals in a row were answered by a re-send, which bounds them. The two
+    end together (:meth:`cancel`), so no caller clears one and forgets the other. Only a deadline
+    that fires keeps its count, because the refusal it re-sends has not been answered yet. The
+    client's lock guards both.
+    """
+
+    def __init__(self) -> None:
+        self.deadlines: dict[str, float] = {}
+        self._refusals: dict[str, int] = {}
+
+    def cancel(self, sub_id: Optional[str]) -> None:
+        """Drop the deadline and the count: the id was answered, unsubscribed or is sent anew."""
+        self.deadlines.pop(sub_id, None)
+        self._refusals.pop(sub_id, None)
+
+    def clear(self) -> None:
+        """Drop every deadline and count: the socket changed or the client closed."""
+        self.deadlines.clear()
+        self._refusals.clear()
+
+    def refuse(self, sub_id: str, hint_ms: float, rate_limited: bool, armable: bool) -> bool:
+        """Record a refusal carrying a hint; False once a rate limit's retries are used up.
+
+        ``armable`` is False when no sender is attached, so a late frame from a detached socket
+        arms nothing.
+        """
+        if rate_limited:
+            self._refusals[sub_id] = self._refusals.get(sub_id, 0) + 1
+            if self._refusals[sub_id] > MAX_RATE_LIMIT_RETRIES:
+                self.deadlines.pop(sub_id, None)
+                return False
+        if armable:
+            self.deadlines[sub_id] = time.monotonic() + hint_ms / 1000
+        return True
+
+    def restore(self, sub_id: str, deadline: float) -> None:
+        """Put back a retry taken but not sent; a newer hint recorded meanwhile wins."""
+        self.deadlines.setdefault(sub_id, deadline)
+
+    def take_due(self, now: float) -> dict[str, float]:
+        """Remove and return the retries due at ``now``, keeping their counts."""
+        due = {sub_id: deadline for sub_id, deadline in self.deadlines.items() if deadline <= now}
+        for sub_id in due:
+            del self.deadlines[sub_id]
+        return due
+
+
 class LunoraClient:
     def __init__(
         self,
@@ -612,11 +663,8 @@ class LunoraClient:
         self._socket_running = False
         self._frames_received = 0
         self._subs: dict[str, _Subscription] = {}
-        #: The ``time.monotonic()`` deadline of the one re-subscribe a retry hint asked for,
-        #: per query or shape id. See :meth:`retry_due_subscriptions`.
-        self._pending_retries: dict[str, float] = {}
-        #: Consecutive ``TOO_MANY_FRAMES`` refusals per subscription or shape id, which bounds the retries above.
-        self._rate_limit_attempts: dict[str, int] = {}
+        #: The re-subscribes a retry hint asked for, per query or shape id. See :meth:`retry_due_subscriptions`.
+        self._retries = _RetryBook()
         #: Query subscription ids a reconnect has yet to re-send, in order, and the ones it
         #: has sent and not yet heard back about, each with the ``time.monotonic()`` deadline
         #: after which it stops holding a slot. See :meth:`resend_subscriptions`.
@@ -691,8 +739,7 @@ class LunoraClient:
     def _attach(self, send: Callable[[dict], None], context: Optional[dict], session: Optional[str], generation: int) -> int:
         with self._lock:
             self._socket_generation = generation
-            self._pending_retries.clear()
-            self._rate_limit_attempts.clear()
+            self._retries.clear()
             self._clear_resubscribes()
             # The rejoins below hear this socket's own verdicts.
             self._whisper_refusals.clear()
@@ -752,8 +799,7 @@ class LunoraClient:
             self._send = None
             self._attachment = None
             self._attach_generation += 1
-            self._pending_retries.clear()
-            self._rate_limit_attempts.clear()
+            self._retries.clear()
             self._clear_resubscribes()
             self._whisper_refusals.clear()
             self._owed_whisper_leaves.clear()
@@ -1228,7 +1274,7 @@ class LunoraClient:
                 if paced is None:
                     # A slot it held would otherwise wait out the ack deadline of a frame never sent.
                     self._resubscribe_slots.pop(frame["id"], None)
-                    self._pending_retries.setdefault(frame["id"], time.monotonic())
+                    self._retries.restore(frame["id"], time.monotonic())
                     return
                 # Back to the front of the line with its freeze, as a paced one whose own write raised.
                 # Its slot is held one more ack window rather than freed: nothing else may pump the line
@@ -1568,8 +1614,7 @@ class LunoraClient:
 
         close_queue(self)
         with self._lock:
-            self._pending_retries.clear()
-            self._rate_limit_attempts.clear()
+            self._retries.clear()
             self._clear_resubscribes()
             hooks = list(self._close_hooks)
         _run_callbacks(hooks, "close hook")
@@ -1798,8 +1843,7 @@ class LunoraClient:
         def unsubscribe() -> None:
             with self._lock:
                 self._subs.pop(sub_id, None)
-                self._pending_retries.pop(sub_id, None)
-                self._rate_limit_attempts.pop(sub_id, None)
+                self._retries.cancel(sub_id)
                 self._paced_resends.pop(sub_id, None)
                 self._unsent_replays.discard(sub_id)
                 sender = self._send
@@ -1902,8 +1946,7 @@ class LunoraClient:
         def unsubscribe() -> None:
             with self._lock:
                 self._shapes.pop(shape_id, None)
-                self._pending_retries.pop(shape_id, None)
-                self._rate_limit_attempts.pop(shape_id, None)
+                self._retries.cancel(shape_id)
                 sender = self._send
             if sender is not None:
                 sender({"id": shape_id, "type": "shape_unsubscribe"})
@@ -2107,9 +2150,7 @@ class LunoraClient:
                     # overtaken by one now writing what is owed, whose replies decide the due retries.
                     if self._send is not sender or self._owed_flush_claimed(self._attachment, claim):
                         return 0
-                    due = {sub_id: deadline for sub_id, deadline in self._pending_retries.items() if deadline <= current}
-                    for sub_id in due:
-                        del self._pending_retries[sub_id]
+                    due = self._retries.take_due(current)
                     for sub_id in due:
                         sub = self._subs.get(sub_id)
                         if sub is None:
@@ -2150,7 +2191,7 @@ class LunoraClient:
                 written = {frame["id"] for frame in frames[:sent]}
                 for sub_id, deadline in due.items():
                     if sub_id not in written and (sub_id in self._subs or sub_id in self._shapes):
-                        self._pending_retries.setdefault(sub_id, deadline)
+                        self._retries.restore(sub_id, deadline)
             raise
         # The frames went out after the lock was released, so an unsubscribe on another thread
         # may have reached the socket first; follow it with another, or the server keeps a
@@ -2191,7 +2232,7 @@ class LunoraClient:
                 # passed is reported an ack window on: the caller's timer polls rather than spins, and the
                 # deadline itself stays for the first flush once the drain has ended.
                 owed = [now + RESUBSCRIBE_ACK_TIMEOUT]
-            return min([*self._pending_retries.values(), *self._resubscribe_slots.values(), *owed], default=None)
+            return min([*self._retries.deadlines.values(), *self._resubscribe_slots.values(), *owed], default=None)
 
     # --- Inbound frame dispatch (fixture-tested) ---------------------------
 
@@ -2251,8 +2292,7 @@ class LunoraClient:
             # `delta`, `resume` or `settled` cancels it only once applied (see `_handle_data`,
             # `_advance`): one that cannot be applied answers nothing, and the retry's snapshot is
             # what unfreezes the subscription.
-            self._pending_retries.pop(_frame_key(frame.get("id")), None)
-            self._rate_limit_attempts.pop(_frame_key(frame.get("id")), None)
+            self._retries.cancel(_frame_key(frame.get("id")))
             sub = self._subs.get(_frame_key(frame.get("id")))
             if sub is not None:
                 sub.acked = True
@@ -2409,8 +2449,7 @@ class LunoraClient:
                 return {"kind": "delta", "id": frame.get("id"), "value": sub.server_base, "displayed": sub.last_value, "held": True}
             value = displayed = merged
         if sub is not None:
-            self._pending_retries.pop(sub.id, None)
-            self._rate_limit_attempts.pop(sub.id, None)
+            self._retries.cancel(sub.id)
             sub.discard_run()
             sub.server_base = value
             # Only an integer cursor advances the tracked one. A frame that omits
@@ -2470,21 +2509,15 @@ class LunoraClient:
         if shape is not None:
             deferred.extend(partial(cb, error) for cb in shape.error_callbacks)
         if (sub is not None or shape is not None) and (hint := _retry_after_ms(env)) is not None:
-            if code == "TOO_MANY_FRAMES":
-                # A refused subscribe is not registered on the shard. It is re-sent at the hint a bounded
-                # number of times in a row; past that the refusal stays reported, as before.
-                self._rate_limit_attempts[sub_id] = self._rate_limit_attempts.get(sub_id, 0) + 1
-                if self._rate_limit_attempts[sub_id] > MAX_RATE_LIMIT_RETRIES:
-                    self._pending_retries.pop(sub_id, None)
-                    return {"kind": "error", "id": sub_id, "code": code, "message": message}
-            # A late frame from a detached or closed socket must not arm a retry no sender can fire.
-            if self._send is not None:
-                self._pending_retries[sub_id] = time.monotonic() + hint / 1000
+            # A refused subscribe is not registered on the shard. It is re-sent at the hint a bounded
+            # number of times in a row; past that the refusal stays reported, as before. A late frame from
+            # a detached or closed socket must not arm a retry no sender can fire.
+            if not self._retries.refuse(sub_id, hint, code == "TOO_MANY_FRAMES", self._send is not None):
+                return {"kind": "error", "id": sub_id, "code": code, "message": message}
             return {"kind": "error", "id": sub_id, "code": code, "message": message, "retryAfterMs": hint}
         if sub is not None or shape is not None:
             # A hint-less error is how the server ends a subscription, so a retry an earlier hint scheduled is cancelled.
-            self._pending_retries.pop(sub_id, None)
-            self._rate_limit_attempts.pop(sub_id, None)
+            self._retries.cancel(sub_id)
         if frame.get("id") is None:
             # Each callback gets its own error, so one that edits it changes nothing another hears.
             refused = self._whisper_refused(frame.get("topic"), code, message, generation)
@@ -2545,8 +2578,7 @@ class LunoraClient:
         # A poisoned subscription ignores these frames too: their cursor would move
         # the resume position past the dropped row change.
         if sub is not None and not sub.poisoned and not (kind == "settled" and held):
-            self._pending_retries.pop(sub.id, None)
-            self._rate_limit_attempts.pop(sub.id, None)
+            self._retries.cancel(sub.id)
             if isinstance(frame.get("cursor"), int) and not isinstance(frame["cursor"], bool):
                 sub.server_cursor = frame["cursor"]
             if "epoch" in frame:
@@ -2834,7 +2866,7 @@ class LunoraClient:
                     hint = descriptor.get("retryAfterMs")
                     # Arm for the deadline the error recorded before its callbacks ran, so a slow
                     # callback does not add its own duration to the server's hint.
-                    armed = self._pending_retries.get(descriptor.get("id")) if hint is not None else None
+                    armed = self._retries.deadlines.get(descriptor.get("id")) if hint is not None else None
                     if armed is not None:
                         # Pass the deadline this timer stands for: a loop may run a handle up to its
                         # clock resolution early, and re-reading the clock then would find nothing

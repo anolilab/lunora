@@ -292,7 +292,7 @@ class TestSubscriptionRetry(unittest.TestCase):
         # Read off the real clock: the hint is clamped to a minute from it, and a runner booted moments
         # ago reads a small monotonic clock.
         now = time.monotonic()
-        client._pending_retries["sub_1"] = 0.0
+        client._retries.deadlines["sub_1"] = 0.0
         client._owed_unsubscribes["gone"] = gone
         client._owed_flush_at = now + 1
         sent.clear()
@@ -422,7 +422,7 @@ class TestSubscriptionRetry(unittest.TestCase):
         client.subscribe("messages:list", {"channel": "a"}, lambda _value: None)
         client.subscribe("messages:list", {"channel": "b"}, lambda _value: None)
         for sub_id in client._subs:
-            client._pending_retries[sub_id] = 0.0
+            client._retries.deadlines[sub_id] = 0.0
         sent.clear()
         built: list = []
 
@@ -436,7 +436,7 @@ class TestSubscriptionRetry(unittest.TestCase):
             client.retry_due_subscriptions(time.monotonic())
 
         self.assertEqual(sent, [], "the interrupt lands before any retry is written")
-        self.assertEqual(set(client._pending_retries), set(client._subs), "every retry taken is due again")
+        self.assertEqual(set(client._retries.deadlines), set(client._subs), "every retry taken is due again")
 
     def test_an_expired_owed_deadline_is_not_due_while_a_drain_holds_the_flush(self):
         """A retry call skips the flush while another thread drains, so the deadline must not read as due."""
@@ -470,13 +470,13 @@ class TestSubscriptionRetry(unittest.TestCase):
 
     def test_an_interrupt_as_the_due_retries_are_taken_leaves_them_due(self):
         client, sent, _errors, _unsubscribe = _open()
-        client._pending_retries["sub_1"] = 0.0
+        client._retries.deadlines["sub_1"] = 0.0
         lock = _ReleaseHookedLock()
         client._lock = lock
 
         def interrupt() -> None:
             # The release of the critical section that took the due retries, before any is written.
-            if "sub_1" not in client._pending_retries:
+            if "sub_1" not in client._retries.deadlines:
                 lock.after_release = None
                 raise KeyboardInterrupt
 

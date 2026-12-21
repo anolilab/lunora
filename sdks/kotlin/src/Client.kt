@@ -75,6 +75,58 @@ enum class Verb { QUERY, MUTATION, ACTION }
 const val WIRE_DECODE_FAILED: String = "WIRE_DECODE_FAILED"
 
 /**
+ * The one owner of the re-subscribes a retry hint asked for: the `System.nanoTime()` deadline of
+ * each, per query or shape id, and how many `TOO_MANY_FRAMES` refusals in a row were answered by a
+ * re-send, which bounds them. The two end together ([cancel]), so no caller clears one and forgets
+ * the other. Only a deadline that fires keeps its count, because the refusal it re-sends has not
+ * been answered yet. The client's lock guards both.
+ */
+private class RetryBook {
+    val deadlines = HashMap<String, Long>()
+    private val refusals = HashMap<String, Int>()
+
+    /** The id was answered, unsubscribed or is sent anew. */
+    fun cancel(id: String) {
+        deadlines.remove(id)
+        refusals.remove(id)
+    }
+
+    /** The socket changed or the client closed. */
+    fun clear() {
+        deadlines.clear()
+        refusals.clear()
+    }
+
+    /**
+     * Records a refusal carrying a hint. A rate limit's retries used up leave the refusal reported
+     * and drop any pending retry. [armable] is false when no sender is attached, so a late frame
+     * from a detached socket arms nothing.
+     */
+    fun refuse(id: String, delayNanos: Long, rateLimited: Boolean, armable: Boolean) {
+        if (rateLimited && refusals.merge(id, 1, Int::plus)!! > MAX_RATE_LIMIT_RETRIES) {
+            deadlines.remove(id)
+            return
+        }
+
+        if (armable) deadlines[id] = System.nanoTime() + delayNanos
+    }
+
+    /** Puts back a retry taken but not sent; a newer hint recorded meanwhile wins. */
+    fun restore(id: String, deadline: Long) {
+        deadlines.putIfAbsent(id, deadline)
+    }
+
+    /** Removes and returns the ids due at [nowNanos], keeping their counts. */
+    fun takeDue(nowNanos: Long): List<String> {
+        val due = deadlines.filterValues { it - nowNanos <= 0 }.keys.toList()
+
+        deadlines.keys.removeAll(due.toSet())
+
+        return due
+    }
+}
+
+/**
  * A coded error from an RPC error envelope.
  *
  * [transient] says the call never reached a verdict: a reply carrying NO envelope
@@ -265,18 +317,8 @@ class Client(
     private var attachGeneration = 0L
     internal val subscriptions = LinkedHashMap<String, Subscription>()
 
-    /**
-     * The `System.nanoTime()` deadline of the one re-subscribe a retry hint asked for, per query
-     * or shape id. Guarded by [lock].
-     */
-    private val pendingRetries = HashMap<String, Long>()
-
-    /**
-     * Consecutive `TOO_MANY_FRAMES` refusals per subscription or shape id, which bounds
-     * [pendingRetries]. Any answer to the id, an unsubscribe, a re-attach or a close restarts it.
-     * Guarded by [lock].
-     */
-    private val rateLimitAttempts = HashMap<String, Int>()
+    /** The re-subscribes a retry hint asked for, per query or shape id. Guarded by [lock]. */
+    private val retries = RetryBook()
 
     /**
      * Query subscription ids a reconnect has yet to re-send, in subscribe order, and the ones it has
@@ -714,8 +756,7 @@ class Client(
         // socket with a generation newer than the credential it presents.
         val (generation, credential, provider) = synchronized(lock) {
             send = null
-            pendingRetries.clear()
-            rateLimitAttempts.clear()
+            retries.clear()
             clearResubscribes()
             discardHeldRuns()
             // The rejoins below hear this socket's own verdicts.
@@ -782,8 +823,7 @@ class Client(
         val expired = synchronized(lock) {
             send = null
             attachGeneration++
-            pendingRetries.clear()
-            rateLimitAttempts.clear()
+            retries.clear()
             clearResubscribes()
             discardHeldRuns()
             whisperRefusals.clear()
@@ -1115,8 +1155,7 @@ class Client(
         val (discarded, open) = synchronized(lock) {
             closed = true
             send = null
-            pendingRetries.clear()
-            rateLimitAttempts.clear()
+            retries.clear()
             clearResubscribes()
             offlineQueue.clear() to streams.toList()
         }
@@ -1284,8 +1323,7 @@ class Client(
         return {
             val (current, generation, released) = synchronized(lock) {
                 subscriptions.remove(id)
-                pendingRetries.remove(id)
-                rateLimitAttempts.remove(id)
+                retries.cancel(id)
 
                 // Its frame will never be answered now, so the slot it holds goes to the next one.
                 Triple(send, attachGeneration, releaseResubscribeSlot(id))
@@ -1416,8 +1454,7 @@ class Client(
         return {
             val current = synchronized(lock) {
                 shapes.remove(id)
-                pendingRetries.remove(id)
-                rateLimitAttempts.remove(id)
+                retries.cancel(id)
                 send
             }
 
@@ -1607,21 +1644,14 @@ class Client(
         val (sender, generation, frames) = synchronized(lock) {
             val sender = send ?: return 0
             val frames = mutableListOf<Pair<String, Map<String, Any?>>>()
-            val pending = pendingRetries.entries.iterator()
 
-            while (pending.hasNext()) {
-                val retry = pending.next()
-
-                if (retry.value - nowNanos > 0) continue
-
-                pending.remove()
-
-                val subscription = subscriptions[retry.key]
+            for (retryId in retries.takeDue(nowNanos)) {
+                val subscription = subscriptions[retryId]
 
                 if (subscription == null) {
                     // A shape view resumes from its checkpoint, as a reconnect's resend does.
-                    shapes[retry.key]?.let { shape ->
-                        frames.add(retry.key to buildShapeSubscribeFrame(retry.key, shape.name, shape.args, shape.checkpoint, shape.epoch))
+                    shapes[retryId]?.let { shape ->
+                        frames.add(retryId to buildShapeSubscribeFrame(retryId, shape.name, shape.args, shape.checkpoint, shape.epoch))
                     }
 
                     continue
@@ -1629,7 +1659,7 @@ class Client(
 
                 subscription.cursor = null
                 subscription.epoch = null
-                frames.add(retry.key to buildSubscribeFrame(retry.key, subscription.functionPath, subscription.args))
+                frames.add(retryId to buildSubscribeFrame(retryId, subscription.functionPath, subscription.args))
             }
 
             Triple(sender, attachGeneration, frames)
@@ -1655,7 +1685,7 @@ class Client(
                 synchronized(lock) {
                     if (attachGeneration == generation && !closed) {
                         for ((id, _) in frames.subList(index, frames.size)) {
-                            if (subscriptions.containsKey(id) || shapes.containsKey(id)) pendingRetries.putIfAbsent(id, nowNanos)
+                            if (subscriptions.containsKey(id) || shapes.containsKey(id)) retries.restore(id, nowNanos)
                         }
                     }
                 }
@@ -1690,7 +1720,7 @@ class Client(
         synchronized(lock) {
             var earliest: Long? = null
 
-            for (deadline in pendingRetries.values + resubscribeSlots.values) {
+            for (deadline in retries.deadlines.values + resubscribeSlots.values) {
                 val current = earliest
 
                 if (current == null || deadline - current < 0) earliest = deadline
@@ -1830,8 +1860,7 @@ class Client(
         // applied answers nothing, and the retry's snapshot is what unfreezes the subscription.
         if (kind == "ack") {
             synchronized(lock) {
-                pendingRetries.remove(id)
-                rateLimitAttempts.remove(id)
+                retries.cancel(id)
             }
         }
 
@@ -1929,8 +1958,7 @@ class Client(
                         // Advanced only once the frame is applied: an unmergeable row change returned above
                         // must leave the resume cursor where it was, and `poisoned` keeps later frames
                         // from moving it, so a reconnect replays the dropped change.
-                        pendingRetries.remove(id)
-                        rateLimitAttempts.remove(id)
+                        retries.cancel(id)
                         advance(entry, frame)
                         // `cursor` is OPTIONAL on data/delta frames, and a frame
                         // that omits it — or sends an explicit null — must LEAVE
@@ -1974,8 +2002,7 @@ class Client(
                         }
 
                         entry.heldRun = null
-                        pendingRetries.remove(id)
-                        rateLimitAttempts.remove(id)
+                        retries.cancel(id)
 
                         advance(entry, frame)
                         // A resume/settled frame advances the cursor without a
@@ -2027,17 +2054,11 @@ class Client(
                     // refusal for sending frames too fast is re-sent a bounded number of times in a
                     // row, then stays reported.
                     if (subscriptions.containsKey(id) || shapes.containsKey(id)) {
-                        val exhausted = delay != null && error.code == "TOO_MANY_FRAMES" &&
-                            rateLimitAttempts.merge(id, 1, Int::plus)!! > MAX_RATE_LIMIT_RETRIES
-
-                        if (exhausted) {
-                            pendingRetries.remove(id)
-                        } else if (delay == null) {
-                            pendingRetries.remove(id)
-                            rateLimitAttempts.remove(id)
-                        } else if (send != null) {
+                        if (delay == null) {
+                            retries.cancel(id)
+                        } else {
                             // A late frame from a detached or closed socket must not arm a retry no sender can fire.
-                            pendingRetries[id] = System.nanoTime() + delay
+                            retries.refuse(id, delay, error.code == "TOO_MANY_FRAMES", send != null)
                         }
                     }
 

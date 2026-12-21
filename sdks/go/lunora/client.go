@@ -188,14 +188,9 @@ type Client struct {
 	closed           bool
 	settledListeners []func(MutationSettled)
 
-	// pendingRetries holds the deadline of the one cold re-subscribe a retry hint
-	// asked for, per query or shape id. Guarded by mu; a nil map reads as empty.
-	pendingRetries map[string]time.Time
-
-	// rateLimitAttempts counts, per subscription or shape id, the TOO_MANY_FRAMES refusals in a
-	// row that were answered by a re-send, which bounds pendingRetries. Any answer to the id,
-	// an unsubscribe, a re-attach or a close restarts it. Guarded by mu; a nil map reads as empty.
-	rateLimitAttempts map[string]int
+	// retries owns the re-subscribes a retry hint asked for, and the count that bounds them.
+	// Guarded by mu.
+	retries retryBook
 
 	// attachGeneration changes on every attach, detach and close, so a retry batch
 	// sent outside mu can tell that the socket it captured is gone. Guarded by mu.
@@ -569,8 +564,7 @@ func (c *Client) AttachSocket(send FrameSender, context map[string]any) FrameHan
 	c.send = nil
 	c.socketGeneration = -1
 	c.attachGeneration++
-	clear(c.pendingRetries)
-	clear(c.rateLimitAttempts)
+	c.retries.clear()
 	c.clearResubscribesLocked()
 	// A run held on the previous socket never finishes on this one.
 	c.discardRunsLocked()
@@ -619,8 +613,7 @@ func (c *Client) DetachSocket(closeCode int, reason string) {
 	c.mu.Lock()
 	c.send = nil
 	c.attachGeneration++
-	clear(c.pendingRetries)
-	clear(c.rateLimitAttempts)
+	c.retries.clear()
 	c.clearResubscribesLocked()
 	c.discardRunsLocked()
 	clear(c.whisperRefusals)
@@ -875,8 +868,7 @@ func (c *Client) Close() {
 	c.closed = true
 	c.send = nil
 	c.attachGeneration++
-	clear(c.pendingRetries)
-	clear(c.rateLimitAttempts)
+	c.retries.clear()
 	c.clearResubscribesLocked()
 	discarded := c.offline.Clear()
 
@@ -1387,8 +1379,7 @@ func (c *Client) Subscribe(functionPath string, args any, onData DataHandler, on
 	return func() {
 		c.mu.Lock()
 		delete(c.subscriptions, id)
-		delete(c.pendingRetries, id)
-		delete(c.rateLimitAttempts, id)
+		c.retries.cancel(id)
 		sender := c.send
 		generation := c.attachGeneration
 		// Its frame will never be answered now, so the slot it holds goes to the next one.
@@ -1541,8 +1532,7 @@ func (c *Client) SubscribeShape(name string, args any, onRows RowsHandler, onErr
 	return func() {
 		c.mu.Lock()
 		delete(c.shapes, id)
-		delete(c.pendingRetries, id)
-		delete(c.rateLimitAttempts, id)
+		c.retries.cancel(id)
 		sender := c.send
 		c.mu.Unlock()
 
@@ -1836,17 +1826,12 @@ func (c *Client) RetryDueSubscriptions(now time.Time) (int, error) {
 
 	send := c.send
 	generation := c.attachGeneration
-	batch := make([]retryFrame, 0, len(c.pendingRetries))
+	dueIDs := c.retries.takeDue(now)
+	batch := make([]retryFrame, 0, len(dueIDs))
 
 	var buildErr error
 
-	for id, deadline := range c.pendingRetries {
-		if deadline.After(now) {
-			continue
-		}
-
-		delete(c.pendingRetries, id)
-
+	for _, id := range dueIDs {
 		entry := c.subscriptions[id]
 		if entry == nil {
 			// A shape view resumes from its checkpoint, as a reconnect's resend does.
@@ -1908,12 +1893,8 @@ func (c *Client) RetryDueSubscriptions(now time.Time) (int, error) {
 			// not written stay due; a newer hint for one of them is kept.
 			if c.attachGeneration == generation {
 				for _, unsent := range batch[index:] {
-					if _, pending := c.pendingRetries[unsent.id]; !pending && (c.subscriptions[unsent.id] != nil || c.shapes[unsent.id] != nil) {
-						if c.pendingRetries == nil {
-							c.pendingRetries = map[string]time.Time{}
-						}
-
-						c.pendingRetries[unsent.id] = now
+					if !c.retries.pending(unsent.id) && (c.subscriptions[unsent.id] != nil || c.shapes[unsent.id] != nil) {
+						c.retries.arm(unsent.id, now)
 					}
 				}
 			}
@@ -1965,7 +1946,7 @@ func (c *Client) NextSubscriptionRetryAt() (time.Time, bool) {
 
 	found := false
 
-	for _, deadlines := range []map[string]time.Time{c.pendingRetries, c.resubscribeSlots} {
+	for _, deadlines := range []map[string]time.Time{c.retries.deadlines, c.resubscribeSlots} {
 		for _, deadline := range deadlines {
 			if !found || deadline.Before(earliest) {
 				earliest = deadline
@@ -1975,6 +1956,86 @@ func (c *Client) NextSubscriptionRetryAt() (time.Time, bool) {
 	}
 
 	return earliest, found
+}
+
+// retryBook is the one owner of the re-subscribes a retry hint asked for: the deadline of each,
+// and how many TOO_MANY_FRAMES refusals in a row were answered by a re-send, which bounds them.
+// The two end together (cancel), so no caller clears one and forgets the other. Only a deadline
+// that fires keeps its count, because the refusal it re-sends has not been answered yet. A nil
+// map reads as empty; the owner's lock guards both.
+type retryBook struct {
+	deadlines map[string]time.Time
+	refusals  map[string]int
+}
+
+// cancel drops the deadline and the count of id: it was answered, unsubscribed or is sent anew.
+func (b *retryBook) cancel(id string) {
+	delete(b.deadlines, id)
+	delete(b.refusals, id)
+}
+
+// clear drops every deadline and count: the socket changed or the client closed.
+func (b *retryBook) clear() {
+	clear(b.deadlines)
+	clear(b.refusals)
+}
+
+// refuse records an error frame for id. Without a hint the server has ended the subscription,
+// so an earlier retry is dropped. A TOO_MANY_FRAMES refusal beyond MaxRateLimitRetries in a row is
+// left to the error callback and drops any pending retry. armable is false when no sender is
+// attached, so a late frame from a detached socket arms nothing.
+func (b *retryBook) refuse(id string, delay time.Duration, hasHint, rateLimited, armable bool) {
+	if !hasHint {
+		b.cancel(id)
+
+		return
+	}
+
+	if rateLimited {
+		if b.refusals == nil {
+			b.refusals = map[string]int{}
+		}
+
+		b.refusals[id]++
+
+		if b.refusals[id] > MaxRateLimitRetries {
+			delete(b.deadlines, id)
+
+			return
+		}
+	}
+
+	if armable {
+		b.arm(id, time.Now().Add(delay))
+	}
+}
+
+func (b *retryBook) arm(id string, deadline time.Time) {
+	if b.deadlines == nil {
+		b.deadlines = map[string]time.Time{}
+	}
+
+	b.deadlines[id] = deadline
+}
+
+func (b *retryBook) pending(id string) bool {
+	_, ok := b.deadlines[id]
+
+	return ok
+}
+
+// takeDue removes and returns the ids whose deadline has passed, keeping their counts.
+func (b *retryBook) takeDue(now time.Time) []string {
+	var ids []string
+
+	for id, deadline := range b.deadlines {
+		if !deadline.After(now) {
+			ids = append(ids, id)
+			delete(b.deadlines, id)
+		}
+	}
+
+	return ids
 }
 
 // retryHint reads an error envelope's retryAfterMs, clamped at MaxRetryAfterMs. It
@@ -2036,8 +2097,7 @@ func (c *Client) handleFrame(raw []byte, generation int, scoped bool) (string, e
 	// `data`, `delta`, `resume` or `settled` cancels it only once applied, below: one that cannot
 	// be applied answers nothing, and the retry's snapshot is what unfreezes the subscription.
 	if kind == "ack" {
-		delete(c.pendingRetries, id)
-		delete(c.rateLimitAttempts, id)
+		c.retries.cancel(id)
 	}
 
 	// ANY frame bearing a re-sent subscription's id proves the server has taken it off its
@@ -2151,8 +2211,7 @@ func (c *Client) handleFrame(raw []byte, generation int, scoped bool) (string, e
 			}
 
 			entry.discardRun()
-			delete(c.pendingRetries, id)
-			delete(c.rateLimitAttempts, id)
+			c.retries.cancel(id)
 			c.advanceLocked(entry, frame)
 			entry.state.ServerBase = merged
 
@@ -2209,8 +2268,7 @@ func (c *Client) handleFrame(raw []byte, generation int, scoped bool) (string, e
 				return kind, nil
 			}
 
-			delete(c.pendingRetries, id)
-			delete(c.rateLimitAttempts, id)
+			c.retries.cancel(id)
 			c.advanceLocked(entry, frame)
 
 			// A resume/settled frame advances the cursor without a value change —
@@ -2267,33 +2325,8 @@ func (c *Client) handleFrame(raw []byte, generation int, scoped bool) (string, e
 		c.mu.Lock()
 
 		if c.subscriptions[id] != nil || c.shapes[id] != nil {
-			schedule := hasHint
-
-			if hasHint && subscriptionError.Code == "TOO_MANY_FRAMES" {
-				if c.rateLimitAttempts == nil {
-					c.rateLimitAttempts = map[string]int{}
-				}
-
-				c.rateLimitAttempts[id]++
-
-				if c.rateLimitAttempts[id] > MaxRateLimitRetries {
-					schedule = false
-
-					delete(c.pendingRetries, id)
-				}
-			}
-
 			// A late frame from a detached or closed socket must not arm a retry no sender can fire.
-			if schedule && c.send != nil {
-				if c.pendingRetries == nil {
-					c.pendingRetries = map[string]time.Time{}
-				}
-
-				c.pendingRetries[id] = time.Now().Add(delay)
-			} else if !hasHint {
-				delete(c.pendingRetries, id)
-				delete(c.rateLimitAttempts, id)
-			}
+			c.retries.refuse(id, delay, hasHint, subscriptionError.Code == "TOO_MANY_FRAMES", c.send != nil)
 		}
 
 		var whisperRefused []whisperListener

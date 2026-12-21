@@ -303,6 +303,58 @@ module Lunora
   # WireFormatError before anything is sent.
   def build_whisper_frame(topic, data) = { "data" => encode_wire(data), "topic" => topic, "type" => "whisper" }
 
+  # The one owner of the re-subscribes a retry hint asked for: the monotonic deadline of each, per
+  # query or shape id, and how many TOO_MANY_FRAMES refusals in a row were answered by a re-send,
+  # which bounds them. The two end together (+cancel+), so no caller clears one and forgets the
+  # other. Only a deadline that fires keeps its count, because the refusal it re-sends has not been
+  # answered yet. The client's mutex guards both.
+  class RetryBook
+    attr_reader :deadlines
+
+    def initialize
+      @deadlines = {}
+      @refusals = {}
+    end
+
+    # The id was answered, unsubscribed or is sent anew.
+    def cancel(id)
+      @deadlines.delete(id)
+      @refusals.delete(id)
+    end
+
+    # The socket changed or the client closed.
+    def clear
+      @deadlines.clear
+      @refusals.clear
+    end
+
+    # Record a refusal carrying a hint. A rate limit's retries used up leave the refusal reported
+    # and drop any pending retry. +armable+ is false when no sender is attached, so a late frame
+    # from a detached socket arms nothing.
+    def refuse(id, delay, rate_limited, armable)
+      if rate_limited
+        @refusals[id] = @refusals.fetch(id, 0) + 1
+        if @refusals[id] > MAX_RATE_LIMIT_RETRIES
+          @deadlines.delete(id)
+          return
+        end
+      end
+      @deadlines[id] = Lunora.monotonic_now + delay if armable
+    end
+
+    # Put back a retry taken but not sent; a newer hint recorded meanwhile wins.
+    def restore(id, deadline)
+      @deadlines[id] ||= deadline
+    end
+
+    # Remove and return the ids due at +now+, keeping their counts.
+    def take_due(now)
+      due = @deadlines.select { |_id, deadline| deadline <= now }.keys
+      due.each { |id| @deadlines.delete(id) }
+      due
+    end
+  end
+
   # A Lunora deployment client.
   #
   # The HTTP poster and the socket frame sender are injected rather than
@@ -457,11 +509,8 @@ module Lunora
       @identity = identity
       @send = nil
       @subscriptions = {}
-      # The monotonic deadline of the one re-subscribe a retry hint asked for, per query id.
-      # See +retry_due_subscriptions+.
-      @pending_retries = {}
-      # Consecutive TOO_MANY_FRAMES refusals per subscription or shape id, which bounds the retries above.
-      @rate_limit_attempts = {}
+      # The re-subscribes a retry hint asked for, per query or shape id. See +retry_due_subscriptions+.
+      @retries = RetryBook.new
       # Query ids a reconnect has yet to re-send, in subscribe order, and the ones
       # sent and not yet heard back about, each with the monotonic deadline after
       # which it stops holding a slot. See +resend_subscriptions+.
@@ -563,8 +612,7 @@ module Lunora
         @attachment = nil
         discard_held_runs
         @attach_generation += 1
-        @pending_retries.clear
-        @rate_limit_attempts.clear
+        @retries.clear
         clear_resubscribes
         # The rejoins below hear this socket's own verdicts.
         @whisper_refusals.clear
@@ -613,8 +661,7 @@ module Lunora
         @attachment = nil
         discard_held_runs
         @attach_generation += 1
-        @pending_retries.clear
-        @rate_limit_attempts.clear
+        @retries.clear
         clear_resubscribes
         @whisper_refusals.clear
         @owed_whisper_leaves.clear
@@ -734,8 +781,7 @@ module Lunora
         @attach_generation += 1
         @send = nil
         @attachment = nil
-        @pending_retries.clear
-        @rate_limit_attempts.clear
+        @retries.clear
         clear_resubscribes
         discard_held_runs
         @owed_whisper_leaves.clear
@@ -787,8 +833,7 @@ module Lunora
       lambda do
         sender, generation, released = @mutex.synchronize do
           @subscriptions.delete(id)
-          @pending_retries.delete(id)
-          @rate_limit_attempts.delete(id)
+          @retries.cancel(id)
           @paced_resends.delete(id)
           @unsent_replays.delete(id)
           # Its frame will never be answered now, so the slot it holds goes to the next one.
@@ -873,8 +918,7 @@ module Lunora
       lambda do
         locked_send do
           @shapes.delete(id)
-          @pending_retries.delete(id)
-          @rate_limit_attempts.delete(id)
+          @retries.cancel(id)
           Lunora.build_shape_unsubscribe_frame(id)
         end
       end
@@ -1225,7 +1269,7 @@ module Lunora
         # is reported an ack window on: the caller's timer polls rather than spins, and the deadline
         # itself stays for the first flush once the drain has ended.
         owed = now + RESUBSCRIBE_ACK_TIMEOUT if owed && owed <= now && @attachment&.draining
-        [*@pending_retries.values, *@resubscribe_slots.values, *owed].min
+        [*@retries.deadlines.values, *@resubscribe_slots.values, *owed].min
       end
     end
 
@@ -1246,8 +1290,7 @@ module Lunora
         next nil unless @attach_generation == generation
         next nil if owed_flush_claimed?(@attachment, claim)
 
-        due = @pending_retries.select { |_id, deadline| deadline <= now }.keys
-        due.each { |id| @pending_retries.delete(id) }
+        due = @retries.take_due(now)
         due.filter_map do |id|
           entry = @subscriptions[id]
           # A shape view resumes from its checkpoint, as a reconnect's resend does.
@@ -1516,7 +1559,7 @@ module Lunora
         batch.each_with_index do |(id, _frame), index|
           next if index < unsent || handed_off[index]
 
-          @pending_retries[id] = now if (@subscriptions.key?(id) || @shapes.key?(id)) && !@pending_retries.key?(id)
+          @retries.restore(id, now) if @subscriptions.key?(id) || @shapes.key?(id)
         end
       end
     end
@@ -1553,8 +1596,7 @@ module Lunora
       # +delta+, +resume+ or +settled+ cancels it only once applied: one that cannot be applied
       # answers nothing, and the retry's snapshot is what unfreezes the subscription.
       if kind == "ack"
-        @pending_retries.delete(frame["id"])
-        @rate_limit_attempts.delete(frame["id"])
+        @retries.cancel(frame["id"])
       end
       # A frame of the old stream, handled while the query's replay waits behind an owed write: applied,
       # it would move the base and cursor past the position the replay was built to resume from.
@@ -1675,8 +1717,7 @@ module Lunora
         end
 
         entry[:run] = nil
-        @pending_retries.delete(frame["id"])
-        @rate_limit_attempts.delete(frame["id"])
+        @retries.cancel(frame["id"])
         advance(entry, frame)
         state.server_base = value
         state.server_cursor = entry[:cursor] if entry[:cursor].is_a?(Integer)
@@ -1715,8 +1756,7 @@ module Lunora
       end
 
       if entry
-        @pending_retries.delete(frame["id"])
-        @rate_limit_attempts.delete(frame["id"])
+        @retries.cancel(frame["id"])
         advance(entry, frame)
         state = entry[:state]
         state.server_cursor = entry[:cursor] if entry[:cursor].is_a?(Integer)
@@ -1761,19 +1801,11 @@ module Lunora
       # re-sent a bounded number of times in a row, then stays reported.
       if @subscriptions.key?(id) || @shapes.key?(id)
         delay = retry_after_seconds(envelope)
-        if delay && envelope["code"] == "TOO_MANY_FRAMES"
-          @rate_limit_attempts[id] = @rate_limit_attempts.fetch(id, 0) + 1
-          if @rate_limit_attempts[id] > MAX_RATE_LIMIT_RETRIES
-            @pending_retries.delete(id)
-            return kind
-          end
-        end
-        # A late frame from a detached or closed socket must not arm a retry no sender can fire.
         if delay.nil?
-          @pending_retries.delete(id)
-          @rate_limit_attempts.delete(id)
-        elsif @send
-          @pending_retries[id] = Lunora.monotonic_now + delay
+          @retries.cancel(id)
+        else
+          # A late frame from a detached or closed socket must not arm a retry no sender can fire.
+          @retries.refuse(id, delay, envelope["code"] == "TOO_MANY_FRAMES", !@send.nil?)
         end
       end
 
@@ -2264,7 +2296,7 @@ module Lunora
           else
             # A slot it held would otherwise wait out the ack deadline of a frame never sent.
             @resubscribe_slots.delete(frame["id"])
-            @pending_retries[frame["id"]] ||= Lunora.monotonic_now
+            @retries.restore(frame["id"], Lunora.monotonic_now)
           end
           next
         end
