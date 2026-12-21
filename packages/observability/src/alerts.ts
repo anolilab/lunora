@@ -538,7 +538,29 @@ const issueFiring = (
     };
 };
 
-const evaluateIssueRule = (sql: SqlExec, rule: IssueAlertRule, now: number, channels: ReadonlyArray<AlertFiringChannel> | undefined): AlertEvaluation => {
+/** What every `issue` rule of one tick reads from the request log and the triage table: the same for all of them. */
+interface IssueSnapshot {
+    hashes: string[];
+    issues: ErrorIssue[];
+    persisted: ReturnType<typeof readIssueStates>;
+}
+
+const readIssueSnapshot = (sql: SqlExec): IssueSnapshot => {
+    // `readErrorIssues` folds the triage state in and reopens a resolved Issue that has errored since,
+    // so an `ignored` Issue is the only one filtered out here.
+    const issues = readErrorIssues(sql).filter((issue) => issue.status === "open");
+    const hashes = issues.map((issue) => issue.hash);
+
+    return { hashes, issues, persisted: readIssueStates(sql, hashes) };
+};
+
+const evaluateIssueRule = (
+    sql: SqlExec,
+    rule: IssueAlertRule,
+    now: number,
+    channels: ReadonlyArray<AlertFiringChannel> | undefined,
+    snapshot: () => IssueSnapshot,
+): AlertEvaluation => {
     const evaluation: AlertEvaluation = { changed: false, firings: [] };
     const [registered] = runSql<{ baselined_at: number }>(sql, `SELECT baselined_at FROM "${ALERT_RULES_TABLE}" WHERE rule_name = ?`, rule.name).toArray();
     const baselinedAt = registered?.baselined_at ?? now;
@@ -548,12 +570,8 @@ const evaluateIssueRule = (sql: SqlExec, rule: IssueAlertRule, now: number, chan
         runSql(sql, `INSERT INTO "${ALERT_RULES_TABLE}" (rule_name, baselined_at) VALUES (?, ?)`, rule.name, now);
     }
 
-    // `readErrorIssues` folds the triage state in and reopens a resolved Issue that has errored since,
-    // so an `ignored` Issue is the only one filtered out here.
-    const issues = readErrorIssues(sql).filter((issue) => issue.status === "open");
-    const hashes = issues.map((issue) => issue.hash);
+    const { hashes, issues, persisted } = snapshot();
     const states = readRuleStates(sql, rule.name, hashes);
-    const persisted = readIssueStates(sql, hashes);
     let queued = 0;
 
     for (const issue of issues) {
@@ -738,9 +756,18 @@ const evaluateAlerts = (
 
     ensureAlertTables(sql);
 
+    // One read for every issue rule of the tick: a rule's writes touch only the alert tables, never the log or the triage rows it reads.
+    let snapshot: IssueSnapshot | undefined;
+    const issueSnapshot = (): IssueSnapshot => {
+        snapshot ??= readIssueSnapshot(sql);
+
+        return snapshot;
+    };
+
     for (const rule of rules) {
         const channels = route?.(rule);
-        const ruleEvaluation = rule.kind === "issue" ? evaluateIssueRule(sql, rule, now, channels) : evaluateMetricRule(sql, rule, now, channels);
+        const ruleEvaluation =
+            rule.kind === "issue" ? evaluateIssueRule(sql, rule, now, channels, issueSnapshot) : evaluateMetricRule(sql, rule, now, channels);
 
         evaluation.firings.push(...ruleEvaluation.firings);
         evaluation.changed ||= ruleEvaluation.changed;
