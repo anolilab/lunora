@@ -1563,9 +1563,11 @@ class LunoraClient {
         this.keepWarmMs = warmWindow(options.keepWarmMs);
         this.warmQueries = new WarmQueries({
             maxPerSocket: warmQueryCap(options.maxWarmQueries),
-            claimed: () => {
+            changed: () => {
                 this.emitSyncStatus();
             },
+            defaultMs: this.keepWarmMs,
+            isClosed: () => this.closed,
             retire: (state) => {
                 this.dropSubscription(state);
             },
@@ -3918,7 +3920,7 @@ class LunoraClient {
         }
 
         state.callbacks.add(subscriptionCallback);
-        this.extendWarmWindow(state, options.keepWarmMs);
+        this.warmQueries.extend(state, options.keepWarmMs);
         this.countMirror(state, options.mirror, 1);
 
         if (errorCallback) {
@@ -3980,7 +3982,7 @@ class LunoraClient {
             this.countMirror(subscriptionState, options.mirror, -1);
 
             if (subscriptionState.callbacks.size === 0) {
-                this.retireOrKeepWarm(subscriptionState);
+                this.warmQueries.release(subscriptionState);
                 // Unwatched, a guard has no subscription to wait for.
                 this.settleAwaitedAnswer(subscriptionState, true);
             }
@@ -4032,7 +4034,7 @@ class LunoraClient {
                 this.warmQueries.preloaded.add(state);
             }
         } else {
-            this.extendWarmWindow(state, ms);
+            this.warmQueries.extend(state, ms);
 
             if (this.warmQueries.has(state)) {
                 this.warmQueries.park(state);
@@ -4615,7 +4617,7 @@ class LunoraClient {
 
         // Before anything else, and whether or not a session is left behind: what a warm query holds was read as the
         // outgoing identity, and a sign-in from signed-out must not be handed the anonymous session's value as `complete`.
-        this.dropWarmQueries();
+        this.warmQueries.retireAll();
 
         const leaving = leavesSessionBehind(previousIdentity, wasKnownNobody, token);
 
@@ -5166,7 +5168,7 @@ class LunoraClient {
             },
             claimsRetired: () => {
                 // A warm query holds a value read under the claims just retired and has no consumer to withdraw it from; a remount reads it as complete.
-                this.dropWarmQueries();
+                this.warmQueries.retireAll();
                 // Dropping it handed its seed back here, and no blank can name an entry nothing subscribes to: what was read under the retired claims must not seed the next consumer.
                 this.hydratedQueryCache.clear();
                 this.replica?.identityRetired();
@@ -6768,38 +6770,6 @@ class LunoraClient {
 
     private getConnection(shardKey: string | undefined): ShardConnection | undefined {
         return this.connections.get(connectionKey(shardKey));
-    }
-
-    /**
-     * What a subscription's last consumer leaving does: unsubscribe at once, or, when a window was asked
-     * for, keep it registered and warm. A refused subscription is never kept: it holds nothing worth
-     * reusing, and a re-attach must ask again.
-     */
-    private retireOrKeepWarm(state: SubscriptionState): void {
-        if (this.closed || (state.keepWarmMs ?? 0) <= 0 || state.refusal !== undefined) {
-            this.dropSubscription(state);
-
-            return;
-        }
-
-        this.warmQueries.park(state);
-        this.emitSyncStatus();
-    }
-
-    /**
-     * Lengthen the window `state` stays warm for to what a consumer asked for; one that named none counts as the
-     * client's own. Only ever longer, so a consumer that asked for less cannot cut a sibling's short.
-     */
-    private extendWarmWindow(state: SubscriptionState, ms: number | undefined): void {
-        // eslint-disable-next-line no-param-reassign -- the shared subscription state is advanced in place
-        state.keepWarmMs = Math.max(state.keepWarmMs ?? 0, ms === undefined ? this.keepWarmMs : warmWindow(ms));
-    }
-
-    /** Retire every warm subscription: its value belongs to the identity that is going away. */
-    private dropWarmQueries(): void {
-        for (const state of this.warmQueries.drain()) {
-            this.dropSubscription(state);
-        }
     }
 
     /** Free warm entries' slots when a new subscription or shape would take its socket past what the server allows. */
@@ -11082,7 +11052,7 @@ class LunoraClient {
      */
     private reconnectCold(): void {
         // A warm query has no consumer to re-seed it, and its value was read under the credential this reconnect retires.
-        this.dropWarmQueries();
+        this.warmQueries.retireAll();
 
         for (const state of this.subscriptions.all()) {
             withdrawBase(state);
