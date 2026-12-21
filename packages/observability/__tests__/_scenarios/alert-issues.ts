@@ -12,7 +12,22 @@ import {
 } from "../../src/alerts";
 import { readIssueStates, upsertIssueState } from "../../src/issue-state";
 import { readErrorIssues, REQUEST_LOG_TABLE } from "../../src/request-log";
-import { createHarness, DAY, evaluate, fired, issues, logError, MINUTE, revisionOf, setHarnessFactory, setStatus, stateRows, T0 } from "../_helpers/alerts";
+import {
+    createHarness,
+    DAY,
+    errorRate,
+    evaluate,
+    fired,
+    issues,
+    logError,
+    MINUTE,
+    revisionOf,
+    setHarnessFactory,
+    setStatus,
+    spy,
+    stateRows,
+    T0,
+} from "../_helpers/alerts";
 import type { SqlHarness } from "../_helpers/sql-harness";
 
 const runAlertIssueScenarios = (factory: () => SqlHarness): void => {
@@ -437,6 +452,36 @@ const runAlertIssueScenarios = (factory: () => SqlHarness): void => {
                 evaluate(sql, [issues], T0 + 31 * DAY);
 
                 expect(stateRows(sql)).toBe(0);
+            } finally {
+                close();
+            }
+        });
+
+        it("reads the error log once per tick for every issue rule, and each rule still notifies on its own", () => {
+            expect.assertions(4);
+
+            const { close, sql, statements } = spy();
+            const second = { ...issues, name: "issues-second", severity: "high" as const };
+            const errorLogReads = (): number => statements.filter((query) => query.includes(`FROM "${REQUEST_LOG_TABLE}" WHERE outcome = 'error'`)).length;
+
+            try {
+                registerAlertRules(sql, [issues, second], T0);
+                logError(sql, T0 + MINUTE, "first new failure", "posts:create");
+                logError(sql, T0 + 2 * MINUTE, "second new failure", "posts:delete");
+
+                expect(fired(evaluate(sql, [issues, errorRate, second], T0 + 3 * MINUTE))).toStrictEqual([
+                    "issues:new",
+                    "issues:new",
+                    "issues-second:new",
+                    "issues-second:new",
+                ]);
+                expect(errorLogReads()).toBe(1);
+
+                statements.length = 0;
+
+                // A tick with no issue rule does not read the error log at all.
+                expect(evaluate(sql, [errorRate], T0 + 4 * MINUTE)).toHaveLength(0);
+                expect(errorLogReads()).toBe(0);
             } finally {
                 close();
             }

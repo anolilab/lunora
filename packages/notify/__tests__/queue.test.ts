@@ -129,6 +129,62 @@ describe("queue-backed fan-out", () => {
         expect(outcome.result).toMatchObject({ failed: 1, sent: 2, total: 3 });
     });
 
+    it("a retryIds job runs at most ten sends at once and reports a partial failure in id order", async () => {
+        expect.hasAssertions();
+
+        // A retry set can be a whole failed page. The sends overlap, so the outcomes must still line up
+        // with the ids they were built from, whatever order the sends settle in.
+        const ids = Array.from({ length: 25 }, (_, index) => `wp2_${String(index).padStart(2, "0")}`);
+        const settleAfter = async (ticks: number): Promise<void> => {
+            if (ticks > 0) {
+                await Promise.resolve();
+                await settleAfter(ticks - 1);
+            }
+        };
+        let inFlight = 0;
+        let maxInFlight = 0;
+        const send = vi.fn(async (id: string) => {
+            const index = ids.indexOf(id);
+
+            inFlight += 1;
+            maxInFlight = Math.max(maxInFlight, inFlight);
+            // Later ids settle first, so completion order is the reverse of the input order.
+            await settleAfter(ids.length - index);
+            inFlight -= 1;
+
+            if (index % 3 === 0) {
+                throw new Error("503 Service Unavailable");
+            }
+
+            if (index % 5 === 1) {
+                throw new Error(`@lunora/notify: no registered subscription with id "${id}"`);
+            }
+
+            return { errorMessages: [], successful: true };
+        });
+        const push = { broadcastPage: vi.fn(), send } as unknown as LunoraPush;
+        const job: PushBroadcastJob = { payload: { body: "hi" }, retryIds: ids, type: "lunora.push.broadcast" };
+        const expected = ids.map((id, index) => {
+            if (index % 3 === 0) {
+                return { error: "503 Service Unavailable", id, status: "failed" };
+            }
+
+            if (index % 5 === 1) {
+                return { error: `@lunora/notify: no registered subscription with id "${id}"`, id, status: "expired" };
+            }
+
+            return { id, status: "ok" };
+        });
+
+        const outcome = await runPushBroadcastPage(push, job);
+
+        expect(maxInFlight).toBe(10);
+        expect(send).toHaveBeenCalledTimes(ids.length);
+        expect(outcome.result.outcomes).toStrictEqual(expected);
+        expect(outcome.failedIds).toStrictEqual(ids.filter((_, index) => index % 3 === 0));
+        expect(outcome.result).toMatchObject({ failed: 9, pruned: 3, sent: 13, total: 25 });
+    });
+
     it("counts a gone receipt on the retry path as pruned, not as a failure to redeliver", async () => {
         expect.hasAssertions();
 

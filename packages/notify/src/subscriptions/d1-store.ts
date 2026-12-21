@@ -120,17 +120,18 @@ const d1SubscriptionStore = (database: D1Like, options: D1StoreOptions = {}): Su
         if (schemaReady === undefined) {
             // Create the table, then the `user_id` / `kind` indexes that back the
             // two filters `list`/`broadcast` push down (D1 runs one statement per
-            // `prepare`, so they are chained). Without them a `broadcast({ userId })`
-            // or the Studio device list full-scans the table.
+            // `prepare`, so they go in one `batch` — one write-routed round trip, in order).
+            // Without them a `broadcast({ userId })` or the Studio device list full-scans the table.
             schemaReady = database
-                .prepare(
-                    `CREATE TABLE IF NOT EXISTS ${table} (` +
-                        "id TEXT PRIMARY KEY, kind TEXT NOT NULL, endpoint TEXT, p256dh TEXT, auth TEXT, token TEXT, " +
-                        "user_id TEXT, metadata TEXT, created_at INTEGER NOT NULL, last_seen_at INTEGER NOT NULL, last_status TEXT, last_error TEXT)",
-                )
-                .run()
-                .then(() => database.prepare(`CREATE INDEX IF NOT EXISTS ${table}_user_id_idx ON ${table} (user_id)`).run())
-                .then(() => database.prepare(`CREATE INDEX IF NOT EXISTS ${table}_kind_idx ON ${table} (kind)`).run())
+                .batch([
+                    database.prepare(
+                        `CREATE TABLE IF NOT EXISTS ${table} (` +
+                            "id TEXT PRIMARY KEY, kind TEXT NOT NULL, endpoint TEXT, p256dh TEXT, auth TEXT, token TEXT, " +
+                            "user_id TEXT, metadata TEXT, created_at INTEGER NOT NULL, last_seen_at INTEGER NOT NULL, last_status TEXT, last_error TEXT)",
+                    ),
+                    database.prepare(`CREATE INDEX IF NOT EXISTS ${table}_user_id_idx ON ${table} (user_id)`),
+                    database.prepare(`CREATE INDEX IF NOT EXISTS ${table}_kind_idx ON ${table} (kind)`),
+                ])
                 .then(() => undefined);
 
             schemaReady.catch(() => {

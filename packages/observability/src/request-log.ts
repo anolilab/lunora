@@ -1699,12 +1699,20 @@ const readErrorIssues = (sql: SqlExec, options: ReadIssuesOptions = {}): ErrorIs
         // message, so they stay consistent with `sampleMessage`; the grouping
         // `hash` prefers the write-time value captured from the RAW message
         // (see the docstring above) and only falls back to this recomputation
-        // for a row with no stored fingerprint.
-        const { culprit, hash: computedHash, title } = fingerprintError({ functionPath: row.function_path, message });
-        const hash = row.error_fingerprint ?? computedHash;
+        // for a row with no stored fingerprint. It runs only where its result is
+        // read: that row, the first row of a group, and a newer sample.
+        let fingerprint: ReturnType<typeof fingerprintError> | undefined;
+        const fingerprintOf = (): ReturnType<typeof fingerprintError> => {
+            fingerprint ??= fingerprintError({ functionPath: row.function_path, message });
+
+            return fingerprint;
+        };
+        const hash = row.error_fingerprint ?? fingerprintOf().hash;
         const existing = issues.get(hash);
 
         if (existing === undefined) {
+            const { culprit, title } = fingerprintOf();
+
             // `status` seeds to `open`; the persisted-state fold below overrides it.
             issues.set(hash, { count: 1, culprit, firstSeen: row.ts, hash, lastSeen: row.ts, sampleMessage: message, status: "open", title });
             sampleTs.set(hash, row.ts);
@@ -1720,7 +1728,7 @@ const readErrorIssues = (sql: SqlExec, options: ReadIssuesOptions = {}): ErrorIs
         if (row.ts > (sampleTs.get(hash) ?? Number.NEGATIVE_INFINITY)) {
             sampleTs.set(hash, row.ts);
             existing.sampleMessage = message;
-            existing.title = title;
+            existing.title = fingerprintOf().title;
         }
     }
 

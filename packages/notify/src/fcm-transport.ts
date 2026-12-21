@@ -2,6 +2,8 @@ import { LunoraError } from "@lunora/errors";
 import type { NotificationResult, Provider, PushPayload, RecipientResult, Result } from "@visulima/notification";
 import type { FcmConfig } from "@visulima/notification/providers/fcm";
 
+import { mapWithConcurrency } from "./map-with-concurrency";
+
 /**
  * The per-platform blocks of an FCM HTTP v1 message, forwarded as sent. Only the
  * fields a push app reaches for are typed; a field not listed here is a type error
@@ -126,6 +128,9 @@ const MAX_ATTEMPTS = 4;
 
 /** One POST per engine attempt. The engine's retry middleware owns the retries, so they are not doubled here. */
 const ENGINE_ATTEMPTS = 1;
+
+/** POSTs in flight when one `send` carries several device tokens. */
+const FCM_SEND_CONCURRENCY = 10;
 
 /**
  * The most attempts a configured retry count can buy. Without a ceiling a large count keeps a fan-out send in its retry
@@ -611,18 +616,16 @@ const createFcmTransport = (config: FcmTransportConfig, options: FcmTransportOpt
             }
 
             const targets = Array.isArray(payload.to) ? payload.to : [payload.to];
-            const recipients: RecipientResult[] = [];
-
-            for (const recipient of targets) {
+            // One message per recipient, a bounded number in flight; the receipts keep the order of `targets`.
+            const recipients: RecipientResult[] = await mapWithConcurrency(targets, FCM_SEND_CONCURRENCY, async (recipient): Promise<RecipientResult> => {
                 try {
-                    // eslint-disable-next-line no-await-in-loop -- one message per recipient, in order, matching the engine's per-target receipts
                     const messageId = await postMessage(config, token, buildFcmMessage(payload, { token: recipient }), ENGINE_ATTEMPTS, options, false);
 
-                    recipients.push({ id: recipient, messageId, status: "sent" });
+                    return { id: recipient, messageId, status: "sent" };
                 } catch (error) {
-                    recipients.push({ error: messageOf(error), id: recipient, status: "failed" });
+                    return { error: messageOf(error), id: recipient, status: "failed" };
                 }
-            }
+            });
 
             const sent = recipients.find((recipient) => recipient.status === "sent");
 

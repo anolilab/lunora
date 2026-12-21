@@ -126,7 +126,7 @@ export const searchTextUnchanged = (
  * document and was about half the cost of a fallback search.
  */
 export const analyzedSearchTokens = (document: Record<string, unknown>, index: { field: string; language?: string }): string[] =>
-    splitSearchTokens(stringifySearchText(resolveSearchField(document, index.field)), createSearchAnalyzer(index.language)).slice(0, MAX_INDEXED_TOKENS);
+    createSearchAnalyzer(index.language).head(stringifySearchText(resolveSearchField(document, index.field)), MAX_INDEXED_TOKENS);
 
 /**
  * The text an FTS5 shadow row stores: the document's analyzed token stream,

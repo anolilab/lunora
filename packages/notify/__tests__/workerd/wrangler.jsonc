@@ -1,0 +1,12 @@
+// Test-only wrangler config consumed by `@cloudflare/vitest-plugin`. Not deployed.
+//
+// The D1 binding is what `d1SubscriptionStore` runs against in production; the
+// `database_id` is a local miniflare handle.
+{
+    "$schema": "../../../../node_modules/wrangler/config-schema.json",
+    "name": "lunora-notify-test-worker",
+    "main": "test-worker.ts",
+    "compatibility_date": "2026-04-07",
+    "compatibility_flags": ["nodejs_compat"],
+    "d1_databases": [{ "binding": "DB", "database_id": "lunora-notify-test", "database_name": "lunora-notify-test" }],
+}

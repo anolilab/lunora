@@ -419,6 +419,7 @@
                         "packages/d1",
                         "packages/do",
                         "packages/observability",
+                        "packages/notify",
                         "packages/og",
                         "packages/payment",
                         "packages/privacy",
@@ -458,7 +459,7 @@
                   "run-npm-audit": "false"
                   "run-signatures-audit": "false"
 
-            # The matrix is a hand-typed list of directories (22 packages, two examples, one app),
+            # The matrix is a hand-typed list of directories (23 packages, two examples, one app),
             # duplicated verbatim in test.yml and nightly.yml, with nothing tying either
             # copy to the packages/* and examples/* that actually declare a `workerd`
             # vitest project. Drop one from either copy and its workerd suites stop

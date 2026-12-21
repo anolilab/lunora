@@ -5,6 +5,7 @@ import { isDevelopmentEnvironment } from "../../../shared/dev-environment";
 import { failureReasonOf } from "./destination";
 import type { FcmTransport } from "./fcm-transport";
 import { assertFcmTarget, createFcmTransport } from "./fcm-transport";
+import { DEFAULT_PUSH_CONCURRENCY, mapWithConcurrency } from "./map-with-concurrency";
 import { assertPushPayloadFits } from "./payload-size";
 import type { ResolvedProviders } from "./providers";
 import { buildEngine, checkPushTtl, checkPushUrgency } from "./providers";
@@ -58,26 +59,6 @@ const pushDeliveryStatus = (receipt: Receipt, error: string | undefined, kind: S
     }
 
     return isGoneError(error, kind) ? "gone" : "failed";
-};
-
-/** Run `task` over `items` with a bounded number in flight (order-independent). */
-const mapWithConcurrency = async <T, R>(items: ReadonlyArray<T>, limit: number, task: (item: T) => Promise<R>): Promise<R[]> => {
-    const results: R[] = Array.from({ length: items.length });
-    let cursor = 0;
-
-    const worker = async (): Promise<void> => {
-        while (cursor < items.length) {
-            const index = cursor;
-
-            cursor += 1;
-            // eslint-disable-next-line no-await-in-loop -- worker drains a shared queue; concurrency is bounded by the pool
-            results[index] = await task(items[index] as T);
-        }
-    };
-
-    await Promise.all(Array.from({ length: Math.min(limit, items.length) }, () => worker()));
-
-    return results;
 };
 
 /**
@@ -302,7 +283,7 @@ export const createNotify = (definition: NotifyDefinition, env: NotifyEnv, optio
     // `definition` before the defaults, `options` before both: the app's
     // `defineNotify` is the only seam an app has (codegen's call passes just
     // `{ log, metrics }`), while `options` stays the test/tuning override.
-    const concurrency = Math.max(1, options.concurrency ?? definition.concurrency ?? 10);
+    const concurrency = Math.max(1, options.concurrency ?? definition.concurrency ?? DEFAULT_PUSH_CONCURRENCY);
     const broadcastPageSize = Math.max(1, options.broadcastPageSize ?? definition.broadcastPageSize ?? DEFAULT_BROADCAST_PAGE_SIZE);
     const { log, metrics } = options;
 
