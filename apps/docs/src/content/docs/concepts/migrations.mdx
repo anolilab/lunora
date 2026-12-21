@@ -237,7 +237,17 @@ Every place a table can live honours the declaration:
   `-- lunora:allow-destructive` line a `DROP` does, so `apply` needs
   `--allow-destructive`. The worker also performs a declared rename itself the first
   time it touches the table, the way it adds a column; `apply` then finds nothing
-  left to rename and skips the statement.
+  left to rename and skips the statement. A rename is skipped only when the database
+  shows it done (the new name there, the old one gone) and no earlier statement of the
+  run that will actually execute changes what that read depends on: for a column
+  rename, its table being created, dropped or renamed, or either of its two columns
+  being added, dropped or renamed; for a table rename, either of its two names being
+  created, dropped or renamed, or a `CREATE TABLE IF NOT EXISTS` of its old name. A
+  change to some other column, a `CREATE TABLE IF NOT EXISTS` of a table that is
+  there, and a statement `apply` itself skips change nothing. In every other case the rename runs, and if the
+  database cannot take it (the new name occupied, the old one missing) the file is
+  rolled back whole, tracking row included, so a file is never recorded as applied
+  with a rename left out.
 - **`.global({ backend: "hyperdrive" })` tables** (Postgres, MySQL, PlanetScale): the
   worker renames them in place on first use. It refuses, rather than falling back to a
   drop and an add, when the database rejects the rename, and the error says so.

@@ -3,67 +3,8 @@ import { DatabaseSync } from "node:sqlite";
 import type { SchemaLike } from "@lunora/shard-engine";
 import { describe, expect, it } from "vitest";
 
-import type { D1DatabaseLike, D1PreparedStatementLike } from "../src/d1-client";
 import { applySqlMigrationFiles } from "../src/sql-file-migrations";
-
-/**
- * A {@link D1DatabaseLike} over a real `node:sqlite` connection, so the statements run through SQLite itself. `beforeBatch`
- * runs first on every batch, so a test can make a concurrent write, or a failure, land between the plan and the batch.
- */
-const createSqliteDatabase = (sqlite: DatabaseSync, beforeBatch: () => void = () => {}): D1DatabaseLike => {
-    const prepare = (sql: string): D1PreparedStatementLike => {
-        let bound: unknown[] = [];
-        const stmt: D1PreparedStatementLike = {
-            all: async () => {
-                return { results: sqlite.prepare(sql).all(...(bound as never[])) as never[], success: true };
-            },
-            bind: (...values) => {
-                bound = values;
-
-                return stmt;
-            },
-            first: async () => null,
-            raw: async () => [],
-            run: async () => {
-                sqlite.prepare(sql).all(...(bound as never[]));
-
-                return { success: true };
-            },
-        };
-
-        return stmt;
-    };
-
-    return {
-        batch: async (stmts: D1PreparedStatementLike[]) => {
-            beforeBatch();
-
-            const results = [];
-
-            // D1 runs a batch as one transaction: a failing statement undoes the ones before it.
-            sqlite.exec("BEGIN");
-
-            try {
-                for (const stmt of stmts) {
-                    // eslint-disable-next-line no-await-in-loop -- D1 batches run their statements in order
-                    results.push(await stmt.run());
-                }
-
-                sqlite.exec("COMMIT");
-            } catch (error) {
-                sqlite.exec("ROLLBACK");
-
-                throw error;
-            }
-
-            return results;
-        },
-        prepare,
-        withSession: () => {
-            return { getBookmark: () => null, prepare };
-        },
-    };
-};
+import createSqliteDatabase from "./_helpers/sqlite-d1-database";
 
 const tables = (sqlite: DatabaseSync): string[] =>
     (sqlite.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all() as { name: string }[]).map((row) => row.name);
@@ -1382,67 +1323,6 @@ INSERT INTO posts (id) VALUES (1);`;
                     return { ...row };
                 }),
         ).toEqual([{ title: "hello" }]);
-
-        sqlite.close();
-    });
-
-    it("does not skip a column RENAME whose old column the same file adds, and applies nothing", async () => {
-        expect.assertions(3);
-
-        const sqlite = new DatabaseSync(":memory:");
-        const database = createSqliteDatabase(sqlite);
-        const file = `CREATE TABLE "unrelated" ("_id" TEXT PRIMARY KEY);\nALTER TABLE "t" ADD COLUMN "old" TEXT;\n-- lunora:allow-destructive\nALTER TABLE "t" RENAME COLUMN "old" TO "new";`;
-
-        await applySqlMigrationFiles(database, [{ name: "create.sql", sql: CREATE_FILE }]);
-        sqlite.exec(`CREATE TABLE "t" ("_id" TEXT PRIMARY KEY, "new" TEXT)`);
-
-        await expect(applySqlMigrationFiles(database, [{ name: "add_then_rename.sql", sql: file }], { confirmDestructive: true })).rejects.toThrow(
-            /rolled back/u,
-        );
-        expect(
-            sqlite
-                .prepare(`PRAGMA table_info("t")`)
-                .all()
-                .map((row) => row["name"]),
-        ).toEqual(["_id", "new"]);
-        expect(tables(sqlite)).not.toContain("unrelated");
-
-        sqlite.close();
-    });
-
-    it("does not skip the second of two table RENAMEs whose first one moves a table onto the second's source", async () => {
-        expect.assertions(3);
-
-        const sqlite = new DatabaseSync(":memory:");
-        const database = createSqliteDatabase(sqlite);
-        const file = `-- lunora:allow-destructive\nALTER TABLE "staging" RENAME TO "legacy";\n-- lunora:allow-destructive\nALTER TABLE "legacy" RENAME TO "current";`;
-
-        await applySqlMigrationFiles(database, [{ name: "create.sql", sql: CREATE_FILE }]);
-        sqlite.exec(`CREATE TABLE "current" ("_id" TEXT PRIMARY KEY)`);
-        sqlite.exec(`CREATE TABLE "staging" ("_id" TEXT PRIMARY KEY)`);
-
-        await expect(applySqlMigrationFiles(database, [{ name: "chain.sql", sql: file }], { confirmDestructive: true })).rejects.toThrow(/rolled back/u);
-        expect(tables(sqlite)).toEqual(expect.arrayContaining(["current", "staging"]));
-        expect(tables(sqlite)).not.toContain("legacy");
-
-        sqlite.close();
-    });
-
-    it("still skips a worker-done column RENAME after an ADD COLUMN the table already had", async () => {
-        expect.assertions(2);
-
-        const sqlite = new DatabaseSync(":memory:");
-        const database = createSqliteDatabase(sqlite);
-        const file = `ALTER TABLE "emails" ADD COLUMN "extra" TEXT;\n-- lunora:allow-destructive\nALTER TABLE "emails" RENAME COLUMN "subject" TO "title";`;
-
-        await applySqlMigrationFiles(database, [{ name: "create.sql", sql: CREATE_FILE }]);
-        sqlite.exec(`ALTER TABLE "emails" ADD COLUMN "extra" TEXT`);
-        sqlite.exec(`ALTER TABLE "emails" RENAME COLUMN "subject" TO "title"`);
-
-        const result = await applySqlMigrationFiles(database, [{ name: "add_then_rename.sql", sql: file }], { confirmDestructive: true });
-
-        expect(result.files[0]?.skipped).toHaveLength(2);
-        expect(trackedNames(sqlite)).toContain("add_then_rename.sql");
 
         sqlite.close();
     });
