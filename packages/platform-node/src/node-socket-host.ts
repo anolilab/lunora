@@ -137,6 +137,72 @@ export const createNodeSocketHost = (database: Database.Database): NodeSocketHos
     const runtimeSockets = new Map<string, NodeSocket>();
     const handleIds = new WeakMap<SocketHandle, string>();
 
+    // tag → live sockets carrying it, so a fan-out reads the matching sockets instead of filtering every live one.
+    // Only `register`, `unregister`, `addTag` and `dropTag` below write `runtimeSockets` or a live state's `tags`, so the
+    // index cannot drift from either.
+    const socketsByTag = new Map<string, Set<NodeSocket>>();
+
+    const indexTag = (state: NodeSocket, tag: string): void => {
+        let members = socketsByTag.get(tag);
+
+        if (members === undefined) {
+            members = new Set();
+            socketsByTag.set(tag, members);
+        }
+
+        members.add(state);
+    };
+
+    const unindexTag = (state: NodeSocket, tag: string): void => {
+        const members = socketsByTag.get(tag);
+
+        if (members?.delete(state) === true && members.size === 0) {
+            socketsByTag.delete(tag);
+        }
+    };
+
+    // Restoring an id that is still live replaces its entry in place, so the replaced state leaves the index first.
+    const register = (state: NodeSocket): void => {
+        const replaced = runtimeSockets.get(state.id);
+
+        if (replaced !== undefined) {
+            for (const tag of replaced.tags) {
+                unindexTag(replaced, tag);
+            }
+        }
+
+        runtimeSockets.set(state.id, state);
+
+        for (const tag of state.tags) {
+            indexTag(state, tag);
+        }
+    };
+
+    // Keyed by id, not by state: a stale handle that `restoreSocket` replaced still removes the live entry for its id.
+    const unregister = (id: string): void => {
+        const current = runtimeSockets.get(id);
+
+        if (current === undefined) {
+            return;
+        }
+
+        runtimeSockets.delete(id);
+
+        for (const tag of current.tags) {
+            unindexTag(current, tag);
+        }
+    };
+
+    const addTag = (state: NodeSocket, tag: string): void => {
+        state.tags.add(tag);
+        indexTag(state, tag);
+    };
+
+    const dropTag = (state: NodeSocket, tag: string): void => {
+        state.tags.delete(tag);
+        unindexTag(state, tag);
+    };
+
     // O(1) raw → state for `handleFor`, which the engine calls per inbound
     // frame — a linear scan of `runtimeSockets` here is O(live sockets) per
     // message. Every raw enters via `accept` (no foreign sockets reach this
@@ -176,7 +242,7 @@ export const createNodeSocketHost = (database: Database.Database): NodeSocketHos
         const state = socketState;
 
         state.closed = true;
-        runtimeSockets.delete(state.id);
+        unregister(state.id);
 
         if (isWeakKey(state.raw)) {
             byRaw.delete(state.raw);
@@ -370,7 +436,7 @@ export const createNodeSocketHost = (database: Database.Database): NodeSocketHos
                 tags: tagSet,
             };
 
-            runtimeSockets.set(id, state);
+            register(state);
 
             if (isWeakKey(raw)) {
                 byRaw.set(raw, state);
@@ -381,10 +447,11 @@ export const createNodeSocketHost = (database: Database.Database): NodeSocketHos
             return createHandle(state);
         },
         getSockets: (tag) => {
-            const sockets = [...runtimeSockets.values()];
-            const filtered = tag === undefined ? sockets : sockets.filter((state) => state.tags.has(tag));
+            if (tag === undefined) {
+                return [...runtimeSockets.values()].map((state) => state.handle);
+            }
 
-            return filtered.map((state) => state.handle);
+            return [...(socketsByTag.get(tag) ?? [])].map((state) => state.handle);
         },
         // The `isWeakKey` guard doubles as the `undefined` guard: a restored
         // socket's `raw` is `undefined`, and a `handleFor(undefined)` lookup
@@ -416,10 +483,8 @@ export const createNodeSocketHost = (database: Database.Database): NodeSocketHos
                 return;
             }
 
-            if (tag === undefined) {
-                state.tags.clear();
-            } else {
-                state.tags.delete(tag);
+            for (const held of tag === undefined ? [...state.tags] : [tag]) {
+                dropTag(state, held);
             }
 
             persistTags(state.id, state.tags);
@@ -435,7 +500,7 @@ export const createNodeSocketHost = (database: Database.Database): NodeSocketHos
                 return;
             }
 
-            state.tags.add(tag);
+            addTag(state, tag);
             persistTags(state.id, state.tags);
         },
     };
@@ -463,7 +528,7 @@ export const createNodeSocketHost = (database: Database.Database): NodeSocketHos
                 tags: new Set(row === undefined ? [] : (JSON.parse(row.tags) as string[])),
             };
 
-            runtimeSockets.set(id, state);
+            register(state);
 
             // A restored-but-previously-unknown id has no durable row, and
             // `persistAttachment`/`persistTags` are UPDATE-only — without this
@@ -484,6 +549,7 @@ export const createNodeSocketHost = (database: Database.Database): NodeSocketHos
         },
         simulateRecycle: () => {
             runtimeSockets.clear();
+            socketsByTag.clear();
             byRaw = new WeakMap();
         },
         socket,

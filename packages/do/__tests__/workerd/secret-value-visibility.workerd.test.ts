@@ -11,7 +11,7 @@
  * KV surface.
  */
 import { SecretValueKeyError } from "@lunora/platform";
-import { createSecretValueHost, createShardPlatform } from "@lunora/platform-cloudflare";
+import { createSecretValueHost, createSecretValueStore, createShardPlatform } from "@lunora/platform-cloudflare";
 import type { SqlExec } from "@lunora/shard-engine";
 import { isInternalTableName, readTablePage } from "@lunora/shard-engine";
 import { env, runInDurableObject } from "cloudflare:test";
@@ -90,6 +90,47 @@ describe("secret values on workerd", () => {
             const keyless = createSecretValueHost(state.storage, {});
 
             await expect(keyless.take(ref, { claimant: "step-a", scope: "run-1" })).rejects.toBeInstanceOf(SecretValueKeyError);
+        });
+    });
+
+    // The sweep bounds its `storage.list` with an exclusive `end`. Counting the rows the real storage returns pins that
+    // it honours the bound (live records are never read), and the clock landing exactly on the expiry pins its edge.
+    it("lists only expired records in the put sweep, removes them, and keeps the live ones", async () => {
+        expect.assertions(4);
+
+        const stub = env.SHARD.get(env.SHARD.idFromName("secret-value-sweep"));
+
+        await runInDurableObject(stub, async (_instance, state) => {
+            const clock = { now: 1_000_000 };
+            const listedRows: number[] = [];
+            const counting = {
+                delete: state.storage.delete.bind(state.storage),
+                get: state.storage.get.bind(state.storage),
+                list: async <T>(options?: DurableObjectListOptions) => {
+                    const page = await state.storage.list<T>(options);
+
+                    listedRows.push(page.size);
+
+                    return page;
+                },
+                put: state.storage.put.bind(state.storage),
+                transaction: state.storage.transaction.bind(state.storage),
+            };
+            const store = createSecretValueStore(counting, { now: () => clock.now });
+            const seal = async () => "sealed";
+            const expiring = await store.put(seal, { scope: "run-1", ttlMs: 1000 });
+            const live = await store.put(seal, { scope: "run-1", ttlMs: 60_000 });
+
+            clock.now += 1000;
+
+            const next = await store.put(seal, { scope: "run-1", ttlMs: 60_000 });
+            const stored = await state.storage.list({ prefix: "__lunora_secret_value:" });
+            const keys = [...stored.keys()];
+
+            expect(listedRows).toStrictEqual([0, 0, 1]);
+            expect(keys).not.toContain(`__lunora_secret_value:${expiring}`);
+            expect(keys).toContain(`__lunora_secret_value:${live}`);
+            expect(keys).toContain(`__lunora_secret_value:${next}`);
         });
     });
 });

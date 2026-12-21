@@ -131,6 +131,7 @@ interface KvStorageLike {
 ```ts
 interface SecretStorageLike extends KvStorageLike {
     list: <T = unknown>(options?: {
+        end?: string;
         limit?: number;
         prefix?: string;
     }) => Promise<Map<string, T>>;
