@@ -1,3 +1,7 @@
+## @lunora/mcp [1.0.0-alpha.307](https://github.com/anolilab/lunora/compare/@lunora/mcp@1.0.0-alpha.306...@lunora/mcp@1.0.0-alpha.307) (2026-12-21)
+
+- feat(mcp): keep the digest handshake on request and take callTool options as a bag (#2021)
+
 ## @lunora/mcp [1.0.0-alpha.306](https://github.com/anolilab/lunora/compare/@lunora/mcp@1.0.0-alpha.305...@lunora/mcp@1.0.0-alpha.306) (2026-12-21)
 
 - fix(alerts): cancel a timed-out send and report a delivery as one state (#2016)
