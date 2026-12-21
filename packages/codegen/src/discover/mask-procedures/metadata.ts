@@ -2,9 +2,7 @@ import type { CallExpression, Project } from "ts-morph";
 import { Node } from "ts-morph";
 
 import type { MaskColumnMetadataIR, MaskMetadataIR } from "../../ir";
-import { listLunoraSourceFiles } from "../ast";
-import exportedProcedureChains from "../functions/exported-procedure-chains";
-import { maskCallsInChain, memberName, strategyOf } from "./internal/mask-call";
+import { maskCallSites, memberName, strategyOf } from "./internal/mask-call";
 
 /**
  * Extract the `(table, column, strategy)` triples a `mask(policies)` call
@@ -58,18 +56,12 @@ const extractMaskColumnMetadata = (maskCall: CallExpression): MaskColumnMetadata
 const discoverMaskMetadata = (project: Project, lunoraDirectory: string): MaskMetadataIR => {
     const columnsByKey = new Map<string, MaskColumnMetadataIR>();
 
-    for (const filePath of listLunoraSourceFiles(lunoraDirectory)) {
-        const sourceFile = project.getSourceFile(filePath) ?? project.addSourceFileAtPath(filePath);
+    for (const { maskCall } of maskCallSites(project, lunoraDirectory)) {
+        for (const column of extractMaskColumnMetadata(maskCall)) {
+            const key = `${column.table}\u0000${column.column}`;
 
-        for (const { receiver } of exportedProcedureChains(sourceFile)) {
-            for (const maskCall of maskCallsInChain(receiver)) {
-                for (const column of extractMaskColumnMetadata(maskCall)) {
-                    const key = `${column.table}\u0000${column.column}`;
-
-                    if (!columnsByKey.has(key)) {
-                        columnsByKey.set(key, column);
-                    }
-                }
+            if (!columnsByKey.has(key)) {
+                columnsByKey.set(key, column);
             }
         }
     }
