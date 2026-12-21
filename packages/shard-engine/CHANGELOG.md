@@ -1,3 +1,7 @@
+## @lunora/shard-engine [1.0.0-alpha.243](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.242...@lunora/shard-engine@1.0.0-alpha.243) (2026-12-21)
+
+- fix(shard-engine): carry retained changelog entries through a rename chain (#2039)
+
 ## @lunora/shard-engine [1.0.0-alpha.242](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.241...@lunora/shard-engine@1.0.0-alpha.242) (2026-12-21)
 
 - fix(shard-engine): stop declared renames splitting data, hiding rolled-back rows, or breaking replay (#2010)

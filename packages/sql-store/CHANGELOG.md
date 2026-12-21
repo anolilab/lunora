@@ -1,3 +1,7 @@
+## @lunora/sql-store [1.0.0-alpha.264](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.263...@lunora/sql-store@1.0.0-alpha.264) (2026-12-21)
+
+- fix(shard-engine): carry retained changelog entries through a rename chain (#2039)
+
 ## @lunora/sql-store [1.0.0-alpha.263](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.262...@lunora/sql-store@1.0.0-alpha.263) (2026-12-21)
 
 - fix(sql-store): drop an empty rename target and rename onto it as one unit (#2038)
