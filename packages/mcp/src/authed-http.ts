@@ -82,7 +82,7 @@ import { isAgentToolName } from "./agent-tools";
 import type { McpFetchHandler } from "./serve-stateless";
 import { readScreenedBody, serveStateless } from "./serve-stateless";
 import type { LunoraMcpServerOptions } from "./server-options";
-import { resolveClient } from "./server-options";
+import { assertClientOptions, resolveClient } from "./server-options";
 import callToolName from "./tool-call";
 import { SCOPED_GATES, scopeForTool, WRITE_TOOL_NAMES } from "./tools";
 
@@ -263,13 +263,20 @@ const createAuthedMcpFetchHandler = (options: AuthedMcpFetchHandlerOptions): Mcp
         throw new LunoraError("MCP_STEP_UP_MISCONFIGURED", "createAuthedMcpFetchHandler: `stepUp` needs a non-empty `scope` and a `challenge` function.");
     }
 
-    const sharedClient = typeof options.server === "function" ? undefined : resolveClient(options.server);
+    // A static `server` is checked now, so a misconfiguration throws when the handler is built; its client is built on the
+    // first request, since `resolveClient` loads `@lunora/client/admin`, which a Worker keeps out of its startup graph.
+    if (typeof options.server !== "function") {
+        assertClientOptions(options.server);
+    }
+
+    let sharedClient: Promise<LunoraAdminClient> | undefined;
 
     // The `(claims) => …` form yields url/token/fetch per request; reuse one client per
     // distinct triple so the function-list memo in `./tools` (keyed by client) can hit.
     // Insertion-ordered Map as an LRU: a hit is re-inserted, the oldest key is evicted.
-    const clients = new Map<string, { client: LunoraAdminClient; fetch: LunoraMcpServerOptions["fetch"] }>();
-    const clientFor = (base: LunoraMcpServerOptions): LunoraAdminClient => {
+    // Holds the promise, so two first requests for one triple share the client instead of each building one.
+    const clients = new Map<string, { client: Promise<LunoraAdminClient>; fetch: LunoraMcpServerOptions["fetch"] }>();
+    const clientFor = (base: LunoraMcpServerOptions): Promise<LunoraAdminClient> => {
         if (base.client !== undefined || base.url === undefined || base.token === undefined || base.token.length === 0) {
             return resolveClient(base);
         }
@@ -298,7 +305,16 @@ const createAuthedMcpFetchHandler = (options: AuthedMcpFetchHandlerOptions): Mcp
 
     return options.protect(async (request: Request, claims: McpAccessTokenClaims): Promise<Response> => {
         const scopes = mcpTokenScopes(claims);
-        const base = typeof options.server === "function" ? await options.server(claims) : { ...options.server, client: sharedClient };
+        const { server } = options;
+        let base: LunoraMcpServerOptions;
+
+        if (typeof server === "function") {
+            base = await server(claims);
+        } else {
+            sharedClient ??= resolveClient(server);
+            base = { ...server, client: await sharedClient };
+        }
+
         let parsedBody: unknown;
 
         if (stepUp !== undefined) {
@@ -326,7 +342,7 @@ const createAuthedMcpFetchHandler = (options: AuthedMcpFetchHandlerOptions): Mcp
         }
 
         // Resolved after the step-up screen so a misconfigured `server` still fails where it did.
-        const resolved = withTokenScopes(typeof options.server === "function" ? { ...base, client: clientFor(base) } : base, scopes);
+        const resolved = withTokenScopes(typeof options.server === "function" ? { ...base, client: await clientFor(base) } : base, scopes);
 
         // `import()`ed here, not at module scope: see `createMcpFetchHandler`.
         const { createLunoraMcpServer } = await import("./server");
