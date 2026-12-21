@@ -2531,21 +2531,12 @@ abstract class ShardDO {
      * otherwise the earliest candidate time (never later than `nowMs`, so a tier
      * that's already due arms essentially immediately).
      */
-    private static nextPollAlarmTarget(
-        globalShapesRemaining: number,
-        nextSourceDueAt: number | undefined,
-        nextTtlDueAt: number | undefined,
-        nextOutboxDueAt: number | undefined,
-        nextAlertsDueAt: number | undefined,
-        nowMs: number,
-    ): number | undefined {
+    private static nextPollAlarmTarget(globalShapesRemaining: number, tierDueAt: ReadonlyArray<number | undefined>, nowMs: number): number | undefined {
         const globalTarget = globalShapesRemaining > 0 ? nowMs + ShardDO.GLOBAL_SHAPE_POLL_INTERVAL_MS : undefined;
 
         // The earliest of the tiers that report a pending time; a tier that's
         // already due (past timestamp) is floored to `nowMs` so it arms promptly.
-        const candidates = [globalTarget, nextSourceDueAt, nextTtlDueAt, nextOutboxDueAt, nextAlertsDueAt]
-            .filter((value): value is number => value !== undefined)
-            .map((value) => Math.max(value, nowMs));
+        const candidates = [globalTarget, ...tierDueAt].filter((value): value is number => value !== undefined).map((value) => Math.max(value, nowMs));
 
         return candidates.length > 0 ? Math.min(...candidates) : undefined;
     }
@@ -9663,7 +9654,7 @@ abstract class ShardDO {
 
         await this.flushChangedTables();
 
-        const nextAlarmAt = ShardDO.nextPollAlarmTarget(globalShapesRemaining, nextSourceDueAt, nextTtlDueAt, nextOutboxDueAt, nextAlertsDueAt, Date.now());
+        const nextAlarmAt = ShardDO.nextPollAlarmTarget(globalShapesRemaining, [nextSourceDueAt, nextTtlDueAt, nextOutboxDueAt, nextAlertsDueAt], Date.now());
 
         // The runaway breaker (see alarm-rearm-breaker.ts). A pending outbox entry is
         // exempt: it is a user job the scheduler has not accepted, and refusing its
