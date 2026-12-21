@@ -779,8 +779,14 @@ describe("broadcast batches status writes per page", () => {
         const inner = fakeD1();
         const prepared: string[] = [];
         const batches: unknown[][] = [];
+        const sqlOf = new WeakMap<object, string>();
         const database = {
             batch: async (statements: Parameters<typeof inner.batch>[0]) => {
+                // The schema DDL travels as one batch of its own; `batches` is the outcome writes under test.
+                if (statements.every((statement) => sqlOf.get(statement)?.startsWith("CREATE"))) {
+                    return inner.batch(statements);
+                }
+
                 batches.push(statements);
 
                 return overrides.batch === undefined ? inner.batch(statements) : overrides.batch();
@@ -788,7 +794,11 @@ describe("broadcast batches status writes per page", () => {
             prepare: (sql: string) => {
                 prepared.push(sql);
 
-                return inner.prepare(sql);
+                const statement = inner.prepare(sql);
+
+                sqlOf.set(statement, sql);
+
+                return statement;
             },
         };
         const store = d1SubscriptionStore(database);

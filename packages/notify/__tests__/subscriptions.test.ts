@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import type { D1Like } from "../src/subscriptions/d1-store";
 import { d1SubscriptionStore } from "../src/subscriptions/d1-store";
 import { memorySubscriptionStore } from "../src/subscriptions/memory-store";
 import { fcmId, isGoneError, legacyFcmId, legacyWebPushId, normalizeRegisterInput, targetOf, webPushId } from "../src/subscriptions/normalize";
@@ -421,6 +422,65 @@ describe("d1SubscriptionStore", () => {
 
         await expect(store.list()).resolves.toHaveLength(5);
         await expect(store.list({ limit: 2 })).resolves.toHaveLength(2);
+    });
+
+    /** `fakeD1` with every `batch` recorded as the SQL of its statements; `failBatches` rejects that many first. */
+    const recordingD1 = (failBatches = 0) => {
+        const inner = fakeD1();
+        const sqlOf = new WeakMap<object, string>();
+        const batches: string[][] = [];
+        let failuresLeft = failBatches;
+
+        const database: D1Like = {
+            batch: async (statements) => {
+                batches.push(statements.map((statement) => sqlOf.get(statement) ?? ""));
+
+                if (failuresLeft > 0) {
+                    failuresLeft -= 1;
+
+                    throw new Error("D1_ERROR: injected batch failure");
+                }
+
+                return inner.batch(statements);
+            },
+            prepare: (sql) => {
+                const statement = inner.prepare(sql);
+
+                sqlOf.set(statement, sql);
+
+                return statement;
+            },
+        };
+
+        return { batches, database };
+    };
+
+    it("creates the table and both indexes in one batch before the first read, once", async () => {
+        expect.hasAssertions();
+
+        const { batches, database } = recordingD1();
+        const store = d1SubscriptionStore(database);
+
+        await store.list();
+        await store.list({ kind: "fcm" });
+
+        expect(batches).toHaveLength(1);
+        expect(batches[0]?.map((sql) => /^CREATE (TABLE|INDEX) IF NOT EXISTS (\w+)/u.exec(sql)?.slice(1))).toStrictEqual([
+            ["TABLE", "lunora_push_subscriptions"],
+            ["INDEX", "lunora_push_subscriptions_user_id_idx"],
+            ["INDEX", "lunora_push_subscriptions_kind_idx"],
+        ]);
+    });
+
+    it("fails the call when the schema batch fails, and creates the schema again on the next call", async () => {
+        expect.hasAssertions();
+
+        const { batches, database } = recordingD1(1);
+        const store = d1SubscriptionStore(database);
+
+        await expect(store.list()).rejects.toThrow(/injected batch failure/u);
+        await expect(store.list()).resolves.toStrictEqual([]);
+        expect(batches).toHaveLength(2);
     });
 });
 
