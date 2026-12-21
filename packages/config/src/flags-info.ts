@@ -7,7 +7,7 @@
 import type { FlagsIR } from "@lunora/codegen";
 import { discoverFlags, FLAGS_FILENAME } from "@lunora/codegen";
 
-import { discoverIr } from "./discover-info";
+import { discoverIr, LOCAL_FILE_PROJECT } from "./discover-info";
 
 interface DiscoverFlagsInfoResult {
     /** Parse error message, when `lunora/flags.ts` exists but could not be analyzed. */
@@ -23,7 +23,7 @@ interface DiscoverFlagsInfoResult {
  * or ignorable (inference).
  */
 const discoverFlagsInfo = (projectRoot: string, schemaDirectory: string): DiscoverFlagsInfoResult => {
-    const { error, value } = discoverIr(projectRoot, schemaDirectory, FLAGS_FILENAME, discoverFlags);
+    const { error, value } = discoverIr(projectRoot, schemaDirectory, FLAGS_FILENAME, discoverFlags, LOCAL_FILE_PROJECT);
 
     return error === undefined ? { flags: value } : { error };
 };

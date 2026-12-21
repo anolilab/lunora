@@ -8,7 +8,7 @@
 import type { AgentIR } from "@lunora/codegen";
 import { AGENTS_FILENAME, discoverAgents } from "@lunora/codegen";
 
-import { discoverIr } from "./discover-info";
+import { discoverIr, LOCAL_FILE_PROJECT } from "./discover-info";
 
 interface DiscoverAgentInfoResult {
     /** Discovered agent definitions; `[]` when none are declared or parsing failed. */
@@ -24,7 +24,7 @@ interface DiscoverAgentInfoResult {
  * decide whether that is a warning (validator) or ignorable (inference).
  */
 const discoverAgentInfo = (projectRoot: string, schemaDirectory: string): DiscoverAgentInfoResult => {
-    const { error, value } = discoverIr(projectRoot, schemaDirectory, AGENTS_FILENAME, discoverAgents);
+    const { error, value } = discoverIr(projectRoot, schemaDirectory, AGENTS_FILENAME, discoverAgents, LOCAL_FILE_PROJECT);
 
     return error === undefined ? { agents: value ?? [] } : { agents: [], error };
 };

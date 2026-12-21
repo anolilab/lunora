@@ -1,5 +1,8 @@
+import { resolve } from "node:path";
+
 import type { Finding } from "@lunora/codegen";
 import { runCodegen } from "@lunora/codegen";
+import type { DeclaredClasses } from "@lunora/config";
 import { applyLintIgnores, detectLintTools, inferExportedClasses, resolveLazyFunctions, resolveSchemaDirectory } from "@lunora/config";
 import type { ExportGap } from "@lunora/config/cloudflare";
 import { collectExportGaps, reconcileStudioAssets, warnCloudflareCliConfigOnce, wranglerCodegenInputs } from "@lunora/config/cloudflare";
@@ -61,7 +64,8 @@ interface CodegenCommandResult extends CodegenCommandData {
     error?: string;
 }
 
-const runCodegenCommand = (options: CodegenCommandOptions): CodegenCommandResult => {
+/** Run codegen and also return the classes it discovered, so the export-gap check in `execute` need not discover them again. */
+const runCodegenWithClasses = (options: CodegenCommandOptions): { declared?: DeclaredClasses; result: CodegenCommandResult } => {
     const projectRoot = options.cwd ?? process.cwd();
     const { logger } = options;
 
@@ -81,12 +85,14 @@ const runCodegenCommand = (options: CodegenCommandOptions): CodegenCommandResult
         // `--target` names a driver that does not exist, which is the
         // invocation being wrong rather than codegen failing.
         return {
-            advisories: [],
-            code: EXIT_CODE.USAGE,
-            cronTriggers: [],
-            error: resolvedTarget.error ?? "unknown deploy target",
-            failedAdvisories: 0,
-            outputDirectory: "",
+            result: {
+                advisories: [],
+                code: EXIT_CODE.USAGE,
+                cronTriggers: [],
+                error: resolvedTarget.error ?? "unknown deploy target",
+                failedAdvisories: 0,
+                outputDirectory: "",
+            },
         };
     }
 
@@ -177,8 +183,10 @@ const runCodegenCommand = (options: CodegenCommandOptions): CodegenCommandResult
         );
     }
 
-    return { ...commandResult, failedAdvisories: strictAdvisories ? errorAdvisories.length : 0 };
+    return { declared: result, result: { ...commandResult, failedAdvisories: strictAdvisories ? errorAdvisories.length : 0 } };
 };
+
+const runCodegenCommand = (options: CodegenCommandOptions): CodegenCommandResult => runCodegenWithClasses(options).result;
 
 /**
  * Warn about declared containers/workflows/agents the worker entry never
@@ -201,11 +209,14 @@ const runCodegenCommand = (options: CodegenCommandOptions): CodegenCommandResult
  * async and that function is a published sync entry point for exactly the IaC
  * callers this helps — see `concepts/monorepos-and-iac`.
  */
-const warnAboutExportGaps = async (projectRoot: string, logger: Logger): Promise<void> => {
+const warnAboutExportGaps = async (projectRoot: string, logger: Logger, declared: DeclaredClasses | undefined, outputDirectory: string): Promise<void> => {
     let gaps: ReadonlyArray<ExportGap>;
+    const schemaDirectory = resolveSchemaDirectory(projectRoot);
+    // Codegen's classes stand in only when it read the schema directory this check reads, which a plugin's `schemaDir` can move.
+    const reusable = resolve(projectRoot, schemaDirectory, "_generated") === resolve(outputDirectory) ? declared : undefined;
 
     try {
-        gaps = collectExportGaps(await inferExportedClasses({ projectRoot, schemaDir: resolveSchemaDirectory(projectRoot) }));
+        gaps = collectExportGaps(await inferExportedClasses({ declared: reusable, projectRoot, schemaDir: schemaDirectory }));
     } catch (error: unknown) {
         // Best-effort: inference failures are owned by the commands that gate on
         // them, so this does not fail the run. It is still SAID, though —
@@ -259,7 +270,7 @@ const syncLintIgnores = (projectRoot: string, logger: Logger): void => {
 
 /** `lunora codegen` handler (lazy-loaded via the command's `loader`). */
 const execute: CommandHandler<CodegenOptions> = defineHandler<CodegenOptions, CodegenCommandData>(async ({ cwd, format, logger, options }) => {
-    const result = runCodegenCommand({
+    const { declared, result } = runCodegenWithClasses({
         apiSpec: parseApiSpec(options.apiSpec),
         cwd,
         format,
@@ -283,7 +294,7 @@ const execute: CommandHandler<CodegenOptions> = defineHandler<CodegenOptions, Co
         const commandLogger = logger;
 
         syncLintIgnores(cwd, commandLogger);
-        await warnAboutExportGaps(cwd, commandLogger);
+        await warnAboutExportGaps(cwd, commandLogger, declared, result.outputDirectory);
         // Lunora keeps wrangler.jsonc in step with what codegen emits; a `cf`
         // config beside it never is (#964). Once per process tree.
         warnCloudflareCliConfigOnce(cwd, (message) => {

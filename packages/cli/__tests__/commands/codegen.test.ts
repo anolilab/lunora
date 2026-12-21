@@ -522,6 +522,37 @@ describe("lunora codegen", () => {
             await expect(captureExecuteStderr()).resolves.not.toMatch(/is not exported by the worker entry/u);
         });
 
+        // Discovering them again cost two more TypeScript programs per run.
+        it("checks the classes codegen already discovered instead of discovering them again", async () => {
+            expect.assertions(1);
+
+            seedWorkflow('import { createShardDO } from "../lunora/_generated/shard.js";\nexport const ShardDO = createShardDO();\n');
+            vi.mocked(inferExportedClasses).mockClear();
+
+            await captureExecuteStderr();
+
+            expect(vi.mocked(inferExportedClasses).mock.calls[0]?.[0].declared?.workflows.map(({ exportName }) => exportName)).toStrictEqual(["orderPipeline"]);
+        });
+
+        it("discovers the classes itself when the plugin names a schema directory codegen did not read", async () => {
+            expect.assertions(2);
+
+            seedWorkflow('import { createShardDO } from "../lunora/_generated/shard.js";\nexport const ShardDO = createShardDO();\n');
+            writeFileSync(
+                join(workdir, "vite.config.ts"),
+                'import { lunora } from "@lunora/vite";\n\nexport default { plugins: [lunora({ schemaDir: "backend" })] };\n',
+                "utf8",
+            );
+            vi.mocked(inferExportedClasses).mockClear();
+
+            await captureExecuteStderr();
+
+            const [options] = vi.mocked(inferExportedClasses).mock.calls[0] ?? [];
+
+            expect(options?.schemaDir).toBe("backend");
+            expect(options?.declared).toBeUndefined();
+        });
+
         it("teaches the project's linter to skip the generated output", async () => {
             expect.assertions(2);
 
