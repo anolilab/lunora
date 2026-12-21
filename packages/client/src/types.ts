@@ -211,6 +211,16 @@ export interface PersistedMutation {
     identity?: string | null;
 
     /**
+     * Where this write falls in the order it was issued, persisted so a reload replays by
+     * issue order and not by the order the appends landed: an append that was rejected and
+     * retried lands behind writes issued after it, and replaying it last would let it
+     * overwrite them. An adapter stores it verbatim; one that drops unknown fields falls
+     * back to the order `load()` returns. Absent on records written by older client
+     * versions, which are restored first, in the order `load()` returned them.
+     */
+    issueSeq?: number;
+
+    /**
      * Set only by the encryption layer ({@link LunoraClientOptions.encryption}). The sensitive fields
      * (function path, arguments, shard key, identity, client id, baseline) are inside it, and
      * `functionPath` / `args` here are empty placeholders. An adapter stores it verbatim and keeps
@@ -244,7 +254,7 @@ export interface PersistenceAdapter {
     append: (mutation: PersistedMutation) => Promise<void>;
     /** Drop every persisted mutation (e.g. on logout). */
     clear: () => Promise<void>;
-    /** Load all persisted mutations in FIFO order — called once at startup. */
+    /** Load all persisted mutations in the order they were appended — called once at startup. The queue re-orders them by `issueSeq`. */
     load: () => Promise<PersistedMutation[]>;
     /** Remove a mutation by id once it has been replayed (resolved or rejected). */
     remove: (id: string) => Promise<void>;

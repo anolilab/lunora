@@ -947,6 +947,7 @@ class OfflineQueue {
     constructor(options?: OfflineQueueOptions, deps?: OfflineQueueDeps);
     get size(): number;
     get replaying(): number;
+    nextIssueSeq(): number;
     enqueue<T>(entry: QueuedMutation<T>): void;
     discard(id: string): void;
     flushUnpersisted(): void;
@@ -1053,6 +1054,7 @@ interface PersistedMutation {
     functionPath: string;
     id: string;
     identity?: string | null;
+    issueSeq?: number;
     sealed?: SealedEnvelope;
     shardKey?: string;
     version?: string;

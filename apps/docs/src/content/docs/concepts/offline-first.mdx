@@ -521,12 +521,12 @@ before it.
 
 Three of the four ways to issue a write are ordered anyway:
 
-| How you write                                    | Ordered? | Why                                                                                                                                                              |
-| ------------------------------------------------ | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `await mutation(A)`, then `await mutation(B)`    | Yes      | B isn't sent until A resolves.                                                                                                                                   |
-| Queued offline, replayed on reconnect            | Yes      | The outbox is FIFO and the flush sends its chunks sequentially, preserving submission order across the whole replay.                                             |
-| [`@lunora/db`](/docs/packages/db) mutators       | Yes      | Each write carries a monotonic `mutationId`; the DO applies it only when it equals `watermark + 1`, halts the batch on a gap, and the client resends from there. |
-| `mutation(A); mutation(B);` (online, un-awaited) | **No**   | Two independent requests. The DO applies them in _arrival_ order, which can differ from call order.                                                              |
+| How you write                                    | Ordered? | Why                                                                                                                                                                    |
+| ------------------------------------------------ | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `await mutation(A)`, then `await mutation(B)`    | Yes      | B isn't sent until A resolves.                                                                                                                                         |
+| Queued offline, replayed on reconnect            | Yes      | The outbox replays in the order the writes were issued, also after a reload, and the flush sends its chunks sequentially, so that order holds across the whole replay. |
+| [`@lunora/db`](/docs/packages/db) mutators       | Yes      | Each write carries a monotonic `mutationId`; the DO applies it only when it equals `watermark + 1`, halts the batch on a gap, and the client resends from there.       |
+| `mutation(A); mutation(B);` (online, un-awaited) | **No**   | Two independent requests. The DO applies them in _arrival_ order, which can differ from call order.                                                                    |
 
 Only the last row is unordered, and it only bites when those two writes are
 **causally dependent**: B assumes A has already committed. If that's your case,

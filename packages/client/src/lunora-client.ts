@@ -1007,9 +1007,6 @@ class LunoraClient {
     /** Monotonic per-client mutation counter backing the server `__client_watermark`. */
     private outboxMutationCounter = 0;
 
-    /** Orders offline-queued writes by when they were issued; see {@link QueuedMutation.issueSeq}. */
-    private mutationIssueCounter = 0;
-
     /**
      * This client's direct mutations to each shard and client id, by position in
      * that shard's stream, and the positions it has not heard back on. The server
@@ -5332,9 +5329,7 @@ class LunoraClient {
 
         // Taken before any await or send: a write that only reaches the queue after its direct send fails
         // must still replay ahead of the ones issued while that send was in flight.
-        this.mutationIssueCounter += 1;
-
-        const issueSeq = this.mutationIssueCounter;
+        const issueSeq = this.offlineQueue.nextIssueSeq();
 
         // A durable replay's credential, redeemed before any await: the request
         // below is sent with the bearer its verdict judged, not the live one.
