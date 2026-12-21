@@ -80,6 +80,19 @@ describe("authTableOwnership", () => {
         expect(authTableOwnership(options, defineSchema(asGlobal(fresh())))).toStrictEqual({ kind: "schema" });
     });
 
+    it("does not count a table of a named database, because the auth tables stay in the default one", () => {
+        expect.assertions(1);
+
+        const named = Object.fromEntries(
+            Object.entries(fresh()).map(([name, table]) => [
+                name,
+                (table as unknown as { global: (settings: { database: string }) => TableDefinition }).global({ database: "audit" }),
+            ]),
+        );
+
+        expect(authTableOwnership(options, defineSchema(named))).toStrictEqual({ kind: "migrator" });
+    });
+
     it("is `migrator` when the schema declares none of them", () => {
         expect.assertions(1);
 

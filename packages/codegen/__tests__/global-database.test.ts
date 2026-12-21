@@ -1,7 +1,10 @@
+import { Project } from "ts-morph";
 import { describe, expect, it } from "vitest";
 
 import { diffSchemaSnapshots } from "../../../shared/schema-snapshot";
 import assertGlobalDatabases from "../src/assert-global-databases";
+import discoverSchema from "../src/discover/schema";
+import { emitGlobalShapeReaderOverride } from "../src/emit/shard-shapes";
 import { globalDatabaseOf, namedGlobalDatabases } from "../src/global-backend";
 import type { KeyedRelationIR, SchemaIR, TableIR } from "../src/ir";
 import { buildSchemaSnapshot } from "../src/schema-drift";
@@ -109,6 +112,19 @@ describe("assertGlobalDatabases", () => {
         }).toThrow(/global_database_on_hyperdrive/u);
     });
 
+    it("refuses an auth table in a named database only when the app uses auth", () => {
+        expect.assertions(2);
+
+        const named = schema(table("user", { globalDatabase: "audit" }));
+
+        expect(() => {
+            assertGlobalDatabases(named, true);
+        }).toThrow(/global_database_auth_table/u);
+        expect(() => {
+            assertGlobalDatabases(named, false);
+        }).not.toThrow();
+    });
+
     it.each(["cascade", "set null", "restrict"] as const)("refuses an onDelete %s between two databases", (action) => {
         expect.assertions(1);
 
@@ -128,5 +144,47 @@ describe("assertGlobalDatabases", () => {
         expect(() => {
             assertGlobalDatabases(schema(table("users", { relations: [holder(undefined)] }), table("audit_log", { globalDatabase: "audit" })));
         }).not.toThrow();
+    });
+});
+
+const discover = (body: string): ReturnType<typeof discoverSchema> => {
+    const project = new Project({ skipAddingFilesFromTsConfig: true, useInMemoryFileSystem: true });
+    const schemaPath = "/virtual/lunora/schema.ts";
+
+    project.createSourceFile(schemaPath, `import { defineSchema, defineTable, v } from "@lunora/server";\n${body}\n`);
+
+    return discoverSchema(project, schemaPath);
+};
+
+describe("discovering `.global({ database })`", () => {
+    it("reads a literal database name onto the table, and none for a table that names none", () => {
+        expect.assertions(2);
+
+        const discovered = discover(
+            'export default defineSchema({ audit_log: defineTable({ note: v.string() }).global({ database: "audit" }), users: defineTable({ name: v.string() }).global() });',
+        );
+
+        expect(discovered.tables.find((entry) => entry.name === "audit_log")?.globalDatabase).toBe("audit");
+        expect(discovered.tables.find((entry) => entry.name === "users")?.globalDatabase).toBeUndefined();
+    });
+
+    it("refuses a database name codegen cannot read, rather than take the table for a default-database one", () => {
+        expect.assertions(1);
+
+        expect(() =>
+            discover('const name = "audit";\nexport default defineSchema({ audit_log: defineTable({ note: v.string() }).global({ database: name }) });'),
+        ).toThrow(/global_database_name_invalid.*string literal/u);
+    });
+});
+
+describe("a replication shape over a named database's table", () => {
+    it("is refused by the emitted reader, and only when the schema has such a table", () => {
+        expect.assertions(3);
+
+        const refused = emitGlobalShapeReaderOverride(true, "config.d1", ["audit_log"]);
+
+        expect(refused).toContain('["audit_log"].includes(resolved.table)');
+        expect(refused).toContain("GLOBAL_DATABASE_PLANE_UNSUPPORTED");
+        expect(emitGlobalShapeReaderOverride(true, "config.d1", [])).not.toContain("GLOBAL_DATABASE_PLANE_UNSUPPORTED");
     });
 });

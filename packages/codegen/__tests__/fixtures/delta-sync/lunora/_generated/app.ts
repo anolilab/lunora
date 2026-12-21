@@ -284,6 +284,7 @@ class AppBuilder<Env extends object> {
                               : undefined;
 
                           return createD1CtxDb({
+                              database: databaseName,
                               ...(crossShard ? { crossShardCounter: crossShard.crossShardCounter, crossShardReader: crossShard.crossShardReader } : {}),
                               ...(request?.cdcRetentionMs === undefined ? {} : { cdcRetentionMs: request.cdcRetentionMs }),
                               // Getters, like the cross-shard identity above: reading the

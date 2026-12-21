@@ -312,6 +312,7 @@ class AppBuilder<Env extends object> {
                               : undefined;
 
                           return createD1CtxDb({
+                              database: databaseName,
                               ...(crossShard ? { crossShardCounter: crossShard.crossShardCounter, crossShardReader: crossShard.crossShardReader } : {}),
                               crossDatabaseReader: async (table: string, args: NonNullable<D1CtxDbOptions["crossDatabaseReader"]> extends (table: string, args: infer Args) => unknown ? Args : never) => {
                                   const target = (schema.tables as Record<string, { shardMode?: { database?: string } } | undefined>)[table]?.shardMode?.database ?? "default";
@@ -765,6 +766,9 @@ const buildGlobalCdcApplier =
 const databaseOfTable = (table: string): string =>
     (schema.tables as Record<string, { shardMode?: { database?: string } } | undefined>)[table]?.shardMode?.database ?? "default";
 
+/** Is this a `.global()` table, as opposed to a shard-local one that happens to share a replace import with it? */
+const isGlobalTable = (table: string): boolean => (schema.tables as Record<string, { shardMode?: { kind?: string } } | undefined>)[table]?.shardMode?.kind === "global";
+
 /** Every database's D1 binding, keyed by database name. */
 type GlobalBindings = Readonly<Record<string, D1DatabaseLike>>;
 
@@ -829,7 +833,8 @@ const buildRoutedGlobalImporter = (bindings: GlobalBindings, cdc: boolean) => {
 const buildRoutedGlobalImportStaging = (bindings: GlobalBindings, cdc: boolean) => {
     const stagings = Object.fromEntries(Object.entries(bindings).map(([name, binding]) => [name, buildGlobalImportStaging(binding, cdc, name)]));
     const forTables = (tables: ReadonlyArray<string>): ReturnType<typeof buildGlobalImportStaging> => {
-        const names = new Set(tables.map((table) => databaseOfTable(table)));
+        // Only `.global()` tables name a database; a shard-local table in the same replace is not a second one.
+        const names = new Set(tables.filter((table) => isGlobalTable(table)).map((table) => databaseOfTable(table)));
 
         if (names.size > 1) {
             throw new LunoraError("GLOBAL_DATABASE_PLANE_UNSUPPORTED", `a replace import cannot cover tables of more than one global database (${[...names].join(", ")}); import each database's tables in its own replace`);

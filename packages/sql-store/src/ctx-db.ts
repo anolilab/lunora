@@ -3700,8 +3700,8 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
 
     const crossDatabaseCountUnsupported = (childTable: string): never => {
         throw new LunoraError(
-            "INTERNAL",
-            `cross-database relation count: the global database '${database}' cannot count '${childTable}' in another database in one statement`,
+            "CROSS_DATABASE_UNSUPPORTED",
+            `a relation count from the global database '${database}' to '${childTable}' in another database cannot be one SQL statement; read '${childTable}' through its own table`,
         );
     };
 
@@ -4743,8 +4743,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
                 policyWhere?: WhereInput,
                 relationBaseWhere?: (table: string) => undefined | WhereInput,
             ): Promise<Map<unknown, number>> => {
-                // One grouped statement cannot read a table of another database: refuse it rather than count against a table
-                // this connection does not hold, or against a stale copy of it.
+                // One grouped statement cannot read a table of another database: refuse it rather than count against a missing table.
                 if (isSiblingDatabaseTarget(childTable)) {
                     return crossDatabaseCountUnsupported(childTable);
                 }

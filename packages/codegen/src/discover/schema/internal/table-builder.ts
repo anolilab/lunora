@@ -494,7 +494,22 @@ const parseGlobalBackend = (args: ReadonlyArray<Node>): TableIR["globalBackend"]
 const parseGlobalDatabase = (args: ReadonlyArray<Node>): string | undefined => {
     const optionsExpression = args[0];
 
-    return optionsExpression && Node.isObjectLiteralExpression(optionsExpression) ? getStringProperty(optionsExpression, "database") : undefined;
+    if (!optionsExpression || !Node.isObjectLiteralExpression(optionsExpression)) {
+        return undefined;
+    }
+
+    const database = getStringProperty(optionsExpression, "database");
+
+    // Codegen reads the schema without running it, so a name it cannot read would be taken for "no database" here
+    // while the runtime puts the table in another one: the two would disagree about where its rows live.
+    if (database === undefined && optionsExpression.getProperty("database") !== undefined) {
+        throw diagnosticAt(
+            optionsExpression,
+            "global_database_name_invalid: `.global({ database })` takes a string literal, because codegen reads the schema without running it; spell the database name out (a name held in a variable cannot be tied to a binding).",
+        );
+    }
+
+    return database;
 };
 
 /** Accumulator the builder-chain walk mutates as it unwinds a `defineTable(...)` chain. */

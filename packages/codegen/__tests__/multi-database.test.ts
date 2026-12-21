@@ -84,6 +84,12 @@ describe("multi-database fixture", () => {
         expect(app.indexOf("options.syncGlobals = refuseGlobalPlane")).toBeGreaterThan(app.indexOf("options.syncGlobals = buildGlobalCdcSync("));
     });
 
+    it("tells each database's writer which database it holds, or the named one would provision the default's tables", () => {
+        expect.assertions(1);
+
+        expect(generated.app).toMatch(/return createD1CtxDb\(\{\s+database: databaseName,/u);
+    });
+
     it("refuses two names that resolve to one binding, and a changelog the named database does not have", () => {
         expect.assertions(2);
 

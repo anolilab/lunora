@@ -41,7 +41,8 @@ const describeFinding = (finding: SchemaFinding): string => {
 const authTableOwnership = (options: LunoraAuthOptions, schema: AuthOwnershipSchema): AuthTableOwnership => {
     const expected = getExpectedSchema(resolveAuthOptions(options));
     const declared = Object.entries(schema.tables)
-        .filter(([, table]) => table.shardMode?.kind === "global" && table.shardMode.backend !== "hyperdrive")
+        // The default database only: the auth tables stay there, so a same-named table of a named database is not auth's.
+        .filter(([, table]) => table.shardMode?.kind === "global" && table.shardMode.backend !== "hyperdrive" && table.shardMode.database === undefined)
         .map(([name, table]) => {
             return {
                 columns: [...FRAMEWORK_COLUMNS, ...Object.keys(table.shape)].map((column) => {

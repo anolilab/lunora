@@ -153,6 +153,22 @@ describe("a d1 writer over one of several global databases", () => {
         expect(page[0]).toMatchObject({ _id: "u1", trail: { _id: "t1", note: "from the audit database" } });
     });
 
+    it("refuses a relation count across databases, which one SQL statement cannot make", async () => {
+        expect.assertions(1);
+
+        const schemaWithMany: SchemaLike = {
+            tables: {
+                ...schema.tables,
+                users: { ...schema.tables["users"]!, relationMap: { trails: { field: "userId", kind: "many", references: "_id", table: "audit_log" } } },
+            },
+        };
+        const writer = createD1ContextDatabase({ exec: primary.exec, schema: schemaWithMany });
+
+        await writer.insert("users", { _id: "u1", name: "ada" }, { allowExplicitId: true });
+
+        await expect(writer.findMany("users", { with: { _count: { trails: true } } })).rejects.toMatchObject({ code: "CROSS_DATABASE_UNSUPPORTED" });
+    });
+
     it("refuses to load a relation into a sibling database when no reader is wired", async () => {
         expect.assertions(1);
 

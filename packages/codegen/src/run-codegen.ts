@@ -670,7 +670,7 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
     assertRlsPoliciesMatchSchema(schema, rlsMetadata);
 
     // A `.global({ database })` the runtime cannot honour: a bad name, the Hyperdrive backend, an `onDelete` across databases.
-    assertGlobalDatabases(schema);
+    assertGlobalDatabases(schema, readPackageDependencies(options.projectRoot)?.has("@lunora/auth") ?? false);
 
     // A webhook export sink filtering on a table the schema lacks acknowledges every batch and moves its cursor past unsent rows.
     assertExportFilterTablesExist(schema, discoverWebhookFilterTables(project, lunoraDirectory));
