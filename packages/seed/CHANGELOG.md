@@ -1,3 +1,7 @@
+## @lunora/seed [1.0.0-alpha.285](https://github.com/anolilab/lunora/compare/@lunora/seed@1.0.0-alpha.284...@lunora/seed@1.0.0-alpha.285) (2026-12-21)
+
+- perf: load one faker locale in seed and parallelize the studio build (#2059)
+
 ## @lunora/seed [1.0.0-alpha.284](https://github.com/anolilab/lunora/compare/@lunora/seed@1.0.0-alpha.283...@lunora/seed@1.0.0-alpha.284) (2026-12-16)
 
 - feat(cli)!: add lunora pull to copy deployed shard data into dev (#1899)
