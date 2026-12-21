@@ -1,11 +1,12 @@
-import type { AlertRule, AlertsDefinition } from "@lunora/observability";
-import { appendRequestLogRows, buildRequestLogRow, defineAlerts } from "@lunora/observability";
+import type { AlertRule } from "@lunora/observability";
+import { appendRequestLogRows, buildRequestLogRow, defineAlerts, recordFunctionMetric } from "@lunora/observability";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AlertNotifyLike } from "../src/alerts-runner";
 import { ALERTS_TICK_INTERVAL_MS } from "../src/alerts-runner";
 import type { ShardDOState } from "../src/shard-do";
-import { ShardDO } from "../src/shard-do";
+import { definition, notifyFake } from "./_helpers/alerts-runner-rig";
+import DeclaredAlertsShard from "./_helpers/declared-alerts-shard";
 import createSqliteExec from "./_helpers/node-sqlite";
 
 /**
@@ -35,26 +36,7 @@ describe("alerts tier wiring on ShardDO", () => {
     let chat: ReturnType<typeof vi.fn<AlertNotifyLike["chat"]>>;
 
     /** A `ShardDO` the way the generated subclass wires it: a `defineAlerts` definition and a notify facade. */
-    class WiredShard extends ShardDO {
-        private readonly declared: AlertsDefinition;
-
-        private readonly facade: AlertNotifyLike;
-
-        public constructor(state: ShardDOState, declared: AlertsDefinition, facade: AlertNotifyLike) {
-            super(state, {});
-            this.declared = declared;
-            this.facade = facade;
-        }
-
-        // eslint-disable-next-line class-methods-use-this -- override stub; RPCs never dispatch in this test
-        public override handleRpc(): Promise<unknown> {
-            return Promise.reject(new Error("handleRpc must not run"));
-        }
-
-        public start(): Promise<void> {
-            return this.ensureShardInit();
-        }
-
+    class WiredShard extends DeclaredAlertsShard {
         /** What the dispatch path does after a handler returns. */
         public dispatched(errorMessage?: string): void {
             const metrics = (this as unknown as { functionMetrics: MetricsLike }).functionMetrics;
@@ -77,14 +59,6 @@ describe("alerts tier wiring on ShardDO", () => {
             for (const durationMs of durations) {
                 buffer.push({ isError: false, values: buildRequestLogRow({ durationMs, functionPath: PATH, outcome: "ok", ts: Date.now() }) });
             }
-        }
-
-        protected override alertsDefinition(): AlertsDefinition | undefined {
-            return this.declared;
-        }
-
-        protected override alertNotify(): AlertNotifyLike | undefined {
-            return this.facade;
         }
     }
 
@@ -261,5 +235,58 @@ describe("alerts tier wiring on ShardDO", () => {
 
         expect(chat).toHaveBeenCalledTimes(1);
         expect(chat.mock.calls[0]?.[0].text).toContain("Latency alert: slow");
+    });
+});
+
+describe("alerts tier on the shard alarm", () => {
+    let harness: ReturnType<typeof createSqliteExec>;
+
+    const stateOf = (): ShardDOState => {
+        return {
+            acceptWebSocket() {},
+            getWebSockets() {
+                return [];
+            },
+            storage: { sql: harness.sql as unknown as ShardDOState["storage"]["sql"] },
+        };
+    };
+
+    const alertTables = (): unknown[] => harness.raw("SELECT name FROM sqlite_master WHERE name LIKE '%lunora_alert%'");
+
+    beforeEach(() => {
+        harness = createSqliteExec();
+    });
+
+    afterEach(() => {
+        harness.close();
+    });
+
+    it("evaluates the declared rules when the alarm fires and sends the firing", async () => {
+        expect.assertions(2);
+
+        const { chat, notify } = notifyFake();
+        const shard = new DeclaredAlertsShard(stateOf(), definition([errorRate]), notify);
+
+        recordFunctionMetric(harness.sql, { calls: 20, durationMs: 5, errored: true, errors: 20, path: "posts:list", ts: Date.now() });
+        await shard.alarm();
+
+        expect(chat).toHaveBeenCalledTimes(1);
+        expect(chat.mock.calls[0]?.[0]).toMatchObject({ text: expect.stringContaining("error-spike") });
+    });
+
+    it("creates no alert table on the alarm of a shard that declares no rules", async () => {
+        expect.assertions(2);
+
+        const shard = new DeclaredAlertsShard(stateOf(), undefined, notifyFake().notify);
+
+        await shard.alarm();
+
+        expect(alertTables()).toHaveLength(0);
+
+        const declaring = new DeclaredAlertsShard(stateOf(), definition([errorRate]), notifyFake().notify);
+
+        await declaring.alarm();
+
+        expect(alertTables().length).toBeGreaterThan(0);
     });
 });

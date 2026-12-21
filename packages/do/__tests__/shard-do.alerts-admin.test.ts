@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AlertNotifyLike } from "../src/alerts-runner";
 import { ALERTS_TICK_INTERVAL_MS } from "../src/alerts-runner";
 import type { ShardDOState } from "../src/shard-do";
-import { ShardDO } from "../src/shard-do";
+import DeclaredAlertsShard from "./_helpers/declared-alerts-shard";
 import createSqliteExec from "./_helpers/node-sqlite";
 
 /**
@@ -44,23 +44,15 @@ describe("alert admin RPCs", () => {
     let harness: ReturnType<typeof createSqliteExec>;
 
     /** A `ShardDO` the way the generated subclass wires it: a `defineAlerts` definition and a notify facade. */
-    class AlertingShard extends ShardDO {
+    class AlertingShard extends DeclaredAlertsShard {
         /** Every table the shard marked changed, which is what wakes a live admin subscription. */
         public readonly changed: string[] = [];
 
         /** The text of every chat message the tier sent. */
         public readonly sent: string[] = [];
 
-        private readonly declared: AlertsDefinition | undefined;
-
         public constructor(state: ShardDOState, declared: AlertsDefinition | undefined) {
-            super(state, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
-            this.declared = declared;
-        }
-
-        // eslint-disable-next-line class-methods-use-this -- override stub; RPCs never dispatch in this test
-        public override handleRpc(): Promise<unknown> {
-            return Promise.reject(new Error("handleRpc must not run"));
+            super(state, declared, undefined, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
         }
 
         /** What a metric flush does on a live shard: tells the alert tier there was activity. */
@@ -68,17 +60,9 @@ describe("alert admin RPCs", () => {
             (this as unknown as { alertsRunner: { markActive: () => void } }).alertsRunner.markActive();
         }
 
-        public start(): Promise<void> {
-            return this.ensureShardInit();
-        }
-
         protected override recordChangedTable(table: string): void {
             this.changed.push(table);
             super.recordChangedTable(table);
-        }
-
-        protected override alertsDefinition(): AlertsDefinition | undefined {
-            return this.declared;
         }
 
         protected override alertNotify(): AlertNotifyLike | undefined {
