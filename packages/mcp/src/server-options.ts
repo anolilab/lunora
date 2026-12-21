@@ -105,11 +105,14 @@ interface LunoraMcpServerOptions {
     version?: string;
 }
 
+/** What a valid set of options yields a client from: one that was handed in, or the three things one is built from. */
+type ClientSource = { client: LunoraAdminClient } | { fetch: LunoraMcpServerOptions["fetch"]; token: string; url: string };
+
 /**
- * Reject options that cannot yield an admin client, without loading the client. The HTTP handlers call it
- * when they are built, so a misconfiguration throws there and not on the first request.
+ * Reject options that cannot yield an admin client, without loading the client, and return what they yield one from. The
+ * HTTP handlers call it when they are built, so a misconfiguration throws there and not on the first request.
  */
-const assertClientOptions = (options: LunoraMcpServerOptions): void => {
+const assertClientOptions = (options: LunoraMcpServerOptions): ClientSource => {
     if (options.client !== undefined) {
         // The type already says so; this catches a JS caller or a cast, which would
         // otherwise fail on the first tool call with `listFunctions is not a function`.
@@ -119,7 +122,7 @@ const assertClientOptions = (options: LunoraMcpServerOptions): void => {
             throw new LunoraError("INTERNAL", "createLunoraMcpServer needs a LunoraAdminClient (`@lunora/client/admin`), not a plain LunoraClient.");
         }
 
-        return;
+        return { client: options.client };
     }
 
     if (options.url === undefined) {
@@ -132,35 +135,49 @@ const assertClientOptions = (options: LunoraMcpServerOptions): void => {
             "createLunoraMcpServer requires a `token` (LUNORA_ADMIN_TOKEN) alongside `url`: every tool reaches admin-gated /_lunora/admin/* routes, so an unauthenticated server can only 403. Writes stay off unless `allowWrites` is set.",
         );
     }
+
+    return { fetch: options.fetch, token: options.token, url: options.url };
 };
 
 /**
- * Build the `LunoraAdminClient` the tools dispatch against.
- *
- * Exported for the HTTP handlers, which build one client for the lifetime of
- * the handler instead of one per request: `listFunctionsCached` in `./tools`
- * keys its memo on client identity, so a fresh client per request turns every
- * tool call back into two admin round trips.
- *
- * Async because `@lunora/client/admin` is `import()`ed here, when a request needs a client, so a Worker that
- * mounts an MCP handler keeps the client out of its startup graph.
+ * `@lunora/client/admin` is `import()`ed here, when a request needs a client, so a Worker that mounts an MCP handler keeps the
+ * client out of its startup graph.
  */
-const resolveClient = async (options: LunoraMcpServerOptions): Promise<LunoraAdminClient> => {
-    assertClientOptions(options);
-
-    if (options.client !== undefined) {
-        return options.client;
+const buildClient = async (source: ClientSource): Promise<LunoraAdminClient> => {
+    if ("client" in source) {
+        return source.client;
     }
 
     const { LunoraAdminClient: AdminClient } = await import("@lunora/client/admin");
-    // `assertClientOptions` has proven both.
-    const client = new AdminClient({ fetch: options.fetch, url: options.url as string });
+    const client = new AdminClient({ fetch: source.fetch, url: source.url });
 
     // The operator's static admin credential: it has no user behind it, so the identity is named for the credential holder.
-    client.setAuthToken(options.token as string, "mcp-admin");
+    client.setAuthToken(source.token, "mcp-admin");
 
     return client;
 };
 
+/**
+ * Build the `LunoraAdminClient` the tools dispatch against, once per call. For a client that outlives one request use
+ * {@link lazyClient}: `listFunctionsCached` in `./tools` keys its memo on client identity, so a fresh client per request
+ * turns every tool call back into two admin round trips.
+ */
+const resolveClient = async (options: LunoraMcpServerOptions): Promise<LunoraAdminClient> => buildClient(assertClientOptions(options));
+
+/**
+ * The options are checked now, so a misconfiguration throws when the handler is built, and the client is built on the first
+ * call and shared by every later one. The promise is what is kept, so two first requests share one client.
+ */
+const lazyClient = (options: LunoraMcpServerOptions): (() => Promise<LunoraAdminClient>) => {
+    const source = assertClientOptions(options);
+    let client: Promise<LunoraAdminClient> | undefined;
+
+    return () => {
+        client ??= buildClient(source);
+
+        return client;
+    };
+};
+
 export type { LunoraMcpServerOptions };
-export { assertClientOptions, resolveClient };
+export { assertClientOptions, lazyClient, resolveClient };

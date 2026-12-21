@@ -20,6 +20,6 @@ export type {
     ToolHandler,
 } from "../paid";
 export { createPaidMcpServer } from "../paid";
-export type { ToolDefinition, ToolInputSchema, ToolResult } from "../tools";
+export type { CallToolOptions, ToolDefinition, ToolGates, ToolInputSchema, ToolResult } from "../tools";
 export { callTool, OBSERVABILITY_TOOL_DEFINITIONS, READ_ONLY_TOOL_DEFINITIONS, toolDefinitions, WRITE_TOOL_DEFINITIONS } from "../tools";
 export type { HumanApproval } from "../write-confirmation";

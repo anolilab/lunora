@@ -65,6 +65,6 @@ export { createPaidMcpServer } from "./paid";
 export type { LunoraMcpServerOptions } from "./server";
 export { createLunoraMcpServer } from "./server";
 export { default as connectStdio } from "./stdio";
-export type { ToolDefinition, ToolInputSchema, ToolOutputSchema, ToolResult } from "./tools";
+export type { CallToolOptions, ToolDefinition, ToolGates, ToolInputSchema, ToolOutputSchema, ToolResult } from "./tools";
 export { callTool, OBSERVABILITY_TOOL_DEFINITIONS, READ_ONLY_TOOL_DEFINITIONS, toolDefinitions, WRITE_TOOL_DEFINITIONS } from "./tools";
 export type { HumanApproval } from "./write-confirmation";

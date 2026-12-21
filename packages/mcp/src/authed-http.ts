@@ -82,7 +82,7 @@ import { isAgentToolName } from "./agent-tools";
 import type { McpFetchHandler } from "./serve-stateless";
 import { readScreenedBody, serveStateless } from "./serve-stateless";
 import type { LunoraMcpServerOptions } from "./server-options";
-import { assertClientOptions, resolveClient } from "./server-options";
+import { lazyClient, resolveClient } from "./server-options";
 import callToolName from "./tool-call";
 import { SCOPED_GATES, scopeForTool, WRITE_TOOL_NAMES } from "./tools";
 
@@ -264,12 +264,8 @@ const createAuthedMcpFetchHandler = (options: AuthedMcpFetchHandlerOptions): Mcp
     }
 
     // A static `server` is checked now, so a misconfiguration throws when the handler is built; its client is built on the
-    // first request, since `resolveClient` loads `@lunora/client/admin`, which a Worker keeps out of its startup graph.
-    if (typeof options.server !== "function") {
-        assertClientOptions(options.server);
-    }
-
-    let sharedClient: Promise<LunoraAdminClient> | undefined;
+    // first request, since that loads `@lunora/client/admin`, which a Worker keeps out of its startup graph.
+    const staticClient = typeof options.server === "function" ? undefined : lazyClient(options.server);
 
     // The `(claims) => …` form yields url/token/fetch per request; reuse one client per
     // distinct triple so the function-list memo in `./tools` (keyed by client) can hit.
@@ -303,17 +299,12 @@ const createAuthedMcpFetchHandler = (options: AuthedMcpFetchHandlerOptions): Mcp
         return client;
     };
 
+    const clientOf = (base: LunoraMcpServerOptions): Promise<LunoraAdminClient> => (staticClient === undefined ? clientFor(base) : staticClient());
+
     return options.protect(async (request: Request, claims: McpAccessTokenClaims): Promise<Response> => {
         const scopes = mcpTokenScopes(claims);
         const { server } = options;
-        let base: LunoraMcpServerOptions;
-
-        if (typeof server === "function") {
-            base = await server(claims);
-        } else {
-            sharedClient ??= resolveClient(server);
-            base = { ...server, client: await sharedClient };
-        }
+        const base: LunoraMcpServerOptions = typeof server === "function" ? await server(claims) : server;
 
         let parsedBody: unknown;
 
@@ -342,7 +333,7 @@ const createAuthedMcpFetchHandler = (options: AuthedMcpFetchHandlerOptions): Mcp
         }
 
         // Resolved after the step-up screen so a misconfigured `server` still fails where it did.
-        const resolved = withTokenScopes(typeof options.server === "function" ? { ...base, client: await clientFor(base) } : base, scopes);
+        const resolved = withTokenScopes({ ...base, client: await clientOf(base) }, scopes);
 
         // `import()`ed here, not at module scope: see `createMcpFetchHandler`.
         const { createLunoraMcpServer } = await import("./server");
