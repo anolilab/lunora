@@ -15,6 +15,7 @@ const inferred = (services: ServiceBindingIR[] | undefined): InferredBindings =>
         agents: [],
         containers: [],
         durableObjects: [{ binding: "SHARD", className: "ShardDO" }],
+        namedD1Databases: [],
         needsD1: false,
         queues: [],
         services,

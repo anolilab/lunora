@@ -24,6 +24,7 @@ import { readJsonSync } from "@visulima/fs";
 import celldBindingId from "../celld/celld-binding-id";
 import type { ExportedClasses, InferredAgent, InferredBindings, InferredContainer, InferredWorkflow } from "../infer-bindings";
 import { applyModify } from "../jsonc-edit";
+import { globalDatabaseBinding } from "../schema-info";
 import type { DurableObjectSpec, GeneratedClassModule } from "../worker-entry";
 import bindingNameOwner from "./binding-name-owner";
 import type { Manifest } from "./lunora-manifest";
@@ -253,17 +254,30 @@ const placeholderWarnings = (added: ReadonlyArray<string>, target: string | unde
  * and a later switch to Cloudflare must find a placeholder, not a fake id. celld
  * derives the database's identity from the placeholder when it projects the config.
  */
-const reconcileD1 = (text: string, parsed: WranglerShape): ReconcileStep => {
+const reconcileD1 = (text: string, parsed: WranglerShape, namedDatabases: ReadonlyArray<string>): ReconcileStep => {
     const d1Bindings = parsed.d1_databases ?? [];
+    const projectName = typeof parsed.name === "string" && parsed.name.length > 0 ? parsed.name : "lunora";
+    // The default database's `DB`, then one `DB_<NAME>` per named database. A binding already there is left alone, so a
+    // project that points it at a real database keeps it; each one gets a placeholder id the deploy step replaces.
+    const wanted = [
+        { binding: "DB", database_name: projectName },
+        ...namedDatabases.map((database) => {
+            return { binding: globalDatabaseBinding(database), database_name: `${projectName}-${database}` };
+        }),
+    ].filter((entry) => !d1Bindings.some((binding) => binding.binding === entry.binding));
 
-    if (d1Bindings.some((binding) => binding.binding === "DB")) {
+    if (wanted.length === 0) {
         return { added: [], text };
     }
 
-    const databaseName = typeof parsed.name === "string" && parsed.name.length > 0 ? parsed.name : "lunora";
-    const nextD1 = [...d1Bindings, { binding: "DB", database_id: D1_PLACEHOLDER_ID, database_name: databaseName }];
+    const nextD1 = [
+        ...d1Bindings,
+        ...wanted.map((entry) => {
+            return { ...entry, database_id: D1_PLACEHOLDER_ID };
+        }),
+    ];
 
-    return { added: ["DB (D1)"], text: applyModify(text, ["d1_databases"], nextD1) };
+    return { added: wanted.map((entry) => `${entry.binding} (D1)`), text: applyModify(text, ["d1_databases"], nextD1) };
 };
 
 /**
@@ -994,7 +1008,7 @@ const planWranglerBindings = (
     // un-mintable remote resource.
     const pipeline: ReadonlyArray<{ enabled: boolean; run: (text: string) => ReconcileStep }> = [
         { enabled: true, run: (text) => reconcileDurableObjects(text, parsed, requiredDurableObjects) },
-        { enabled: inferred.needsD1, run: (text) => reconcileD1(text, parsed) },
+        { enabled: inferred.needsD1 || inferred.namedD1Databases.length > 0, run: (text) => reconcileD1(text, parsed, inferred.namedD1Databases) },
         { enabled: inferred.usesKv, run: (text) => reconcileKv(text, parsed, inferred.jurisdiction, target) },
         { enabled: inferred.usesHyperdrive, run: (text) => reconcileHyperdrive(text, parsed, target) },
         { enabled: inferred.usesArtifacts, run: (text) => reconcileArtifacts(text, parsed, inferred.jurisdiction, target) },

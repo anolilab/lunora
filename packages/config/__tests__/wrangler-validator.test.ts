@@ -471,6 +471,35 @@ describe("wrangler-validator", () => {
             expect(report.errors.some((line) => line.includes("d1_databases"))).toBe(true);
         });
 
+        it("names every named global database whose D1 binding is missing", () => {
+            expect.assertions(4);
+
+            const wrangler: WranglerConfig = {
+                compatibility_date: REQUIRED_COMPATIBILITY_DATE,
+                compatibility_flags: [REQUIRED_FLAG],
+                d1_databases: [
+                    { binding: "DB", database_id: "id-default", database_name: "app" },
+                    { binding: "DB_AUDIT", database_id: "id-audit", database_name: "app-audit" },
+                ],
+                durable_objects: { bindings: [{ class_name: "ShardDO", name: "SHARD" }] },
+            };
+
+            const present = validateWranglerConfig(wrangler, { hasD1GlobalTable: true, hasHyperdriveGlobalTable: false, namedD1Databases: ["audit"] });
+            const missing = validateWranglerConfig(wrangler, {
+                hasD1GlobalTable: true,
+                hasHyperdriveGlobalTable: false,
+                namedD1Databases: ["audit", "billing"],
+            });
+
+            expect(present.errors.some((line) => line.includes("DB_AUDIT"))).toBe(false);
+            expect(missing.errors.some((line) => line.includes('"DB_BILLING"'))).toBe(true);
+            expect(missing.errors.some((line) => line.includes('"DB_AUDIT"'))).toBe(false);
+            // An app that names no database is not asked for one.
+            expect(
+                validateWranglerConfig(wrangler, { hasD1GlobalTable: true, hasHyperdriveGlobalTable: false }).errors.some((line) => line.includes("DB_")),
+            ).toBe(false);
+        });
+
         it("requires a matching vectorize binding for each declared vector index", () => {
             expect.assertions(2);
 

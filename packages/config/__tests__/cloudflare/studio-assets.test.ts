@@ -19,6 +19,7 @@ const inferred = (): InferredBindings =>
         agents: [],
         containers: [],
         durableObjects: [{ binding: "SHARD", className: "ShardDO" }],
+        namedD1Databases: [],
         queues: [],
         services: [],
         signals: [],

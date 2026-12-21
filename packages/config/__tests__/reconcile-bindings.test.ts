@@ -20,6 +20,7 @@ const baseInferred = (overrides: Partial<InferredBindings> = {}): InferredBindin
         agents: [],
         containers: [],
         durableObjects: [SHARD],
+        namedD1Databases: [],
         needsD1: false,
         queues: [],
         services: [],
@@ -564,6 +565,20 @@ describe("reconcileWranglerBindings", () => {
         expect(result.added).toContain("DB (D1)");
         expect(readConfig().d1_databases[0].binding).toBe("DB");
         expect(result.warnings.join(" ")).toMatch(/placeholder database_id/u);
+    });
+
+    it("adds one placeholder binding per named global database beside DB, and leaves a binding that is already there", () => {
+        expect.assertions(4);
+
+        const first = reconcileWranglerBindings(root, baseInferred({ namedD1Databases: ["audit", "billing"], needsD1: true }));
+
+        expect(first.added).toStrictEqual(expect.arrayContaining(["DB (D1)", "DB_AUDIT (D1)", "DB_BILLING (D1)"]));
+        expect(readConfig().d1_databases.map((entry: { binding: string }) => entry.binding)).toStrictEqual(["DB", "DB_AUDIT", "DB_BILLING"]);
+
+        const second = reconcileWranglerBindings(root, baseInferred({ namedD1Databases: ["audit", "billing"], needsD1: true }));
+
+        expect(second.changed).toBe(false);
+        expect(readConfig().d1_databases).toHaveLength(3);
     });
 
     it("writes the placeholder D1 id on celld, which projects it onto the database name, and does not warn", () => {
