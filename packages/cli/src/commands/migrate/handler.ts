@@ -33,7 +33,8 @@ import { randomUUID } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 
-import { discoverMigrations, discoverSchema, readPackageDependencies } from "@lunora/codegen";
+import type { SchemaIR } from "@lunora/codegen";
+import { discoverMigrations, discoverSchema, namedGlobalDatabases, readPackageDependencies } from "@lunora/codegen";
 import { isInteractive, promptSelect, promptText } from "@lunora/config/cli";
 import { LunoraError } from "@lunora/errors";
 import { join } from "@visulima/path";
@@ -130,12 +131,25 @@ const loadSnapshot = (path: string): SchemaSnapshot | undefined => {
     }
 };
 
+/**
+ * A named database has no migration files yet, so none is generated for it. The writer still creates its tables when it
+ * first runs, and this says so on every run rather than only when something would have changed.
+ */
+const warnSkippedDatabases = (logger: Logger, schemaIr: SchemaIR): void => {
+    for (const database of namedGlobalDatabases(schemaIr.tables)) {
+        logger.warn(
+            `skipping the .global() database "${database}": migrate generate covers the default database only, and the tables of "${database}" are created by the runtime on first use`,
+        );
+    }
+};
+
 /** The diff, the migration file and the snapshot update; runs holding the generate lock. */
 const generateMigration = (options: MigrateGenerateCommandOptions, cwd: string, schemaPath: string): MigrateGenerateCommandResult => {
     // Parse the current schema with ts-morph (reusing the codegen discoverer).
     const project = new Project({ skipAddingFilesFromTsConfig: true });
     const schemaIr = discoverSchema(project, schemaPath);
     const nextSnapshot = schemaIrToSnapshot(schemaIr);
+    warnSkippedDatabases(options.logger, schemaIr);
 
     const migrationsDirectory = join(cwd, "lunora", "migrations");
     const snapshotPath = join(migrationsDirectory, SNAPSHOT_FILENAME);
