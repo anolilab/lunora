@@ -160,13 +160,78 @@ describe.each(routes)("global table renames (%s)", (_route, makeHarness) => {
         await expect(old.get("notes", id)).resolves.toMatchObject({ body: "kept" });
     });
 
-    it("refuses a table rename when both tables exist, and moves nothing", async () => {
+    it("refuses a table rename when both tables hold rows, and moves nothing", async () => {
+        expect.assertions(3);
+
+        await open(before).insert("notes", { body: "kept", score: 1 });
+        await open(afterUndeclared).insert("memos", { score: 2, text: "also kept" });
+
+        await expect(open(afterTable).findMany("memos", { limit: 1 })).rejects.toThrow(/both "notes" and "memos" and both have rows/u);
+        await expect(names("table")).resolves.toStrictEqual(["memos", "notes"]);
+        await expect(harness.exec.all(`SELECT 1 FROM "notes"`, [])).resolves.toHaveLength(1);
+    });
+
+    it("drops the empty new table an old-code isolate left beside the populated old one, then renames it", async () => {
+        expect.assertions(4);
+
+        const id = await open(before).insert("notes", { body: "kept", score: 1 });
+
+        // The state a rollout overlap leaves: the new name exists but nothing was ever written to it.
+        await open(afterUndeclared).findMany("memos", { limit: 1 });
+
+        await expect(open(afterTable).get("memos", id)).resolves.toMatchObject({ score: 1, text: "kept" });
+        await expect(names("table")).resolves.toStrictEqual(["memos"]);
+        await expect(names("index")).resolves.toStrictEqual(expect.arrayContaining(["memos__by_creation", "memos_by_text"]));
+        await expect(names("index")).resolves.not.toStrictEqual(expect.arrayContaining([expect.stringMatching(/^notes_/u)]));
+    });
+
+    it("drops the empty old table an old-code isolate recreated and keeps the populated new one", async () => {
+        expect.assertions(4);
+
+        const id = await open(before).insert("notes", { body: "moved", score: 1 });
+        const renamed = open(afterTable);
+
+        await expect(renamed.get("memos", id)).resolves.toMatchObject({ text: "moved" });
+
+        // An isolate still on the old release provisions the name it knows, empty.
+        await open(before).findMany("notes", { limit: 1 });
+
+        await expect(names("table")).resolves.toStrictEqual(["memos", "notes"]);
+
+        await expect(open(afterTable).get("memos", id)).resolves.toMatchObject({ score: 1, text: "moved" });
+        await expect(names("table")).resolves.toStrictEqual(["memos"]);
+    });
+
+    it("keeps the new table when both are empty", async () => {
+        expect.assertions(2);
+
+        await open(before).findMany("notes", { limit: 1 });
+        await open(afterUndeclared).findMany("memos", { limit: 1 });
+
+        await expect(open(afterTable).findMany("memos", { limit: 1 })).resolves.toHaveProperty("page.length", 0);
+        await expect(names("table")).resolves.toStrictEqual(["memos"]);
+    });
+
+    it("refuses, naming the empty table, when the database will not drop it", async () => {
         expect.assertions(2);
 
         await open(before).insert("notes", { body: "kept", score: 1 });
         await open(afterUndeclared).findMany("memos", { limit: 1 });
 
-        await expect(open(afterTable).findMany("memos", { limit: 1 })).rejects.toThrow(/both "notes" and "memos"/u);
+        const stubborn = createSqlCtxDb({
+            clock: () => 1,
+            dialect,
+            exec: {
+                ...harness.exec,
+                run: (query, parameters) =>
+                    query.startsWith("DROP TABLE") ? Promise.reject(new Error("FOREIGN KEY constraint failed")) : harness.exec.run(query, parameters),
+            },
+            schema: afterTable,
+        });
+
+        await expect(stubborn.findMany("memos", { limit: 1 })).rejects.toThrow(
+            /"memos" is empty, but it could not be dropped \(FOREIGN KEY constraint failed\)/u,
+        );
         await expect(names("table")).resolves.toStrictEqual(["memos", "notes"]);
     });
 
