@@ -1,3 +1,7 @@
+## @lunora/server [1.0.0-alpha.316](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.315...@lunora/server@1.0.0-alpha.316) (2026-12-21)
+
+- fix(server): stop a denied repeated patch leaving a batch half written (#2045)
+
 ## @lunora/server [1.0.0-alpha.315](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.314...@lunora/server@1.0.0-alpha.315) (2026-12-21)
 
 - fix(server): stop batch writes on policy tables paying a round trip per row (#2043)
