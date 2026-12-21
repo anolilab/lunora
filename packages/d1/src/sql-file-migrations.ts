@@ -316,12 +316,35 @@ const isAdditiveStatement = (scan: ReturnType<typeof scanStatement>): boolean =>
     return CREATE_TABLE_CODE_RE.test(scan.code);
 };
 
+/** A `RENAME` statement: of a column (`table`, `from`, `to`) or of a table (`from`, `to`). */
+type RenameStatement = { from: string; kind: "column"; table: string; to: string } | { from: string; kind: "table"; to: string };
+
+const renameOf = (statementText: string): RenameStatement | undefined => {
+    const body = bodyOf(statementText);
+    const column = RENAME_COLUMN_RE.exec(body);
+
+    if (column !== null) {
+        return { from: unquoteIdentifier(column[2] ?? ""), kind: "column", table: unquoteIdentifier(column[1] ?? ""), to: unquoteIdentifier(column[3] ?? "") };
+    }
+
+    const renamed = RENAME_TABLE_RE.exec(body);
+
+    return renamed === null ? undefined : { from: unquoteIdentifier(renamed[1] ?? ""), kind: "table", to: unquoteIdentifier(renamed[2] ?? "") };
+};
+
 /** Records the table a statement creates, drops or renames, so a later ADD COLUMN on it is not skipped from a stale catalog. */
 const rememberChangedTable = (statementText: string, changed: Set<string>): void => {
     const table = changedTable(statementText);
 
     if (table !== undefined) {
         changed.add(foldIdentifier(table));
+    }
+
+    // A table rename also creates the destination name, which no catalog read from before the file ran can vouch for.
+    const rename = renameOf(statementText);
+
+    if (rename?.kind === "table") {
+        changed.add(foldIdentifier(rename.to));
     }
 };
 
@@ -388,22 +411,6 @@ const tableExists = async (client: D1Client, table: string): Promise<boolean> =>
     return rows.length > 0;
 };
 
-/** A `RENAME` statement: of a column (`table`, `from`, `to`) or of a table (`from`, `to`). */
-type RenameStatement = { from: string; kind: "column"; table: string; to: string } | { from: string; kind: "table"; to: string };
-
-const renameOf = (statementText: string): RenameStatement | undefined => {
-    const body = bodyOf(statementText);
-    const column = RENAME_COLUMN_RE.exec(body);
-
-    if (column !== null) {
-        return { from: unquoteIdentifier(column[2] ?? ""), kind: "column", table: unquoteIdentifier(column[1] ?? ""), to: unquoteIdentifier(column[3] ?? "") };
-    }
-
-    const renamed = RENAME_TABLE_RE.exec(body);
-
-    return renamed === null ? undefined : { from: unquoteIdentifier(renamed[1] ?? ""), kind: "table", to: unquoteIdentifier(renamed[2] ?? "") };
-};
-
 /** The tables whose catalog entry a rename's "already done" read depends on. */
 const renameTables = (rename: RenameStatement): string[] => (rename.kind === "column" ? [rename.table] : [rename.from, rename.to]);
 
@@ -426,7 +433,13 @@ const isRenameAlreadyDone = async (client: D1Client, rename: RenameStatement): P
  * run's column change says otherwise. A rename reads the catalog only for the tables it names, so a change to an unrelated
  * table earlier in the file does not make it run again against a column that is already gone.
  */
-const isAlreadyPresent = async (client: D1Client, statementText: string, changed: ReadonlySet<string>, prior: RunSchema): Promise<boolean> => {
+const isAlreadyPresent = async (
+    client: D1Client,
+    statementText: string,
+    changed: ReadonlySet<string>,
+    prior: RunSchema,
+    addedTables: ReadonlySet<string>,
+): Promise<boolean> => {
     const added = addedColumn(statementText);
 
     if (added === undefined) {
@@ -436,7 +449,14 @@ const isAlreadyPresent = async (client: D1Client, statementText: string, changed
             return false;
         }
 
-        const stale = renameTables(rename).some((table) => changed.has(foldIdentifier(table)) || prior.stale.has(foldIdentifier(table)));
+        // A column this run adds also changes what a rename of that table finds, and the batch has not run yet.
+        const stale = renameTables(rename).some(
+            (table) =>
+                changed.has(foldIdentifier(table)) ||
+                prior.stale.has(foldIdentifier(table)) ||
+                addedTables.has(foldIdentifier(table)) ||
+                prior.present.has(foldIdentifier(table)),
+        );
 
         return !stale && (await isRenameAlreadyDone(client, rename));
     }
@@ -527,6 +547,8 @@ const planPendingFile = async (
     const skipped: string[] = [];
     // Tables an earlier statement of this file has created, dropped or renamed: the catalog read is stale for them.
     const changed = new Set<string>();
+    // Tables an earlier statement of this file adds a column to, and will therefore have added by the time a rename runs.
+    const added = new Set<string>();
     // The same tables, leaving out a column drop, which the run's schema follows column by column.
     const tableWide = new Set<string>();
     const observed: PresenceChange[] = [];
@@ -561,7 +583,7 @@ const planPendingFile = async (
         // `ADD COLUMN` has no `IF NOT EXISTS`, and the worker adds a `.global()` column itself the first time it
         // touches the table. Running the statement anyway would fail on the duplicate and roll the whole file back.
         // eslint-disable-next-line no-await-in-loop -- statements are checked in file order, one catalog read each
-        const alreadyDone = await isAlreadyPresent(client, statementText, changed, prior);
+        const alreadyDone = await isAlreadyPresent(client, statementText, changed, prior, added);
 
         // A rename that is already done changed nothing, so it leaves the catalog the next statement reads current; a skipped
         // ADD COLUMN still records its column as present.
@@ -577,6 +599,12 @@ const planPendingFile = async (
         runs.push(...runsOf(statementText, schema));
         replayUnsafe ||= replaysData(statementText, isDestructive);
         rememberChangedTable(statementText, changed);
+
+        const addition = addedColumn(statementText);
+
+        if (addition !== undefined) {
+            added.add(foldIdentifier(addition.table));
+        }
     }
 
     carryInto(prior, observed, tableWide);
