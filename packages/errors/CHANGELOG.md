@@ -1,3 +1,7 @@
+## @lunora/errors [1.0.0-alpha.114](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.113...@lunora/errors@1.0.0-alpha.114) (2026-12-21)
+
+- fix(do)!: give a refused socket frame its own TOO_MANY_FRAMES code (#2044)
+
 ## @lunora/errors [1.0.0-alpha.113](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.112...@lunora/errors@1.0.0-alpha.113) (2026-12-21)
 
 - fix(codegen, server)!: refuse an rls policy for an undeclared table (#2036)

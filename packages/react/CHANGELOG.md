@@ -1,3 +1,7 @@
+## @lunora/react [1.0.0-alpha.322](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.321...@lunora/react@1.0.0-alpha.322) (2026-12-21)
+
+- fix(do)!: give a refused socket frame its own TOO_MANY_FRAMES code (#2044)
+
 ## @lunora/react [1.0.0-alpha.321](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.320...@lunora/react@1.0.0-alpha.321) (2026-12-21)
 
 - fix(react): read keepWarmMs at attach, add source to useSubscription, one args resolution per mirror (#2026)

@@ -1,3 +1,7 @@
+## @lunora/do [1.0.0-alpha.338](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.337...@lunora/do@1.0.0-alpha.338) (2026-12-21)
+
+- fix(do)!: give a refused socket frame its own TOO_MANY_FRAMES code (#2044)
+
 ## @lunora/do [1.0.0-alpha.337](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.336...@lunora/do@1.0.0-alpha.337) (2026-12-21)
 
 - fix(client): give a handle added to a followed live topic its window (#2033)

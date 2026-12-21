@@ -1,3 +1,7 @@
+## @lunora/cli [1.0.0-alpha.553](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.552...@lunora/cli@1.0.0-alpha.553) (2026-12-21)
+
+- fix(do)!: give a refused socket frame its own TOO_MANY_FRAMES code (#2044)
+
 ## @lunora/cli [1.0.0-alpha.552](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.551...@lunora/cli@1.0.0-alpha.552) (2026-12-21)
 
 - feat(mcp): keep the digest handshake on request and take callTool options as a bag (#2021)
