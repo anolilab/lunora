@@ -252,12 +252,6 @@ interface SyncStatus {
     synced: boolean;
 }
 
-/**
- * The codes of a write the queue drops while it hydrates: nobody awaits it, and nothing reports it again. They are held
- * for the first `onMutationSettled` listener, since the app can only register one after the client is built.
- */
-const HYDRATE_DROP_CODES = new Set(["OFFLINE_DECRYPT_FAILED", "OFFLINE_VERSION_STALE"]);
-
 /** How many hydrate drops are held for a listener that has not attached yet: a persisted store can hold far more writes than anyone lists. */
 const MAX_HELD_SETTLED = 100;
 
@@ -1372,7 +1366,10 @@ class LunoraClient {
     /** Subscribers to offline-queued mutation verdicts (see `onMutationSettled`). */
     private readonly mutationSettledListeners = new Listeners<MutationSettledEvent>();
 
-    /** Hydrate drops (see {@link HYDRATE_DROP_CODES}) that came before any listener; `undefined` once the first one has attached. */
+    /**
+     * Writes the queue dropped while it hydrated: nobody awaits them and nothing reports them again, and the app can only add a
+     * listener after the client is built. Held for the first one; `undefined` once it has attached.
+     */
     private heldSettled: MutationSettledEvent[] | undefined = [];
 
     /** The local SQLite replica; `undefined` unless `localReplica` was passed. */
@@ -1612,8 +1609,8 @@ class LunoraClient {
         }
         this.offlineQueue = new OfflineQueue(options.offlineQueue, {
             encryption: options.encryption,
-            onEvict: (entry, error) => {
-                this.emitItemSettled(entry, "rejected", error);
+            onEvict: (entry, error, droppedOnHydrate) => {
+                this.emitItemSettled(entry, "rejected", error, droppedOnHydrate);
                 // The evicted write may have been what held its shard's socket open.
                 this.releaseIdleShard(entry.shardKey);
             },
@@ -6636,7 +6633,7 @@ class LunoraClient {
      * a write settles (`enqueue`/`hydrate` guarantee it), so the `?? ""` fallback
      * is unreachable — present only to satisfy the optional queue-id type.
      */
-    private emitItemSettled(item: QueuedMutation, status: "committed" | "rejected", error?: unknown): void {
+    private emitItemSettled(item: QueuedMutation, status: "committed" | "rejected", error?: unknown, droppedOnHydrate = false): void {
         const event: MutationSettledEvent = {
             args: item.args,
             code: error === undefined ? undefined : (error as { code?: string }).code,
@@ -6648,7 +6645,7 @@ class LunoraClient {
             status,
         };
 
-        if (this.heldSettled !== undefined && HYDRATE_DROP_CODES.has(event.code ?? "")) {
+        if (this.heldSettled !== undefined && droppedOnHydrate) {
             if (this.heldSettled.length < MAX_HELD_SETTLED) {
                 this.heldSettled.push(event);
             }

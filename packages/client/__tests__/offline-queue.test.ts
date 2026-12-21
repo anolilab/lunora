@@ -54,9 +54,9 @@ describe("offlineQueue", () => {
     });
 
     it("invokes onEvict with the dropped entry and code on overflow", () => {
-        expect.assertions(4);
+        expect.assertions(5);
 
-        const onEvict = vi.fn<(entry: { functionPath: string; liveAwaiter?: boolean }, error: Error & { code?: string }) => void>();
+        const onEvict = vi.fn<(entry: { functionPath: string; liveAwaiter?: boolean }, error: Error & { code?: string }, droppedOnHydrate?: boolean) => void>();
         const queue = new OfflineQueue({ maxItems: 1 }, { onEvict });
 
         // A hydrated-style entry (no live awaiter) is evicted by a newer write.
@@ -65,11 +65,12 @@ describe("offlineQueue", () => {
 
         expect(onEvict).toHaveBeenCalledTimes(1);
 
-        const [entry, error] = onEvict.mock.calls[0]!;
+        const [entry, error, droppedOnHydrate] = onEvict.mock.calls[0]!;
 
         expect(entry.functionPath).toBe("old");
         expect(entry.liveAwaiter).toBe(false);
         expect(error.code).toBe("OFFLINE_QUEUE_OVERFLOW");
+        expect(droppedOnHydrate).toBeUndefined();
     });
 
     it("requeue restores drained items to the front in FIFO order without re-persisting", async () => {
@@ -232,7 +233,7 @@ describe("offlineQueue — persistence", () => {
     });
 
     it("hydrate reports each write dropped for a stale version once, with OFFLINE_VERSION_STALE, and keeps the rest", async () => {
-        expect.assertions(8);
+        expect.assertions(9);
 
         const persistence = createInMemoryPersistence();
 
@@ -245,6 +246,7 @@ describe("offlineQueue — persistence", () => {
                 (
                     entry: { args: Record<string, unknown>; clientId?: string; functionPath: string; id?: string; liveAwaiter?: boolean; shardKey?: string },
                     error: Error & { code?: string },
+                    droppedOnHydrate?: boolean,
                 ) => void
             >();
         const queue = new OfflineQueue({}, { onEvict, persistence, version: "v2" });
@@ -252,6 +254,7 @@ describe("offlineQueue — persistence", () => {
         await queue.hydrate();
 
         expect(onEvict.mock.calls.map(([entry]) => entry.id)).toStrictEqual(["1", "2"]);
+        expect(onEvict.mock.calls.map((call) => call[2])).toStrictEqual([true, true]);
         expect(onEvict.mock.calls.map(([, error]) => error.code)).toStrictEqual(["OFFLINE_VERSION_STALE", "OFFLINE_VERSION_STALE"]);
         expect(onEvict.mock.calls[0]?.[0]).toMatchObject({ args: { n: 1 }, clientId: "c1", functionPath: "a:one", shardKey: "s1" });
         expect(onEvict.mock.calls[0]?.[0].liveAwaiter).toBeUndefined();
