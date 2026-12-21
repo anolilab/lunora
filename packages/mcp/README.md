@@ -116,8 +116,9 @@ value, and when anything was cut the prompt says `PARTIAL VIEW` and that the wri
 runs with the full arguments.
 
 Elicitation changes how an allowed write is **confirmed**, never what is allowed:
-`allowWrites`, the token scopes and the function allowlist run first. Pass
-`elicitWrites: false` to `connectStdio` to keep the digest handshake on stdio. A
+`allowWrites`, the token scopes and the function allowlist run first. To keep the digest handshake on a stdio
+server, set `LUNORA_MCP_DIGEST_WRITES=1` for `lunora-mcp`, pass `--digest-writes` to `lunora mcp serve`, or pass
+`elicitWrites: false` to `connectStdio`, `connectLocalStdio` or `connectFunctionStdio`. A
 session transport you wire yourself (`createLunoraMcpServer` plus your own
 transport) opts in with `elicitWrites: true`. The stateless HTTP handlers
 (`createMcpFetchHandler` and `createAuthedMcpFetchHandler`, including through the

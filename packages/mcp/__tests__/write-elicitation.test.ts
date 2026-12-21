@@ -68,7 +68,7 @@ describe("a write confirmed by asking the person (callTool)", () => {
 
         const mock = mockClient();
         const approve = vi.fn<() => Promise<"accept">>(async () => "accept");
-        const result = await callTool(mock.client, "lunora_run_mutation", SEND, true, false, false, approve);
+        const result = await callTool(mock.client, "lunora_run_mutation", SEND, { allowWrites: true, approve });
 
         expect(result.isError).toBeUndefined();
         expect(textOf(result)).not.toContain("actionDigest");
@@ -81,7 +81,7 @@ describe("a write confirmed by asking the person (callTool)", () => {
         expect.assertions(4);
 
         const mock = mockClient();
-        const result = await callTool(mock.client, "lunora_run_mutation", SEND, true, false, false, async () => "decline");
+        const result = await callTool(mock.client, "lunora_run_mutation", SEND, { allowWrites: true, approve: async () => "decline" });
 
         expect(result.isError).toBe(true);
         expect(result.structuredContent).toMatchObject({ code: "WRITE_DECLINED" });
@@ -93,7 +93,7 @@ describe("a write confirmed by asking the person (callTool)", () => {
         expect.assertions(3);
 
         const mock = mockClient();
-        const result = await callTool(mock.client, "lunora_run_action", { functionPath: "mail:send" }, true, false, false, async () => "cancel");
+        const result = await callTool(mock.client, "lunora_run_action", { functionPath: "mail:send" }, { allowWrites: true, approve: async () => "cancel" });
 
         expect(result.isError).toBe(true);
         expect(result.structuredContent).toMatchObject({ code: "WRITE_CANCELLED" });
@@ -104,7 +104,10 @@ describe("a write confirmed by asking the person (callTool)", () => {
         expect.assertions(4);
 
         const mock = mockClient();
-        const result = await callTool(mock.client, "lunora_run_mutation", SEND, true, false, false, () => Promise.reject(new Error("request timed out")));
+        const result = await callTool(mock.client, "lunora_run_mutation", SEND, {
+            allowWrites: true,
+            approve: () => Promise.reject(new Error("request timed out")),
+        });
 
         expect(result.isError).toBe(true);
         expect(result.structuredContent).toMatchObject({ code: "CONFIRMATION_UNAVAILABLE" });
@@ -116,9 +119,9 @@ describe("a write confirmed by asking the person (callTool)", () => {
         expect.assertions(4);
 
         const mock = mockClient();
-        const proposal = JSON.parse(textOf(await callTool(mock.client, "lunora_run_mutation", SEND, true))) as { actionDigest: string };
+        const proposal = JSON.parse(textOf(await callTool(mock.client, "lunora_run_mutation", SEND, { allowWrites: true }))) as { actionDigest: string };
         const withDigest = { ...SEND, actionDigest: proposal.actionDigest, confirmed: true };
-        const declined = await callTool(mock.client, "lunora_run_mutation", withDigest, true, false, false, async () => "decline");
+        const declined = await callTool(mock.client, "lunora_run_mutation", withDigest, { allowWrites: true, approve: async () => "decline" });
 
         expect(declined.structuredContent).toMatchObject({ code: "WRITE_DECLINED" });
         expect(mock.mutation).not.toHaveBeenCalled();
@@ -127,10 +130,7 @@ describe("a write confirmed by asking the person (callTool)", () => {
             mock.client,
             "lunora_run_mutation",
             { ...SEND, actionDigest: "1.junk", confirmed: true },
-            true,
-            false,
-            false,
-            async () => "accept",
+            { allowWrites: true, approve: async () => "accept" },
         );
 
         expect(accepted.isError).toBeUndefined();
@@ -149,14 +149,14 @@ describe("a write confirmed by asking the person (callTool)", () => {
             return answers.shift() ?? "decline";
         };
 
-        await callTool(mock.client, "lunora_run_mutation", SEND, true, false, false, approve);
+        await callTool(mock.client, "lunora_run_mutation", SEND, { allowWrites: true, approve });
 
         const edited = { ...SEND, args: { ...SEND.args, text: "something else" } };
-        const editedResult = await callTool(mock.client, "lunora_run_mutation", edited, true, false, false, approve);
+        const editedResult = await callTool(mock.client, "lunora_run_mutation", edited, { allowWrites: true, approve });
 
         answers.push("decline");
 
-        const otherKind = await callTool(mock.client, "lunora_run_action", { functionPath: "mail:send" }, true, false, false, approve);
+        const otherKind = await callTool(mock.client, "lunora_run_action", { functionPath: "mail:send" }, { allowWrites: true, approve });
 
         expect(prompts).toHaveLength(3);
         expect(prompts[1]).toContain("something else");
@@ -173,9 +173,9 @@ describe("a write confirmed by asking the person (callTool)", () => {
         const answers: ("accept" | "decline")[] = ["accept", "decline"];
         const approve = vi.fn<() => Promise<"accept" | "decline">>(async () => answers.shift() ?? "decline");
 
-        await callTool(mock.client, "lunora_run_mutation", SEND, true, false, false, approve);
+        await callTool(mock.client, "lunora_run_mutation", SEND, { allowWrites: true, approve });
 
-        const second = await callTool(mock.client, "lunora_run_mutation", SEND, true, false, false, approve);
+        const second = await callTool(mock.client, "lunora_run_mutation", SEND, { allowWrites: true, approve });
 
         expect(approve).toHaveBeenCalledTimes(2);
         expect(second.structuredContent).toMatchObject({ code: "WRITE_DECLINED" });
@@ -189,11 +189,19 @@ describe("a write confirmed by asking the person (callTool)", () => {
         const prompts: string[] = [];
         const args = { apiKey: "sk-live-secret", to: "a@example.com" };
 
-        await callTool(mock.client, "lunora_run_action", { args, functionPath: "mail:send" }, true, false, false, async (message) => {
-            prompts.push(message);
+        await callTool(
+            mock.client,
+            "lunora_run_action",
+            { args, functionPath: "mail:send" },
+            {
+                allowWrites: true,
+                approve: async (message) => {
+                    prompts.push(message);
 
-            return "accept";
-        });
+                    return "accept";
+                },
+            },
+        );
 
         expect(prompts[0]).toContain('"mail:send"');
         expect(prompts[0]).toContain("ACTION");
@@ -207,7 +215,7 @@ describe("a write confirmed by asking the person (callTool)", () => {
 
         const mock = mockClient();
         const approve = vi.fn<() => Promise<"accept">>(async () => "accept");
-        const result = await callTool(mock.client, "lunora_run_mutation", SEND, false, false, false, approve);
+        const result = await callTool(mock.client, "lunora_run_mutation", SEND, { approve });
 
         expect(result.structuredContent).toMatchObject({ code: "FORBIDDEN" });
         expect(approve).not.toHaveBeenCalled();
@@ -219,7 +227,7 @@ describe("a write confirmed by asking the person (callTool)", () => {
 
         const mock = mockClient();
         const approve = vi.fn<() => Promise<"accept">>(async () => "accept");
-        const result = await callTool(mock.client, "lunora_run_mutation", { functionPath: "internal:wipe" }, true, false, false, approve);
+        const result = await callTool(mock.client, "lunora_run_mutation", { functionPath: "internal:wipe" }, { allowWrites: true, approve });
 
         expect(result.structuredContent).toMatchObject({ code: "NOT_FOUND" });
         expect(approve).not.toHaveBeenCalled();
@@ -231,7 +239,7 @@ describe("a write confirmed by asking the person (callTool)", () => {
 
         const mock = mockClient(null);
         const approve = vi.fn<() => Promise<"accept">>(async () => "accept");
-        const result = await callTool(mock.client, "lunora_run_mutation", SEND, true, false, false, approve);
+        const result = await callTool(mock.client, "lunora_run_mutation", SEND, { allowWrites: true, approve });
 
         expect(result.isError).toBe(true);
         expect(result.structuredContent).toMatchObject({ code: "UNAUTHORIZED" });
@@ -243,7 +251,7 @@ describe("a write confirmed by asking the person (callTool)", () => {
         expect.assertions(3);
 
         const mock = mockClient();
-        const result = await callTool(mock.client, "lunora_run_mutation", SEND, true);
+        const result = await callTool(mock.client, "lunora_run_mutation", SEND, { allowWrites: true });
 
         expect(textOf(result)).toContain("action_required");
         expect(textOf(result)).toContain("actionDigest");

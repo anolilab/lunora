@@ -11,6 +11,7 @@ import connectStdio from "./stdio";
  * - `LUNORA_MCP_ALLOW_WRITES` (optional) — set to `1`/`true`/`yes`/`on` to expose the mutation/action tools. Default: read-only (writes disabled).
  * - LUNORA_MCP_ALLOW_DATA_READS (optional) — set to `1`/`true`/`yes`/`on` to expose `lunora_find_related`. It returns RAW TABLE ROWS read through the deployment's admin writer, so RLS policies and column masks do NOT apply to what it hands the model. Separate from the observability gate on purpose: logs and rows are different data classes.
  * - LUNORA_MCP_ALLOW_OBSERVABILITY (optional) — set to `1`/`true`/`yes`/`on` to expose the five `lunora_get_*` observability tools. They are read-only, but they return production log lines, request metadata and grouped error messages — user data that lands at the model provider — so they are off by default even though every tool already holds the admin bearer.
+ * - LUNORA_MCP_DIGEST_WRITES (optional) — set to `1`/`true`/`yes`/`on` to confirm a write with the digest handshake even when the client can ask the person (MCP elicitation). Default: the person is asked whenever the client declared it can be.
  * - `LUNORA_MCP_ALLOW_AGENTS` (optional) — set to `1`/`true`/`yes`/`on` to expose the `agent_<name>` tools. Default: agent tools disabled.
  * - `LUNORA_MCP_AGENTS` (optional) — `;`-separated `name:description` pairs (e.g. `"support:Support questions;billing:Billing help"`) selecting which agents to expose.
  * - `LUNORA_MCP_AGENT_TIMEOUT_MS` (optional) — wall-clock budget a single agent tool call awaits before returning a pending result.
@@ -23,6 +24,7 @@ interface BinEnvironment {
     LUNORA_MCP_ALLOW_DATA_READS?: string;
     LUNORA_MCP_ALLOW_OBSERVABILITY?: string;
     LUNORA_MCP_ALLOW_WRITES?: string;
+    LUNORA_MCP_DIGEST_WRITES?: string;
     LUNORA_URL?: string;
 }
 
@@ -101,6 +103,8 @@ const runBin = async (environment: BinEnvironment, dependencies: RunBinDependenc
             allowWrites: isEnvEnabled(environment.LUNORA_MCP_ALLOW_WRITES),
             token,
             url,
+            // Only when asked for: an `elicitWrites: undefined` would override the stdio transport's default of asking.
+            ...(isEnvEnabled(environment.LUNORA_MCP_DIGEST_WRITES) ? { elicitWrites: false } : {}),
             ...(agentMaxWaitMs === undefined ? {} : { agentMaxWaitMs }),
         });
     } catch (error: unknown) {

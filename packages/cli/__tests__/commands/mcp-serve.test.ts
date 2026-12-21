@@ -433,6 +433,31 @@ describe("lunora mcp serve", () => {
             expect(connect.mock.calls[1]?.[0].allowWrites).toBe(true);
         });
 
+        it("keeps asking the person to approve a write unless --digest-writes is passed", async () => {
+            expect.assertions(3);
+
+            const connect = vi.fn<(options: LocalMcpServerOptions) => Promise<ClosableServer>>(selfClosingServer);
+
+            await runMcpServe({ allowWrites: true, cwd: workdir, version: "1.0.0", writeError: () => undefined }, connect);
+
+            // Not `elicitWrites: undefined`: an explicit key would override the transport's own default of asking.
+            expect(connect.mock.calls[0]?.[0]).not.toHaveProperty("elicitWrites");
+
+            await runMcpServe({ allowWrites: true, cwd: workdir, digestWrites: true, version: "1.0.0", writeError: () => undefined }, connect);
+
+            expect(connect.mock.calls[1]?.[0].elicitWrites).toBe(false);
+
+            const connectFunctions = vi.fn<(options: FunctionMcpServerOptions) => Promise<ClosableServer>>(selfClosingServer);
+
+            await runMcpServe(
+                { cwd: workdir, digestWrites: true, functions: true, url: "http://localhost:8787", version: "1.0.0", writeError: () => undefined },
+                undefined,
+                connectFunctions,
+            );
+
+            expect(connectFunctions.mock.calls[0]?.[0].elicitWrites).toBe(false);
+        });
+
         it("writes its diagnostics to the error sink, never to the MCP wire", async () => {
             expect.assertions(2);
 

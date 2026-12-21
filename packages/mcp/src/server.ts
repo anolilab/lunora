@@ -67,7 +67,7 @@ const createLunoraMcpServer = async (options: LunoraMcpServerOptions): Promise<S
                   ...(options.agentMaxWaitMs === undefined ? {} : { maxWaitMs: options.agentMaxWaitMs }),
                   ...(options.agentPollIntervalMs === undefined ? {} : { pollIntervalMs: options.agentPollIntervalMs }),
               })
-            : await callTool(client, name, input, allowWrites, allowObservability, allowDataReads, humanApprovalFor(server, extra, elicitWrites));
+            : await callTool(client, name, input, { allowWrites, allowObservability, allowDataReads, approve: humanApprovalFor(server, extra, elicitWrites) });
 
         return result;
     });

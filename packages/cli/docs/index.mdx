@@ -33,7 +33,7 @@ lunora mcp install [client…]            # wire Lunora's MCP servers into your 
             [--docs-only] [--local-only]
             [--global | --project]
 lunora mcp uninstall [client…]          # remove them again
-lunora mcp serve [--allow-writes]       # the stdio MCP server your editor spawns
+lunora mcp serve [--allow-writes] [--digest-writes]  # the stdio MCP server your editor spawns
             [--no-docs] [--url u] [--token t]
 lunora dev [--port n] [--worker-port n] # wrangler worker + studio + codegen watch
             [--inspector-port n]
@@ -2671,7 +2671,8 @@ by hand. It takes no required configuration: the dev server's URL comes from
 `.lunora/dev.json` and the admin token from `.dev.vars`, both re-read per tool
 call, so starting `lunora dev` after your editor is already open works without a restart. It
 exposes the documentation tools, `lunora_dev_status` / `lunora_dev_logs`, and the
-read-only deployment tools; `--allow-writes` adds the mutation and action tools.
+read-only deployment tools; `--allow-writes` adds the mutation and action tools. A write is confirmed by asking
+the person through the client when it can ask; `--digest-writes` keeps the digest handshake instead.
 
 ### `lunora analyze`
 

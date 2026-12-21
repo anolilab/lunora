@@ -157,7 +157,8 @@ Everything else sits behind an env gate that both hides the tool and refuses it
 at dispatch. All default to off; enable one only when the answer to "may a model
 see this?" is yes.
 
-- `LUNORA_MCP_ALLOW_WRITES` → `lunora_run_mutation`, `lunora_run_action`.
+- `LUNORA_MCP_ALLOW_WRITES` → `lunora_run_mutation`, `lunora_run_action`. A write asks the person through
+  the client when it can; `LUNORA_MCP_DIGEST_WRITES` (`--digest-writes`) keeps the digest handshake.
 - `LUNORA_MCP_ALLOW_OBSERVABILITY` → the five `lunora_get_*` tools (logs,
   issues, advisories, query insights, migration status). Read-only, but they
   return production log lines and error messages, which then reach the model

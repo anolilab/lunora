@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { BinError, runBin } from "../src/run-bin";
+import type { LunoraMcpServerOptions } from "../src/server";
 
 type Connect = () => Promise<undefined>;
 type WriteError = (message: string) => void;
@@ -51,6 +52,22 @@ describe("runBin", () => {
             token: "admin-token",
             url: "https://example.workers.dev",
         });
+    });
+
+    it("keeps the digest handshake when LUNORA_MCP_DIGEST_WRITES is on, and says nothing about it otherwise", async () => {
+        expect.assertions(3);
+
+        const connect = vi.fn<(options: LunoraMcpServerOptions) => Promise<undefined>>(async () => undefined);
+        const base = { LUNORA_ADMIN_TOKEN: "admin-token", LUNORA_URL: "https://example.workers.dev" };
+
+        await runBin({ ...base, LUNORA_MCP_DIGEST_WRITES: "1" }, { connect, writeError: vi.fn<WriteError>() });
+        await runBin({ ...base, LUNORA_MCP_DIGEST_WRITES: "no" }, { connect, writeError: vi.fn<WriteError>() });
+        await runBin(base, { connect, writeError: vi.fn<WriteError>() });
+
+        expect(connect.mock.calls[0]?.[0]).toHaveProperty("elicitWrites", false);
+        // Absent, not `undefined`: an explicit key would override the stdio transport's default of asking the person.
+        expect(connect.mock.calls[1]?.[0]).not.toHaveProperty("elicitWrites");
+        expect(connect.mock.calls[2]?.[0]).not.toHaveProperty("elicitWrites");
     });
 
     // Every tool reaches admin-gated `/_lunora/admin/*` routes, so a tokenless

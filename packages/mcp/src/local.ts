@@ -208,7 +208,11 @@ const lazyDeploymentTools = (
                         return errorResult("NO_DEPLOYMENT", NO_DEPLOYMENT_MESSAGE);
                     }
 
-                    return callTool(clientFor(deployment), definition.name, input, allowWrites, hasAdminToken(deployment), false, context?.approve);
+                    return callTool(clientFor(deployment), definition.name, input, {
+                        allowWrites,
+                        allowObservability: hasAdminToken(deployment),
+                        approve: context?.approve,
+                    });
                 },
             };
         });

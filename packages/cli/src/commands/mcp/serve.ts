@@ -28,6 +28,9 @@ interface McpServeOptions {
 
     /** The project directory to serve. */
     cwd: string;
+
+    /** Confirm a write with the digest handshake even when the client can ask the person. Default: ask the person when the client can be asked. */
+    digestWrites?: boolean;
     /** Docs site origin backing the documentation tools. */
     docsUrl?: string;
 
@@ -258,6 +261,7 @@ const serveFunctions = async (options: McpServeOptions, connect: (options: Funct
     try {
         server = await connect({
             allowWrites: options.allowWrites === true,
+            ...(options.digestWrites === true ? { elicitWrites: false } : {}),
             onReloadError: reloadFailed,
             openRpcSpec: specNow,
             url: deploymentUrl,
@@ -387,6 +391,7 @@ const runMcpServe = async (
     try {
         server = await connect({
             allowWrites: options.allowWrites === true,
+            ...(options.digestWrites === true ? { elicitWrites: false } : {}),
             deployment: () => resolveDeployment(options),
             docs: options.noDocs === true ? false : { ...(options.docsUrl === undefined ? {} : { baseUrl: options.docsUrl }) },
             extraTools: devTools(options.cwd),

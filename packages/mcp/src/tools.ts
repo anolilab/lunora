@@ -535,6 +535,12 @@ const toolDefinitions = (allowWrites: boolean, allowObservability = false, allow
     return TOOL_FAMILIES.filter((family) => closedGate(family, gates) === undefined).flatMap((family) => family.definitions);
 };
 
+/** What {@link callTool} is told besides the call itself: the opt-in gates, and how a write is confirmed. */
+interface CallToolOptions extends ToolGates {
+    /** Asks the person to approve a write, and only the write family reads it. Absent, a write is confirmed by the digest handshake. */
+    approve?: HumanApproval;
+}
+
 /**
  * Dispatch a tool call against `client`: find the family that owns `name`, check
  * its gate, hand off. Unknown tools and thrown errors are returned as `isError`
@@ -545,15 +551,8 @@ const toolDefinitions = (allowWrites: boolean, allowObservability = false, allow
  * a gated tool is refused even if the client somehow names one it was never
  * shown.
  */
-const callTool = async (
-    client: LunoraAdminClient,
-    name: string,
-    input: Record<string, unknown>,
-    allowWrites = false,
-    allowObservability = false,
-    allowDataReads = false,
-    approve?: HumanApproval,
-): Promise<ToolResult> => {
+const callTool = async (client: LunoraAdminClient, name: string, input: Record<string, unknown>, options: CallToolOptions = {}): Promise<ToolResult> => {
+    const { allowDataReads = false, allowObservability = false, allowWrites = false, approve } = options;
     const family = TOOL_FAMILIES.find((candidate) => candidate.names.has(name));
 
     if (family === undefined) {
@@ -610,7 +609,7 @@ export {
     WRITE_TOOL_DEFINITIONS,
     WRITE_TOOL_NAMES,
 };
-export type { ToolGate, ToolGates };
+export type { CallToolOptions, ToolGate, ToolGates };
 
 export { OBSERVABILITY_TOOL_DEFINITIONS } from "./observability-tools";
 export { ROW_READ_TOOL_DEFINITIONS } from "./row-read-tools";

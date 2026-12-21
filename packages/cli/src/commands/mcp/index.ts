@@ -20,6 +20,7 @@ const mcpCommand: Command = {
         ["lunora mcp uninstall --print", "Show what would be removed, without removing it"],
         ["lunora mcp serve", "Run the stdio MCP server (this is what your editor spawns)"],
         ["lunora mcp serve --allow-writes", "Also expose the mutation/action tools"],
+        ["lunora mcp serve --allow-writes --digest-writes", "Confirm writes with the digest handshake instead of asking the person"],
         ["lunora mcp serve --functions --token $MY_USER_TOKEN", "Expose one tool per app function, running as that user (needs apiSpec openrpc)"],
         ["lunora mcp serve --token $LUNORA_ADMIN_TOKEN", "Expose the observability tools (logs, issues, advisories, insights, migrations) too"],
     ],
@@ -42,6 +43,12 @@ const mcpCommand: Command = {
         },
         { description: "install/uninstall: this project's config instead of the machine-wide one", name: "project", type: Boolean },
         { description: "serve: also expose the mutation/action tools (default: read-only)", name: "allow-writes", type: Boolean },
+        {
+            description:
+                "serve: confirm a write with the digest handshake even when the client can ask the person to approve it (default: ask the person whenever the client declared it can be asked)",
+            name: "digest-writes",
+            type: Boolean,
+        },
         {
             description:
                 "serve: one tool per app function, from lunora/_generated/openrpc.json, run as the bearer given by --token. Never uses the admin token. Needs apiSpec openrpc",
@@ -68,6 +75,7 @@ export { mcpCommand };
 
 export type McpOptions = CreateOptions<{
     "allow-writes": boolean | undefined;
+    "digest-writes": boolean | undefined;
     // `docs` is declared TWICE in `options` (`--docs` and `--no-docs`, each with
     // its own description); cerebro exposes both under this one positive key.
     docs: boolean | undefined;
