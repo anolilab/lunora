@@ -827,7 +827,7 @@ class OfflineQueue {
      * writes already in flight and ahead of any later one, so a stamp never lands over a newer write;
      * without one there is no chain and `task` starts at once.
      *
-     * `task` reports its own failures and never rejects: the next write waits on its result.
+     * `task` reports its own failures. Should one reject anyway, the caller sees it, and the next write still runs.
      */
     private sealed<T>(task: () => Promise<T>): Promise<T> {
         if (!this.encryption) {
@@ -841,7 +841,8 @@ class OfflineQueue {
             return task();
         })();
 
-        this.sealTurn = run;
+        // Not `run` itself: a rejected tail would reject the `await turn` of every later write before its task started.
+        this.sealTurn = run.catch(() => undefined);
 
         return run;
     }
