@@ -1,3 +1,7 @@
+## @lunora/ratelimit [1.0.0-alpha.202](https://github.com/anolilab/lunora/compare/@lunora/ratelimit@1.0.0-alpha.201...@lunora/ratelimit@1.0.0-alpha.202) (2026-12-21)
+
+- perf(ratelimit,auth): fewer store calls per consume, token budget record and audited request (#2055)
+
 ## @lunora/ratelimit [1.0.0-alpha.201](https://github.com/anolilab/lunora/compare/@lunora/ratelimit@1.0.0-alpha.200...@lunora/ratelimit@1.0.0-alpha.201) (2026-12-05)
 
 - fix: make silent failures loud across packages (#1846)

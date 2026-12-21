@@ -1,3 +1,7 @@
+## @lunora/shard-engine [1.0.0-alpha.244](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.243...@lunora/shard-engine@1.0.0-alpha.244) (2026-12-21)
+
+- perf: cut read-meter, erase, cdc-insert and masking overhead (#2054)
+
 ## @lunora/shard-engine [1.0.0-alpha.243](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.242...@lunora/shard-engine@1.0.0-alpha.243) (2026-12-21)
 
 - fix(shard-engine): carry retained changelog entries through a rename chain (#2039)

@@ -1,3 +1,7 @@
+## @lunora/auth [1.0.0-alpha.296](https://github.com/anolilab/lunora/compare/@lunora/auth@1.0.0-alpha.295...@lunora/auth@1.0.0-alpha.296) (2026-12-21)
+
+- perf(ratelimit,auth): fewer store calls per consume, token budget record and audited request (#2055)
+
 ## @lunora/auth [1.0.0-alpha.295](https://github.com/anolilab/lunora/compare/@lunora/auth@1.0.0-alpha.294...@lunora/auth@1.0.0-alpha.295) (2026-12-18)
 
 - fix(auth): stop in-flight provisioning, audit and sweep promises hanging a cancelled request's isolate (#1958)

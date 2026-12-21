@@ -1,3 +1,7 @@
+## @lunora/platform-node [1.0.0-alpha.244](https://github.com/anolilab/lunora/compare/@lunora/platform-node@1.0.0-alpha.243...@lunora/platform-node@1.0.0-alpha.244) (2026-12-21)
+
+- perf(platform): index sockets by tag on node, list only expired secrets in the sweep (#2056)
+
 ## @lunora/platform-node [1.0.0-alpha.243](https://github.com/anolilab/lunora/compare/@lunora/platform-node@1.0.0-alpha.242...@lunora/platform-node@1.0.0-alpha.243) (2026-12-20)
 
 - fix(live): stop a client choosing its replay window and fix the retained-topic replay path (#2007)

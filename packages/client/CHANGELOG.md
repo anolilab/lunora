@@ -1,3 +1,7 @@
+## @lunora/client [1.0.0-alpha.339](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.338...@lunora/client@1.0.0-alpha.339) (2026-12-21)
+
+- perf: keep snapshot row identity and fold streamed agent text in linear time (#2057)
+
 ## @lunora/client [1.0.0-alpha.338](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.337...@lunora/client@1.0.0-alpha.338) (2026-12-21)
 
 - fix(client): replay durable writes in issue order (#2052)

@@ -1,3 +1,7 @@
+## @lunora/platform [1.0.0-alpha.93](https://github.com/anolilab/lunora/compare/@lunora/platform@1.0.0-alpha.92...@lunora/platform@1.0.0-alpha.93) (2026-12-21)
+
+- perf(platform): index sockets by tag on node, list only expired secrets in the sweep (#2056)
+
 ## @lunora/platform [1.0.0-alpha.92](https://github.com/anolilab/lunora/compare/@lunora/platform@1.0.0-alpha.91...@lunora/platform@1.0.0-alpha.92) (2026-12-20)
 
 - feat(do): evaluate alert rules on the shard alarm and list them in Studio (#1993)

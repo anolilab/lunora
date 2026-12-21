@@ -1,3 +1,7 @@
+## @lunora/do [1.0.0-alpha.339](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.338...@lunora/do@1.0.0-alpha.339) (2026-12-21)
+
+- perf(platform): index sockets by tag on node, list only expired secrets in the sweep (#2056)
+
 ## @lunora/do [1.0.0-alpha.338](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.337...@lunora/do@1.0.0-alpha.338) (2026-12-21)
 
 - fix(do)!: give a refused socket frame its own TOO_MANY_FRAMES code (#2044)

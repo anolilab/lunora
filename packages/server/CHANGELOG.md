@@ -1,3 +1,7 @@
+## @lunora/server [1.0.0-alpha.317](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.316...@lunora/server@1.0.0-alpha.317) (2026-12-21)
+
+- perf: cut read-meter, erase, cdc-insert and masking overhead (#2054)
+
 ## @lunora/server [1.0.0-alpha.316](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.315...@lunora/server@1.0.0-alpha.316) (2026-12-21)
 
 - fix(server): stop a denied repeated patch leaving a batch half written (#2045)

@@ -1,3 +1,7 @@
+## @lunora/react [1.0.0-alpha.323](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.322...@lunora/react@1.0.0-alpha.323) (2026-12-21)
+
+- perf: keep snapshot row identity and fold streamed agent text in linear time (#2057)
+
 ## @lunora/react [1.0.0-alpha.322](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.321...@lunora/react@1.0.0-alpha.322) (2026-12-21)
 
 - fix(do)!: give a refused socket frame its own TOO_MANY_FRAMES code (#2044)

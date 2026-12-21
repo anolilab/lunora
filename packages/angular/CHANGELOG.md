@@ -1,3 +1,7 @@
+## @lunora/angular [1.0.0-alpha.285](https://github.com/anolilab/lunora/compare/@lunora/angular@1.0.0-alpha.284...@lunora/angular@1.0.0-alpha.285) (2026-12-21)
+
+- perf: keep snapshot row identity and fold streamed agent text in linear time (#2057)
+
 ## @lunora/angular [1.0.0-alpha.284](https://github.com/anolilab/lunora/compare/@lunora/angular@1.0.0-alpha.283...@lunora/angular@1.0.0-alpha.284) (2026-12-20)
 
 - fix(client)!: stop warm queries and in-flight writes surviving a claims change or leadership regain (#2006)

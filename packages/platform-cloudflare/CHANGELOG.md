@@ -1,3 +1,7 @@
+## @lunora/platform-cloudflare [1.0.0-alpha.128](https://github.com/anolilab/lunora/compare/@lunora/platform-cloudflare@1.0.0-alpha.127...@lunora/platform-cloudflare@1.0.0-alpha.128) (2026-12-21)
+
+- perf(platform): index sockets by tag on node, list only expired secrets in the sweep (#2056)
+
 ## @lunora/platform-cloudflare [1.0.0-alpha.127](https://github.com/anolilab/lunora/compare/@lunora/platform-cloudflare@1.0.0-alpha.126...@lunora/platform-cloudflare@1.0.0-alpha.127) (2026-12-15)
 
 - fix(runtime): skip jurisdiction pin in local dev (#1889)
