@@ -148,6 +148,34 @@ describe("callFunctionTool — writes", () => {
         expect(mutation).not.toHaveBeenCalled();
     });
 
+    it("refuses a confirmation after the function's argument schema changed, though the arguments did not", async () => {
+        expect.assertions(2);
+
+        const { client, mutation } = mockClient();
+        const args = { text: "42" };
+        const proposal = textOf(await callFunctionTool(client, routesFor(true), "messages_send", { args }, true)) as { actionDigest: string };
+        // The spec reloaded between the proposal and the confirmation: the same JSON string now decodes as a bigint.
+        const reloaded = functionToolsFromOpenRpc(
+            { methods: [method("messages:send", "mutation", { args: { text: { format: "int64", type: "string" } }, argsRequired: true })], openrpc: "1.3.2" },
+            { allowWrites: true },
+        ).routes;
+        const result = await callFunctionTool(client, reloaded, "messages_send", { args, actionDigest: proposal.actionDigest, confirmed: true }, true);
+
+        expect(result.isError).toBe(true);
+        expect(mutation).not.toHaveBeenCalled();
+    });
+
+    it("keeps how the arguments are read out of the proposal a person reviews", async () => {
+        expect.assertions(1);
+
+        const { client } = mockClient();
+        const payload = textOf(await callFunctionTool(client, routesFor(true), "messages_send", { args: { text: "hi" } }, true)) as {
+            proposedAction: Record<string, unknown>;
+        };
+
+        expect(Object.keys(payload.proposedAction)).not.toContain("interpretation");
+    });
+
     it("calls a sensitive-argument mutation through a sensitive reference, so it is never queued", async () => {
         expect.assertions(1);
 
