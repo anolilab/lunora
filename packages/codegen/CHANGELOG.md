@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.492](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.491...@lunora/codegen@1.0.0-alpha.492) (2026-12-21)
+
+- fix(codegen, server)!: refuse an rls policy for an undeclared table (#2036)
+
 ## @lunora/codegen [1.0.0-alpha.491](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.490...@lunora/codegen@1.0.0-alpha.491) (2026-12-21)
 
 - fix(shard-engine): stop declared renames splitting data, hiding rolled-back rows, or breaking replay (#2010)

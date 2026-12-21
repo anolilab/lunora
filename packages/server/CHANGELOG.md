@@ -1,3 +1,7 @@
+## @lunora/server [1.0.0-alpha.314](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.313...@lunora/server@1.0.0-alpha.314) (2026-12-21)
+
+- fix(codegen, server)!: refuse an rls policy for an undeclared table (#2036)
+
 ## @lunora/server [1.0.0-alpha.313](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.312...@lunora/server@1.0.0-alpha.313) (2026-12-21)
 
 - security: stop masks, export signatures and approval prompts silently not applying (#2011)

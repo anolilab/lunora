@@ -1,3 +1,7 @@
+## @lunora/errors [1.0.0-alpha.113](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.112...@lunora/errors@1.0.0-alpha.113) (2026-12-21)
+
+- fix(codegen, server)!: refuse an rls policy for an undeclared table (#2036)
+
 ## @lunora/errors [1.0.0-alpha.112](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.111...@lunora/errors@1.0.0-alpha.112) (2026-12-20)
 
 - refactor(do)!: take a topic's retention from the worker's subscribe call (#2000)
