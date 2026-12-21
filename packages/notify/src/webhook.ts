@@ -1,6 +1,6 @@
 import type { Provider, WebhookPayload } from "@visulima/notification";
 
-import { signWebhookBody } from "../../../shared/webhook-signature";
+import { mergeWebhookHeaders, signWebhookBody } from "../../../shared/webhook-signature";
 import { DestinationError, destinationHash, destinationIdentity, guardedRequest, serialiseBody } from "./destination";
 
 /** Outbound webhooks wired into `ctx.notify.webhook`. */
@@ -56,10 +56,6 @@ const WEBHOOK_METHODS = new Set(["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "P
 
 const bodylessMethods = new Set(["GET", "HEAD"]);
 
-/** Header names lowercased, so a send's `Content-Type` replaces the default `content-type` instead of joining it. */
-const lowercaseKeys = (headers: Record<string, string> | undefined): Record<string, string> =>
-    Object.fromEntries(Object.entries(headers ?? {}).map(([name, value]) => [name.toLowerCase(), value]));
-
 const destinationOf = (config: WebhookConfig, payload: LunoraWebhookPayload): string | undefined => payload.url ?? config.url;
 
 /**
@@ -107,15 +103,17 @@ const webhookProvider = (config: WebhookConfig): Provider<unknown, WebhookPayloa
                 const body = serialiseBody(sent.body);
                 // The signature covers the bytes that go out, so a GET or HEAD, which sends none, signs an empty body.
                 const sentBody = bodylessMethods.has(method) ? undefined : body;
-                const headers: Record<string, string> = {
-                    "content-type": typeof sent.body === "string" ? "text/plain; charset=utf-8" : "application/json",
-                    ...(sent.omitDefaultHeaders === true ? {} : lowercaseKeys(config.headers)),
-                    ...lowercaseKeys(sent.headers),
-                };
-
-                if (sent.secret !== undefined && sent.secret !== "") {
-                    headers[signatureHeader] = await signWebhookBody(sent.secret, sentBody ?? "", Math.floor(Date.now() / 1000));
-                }
+                // An empty secret sends unsigned here; only the export sink treats it as a configuration error.
+                const signature =
+                    sent.secret !== undefined && sent.secret !== ""
+                        ? { [signatureHeader]: await signWebhookBody(sent.secret, sentBody ?? "", Math.floor(Date.now() / 1000)) }
+                        : undefined;
+                const headers = mergeWebhookHeaders(
+                    { "content-type": typeof sent.body === "string" ? "text/plain; charset=utf-8" : "application/json" },
+                    sent.omitDefaultHeaders === true ? undefined : config.headers,
+                    sent.headers,
+                    signature,
+                );
 
                 const response = await guardedRequest({
                     body: sentBody,

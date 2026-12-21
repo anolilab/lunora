@@ -25,6 +25,7 @@ import { jsonPathSegment } from "../../../shared/json-path-segment";
 import { quoteIdentifier } from "../../../shared/quote-identifier";
 import type { ColumnMetaLike, SqlExec, TableDefinitionLike } from "./ctx-db";
 import { runDrizzle } from "./do-exec";
+import { renderSql } from "./drizzle";
 import { sqlComparableProjection } from "./sql-projection";
 /** The stored JSON document column every DO table carries alongside `id` / `_creationTime`. */
 const DOC_COLUMN = "__doc__";
@@ -462,6 +463,51 @@ const isFtsAvailable = (wrapper: SqlExec, existingFtsTable?: string): boolean =>
 
     return available;
 };
+
+/**
+ * Every filtered read this store emits ends `ORDER BY _creationTime ASC, id ASC`
+ * (the default total order; see `compileOrderByText`). An index on the filter
+ * expressions ALONE cannot satisfy that ordering, so SQLite answers
+ * `WHERE f = ? ORDER BY _creationTime, id LIMIT n` by reading every matching row
+ * into a temp B-tree, sorting it, and returning n:
+ *
+ * `SEARCH messages USING INDEX messages_by_channel (<expr>=?)` followed by
+ * `USE TEMP B-TREE FOR ORDER BY` — sorting every match to return two rows.
+ *
+ * That makes the most common read in the framework — `.withIndex(f).first()`, a
+ * paginated feed — cost O(matching rows) instead of O(limit), and get worse as
+ * the table grows rather than staying flat. Measured on `node:sqlite`, a
+ * `LIMIT 2` over one key: 35.8us at 250 rows per key, 407.5us at 2500. With the
+ * sort keys in the index it is 3.0us and 3.1us — flat, and the temp B-tree is
+ * gone from the plan.
+ *
+ * DESC reads keep the index too (SQLite walks it backwards); only a MIXED
+ * direction would still need a partial sort — which is why the implicit `id`
+ * tiebreak follows the last sort key's direction (see `tiebreakDirectionFor`),
+ * so a descending read stays an index walk rather than producing that shape.
+ *
+ * The geo and rank companions (in `ctx-db-migrations.ts`) already index their sort keys. This brings
+ * the user-declared index in line with them.
+ */
+const INDEX_SORT_KEYS = dsql`_creationTime, id`;
+
+/** How a sort-keyed index's `CREATE INDEX` statement ends, rendered from {@link INDEX_SORT_KEYS}. */
+const INDEX_SORT_KEYS_TAIL = `, ${renderSql("sqlite", INDEX_SORT_KEYS).sql})`;
+
+/** An identifier as SQLite compares it: ASCII letters folded, everything else untouched. Not `toLowerCase()`, which also equates `ä` and `Ä`. */
+const foldIdentifier = (name: string): string => name.replaceAll(/[A-Z]/gu, (letter) => letter.toLowerCase());
+
+/**
+ * Whether an index that predates the ledger looks like one `ctx-db-migrations.ts` created: named `<table>_<something>` (bar the
+ * default-order {@link BY_CREATION_INDEX_SUFFIX} index) and built over the document column's JSON path or ending in the
+ * {@link INDEX_SORT_KEYS} suffix. Only used once, to adopt the indexes of a database that has no ledger yet.
+ */
+const looksFrameworkCreated = (tableName: string, name: string, statement: null | string): boolean =>
+    foldIdentifier(name).startsWith(`${foldIdentifier(tableName)}_`) &&
+    foldIdentifier(name) !== foldIdentifier(`${tableName}${BY_CREATION_INDEX_SUFFIX}`) &&
+    statement !== null &&
+    (statement.includes("json_extract(") || statement.trimEnd().endsWith(INDEX_SORT_KEYS_TAIL));
+
 export { quoteIdentifier } from "../../../shared/quote-identifier";
 export {
     BY_CREATION_INDEX_SUFFIX,
@@ -470,11 +516,14 @@ export {
     DOC_COLUMN,
     DOC_ORIGINALS_KEY,
     encodeDocJson,
+    foldIdentifier,
     geoTableName,
     INDEX_LEDGER_TABLE,
+    INDEX_SORT_KEYS,
     isFtsAvailable,
     jsonPath,
     jsonTypeGuard,
+    looksFrameworkCreated,
     qualifiedJsonPath,
     rowToDocument,
     tableColumns,

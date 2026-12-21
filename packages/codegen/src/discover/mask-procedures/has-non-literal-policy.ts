@@ -1,9 +1,7 @@
 import type { Node as TsNode, ObjectLiteralExpression, Project } from "ts-morph";
 import { Node } from "ts-morph";
 
-import { listLunoraSourceFiles } from "../ast";
-import exportedProcedureChains from "../functions/exported-procedure-chains";
-import { hasComputedName, maskCallsInChain } from "./internal/mask-call";
+import { hasComputedName, maskCallSites } from "./internal/mask-call";
 
 /**
  * True when `member` is something `memberName` can't turn into a usable
@@ -111,17 +109,11 @@ const objectLiteralHasUnnameableMember = (object: ObjectLiteralExpression, atCol
  * consumed only by the codegen-time guard, never emitted.
  */
 const discoverMaskHasNonLiteralPolicy = (project: Project, lunoraDirectory: string): boolean => {
-    for (const filePath of listLunoraSourceFiles(lunoraDirectory)) {
-        const sourceFile = project.getSourceFile(filePath) ?? project.addSourceFileAtPath(filePath);
+    for (const { maskCall } of maskCallSites(project, lunoraDirectory)) {
+        const argument = maskCall.getArguments()[0];
 
-        for (const { receiver } of exportedProcedureChains(sourceFile)) {
-            for (const maskCall of maskCallsInChain(receiver)) {
-                const argument = maskCall.getArguments()[0];
-
-                if (argument !== undefined && (!Node.isObjectLiteralExpression(argument) || objectLiteralHasUnnameableMember(argument))) {
-                    return true;
-                }
-            }
+        if (argument !== undefined && (!Node.isObjectLiteralExpression(argument) || objectLiteralHasUnnameableMember(argument))) {
+            return true;
         }
     }
 

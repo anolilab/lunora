@@ -40,6 +40,29 @@ describe("chat and webhook destinations", () => {
             );
         });
 
+        // The literal wire output, so a refactor of how the headers are assembled cannot change a byte a receiver reads.
+        it("sends exactly these headers and body for a signed send with mixed-case custom headers", async () => {
+            expect.hasAssertions();
+
+            vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
+            stubFetch();
+
+            await makeNotify({ webhook: { headers: { "Content-Type": "application/x-config", "X-Config": "c", "X-Lunora-Signature": "forged" } } }).webhook({
+                body: { a: 1 },
+                headers: { "X-Send": "s", "x-config": "overridden" },
+                secret,
+                url: "https://sign.example.com/x",
+            });
+
+            expect(stub.calls[0]?.body).toBe('{"a":1}');
+            expect(stub.calls[0]?.headers).toStrictEqual({
+                "content-type": "application/x-config",
+                "x-config": "overridden",
+                "x-lunora-signature": "t=1800000000,v1=7de5e6bbc99c65ef0ddccacd4308ba03a5a12eb8859a0db070c5ca731c4fdc19",
+                "x-send": "s",
+            });
+        });
+
         it("does not sign a send without a secret", async () => {
             expect.hasAssertions();
 

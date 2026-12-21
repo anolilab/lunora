@@ -2,10 +2,9 @@ import type { Node as TsNode, ObjectLiteralExpression, Project } from "ts-morph"
 import { Node } from "ts-morph";
 
 import type { MaskIndexFieldsIR } from "../../ir";
-import { findObjectProperty, listLunoraSourceFiles, lunoraRelativePath } from "../ast";
+import { findObjectProperty } from "../ast";
 import { resolvesToImportedName } from "../callee";
-import exportedProcedureChains from "../functions/exported-procedure-chains";
-import { hasComputedName, maskCallsInChain, memberName } from "./internal/mask-call";
+import { hasComputedName, maskCallSites, memberName } from "./internal/mask-call";
 
 type Declared = MaskIndexFieldsIR["declared"];
 
@@ -126,17 +125,10 @@ const policyTables = (policies: TsNode | undefined): string[] => {
 const discoverMaskIndexFields = (project: Project, lunoraDirectory: string): MaskIndexFieldsIR[] => {
     const rows: MaskIndexFieldsIR[] = [];
 
-    for (const filePath of listLunoraSourceFiles(lunoraDirectory)) {
-        const sourceFile = project.getSourceFile(filePath) ?? project.addSourceFileAtPath(filePath);
-        const file = lunoraRelativePath(lunoraDirectory, filePath);
+    for (const { exportName, file, maskCall } of maskCallSites(project, lunoraDirectory)) {
+        const [policies, options] = maskCall.getArguments();
 
-        for (const { name, receiver } of exportedProcedureChains(sourceFile)) {
-            for (const maskCall of maskCallsInChain(receiver)) {
-                const [policies, options] = maskCall.getArguments();
-
-                rows.push({ ...classifyOptions(options), exportName: name, file, line: maskCall.getStartLineNumber(), tables: policyTables(policies) });
-            }
-        }
+        rows.push({ ...classifyOptions(options), exportName, file, line: maskCall.getStartLineNumber(), tables: policyTables(policies) });
     }
 
     return rows;

@@ -26,16 +26,13 @@ import { sql as dsql } from "drizzle-orm";
 
 import type { SchemaLike, SqlExec } from "./ctx-db";
 import { runDrizzle } from "./do-exec";
-import { BY_CREATION_INDEX_SUFFIX, DOC_COLUMN, DOC_ORIGINALS_KEY, INDEX_LEDGER_TABLE, TTL_INDEX_SUFFIX } from "./do-sql";
+import { BY_CREATION_INDEX_SUFFIX, DOC_COLUMN, DOC_ORIGINALS_KEY, INDEX_LEDGER_TABLE, looksFrameworkCreated, TTL_INDEX_SUFFIX } from "./do-sql";
 import declaredColumnRenames from "./renames";
 
 /** `$."a"` — the JSON path of a top-level key. The names are bare identifiers, so quoting is for the grammar, not for safety. */
 const keyPath = (key: string): string => `$."${key}"`;
 
 const originalsPath = (key: string): string => `$."${DOC_ORIGINALS_KEY}"."${key}"`;
-
-/** Whether an index of `tableName` has the name and SQL a framework-created one has; how a database without a ledger tells ours from a hand-made one. */
-type LooksFrameworkCreated = (tableName: string, indexName: string, statement: null | string) => boolean;
 
 const refuse = (message: string): never => {
     throw new LunoraError("VALIDATION_ERROR", message);
@@ -49,7 +46,7 @@ const tableExists = (sql: SqlExec, tableName: string): boolean =>
  * index's physical name embeds the table name, SQLite has no `RENAME INDEX`, and the table pass that follows recreates
  * every declared one under the new name.
  */
-const dropRenamedTableIndexes = (sql: SqlExec, source: string, tableName: string, looksFrameworkCreated: LooksFrameworkCreated): void => {
+const dropRenamedTableIndexes = (sql: SqlExec, source: string, tableName: string): void => {
     const drop = (name: string): void => {
         runDrizzle(sql, dsql`DROP INDEX IF EXISTS ${dsql.identifier(name)}`);
     };
@@ -103,7 +100,7 @@ const dropOldKeyIndexes = (sql: SqlExec, tableName: string): void => {
     }
 };
 
-const renameTable = (sql: SqlExec, source: string, tableName: string, looksFrameworkCreated: LooksFrameworkCreated): void => {
+const renameTable = (sql: SqlExec, source: string, tableName: string): void => {
     if (!tableExists(sql, source)) {
         return;
     }
@@ -116,7 +113,7 @@ const renameTable = (sql: SqlExec, source: string, tableName: string, looksFrame
 
     runDrizzle(sql, dsql`ALTER TABLE ${dsql.identifier(source)} RENAME TO ${dsql.identifier(tableName)}`);
     dropOldKeyIndexes(sql, tableName);
-    dropRenamedTableIndexes(sql, source, tableName, looksFrameworkCreated);
+    dropRenamedTableIndexes(sql, source, tableName);
 };
 
 /**
@@ -180,14 +177,10 @@ const renameColumn = (sql: SqlExec, tableName: string, column: string, source: s
 };
 
 /** Apply every declared rename of a Durable Object table, the table first so its columns are rewritten under the new name. */
-const applyShardRenames = (
-    sql: SqlExec,
-    tables: ReadonlyArray<readonly [string, SchemaLike["tables"][string]]>,
-    looksFrameworkCreated: LooksFrameworkCreated,
-): void => {
+const applyShardRenames = (sql: SqlExec, tables: ReadonlyArray<readonly [string, SchemaLike["tables"][string]]>): void => {
     for (const [tableName, definition] of tables) {
         if (definition.renamedFromTable !== undefined) {
-            renameTable(sql, definition.renamedFromTable, tableName, looksFrameworkCreated);
+            renameTable(sql, definition.renamedFromTable, tableName);
         }
 
         for (const [column, source] of declaredColumnRenames(definition)) {

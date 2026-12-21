@@ -1,10 +1,11 @@
-import type { CallExpression, Node as TsNode } from "ts-morph";
+import type { CallExpression, Node as TsNode, Project } from "ts-morph";
 import { Node } from "ts-morph";
 
 import type { MaskColumnMetadataIR } from "../../../ir";
-import { propertyKeyName } from "../../ast";
+import { listLunoraSourceFiles, lunoraRelativePath, propertyKeyName } from "../../ast";
 import { wrappedCallsInChain } from "../../builder-chain";
 import { resolvesToImportedName } from "../../callee";
+import exportedProcedureChains from "../../functions/exported-procedure-chains";
 
 /**
  * True when `node` is a `CallExpression` whose callee resolves to the name
@@ -62,6 +63,31 @@ const memberName = (member: TsNode): string | undefined => {
  */
 const maskCallsInChain = (receiver: TsNode): CallExpression[] => wrappedCallsInChain(receiver, "use", "mask");
 
+/** One `.use(mask(...))` call, with the exported procedure it sits on and the file it is in. */
+interface MaskCallSite {
+    exportName: string;
+    /** Relative to the `lunora/` directory, as the IR rows carry it. */
+    file: string;
+    maskCall: CallExpression;
+}
+
+/**
+ * Every `mask(...)` call in the project's exported procedure builder chains, one file at a time. A generator so a
+ * caller that only needs to know whether one exists stops reading source files at the first hit.
+ */
+const maskCallSites = function* (project: Project, lunoraDirectory: string): Generator<MaskCallSite> {
+    for (const filePath of listLunoraSourceFiles(lunoraDirectory)) {
+        const sourceFile = project.getSourceFile(filePath) ?? project.addSourceFileAtPath(filePath);
+        const file = lunoraRelativePath(lunoraDirectory, filePath);
+
+        for (const { name, receiver } of exportedProcedureChains(sourceFile)) {
+            for (const maskCall of maskCallsInChain(receiver)) {
+                yield { exportName: name, file, maskCall };
+            }
+        }
+    }
+};
+
 /**
  * The masking strategy declared for one column property. A string-literal
  * initializer of `"redact"`/`"hash"` maps to that strategy; anything else (a
@@ -104,4 +130,4 @@ const hasComputedName = (member: TsNode): boolean => {
     return false;
 };
 
-export { hasComputedName, isMaskCall, maskCallsInChain, memberName, strategyOf };
+export { hasComputedName, isMaskCall, maskCallsInChain, maskCallSites, memberName, strategyOf };
