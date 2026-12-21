@@ -334,6 +334,7 @@ interface PlatformCapabilities {
         secrets?: Capability;
         secretValues?: Capability;
         serverReactors?: Capability;
+        serviceIdentity?: Capability;
         services?: Capability;
         shardAlarms?: Capability;
         shardedState?: Capability;

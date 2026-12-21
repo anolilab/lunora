@@ -1126,6 +1126,7 @@ interface HttpActionContext {
         userId: null | string;
     };
     cache?: WorkersCacheLike;
+    caller: null | ServiceCaller;
     fetch: typeof globalThis.fetch;
     fetchShard: (shardKey: string | undefined, path: string, init?: {
         body?: string;
@@ -2099,6 +2100,7 @@ type ShardCallReturn<F> = F extends ShardFunctionReference<infer _A, infer R> ? 
 
 ```ts
 interface ShardCaller {
+    caller?: ServiceCaller;
     functionPath?: string;
     identity: ResolvedIdentity | null;
     shardKey: string;
@@ -2589,7 +2591,7 @@ interface WorkerOptions {
     authDiscoveryHandler?: (request: Request) => Promise<Response | undefined>;
     authHandler?: (request: Request, context: ExecutionContextLike) => Promise<Response | undefined>;
     authJurisdictionMove?: AuthJurisdictionMove;
-    authorizeFanOut?: (identity: ResolvedIdentity | null, table: string, functionPath: string) => boolean | Promise<boolean>;
+    authorizeFanOut?: (identity: ResolvedIdentity | null, table: string, functionPath: string, caller?: ServiceCaller) => boolean | Promise<boolean>;
     authorizeShard?: (caller: ShardCaller) => boolean | Promise<boolean>;
     backupCron?: string;
     backupPrefix?: string;
@@ -2613,6 +2615,7 @@ interface WorkerOptions {
     importGlobalsSupportsDelete?: boolean;
     importGlobalsSupportsDryRun?: boolean;
     importGlobalsSupportsReplace?: boolean;
+    incomingCalls?: IncomingCallsOptions;
     jurisdiction?: DurableObjectJurisdiction | false;
     kvIntrospector?: KvIntrospector;
     listSchemaTables?: () => ReadonlyArray<string>;
@@ -3417,6 +3420,15 @@ interface HealthOptions {
 }
 ```
 
+### `IncomingCallsOptions` (interface)
+
+```ts
+interface IncomingCallsOptions {
+    readonly accept: ReadonlyArray<string>;
+    readonly app: string;
+}
+```
+
 ### `KvLike` (interface)
 
 ```ts
@@ -3683,6 +3695,15 @@ interface SchedulerRunOptions {
     };
     sensitive?: boolean;
     shardKey?: string;
+}
+```
+
+### `ServiceCaller` (interface)
+
+```ts
+interface ServiceCaller {
+    readonly app: string;
+    readonly depth: number;
 }
 ```
 

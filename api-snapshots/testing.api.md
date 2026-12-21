@@ -229,6 +229,7 @@ Re-exported from `@lunora/mail` — signature tracked at its source.
 
 ```ts
 interface LunoraTestOptions {
+    caller?: ServiceCaller;
     enforceRls?: boolean;
     env?: Record<string, unknown>;
     events?: Readonly<Record<string, EventDefinition>>;
@@ -419,6 +420,7 @@ interface TestHarness {
     };
     topics: FakeTopicControls;
     wideEvent: () => RecordedWideEvent;
+    withCaller: (caller: null | ServiceCaller) => TestHarness;
     withIdentity: (identity: TestIdentity) => TestHarness;
 }
 ```
@@ -705,6 +707,14 @@ Not exported, and reachable only through a signature above. Their members
 are part of that signature's meaning, so a change here is a change to the
 public API and is gated as one. Listed once per package, sorted by name.
 
+### `CallerSurface` (interface)
+
+```ts
+interface CallerSurface {
+    readonly caller: null | ServiceCaller;
+}
+```
+
 ### `HarnessFunction` (type)
 
 ```ts
@@ -714,19 +724,19 @@ type HarnessFunction = (args?: Record<string, unknown>) => unknown;
 ### `InlineActionFunction` (type)
 
 ```ts
-type InlineActionFunction<R> = (context: ActionCtx) => Promise<R> | R;
+type InlineActionFunction<R> = (context: ActionCtx & CallerSurface) => Promise<R> | R;
 ```
 
 ### `InlineMutationFunction` (type)
 
 ```ts
-type InlineMutationFunction<R> = (context: MutationCtx) => Promise<R> | R;
+type InlineMutationFunction<R> = (context: CallerSurface & MutationCtx) => Promise<R> | R;
 ```
 
 ### `InlineQueryFunction` (type)
 
 ```ts
-type InlineQueryFunction<R> = (context: QueryCtx) => Promise<R> | R;
+type InlineQueryFunction<R> = (context: CallerSurface & QueryCtx) => Promise<R> | R;
 ```
 
 ### `ModelStreamResult` (type)

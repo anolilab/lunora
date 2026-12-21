@@ -344,6 +344,10 @@ interface EmitAppOptions {
     hasVectors?: boolean;
     hasWorkflow: boolean;
     identity?: IdentityIR;
+    incomingCalls?: {
+        accept: ReadonlyArray<string>;
+        app: string;
+    };
     jurisdiction?: JurisdictionIR;
     jurisdictionPinsAuth?: boolean;
     lazyFunctions?: boolean;
@@ -623,8 +627,10 @@ interface LunoraProjectConfig {
     codegen?: unknown;
     durableObjects?: unknown;
     env?: unknown;
+    incomingCalls?: unknown;
     remote?: unknown;
     security?: unknown;
+    serviceApp?: unknown;
     target?: unknown;
 }
 ```
@@ -789,11 +795,17 @@ interface ProjectConfigLiterals {
         optional?: string[];
         unreadable?: boolean;
     };
+    incomingCalls?: {
+        accept?: string[];
+        unreadable?: boolean;
+    };
     remote?: boolean;
     security?: {
         headers?: unknown;
         unreadable?: true;
     };
+    serviceApp?: string;
+    serviceAppUnreadable?: true;
     services?: {
         declared?: Record<string, ServiceLiteral>;
         unreadable?: boolean;
@@ -1061,6 +1073,10 @@ interface ServiceBindingIR {
     binding: string;
     entrypoint?: string;
     envWorkers: Readonly<Record<string, string>>;
+    identity?: {
+        audience: string;
+        forwardHeaders?: ReadonlyArray<string>;
+    };
     main: string;
     name: string;
     publicScopes: ReadonlyArray<string>;
@@ -1070,12 +1086,25 @@ interface ServiceBindingIR {
 }
 ```
 
+### `ServiceIdentityIR` (interface)
+
+```ts
+interface ServiceIdentityIR {
+    app: string;
+    incomingCalls?: ReadonlyArray<string>;
+}
+```
+
 ### `ServiceLiteral` (interface)
 
 ```ts
 interface ServiceLiteral {
     dir: string;
     entrypoint?: string;
+    identity?: {
+        audience?: string;
+        forwardHeaders?: string[];
+    };
     rpc?: false;
 }
 ```
@@ -1621,13 +1650,13 @@ const emitScheduler: (hasScheduler: boolean) => string;
 ### `emitServer` (const)
 
 ```ts
-const emitServer: ({ agents, authClaims, capabilities, containers, env, hasVectors, hasEvents, hasFlags, hasNotify, identity, queues, schema, services, storageRuleBuckets, topics, useUmbrella, workflows }?: EmitServerOptions) => string;
+const emitServer: ({ agents, authClaims, capabilities, containers, env, hasVectors, hasEvents, hasFlags, hasNotify, identity, queues, schema, serviceIdentity, services, storageRuleBuckets, topics, useUmbrella, workflows }?: EmitServerOptions) => string;
 ```
 
 ### `emitShard` (const)
 
 ```ts
-const emitShard: ({ advisories, agents, capabilities, containers, env, flagKeys, eventListeners, hasAlerts, hasFlags, hasNotify, hasRooms, hasSecretValues, hasSensitiveArgs, hasSockets, lazyFunctions, hasVectors, liveStreamDeclarations, liveStreams, maskMetadata, mutators, queues, rlsMetadata, schema, schemaSnapshot, shapes, storageRules, studioFeatures, hasIpReaders, services, topics, useUmbrella, workflowEvents, workflows }: EmitShardOptions) => string;
+const emitShard: ({ advisories, agents, capabilities, containers, env, flagKeys, eventListeners, hasAlerts, hasFlags, hasNotify, hasRooms, hasSecretValues, hasSensitiveArgs, hasSockets, lazyFunctions, hasVectors, liveStreamDeclarations, liveStreams, maskMetadata, mutators, queues, rlsMetadata, schema, schemaSnapshot, shapes, storageRules, studioFeatures, hasIpReaders, serviceIdentity, services, topics, useUmbrella, workflowEvents, workflows }: EmitShardOptions) => string;
 ```
 
 ### `emitVectors` (const)
@@ -1876,6 +1905,12 @@ const resolveCodegenTarget: (projectRoot: string, explicit?: string) => string;
 
 ```ts
 const resolveServiceBindings: (projectRoot: string) => ServiceBindingIR[];
+```
+
+### `resolveServiceIdentity` (const)
+
+```ts
+const resolveServiceIdentity: (projectRoot: string, services: ReadonlyArray<ServiceBindingIR>) => ServiceIdentityIR | undefined;
 ```
 
 ### `runCodegen` (const)
@@ -2828,6 +2863,7 @@ interface EmitServerOptions {
     identity?: IdentityIR;
     queues?: ReadonlyArray<QueueIR>;
     schema?: SchemaIR;
+    serviceIdentity?: ServiceIdentityIR;
     services?: ReadonlyArray<ServiceBindingIR>;
     storageRuleBuckets?: ReadonlyArray<string>;
     topics?: ReadonlyArray<TopicIR>;
@@ -2868,6 +2904,7 @@ interface EmitShardOptions {
     rlsMetadata?: RlsMetadataIR;
     schema: SchemaIR;
     schemaSnapshot?: SchemaSnapshot;
+    serviceIdentity?: ServiceIdentityIR;
     services?: ReadonlyArray<ServiceBindingIR>;
     shapes?: ReadonlyArray<ShapeIR>;
     storageRules?: StorageRulesMetadataIR;

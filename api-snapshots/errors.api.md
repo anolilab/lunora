@@ -819,6 +819,26 @@ const ERROR_CATALOG: {
         readonly status: 403;
         readonly title: "Dispatch caller not authenticated";
     };
+    readonly SERVICE_TOKEN_INVALID: {
+        readonly status: 401;
+        readonly title: "Service call token invalid";
+    };
+    readonly SERVICE_TOKEN_EXPIRED: {
+        readonly status: 401;
+        readonly title: "Service call token expired";
+    };
+    readonly SERVICE_CALL_REFUSED: {
+        readonly status: 403;
+        readonly title: "Service call refused";
+    };
+    readonly SERVICE_CALL_DEPTH_EXCEEDED: {
+        readonly status: 403;
+        readonly title: "Service call depth exceeded";
+    };
+    readonly SERVICE_IDENTITY_NOT_CONFIGURED: {
+        readonly status: 500;
+        readonly title: "Service identity not configured";
+    };
     readonly DISPATCH_IN_PROGRESS: {
         readonly status: 409;
         readonly title: "Dispatch already in progress";

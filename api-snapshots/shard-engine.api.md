@@ -3660,6 +3660,10 @@ interface SubscriptionEnvelope {
 interface SubscriptionIdentity {
     identity?: Record<string, unknown>;
     ip?: string;
+    serviceCaller?: {
+        readonly app: string;
+        readonly depth: number;
+    };
     userId?: string;
 }
 ```
