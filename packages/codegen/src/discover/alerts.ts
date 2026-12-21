@@ -27,7 +27,7 @@ const stringOf = (node: TsNode | undefined): string | undefined => {
  * and a re-export through the app's own module count). A function of that name declared or imported from anywhere
  * else is no declaration, and wiring it would hand the shard a value that is not an `AlertsDefinition`.
  */
-const isDefineAlertsCall = (call: CallExpression): boolean => callsPackageFactory(call, "defineAlerts", isObservabilityModule);
+const isDefineAlertsCall = (call: CallExpression): boolean => callsPackageFactory(call, "defineAlerts", isObservabilityModule, { followReexports: true });
 
 /** The `defineAlerts(...)` call a module's default export is, if it is one. */
 const defineAlertsCallOf = (project: Project, alertsPath: string): CallExpression | undefined => {
