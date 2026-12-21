@@ -9,6 +9,7 @@ import { Card, CardContent } from "../../components/ui/card";
 import { EmptyState } from "../../components/ui/empty-state";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table";
 import { useAdminQuery, useInvalidateAdmin } from "../../hooks/use-admin-query";
+import useKeyedAction from "../../hooks/use-keyed-action";
 import { useShardKey } from "../../hooks/use-shard-key";
 import useStudioClient from "../../hooks/use-studio-client";
 import { useT } from "../../i18n/i18n-context";
@@ -126,8 +127,7 @@ const AlertsPanel = ({ initialShardKey }: AlertsPanelProps): ReactElement => {
 
     const { queryShardKey, setShardKey, shardKey } = useShardKey(initialShardKey);
     // Busy and error state are keyed by shard and incident, not global, so two overlapping writes disable only their own row.
-    const [busyKeys, setBusyKeys] = useState<ReadonlySet<string>>(() => new Set<string>());
-    const [actionErrors, setActionErrors] = useState<ReadonlyMap<string, string>>(() => new Map<string, string>());
+    const { busyKeys, errors: actionErrors, run } = useKeyedAction();
     const [requeue, setRequeue] = useState<{ busy: boolean; error?: string; requeued?: number }>({ busy: false });
 
     const { data, error, liveError } = useAdminQuery<AlertsResult>(ADMIN_FUNCTIONS.getAlerts, {}, { live: true, shardKey: queryShardKey });
@@ -146,36 +146,17 @@ const AlertsPanel = ({ initialShardKey }: AlertsPanelProps): ReactElement => {
     const setState = async (state: AlertState, status: SettableAlertStatus): Promise<void> => {
         // The shard the write goes to, fixed now: the input may move on before it settles.
         const shard = queryShardKey;
-        const key = incidentKey(shard, state.ruleName, state.subject);
 
-        setActionErrors((previous) => {
-            if (!previous.has(key)) {
-                return previous;
-            }
-
-            const next = new Map(previous);
-
-            next.delete(key);
-
-            return next;
-        });
-        setBusyKeys((previous) => new Set(previous).add(key));
-
-        try {
-            // The revision on screen: if the incident changed since this read, the shard refuses rather than act on the newer state.
-            await client.query(SET_ALERT_STATE, { revision: state.updatedAt, rule: state.ruleName, status, subject: state.subject }, callOptions(shard));
-        } catch (error_) {
-            setActionErrors((previous) => new Map(previous).set(key, errorMessage(error_)));
-        }
-
-        reread(shard);
-        setBusyKeys((previous) => {
-            const next = new Set(previous);
-
-            next.delete(key);
-
-            return next;
-        });
+        await run(
+            incidentKey(shard, state.ruleName, state.subject),
+            async () => {
+                // The revision on screen: if the incident changed since this read, the shard refuses rather than act on the newer state.
+                await client.query(SET_ALERT_STATE, { revision: state.updatedAt, rule: state.ruleName, status, subject: state.subject }, callOptions(shard));
+            },
+            () => {
+                reread(shard);
+            },
+        );
     };
 
     /** Put parked deliveries back in the outbox, one bounded batch per click, and read them again as retrying. */

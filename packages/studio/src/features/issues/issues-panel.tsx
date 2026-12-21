@@ -13,12 +13,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table";
 import { useAdminQuery } from "../../hooks/use-admin-query";
 import useAsyncSubmit from "../../hooks/use-async-submit";
+import useKeyedAction from "../../hooks/use-keyed-action";
 import { useShardKey } from "../../hooks/use-shard-key";
 import useStudioClient from "../../hooks/use-studio-client";
 import { useT } from "../../i18n/i18n-context";
 import type { ErrorIssue, ExplainIssueArgs, ExplainIssueResult, IssueSeverity, IssuesResult, IssueStatus } from "../../lib/admin";
 import { ADMIN_FUNCTIONS } from "../../lib/admin";
-import { adminRef, callOptions, errorMessage, fireAndForget, formatTimestamp } from "../../lib/internal";
+import { adminRef, callOptions, fireAndForget, formatTimestamp } from "../../lib/internal";
 import { severityVariant } from "../../lib/severity";
 
 interface IssuesPanelProps {
@@ -415,12 +416,8 @@ const IssuesPanel = ({ initialShardKey }: IssuesPanelProps): ReactElement => {
 
     const { queryShardKey, setShardKey, shardKey } = useShardKey(initialShardKey);
     const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
-    // Busy + error state are keyed BY ISSUE HASH, not global: two overlapping triage
-    // writes must disable only their own row's buttons, and the first to complete
-    // must not clear the second's busy flag or overwrite its error (the prior single
-    // `busyHash` / `actionError` were last-writer-wins across concurrent writes).
-    const [busyHashes, setBusyHashes] = useState<ReadonlySet<string>>(() => new Set<string>());
-    const [actionErrors, setActionErrors] = useState<ReadonlyMap<string, string>>(() => new Map<string, string>());
+    // Busy + error state are keyed BY ISSUE HASH, not global: two overlapping triage writes disable only their own row's buttons.
+    const { busyKeys: busyHashes, errors: actionErrors, run } = useKeyedAction();
 
     const { data, error, liveError } = useAdminQuery<IssuesResult>(ADMIN_FUNCTIONS.getIssues, statusFilter === "all" ? {} : { status: statusFilter }, {
         live: true,
@@ -431,44 +428,13 @@ const IssuesPanel = ({ initialShardKey }: IssuesPanelProps): ReactElement => {
     const issues = issuesOf(data);
 
     /**
-     * Run one triage write against the shard, marking THAT ROW busy (by hash) so
-     * only its buttons disable until the durable write flushes and the live read
-     * re-folds. Every busy/error mutation copies the prior Set/Map so a concurrent
-     * write for another hash is untouched. Errors surface inline per row rather than
-     * throwing (a triage failure must not blank the panel). No `finally` — the
-     * compiler bails on it — so the catch swallows and the trailing reset always runs.
+     * Run one triage write against the shard, marking THAT ROW busy (by hash) so only its buttons disable until the durable
+     * write flushes and the live read re-folds. Errors surface inline per row rather than throwing.
      */
-    const runTriage = async (hash: string, reference: ReturnType<typeof adminRef>, args: Record<string, unknown>): Promise<void> => {
-        // Clear only THIS row's prior error, and mark only THIS row busy.
-        setActionErrors((previous) => {
-            if (!previous.has(hash)) {
-                return previous;
-            }
-
-            const next = new Map(previous);
-
-            next.delete(hash);
-
-            return next;
-        });
-        setBusyHashes((previous) => new Set(previous).add(hash));
-
-        try {
+    const runTriage = async (hash: string, reference: ReturnType<typeof adminRef>, args: Record<string, unknown>): Promise<void> =>
+        run(hash, async () => {
             await client.query(reference, { ...args, hash }, callOptions(queryShardKey));
-        } catch (error_) {
-            const message = errorMessage(error_);
-
-            setActionErrors((previous) => new Map(previous).set(hash, message));
-        }
-
-        setBusyHashes((previous) => {
-            const next = new Set(previous);
-
-            next.delete(hash);
-
-            return next;
         });
-    };
 
     /** Localized label for a status-filter button; a switch avoids a nested ternary and keeps `t()` keys literal. */
     const statusFilterLabel = (value: StatusFilter): string => {
