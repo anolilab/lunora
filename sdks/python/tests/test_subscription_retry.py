@@ -549,10 +549,6 @@ class TestSubscriptionRetry(unittest.TestCase):
         self.assertEqual(sent, [RETRY["retryFrame"]])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 def _open_limited(kind: str, *, resume: bool = False):
     """An attached client holding ``sub_1`` (``kind == "query"``) or ``shape_1`` (``"shape"``), nothing yet sent."""
 
@@ -666,9 +662,13 @@ class TestRateLimitRetry(unittest.TestCase):
 
     def test_an_answer_restarts_the_count(self):
         covers("subscribe_refused_for_rate_is_retried_at_the_hint")
-        for kind, reset in (("query", LIMITED["resetFrames"][0]), ("shape", LIMITED["resetFrames"][1])):
-            with self.subTest(kind=kind):
+        for reset in LIMITED["resetFrames"]:
+            kind = reset["kind"]
+            with self.subTest(answer=reset["name"]):
                 client, sent, _errors = _open_limited(kind)
+                if kind == "query":
+                    # `delta`, `resume` and `settled` only apply to a subscription that holds a base.
+                    client.handle_frame(LIMITED["querySeedFrame"])
 
                 for _ in range(LIMITED["maxAttempts"]):
                     client.handle_frame(_refusal(kind))
@@ -707,3 +707,7 @@ class TestRateLimitRetry(unittest.TestCase):
         client.detach_socket()
 
         self.assertIsNone(client.next_subscription_retry_at())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -585,20 +585,24 @@ final class SubscriptionRetryTest {
         }
 
         // An answer to the id restarts the count.
-        for (int index = 0; index < 2; index++) {
-            boolean shape = index == 1;
+        for (Object entry : resets) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> reset = (Map<String, Object>) entry;
+            boolean shape = "shape".equals(reset.get("kind"));
             List<Map<String, Object>> sent = new ArrayList<>();
             Client client = openRefusable(shape, false, sent, new ArrayList<>());
             String refusal =
                     Json.write(golden.get(shape ? "shapeRefusalFrame" : "queryRefusalFrame"));
 
+            if (!shape) {
+                // delta, resume and settled only apply to a subscription that holds a base.
+                client.handleFrame(Json.write(golden.get("querySeedFrame")));
+            }
+
             for (int attempt = 0; attempt < attempts; attempt++) {
                 client.handleFrame(refusal);
                 client.retryDueSubscriptions(client.nextSubscriptionRetryAtNanos());
             }
-
-            @SuppressWarnings("unchecked")
-            Map<String, Object> reset = (Map<String, Object>) resets.get(index);
 
             client.handleFrame(Json.write(reset.get("frame")));
             sent.clear();
@@ -608,7 +612,7 @@ final class SubscriptionRetryTest {
 
                 Long due = client.nextSubscriptionRetryAtNanos();
 
-                check(due != null, "the count starts over after an answer");
+                check(due != null, "the count starts over after " + reset.get("name"));
                 client.retryDueSubscriptions(due);
             }
 

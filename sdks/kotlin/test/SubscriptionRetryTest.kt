@@ -271,23 +271,28 @@ private fun refusedSubscribeIsRetriedAtTheHint() {
     }
 
     // An answer to the id restarts the count.
-    for ((index, shape) in listOf(false, true).withIndex()) {
+    for (entry in resets) {
+        val reset = entry as Map<*, *>
+        val shape = reset["kind"] == "shape"
         val sent = mutableListOf<Map<String, Any?>>()
         val client = openRefusable(shape, false, sent, mutableListOf())
         val refusal = Json.write(golden[if (shape) "shapeRefusalFrame" else "queryRefusalFrame"])
+
+        // `delta`, `resume` and `settled` only apply to a subscription that holds a base.
+        if (!shape) client.handleFrame(Json.write(golden["querySeedFrame"]))
 
         repeat(attempts) {
             client.handleFrame(refusal)
             client.retryDueSubscriptions(checkNotNull(client.nextSubscriptionRetryAtNanos()))
         }
 
-        client.handleFrame(Json.write((resets[index] as Map<*, *>)["frame"]))
+        client.handleFrame(Json.write(reset["frame"]))
         sent.clear()
 
         repeat(attempts) {
             client.handleFrame(refusal)
 
-            val due = checkNotNull(client.nextSubscriptionRetryAtNanos()) { "the count starts over after an answer" }
+            val due = checkNotNull(client.nextSubscriptionRetryAtNanos()) { "the count starts over after ${reset["name"]}" }
 
             client.retryDueSubscriptions(due)
         }

@@ -414,6 +414,9 @@ class Client(
         val order = mutableListOf<String>()
         var checkpoint: Any? = null
         var epoch: Any? = null
+
+        /** The frame that re-opens the view from where it stands: a reconnect's resend and a retry hint's re-send both resume from the checkpoint and epoch it holds. */
+        fun resubscribeFrame(id: String) = buildShapeSubscribeFrame(id, name, args, checkpoint, epoch)
     }
 
     companion object {
@@ -1487,7 +1490,7 @@ class Client(
             // BOTH registries. A resend that walks only the queries leaves every shape view
             // subscribed to a socket that no longer exists — silently, and for the rest of the
             // process's life. Shapes are not paced.
-            shapeFrames = shapes.map { (id, shape) -> buildShapeSubscribeFrame(id, shape.name, shape.args, shape.checkpoint, shape.epoch) }
+            shapeFrames = shapes.map { (id, shape) -> shape.resubscribeFrame(id) }
             clearResubscribes()
             resubscribeQueue.addAll(subscriptions.keys)
             generation = attachGeneration
@@ -1651,7 +1654,7 @@ class Client(
                 if (subscription == null) {
                     // A shape view resumes from its checkpoint, as a reconnect's resend does.
                     shapes[retryId]?.let { shape ->
-                        frames.add(retryId to buildShapeSubscribeFrame(retryId, shape.name, shape.args, shape.checkpoint, shape.epoch))
+                        frames.add(retryId to shape.resubscribeFrame(retryId))
                     }
 
                     continue

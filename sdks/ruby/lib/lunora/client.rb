@@ -954,12 +954,7 @@ module Lunora
         # BOTH registries. A resend that walks only the queries leaves every
         # shape view subscribed to a socket that no longer exists — silently, and
         # for the rest of the process's life. Shapes are not paced.
-        shapes = @shapes.map do |id, entry|
-          Lunora.build_shape_subscribe_frame(
-            id, entry[:name], entry[:args],
-            since_checkpoint: entry[:checkpoint], since_epoch: entry[:epoch]
-          )
-        end
+        shapes = @shapes.map { |id, entry| shape_resubscribe_frame(id, entry) }
         clear_resubscribes
         @resubscribe_queue = @subscriptions.keys
         [@send, @attach_generation, shapes]
@@ -1275,6 +1270,12 @@ module Lunora
 
     private
 
+    # The frame that re-opens a shape view from where it stands: a reconnect's resend and a retry
+    # hint's re-send both resume from the checkpoint and epoch the view holds.
+    def shape_resubscribe_frame(id, shape)
+      Lunora.build_shape_subscribe_frame(id, shape[:name], shape[:args], since_checkpoint: shape[:checkpoint], since_epoch: shape[:epoch])
+    end
+
     # Whether a call other than +claim+'s writes what +attachment+ owes. A retired socket's flush, still
     # blocked in its transport, does not hold up the next socket's. Runs with the lock held.
     def owed_flush_claimed?(attachment, claim)
@@ -1298,7 +1299,7 @@ module Lunora
             shape = @shapes[id]
             next nil if shape.nil?
 
-            next [id, Lunora.build_shape_subscribe_frame(id, shape[:name], shape[:args], since_checkpoint: shape[:checkpoint], since_epoch: shape[:epoch])]
+            next [id, shape_resubscribe_frame(id, shape)]
           end
 
           entry[:cursor] = nil

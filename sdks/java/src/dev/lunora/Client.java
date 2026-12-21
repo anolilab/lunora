@@ -325,8 +325,8 @@ public final class Client {
 
         /**
          * Records a refusal carrying a hint. A rate limit's retries used up leave the refusal
-         * reported and drop any pending retry. {@code armable} is false when no sender is
-         * attached, so a late frame from a detached socket arms nothing.
+         * reported and drop any pending retry. {@code armable} is false when no sender is attached,
+         * so a late frame from a detached socket arms nothing.
          */
         void refuse(String id, long delayNanos, boolean rateLimited, boolean armable) {
             if (rateLimited && refusals.merge(id, 1, Integer::sum) > MAX_RATE_LIMIT_RETRIES) {
@@ -486,6 +486,14 @@ public final class Client {
         final Consumer<SubscriptionError> onError;
         Object checkpoint;
         Object epoch;
+
+        /**
+         * The frame that re-opens the view from where it stands: a reconnect's resend and a retry
+         * hint's re-send both resume from the checkpoint and epoch it holds.
+         */
+        Map<String, Object> resubscribeFrame(String id) {
+            return buildShapeSubscribeFrame(id, name, args, checkpoint, epoch);
+        }
 
         Shape(
                 String name,
@@ -2013,13 +2021,7 @@ public final class Client {
             for (Map.Entry<String, Shape> entry : shapes.entrySet()) {
                 Shape shape = entry.getValue();
 
-                shapeFrames.add(
-                        buildShapeSubscribeFrame(
-                                entry.getKey(),
-                                shape.name,
-                                shape.args,
-                                shape.checkpoint,
-                                shape.epoch));
+                shapeFrames.add(shape.resubscribeFrame(entry.getKey()));
             }
         }
 
@@ -2194,13 +2196,7 @@ public final class Client {
 
                     if (shape != null) {
                         ids.add(retryId);
-                        frames.add(
-                                buildShapeSubscribeFrame(
-                                        retryId,
-                                        shape.name,
-                                        shape.args,
-                                        shape.checkpoint,
-                                        shape.epoch));
+                        frames.add(shape.resubscribeFrame(retryId));
                     }
 
                     continue;

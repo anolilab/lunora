@@ -469,8 +469,18 @@ pub fn an_answer_restarts_the_refusal_count() {
     let golden = limited_fixture();
     let attempts = golden["maxAttempts"].as_u64().expect("maxAttempts") as usize;
 
-    for (index, kind) in [Kind::Query, Kind::Shape { resume: false }].into_iter().enumerate() {
+    for reset in golden["resetFrames"].as_array().expect("resetFrames") {
+        let kind = if reset["kind"] == "shape" {
+            Kind::Shape { resume: false }
+        } else {
+            Kind::Query
+        };
         let (mut client, sent, _codes) = open_limited(kind);
+
+        if reset["kind"] == "query" {
+            // `delta`, `resume` and `settled` only apply to a subscription that holds a base.
+            client.handle_frame(&wire_text(&golden["querySeedFrame"])).expect("seed");
+        }
 
         for _ in 0..attempts {
             client.handle_frame(&wire_text(&refusal(kind))).expect("refusal");
@@ -479,12 +489,14 @@ pub fn an_answer_restarts_the_refusal_count() {
             client.retry_due_subscriptions(d).expect("due");
         }
 
-        client.handle_frame(&wire_text(&golden["resetFrames"][index]["frame"])).expect("answer");
+        client.handle_frame(&wire_text(&reset["frame"])).expect("answer");
         take(&sent);
 
         for _ in 0..attempts {
             client.handle_frame(&wire_text(&refusal(kind))).expect("refusal");
-            let d = client.next_subscription_retry_at().expect("the count starts over after an answer");
+            let d = client
+                .next_subscription_retry_at()
+                .unwrap_or_else(|| panic!("the count starts over after {}", reset["name"]));
 
             client.retry_due_subscriptions(d).expect("due");
         }

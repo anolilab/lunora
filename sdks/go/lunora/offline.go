@@ -295,6 +295,20 @@ func (m *QueuedMutation) Record(version string) (map[string]any, error) {
 	return record, nil
 }
 
+// discardedRecord reports a persisted record the queue drops without restoring it. Its args are
+// not decoded (they may be exactly what is wrong), so the entry carries only what identifies the
+// write to the app's listener.
+func discardedRecord(record map[string]any, id, code, message string) Discarded {
+	functionPath, _ := record["functionPath"].(string)
+	shardKey, _ := record["shardKey"].(string)
+
+	return Discarded{
+		Code:    code,
+		Entry:   &QueuedMutation{FunctionPath: functionPath, ID: id, ShardKey: shardKey},
+		Message: message,
+	}
+}
+
 // mutationFromRecord rebuilds a queued write from durable storage.
 //
 // The restored entry carries no OnSettled handler and no live awaiter: the
@@ -508,13 +522,8 @@ func (q *OfflineQueue) Hydrate() ([]string, []Discarded, error) {
 
 			// Reported, not just purged: the user's queued edit is gone and only the app can
 			// tell them. seen already holds the id, so a duplicate record reports once.
-			functionPath, _ := record["functionPath"].(string)
-			shardKey, _ := record["shardKey"].(string)
-			dropped = append(dropped, Discarded{
-				Code:    CodeOfflineVersionStale,
-				Entry:   &QueuedMutation{FunctionPath: functionPath, ID: id, ShardKey: shardKey},
-				Message: "offline write dropped: it was persisted under a different version",
-			})
+			dropped = append(dropped, discardedRecord(record, id, CodeOfflineVersionStale,
+				"offline write dropped: it was persisted under a different version"))
 
 			continue
 		}
@@ -527,13 +536,8 @@ func (q *OfflineQueue) Hydrate() ([]string, []Discarded, error) {
 			// caller made.
 			q.report("remove", q.options.Persistence.Remove(id), id)
 
-			functionPath, _ := record["functionPath"].(string)
-			shardKey, _ := record["shardKey"].(string)
-			dropped = append(dropped, Discarded{
-				Code:    CodeOfflineWriteUndecodable,
-				Entry:   &QueuedMutation{FunctionPath: functionPath, ID: id, ShardKey: shardKey},
-				Message: "offline mutation restored from storage cannot be wire-decoded: " + err.Error(),
-			})
+			dropped = append(dropped, discardedRecord(record, id, CodeOfflineWriteUndecodable,
+				"offline mutation restored from storage cannot be wire-decoded: "+err.Error()))
 
 			continue
 		}

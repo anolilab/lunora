@@ -746,9 +746,11 @@ func TestAnswerRestartsTheRefusalCount(t *testing.T) {
 
 	golden := rateLimitFixture(t)
 	attempts := int(golden["maxAttempts"].(float64))
-	resets := golden["resetFrames"].([]any)
 
-	for index, kind := range []string{"query", "shape"} {
+	for _, entry := range golden["resetFrames"].([]any) {
+		reset := entry.(map[string]any)
+		kind := reset["kind"].(string)
+
 		var (
 			sent []map[string]any
 			errs []SubscriptionError
@@ -757,6 +759,11 @@ func TestAnswerRestartsTheRefusalCount(t *testing.T) {
 		client := openLimited(t, kind, false, &sent, &errs)
 		refusal, _ := limitedFrames(golden, kind, false)
 
+		if kind == "query" {
+			// `delta`, `resume` and `settled` only apply to a subscription that holds a base.
+			feedFrame(t, client, golden["querySeedFrame"])
+		}
+
 		for range attempts {
 			feedFrame(t, client, refusal)
 
@@ -764,7 +771,7 @@ func TestAnswerRestartsTheRefusalCount(t *testing.T) {
 			_, _ = client.RetryDueSubscriptions(due)
 		}
 
-		feedFrame(t, client, resets[index].(map[string]any)["frame"])
+		feedFrame(t, client, reset["frame"])
 
 		sent = nil
 
@@ -773,14 +780,14 @@ func TestAnswerRestartsTheRefusalCount(t *testing.T) {
 
 			due, ok := client.NextSubscriptionRetryAt()
 			if !ok {
-				t.Fatalf("%s: the count must start over after an answer", kind)
+				t.Fatalf("%s: the count must start over after %s", kind, reset["name"])
 			}
 
 			_, _ = client.RetryDueSubscriptions(due)
 		}
 
 		if len(sent) != attempts {
-			t.Fatalf("%s: sent %d, want %d", kind, len(sent), attempts)
+			t.Fatalf("%s after %s: sent %d, want %d", kind, reset["name"], len(sent), attempts)
 		}
 	}
 }
@@ -817,6 +824,12 @@ func TestShapeUnsubscribeAndDetachCancelAPendingRetry(t *testing.T) {
 
 	client.SubscribeShape("roomMessages", map[string]any{"room": "general"}, func([]any) {}, func(SubscriptionError) {})
 	feedFrame(t, client, map[string]any{"id": "shape_2", "type": "error", "error": golden["shapeRefusalFrame"].(map[string]any)["error"]})
+
+	// Without this the detach assertion below would pass for a refusal that never armed a retry.
+	if _, ok := client.NextSubscriptionRetryAt(); !ok {
+		t.Fatal("the second shape's refusal must arm a retry before the detach")
+	}
+
 	client.DetachSocket(0, "")
 
 	if _, ok := client.NextSubscriptionRetryAt(); ok {

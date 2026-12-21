@@ -496,6 +496,12 @@ public final class LunoraClient {
             self.onRows = onRows
             self.onError = onError
         }
+
+        /// The frame that re-opens the view from where it stands: a reconnect's resend and a retry
+        /// hint's re-send both resume from the checkpoint and epoch it holds.
+        func resubscribeFrame(id: String) -> [String: Any]? {
+            try? LunoraClient.buildShapeSubscribeFrame(id: id, name: name, args: args, sinceCheckpoint: checkpoint, sinceEpoch: epoch)
+        }
     }
 
     /// Minted per INSTANCE, not per language. The shard namespaces an anonymous
@@ -1357,15 +1363,7 @@ public final class LunoraClient {
             resubscribeQueue = subscriptions.keys.sorted { ($0.count, $0) > ($1.count, $1) }
 
             let batch = takeResubscribesLocked(now: ProcessInfo.processInfo.systemUptime)
-            let shapeFrames = shapes.compactMap { id, entry in
-                try? LunoraClient.buildShapeSubscribeFrame(
-                    id: id,
-                    name: entry.name,
-                    args: entry.args,
-                    sinceCheckpoint: entry.checkpoint,
-                    sinceEpoch: entry.epoch
-                )
-            }
+            let shapeFrames = shapes.compactMap { id, entry in entry.resubscribeFrame(id: id) }
 
             return (sender, batch, shapeFrames)
         }
@@ -1463,10 +1461,7 @@ public final class LunoraClient {
             for id in retries.takeDue(now: now) {
                 guard let entry = subscriptions[id] else {
                     // A shape view resumes from its checkpoint, as a reconnect's resend does.
-                    if let shape = shapes[id],
-                        let frame = try? LunoraClient.buildShapeSubscribeFrame(
-                            id: id, name: shape.name, args: shape.args, sinceCheckpoint: shape.checkpoint, sinceEpoch: shape.epoch)
-                    {
+                    if let frame = shapes[id]?.resubscribeFrame(id: id) {
                         frames.append(frame)
                     }
 

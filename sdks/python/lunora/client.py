@@ -493,6 +493,10 @@ class _ShapeSubscription:
         self.callbacks: list[Callable[[list], None]] = []
         self.error_callbacks: list[ErrorCallback] = []
 
+    def resubscribe_frame(self) -> dict:
+        """Re-open the view from where it stands: a reconnect's resend and a retry hint's re-send both resume from its checkpoint and epoch."""
+        return build_shape_subscribe_frame(self.id, self.name, self.args, since_checkpoint=self.server_cursor, since_epoch=self.server_epoch)
+
 
 class RoomHandle:
     """A joined room: :meth:`send` relays to its other members, :meth:`close` leaves it."""
@@ -1981,10 +1985,7 @@ class LunoraClient:
             self._clear_resubscribes()
             self._resubscribe_queue = list(self._subs)
             batch = self._take_resubscribes(time.monotonic())
-            shapes = [
-                build_shape_subscribe_frame(shape.id, shape.name, shape.args, since_checkpoint=shape.server_cursor, since_epoch=shape.server_epoch)
-                for shape in self._shapes.values()
-            ]
+            shapes = [shape.resubscribe_frame() for shape in self._shapes.values()]
 
         self._send_resubscribes(sender, batch, raise_errors=True)
 
@@ -2157,11 +2158,7 @@ class LunoraClient:
                             # A shape view resumes from its checkpoint, as a reconnect's resend does.
                             shape = self._shapes.get(sub_id)
                             if shape is not None:
-                                frames.append(
-                                    build_shape_subscribe_frame(
-                                        shape.id, shape.name, shape.args, since_checkpoint=shape.server_cursor, since_epoch=shape.server_epoch
-                                    )
-                                )
+                                frames.append(shape.resubscribe_frame())
                             continue
                         # Skipped as in _take_resubscribes: put back by the handler below, args that no
                         # longer encode would raise at every deadline.

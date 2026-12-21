@@ -482,6 +482,14 @@ struct ShapeSubscription {
     on_error: ErrorHandler,
 }
 
+impl ShapeSubscription {
+    /// The frame that re-opens the view from where it stands: a reconnect's resend and a retry
+    /// hint's re-send both resume from the checkpoint and epoch it holds.
+    fn resubscribe_frame(&self, id: &str) -> Result<Value, WireError> {
+        build_shape_subscribe_frame(id, &self.name, self.args.as_ref(), self.checkpoint.as_ref(), self.epoch.as_ref())
+    }
+}
+
 /// A row op decoded during `apply_poke`'s decode phase, ready to commit against
 /// a `ShapeSubscription` once every row of that shape's part has decoded.
 enum PokeOp {
@@ -1393,13 +1401,7 @@ impl Client {
         let mut shapes = Vec::with_capacity(self.shapes.len());
 
         for (id, shape) in &self.shapes {
-            shapes.push(build_shape_subscribe_frame(
-                id,
-                &shape.name,
-                shape.args.as_ref(),
-                shape.checkpoint.as_ref(),
-                shape.epoch.as_ref(),
-            )?);
+            shapes.push(shape.resubscribe_frame(id)?);
         }
 
         self.resubscribe_slots.clear();
@@ -1482,13 +1484,7 @@ impl Client {
             let Some(entry) = self.subscriptions.get_mut(&id) else {
                 // A shape view resumes from its checkpoint, as a reconnect's resend does.
                 if let Some(shape) = self.shapes.get(&id) {
-                    frames.push(build_shape_subscribe_frame(
-                        &id,
-                        &shape.name,
-                        shape.args.as_ref(),
-                        shape.checkpoint.as_ref(),
-                        shape.epoch.as_ref(),
-                    )?);
+                    frames.push(shape.resubscribe_frame(&id)?);
                 }
 
                 continue;

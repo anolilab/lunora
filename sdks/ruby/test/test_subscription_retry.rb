@@ -310,21 +310,24 @@ class TestSubscriptionRetry < Minitest::Test
   def test_an_answer_restarts_the_refusal_count
     ConformanceManifest.covers("subscribe_refused_for_rate_is_retried_at_the_hint")
     attempts = limited["maxAttempts"]
-    { query: 0, shape: 1 }.each do |kind, index|
+    limited["resetFrames"].each do |reset|
+      kind = reset["kind"].to_sym
       client, sent, = limited_client(kind)
+      # +delta+, +resume+ and +settled+ only apply to a subscription that holds a base.
+      client.handle_frame(JSON.generate(limited["querySeedFrame"])) if kind == :query
 
       attempts.times do
         client.handle_frame(JSON.generate(refusal(kind)))
         client.retry_due_subscriptions(client.next_subscription_retry_at)
       end
-      client.handle_frame(JSON.generate(limited["resetFrames"][index]["frame"]))
+      client.handle_frame(JSON.generate(reset["frame"]))
       sent.clear
 
       attempts.times do
         client.handle_frame(JSON.generate(refusal(kind)))
         due = client.next_subscription_retry_at
 
-        refute_nil due, "#{kind}: the count must start over after an answer"
+        refute_nil due, "#{kind}: the count must start over after #{reset["name"]}"
         client.retry_due_subscriptions(due)
       end
       assert_equal attempts, sent.size

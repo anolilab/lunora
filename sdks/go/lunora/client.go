@@ -284,6 +284,12 @@ type shapeSubscription struct {
 	onError    ErrorHandler
 }
 
+// resubscribeFrame is the frame that re-opens the view from where it stands: a reconnect's resend
+// and a retry hint's re-send both resume from the checkpoint and epoch the view holds.
+func (s *shapeSubscription) resubscribeFrame(id string) (map[string]any, error) {
+	return BuildShapeSubscribeFrame(id, s.name, s.args, s.checkpoint, s.epoch)
+}
+
 // pokeBuffer accumulates one poke's parts so they apply atomically at pokeEnd.
 //
 // Buffering is required, not an optimisation: a poke is defined as an atomic
@@ -1598,7 +1604,7 @@ func (c *Client) ResendSubscriptions() error {
 	shapeFrames := make([]map[string]any, 0, len(c.shapes))
 
 	for id, shape := range c.shapes {
-		frame, err := BuildShapeSubscribeFrame(id, shape.name, shape.args, shape.checkpoint, shape.epoch)
+		frame, err := shape.resubscribeFrame(id)
 		if err != nil {
 			c.mu.Unlock()
 
@@ -1836,7 +1842,7 @@ func (c *Client) RetryDueSubscriptions(now time.Time) (int, error) {
 		if entry == nil {
 			// A shape view resumes from its checkpoint, as a reconnect's resend does.
 			if shape := c.shapes[id]; shape != nil {
-				frame, err := BuildShapeSubscribeFrame(id, shape.name, shape.args, shape.checkpoint, shape.epoch)
+				frame, err := shape.resubscribeFrame(id)
 				if err != nil {
 					if buildErr == nil {
 						buildErr = err
