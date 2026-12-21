@@ -3,6 +3,26 @@
   "recentlyNotified": [],
   "recentlyWalked": [
     {
+      "at": "2026-12-21T11:02:15.297Z",
+      "key": "@lunora/replica@1.0.0-alpha.252"
+    },
+    {
+      "at": "2026-12-21T11:02:15.297Z",
+      "key": "@lunora/client@1.0.0-alpha.333"
+    },
+    {
+      "at": "2026-12-21T11:02:15.297Z",
+      "key": "@lunora/mcp@1.0.0-alpha.307"
+    },
+    {
+      "at": "2026-12-21T11:02:15.297Z",
+      "key": "@lunora/cli@1.0.0-alpha.552"
+    },
+    {
+      "at": "2026-12-21T11:02:15.297Z",
+      "key": "@lunora/db@1.0.0-alpha.292"
+    },
+    {
       "at": "2026-12-21T09:58:39.910Z",
       "key": "@lunora/sql-store@1.0.0-alpha.262"
     },
@@ -381,28 +401,8 @@
     {
       "at": "2026-12-20T16:20:43.031Z",
       "key": "@lunora/observability@1.0.0-alpha.211"
-    },
-    {
-      "at": "2026-12-20T16:20:43.031Z",
-      "key": "@lunora/replica@1.0.0-alpha.248"
-    },
-    {
-      "at": "2026-12-20T16:20:43.031Z",
-      "key": "@lunora/testing@1.0.0-alpha.349"
-    },
-    {
-      "at": "2026-12-20T15:34:51.544Z",
-      "key": "@lunora/client@1.0.0-alpha.325"
-    },
-    {
-      "at": "2026-12-20T15:34:51.544Z",
-      "key": "@lunora/angular@1.0.0-alpha.281"
-    },
-    {
-      "at": "2026-12-20T15:34:51.544Z",
-      "key": "@lunora/react@1.0.0-alpha.317"
     }
   ],
-  "updatedAt": "2026-12-21T09:58:39.910Z",
+  "updatedAt": "2026-12-21T11:02:15.297Z",
   "version": 1
 }
