@@ -34,7 +34,7 @@
  * `cronTriggers`, `cronWorkflowTriggers`, `crossShardFanout`,
  * `durableStreams`, `events`, `globalTables`, `hyperdrive`, `images`, `keyValueStore`,
  * `mail`, `objectStorage`, `pipelines`, `queues`, `relationGraph`,
- * `scheduler`, `secretValues`, `secrets`, `services`, `topics`, `vectorStore`, `workerLoaders`, `workflowRollback`,
+ * `scheduler`, `secretValues`, `secrets`, `serviceIdentity`, `services`, `topics`, `vectorStore`, `workerLoaders`, `workflowRollback`,
  * `workflowSchedules`, `workflows`.
  *
  * Every other key here — `adminTokenRevocation`, `authJurisdictionMove`, `conditionalWrites`, `dataExportSections`, `deliveryAuthorization`, `edgeRequestMetadata`, `hostTraceFusion`, `httpCache`,
@@ -98,7 +98,7 @@
  * (`agents`, `commitOrderedTables`, `containerEgressPolicy`,
  * `containerRuntimeScheduling`, `containerSandboxTools`, `cronTriggers`,
  * `cronWorkflowTriggers`, `crossShardFanout`, `durableStreams`, `events`, `globalTables`, `queues`,
- * `relationGraph`, `secretValues`, `secrets`, `services`, `topics`, `vectorStore`, `workflowRollback`,
+ * `relationGraph`, `secretValues`, `secrets`, `serviceIdentity`, `services`, `topics`, `vectorStore`, `workflowRollback`,
  * `workflowSchedules`).
  * Promoting one is three lines there: a `PlatformSignals` field, plus its entry
  * in that module's signal-key list and its human-readable label — and then
@@ -748,6 +748,15 @@ export interface PlatformCapabilities {
          * rather than interleaving.
          */
         serverReactors?: Capability;
+
+        /**
+         * A signed caller identity on a service call: `ctx.services.<name>` calls carry a 30 second Ed25519 token
+         * naming the calling app, and a callee that declares `incomingCalls` reads it as `ctx.caller`. Needs
+         * `services` (there is no token without a binding to carry it) and WebCrypto Ed25519, which every host has;
+         * what a host may lack is a way to deliver the header. Gate-bearing: codegen sets the `serviceIdentity`
+         * `PlatformSignals` flag on a service that declares `identity` and on an app that declares `incomingCalls`.
+         */
+        serviceIdentity?: Capability;
 
         /**
          * Service bindings to sibling Workers — `lunora.config.*` `services` →

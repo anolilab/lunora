@@ -212,6 +212,10 @@ const CELLD_CAPABILITIES: PlatformCapabilities = {
             level: "unsupported",
             note: "No store for human-supplied values. Agents are unsupported on this target (see `agents`), so nothing requests one; a value in the fleet bucket would be plaintext, the same exposure `secrets` describes",
         },
+        serviceIdentity: {
+            level: "unsupported",
+            note: "Not yet verified on celld: the call token rides a request header through the service binding, and no celld conformance run has checked that the header and an Ed25519 signature survive a celld service hop. Rated native once a live run passes (`test:celld`); until then codegen omits `ctx.caller`, and omits any service that declares `identity` (a call to it is a type error) rather than send it unsigned",
+        },
         services: {
             level: "native",
             note: "The celld conformance run calls a fetch service and a WorkerEntrypoint RPC service through ctx.services. celld resolves a binding from the target Worker's deployment record, so the service must be deployed into the same fleet (or `celld dev` state) first: `lunora deploy` deploys each service before the app, and every dev server (`lunora dev`, `vite dev`, Rsbuild) boots each once into the app's local state before the app starts. On each of them a service edit re-registers it and restarts the app",

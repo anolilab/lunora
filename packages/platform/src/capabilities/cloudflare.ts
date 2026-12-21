@@ -212,6 +212,10 @@ const CLOUDFLARE_CAPABILITIES: PlatformCapabilities = {
             level: "native",
             note: "Held in the shard's own Durable Object key-value storage under a reserved key prefix, so the value stays inside the shard. Sealed with AES-256-GCM under the `LUNORA_SECRET_VALUE_KEY` Worker secret before it is stored, so the stored record is `{ keyId, iv, ciphertext }`. The reserved prefix is hidden from `ShardKvStore`. Point-in-time recovery covers key-value put() data for the last 30 days, so a restore to an earlier bookmark returns the sealed record, and it opens while the sealing key is still configured: erasure is `discard` plus rotating the key out",
         },
+        serviceIdentity: {
+            level: "native",
+            note: "A service binding carries request headers, so the signed call token reaches the callee unchanged. The token is Ed25519 over WebCrypto, available in every Worker; a callee that is not a Lunora app checks it with any JWT library. No token store: a single RPC or REST mutation or action dispatch re-delivered to the same shard inside the token's 30 seconds is answered from the shard's replay row. An HTTP action, a batch, a query, and a dispatch to a shard the token has not reached are not guarded",
+        },
         services: {
             level: "native",
             note: "Cloudflare service bindings: the bound Worker runs on the same thread of the same server, with no extra request fee. Fetch services and WorkerEntrypoint RPC both work, in deploy and in local dev (auxiliary Workers / multiple wrangler configs)",
