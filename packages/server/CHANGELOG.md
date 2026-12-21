@@ -1,3 +1,7 @@
+## @lunora/server [1.0.0-alpha.315](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.314...@lunora/server@1.0.0-alpha.315) (2026-12-21)
+
+- fix(server): stop batch writes on policy tables paying a round trip per row (#2043)
+
 ## @lunora/server [1.0.0-alpha.314](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.313...@lunora/server@1.0.0-alpha.314) (2026-12-21)
 
 - fix(codegen, server)!: refuse an rls policy for an undeclared table (#2036)
