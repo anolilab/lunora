@@ -105,6 +105,28 @@ describe.each(engines)("local mirror table ownership (%s)", (_name, makeEngine) 
         expect(mirror.query("SELECT Title FROM fn_Todos")).toStrictEqual([{ Title: "new" }]);
     });
 
+    it("starts a file written under the previous owner-record format cold", async () => {
+        expect.assertions(4);
+
+        const database = await makeEngine().open();
+        const earlier = new LocalMirror({ db: database.adapter });
+
+        earlier.applyDiff({ changes: [{ data: { id: "1" }, type: "insert" }], table: "fn_Todos", timestamp: 0 });
+
+        // The previous format kept a record under the table's spelling as written, and the version before this one.
+        database.adapter.exec("DELETE FROM __lunora_mirror_meta WHERE key LIKE 'owner:%'");
+        database.adapter.exec("INSERT INTO __lunora_mirror_meta (key, value) VALUES ('owner:fn_Todos', 'a')");
+        database.adapter.exec("UPDATE __lunora_mirror_meta SET value = '4' WHERE key = 'schema_version'");
+
+        const reopened = new LocalMirror({ db: database.adapter });
+
+        // A literal record beside a folded one could name another query's rows as this one's: nothing of it is trusted.
+        expect(reopened.resetOnOpen).toBe(true);
+        expect(reopened.ownerOf("fn_todos")).toBeUndefined();
+        expect(reopened.query("SELECT name FROM sqlite_master WHERE name = 'fn_Todos'")).toStrictEqual([]);
+        expect(reopened.query("SELECT value FROM __lunora_mirror_meta WHERE key = 'schema_version'")).toStrictEqual([{ value: "5" }]);
+    });
+
     it("tells the sinks of a table that was dropped under another spelling of its name", async () => {
         expect.assertions(2);
 

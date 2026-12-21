@@ -118,8 +118,12 @@ const ownerKey = (table: string): string => OWNER_META_PREFIX + foldTableName(ta
  * (`ORDER BY n` put 10 before 5, `WHERE n > 6` matched nothing). A typeless
  * column has BLOB affinity: SQLite stores what it is given without coercion, so
  * the numbers that arrive later compare and sort as numbers with no migration.
+ *
+ * Version 5: an owner record is keyed on the table's folded name, where it was keyed on the spelling the table was
+ * registered under. A file that holds records of the older key beside the new could name one query's rows as another's,
+ * so it is started cold, and a build of the older format that reads a newer file starts cold too.
  */
-const MIRROR_SCHEMA_VERSION = 4;
+const MIRROR_SCHEMA_VERSION = 5;
 
 /**
  * SQLite column type affinity declared for a mirrored table's column, or
