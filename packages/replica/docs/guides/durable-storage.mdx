@@ -38,6 +38,11 @@ await session.destroy(); // sign-out: delete the file and close
 A file that is not a database (a crashed write, foreign bytes) opens as an empty one; it costs a
 refetch, never the session.
 
+An identity is named in the store as `lunora-replica-u-<encodeURIComponent(identity)>.sqlite`. One whose
+encoded form is longer than 128 characters is named `lunora-replica-h-<64-bit digest>.sqlite` instead, so
+every name the storage derives from it stays inside the 255 bytes a file name allows. Two identities that
+share a digest share a file, and the stamp the file was written under drops it when the other opens it.
+
 Calling `destroy()` again on a session whose erase failed retries it only while the `.retired` marker
 is still there. A marker that is gone means another session opened the partition, finished the erase and
 may have published a fresh file under the same name, which a retry must not delete. The check and the delete
@@ -101,6 +106,10 @@ fails with the marker still down, the partition stays refused, and nothing is lo
 | `indexedDbByteStore` | One readwrite transaction: the delete is issued from the marker lookup's callback.                                                                                                                                  |
 | `opfsByteStore`      | OPFS has no conditional delete, so `write`, `remove` and `removeIfMarked` of one name take the same Web Lock (`navigator.locks`, or `options.locks`). Without Web Locks it rejects.                                 |
 | `fileByteStore`      | The file is renamed to `<name>.erasing`, the marker is checked, then it is deleted, or linked back under its name when the marker is gone. A crash leaves the aside file, which `remove` and the next erase delete. |
+
+`fileByteStore` writes through a staging file named for the process and the write
+(`<name>.<pid>-<n>.tmp`), so two writers of one partition never share one. `remove` and `removeIfMarked`
+delete every staging file of the name, so the rows of a write that was killed midway go with the partition.
 
 A React Native store over a file-system module does the same with whatever that module offers (a rename to
 an aside name, or a mutex all of `write`, `remove` and `removeIfMarked` take), or rejects.

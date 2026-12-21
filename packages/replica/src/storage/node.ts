@@ -1,7 +1,19 @@
-import { link, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { link, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { pid } from "node:process";
 
 import type { ByteStore } from "./types";
+
+/**
+ * A staging file per write, named by process and sequence: two writers of one partition (two processes, or two
+ * sessions of one identity) must not share one, or a rename publishes the bytes the other is still writing and the
+ * other's own rename finds nothing to move. The sequence is the process's, not a store's: two stores over one directory
+ * would number their writes alike.
+ */
+let staged = 0;
+
+/** What follows `<name>.` in a staging file: the write's own id and `tmp`, or just `tmp` (the name an earlier build used). */
+const STAGING_SUFFIX = /^(?:\d+-\d+\.)?tmp$/;
 
 const isMissing = (error: unknown): boolean => typeof error === "object" && error !== null && (error as { code?: unknown }).code === "ENOENT";
 
@@ -26,6 +38,28 @@ const exists = async (path: string): Promise<boolean> =>
  * @experimental
  */
 const fileByteStore = (directory: string): ByteStore => {
+    /** The staging files of `name`, whichever write left them: the erase must reach rows a killed write left behind. */
+    const stagingOf = async (name: string): Promise<string[]> => {
+        const entries = await readdir(directory).catch((error: unknown) => {
+            if (isMissing(error)) {
+                return [];
+            }
+
+            throw error;
+        });
+
+        // The marker's own staging file (`<name>.retired.<id>.tmp`) is another name's, so only `<name>.tmp` and `<name>.<id>.tmp` match.
+        return entries
+            .filter((entry) => entry.startsWith(`${name}.`) && STAGING_SUFFIX.test(entry.slice(name.length + 1)))
+            .map((entry) => join(directory, entry));
+    };
+
+    const removeStaging = async (name: string): Promise<void> => {
+        const paths = await stagingOf(name);
+
+        await Promise.all(paths.map(async (path) => rm(path, { force: true })));
+    };
+
     return {
         async read(name) {
             try {
@@ -43,7 +77,7 @@ const fileByteStore = (directory: string): ByteStore => {
 
             // The staging file of a write that never finished holds rows too: erasing the snapshot erases both, and a
             // failure of either is reported, so a caller never takes a leftover copy for a deleted one.
-            await Promise.all([rm(target, { force: true }), rm(`${target}.tmp`, { force: true }), rm(`${target}.erasing`, { force: true })]);
+            await Promise.all([rm(target, { force: true }), removeStaging(name), rm(`${target}.erasing`, { force: true })]);
         },
         async removeIfMarked(name, marker) {
             const target = join(directory, name);
@@ -63,7 +97,7 @@ const fileByteStore = (directory: string): ByteStore => {
 
             if (await exists(join(directory, marker))) {
                 // The staging file of a write that never finished holds rows too, as in `remove`.
-                await Promise.all([rm(aside, { force: true }), rm(`${target}.tmp`, { force: true })]);
+                await Promise.all([rm(aside, { force: true }), removeStaging(name)]);
 
                 return true;
             }
@@ -85,7 +119,10 @@ const fileByteStore = (directory: string): ByteStore => {
             await mkdir(directory, { recursive: true });
 
             const target = join(directory, name);
-            const temporary = `${target}.tmp`;
+
+            staged += 1;
+
+            const temporary = `${target}.${pid.toString()}-${staged.toString()}.tmp`;
 
             try {
                 await writeFile(temporary, bytes);

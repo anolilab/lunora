@@ -83,6 +83,16 @@ const STAMP_META_KEY = "stamp";
 const OWNER_META_PREFIX = "owner:";
 
 /**
+ * SQLite folds ASCII letter case in identifiers, so `fn_Todos` and `fn_todos` are one table, and a record about a table
+ * is keyed on the folded name: two spellings must not hold two claims on the same rows. A record written under an
+ * upper-case spelling by an earlier build is not found under the folded name, which reads as "nobody's": the rows are
+ * claimed again by the next frame, and nothing serves them as another query's meanwhile.
+ */
+const foldTableName = (table: string): string => table.replaceAll(/[A-Z]/g, (letter) => letter.toLowerCase());
+
+const ownerKey = (table: string): string => OWNER_META_PREFIX + foldTableName(table);
+
+/**
  * Bump this when a change to `#ensureTableSchema`'s type-mapping makes
  * tables created by an older version stale.
  *
@@ -154,13 +164,15 @@ const columnTypeSql = (affinity: ColumnAffinity | undefined): string => affinity
 
 /**
  * Why the mirror changed: `"diff"` for the rows an {@link LocalMirror.applyDiff}
- * wrote, `"clear"` for the wholesale {@link LocalMirror.clearData} sweep.
+ * wrote, `"clear"` for the wholesale {@link LocalMirror.clearData} sweep, `"drop"`
+ * for one table the mirror dropped because its persisted shape no longer fits.
  *
- * A subscriber that caches what it believes the mirror holds has to tell the two
- * apart: `"diff"` reports a change it usually made itself, while `"clear"` means
- * every row it was tracking is gone regardless of who wrote it.
+ * A subscriber that caches what it believes the mirror holds has to tell them
+ * apart: `"diff"` reports a change it usually made itself, `"clear"` means every
+ * row it was tracking is gone regardless of who wrote it, and `"drop"` (with the
+ * table's name) means the same for that one table.
  */
-type MirrorChangeReason = "clear" | "diff";
+type MirrorChangeReason = "clear" | "diff" | "drop";
 
 /**
  * Local SQLite mirror that maintains a client-side replica of server
@@ -186,7 +198,7 @@ type MirrorChangeReason = "clear" | "diff";
  * );
  * ```
  */
-type ChangeSubscriber = (reason: MirrorChangeReason) => void;
+type ChangeSubscriber = (reason: MirrorChangeReason, table?: string) => void;
 
 /**
  * `LocalMirror` is part of the experimental `@lunora/replica` API and may change without a major version bump.
@@ -335,7 +347,7 @@ class LocalMirror {
      * applied to it, or one was interrupted. Stored in the mirror's meta table, so it persists with the rows.
      */
     public ownerOf(table: string): string | undefined {
-        return this.#db.query<{ value: string }>(`SELECT value FROM ${MIRROR_META_TABLE} WHERE key = ?`, [OWNER_META_PREFIX + table])[0]?.value;
+        return this.#db.query<{ value: string }>(`SELECT value FROM ${MIRROR_META_TABLE} WHERE key = ?`, [ownerKey(table)])[0]?.value;
     }
 
     /**
@@ -344,9 +356,9 @@ class LocalMirror {
      */
     public setOwner(table: string, owner: string | undefined): void {
         if (owner === undefined) {
-            this.#db.exec(`DELETE FROM ${MIRROR_META_TABLE} WHERE key = ?`, [OWNER_META_PREFIX + table]);
+            this.#db.exec(`DELETE FROM ${MIRROR_META_TABLE} WHERE key = ?`, [ownerKey(table)]);
         } else {
-            this.#db.exec(`INSERT OR REPLACE INTO ${MIRROR_META_TABLE} (key, value) VALUES (?, ?)`, [OWNER_META_PREFIX + table, owner]);
+            this.#db.exec(`INSERT OR REPLACE INTO ${MIRROR_META_TABLE} (key, value) VALUES (?, ?)`, [ownerKey(table), owner]);
         }
     }
 
@@ -381,6 +393,9 @@ class LocalMirror {
      * stale-schema tables it exists to drop. So hand the adapter a database
      * dedicated to the mirror, never one that also holds your own tables.
      *
+     * The owner records go with the rows: a record naming a table that holds nothing would read as "this query's, and it
+     * has no rows" instead of "nobody's".
+     *
      * Notifies `onChange` subscribers and bumps {@link LocalMirror.version}
      * (REPLICA-09) even though nothing is appended to the event log — a
      * consumer keyed only on `eventLog.size` would otherwise never learn the
@@ -393,6 +408,8 @@ class LocalMirror {
             for (const { name } of tables) {
                 this.#db.exec(`DELETE FROM ${escapeIdentifier_(name)}`);
             }
+
+            this.#db.exec(`DELETE FROM ${MIRROR_META_TABLE} WHERE key LIKE ?`, [`${OWNER_META_PREFIX}%`]);
         });
 
         this.#notifyChange("clear");
@@ -401,15 +418,16 @@ class LocalMirror {
     /**
      * Drop one mirrored table and the owner record that names it, for a table whose persisted shape no longer fits the
      * build (a primary-key column it does not have): the next frame creates it again. Notifies `onChange` subscribers as a
-     * diff, not a sweep: the other tables' rows are untouched, so no sink of theirs forgets what it holds.
+     * `"drop"` of this table, not a sweep: the other tables' rows are untouched, so no sink of theirs forgets what it
+     * holds, while a sink of this one forgets rows that are gone and rebuilds it from its next frame.
      */
     public dropTable(table: string): void {
         this.#db.transaction(() => {
             this.#db.exec(`DROP TABLE IF EXISTS ${escapeIdentifier_(table)}`);
-            this.#db.exec(`DELETE FROM ${MIRROR_META_TABLE} WHERE key = ?`, [OWNER_META_PREFIX + table]);
+            this.#db.exec(`DELETE FROM ${MIRROR_META_TABLE} WHERE key = ?`, [ownerKey(table)]);
         });
 
-        this.#notifyChange("diff");
+        this.#notifyChange("drop", table);
     }
 
     /**
@@ -443,17 +461,18 @@ class LocalMirror {
         }
     }
 
+    /** `NOCASE` because SQLite resolves a table name without regard to ASCII case: `fn_Todos` finds `fn_todos`. */
     #tableExists(table: string): boolean {
-        return this.#db.query<{ name: string }>(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`, [table]).length > 0;
+        return this.#db.query<{ name: string }>(`SELECT name FROM sqlite_master WHERE type='table' AND name=? COLLATE NOCASE`, [table]).length > 0;
     }
 
     /** Bump {@link LocalMirror.version} and notify `onChange` subscribers (e.g. React hook subscriptions). */
-    #notifyChange(reason: MirrorChangeReason): void {
+    #notifyChange(reason: MirrorChangeReason, table?: string): void {
         this.#version += 1;
 
         for (const listener of this.#changeListeners) {
             try {
-                listener(reason);
+                listener(reason, table);
             } catch {
                 // Listener threw — keep notifying others.
             }
@@ -689,5 +708,5 @@ class LocalMirror {
     }
 }
 
-export { LocalMirror };
+export { foldTableName, LocalMirror };
 export type { LocalMirrorOptions, MirrorTableDef };

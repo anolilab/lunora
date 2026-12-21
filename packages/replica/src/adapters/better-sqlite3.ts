@@ -2,6 +2,9 @@ import type { SnapshotEngine } from "../storage/types";
 import { narrowSafeIntegers } from "./int64";
 import type { SqliteAdapter } from "./types";
 
+/** A better-sqlite3 database that can also write itself out: what the snapshot engine needs of one. */
+type SerializableDatabase = Parameters<typeof createBetterSqlite3Adapter>[0] & { serialize: () => Uint8Array };
+
 /**
  * Create a {@link SqliteAdapter} backed by [better-sqlite3](https://github.com/WiseLibs/better-sqlite3)
  * (a synchronous SQLite3 binding for Node.js).
@@ -68,11 +71,16 @@ export const createBetterSqlite3Adapter = (database: {
  * @experimental
  */
 export const createBetterSqlite3Engine = (
-    Database: new (source: Buffer | string) => Parameters<typeof createBetterSqlite3Adapter>[0] & { serialize: () => Uint8Array },
+    // `never`: the constructor takes a path or a Node `Buffer`, and naming `Buffer` here would put `@types/node` into the
+    // declaration a browser consumer type-checks. Any constructor that takes more than nothing is assignable to it.
+    Database: new (source: never) => SerializableDatabase,
 ): SnapshotEngine => {
+    // better-sqlite3 reads a database from a `Buffer` only (`Buffer.isBuffer`), not from any `Uint8Array`.
+    const Open = Database as unknown as new (source: Uint8Array | string) => SerializableDatabase;
+
     return {
         open(bytes) {
-            const database = new Database(bytes === undefined ? ":memory:" : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+            const database = new Open(bytes === undefined ? ":memory:" : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
 
             return {
                 adapter: createBetterSqlite3Adapter(database),
