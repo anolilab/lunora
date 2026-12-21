@@ -1,3 +1,7 @@
+## @lunora/cli [1.0.0-alpha.554](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.553...@lunora/cli@1.0.0-alpha.554) (2026-12-21)
+
+- fix(config): refuse an assets directory that is the project root (#2053)
+
 ## @lunora/cli [1.0.0-alpha.553](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.552...@lunora/cli@1.0.0-alpha.553) (2026-12-21)
 
 - fix(do)!: give a refused socket frame its own TOO_MANY_FRAMES code (#2044)

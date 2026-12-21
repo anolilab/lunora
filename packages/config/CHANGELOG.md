@@ -1,3 +1,7 @@
+## @lunora/config [1.0.0-alpha.502](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.501...@lunora/config@1.0.0-alpha.502) (2026-12-21)
+
+- fix(config): refuse an assets directory that is the project root (#2053)
+
 ## @lunora/config [1.0.0-alpha.501](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.500...@lunora/config@1.0.0-alpha.501) (2026-12-20)
 
 - fix(live): stop a client choosing its replay window and fix the retained-topic replay path (#2007)
