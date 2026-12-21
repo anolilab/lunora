@@ -22,7 +22,9 @@ describe("readErrorIssues fingerprinting", () => {
         const database = createSqliteExec();
 
         try {
-            const entries = Array.from({ length: 30 }, (_, index) => failure(`messages:${["list", "send", "edit"][index % 3] as string}`, "boom", 1000 + index));
+            const entries = Array.from({ length: 30 }, (_, index) =>
+                failure(`messages:${["list", "send", "edit"][index % 3] as string}`, "boom", 1000 + index),
+            );
 
             appendRequestLogRows(
                 database.sql,

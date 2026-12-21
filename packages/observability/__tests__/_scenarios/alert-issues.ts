@@ -12,7 +12,22 @@ import {
 } from "../../src/alerts";
 import { readIssueStates, upsertIssueState } from "../../src/issue-state";
 import { readErrorIssues, REQUEST_LOG_TABLE } from "../../src/request-log";
-import { createHarness, DAY, errorRate, evaluate, fired, issues, logError, MINUTE, revisionOf, setHarnessFactory, setStatus, spy, stateRows, T0 } from "../_helpers/alerts";
+import {
+    createHarness,
+    DAY,
+    errorRate,
+    evaluate,
+    fired,
+    issues,
+    logError,
+    MINUTE,
+    revisionOf,
+    setHarnessFactory,
+    setStatus,
+    spy,
+    stateRows,
+    T0,
+} from "../_helpers/alerts";
 import type { SqlHarness } from "../_helpers/sql-harness";
 
 const runAlertIssueScenarios = (factory: () => SqlHarness): void => {

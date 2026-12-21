@@ -372,7 +372,27 @@ describe("search analyzer — ascii fast path", () => {
     describe("head", () => {
         // `head` is how an indexed write analyzes its field, so it must return exactly the prefix `document`
         // would: any divergence is frozen into stored indexes. Long text takes a separate lazy path.
-        const pieces = ["the", "a", "Café", "über", "naïve", "日本語のテキスト", "한국어", "x".repeat(300), "word1", "WORD2", "und", "der", "résumé", "!!", "—", "42", "de", "la", "and"];
+        const pieces = [
+            "the",
+            "a",
+            "Café",
+            "über",
+            "naïve",
+            "日本語のテキスト",
+            "한국어",
+            "x".repeat(300),
+            "word1",
+            "WORD2",
+            "und",
+            "der",
+            "résumé",
+            "!!",
+            "—",
+            "42",
+            "de",
+            "la",
+            "and",
+        ];
 
         it.each([undefined, "en", "de", "fr"])("returns the prefix of `document` on both sides of the lazy path (language %s)", (language) => {
             expect.hasAssertions();
