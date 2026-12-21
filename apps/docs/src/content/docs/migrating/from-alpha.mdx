@@ -458,6 +458,133 @@ A client reading a stream through `fetch` without `response.body` (React Native'
 **Migration:** upgrade the worker with the client. For a route that cannot send the keepalive,
 pass `idleTimeoutMs: 0` to `client.httpStream` or `useHttpStream` to keep the old behaviour.
 
+### `@lunora/runtime`: live streams need `LUNORA_RELAY_SECRET`
+
+A [live stream](/docs/concepts/live-streams) subscribe is now signed by the worker and checked
+by the shard before it replays anything. The signature covers the topic's retention (or that
+it keeps nothing), the stream, the topic, and the connection and subscription it is for, so a
+client cannot choose how much history it is replayed. The signing key is derived from
+`LUNORA_RELAY_SECRET`. A shard that has no secret, or receives a subscribe without a valid
+signature, answers `BAD_REQUEST` (400) and the error names the secret. Before, a stream worked
+with no secret set.
+
+The relay secret was already required for read replicas, `EventLogDO` and the shard registry. An
+app whose only use of it is now a live stream is the one that breaks on upgrade: every subscribe
+is refused until it is set.
+
+**Migration:** set the same `LUNORA_RELAY_SECRET` on the worker and on every Durable Object
+namespace; it is one Worker secret. `lunora env generate` mints it into `.dev.vars` for an app that
+declares a stream. In production run `lunora env push` or `wrangler secret put LUNORA_RELAY_SECRET`,
+and deploy the worker and the shards together: a worker that predates signing is refused by a
+shard that checks. The [production checklist](/docs/production-checklist) lists it.
+
+### `@lunora/runtime`: export webhook deliveries are signed `v2`
+
+`webhookExportSink` with a `secret` now signs `x-lunora-signature` as `t=<unix seconds>,v2=<hex>`.
+The HMAC covers the body **and** the sink, shard, cursor, filter and delivery-id headers, so a
+captured request cannot be replayed with a different delivery id or a larger cursor. It used to sign
+only `<t>.<body>` (`v1`), which left the headers a receiver deduplicates on outside the signature.
+
+A receiver that calls `verifyWebhookSignature` on an export delivery now resolves `false`. The two
+verifiers refuse each other's signatures in both directions. `ctx.notify.webhook` keeps its `v1`
+format and its verifier.
+
+**Migration:** verify export deliveries with `verifyWebhookDelivery(secret, body, request.headers)`
+from `@lunora/runtime`, or, in a receiver that does not run Lunora, implement the `v2` message
+described under
+[`verifyWebhookDelivery`](/docs/packages/runtime#verifywebhookdeliverysecret-body-headers-options).
+Keep `verifyWebhookSignature` for webhooks sent with `ctx.notify.webhook`. A sink with no `secret`
+sends unsigned deliveries, as before.
+
+### `@lunora/codegen`: `schemaColumns` is a reserved table name
+
+The shard's `ctx.db` now publishes `schemaColumns`, the columns each table declares, so a table
+cannot take that name. `lunora codegen` refuses it with the same diagnostic as the other members
+of `ctx.db` (see [Table names](/docs/concepts/schema#table-names)). An app that has a table called
+`schemaColumns` fails to build until it is renamed.
+
+**Migration:** rename the table in `lunora/schema.ts`. To keep its rows, declare the old name with
+`.renamedFrom("schemaColumns")` as described in
+[Renaming a table or a column](/docs/concepts/migrations#renaming-a-table-or-a-column), and update
+every `ctx.db.schemaColumns` access to the new name.
+
+### `@lunora/server`: `mask()` refuses a policy for a name the schema lacks
+
+A mask policy keyed on a table or column the schema does not declare covered nothing, so after a
+`.renamedFrom()` rename the values came back unmasked under the new name. `lunora codegen` now fails
+with `MASK_UNSUPPORTED` on a literal policy key it cannot find, and `mask()` throws the same code on
+the first request when the writer's schema lacks the name, whoever the caller is and even when
+`bypass` would skip the mask. A passed `indexFields` can no longer clear an index the writer's own
+schema says covers a masked column: it adds to what is refused and never takes away.
+
+A read through an index of a masked table that covers a masked column is also refused with
+`MASK_UNSUPPORTED`; before, a page cursor or rank key carried the raw value.
+
+**Migration:** key each policy on the table and column names as they stand in the schema, in the same
+change as a rename. Leave `indexFields` out of `mask()` unless the writer cannot supply the map: it
+derives one from the schema, and a hand-written entry cannot lift the refusal for an index over a
+masked column. See
+[Masking](/docs/concepts/masking#renaming-a-masked-table-or-column).
+
+### `@lunora/mcp`: a stateless server never asks the person to approve a write
+
+A server served through `serveStateless` (the stateless HTTP handlers, a function server mounted in a
+Worker, a composed tool server) never sees `initialize`, so it holds no client capabilities to ask
+with. It now takes the digest handshake for every write whatever `elicitWrites` it was built with.
+Before, only two of the handlers forced that off and a server served any other way could be built
+to elicit.
+
+**Migration:** none for a server on a session transport (`connectStdio`, `connectFunctionStdio`,
+`connectLocalStdio`), which still asks the person when the client declared the MCP `elicitation`
+capability. Drop `elicitWrites: true` from a stateless server.
+See [Asking the person directly](/docs/packages/mcp#asking-the-person-directly).
+
+### `@lunora/replica`: `ByteStore` has a fourth method, `removeIfMarked`
+
+`ByteStore` (experimental) gains a required `removeIfMarked(name, marker)`: delete `name` only while
+the `marker` blob exists, as one step with that check, resolving `false` and touching nothing when the
+marker is gone. A retired partition is now erased with it, so a stale erase can no longer delete the
+fresh file another tab published. The built-in memory, IndexedDB, OPFS and Node file stores implement
+it. `new ClientReplica(...)` takes a second argument, `eraserOf`, between `open` and `host`; the
+storage's `connect(host, options)` builds it, so only code that constructs a `ClientReplica` itself is
+affected.
+
+**Migration:** a hand-written `ByteStore` (for example over a React Native file module) must
+implement `removeIfMarked`, or reject when it cannot make the check and the delete atomic: a rejection
+leaves the partition marked and refused, which is safe. Build a replica through `storage.connect(host,
+options)` instead of calling the `ClientReplica` constructor. See
+[Durable storage](/docs/packages/replica/guides/durable-storage).
+
+### `@lunora/observability`: an alert decision names the revision it read
+
+An alert incident is keyed by rule and subject, which outlives the incident it names, so a decision
+taken on a state that is gone could land on a newer one. `setAlertStatus(sql, rule, subject, revision,
+status, now, updatedBy?)` now takes the incident's `updatedAt` as read and answers
+`{ kind: "updated" | "stale" | "missing" }` instead of a boolean. The admin call
+`__lunora_admin__:setAlertState` requires a finite numeric `revision` (400 without one) and answers
+409 `CONFLICT` for a stale one. Studio's Alerts page sends it for you.
+
+Deliveries also gained a closed state, `undeliverable`, for a firing with no channel left to receive
+it, and `ALERT_UNDELIVERABLE` for a sender to answer with it. The Issue's resolve time is stored in a
+`resolved_at` column, which an existing table gains when it is next opened. Several lists are now
+capped: the outbox keeps the newest 500 delivered or parked rows (never one still waiting), the
+incident read returns the 500 most recently changed (a delivery read takes at most 500, 50 by default), a failing sender's error text is cut to 300
+characters, an `issue` rule's firings fall due 10 per minute, and an incident whose issue left the
+request log more than 30 days ago is forgotten.
+
+**Migration:** read the incident, then pass its `updatedAt` as `revision`, and on `stale` reload and
+decide again. A caller of `setAlertStatus` that tested the boolean now tests `kind`. A custom sender
+that treated "no recipient" as a failure can return `ALERT_UNDELIVERABLE` instead of retrying. See
+[Alerts](/docs/concepts/observability#alerts).
+
+### `@lunora/angular`: `LiveQueryProvenanceOptions` has no `keepWarmMs`
+
+`liveQueryProvenance` always asks for no keep-warm window so that it never lengthens the one of the
+`liveQuery` beside it. The option compiled and did nothing, and is removed.
+
+**Migration:** delete `keepWarmMs` from a `liveQueryProvenance` call and pass it to the `liveQuery`
+that reads the same query.
+
 ## Recommended (non-breaking) follow-ups
 
 - **Enforce ephemeral WS admin tokens.** The worker can now reject the raw

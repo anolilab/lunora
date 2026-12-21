@@ -66,4 +66,14 @@ describe("@lunora/mcp/worker module graph", () => {
 
         expect([...externalSpecifiers(entry)].filter((specifier) => specifier.startsWith("@modelcontextprotocol/"))).toStrictEqual([]);
     });
+
+    it("statically imports no client package, so the client is evaluated when a handler first builds one and not at startup", () => {
+        expect.assertions(1);
+
+        // `@lunora/client` and `@lunora/client/admin` are about 190 KiB of the startup graph of a Worker that mounts
+        // MCP, and the 1 s startup-CPU limit (error 10021) is paid for every module in it.
+        expect([...externalSpecifiers(entry)].filter((specifier) => specifier === "@lunora/client" || specifier.startsWith("@lunora/client/"))).toStrictEqual(
+            [],
+        );
+    });
 });

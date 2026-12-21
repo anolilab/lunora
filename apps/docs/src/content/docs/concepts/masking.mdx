@@ -124,8 +124,11 @@ mask({
     mask({ users: { ssn: "redact" } }, { indexFields: indexFieldsFromSchema(schema) });
     ```
 
-    An `indexFields` you pass **replaces** the derived map, it is not merged with
-    it, so an index the override omits is refused.
+    An `indexFields` you pass decides which indexes are known, so an index the
+    override omits is refused. For an index it does name, the fields the writer
+    derived from the schema are checked as well: an override can add a field to
+    what is refused and never take one away, so a stale entry cannot clear an
+    index over a masked column.
 
 - **Plain counts still work.** A `count` that returns a count of rows (no column
   value, no masked-column `where`) passes through; only a `count` whose `where`

@@ -29,9 +29,9 @@ const SERVER_NAME = "lunora";
  * over HTTP RPC. No WebSocket is opened (the tools never subscribe), so this is
  * safe to run as a short-lived stdio process.
  */
-// eslint-disable-next-line sonarjs/deprecation, @typescript-eslint/require-await -- `Server` is SDK-deprecated but sanctioned for advanced use (plain-JSON-Schema tools, no per-tool zod); `async` on purpose so a bad option rejects instead of throwing, like every other server factory here
+// eslint-disable-next-line sonarjs/deprecation -- `Server` is SDK-deprecated but sanctioned for advanced use (plain-JSON-Schema tools, no per-tool zod)
 const createLunoraMcpServer = async (options: LunoraMcpServerOptions): Promise<Server> => {
-    const client = resolveClient(options);
+    const client = await resolveClient(options);
     const allowWrites = options.allowWrites ?? false;
     const allowAgents = options.allowAgents ?? false;
     const elicitWrites = options.elicitWrites === true;
