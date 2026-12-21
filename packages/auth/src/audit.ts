@@ -208,7 +208,10 @@ interface AppendAuthAuditOptions {
     /**
      * Keep only the most recent `retention` rows (trimmed after each append),
      * mirroring the admin audit log's bounded retention. Omit for an unbounded
-     * trail (the compliance default) — deliberately NOT capped at 1000.
+     * trail (the compliance default) — deliberately NOT capped at 1000. On an
+     * executor with `batch` (D1) the insert and the trim go in one batch; if it
+     * fails, the row is written on its own and the append still rejects, so a
+     * failing trim never costs the row.
      */
     retention?: number;
 }
@@ -434,6 +437,33 @@ const ensureAuthAuditTable = async (executor: SqlExecutor): Promise<void> => {
     ensured.add(executor);
 };
 
+/** Insert one audit row, then drop every row older than the most recent `retention`. */
+const insertAndTrim = async (executor: SqlExecutor, insert: { params: unknown[]; sql: string }, retention: number): Promise<void> => {
+    const trim = {
+        params: [retention],
+        sql: `DELETE FROM "${AUTH_AUDIT_TABLE}" WHERE seq <= (SELECT MAX(seq) - ? FROM "${AUTH_AUDIT_TABLE}")`,
+    };
+
+    if (executor.batch === undefined) {
+        await executor.run(insert.sql, insert.params);
+        await executor.run(trim.sql, trim.params);
+
+        return;
+    }
+
+    try {
+        // One round trip for the common case.
+        await executor.batch([insert, trim]);
+    } catch (error) {
+        // The batch is one transaction, so a failed trim took the new row with it. A security log must not
+        // lose the record of an operation that already happened: write the row alone, as the
+        // statement-at-a-time path would have kept it, and still report the failure.
+        await executor.run(insert.sql, insert.params);
+
+        throw error;
+    }
+};
+
 /**
  * Append one auth event, redacting its `detail` payload (unless disabled) and —
  * when `retention` is set — trimming the log back to the most recent rows.
@@ -458,9 +488,8 @@ const appendAuthAuditEntry = async (
 
     const targetEmail = await protectFailedTargetEmail(entry, digestKey);
 
-    await executor.run(
-        `INSERT INTO "${AUTH_AUDIT_TABLE}" (ts, event, outcome, actor_id, actor_email, target_email, ip, user_agent, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
+    const insert = {
+        params: [
             entry.ts,
             entry.event,
             entry.outcome,
@@ -471,14 +500,15 @@ const appendAuthAuditEntry = async (
             entry.userAgent ?? SQL_NULL,
             detail === undefined ? SQL_NULL : JSON.stringify(detail),
         ],
-    );
+        sql: `INSERT INTO "${AUTH_AUDIT_TABLE}" (ts, event, outcome, actor_id, actor_email, target_email, ip, user_agent, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    };
 
     // Bounded retention only when asked: drop every row older than the most
     // recent `retention` by `seq`, mirroring the admin log's `trimCdcChanges`.
     // Omitted retention keeps the full trail (compliance default).
-    if (typeof options.retention === "number" && options.retention > 0) {
-        await executor.run(`DELETE FROM "${AUTH_AUDIT_TABLE}" WHERE seq <= (SELECT MAX(seq) - ? FROM "${AUTH_AUDIT_TABLE}")`, [options.retention]);
-    }
+    await (typeof options.retention === "number" && options.retention > 0
+        ? insertAndTrim(executor, insert, options.retention)
+        : executor.run(insert.sql, insert.params));
 
     return { ...entry, detail, targetEmail };
 };

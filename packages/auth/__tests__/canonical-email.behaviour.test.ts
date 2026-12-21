@@ -36,7 +36,7 @@ import authTables from "../src/schema";
 import type { SqlExecutor } from "../src/sql-store";
 import { createSqlAuthStore } from "../src/sql-store";
 import createDoStorage from "./helpers/do-storage";
-import { executorFor } from "./helpers/sqlite-auth-db";
+import { executorFor, runInTransaction } from "./helpers/sqlite-auth-db";
 
 /**
  * `user.emailCanonical` over real SQLite, with the unique indexes the Durable Object DDL
@@ -59,23 +59,6 @@ const userRow = (id: string, email: string): { doc: Record<string, unknown>; tab
     const now = new Date().toISOString();
 
     return { doc: { createdAt: now, email, emailVerified: 0, id, name: id, updatedAt: now }, table: "user" };
-};
-
-/** Run `statements` in one SQLite transaction, as D1's `batch` does. */
-const runInTransaction = async (database: DatabaseSync, statements: ReadonlyArray<{ params: ReadonlyArray<unknown>; sql: string }>): Promise<void> => {
-    database.exec("BEGIN");
-
-    try {
-        for (const { params, sql } of statements) {
-            database.prepare(sql).run(...(params as never[]));
-        }
-
-        database.exec("COMMIT");
-    } catch (error) {
-        database.exec("ROLLBACK");
-
-        throw error;
-    }
 };
 
 describe("canonical email", () => {
