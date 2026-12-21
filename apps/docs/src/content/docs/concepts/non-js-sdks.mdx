@@ -113,7 +113,11 @@ All eight also implement the two client-side write features, ported from
   before it replays, and a write queued under one identity never replays under
   another. A flush of two or more writes coalesces into `/_lunora/rpc-batch`
   round trips rather than one request per write. Give the client a persistence
-  adapter to survive a process restart.
+  adapter to survive a process restart. A restored write stamped with a different
+  `version` than the queue's is purged rather than replayed against a schema it was
+  not written for, and the client's settled callback reports it once as
+  `OFFLINE_VERSION_STALE`, with no awaiter. Register that callback before you
+  hydrate, because it is the only report that edit ever produces.
 
 Two deliberate gaps:
 
@@ -122,6 +126,19 @@ Two deliberate gaps:
   `urllib` poster and can drive a live socket through the optional `websockets`
   package. Everywhere else both are injected, and in Python both defaults are
   overridable, which is what lets you keep your own stack — see below.
+
+A subscription the server refuses is retried, not left dead. A live query whose
+re-run failed, and a `subscribe` or `shape_subscribe` refused with
+`TOO_MANY_REQUESTS` for sending frames faster than the socket's budget (50 per
+second after a burst of 100), both carry a `retryAfterMs` hint. The client records
+a deadline for it, and your timer calls `retryDueSubscriptions` (`retry_due_subscriptions`
+in the snake-case languages) at `nextSubscriptionRetryAt`: a query is re-sent
+cold, a shape view from its checkpoint. A rate-limit refusal is re-sent at most 5
+times in a row, and it reaches the subscription's error callback every time; the
+refusal after the last re-send is only reported, and the subscription stays down
+until the socket reconnects. An answer, an unsubscribe or a reconnect starts the
+count over. Python's `connect_and_run` arms that timer itself; in every other
+language you arm your own.
 
 How you reach the queued write path differs in one place, and it is worth knowing
 before you look for a method that is not there:

@@ -47,6 +47,10 @@ module Lunora
   # would otherwise strand a durable queue for an hour, with no way for the
   # consumer to tell a deliberate backoff from a stuck client.
   MAX_RETRY_AFTER_MS = 60_000
+  # How many times in a row a subscribe refused for sending frames too fast is re-sent at the
+  # server's hint before the refusal stays reported and nothing more is sent. Any answer to the id
+  # restarts the count.
+  MAX_RATE_LIMIT_RETRIES = 5
 
   # How many un-applied poke buffers to retain before evicting the oldest. A
   # buffer is only released at its +pokeEnd+; a socket that drops mid-poke never
@@ -456,6 +460,8 @@ module Lunora
       # The monotonic deadline of the one re-subscribe a retry hint asked for, per query id.
       # See +retry_due_subscriptions+.
       @pending_retries = {}
+      # Consecutive TOO_MANY_REQUESTS refusals per subscription or shape id, which bounds the retries above.
+      @rate_limit_attempts = {}
       # Query ids a reconnect has yet to re-send, in subscribe order, and the ones
       # sent and not yet heard back about, each with the monotonic deadline after
       # which it stops holding a slot. See +resend_subscriptions+.
@@ -558,6 +564,7 @@ module Lunora
         discard_held_runs
         @attach_generation += 1
         @pending_retries.clear
+        @rate_limit_attempts.clear
         clear_resubscribes
         # The rejoins below hear this socket's own verdicts.
         @whisper_refusals.clear
@@ -607,6 +614,7 @@ module Lunora
         discard_held_runs
         @attach_generation += 1
         @pending_retries.clear
+        @rate_limit_attempts.clear
         clear_resubscribes
         @whisper_refusals.clear
         @owed_whisper_leaves.clear
@@ -727,6 +735,7 @@ module Lunora
         @send = nil
         @attachment = nil
         @pending_retries.clear
+        @rate_limit_attempts.clear
         clear_resubscribes
         discard_held_runs
         @owed_whisper_leaves.clear
@@ -779,6 +788,7 @@ module Lunora
         sender, generation, released = @mutex.synchronize do
           @subscriptions.delete(id)
           @pending_retries.delete(id)
+          @rate_limit_attempts.delete(id)
           @paced_resends.delete(id)
           @unsent_replays.delete(id)
           # Its frame will never be answered now, so the slot it holds goes to the next one.
@@ -863,6 +873,8 @@ module Lunora
       lambda do
         locked_send do
           @shapes.delete(id)
+          @pending_retries.delete(id)
+          @rate_limit_attempts.delete(id)
           Lunora.build_shape_unsubscribe_frame(id)
         end
       end
@@ -1106,9 +1118,10 @@ module Lunora
       end
     end
 
-    # Re-subscribe every query whose retry hint has elapsed, and return how many
-    # frames were sent. +now+ is a +Lunora.monotonic_now+ reading. Each re-subscribe
-    # is cold (no resume cursor), since the hint asks for a fresh snapshot. While no
+    # Re-subscribe every query (cold) and shape (from its checkpoint) whose retry hint has
+    # elapsed, and return how many frames were sent. +now+ is a +Lunora.monotonic_now+ reading.
+    # A query's re-subscribe is cold (no resume cursor), since the hint asks for a fresh snapshot;
+    # a shape's carries its checkpoint and epoch. While no
     # socket is attached nothing is sent and nothing is dropped: the deadline waits
     # for the next one. A sender that raises stops the batch, and the retries not yet
     # written stay due; a socket change while the batch is sent stops it too.
@@ -1163,7 +1176,7 @@ module Lunora
 
         batch.each_with_index do |(id, frame), index|
           unsent = index
-          current, registered = @mutex.synchronize { [@attach_generation == generation, @subscriptions.key?(id)] }
+          current, registered = @mutex.synchronize { [@attach_generation == generation, @subscriptions.key?(id) || @shapes.key?(id)] }
           break unless current
           next unless registered
 
@@ -1237,7 +1250,13 @@ module Lunora
         due.each { |id| @pending_retries.delete(id) }
         due.filter_map do |id|
           entry = @subscriptions[id]
-          next nil if entry.nil?
+          # A shape view resumes from its checkpoint, as a reconnect's resend does.
+          if entry.nil?
+            shape = @shapes[id]
+            next nil if shape.nil?
+
+            next [id, Lunora.build_shape_subscribe_frame(id, shape[:name], shape[:args], since_checkpoint: shape[:checkpoint], since_epoch: shape[:epoch])]
+          end
 
           entry[:cursor] = nil
           entry[:epoch] = nil
@@ -1497,7 +1516,7 @@ module Lunora
         batch.each_with_index do |(id, _frame), index|
           next if index < unsent || handed_off[index]
 
-          @pending_retries[id] = now if @subscriptions.key?(id) && !@pending_retries.key?(id)
+          @pending_retries[id] = now if (@subscriptions.key?(id) || @shapes.key?(id)) && !@pending_retries.key?(id)
         end
       end
     end
@@ -1533,7 +1552,10 @@ module Lunora
       # The server answered the subscription, so a retry it was waiting on is moot. A +data+,
       # +delta+, +resume+ or +settled+ cancels it only once applied: one that cannot be applied
       # answers nothing, and the retry's snapshot is what unfreezes the subscription.
-      @pending_retries.delete(frame["id"]) if kind == "ack"
+      if kind == "ack"
+        @pending_retries.delete(frame["id"])
+        @rate_limit_attempts.delete(frame["id"])
+      end
       # A frame of the old stream, handled while the query's replay waits behind an owed write: applied,
       # it would move the base and cursor past the position the replay was built to resume from.
       if HELD_REPLAY_FRAMES.include?(kind) && @unsent_replays.include?(frame["id"])
@@ -1654,6 +1676,7 @@ module Lunora
 
         entry[:run] = nil
         @pending_retries.delete(frame["id"])
+        @rate_limit_attempts.delete(frame["id"])
         advance(entry, frame)
         state.server_base = value
         state.server_cursor = entry[:cursor] if entry[:cursor].is_a?(Integer)
@@ -1693,6 +1716,7 @@ module Lunora
 
       if entry
         @pending_retries.delete(frame["id"])
+        @rate_limit_attempts.delete(frame["id"])
         advance(entry, frame)
         state = entry[:state]
         state.server_cursor = entry[:cursor] if entry[:cursor].is_a?(Integer)
@@ -1731,13 +1755,23 @@ module Lunora
         end
       end
 
-      # A query error without a usable hint is how the server ends a subscription, so
-      # a retry an earlier hint scheduled for it is cancelled rather than sent.
-      if @subscriptions.key?(id)
+      # A hint schedules one re-subscribe of a query (cold) or a shape (from its checkpoint). An error
+      # without a usable hint is how the server ends a subscription, so a retry an earlier hint
+      # scheduled for it is cancelled rather than sent. A refusal for sending frames too fast is
+      # re-sent a bounded number of times in a row, then stays reported.
+      if @subscriptions.key?(id) || @shapes.key?(id)
         delay = retry_after_seconds(envelope)
+        if delay && envelope["code"] == "TOO_MANY_REQUESTS"
+          @rate_limit_attempts[id] = @rate_limit_attempts.fetch(id, 0) + 1
+          if @rate_limit_attempts[id] > MAX_RATE_LIMIT_RETRIES
+            @pending_retries.delete(id)
+            return kind
+          end
+        end
         # A late frame from a detached or closed socket must not arm a retry no sender can fire.
         if delay.nil?
           @pending_retries.delete(id)
+          @rate_limit_attempts.delete(id)
         elsif @send
           @pending_retries[id] = Lunora.monotonic_now + delay
         end
@@ -2211,8 +2245,7 @@ module Lunora
     # subscribe is due for retry, each as one whose own send raised. A join counts as failed, so
     # whispers to the room are refused until a listener sends it again; a leave is owed, as one that
     # raised in its writer's turn. A later frame of the topic still queued decides the membership
-    # instead. A shape's error callback hears it, since a shape has no retry of its own on a socket
-    # that stays open.
+    # instead. A shape whose send raised is not re-sent, so its error callback hears it.
     def queued_frame_failed(attachment, frame, cause = nil)
       kind = frame["type"]
       return shape_frame_failed(attachment, frame, cause) if kind == "shape_subscribe"

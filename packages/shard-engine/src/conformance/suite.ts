@@ -36,6 +36,7 @@ import type { ShardHost, SocketHandle, SocketHost } from "@lunora/platform";
 
 import type { SqlExec } from "../ctx-db";
 import { createShardCtxDb as createShardContextDatabase, runShardMigrations } from "../ctx-db";
+import { LiveTopicLog } from "../live-topic-log";
 import { relayName } from "../relay";
 import type { RelayHost } from "../relay-hub";
 import { createRelayLink } from "../relay-hub";
@@ -833,6 +834,119 @@ const defineEngineContractSuite = (name: string, factory: EngineHostFactory, vit
                     // multicast optimization.
                     expect(pokes.length).toBe(1);
                     expect(pokes[0]?.["targetConnectionId"]).toBeUndefined();
+                } finally {
+                    close?.();
+                }
+            });
+        });
+
+        /**
+         * A live topic that declares `retain` keeps its recent messages in the shard's own SQLite, behind nothing but
+         * `SqlExec`, so every host that serves live streams must replay them the same way. The log is driven with an injected
+         * clock: what is under test is the SQL (an upsert, a `LIMIT`/`OFFSET` prune, a bounded sweep of other topics' rows), not time.
+         */
+        describe("live topic retention", () => {
+            const KEY = JSON.stringify(["posts", "feed"]);
+            const OTHER = JSON.stringify(["posts", "quiet"]);
+            const MINUTE = 60_000;
+            const T0 = 1_700_000_000_000;
+
+            const open = () => {
+                const made = factory();
+                let clock = T0;
+                const log = new LiveTopicLog({ now: () => clock, sql: () => made.host.sql });
+
+                return {
+                    advance: (ms: number): void => {
+                        clock += ms;
+                    },
+                    close: made.close,
+                    host: made.host,
+                    log,
+                    publish: (key: string, text: string, retention: { maxAgeMs: number; maxMessages: number }): number => {
+                        const seq = log.append(key, JSON.stringify({ text }), retention);
+
+                        clock += 1;
+
+                        return seq;
+                    },
+                };
+            };
+
+            const textsOf = (replay: ReturnType<LiveTopicLog["read"]>): string[] =>
+                replay.outcome === "ok" ? replay.messages.map((message) => (JSON.parse(message.dataJson) as { text: string }).text) : [];
+
+            it("keeps the newest maxMessages, oldest first, for a subscriber with no cursor", () => {
+                const { close, log, publish } = open();
+
+                try {
+                    const retention = { maxAgeMs: 60 * MINUTE, maxMessages: 2 };
+
+                    for (const text of ["a", "b", "c", "d"]) {
+                        publish(KEY, text, retention);
+                    }
+
+                    expect(textsOf(log.read(KEY, undefined, retention)).join(",")).toBe("c,d");
+                } finally {
+                    close?.();
+                }
+            });
+
+            it("replays exactly what a cursor missed, and nothing to a cursor that is current", () => {
+                const { close, log, publish } = open();
+
+                try {
+                    const retention = { maxAgeMs: 60 * MINUTE, maxMessages: 10 };
+                    const first = publish(KEY, "a", retention);
+
+                    publish(KEY, "b", retention);
+
+                    const newest = publish(KEY, "c", retention);
+
+                    expect(textsOf(log.read(KEY, first, retention)).join(",")).toBe("b,c");
+                    expect(textsOf(log.read(KEY, newest, retention)).length).toBe(0);
+                    expect(log.read(KEY, newest, retention).outcome).toBe("ok");
+                } finally {
+                    close?.();
+                }
+            });
+
+            it("answers a gap, not a partial replay, to a cursor the window has moved past", () => {
+                const { close, log, publish } = open();
+
+                try {
+                    const retention = { maxAgeMs: 60 * MINUTE, maxMessages: 2 };
+                    const first = publish(KEY, "a", retention);
+
+                    for (const text of ["b", "c", "d"]) {
+                        publish(KEY, text, retention);
+                    }
+
+                    expect(log.read(KEY, first, retention).outcome).toBe("gap");
+                } finally {
+                    close?.();
+                }
+            });
+
+            it("does not replay what has aged out, and a later publish sweeps another topic's expired rows", () => {
+                const { advance, close, host, log, publish } = open();
+
+                try {
+                    const short = { maxAgeMs: MINUTE, maxMessages: 10 };
+
+                    publish(OTHER, "old", short);
+                    advance(2 * MINUTE);
+
+                    // Expired but still on disk until something sweeps it: the read must already skip it.
+                    expect(textsOf(log.read(OTHER, undefined, short)).length).toBe(0);
+
+                    publish(KEY, "fresh", short);
+
+                    const rows = (host.sql as unknown as SqlExec)
+                        .exec<{ n: number }>(`SELECT COUNT(*) AS n FROM "__live_topic_log" WHERE k = ?`, OTHER)
+                        .toArray();
+
+                    expect(Number(rows[0]?.n)).toBe(0);
                 } finally {
                     close?.();
                 }

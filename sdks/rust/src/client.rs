@@ -40,6 +40,11 @@ pub const RESUBSCRIBE_CONCURRENCY: usize = 3;
 /// reconnect, which is worse than the burst the pacing avoids.
 pub const RESUBSCRIBE_ACK_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// How many times in a row a subscribe refused for sending frames too fast is re-sent at the
+/// server's hint before the refusal stays reported and nothing more is sent. Any answer to the id
+/// restarts the count.
+pub const MAX_RATE_LIMIT_RETRIES: u32 = 5;
+
 /// Which RPC method a call dispatches to. Generated code emits these variants
 /// rather than raw strings, so a typo in a target template is a compile error
 /// instead of a read silently sent over the write path.
@@ -588,9 +593,11 @@ pub struct Client {
     /// came back rate-limited and the envelope named a delay. [`Instant`] rather
     /// than a wall clock, so an NTP correction cannot strand a queue for hours.
     pub(crate) flush_not_before: Option<Instant>,
-    /// The monotonic deadline of the one re-subscribe a retry hint asked for, per query
-    /// subscription id. See [`Client::retry_due_subscriptions`].
+    /// The monotonic deadline of the one re-subscribe a retry hint asked for, per query or
+    /// shape id. See [`Client::retry_due_subscriptions`].
     pending_retries: HashMap<String, Instant>,
+    /// Consecutive `TOO_MANY_REQUESTS` refusals per subscription or shape id, which bounds `pending_retries`.
+    rate_limit_attempts: HashMap<String, u32>,
     /// Query subscription ids [`Client::resend_subscriptions`] has yet to send, in order.
     resubscribe_queue: VecDeque<String>,
     /// The re-sent ids not yet heard back about, each with the deadline after which it stops
@@ -645,6 +652,7 @@ impl Client {
             closed: false,
             flush_not_before: None,
             pending_retries: HashMap::new(),
+            rate_limit_attempts: HashMap::new(),
             resubscribe_queue: VecDeque::new(),
             resubscribe_slots: HashMap::new(),
             identity: None,
@@ -694,6 +702,7 @@ impl Client {
         self.send = None;
         self.attach_generation += 1;
         self.pending_retries.clear();
+        self.rate_limit_attempts.clear();
         self.clear_resubscribes();
         // A run is one socket's stream; a failed open never delivered the rest of it.
         self.discard_pending_runs();
@@ -729,6 +738,7 @@ impl Client {
         self.send = None;
         self.attach_generation += 1;
         self.pending_retries.clear();
+        self.rate_limit_attempts.clear();
         self.clear_resubscribes();
         self.discard_pending_runs();
         self.whisper_refusals.clear();
@@ -952,6 +962,7 @@ impl Client {
         self.report_discarded(discarded);
         self.subscriptions.clear();
         self.pending_retries.clear();
+        self.rate_limit_attempts.clear();
         self.clear_resubscribes();
         self.shapes.clear();
         self.pokes.clear();
@@ -1396,8 +1407,8 @@ impl Client {
     /// detaching a socket cancels every pending retry, since the reconnect's resend
     /// re-subscribes everything.
     ///
-    /// Each re-subscribe is cold: the hint asks for a fresh snapshot, so the stored resume
-    /// cursor and epoch are cleared first.
+    /// A query re-subscribe is cold: the hint asks for a fresh snapshot, so the stored resume
+    /// cursor and epoch are cleared first. A shape re-subscribes from its checkpoint and epoch.
     ///
     /// It also frees each slot of [`Client::resend_subscriptions`]' pacing that is unanswered
     /// at `now`, and sends (and counts) the queued re-subscribes that then fit. Those keep
@@ -1420,6 +1431,17 @@ impl Client {
             self.pending_retries.remove(&id);
 
             let Some(entry) = self.subscriptions.get_mut(&id) else {
+                // A shape view resumes from its checkpoint, as a reconnect's resend does.
+                if let Some(shape) = self.shapes.get(&id) {
+                    frames.push(build_shape_subscribe_frame(
+                        &id,
+                        &shape.name,
+                        shape.args.as_ref(),
+                        shape.checkpoint.as_ref(),
+                        shape.epoch.as_ref(),
+                    )?);
+                }
+
                 continue;
             };
 
@@ -1452,6 +1474,7 @@ impl Client {
     pub fn unsubscribe(&mut self, id: &str) {
         self.subscriptions.remove(id);
         self.pending_retries.remove(id);
+        self.rate_limit_attempts.remove(id);
 
         if let Some(send) = &self.send {
             send(&build_unsubscribe_frame(id));
@@ -1527,6 +1550,7 @@ impl Client {
         // applied answers nothing, and the retry's snapshot is what unfreezes the subscription.
         if kind == "ack" {
             self.pending_retries.remove(&id);
+            self.rate_limit_attempts.remove(&id);
         }
 
         // ANY frame bearing a re-sent subscription's id proves the server has taken it off its
@@ -1629,6 +1653,7 @@ impl Client {
                     };
 
                     self.pending_retries.remove(&id);
+                    self.rate_limit_attempts.remove(&id);
                     entry.pending_run = None;
                     advance(entry, &frame);
                     entry.has_base = true;
@@ -1680,6 +1705,7 @@ impl Client {
                     }
 
                     self.pending_retries.remove(&id);
+                    self.rate_limit_attempts.remove(&id);
                     advance(entry, &frame);
 
                     // A resume/settled frame advances the cursor without a value
@@ -1739,17 +1765,30 @@ impl Client {
                     self.fail_whispers(frame.get("topic"), code, &error, read_under);
                 }
 
-                if self.subscriptions.contains_key(&id) {
+                if self.subscriptions.contains_key(&id) || self.shapes.contains_key(&id) {
                     match retry_after(envelope) {
-                        // A late frame from a detached or closed socket must not arm a retry no sender can fire.
                         Some(delay) => {
-                            if self.send.is_some() {
+                            // A refusal for sending frames too fast is re-sent a bounded number of times in a
+                            // row, then stays reported.
+                            let exhausted = code == Some("TOO_MANY_REQUESTS") && {
+                                let attempts = self.rate_limit_attempts.entry(id.clone()).or_insert(0);
+
+                                *attempts += 1;
+
+                                *attempts > MAX_RATE_LIMIT_RETRIES
+                            };
+
+                            if exhausted {
+                                self.pending_retries.remove(&id);
+                            } else if self.send.is_some() {
+                                // A late frame from a detached or closed socket must not arm a retry no sender can fire.
                                 self.pending_retries.insert(id.clone(), received + delay);
                             }
                         }
                         // A hint-less error is how the server ends a subscription, so a retry an earlier hint scheduled is cancelled.
                         None => {
                             self.pending_retries.remove(&id);
+                            self.rate_limit_attempts.remove(&id);
                         }
                     }
                 }

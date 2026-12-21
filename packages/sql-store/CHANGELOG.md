@@ -1,3 +1,7 @@
+## @lunora/sql-store [1.0.0-alpha.262](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.261...@lunora/sql-store@1.0.0-alpha.262) (2026-12-21)
+
+- fix(sql-store): resolve an empty side of a global rename and finish index renames on retry (#2020)
+
 ## @lunora/sql-store [1.0.0-alpha.261](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.260...@lunora/sql-store@1.0.0-alpha.261) (2026-12-21)
 
 - fix(shard-engine): stop declared renames splitting data, hiding rolled-back rows, or breaking replay (#2010)

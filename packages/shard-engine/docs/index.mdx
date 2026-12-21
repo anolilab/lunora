@@ -66,7 +66,8 @@ cycle. A host is proven only when it passes both suites.
 The engine legs cover optimistic concurrency control (OCC) snapshot-CAS conflicts (and the trigger-recursion
 ceiling, which is a _different_ `ConflictKind` and must stay distinct),
 shape-poke ordering with per-socket cursor resume, `orderBy` null placement across
-pages, and RLS identity under a live subscription.
+pages, RLS identity under a live subscription, and live-topic retention (the window a late subscriber gets, the
+delta a cursor is owed, a gap for a cursor the window moved past, and expiry plus the bounded sweep of other topics' rows).
 
 ## Why it is a package
 

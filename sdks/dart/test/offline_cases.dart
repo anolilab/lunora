@@ -249,6 +249,53 @@ Future<void> caseGoldenOfflineQueueHydrate() async {
   equals(canonical(store.removed), canonical(case_['purged']), 'the version-mismatched record is purged, not replayed');
 }
 
+/// A restored write dropped for a stale version is purged AND reported, once: it has
+/// no awaiter, so `onSettled` is the only place the app can learn its edit is gone.
+Future<void> caseGoldenOfflineQueueHydrateStale() async {
+  covers('offline_queue_hydrate_stale_settles_discarded');
+
+  final case_ = _scenario('hydrate');
+  final store = _RecordingPersistence();
+
+  for (final record in objectList(case_['persisted'])) {
+    await store.append(
+      PersistedMutation(
+        id: record['id']! as String,
+        functionPath: 'messages:send',
+        args: const <String, Object?>{},
+        shardKey: record['shardKey'] as String?,
+        version: record['version'] as String?,
+      ),
+    );
+  }
+
+  store.removed.clear();
+
+  final settled = <String>[];
+  final codes = <String, String?>{};
+  final awaiters = <String, bool>{};
+  final queue = OfflineQueue(
+    persistence: store,
+    version: case_['version'] as String?,
+    onSettled: (entry, error) {
+      settled.add(entry.id);
+      codes[entry.id] = error is LunoraApiException ? error.code : null;
+      awaiters[entry.id] = entry.hasAwaiter;
+    },
+  );
+
+  await queue.hydrate();
+  await Future<void>.delayed(Duration.zero);
+
+  equals(canonical(settled), canonical(case_['settledFromClient']), 'the stale write is reported once, although the store holds it twice');
+  equals(canonical(store.removed), canonical(case_['purged']), 'and it is purged');
+
+  for (final id in _expected(case_, 'discardedStale')) {
+    equals(codes[id], case_['settledCode'], 'the report carries the stale-version code');
+    equals(awaiters[id], case_['settledHadAwaiter'], 'a restored write has no awaiter, and the report says so');
+  }
+}
+
 /// A write stamped under one identity must never replay under another. `null` is
 /// the signed-out identity and a real value; a record with NO stamp — persisted
 /// before stamping existed — replays ambiently.

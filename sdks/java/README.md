@@ -75,6 +75,15 @@ deadline, and `retryDueSubscriptions()` at or after it sends the next. Feed ever
 to `handleFrame` and pull `retryDueSubscriptions()` on that deadline (a retry hint on a
 subscription error arms the same one). Shape subscriptions all go out at once.
 
+A `subscribe` or `shape_subscribe` the shard refuses for sending frames faster
+than the socket's budget (`TOO_MANY_REQUESTS`, `retryAfterMs` 1000) is re-sent
+at that hint by the same `retryDueSubscriptions()` timer: a query cold, a shape
+from its checkpoint. At most 5 re-sends in a row
+(`Client.MAX_RATE_LIMIT_RETRIES`); the refusal reaches `onError` every time, and
+the one after the last re-send is only reported, so the subscription stays down
+until the socket reconnects. An answer to the id, an unsubscribe or a reconnect
+starts the count over.
+
 Reconnect with exponential backoff capped at 30 s, jittered, reset on an `ack`
 (`handleFrame` returns the frame's type):
 
@@ -217,6 +226,14 @@ The overlay drops the moment a frame whose `cursor` reaches the write's echoed
 write rolls back. `client.flushOfflineQueue(shardKey)` replays a shard's queued
 writes when its socket returns, and `client.hydrateOfflineQueue()` restores what
 a prior session persisted, returning the shard keys to flush.
+
+A restored record stamped with a different `version` than the queue's is purged,
+not replayed against a schema it was not written for, and reported through
+`client.onMutationSettled` once as a rejection with the code
+`OFFLINE_VERSION_STALE` and no awaiter: its caller did not survive the restart,
+so that report is the only way the app learns the user's queued edit was
+dropped. Register the listener before hydrating. A record that was persisted
+twice is reported once.
 
 A queued write whose args cannot be wire-encoded settles terminally on the first
 flush (`OFFLINE_WRITE_UNENCODABLE`) rather than being retried forever, and every

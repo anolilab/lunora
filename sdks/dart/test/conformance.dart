@@ -91,7 +91,7 @@ Future<void> main() async {
   await run(caseSubscriptionRetryCancelledByAnsweringFrames);
   await run(caseSubscriptionRetryIgnoresFramesWithoutAValidHint);
   await run(caseSubscriptionRetryCancelledByUnsubscribeSocketAndClose);
-  await run(caseSubscriptionRetryIgnoresShapeErrors);
+  await run(caseSubscribeRefusedForRateIsRetriedAtTheHint);
   await run(caseSubscriptionRetryClampedToMaxRetryAfter);
   await run(caseSubscriptionRetryFailedWriteKeepsUnsentRetriesDue);
   await run(caseSubscriptionRetryCancelledByAnOwedLeaveIsNotSent);
@@ -144,6 +144,7 @@ Future<void> main() async {
   await run(caseGoldenOfflineQueuePrecondition);
   await run(caseGoldenOfflineQueueHydrate);
   await run(caseGoldenOfflineQueueHydrateOverflow);
+  await run(caseGoldenOfflineQueueHydrateStale);
   await run(caseGoldenOfflineQueueIdentityGate);
   await run(caseGoldenOfflineFlushReplay);
   await run(caseGoldenOfflineFlushUnencodableWrite);

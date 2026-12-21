@@ -139,22 +139,150 @@ private fun unsubscribeSocketChangesAndCloseCancelRetry(retry: Map<*, *>) {
     check(closed.nextSubscriptionRetryAtNanos() == null, "closing the client must cancel the pending retry")
 }
 
-private fun shapeErrorSchedulesNothing() {
+private val limitedShapeArgs = WireValue.Obj(listOf("room" to WireValue.Text("general")))
+
+/** An attached client holding `sub_1` or `shape_1`, nothing yet sent; a resumed shape has applied the shape poke sequence. */
+private fun openRefusable(shape: Boolean, resume: Boolean, sent: MutableList<Map<String, Any?>>, errors: MutableList<SubscriptionError>): Client {
     val client = Client("https://app.example", null)
 
-    client.attachSocket { }
-    client.subscribeShape("messages:list", retryQueryArgs, null, null)
-    client.handleFrame(
-        Json.write(
-            mapOf(
-                "id" to "shape_1",
-                "type" to "error",
-                "error" to mapOf("code" to "SUBSCRIPTION_REFRESH_FAILED", "message" to "refresh failed", "retryAfterMs" to 5000),
-            ),
-        ),
-    )
+    client.attachSocket { sent.add(it) }
 
-    check(client.nextSubscriptionRetryAtNanos() == null, "a shape error must not schedule a query re-subscribe")
+    if (!shape) {
+        client.subscribe("messages:list", retryQueryArgs, null, { errors.add(it) })
+    } else {
+        client.subscribeShape("roomMessages", limitedShapeArgs, null, { errors.add(it) })
+
+        if (resume) {
+            val pokes = (fixture("ws-frames.json")["shape"] as Map<*, *>)["pokeSequence"] as List<*>
+
+            for (frame in pokes) client.handleFrame(Json.write(frame))
+        }
+    }
+
+    sent.clear()
+
+    return client
+}
+
+private fun refusedSubscribeIsRetriedAtTheHint() {
+    covers("subscribe_refused_for_rate_is_retried_at_the_hint")
+
+    val golden = fixture("ws-frames.json")["rateLimitRetry"] as Map<*, *>
+    val delay = (golden["retryAfterMs"] as Number).toLong() * 1_000_000L
+    val attempts = (golden["maxAttempts"] as Number).toInt()
+    val resets = golden["resetFrames"] as List<*>
+
+    // One retry at the hint: cold for a query and a fresh shape, from the checkpoint for a resumed one.
+    for ((shape, resume) in listOf(false to false, true to false, true to true)) {
+        val sent = mutableListOf<Map<String, Any?>>()
+        val errors = mutableListOf<SubscriptionError>()
+        val client = openRefusable(shape, resume, sent, errors)
+        val refusal = golden[if (shape) "shapeRefusalFrame" else "queryRefusalFrame"]
+        val retryFrame = golden[
+            if (!shape) {
+                "queryRetryFrame"
+            } else if (resume) {
+                "shapeResumeRetryFrame"
+            } else {
+                "shapeColdRetryFrame"
+            },
+        ]
+        val t0 = System.nanoTime()
+
+        client.handleFrame(Json.write(refusal))
+
+        val t1 = System.nanoTime()
+        val due = checkNotNull(client.nextSubscriptionRetryAtNanos()) { "the refusal must schedule a retry" }
+
+        check(errors.map { it.code } == listOf("TOO_MANY_REQUESTS"), "the refusal still reaches the subscriber once")
+        check(due - (t0 + delay) >= 0 && t1 + delay - due >= 0, "the deadline is the hint from now")
+        check(client.retryDueSubscriptions(due - 1_000_000L) == 0 && sent.isEmpty(), "nothing is sent before the hint has elapsed")
+        check(client.retryDueSubscriptions(due) == 1, "one frame at the hint")
+        check(sent.size == 1 && Key.stableStringify(sent[0]) == Key.stableStringify(retryFrame), "the retry is the golden frame")
+        check(client.retryDueSubscriptions(due + 60 * SECOND_NANOS) == 0, "the retry fires once")
+        check(client.nextSubscriptionRetryAtNanos() == null, "nothing remains pending")
+    }
+
+    // Bounded: after maxAttempts re-sends the next refusal is reported and schedules nothing.
+    for (shape in listOf(false, true)) {
+        val sent = mutableListOf<Map<String, Any?>>()
+        val errors = mutableListOf<SubscriptionError>()
+        val client = openRefusable(shape, false, sent, errors)
+        val refusal = Json.write(golden[if (shape) "shapeRefusalFrame" else "queryRefusalFrame"])
+
+        repeat(attempts) {
+            client.handleFrame(refusal)
+
+            val due = checkNotNull(client.nextSubscriptionRetryAtNanos()) { "a refusal within the bound schedules a retry" }
+
+            check(client.retryDueSubscriptions(due) == 1, "and it is sent")
+        }
+
+        check(sent.size == attempts, "maxAttempts re-sends")
+
+        client.handleFrame(refusal)
+
+        check(client.nextSubscriptionRetryAtNanos() == null, "past the bound nothing is scheduled")
+        check(client.retryDueSubscriptions(System.nanoTime() + 3600 * SECOND_NANOS) == 0 && sent.size == attempts, "past the bound nothing is sent")
+        check(errors.size == attempts + 1, "every refusal was reported")
+    }
+
+    // Only a rate-limit refusal is counted: a refresh-failure hint always schedules a retry.
+    val hinted = openRefusable(false, false, mutableListOf(), mutableListOf())
+    val hint = (fixture("ws-frames.json")["subscriptionRetry"] as Map<*, *>)["hintFrame"]
+
+    repeat(attempts + 2) {
+        hinted.handleFrame(Json.write(hint))
+
+        check(hinted.nextSubscriptionRetryAtNanos() != null, "only a rate-limit refusal is counted")
+    }
+
+    // An answer to the id restarts the count.
+    for ((index, shape) in listOf(false, true).withIndex()) {
+        val sent = mutableListOf<Map<String, Any?>>()
+        val client = openRefusable(shape, false, sent, mutableListOf())
+        val refusal = Json.write(golden[if (shape) "shapeRefusalFrame" else "queryRefusalFrame"])
+
+        repeat(attempts) {
+            client.handleFrame(refusal)
+            client.retryDueSubscriptions(checkNotNull(client.nextSubscriptionRetryAtNanos()))
+        }
+
+        client.handleFrame(Json.write((resets[index] as Map<*, *>)["frame"]))
+        sent.clear()
+
+        repeat(attempts) {
+            client.handleFrame(refusal)
+
+            val due = checkNotNull(client.nextSubscriptionRetryAtNanos()) { "the count starts over after an answer" }
+
+            client.retryDueSubscriptions(due)
+        }
+
+        check(sent.size == attempts, "a full bound of retries after the answer")
+    }
+
+    // Unsubscribing and detaching both cancel a pending shape retry.
+    val sent = mutableListOf<Map<String, Any?>>()
+    val client = Client("https://app.example", null)
+
+    client.attachSocket { sent.add(it) }
+
+    val unsubscribe = client.subscribeShape("roomMessages", limitedShapeArgs, null, null)
+
+    client.handleFrame(Json.write(golden["shapeRefusalFrame"]))
+    sent.clear()
+    unsubscribe()
+
+    check(client.nextSubscriptionRetryAtNanos() == null, "an unsubscribe cancels the retry")
+    check(client.retryDueSubscriptions(System.nanoTime() + 3600 * SECOND_NANOS) == 0, "nothing is re-sent for an unsubscribed shape")
+    check(sent.size == 1 && sent[0]["type"] == "shape_unsubscribe", "only the shape_unsubscribe was sent")
+
+    client.subscribeShape("roomMessages", limitedShapeArgs, null, null)
+    client.handleFrame(Json.write(mapOf("id" to "shape_2", "type" to "error", "error" to (golden["shapeRefusalFrame"] as Map<*, *>)["error"])))
+    client.detachSocket()
+
+    check(client.nextSubscriptionRetryAtNanos() == null, "a detach cancels the pending retry")
 }
 
 private fun hintIsClampedToMaxRetryAfter(retry: Map<*, *>) {
@@ -306,7 +434,7 @@ internal fun runSubscriptionRetryCases() {
     answeringFramesCancelRetry(retry)
     framesWithoutAValidHintScheduleNothing(retry)
     unsubscribeSocketChangesAndCloseCancelRetry(retry)
-    shapeErrorSchedulesNothing()
+    refusedSubscribeIsRetriedAtTheHint()
     hintIsClampedToMaxRetryAfter(retry)
     failedWriteKeepsUnsentRetriesDue()
     detachMidBatchStopsRetries()
