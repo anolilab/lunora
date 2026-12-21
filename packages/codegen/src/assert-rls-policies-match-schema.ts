@@ -12,7 +12,7 @@ import type { RlsMetadataIR, SchemaIR } from "./ir";
  *
  * It is not re-keyed to the new name on the author's behalf: whether the old policy still describes the renamed table is
  * a security decision the author has to make. Only the literal `table` of a policy codegen can enumerate is read
- * (`discoverRlsMetadata`), so a policy built elsewhere is left to the advisor.
+ * (`discoverRlsMetadata`); a policy list built elsewhere or imported is refused by `rls()` itself on the first request.
  */
 const assertRlsPoliciesMatchSchema = (schema: SchemaIR, rlsMetadata: RlsMetadataIR): void => {
     // A skipped extension (already warned about) may own the table the policy names: nothing can be said either way.

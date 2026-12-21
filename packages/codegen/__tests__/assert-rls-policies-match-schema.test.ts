@@ -53,7 +53,7 @@ describe(assertRlsPoliciesMatchSchema, () => {
         }).toThrow(LunoraError);
     });
 
-    it("leaves a policy whose table codegen could not read to the advisor", () => {
+    it("leaves a policy whose table codegen could not read to the request-time check", () => {
         expect.assertions(1);
 
         expect(() => {

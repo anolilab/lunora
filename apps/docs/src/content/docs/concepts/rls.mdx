@@ -82,8 +82,9 @@ describes the renamed table is yours to decide, so write the new name in the sam
 policy whose table is gone.
 
 Codegen reads the `table` of a policy written as a literal (an inline array, `definePolicies([...])`, or a same-file
-`const` bound to one). A policy list built elsewhere is not checked here and is left to the
-`policy_references_unknown_table` advisory.
+`const` bound to one). A policy list built elsewhere or imported cannot be read at build time, so `rls()` itself
+refuses it with the same error on the first request that reaches it, before any policy runs and whoever the caller is.
+A writer that publishes no schema (a hand-built test double) leaves that request-time check off.
 
 ### How policies combine
 
