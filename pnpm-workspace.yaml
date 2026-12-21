@@ -1094,7 +1094,7 @@ catalogs:
     "@types/pg": ^8.23.1
     kysely: ^0.29.9
     mysql-memory-server: 1.18.0
-    mysql2: ^3.24.6
+    mysql2: ^3.25.0
     pg: ^8.23.1
     postgres: ^4.2.0
     # Pinned to the sqlite-vec celld embeds (its `sqlite_vec` flag), so the
