@@ -1,3 +1,7 @@
+## @lunora/client [1.0.0-alpha.337](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.336...@lunora/client@1.0.0-alpha.337) (2026-12-21)
+
+- fix(client): read a server error frame once and harden the offline queue (#2047)
+
 ## @lunora/client [1.0.0-alpha.336](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.335...@lunora/client@1.0.0-alpha.336) (2026-12-21)
 
 - fix(do)!: give a refused socket frame its own TOO_MANY_FRAMES code (#2044)
