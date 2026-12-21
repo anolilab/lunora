@@ -95,6 +95,12 @@ describe("mcpTokenScopes", () => {
 });
 
 describe("createAuthedMcpFetchHandler", () => {
+    it("reports a misconfigured fixed `server` when the handler is built, not on the first request", () => {
+        expect.assertions(1);
+
+        expect(() => createAuthedMcpFetchHandler({ protect: fakeProtect(undefined), server: { url: "https://app.example" } })).toThrow(/token/u);
+    });
+
     it("refuses an unauthorized request with the RFC 9728 challenge, without building a server", async () => {
         expect.assertions(3);
 
