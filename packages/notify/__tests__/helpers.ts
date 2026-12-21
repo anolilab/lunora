@@ -1,8 +1,16 @@
-import type { Notification, Provider, PushPayload } from "@visulima/notification";
+import type { Notification, NotificationProviders, Provider, PushPayload } from "@visulima/notification";
 import { createNotification } from "@visulima/notification";
+import { vi } from "vitest";
 
-import { attachResilience } from "../src/providers";
+import type { ChatConfig } from "../src/chat";
+import { chatProvider } from "../src/chat";
+import { createNotify } from "../src/notify";
+import { attachResilience, destinationKeysOf } from "../src/providers";
 import type { D1Like, D1PreparedLike } from "../src/subscriptions/d1-store";
+import { memorySubscriptionStore } from "../src/subscriptions/memory-store";
+import type { LunoraNotify } from "../src/types";
+import type { WebhookConfig } from "../src/webhook";
+import { webhookProvider } from "../src/webhook";
 
 /**
  * The message `fcm-transport` produces for a dead device token, verbatim. FCM HTTP v1
@@ -429,4 +437,128 @@ const fakeD1 = (options: FakeD1Options = {}): D1Like => {
     };
 };
 
-export { compareById, fakeD1, FCM_DEAD_TOKEN_ERROR, mockChatProvider, mockEngine, mockFlakyPushProvider, mockPushProvider, mockThrowingPushProvider };
+interface Call {
+    body: string;
+    headers: Record<string, string>;
+    init: RequestInit;
+    url: string;
+}
+
+type Handler = (call: Call) => Response | Promise<Response>;
+
+// eslint-disable-next-line sonarjs/no-hardcoded-ip -- a fixture DNS answer, never connected to
+const PUBLIC_ADDRESS = "93.184.216.34";
+
+// eslint-disable-next-line sonarjs/no-hardcoded-ip -- the cloud metadata address, the guard must refuse it
+const METADATA_ADDRESS = "169.254.169.254";
+
+// eslint-disable-next-line sonarjs/no-hardcoded-ip -- an RFC 1918 fixture DNS answer
+const PRIVATE_ADDRESS = "10.0.0.7";
+
+// eslint-disable-next-line sonarjs/no-hardcoded-ip -- a unique-local IPv6 fixture DNS answer
+const PRIVATE_V6_ADDRESS = "fd00::1";
+
+const slackHook = "https://hooks.slack.com/services/T000/B000/SECRET";
+
+const requestUrl = (input: Request | URL | string): string => {
+    if (typeof input === "string") {
+        return input;
+    }
+
+    return input instanceof URL ? input.href : input.url;
+};
+
+/**
+ * A stand-in `fetch` for the chat and webhook destination suites: DoH lookups are answered from `dns` (a host that is not
+ * listed resolves to a public address), every other request goes to the handler and is recorded in `calls`. A suite calls
+ * `reset` before each test and `vi.restoreAllMocks` after.
+ */
+class FetchStub {
+    public calls: Call[] = [];
+
+    /** Per-test DNS answers. */
+    public dns: Record<string, string> = {};
+
+    public dohLookups: string[] = [];
+
+    public reset(): void {
+        this.dns = {};
+        this.calls = [];
+        this.dohLookups = [];
+    }
+
+    public readonly stubFetch = (handler: Handler = () => new Response("ok")): void => {
+        vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+            const url = requestUrl(input);
+
+            if (url.startsWith("https://cloudflare-dns.com/dns-query")) {
+                const query = new URL(url);
+                const name = query.searchParams.get("name") ?? "";
+                const type = Number(query.searchParams.get("type"));
+
+                this.dohLookups.push(name);
+
+                const address = this.dns[name] ?? PUBLIC_ADDRESS;
+                const isV6 = address.includes(":");
+
+                return Response.json({ Answer: (type === 28) === isV6 ? [{ data: address, type }] : [], Status: 0 });
+            }
+
+            const call: Call = {
+                body: typeof init?.body === "string" ? init.body : "",
+                headers: Object.fromEntries(new Headers(init?.headers)),
+                init: init ?? {},
+                url,
+            };
+
+            this.calls.push(call);
+
+            return handler(call);
+        });
+    };
+}
+
+const makeNotify = (config: { chat?: ChatConfig; webhook?: WebhookConfig }): LunoraNotify => {
+    const providers: NotificationProviders = {};
+
+    if (config.chat !== undefined) {
+        providers.chat = chatProvider(config.chat);
+    }
+
+    if (config.webhook !== undefined) {
+        providers.webhook = webhookProvider(config.webhook);
+    }
+
+    const engine = attachResilience(createNotification(providers), { destinationKeys: destinationKeysOf(config), retryBaseDelay: 0 });
+
+    return createNotify(
+        {
+            isLunoraNotify: true,
+            store: () => memorySubscriptionStore(),
+            webPush: { vapidPrivateKey: "d", vapidPublicKey: "p", vapidSubject: "mailto:a@b.c" },
+            ...config,
+        },
+        {},
+        { engine, silent: true },
+    ).notify;
+};
+
+export type { Call };
+export {
+    compareById,
+    fakeD1,
+    FCM_DEAD_TOKEN_ERROR,
+    FetchStub,
+    makeNotify,
+    METADATA_ADDRESS,
+    mockChatProvider,
+    mockEngine,
+    mockFlakyPushProvider,
+    mockPushProvider,
+    mockThrowingPushProvider,
+    PRIVATE_ADDRESS,
+    PRIVATE_V6_ADDRESS,
+    PUBLIC_ADDRESS,
+    requestUrl,
+    slackHook,
+};
