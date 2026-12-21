@@ -127,3 +127,55 @@ describe("warmQueries release and retirement", () => {
         expect(warm.has(second)).toBe(false);
     });
 });
+
+describe("warmQueries preload ownership", () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it("drops what a preload opened and parked", () => {
+        expect.assertions(3);
+
+        const { retire, warm } = newWarmQueries();
+        const state = stateOf("sub_1", { keepWarmMs: 5000 });
+
+        warm.park(state);
+        warm.adoptPreload(state);
+        warm.cancelPreload(state);
+
+        expect(warm.has(state)).toBe(false);
+        expect(retire).toHaveBeenCalledTimes(1);
+
+        vi.advanceTimersByTime(10_000);
+
+        expect(retire).toHaveBeenCalledTimes(1);
+    });
+
+    it("leaves what a consumer claimed since, and what was never a preload's", () => {
+        expect.assertions(4);
+
+        const { retire, warm } = newWarmQueries();
+        const claimed = stateOf("sub_1", { keepWarmMs: 5000 });
+        const foreign = stateOf("sub_2", { keepWarmMs: 5000 });
+
+        warm.park(claimed);
+        warm.adoptPreload(claimed);
+        warm.claim(claimed);
+        warm.cancelPreload(claimed);
+
+        warm.park(foreign);
+        warm.cancelPreload(foreign);
+
+        expect(warm.has(claimed)).toBe(false);
+        expect(retire).not.toHaveBeenCalled();
+        expect(warm.has(foreign)).toBe(true);
+
+        vi.advanceTimersByTime(5000);
+
+        expect(retire).toHaveBeenCalledTimes(1);
+    });
+});

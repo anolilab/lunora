@@ -47,7 +47,7 @@ interface WarmQueriesOptions {
  */
 class WarmQueries {
     /** Entries a `preload` opened itself, so the function it returned can drop them; one a consumer claimed is no longer its to drop. */
-    public readonly preloaded = new WeakSet<SubscriptionState>();
+    private readonly preloaded = new WeakSet<SubscriptionState>();
 
     private readonly entries = new Map<SubscriptionState, ReturnType<typeof setTimeout>>();
 
@@ -59,6 +59,18 @@ class WarmQueries {
 
     public has(state: SubscriptionState): boolean {
         return this.entries.has(state);
+    }
+
+    /** `state` was opened by a `preload`, which may drop it again until a consumer claims it. */
+    public adoptPreload(state: SubscriptionState): void {
+        this.preloaded.add(state);
+    }
+
+    /** Drop what a `preload` opened, unless a consumer has since claimed it or its window already ended. */
+    public cancelPreload(state: SubscriptionState): void {
+        if (this.preloaded.has(state) && this.has(state)) {
+            this.evict(state);
+        }
     }
 
     /**

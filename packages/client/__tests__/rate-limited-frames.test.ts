@@ -317,6 +317,29 @@ describe("a refused stream", () => {
         expect(framesOf(socket, "stream", id)).toHaveLength(2);
     });
 
+    it("is owed its retries afresh once the server runs it: refusals on separate reconnects do not add up", async () => {
+        expect.assertions(3);
+
+        const { id, iterator, socket } = open();
+        const first = iterator.next();
+
+        refuseRepeatedly(socket, id, MAX_RETRIES - 2);
+        socket.receive({ data: "a", id, type: "chunk" });
+
+        await expect(first).resolves.toStrictEqual({ done: false, value: "a" });
+
+        const second = iterator.next();
+
+        // Together with the first three these are more refusals than the bound, but the stream ran in between.
+        refuseRepeatedly(socket, id, MAX_RETRIES - 2);
+
+        expect(framesOf(socket, "stream", id)).toHaveLength(2 * (MAX_RETRIES - 2) + 1);
+
+        socket.receive({ data: "b", id, type: "chunk" });
+
+        await expect(second).resolves.toStrictEqual({ done: false, value: "b" });
+    });
+
     it("fails with the refusal, hint included, once its retries are used up", async () => {
         expect.assertions(4);
 
