@@ -307,6 +307,7 @@ interface PlatformCapabilities {
         durableStreams?: Capability;
         edgeRequestMetadata?: Capability;
         events?: Capability;
+        globalDatabases?: Capability;
         globalTables?: Capability;
         hostTraceFusion?: Capability;
         httpCache?: Capability;

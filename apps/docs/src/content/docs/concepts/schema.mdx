@@ -73,7 +73,35 @@ its rows through a rename: declare the old name with `.renamedFrom()`. See
 
 - _(default)_: table lives in the root `__root__` Durable Object
 - `.shardBy(field)`: one Durable Object per distinct value of `field`
-- `.global()`: table is stored in one replicated backend read from the edge, Cloudflare D1 by default (cross-tenant reads). Pass `.global({ backend: "hyperdrive" })` to store it in a Postgres or MySQL database through Hyperdrive instead.
+- `.global()`: table is stored in one replicated backend read from the edge, Cloudflare D1 by default (cross-tenant reads). Pass `.global({ backend: "hyperdrive" })` to store it in a Postgres or MySQL database through Hyperdrive instead, or `.global({ database })` to pick one of several D1 databases (see [Several databases](#several-databases)).
+
+## Several databases
+
+Every `.global()` table lives in one D1 database. When one database is not enough (a table that outgrows the 10 GB cap, an audit log that must not share a database with product data), name a database per table:
+
+```ts title="lunora/schema.ts"
+audit_log: defineTable({ action: v.string() }).global({ database: "audit" }),
+users: defineTable({ email: v.string() }).global(), // the default database, as before
+```
+
+```ts title="lunora/server.ts"
+defineApp().global({
+    d1: (env) => env.DB, // the default database
+    databases: { audit: { d1: (env) => env.DB_AUDIT } },
+});
+```
+
+A database name is lowercase letters, digits and `_`, starts with a letter, and is at most 32 characters; `default` is the unnamed database. `databases` is typed by the names your schema uses, so a missing or unused one is a compile error. Each database has its own D1 binding, named `DB_` plus the upper-cased name (`DB_AUDIT`), which `lunora dev` adds to `wrangler.jsonc` and `lunora doctor` checks.
+
+What changes with more than one database:
+
+- Reads, writes, queries, relations, listing and export/import follow the table's database. A mutation that writes two databases commits twice, with no rollback across them, as a mutation that writes a shard and D1 already does.
+- A relation may cross databases when it loads rows (`with`). A relation `onDelete` action between tables of different databases is refused when you run codegen, because a database applies it only to its own rows.
+- A named database reads at the primary, so read replication does not speed it up.
+- `.cdc()`, changelog sync, point-in-time apply and a `defineShape` over a named database's table are not available yet and answer `GLOBAL_DATABASE_PLANE_UNSUPPORTED`; a replace import covers the tables of one database at a time.
+- `lunora migrate generate` covers the default database only for now and names each database it skips; a named database's tables are created on first use.
+- A table cannot move between databases: the drift gate reports it as a breaking change, because no rows follow it.
+- Node and celld targets do not offer named databases yet and report it at codegen time.
 
 ## Indexes
 

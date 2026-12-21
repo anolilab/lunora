@@ -923,6 +923,7 @@ interface InferredBindings {
     hostsEventLog: boolean;
     hostsShardRegistry: boolean;
     jurisdiction?: SchemaInfo["jurisdiction"];
+    namedD1Databases: ReadonlyArray<string>;
     needsD1: boolean;
     queues: InferredQueue[];
     services: ServiceBindingIR[] | undefined;
@@ -1354,6 +1355,7 @@ interface SchemaInfo {
     hasD1GlobalTable: boolean;
     hasHyperdriveGlobalTable: boolean;
     jurisdiction?: SchemaIR["jurisdiction"];
+    namedD1Databases?: ReadonlyArray<string>;
     vectorIndexNames?: ReadonlyArray<string>;
     vectorMetadata?: ReadonlyArray<VectorMetadataDeclaration>;
 }
@@ -1793,6 +1795,12 @@ const gitCheckIgnore: (path: string, options: {
 
 ```ts
 const gitSecretFileStatus: (path: string) => GitSecretFileStatus;
+```
+
+### `globalDatabaseBinding` (const)
+
+```ts
+const globalDatabaseBinding: (database: string) => string;
 ```
 
 ### `inferExportedClasses` (const)

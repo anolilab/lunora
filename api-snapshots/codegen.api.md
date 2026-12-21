@@ -328,6 +328,7 @@ interface EmitAppOptions {
         className: string;
         exportName: string;
     }>;
+    globalDatabases?: ReadonlyArray<string>;
     hasAccess: boolean;
     hasAdminRevocations?: boolean;
     hasAuth: boolean;
@@ -1167,6 +1168,7 @@ interface TableIR {
     externalSource?: ExternalSourceIR;
     geoIndexes?: ReadonlyArray<GeoIndexIR>;
     globalBackend?: "d1" | "hyperdrive";
+    globalDatabase?: string;
     indexes: ReadonlyArray<IndexIR>;
     isPublic?: boolean;
     memory?: boolean;
@@ -1748,6 +1750,12 @@ const formatAdvisories: (findings: ReadonlyArray<Finding>) => string;
 
 Re-exported from `@lunora/codegen/sdk` — signature tracked in that section.
 
+### `globalDatabaseOf` (const)
+
+```ts
+const globalDatabaseOf: (table: TableIR) => string;
+```
+
 ### `indexReferencesOf` (const)
 
 ```ts
@@ -1800,6 +1808,12 @@ const loadProjectConfig: (projectRoot: string) => Promise<LoadedProjectConfig>;
 
 ```ts
 const mayReadCapabilityContext: (code: string) => boolean;
+```
+
+### `namedGlobalDatabases` (const)
+
+```ts
+const namedGlobalDatabases: (tables: ReadonlyArray<TableIR>) => string[];
 ```
 
 ### `parseSchemaSnapshot` (const)
