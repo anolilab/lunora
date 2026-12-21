@@ -2094,13 +2094,6 @@ const takeToken = (ws: ShardSocketLike, buckets: WeakMap<ShardSocketLike, { last
     return true;
 };
 
-/**
- * One live-topic SSE connection held by the shard. The `enqueue` callback is
- * captured by the connect handler and driven by
- * {@link ShardDO.broadcastLiveTopic}; `subscriptions` maps the caller's
- * subscription id to its topic, so a re-subscribe is idempotent and two
- * subscriptions can share a topic without one unsubscribe evicting the other.
- */
 /** What the shard needs of a declared live stream: the publish check `defineLiveStream` exposes. */
 interface LiveStreamDeclaration {
     /** The retention the wire topic declares, or `undefined` when it keeps nothing. */
@@ -2108,6 +2101,19 @@ interface LiveStreamDeclaration {
     validatePublish: (topic: string, payload: unknown) => unknown;
 }
 
+/** What one subscription id on an SSE connection holds. */
+interface LiveSubscription {
+    follow: number | undefined;
+    key: string;
+}
+
+/**
+ * One live-topic SSE connection held by the shard. The `enqueue` callback is
+ * captured by the connect handler and driven by
+ * {@link ShardDO.broadcastLiveTopic}; `subscriptions` maps the caller's
+ * subscription id to its topic, so a re-subscribe is idempotent and two
+ * subscriptions can share a topic without one unsubscribe evicting the other.
+ */
 interface LiveSubscriber {
     /** Bytes the response can still queue before the reader is too far behind; a replay that would not fit becomes a gap. */
     capacity: () => number;
@@ -2132,9 +2138,12 @@ interface LiveSubscriber {
      * who is admitted again is not refused for the rest of the connection.
      */
     revokedKeys: Map<string, number>;
-    /** The follow each subscription named, so a subscribe for a topic the connection already follows can tell a repeat of that follow from a new one. */
-    subscriptionFollows: Map<string, number | undefined>;
-    subscriptions: Map<string, string>;
+
+    /**
+     * Each subscription id's `stream` + topic key, and the follow it named, so a subscribe for a topic the connection already follows
+     * can tell a repeat of that follow from a new one.
+     */
+    subscriptions: Map<string, LiveSubscription>;
     /** The caller's user id, or `""` for an anonymous connection; keys the per-caller limit. */
     userId: string;
 }
@@ -2172,7 +2181,7 @@ const planReplay = (all: Uint8Array[], synced: Uint8Array, since: number | undef
 
 /** Whether `subscriber` already holds a subscription to `key` that is this follow, or any follow when the subscribe names none. */
 const isFollowHeld = (subscriber: LiveSubscriber, key: string, follow: number | undefined): boolean =>
-    [...subscriber.subscriptions].some(([id, held]) => held === key && (follow === undefined || subscriber.subscriptionFollows.get(id) === follow));
+    [...subscriber.subscriptions.values()].some((held) => held.key === key && (follow === undefined || held.follow === follow));
 
 /** Whether a revoke of `key` on this connection still refuses a subscribe at `now`; a lapsed mark is dropped. */
 const revokeMarkHolds = (subscriber: LiveSubscriber, key: string, now: number): boolean => {
@@ -2202,33 +2211,37 @@ const endConnectionLiveGrants = (subscriber: LiveSubscriber, key: string, now: n
 
     subscriber.revokedKeys.set(key, now + markTtlMs);
 
-    const ended = [...subscriber.subscriptions].filter(([, subscribedKey]) => subscribedKey === key).map(([id]) => id);
+    const ended = [...subscriber.subscriptions].filter(([, held]) => held.key === key).map(([id]) => id);
 
     for (const id of ended) {
         subscriber.subscriptions.delete(id);
-        subscriber.subscriptionFollows.delete(id);
     }
 
     return ended;
 };
 
-/** A validated live control request, or the 400/404 response that refuses it. */
+/** What every validated live control request names. */
+interface LiveControlFields {
+    connectionId: string;
+    follow: number | undefined;
+    key: string;
+    /** The Worker's signature over a subscribe's `retention`, as it arrived; checked before the request is returned, and carried on to a relay. */
+    retentionSignature: string | undefined;
+    since: number | undefined;
+    stream: string;
+    subscriptionId: string;
+    topic: string;
+}
+
+/**
+ * A validated live control request, or the 400/404 response that refuses it. A subscribe always carries the worker's verdict on what
+ * its topic keeps (`null` for a topic that keeps nothing; a subscribe without one was refused); any other action carries none, and
+ * keeps its raw `action` so `reauth` and an unknown one reach the socket path's own answer.
+ */
 type LiveControlRead =
     | { response: Response }
-    | {
-          action: unknown;
-          connectionId: string;
-          follow: number | undefined;
-          key: string;
-          /** The worker's own verdict on what the topic keeps; `null` for a topic that keeps nothing. Present on a subscribe only. */
-          retention: ResolvedLiveRetention | null | undefined;
-          /** The Worker's signature over `retention`, as it arrived; checked before this value is returned, and carried on to a relay. */
-          retentionSignature: string | undefined;
-          since: number | undefined;
-          stream: string;
-          subscriptionId: string;
-          topic: string;
-      };
+    | (LiveControlFields & { action: "subscribe"; retention: ResolvedLiveRetention | null; subscribe: true })
+    | (LiveControlFields & { action: unknown; subscribe: false });
 
 /** Whether `value` can be a retained topic's position: a non-negative whole number a client was handed by the shard. */
 const isLiveCursor = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -2343,6 +2356,14 @@ const refuseUnsignedSubscribe = async (
 ): Promise<Response | undefined> =>
     action === "subscribe" && retention !== undefined ? refuseUnsignedRetention(secret, supplied, { ...claim, retention }) : undefined;
 
+/** The tagged request for a validated body: a subscribe carries its retention (the worker's verdict), any other action none. */
+const tagLiveControl = (
+    fields: LiveControlFields,
+    action: unknown,
+    retention: ResolvedLiveRetention | null | undefined,
+): Exclude<LiveControlRead, { response: Response }> =>
+    retention === undefined ? { ...fields, action, subscribe: false } : { ...fields, action: "subscribe", retention, subscribe: true };
+
 /**
  * Read and validate a live subscribe/unsubscribe body. The connection lookup is
  * left to the caller; an absent id comes back as `""`, which matches no connection.
@@ -2425,18 +2446,18 @@ const readLiveControl = async (request: Request, secret: string | undefined): Pr
         return { response: unsigned };
     }
 
-    return {
-        action: body.action,
+    const fields: LiveControlFields = {
         connectionId,
         follow,
         key: liveSubscriptionKey(stream, topic),
-        retention: read.retention,
         retentionSignature,
         since,
         stream,
         subscriptionId,
         topic,
     };
+
+    return tagLiveControl(fields, body.action, read.retention);
 };
 
 /**
@@ -2490,7 +2511,7 @@ const refuseSocketSubscribe = async (call: LiveSocketControlCall, secret: string
  * connection's credential and the caller's own, the id/topic binding, and the topic cap.
  */
 const refuseLiveSubscribe = (
-    subscriber: Pick<LiveSubscriber, "expiresAt" | "subscriptions">,
+    subscriber: { expiresAt?: number; subscriptions: ReadonlyMap<string, { key: string }> },
     subscriptionId: string,
     key: string,
     callerExpiry: number | undefined,
@@ -2504,7 +2525,7 @@ const refuseLiveSubscribe = (
 
     // A subscription id names one (stream, topic) on this connection. Re-using it for a
     // different one would silently replace another stream's grant, so refuse it.
-    const existingKey = subscriber.subscriptions.get(subscriptionId);
+    const existingKey = subscriber.subscriptions.get(subscriptionId)?.key;
 
     if (existingKey !== undefined && existingKey !== key) {
         return jsonResponse({ error: { code: "CONFLICT", message: "subscriptionId is already in use for another topic" } }, 409);
@@ -22144,8 +22165,7 @@ abstract class ShardDO {
             ...(expiresAt === undefined ? {} : { expiresAt }),
             ...(ip === undefined ? {} : { ip }),
             revokedKeys: new Map<string, number>(),
-            subscriptionFollows: new Map<string, number | undefined>(),
-            subscriptions: new Map<string, string>(),
+            subscriptions: new Map<string, LiveSubscription>(),
             userId,
         };
 
@@ -22244,7 +22264,8 @@ abstract class ShardDO {
             return parsed.response;
         }
 
-        const { action, connectionId, follow, key, retention, retentionSignature, since, subscriptionId, topic } = parsed;
+        const { action, connectionId, key, retentionSignature, subscriptionId } = parsed;
+        const retention = parsed.subscribe ? parsed.retention : undefined;
 
         // `reauth` reaches the socket path only from the worker's re-auth route, which forwards the verified claims.
         if (action === "reauth") {
@@ -22280,38 +22301,36 @@ abstract class ShardDO {
             return jsonResponse({ error: { code: "LIVE_CONNECTION_NOT_FOUND", message: "no such live connection" } }, 404);
         }
 
-        if (action === "subscribe") {
-            const grant = (): Response =>
-                this.grantLiveSubscribe(subscriber, connectionId, {
-                    callerExpiry: decodeIdentityExpiryHeader(request.headers.get("x-lunora-identity-exp")),
-                    follow,
-                    key,
-                    retention,
-                    since,
-                    subscriptionId,
-                    topic,
-                });
-            const { shardHost } = this;
-
-            // The replay reads the topic's log from SQL: behind the host's read gate on a host without an input gate (see
-            // `publishBehindGate`). The grant checks everything it depends on again inside the gate, since it may have waited.
-            return retention !== undefined && retention !== null && shardHost.runShared !== undefined
-                ? shardHost.runShared(() => Promise.resolve(grant()))
-                : grant();
+        if (parsed.subscribe) {
+            return this.grantBehindGate(subscriber, parsed, decodeIdentityExpiryHeader(request.headers.get("x-lunora-identity-exp")));
         }
 
         if (action === "unsubscribe") {
             // Only the stream and topic that granted the subscription may remove it: a control
             // call through another stream's route must not cancel it.
-            if (subscriber.subscriptions.get(subscriptionId) === key) {
+            if (subscriber.subscriptions.get(subscriptionId)?.key === key) {
                 subscriber.subscriptions.delete(subscriptionId);
-                subscriber.subscriptionFollows.delete(subscriptionId);
             }
 
             return jsonResponse({ ok: true });
         }
 
         return jsonResponse({ error: { code: "BAD_REQUEST", message: "action must be subscribe or unsubscribe" } }, 400);
+    }
+
+    /**
+     * Grant a subscribe on an SSE connection. The replay reads the topic's log from SQL: behind the host's read gate on a host without
+     * an input gate (see `publishBehindGate`). The grant checks everything it depends on again inside the gate, since it may have waited.
+     */
+    private grantBehindGate(
+        subscriber: LiveSubscriber,
+        { connectionId, follow, key, retention, since, subscriptionId, topic }: LiveControlFields & { retention: ResolvedLiveRetention | null },
+        callerExpiry: number | undefined,
+    ): Response | Promise<Response> {
+        const grant = (): Response => this.grantLiveSubscribe(subscriber, connectionId, { callerExpiry, follow, key, retention, since, subscriptionId, topic });
+        const { shardHost } = this;
+
+        return retention !== null && shardHost.runShared !== undefined ? shardHost.runShared(() => Promise.resolve(grant())) : grant();
     }
 
     /** Catch an SSE connection up on the topic and record its subscription; synchronous, so a publish lands wholly before or after it. */
@@ -22322,7 +22341,7 @@ abstract class ShardDO {
             callerExpiry: number | undefined;
             follow: number | undefined;
             key: string;
-            retention: ResolvedLiveRetention | null | undefined;
+            retention: ResolvedLiveRetention | null;
             since: number | undefined;
             subscriptionId: string;
             topic: string;
@@ -22355,17 +22374,11 @@ abstract class ShardDO {
         // the first one's reached every handler. A new follow does, even while the one it replaces is still granted (its unsubscribe may
         // not have arrived, or may never). A connection whose queue could not take even the gap frame ended itself with neither `synced`
         // nor `gap` sent: acknowledging that would tell the client it is caught up, and 404 reads as "reconnect and ask again".
-        if (
-            retention !== undefined &&
-            retention !== null &&
-            !isFollowHeld(subscriber, key, follow) &&
-            !this.replayLiveTopic(subscriber, { follow, key, since, topic }, retention)
-        ) {
+        if (retention !== null && !isFollowHeld(subscriber, key, follow) && !this.replayLiveTopic(subscriber, { follow, key, since, topic }, retention)) {
             return jsonResponse({ error: { code: "LIVE_CONNECTION_NOT_FOUND", message: "no such live connection" } }, 404);
         }
 
-        subscriber.subscriptions.set(subscriptionId, key);
-        subscriber.subscriptionFollows.set(subscriptionId, follow);
+        subscriber.subscriptions.set(subscriptionId, { follow, key });
 
         return jsonResponse({ ok: true });
     }
@@ -22485,7 +22498,7 @@ abstract class ShardDO {
 
         if (action === "subscribe") {
             const refusal = refuseLiveSubscribe(
-                { expiresAt: attachment.expiresAt, subscriptions: new Map(Object.entries(grants)) },
+                { expiresAt: attachment.expiresAt, subscriptions: new Map(Object.entries(grants).map(([id, grantedKey]) => [id, { key: grantedKey }])) },
                 subscriptionId,
                 key,
                 identityExpiry,
@@ -22749,8 +22762,8 @@ abstract class ShardDO {
 
             let subscribes = false;
 
-            for (const subscribedKey of subscriber.subscriptions.values()) {
-                if (subscribedKey === key) {
+            for (const held of subscriber.subscriptions.values()) {
+                if (held.key === key) {
                     subscribes = true;
 
                     break;
