@@ -135,7 +135,9 @@ export default createConfig(
     // empty at 0:1, where no inline disable reaches); the suite call is the hook.
     {
         files: [
-            "**/__tests__/alerts.test.ts",
+            "**/__tests__/alert-issues.test.ts",
+            "**/__tests__/alert-outbox.test.ts",
+            "**/__tests__/alert-rules.test.ts",
             "**/__tests__/auth-metrics.test.ts",
             "**/__tests__/function-metrics.test.ts",
             "**/__tests__/issue-state.test.ts",
