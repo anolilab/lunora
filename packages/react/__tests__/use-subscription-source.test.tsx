@@ -136,7 +136,6 @@ describe("useSubscription source", () => {
 
             return <div />;
         };
-        const mirrored = (): { keepWarmMs?: number } | undefined => mirroredOptions(mock);
 
         const { unmount } = render(
             <LunoraProvider client={mock.asClient}>
@@ -145,7 +144,7 @@ describe("useSubscription source", () => {
         );
 
         // The mirror is the reader's own attachment: a reader that asked for no window must not be given the client's by it.
-        expect(mirrored()?.keepWarmMs).toBe(0);
+        expect(mirroredOptions(mock)?.keepWarmMs).toBe(0);
 
         unmount();
         mock.subscribe.mockClear();
@@ -157,7 +156,7 @@ describe("useSubscription source", () => {
         );
 
         // A reader that named none counts as the client's own: the option is left out, and the client applies its default.
-        expect(mirrored()?.keepWarmMs).toBeUndefined();
+        expect(mirroredOptions(mock)?.keepWarmMs).toBeUndefined();
     });
 
     it("keeps the window a reader attached with when it later switches to a replica source and names none", () => {
@@ -174,7 +173,6 @@ describe("useSubscription source", () => {
 
             return <div />;
         };
-        const mirrored = (): { keepWarmMs?: number } | undefined => mirroredOptions(mock);
 
         const view = render(
             <LunoraProvider client={mock.asClient}>
@@ -182,7 +180,7 @@ describe("useSubscription source", () => {
             </LunoraProvider>,
         );
 
-        expect(mirrored()).toBeUndefined();
+        expect(mirroredOptions(mock)).toBeUndefined();
 
         view.rerender(
             <LunoraProvider client={mock.asClient}>
@@ -191,7 +189,7 @@ describe("useSubscription source", () => {
         );
 
         // The network attachment still holds the `0` it was given, and the mirror, which is the same reader's, must not widen it.
-        expect(mirrored()?.keepWarmMs).toBe(0);
+        expect(mirroredOptions(mock)?.keepWarmMs).toBe(0);
     });
 
     it('"local-then-network" stays on the network once it pushed, an error included, and starts over with new args', async () => {
