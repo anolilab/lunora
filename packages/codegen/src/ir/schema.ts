@@ -413,6 +413,12 @@ export interface SchemaIR {
      */
     rlsMode?: "required";
     tables: ReadonlyArray<TableIR>;
+
+    /**
+     * Set when a chained `.extend(...)` could not be resolved and was skipped with a warning: its tables are absent from
+     * {@link SchemaIR.tables}, so a check that needs the complete table list cannot tell an undeclared name from one of them.
+     */
+    unresolvedExtensions?: true;
     /** All vector indexes (inline Shape A hoisted + standalone Shape B), flattened. */
     vectorIndexes: ReadonlyArray<VectorIndexIR>;
 }

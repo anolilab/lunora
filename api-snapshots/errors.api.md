@@ -140,6 +140,10 @@ const ERROR_CATALOG: {
         readonly status: 422;
         readonly title: "Relation predicate is unsupported in a write policy";
     };
+    readonly RLS_POLICY_UNKNOWN_TABLE: {
+        readonly status: 422;
+        readonly title: "RLS policy names a table the schema does not declare";
+    };
     readonly RLS_REQUIRED: {
         readonly status: 403;
         readonly title: "RLS policy required";

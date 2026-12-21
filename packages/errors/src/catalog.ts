@@ -87,6 +87,7 @@ const ERROR_CATALOG = {
     COUNT_RLS_UNSUPPORTED: { status: 422, title: "count() is unsupported under an RLS policy" },
     MASK_UNSUPPORTED: { status: 422, title: "Aggregation over a masked column is unsupported" },
     RELATION_PREDICATE_UNSUPPORTED: { status: 422, title: "Relation predicate is unsupported in a write policy" },
+    RLS_POLICY_UNKNOWN_TABLE: { status: 422, title: "RLS policy names a table the schema does not declare" },
     RLS_REQUIRED: {
         status: 403,
         title: "RLS policy required",

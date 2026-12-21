@@ -555,6 +555,20 @@ leaves the partition marked and refused, which is safe. Build a replica through 
 options)` instead of calling the `ClientReplica` constructor. See
 [Durable storage](/docs/packages/replica/guides/durable-storage).
 
+### `@lunora/codegen` and `@lunora/server`: an `rls()` policy for an undeclared table is refused
+
+An `rls(...)` policy is keyed on a table name, and nothing compared that name with the schema. A policy left on the old
+name of a table renamed with `.renamedFrom()` matched nothing, so unless the table declared `.rls("required")` the
+renamed table was served unfiltered. `lunora codegen` now fails with `RLS_POLICY_UNKNOWN_TABLE` for a policy whose literal
+`table` the schema does not declare, and says when it is the previous name of a renamed table. `rls()`
+refuses the same policy with the same error on the first request, which also covers a policy list codegen
+cannot read. An app that deployed with
+such a policy, including a dead one for a table that was dropped, no longer builds until it is fixed, and a procedure
+behind a policy list codegen cannot read fails on its first request. Neither re-keys a policy to the new name.
+
+**Migration:** run `lunora codegen`; for each error, change the policy's `table` to the table's current name, or delete a
+policy whose table is gone. See [Policies are keyed on table names](/docs/concepts/rls#policies-are-keyed-on-table-names).
+
 ### `@lunora/observability`: an alert decision names the revision it read
 
 An alert incident is keyed by rule and subject, which outlives the incident it names, so a decision

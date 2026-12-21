@@ -481,6 +481,50 @@ export default defineSchema({
             expect(() => runCodegen({ projectRoot: workdir, wranglerQueueProducers: [] })).toThrow(/table "people", which the schema does not declare/u);
         });
 
+        it("rejects an rls() policy keyed on a table the schema does not declare, and accepts one it does", () => {
+            expect.assertions(2);
+
+            const policies = (table: string) => `
+                import { definePolicy, query, rls } from "@lunora/server";
+                export const listUsers = query.use(rls([definePolicy({ on: "read", table: "${table}", when: () => true })])).query(async ({ ctx }) => ctx.db.findMany("users"));
+            `;
+
+            writeFileSync(join(workdir, "lunora", "userPolicy.ts"), policies("people"));
+
+            expect(() => runCodegen({ projectRoot: workdir, wranglerQueueProducers: [] })).toThrow(
+                /rls\(\) policy in `listUsers` \(userPolicy\) names table "people", which the schema does not declare/u,
+            );
+
+            writeFileSync(join(workdir, "lunora", "userPolicy.ts"), policies("users"));
+
+            expect(() => runCodegen({ projectRoot: workdir, wranglerQueueProducers: [] })).not.toThrow();
+        });
+
+        it("says an rls() policy names the old name of a table renamed with .renamedFrom()", () => {
+            expect.assertions(1);
+
+            writeFileSync(
+                join(workdir, "lunora", "schema.ts"),
+                `import { defineSchema, defineTable, v } from "@lunora/server";
+
+                export const schema = defineSchema({ messages: defineTable({ body: v.string() }), people: defineTable({ email: v.string() }).renamedFrom("users") });
+
+                export default schema;
+                `,
+            );
+            writeFileSync(
+                join(workdir, "lunora", "userPolicy.ts"),
+                `
+                import { definePolicy, query, rls } from "@lunora/server";
+                export const listPeople = query.use(rls([definePolicy({ on: "read", table: "users", when: () => true })])).query(async ({ ctx }) => ctx.db.findMany("people"));
+            `,
+            );
+
+            expect(() => runCodegen({ projectRoot: workdir, wranglerQueueProducers: [] })).toThrow(
+                /table "users", which the schema does not declare.*"users" is the previous name of table "people" \(`\.renamedFrom\("users"\)`\): key the policy on "people" once it is meant to protect it/u,
+            );
+        });
+
         it("rejects a webhook export sink whose filter names a table the schema does not declare, and accepts one it does", () => {
             expect.assertions(2);
 

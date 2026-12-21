@@ -1006,6 +1006,7 @@ interface SchemaIR {
     jurisdictionPinsAuth?: true;
     rlsMode?: "required";
     tables: ReadonlyArray<TableIR>;
+    unresolvedExtensions?: true;
     vectorIndexes: ReadonlyArray<VectorIndexIR>;
 }
 ```

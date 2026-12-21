@@ -556,14 +556,23 @@ const extendCallsOf = (defineSchemaCall: CallExpression): CallExpression[] =>
  * Cross-package extensions (only reachable as a `.d.ts`) are skipped with a
  * warning — a deferred phase. Throws on a real post-prefix table collision.
  */
-const applyExtensions = (defineSchemaCall: CallExpression, tables: TableIR[], projectRoot: string | undefined, locate: SiteLocator): VectorIndexIR[] => {
+const applyExtensions = (
+    defineSchemaCall: CallExpression,
+    tables: TableIR[],
+    projectRoot: string | undefined,
+    locate: SiteLocator,
+): { unresolved: boolean; vectorIndexes: VectorIndexIR[] } => {
     const existingTableNames = new Set(tables.map((table) => table.name));
     const vectorIndexes: VectorIndexIR[] = [];
+    let unresolved = false;
 
     for (const extendCall of extendCallsOf(defineSchemaCall)) {
         const merged = mergeExtendCall(extendCall, projectRoot, locate);
 
         if (!merged) {
+            // Its tables are missing from the schema, so a name that looks undeclared may be one of them.
+            unresolved = true;
+
             continue;
         }
 
@@ -582,7 +591,7 @@ const applyExtensions = (defineSchemaCall: CallExpression, tables: TableIR[], pr
         vectorIndexes.push(...merged.vectorIndexes);
     }
 
-    return vectorIndexes;
+    return { unresolved, vectorIndexes };
 };
 
 export { applyExtensions, parseStandaloneVectorIndexes };
