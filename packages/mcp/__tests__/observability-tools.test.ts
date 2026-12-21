@@ -366,7 +366,7 @@ describe("the remaining reads", () => {
         ];
         const deliveries = [
             { attempts: 1, seq: 2 },
-            { attempts: 8, parked: true, seq: 1 },
+            { attempts: 8, seq: 1, state: "parked" },
         ];
         const mock = mockClient({ [ADMIN_FUNCTIONS.getAlerts]: { deliveries, rules: [{ name: "error-spike" }], states } });
         const all = await callTool(mock.asClient, "lunora_get_alerts", { shardKey: "org-1" }, false, true);

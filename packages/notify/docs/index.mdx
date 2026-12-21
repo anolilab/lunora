@@ -58,7 +58,10 @@ reference them without restating string literals.
   `allowedHosts` pins the exact hostnames a destination may use and replaces the address
   check. The circuit breaker is per destination (`breakerKey` overrides the key). A failed
   receipt carries `reason`: `gone` (404/410), `rejected` (other 4xx, a redirect, a refused
-  destination) or `unavailable` (5xx, 408, 429, timeout, open circuit). A webhook sent with a
+  destination) or `unavailable` (5xx, 408, 429, timeout, open circuit). A chat or webhook send takes an
+  optional `signal` (an `AbortSignal`); aborting it cancels the request, so a caller that stopped waiting
+  cannot have the message land later and send it again on its own retry. The cancelled send fails as
+  `rejected`: it is not retried and the circuit does not count it. A webhook sent with a
   `secret` is signed `x-lunora-signature: t=<ts>,v1=<HMAC-SHA256(secret, "<ts>.<body>")>`;
   `signature: { prefix | header }` renames the header, and `verifyWebhookSignature` checks it
   on the receiving end. `@lunora/runtime`'s `webhookExportSink` signs differently (`v2`, over the

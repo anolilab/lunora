@@ -497,7 +497,7 @@ describe("alert admin RPCs", () => {
             const { deliveries } = await read(shard);
 
             expect(deliveries.every((delivery) => delivery.deliveredAt !== undefined)).toBe(true);
-            expect(deliveries.every((delivery) => !delivery.parked)).toBe(true);
+            expect(deliveries.every((delivery) => delivery.state !== "parked")).toBe(true);
         });
     });
 
@@ -539,7 +539,7 @@ describe("alert admin RPCs", () => {
             // The rule that is still declared keeps its incident.
             expect(states.find((state) => state.ruleName === "new-errors")?.status).toBe("firing");
 
-            expect(deliveries.filter((delivery) => delivery.dropped).map((delivery) => delivery.firing.ruleName)).toStrictEqual(["error-spike"]);
+            expect(deliveries.filter((delivery) => delivery.state === "dropped").map((delivery) => delivery.firing.ruleName)).toStrictEqual(["error-spike"]);
 
             // A later start finds nothing open: it tells no live view and rewrites nothing.
             const again = await redeploy(stillDeclared());
@@ -558,7 +558,7 @@ describe("alert admin RPCs", () => {
 
             expect(result.rules).toStrictEqual([]);
             expect(result.states.map((state) => state.status)).toStrictEqual(["removed", "removed"]);
-            expect(result.deliveries.filter((delivery) => delivery.dropped)).toHaveLength(1);
+            expect(result.deliveries.filter((delivery) => delivery.state === "dropped")).toHaveLength(1);
         });
 
         it("refuses to set an incident to removed, which only a rule's removal does", async () => {

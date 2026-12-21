@@ -3887,6 +3887,10 @@ Re-exported from `@lunora/observability` — signature tracked at its source.
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
+### `AlertDeliveryState` (type)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
 ### `AlertEvaluation` (interface)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.

@@ -192,7 +192,7 @@ describe("alerts alarm tier", () => {
 
         expect(chat).toHaveBeenCalledTimes(8);
         expect(wake).toBeUndefined();
-        expect(readAlertDeliveries(rig.harness.sql)[0]).toMatchObject({ attempts: 8, lastError: expect.stringContaining("HTTP 503"), parked: true });
+        expect(readAlertDeliveries(rig.harness.sql)[0]).toMatchObject({ attempts: 8, lastError: expect.stringContaining("HTTP 503"), state: "parked" });
     });
 
     it("still delivers what is already queued while evaluation keeps failing, and reports the failure", async () => {
@@ -398,7 +398,7 @@ describe("alerts alarm tier", () => {
         expect(failing.chat).toHaveBeenCalledTimes(1);
         expect(after.chat).not.toHaveBeenCalled();
         // Closed as dropped, not marked delivered: the record says it was never sent.
-        expect(readAlertDeliveries(rig.harness.sql)[0]).toMatchObject({ dropped: true });
+        expect(readAlertDeliveries(rig.harness.sql)[0]).toMatchObject({ state: "dropped" });
     });
 
     it("does not send, and does not mark delivered, a firing whose rule is gone when the shard did not close it at start", async () => {
