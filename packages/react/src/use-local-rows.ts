@@ -4,6 +4,7 @@ import type { FunctionReference, LunoraClient, SubscriptionErrorCallback } from 
 import type { LocalRowsStore, QuerySource } from "@lunora/client/query";
 import { createLocalRows, INERT_LOCAL_ROWS } from "@lunora/client/query";
 import type { QueryClient } from "@tanstack/react-query";
+import type { RefObject } from "react";
 import { useState, useSyncExternalStore } from "react";
 
 import useLatestCallback from "./use-latest-callback";
@@ -12,23 +13,16 @@ interface LocalRowsHookInput {
     args: Record<string, unknown>;
     /** `stableWireKey(args)`, which the caller has already computed for the query key. */
     argsKey: string;
+    /** The window the reader's network attachment was last made with; the mirror attaches with it, whenever it attaches. */
+    attachedWindow: RefObject<number | undefined>;
     client: LunoraClient;
     function_: FunctionReference;
-    keepWarmMs: number | undefined;
     onError: SubscriptionErrorCallback | undefined;
     /** The cache the network attachment pushes into, for the hook that has one: a new one is a new attachment. */
     queryClient?: QueryClient;
     shardKey: string | undefined;
     skipped: boolean;
     source: QuerySource;
-}
-
-interface Taken {
-    client: LunoraClient;
-    identity: string;
-    keepWarmMs: number | undefined;
-    queryClient: QueryClient | undefined;
-    skipped: boolean;
 }
 
 const NO_ROWS = (): undefined => undefined;
@@ -42,13 +36,18 @@ const NO_ROWS = (): undefined => undefined;
  * undoes on unmount: a strict-mode double mount, a concurrent render that never commits, and a change of args each
  * leave exactly the opt-ins of the components that are mounted. A render never reads the replica on the server:
  * the server snapshot is `undefined`, which is also what the first client render of a hydration sees.
+ *
+ * The mirror's window is the one the network attachment of the same reader took, read when the mirror attaches: the
+ * caller's attach effect writes `attachedWindow` and is declared before this hook, so on every commit it runs first, an
+ * effect reconnecting after a hidden `Activity` included. A reader that later switches to a replica source and names no
+ * window holds the one it attached with.
  */
 const useLocalRows = ({
     args,
     argsKey,
+    attachedWindow,
     client,
     function_,
-    keepWarmMs,
     onError,
     queryClient,
     shardKey,
@@ -58,34 +57,28 @@ const useLocalRows = ({
     const reportError = useLatestCallback(onError);
     const active = source !== "network" && !skipped;
     // Content hash of the query identity, as `useQuerySubscription` keys its subscription: a fresh `args` object does not rebuild the store.
-    // `\u0001` marks an absent shardKey so it stays distinct from `""`, as in the queryKey.
-    const identity = `${function_.__lunoraRef}\u0000${argsKey}\u0000${shardKey ?? "\u0001"}`;
-    const key = `${String(active)}\u0000${identity}`;
-    // The window is the one the reader attached with: taken whenever the network attachment is made again, which is when it
-    // takes its own. The inputs are the dependencies of that attach (`useQuerySubscription`'s effect, `useSubscription`'s): the
-    // client, the cache, the identity and the skip flag. A reader that later switches to a replica source and names none still
-    // holds the window it attached with. `skipped` is here because `useQuery` encodes a skipped query as `{}`, so its identity
-    // does not change when it attaches. Keep this list the attach effect's.
-    const [taken, setTaken] = useState<Taken>();
-    let captured = taken;
-
-    if (captured?.identity !== identity || captured.client !== client || captured.queryClient !== queryClient || captured.skipped !== skipped) {
-        captured = { client, identity, keepWarmMs, queryClient, skipped };
-        setTaken(captured);
-    }
-
-    const [held, setHeld] = useState<{ client: LunoraClient; key: string; store: LocalRowsStore; taken: Taken }>();
+    // An absent shardKey stays distinct from every string, `""` included.
+    const key = `${String(active)}\u0000${JSON.stringify([function_.__lunoraRef, argsKey, shardKey])}`;
+    const [held, setHeld] = useState<{ client: LunoraClient; key: string; queryClient: QueryClient | undefined; store: LocalRowsStore }>();
     let bound = held;
 
-    // The store is rebuilt when the identity changes, and when the window is taken again (a new cache, for one) so the
-    // mirror is attached with the window the network attachment has. Its creation is pure: opting in is its `subscribe`.
-    if (bound?.key !== key || bound.client !== client || bound.taken !== captured) {
+    // The store is rebuilt when the identity changes, and with a new cache, which is a new network attachment: the mirror
+    // attaches again with it. Its creation is pure: opting in is its `subscribe`.
+    if (bound?.key !== key || bound.client !== client || bound.queryClient !== queryClient) {
         bound = {
             client,
             key,
-            taken: captured,
+            queryClient,
             store: active
-                ? createLocalRows(client, { args, fn: function_, keepWarmMs: captured.keepWarmMs, onError: reportError, shardKey })
+                ? createLocalRows(client, {
+                      args,
+                      fn: function_,
+                      get keepWarmMs() {
+                          return attachedWindow.current;
+                      },
+                      onError: reportError,
+                      shardKey,
+                  })
                 : INERT_LOCAL_ROWS,
         };
         setHeld(bound);

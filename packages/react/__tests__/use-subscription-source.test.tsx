@@ -2,6 +2,7 @@ import type { FunctionReference } from "@lunora/client";
 import type { QuerySource } from "@lunora/client/query";
 import { act, render, screen } from "@testing-library/react";
 import type { ReactElement } from "react";
+import { Activity } from "react";
 import { describe, expect, it } from "vitest";
 
 import { LunoraProvider } from "../src/lunora-provider";
@@ -269,14 +270,22 @@ describe("useSubscription source", () => {
                 .filter((options) => options?.mirror === true)
                 .map((options) => options?.keepWarmMs);
 
+        // The shard of every mirror attachment, in order.
+        const mirrorShards = (mock: ReturnType<typeof createReplicaMock>): (string | undefined)[] =>
+            mock.subscribe.mock.calls
+                .map((call) => call[3] as { mirror?: boolean; shardKey?: string } | undefined)
+                .filter((options) => options?.mirror === true)
+                .map((options) => options?.shardKey);
+
         interface Props {
             args?: Record<string, unknown> | "skip";
             keepWarmMs?: number;
+            shardKey?: string;
             source?: QuerySource;
         }
 
-        const Windowed = ({ args = NO_ARGS, keepWarmMs, source = "network" }: Props): ReactElement => {
-            useSubscription(LIST, args, { keepWarmMs, source });
+        const Windowed = ({ args = NO_ARGS, keepWarmMs, shardKey, source = "network" }: Props): ReactElement => {
+            useSubscription(LIST, args, { keepWarmMs, shardKey, source });
 
             return <div />;
         };
@@ -292,9 +301,42 @@ describe("useSubscription source", () => {
 
         const within = (client: ReturnType<typeof createReplicaMock>["asClient"], props: Props): ReactElement => (
             <LunoraProvider client={client}>
-                <Windowed args={props.args} keepWarmMs={props.keepWarmMs} source={props.source} />
+                <Windowed args={props.args} keepWarmMs={props.keepWarmMs} shardKey={props.shardKey} source={props.source} />
             </LunoraProvider>
         );
+
+        it("is the one the network attachment is made with again when a hidden reader is revealed", () => {
+            expect.assertions(1);
+
+            const mock = openMock();
+            const shown = (keepWarmMs: number, mode: "hidden" | "visible"): ReactElement => (
+                <LunoraProvider client={mock.asClient}>
+                    <Activity mode={mode}>
+                        <Windowed keepWarmMs={keepWarmMs} source="local" />
+                    </Activity>
+                </LunoraProvider>
+            );
+            const view = render(shown(5000, "visible"));
+
+            // Changing the option alone attaches nothing; hiding releases both attachments, and revealing makes both again.
+            view.rerender(shown(0, "visible"));
+            view.rerender(shown(0, "hidden"));
+            view.rerender(shown(0, "visible"));
+
+            expect(mirrorWindows(mock)).toStrictEqual([5000, 0]);
+        });
+
+        it("keeps a shard apart from an absent one whatever the string that stands for absence in a key", () => {
+            expect.assertions(1);
+
+            const mock = openMock();
+            const view = render(within(mock.asClient, { source: "local" }));
+
+            view.rerender(within(mock.asClient, { shardKey: "\u0001", source: "local" }));
+            view.rerender(within(mock.asClient, { source: "local" }));
+
+            expect(mirrorShards(mock)).toStrictEqual([undefined, "\u0001", undefined]);
+        });
 
         it("is the one named when the subscription leaves skip, and taken again at every attach after one", () => {
             expect.assertions(1);

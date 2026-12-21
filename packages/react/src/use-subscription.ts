@@ -77,6 +77,8 @@ const useSubscription = <F extends FunctionReference, S extends QuerySource = "n
     // The ref is refreshed in an effect (not during render) so it stays a legal
     // write — the subscribe effect below reads `.current` at run time.
     const subscribeRef = useRef({ args, fn: function_, keepWarmMs: options.keepWarmMs });
+    // The window this subscription last attached with: the mirror below reads it when it attaches, so this effect is declared before it.
+    const attachedWindow = useRef<number | undefined>(undefined);
 
     useEffect(() => {
         subscribeRef.current = { args, fn: function_, keepWarmMs: options.keepWarmMs };
@@ -95,6 +97,8 @@ const useSubscription = <F extends FunctionReference, S extends QuerySource = "n
         pushedRef.current = false;
 
         const { args: currentArgs, fn: currentFunction, keepWarmMs } = subscribeRef.current;
+
+        attachedWindow.current = keepWarmMs;
 
         // The subscribe → snapshot → error → cleanup lifecycle lives in the shared
         // `@lunora/client/query` state machine; this hook only binds it to React
@@ -158,7 +162,7 @@ const useSubscription = <F extends FunctionReference, S extends QuerySource = "n
         argsKey: serialized,
         client,
         function_,
-        keepWarmMs: options.keepWarmMs,
+        attachedWindow,
         onError: options.onError,
         shardKey: options.shardKey,
         skipped,
