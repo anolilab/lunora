@@ -59,8 +59,6 @@ export type { IndexedDbQueryCacheOptions } from "./query-cache";
 export { createIndexedDbQueryCache, createInMemoryQueryCache, queryCacheKey } from "./query-cache";
 export type { ReconnectCalculator } from "./reconnect";
 export { createReconnect } from "./reconnect";
-export type { SealScope } from "./record-cipher";
-export { isSealedEnvelope, openText, resolveEncryptionKey, sealText } from "./record-cipher";
 export { default as createSnapshotPrecondition } from "./snapshot-precondition";
 export type { StreamHandle, StreamIterable } from "./stream";
 export { createStream, DEFAULT_MAX_BUFFER } from "./stream";

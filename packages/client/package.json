@@ -68,6 +68,10 @@
             "types": "./dist/admin/index.d.ts",
             "import": "./dist/admin/index.mjs"
         },
+        "./record-cipher": {
+            "types": "./dist/record-cipher.d.ts",
+            "import": "./dist/record-cipher.mjs"
+        },
         "./package.json": "./package.json"
     },
     "publishConfig": {

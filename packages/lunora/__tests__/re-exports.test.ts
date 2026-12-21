@@ -51,6 +51,10 @@ const upstreamKey = (packageName: string, upstreamSubpath: string): string => `$
  */
 const OPT_OUT = new Map<string, string>([
     [
+        upstreamKey("@lunora/client", "./record-cipher"),
+        "the at-rest cipher is an implementation seam for @lunora/db's outbox storage, not application API — its envelope layout stays free to change",
+    ],
+    [
         upstreamKey("@lunora/platform", "./conformance"),
         "the behavioural TCK versions in lockstep with the @lunora/platform contracts it asserts, not the umbrella's opinionated re-export surface — a host author consumes @lunora/platform/conformance directly",
     ],
