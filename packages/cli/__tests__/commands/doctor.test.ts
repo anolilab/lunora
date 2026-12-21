@@ -265,6 +265,126 @@ describe("runDoctor", () => {
         expect(fixes.every((fix) => fix.includes("Keep its internal auth"))).toBe(true);
     });
 
+    describe("service call identity", () => {
+        const KEY = "A".repeat(43);
+        const keysFor = (app: string, kid: string): string => JSON.stringify({ [app]: [{ key: KEY, kid }] });
+        const seedPair = (callerVariables: string | undefined, serviceVariables: string | undefined, config: string): void => {
+            seed(workdir, CLEAN_WRANGLER);
+            writeFileSync(join(workdir, "lunora.config.ts"), config);
+            mkdirSync(join(workdir, "services", "parser"), { recursive: true });
+            writeFileSync(join(workdir, "services", "parser", "wrangler.jsonc"), `{ "name": "parser", "main": "src/index.ts", "workers_dev": false }\n`);
+
+            if (callerVariables !== undefined) {
+                writeFileSync(join(workdir, ".dev.vars"), callerVariables);
+            }
+
+            if (serviceVariables !== undefined) {
+                writeFileSync(join(workdir, "services", "parser", ".dev.vars"), serviceVariables);
+            }
+        };
+        const CALLS = `export default { services: { parser: { dir: "./services/parser", identity: true } } };\n`;
+        const ACCEPTS = `export default { incomingCalls: { dashboard: true } };\n`;
+        const codesOf = async (): Promise<string[]> => {
+            const result = await runDoctor({ cwd: workdir, logger: makeLogger().logger });
+
+            return result.findings.filter((finding) => finding.code.startsWith("service-identity")).map((finding) => finding.code);
+        };
+
+        it("warns when the service does not list the key id this app signs with", async () => {
+            expect.assertions(1);
+
+            seedPair("LUNORA_SERVICE_KEY_ID=2026-12\n", `LUNORA_SERVICE_CALLER_KEYS=${keysFor("demo", "2026-01")}\n`, CALLS);
+
+            await expect(codesOf()).resolves.toStrictEqual(["service-identity-key-unlisted"]);
+        });
+
+        it("is quiet when the service lists that key id for this app", async () => {
+            expect.assertions(1);
+
+            seedPair("LUNORA_SERVICE_KEY_ID=2026-12\n", `LUNORA_SERVICE_CALLER_KEYS=${keysFor("demo", "2026-12")}\n`, CALLS);
+
+            await expect(codesOf()).resolves.toStrictEqual([]);
+        });
+
+        it("skips a service with no .dev.vars: production values are not in the tree", async () => {
+            expect.assertions(1);
+
+            seedPair("LUNORA_SERVICE_KEY_ID=2026-12\n", undefined, CALLS);
+
+            await expect(codesOf()).resolves.toStrictEqual([]);
+        });
+
+        it("says nothing about a variable that is still a scaffold placeholder: the secrets check reports that", async () => {
+            expect.assertions(1);
+
+            // eslint-disable-next-line no-secrets/no-secrets -- fake `.dev.vars` fixture values, not credentials
+            seedPair("LUNORA_SERVICE_KEY_ID=<your-service-key-id>\n", "LUNORA_SERVICE_CALLER_KEYS=<your-service-caller-keys>\n", CALLS);
+
+            await expect(codesOf()).resolves.toStrictEqual([]);
+        });
+
+        it("warns when an app listed in incomingCalls has no public key", async () => {
+            expect.assertions(1);
+
+            seedPair(`LUNORA_SERVICE_CALLER_KEYS=${keysFor("other", "k")}\n`, undefined, ACCEPTS);
+
+            await expect(codesOf()).resolves.toStrictEqual(["service-identity-caller-key-missing"]);
+        });
+
+        it("reports a key list that is not a list of keys instead of crashing, and an entry the runtime would refuse", async () => {
+            expect.assertions(2);
+
+            // eslint-disable-next-line no-secrets/no-secrets -- fake `.dev.vars` fixture values, not credentials
+            seedPair(`LUNORA_SERVICE_CALLER_KEYS={"dashboard":{"kid":"k","key":"${KEY}"}}\n`, undefined, ACCEPTS);
+
+            await expect(codesOf()).resolves.toStrictEqual(["service-identity-config", "service-identity-caller-key-missing"]);
+
+            seedPair(`LUNORA_SERVICE_CALLER_KEYS={"dashboard":[{"kid":"k","key":"not-a-key"}]}\n`, undefined, ACCEPTS);
+
+            await expect(codesOf()).resolves.toStrictEqual(["service-identity-config", "service-identity-caller-key-missing"]);
+        });
+
+        it("reads the selected environment's files, not the base ones", async () => {
+            expect.assertions(2);
+
+            seedPair("LUNORA_SERVICE_KEY_ID=2026-12\n", `LUNORA_SERVICE_CALLER_KEYS=${keysFor("demo", "2026-01")}\n`, CALLS);
+            // The staging files list the right key id; the base ones are stale.
+            writeFileSync(join(workdir, ".dev.vars.staging"), "LUNORA_SERVICE_KEY_ID=2026-12\n");
+            writeFileSync(join(workdir, "services", "parser", ".dev.vars.staging"), `LUNORA_SERVICE_CALLER_KEYS=${keysFor("demo", "2026-12")}\n`);
+
+            const staging = await runDoctor({ cwd: workdir, env: "staging", logger: makeLogger().logger });
+
+            expect(staging.findings.filter((finding) => finding.code.startsWith("service-identity"))).toStrictEqual([]);
+            await expect(codesOf()).resolves.toStrictEqual(["service-identity-key-unlisted"]);
+        });
+
+        it("does not read a filled key list as a placeholder because an app in it is named like one", async () => {
+            expect.assertions(1);
+
+            seedPair(`LUNORA_SERVICE_CALLER_KEYS=${keysFor("todo", "k")}\n`, undefined, `export default { incomingCalls: { todo: true } };\n`);
+
+            await expect(codesOf()).resolves.toStrictEqual([]);
+        });
+
+        it("reports a malformed key list on the service, which would otherwise read as merely missing this app's key", async () => {
+            expect.assertions(1);
+
+            // eslint-disable-next-line no-secrets/no-secrets -- fake `.dev.vars` fixture values, not credentials
+            seedPair("LUNORA_SERVICE_KEY_ID=2026-12\n", `LUNORA_SERVICE_CALLER_KEYS={"demo":{"kid":"2026-12","key":"${KEY}"}}\n`, CALLS);
+
+            await expect(codesOf()).resolves.toStrictEqual(["service-identity-config", "service-identity-key-unlisted"]);
+        });
+
+        it("reports an app id codegen cannot find, rather than checking against a guess", async () => {
+            expect.assertions(1);
+
+            seedPair(undefined, undefined, ACCEPTS);
+            writeFileSync(join(workdir, "wrangler.jsonc"), JSON.stringify({ compatibility_date: "2026-10-01" }));
+
+            await expect(codesOf()).resolves.toStrictEqual(["service-identity-config"]);
+        });
+    });
+
     describe("blast-radius guardrails", () => {
         it("prompts for a CPU cap when none is set, without failing the run", async () => {
             expect.assertions(3);

@@ -69,6 +69,7 @@ export {
     readDevServiceBindings,
     readServiceBindings,
     resolveServiceBindings,
+    resolveServiceIdentity,
 } from "./discover/service-bindings";
 export { discoverShapes, SHAPES_FILENAME } from "./discover/shapes";
 export { default as discoverStorageRulesMetadata } from "./discover/storage-rules";
@@ -121,6 +122,7 @@ export type {
     RlsRoleIR,
     SchemaIR,
     ServiceBindingIR,
+    ServiceIdentityIR,
     ShapeIR,
     StorageRuleIR,
     StorageRulesMetadataIR,
