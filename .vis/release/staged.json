@@ -3,6 +3,10 @@
   "recentlyNotified": [],
   "recentlyWalked": [
     {
+      "at": "2026-12-21T09:58:39.910Z",
+      "key": "@lunora/sql-store@1.0.0-alpha.262"
+    },
+    {
       "at": "2026-12-21T09:42:31.371Z",
       "key": "@lunora/observability@1.0.0-alpha.216"
     },
@@ -397,12 +401,8 @@
     {
       "at": "2026-12-20T15:34:51.544Z",
       "key": "@lunora/react@1.0.0-alpha.317"
-    },
-    {
-      "at": "2026-12-20T15:34:51.544Z",
-      "key": "@lunora/solid@1.0.0-alpha.302"
     }
   ],
-  "updatedAt": "2026-12-21T09:42:31.372Z",
+  "updatedAt": "2026-12-21T09:58:39.910Z",
   "version": 1
 }
