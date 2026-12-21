@@ -40,6 +40,7 @@ class FakeStream {
 interface ControlCall {
     action?: string;
     connectionId?: string;
+    follow?: number;
     shardKey?: string;
     subscriptionId?: string;
     topic?: string;
@@ -1694,8 +1695,8 @@ describe("connectLiveStream retained topics", () => {
     it("keeps the cursor while another subscription still follows the topic", async () => {
         expect.assertions(1);
 
-        const { controls, fetchImpl, streams } = setup();
-        const live = connectLiveStream("https://x/live/posts/connect", { fetch: fetchImpl });
+        const { controls, fetchImpl, streams, untilControl } = setup();
+        const live = connectLiveStream("https://x/live/posts/connect", { fetch: fetchImpl, maxDelayMs: 5, retryDelay: 5 });
 
         await live.ready;
 
@@ -1704,16 +1705,25 @@ describe("connectLiveStream retained topics", () => {
         live.subscribe({ id: "s2", topic: "feed" });
         await flush();
         streams[0]?.send(retainedFrame("feed", 5, { text: "a" }));
+        streams[0]?.send(positionFrame("synced", "feed", 5));
         await flush();
 
         off();
         await flush();
-        live.subscribe({ id: "s3", topic: "feed" });
-        await flush();
 
-        expect(controls.filter((call) => call.subscriptionId === "s3")).toEqual([
-            { action: "subscribe", connectionId: "c1", follow: 1, since: 5, subscriptionId: "s3", topic: "feed" },
-        ]);
+        const again = untilControl((call) => call.action === "subscribe" && call.connectionId === "c2" && call.subscriptionId === "s2");
+
+        streams[0]?.end();
+        await again;
+
+        expect(controls.find((call) => call.connectionId === "c2" && call.subscriptionId === "s2")).toEqual({
+            action: "subscribe",
+            connectionId: "c2",
+            follow: 1,
+            since: 5,
+            subscriptionId: "s2",
+            topic: "feed",
+        });
 
         live.close();
     });
@@ -1966,5 +1976,290 @@ describe("connectLiveStream retained topics", () => {
         expect(received).toEqual([{ text: "plain" }, { text: "plain" }]);
         expect(gaps).toEqual([]);
         expect(resubscribe).toEqual({ action: "subscribe", connectionId: "c2", follow: 1, subscriptionId: "s1", topic: "feed" });
+    });
+
+    describe("a handle added to a topic its connection already follows", () => {
+        /**
+         * Follow `feed` with a first handle, and settle its replay. `barrier` resolves once everything sent before it has been read:
+         * it rides a topic that keeps nothing, on the same stream, so it is read after every block sent ahead of it.
+         */
+        const followed = async (controlStatus?: (call: ControlCall) => number) => {
+            const harness = setup(controlStatus);
+            const live = connectLiveStream("https://x/live/posts/connect", { fetch: harness.fetchImpl, maxDelayMs: 5, retryDelay: 5 });
+
+            await live.ready;
+
+            const first: unknown[] = [];
+            const firstGaps: unknown[] = [];
+            const firstErrors: LiveStreamSubscribeError[] = [];
+            const probes: unknown[] = [];
+
+            live.onEvent((event) => {
+                if (event.topic === "probe") {
+                    probes.push(event.payload);
+                }
+            });
+
+            const stream = (): FakeStream => harness.streams.at(-1) as FakeStream;
+            const barrier = async (): Promise<void> => {
+                const mark = probes.length;
+
+                stream().send(liveFrame("probe", mark));
+                await vi.waitFor(() => {
+                    if (probes.length <= mark) {
+                        throw new Error("barrier not read yet");
+                    }
+                });
+            };
+
+            live.subscribe({
+                id: "s1",
+                onError: (error) => firstErrors.push(error),
+                onEvent: (payload) => first.push(payload),
+                onGap: (gap) => firstGaps.push(gap),
+                topic: "feed",
+            });
+            stream().send(retainedFrame("feed", 1, { text: "one" }));
+            stream().send(retainedFrame("feed", 2, { text: "two" }));
+            stream().send(positionFrame("synced", "feed", 2));
+            await barrier();
+
+            return { ...harness, barrier, first, firstErrors, firstGaps, live, stream };
+        };
+
+        const feedSubscribes = (controls: ControlCall[]): ControlCall[] => controls.filter((call) => call.action === "subscribe" && call.topic === "feed");
+
+        it("asks for its own window under its own follow, and receives it once, in order, beside a message published meanwhile", async () => {
+            expect.assertions(5);
+
+            const { barrier, controls, first, live, stream, untilControl } = await followed();
+            const second: unknown[] = [];
+
+            live.subscribe({ id: "s1", onEvent: (payload) => second.push(payload), topic: "feed" });
+            await untilControl((call) => call.action === "subscribe" && call.follow === 2);
+
+            // The same registration, a new name, and no position: the shard answers it with the window.
+            expect(feedSubscribes(controls).at(-1)).toEqual({ action: "subscribe", connectionId: "c1", follow: 2, subscriptionId: "s1", topic: "feed" });
+
+            // A message published just before the shard saw the request reaches both handles, and then comes again in the replay.
+            stream().send(retainedFrame("feed", 3, { text: "three" }));
+            stream().send(retainedFrame("feed", 1, { text: "one" }));
+            stream().send(retainedFrame("feed", 2, { text: "two" }));
+            stream().send(retainedFrame("feed", 3, { text: "three" }));
+            stream().send(positionFrame("synced", "feed", 3, 2));
+            stream().send(retainedFrame("feed", 4, { text: "four" }));
+            await barrier();
+
+            expect(second).toEqual([{ text: "one" }, { text: "two" }, { text: "three" }, { text: "four" }]);
+            expect(first).toEqual([{ text: "one" }, { text: "two" }, { text: "three" }, { text: "four" }]);
+            expect(feedSubscribes(controls)).toHaveLength(2);
+
+            // The first handle's cursor is where the topic is, not where the second handle's replay began.
+            const again = untilControl((call) => call.action === "subscribe" && call.connectionId === "c2" && call.topic === "feed");
+
+            stream().end();
+            await again;
+
+            expect(feedSubscribes(controls).at(-1)).toMatchObject({ follow: 1, since: 4 });
+
+            live.close();
+        });
+
+        it("gives a second subscription id for the topic its own window too", async () => {
+            expect.assertions(3);
+
+            const { barrier, controls, live, stream, untilControl } = await followed();
+            const second: unknown[] = [];
+
+            live.subscribe({ id: "s2", onEvent: (payload) => second.push(payload), topic: "feed" });
+            await untilControl((call) => call.action === "subscribe" && call.subscriptionId === "s2");
+
+            // Not the follow and cursor the first id carries: the shard would see that follow held and replay nothing.
+            expect(feedSubscribes(controls).at(-1)).toEqual({ action: "subscribe", connectionId: "c1", follow: 2, subscriptionId: "s2", topic: "feed" });
+
+            stream().send(retainedFrame("feed", 1, { text: "one" }));
+            stream().send(retainedFrame("feed", 2, { text: "two" }));
+            stream().send(positionFrame("synced", "feed", 2, 2));
+            stream().send(retainedFrame("feed", 3, { text: "three" }));
+            await barrier();
+
+            expect(second).toEqual([{ text: "one" }, { text: "two" }, { text: "three" }]);
+            expect(feedSubscribes(controls)).toHaveLength(2);
+
+            live.close();
+        });
+
+        it("tells only that handle when the shard could not give the whole window", async () => {
+            expect.assertions(3);
+
+            const { barrier, first, firstGaps, live, stream, untilControl } = await followed();
+            const second: unknown[] = [];
+            const secondGaps: unknown[] = [];
+
+            live.subscribe({ id: "s1", onEvent: (payload) => second.push(payload), onGap: (gap) => secondGaps.push(gap), topic: "feed" });
+            await untilControl((call) => call.action === "subscribe" && call.follow === 2);
+            stream().send(positionFrame("gap", "feed", 2, 2));
+            stream().send(retainedFrame("feed", 3, { text: "three" }));
+            await barrier();
+
+            expect(secondGaps).toEqual([{ topic: "feed" }]);
+            expect(firstGaps).toEqual([]);
+            expect([first.length, second]).toEqual([3, [{ text: "three" }]]);
+
+            live.close();
+        });
+
+        it("tells a handle whose connection dropped first with a gap, and keeps what had reached it", async () => {
+            expect.assertions(2);
+
+            const { barrier, first, live, stream, untilControl } = await followed();
+            const second: unknown[] = [];
+            const secondGaps: unknown[] = [];
+
+            live.subscribe({ id: "s1", onEvent: (payload) => second.push(payload), onGap: (gap) => secondGaps.push(gap), topic: "feed" });
+            await untilControl((call) => call.action === "subscribe" && call.follow === 2);
+            stream().send(retainedFrame("feed", 3, { text: "three" }));
+            await barrier();
+
+            const again = untilControl((call) => call.action === "subscribe" && call.connectionId === "c2" && call.topic === "feed");
+
+            stream().end();
+            await again;
+
+            expect(secondGaps).toEqual([{ topic: "feed" }]);
+            expect([first.length, second]).toEqual([3, [{ text: "three" }]]);
+
+            live.close();
+        });
+
+        it("hears nothing more from a handle released while it waited", async () => {
+            expect.assertions(1);
+
+            const { barrier, live, stream, untilControl } = await followed();
+            const second: unknown[] = [];
+            const off = live.subscribe({ id: "s1", onEvent: (payload) => second.push(payload), topic: "feed" });
+
+            await untilControl((call) => call.action === "subscribe" && call.follow === 2);
+            off();
+            stream().send(retainedFrame("feed", 3, { text: "three" }));
+            stream().send(positionFrame("synced", "feed", 3, 2));
+            await barrier();
+
+            expect(second).toEqual([]);
+
+            live.close();
+        });
+
+        it("ends the registration for every handle when the shard refuses the request", async () => {
+            expect.assertions(3);
+
+            const { barrier, first, firstErrors, live, stream, untilControl } = await followed((call) => (call.follow === 2 ? 403 : 200));
+            const second: unknown[] = [];
+            const secondErrors: LiveStreamSubscribeError[] = [];
+
+            live.subscribe({ id: "s1", onError: (error) => secondErrors.push(error), onEvent: (payload) => second.push(payload), topic: "feed" });
+            await untilControl((call) => call.action === "subscribe" && call.follow === 2);
+            await vi.waitFor(() => {
+                if (secondErrors.length === 0) {
+                    throw new Error("refusal not reported yet");
+                }
+            });
+            stream().send(retainedFrame("feed", 3, { text: "three" }));
+            await barrier();
+
+            expect([firstErrors[0]?.status, secondErrors[0]?.status]).toEqual([403, 403]);
+            expect(first).toEqual([{ text: "one" }, { text: "two" }]);
+            expect(second).toEqual([]);
+
+            live.close();
+        });
+
+        it("sends a handle added during the first replay its window once that replay has ended, not before", async () => {
+            expect.assertions(4);
+
+            const { controls, fetchImpl, streams, untilControl } = setup();
+            const live = connectLiveStream("https://x/live/posts/connect", { fetch: fetchImpl });
+            const probes: unknown[] = [];
+
+            await live.ready;
+            live.onEvent((event) => {
+                if (event.topic === "probe") {
+                    probes.push(event.payload);
+                }
+            });
+
+            const first: unknown[] = [];
+
+            live.subscribe({ id: "s1", onEvent: (payload) => first.push(payload), topic: "feed" });
+            await untilControl((call) => call.action === "subscribe" && call.topic === "feed");
+            streams[0]?.send(retainedFrame("feed", 1, { text: "one" }));
+            await vi.waitFor(() => {
+                if (first.length === 0) {
+                    throw new Error("first frame not read yet");
+                }
+            });
+
+            // The replay has handed over its first message and not its end: the new handle missed that message.
+            const second: unknown[] = [];
+
+            live.subscribe({ id: "s1", onEvent: (payload) => second.push(payload), topic: "feed" });
+
+            expect(feedSubscribes(controls)).toHaveLength(1);
+
+            const asked = untilControl((call) => call.action === "subscribe" && call.follow === 2);
+
+            streams[0]?.send(retainedFrame("feed", 2, { text: "two" }));
+            streams[0]?.send(positionFrame("synced", "feed", 2));
+            await asked;
+
+            expect(feedSubscribes(controls).at(-1)).toMatchObject({ follow: 2, subscriptionId: "s1" });
+
+            streams[0]?.send(retainedFrame("feed", 1, { text: "one" }));
+            streams[0]?.send(retainedFrame("feed", 2, { text: "two" }));
+            streams[0]?.send(positionFrame("synced", "feed", 2, 2));
+            streams[0]?.send(liveFrame("probe", 1));
+            await vi.waitFor(() => {
+                if (probes.length === 0) {
+                    throw new Error("barrier not read yet");
+                }
+            });
+
+            expect(second).toEqual([{ text: "one" }, { text: "two" }]);
+            expect(first).toEqual([{ text: "one" }, { text: "two" }]);
+
+            live.close();
+        });
+
+        it("sends nothing for a handle added to a topic that keeps no messages", async () => {
+            expect.assertions(2);
+
+            const { controls, fetchImpl, streams } = setup();
+            const live = connectLiveStream("https://x/live/posts/connect", { fetch: fetchImpl });
+            const plain: unknown[] = [];
+
+            await live.ready;
+            live.subscribe({ id: "s1", onEvent: (payload) => plain.push(payload), topic: "feed" });
+            streams[0]?.send(liveFrame("feed", { text: "plain" }));
+            await vi.waitFor(() => {
+                if (plain.length === 0) {
+                    throw new Error("frame not read yet");
+                }
+            });
+
+            const second: unknown[] = [];
+
+            live.subscribe({ id: "s1", onEvent: (payload) => second.push(payload), topic: "feed" });
+            streams[0]?.send(liveFrame("feed", { text: "next" }));
+            await vi.waitFor(() => {
+                if (second.length === 0) {
+                    throw new Error("frame not read yet");
+                }
+            });
+
+            expect(feedSubscribes(controls)).toHaveLength(1);
+            expect(second).toEqual([{ text: "next" }]);
+
+            live.close();
+        });
     });
 });
