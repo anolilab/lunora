@@ -68,7 +68,7 @@ same one). Shape subscriptions all go out at once. Args that no longer encode ma
 it waits its turn is skipped.
 
 A `subscribe` or `shape_subscribe` the shard refuses for sending frames faster
-than the socket's budget (`TOO_MANY_REQUESTS`, `retryAfterMs` 1000) is re-sent
+than the socket's budget (`TOO_MANY_FRAMES`, `retryAfterMs` 1000) is re-sent
 at that hint by the same `retry_due_subscriptions` timer: a query cold, a shape
 from its checkpoint. At most 5 re-sends in a row
 (`Lunora::MAX_RATE_LIMIT_RETRIES`); the refusal reaches `on_error` every time,

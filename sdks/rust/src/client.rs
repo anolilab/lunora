@@ -596,7 +596,7 @@ pub struct Client {
     /// The monotonic deadline of the one re-subscribe a retry hint asked for, per query or
     /// shape id. See [`Client::retry_due_subscriptions`].
     pending_retries: HashMap<String, Instant>,
-    /// Consecutive `TOO_MANY_REQUESTS` refusals per subscription or shape id, which bounds `pending_retries`.
+    /// Consecutive `TOO_MANY_FRAMES` refusals per subscription or shape id, which bounds `pending_retries`.
     rate_limit_attempts: HashMap<String, u32>,
     /// Query subscription ids [`Client::resend_subscriptions`] has yet to send, in order.
     resubscribe_queue: VecDeque<String>,
@@ -1770,7 +1770,7 @@ impl Client {
                         Some(delay) => {
                             // A refusal for sending frames too fast is re-sent a bounded number of times in a
                             // row, then stays reported.
-                            let exhausted = code == Some("TOO_MANY_REQUESTS") && {
+                            let exhausted = code == Some("TOO_MANY_FRAMES") && {
                                 let attempts = self.rate_limit_attempts.entry(id.clone()).or_insert(0);
 
                                 *attempts += 1;

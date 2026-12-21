@@ -272,7 +272,7 @@ class Client(
     private val pendingRetries = HashMap<String, Long>()
 
     /**
-     * Consecutive `TOO_MANY_REQUESTS` refusals per subscription or shape id, which bounds
+     * Consecutive `TOO_MANY_FRAMES` refusals per subscription or shape id, which bounds
      * [pendingRetries]. Any answer to the id, an unsubscribe, a re-attach or a close restarts it.
      * Guarded by [lock].
      */
@@ -2027,7 +2027,7 @@ class Client(
                     // refusal for sending frames too fast is re-sent a bounded number of times in a
                     // row, then stays reported.
                     if (subscriptions.containsKey(id) || shapes.containsKey(id)) {
-                        val exhausted = delay != null && error.code == "TOO_MANY_REQUESTS" &&
+                        val exhausted = delay != null && error.code == "TOO_MANY_FRAMES" &&
                             rateLimitAttempts.merge(id, 1, Int::plus)!! > MAX_RATE_LIMIT_RETRIES
 
                         if (exhausted) {

@@ -111,7 +111,7 @@ socket writes it again first. On a socket nothing else is written on,
 reports.
 
 A `subscribe` or `shape_subscribe` the shard refuses for sending frames faster
-than the socket's budget (`TOO_MANY_REQUESTS`, `retryAfterMs` 1000) is re-sent
+than the socket's budget (`TOO_MANY_FRAMES`, `retryAfterMs` 1000) is re-sent
 at that hint by the same `retryDueSubscriptions()` timer: a query cold, a shape
 from its checkpoint. At most 5 re-sends in a row (`maxRateLimitRetries`); the
 refusal reaches `onError` every time, and the one after the last re-send is only

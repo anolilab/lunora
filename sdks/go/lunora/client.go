@@ -192,7 +192,7 @@ type Client struct {
 	// asked for, per query or shape id. Guarded by mu; a nil map reads as empty.
 	pendingRetries map[string]time.Time
 
-	// rateLimitAttempts counts, per subscription or shape id, the TOO_MANY_REQUESTS refusals in a
+	// rateLimitAttempts counts, per subscription or shape id, the TOO_MANY_FRAMES refusals in a
 	// row that were answered by a re-send, which bounds pendingRetries. Any answer to the id,
 	// an unsubscribe, a re-attach or a close restarts it. Guarded by mu; a nil map reads as empty.
 	rateLimitAttempts map[string]int
@@ -2269,7 +2269,7 @@ func (c *Client) handleFrame(raw []byte, generation int, scoped bool) (string, e
 		if c.subscriptions[id] != nil || c.shapes[id] != nil {
 			schedule := hasHint
 
-			if hasHint && subscriptionError.Code == "TOO_MANY_REQUESTS" {
+			if hasHint && subscriptionError.Code == "TOO_MANY_FRAMES" {
 				if c.rateLimitAttempts == nil {
 					c.rateLimitAttempts = map[string]int{}
 				}

@@ -654,7 +654,7 @@ import { sealText } from "@lunora/client/record-cipher";
 ### `@lunora/client`: a rate-limited frame is retried, and reported once
 
 A socket may send `connect`, `subscribe`, `shape_subscribe` and `stream` frames at a bounded rate, and a frame past
-the budget is answered with `TOO_MANY_REQUESTS` and a `retryAfterMs`. The client used to re-send a refused subscribe
+the budget is answered with `TOO_MANY_FRAMES` and a `retryAfterMs`. The client used to re-send a refused subscribe
 without a bound, report every refusal to its subscribers (the hooks blanked their data each time) and mark it
 acknowledged meanwhile, fail a refused `stream` at once without the hint, and drop a refused `connect`. It now sends each
 of them again after the hint, up to five refusals in a row, counts the subscription as pending in `syncStatus` and
@@ -670,9 +670,22 @@ keeps is now handed them, up to the first hundred, a turn after it registers.
 per refused subscription. A listener you registered where the client is created can stay; one registered in a framework
 effect after the first render now hears the early drops too. See [Realtime](/docs/concepts/realtime) and [Offline first](/docs/concepts/offline-first).
 
+### A refused frame has its own code, `TOO_MANY_FRAMES`
+
+The shard answered a `connect`, `subscribe`, `shape_subscribe` or `stream` frame past a socket's budget with
+`TOO_MANY_REQUESTS`, the code your own `@lunora/ratelimit` limit uses. The clients retried by code, so a query your
+app's limiter refused was re-sent up to five times and then never re-subscribed. The frame refusal now carries
+`TOO_MANY_FRAMES` (HTTP-style status 429, `retryAfterMs` 1000), and `TOO_MANY_REQUESTS` means only the app's own limit again.
+`@lunora/client` and the eight SDKs re-send on `TOO_MANY_FRAMES` alone. The old code is not accepted for a frame
+refusal any more.
+
+**Migration:** code that branched on `TOO_MANY_REQUESTS` to detect a socket's frame budget switches to
+`TOO_MANY_FRAMES`. `isRateLimitedError` matches both codes, so UI that only says "slow down" needs no change. Upgrade
+the shard and the clients together: a client from before this change does not re-send a `TOO_MANY_FRAMES` refusal.
+
 ### The non-JS SDKs: a refused shape is re-sent, and a stale write is reported
 
-All eight SDKs now re-send a `shape_subscribe` refused with `TOO_MANY_REQUESTS` from its checkpoint, at most five times
+All eight SDKs now re-send a `shape_subscribe` refused with `TOO_MANY_FRAMES` from its checkpoint, at most five times
 in a row. Before, a refused shape reported `onError` once and stayed down until the socket reconnected. A refused
 `subscribe` is bounded the same way: it was re-sent at every refusal without limit, through the path a failed re-run
 uses, and it now stops after five in a row and stays down until the socket reconnects. A shape error that carries a retry hint now schedules a re-send where it scheduled nothing, so

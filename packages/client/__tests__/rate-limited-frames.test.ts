@@ -6,7 +6,7 @@ import type { FunctionReference } from "../src/types";
 
 /**
  * The server meters `connect`, `subscribe`, `shape_subscribe` and `stream` frames per socket. A refused one is answered
- * with `TOO_MANY_REQUESTS` and a `retryAfterMs`, carries no ack, identity or state, and is not processed.
+ * with `TOO_MANY_FRAMES` and a `retryAfterMs`, carries no ack, identity or state, and is not processed.
  */
 
 interface MockSocket {
@@ -111,8 +111,8 @@ const newClient = (): LunoraClient =>
 /** What the server sends for a frame its per-socket budget refused. */
 const refusal = (id: string | undefined, retryAfterMs = 1000): unknown => {
     return {
-        code: "TOO_MANY_REQUESTS",
-        error: { code: "TOO_MANY_REQUESTS", message: "this socket is sending frames too fast; retry shortly", retryAfterMs },
+        code: "TOO_MANY_FRAMES",
+        error: { code: "TOO_MANY_FRAMES", message: "this socket is sending frames too fast; retry shortly", retryAfterMs },
         ...(id === undefined ? {} : { id }),
         type: "error",
     };
@@ -204,7 +204,7 @@ describe("a refused subscribe", () => {
         vi.advanceTimersByTime(60_000);
 
         expect(framesOf(socket, "subscribe", id)).toHaveLength(MAX_RETRIES + 1);
-        expect(onError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code: "TOO_MANY_REQUESTS" }));
+        expect(onError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code: "TOO_MANY_FRAMES" }));
         expect(client.syncStatus().pendingSubscriptions).toBe(0);
     });
 
@@ -273,7 +273,7 @@ describe("a refused shape_subscribe", () => {
         vi.advanceTimersByTime(60_000);
 
         expect(framesOf(socket, "shape_subscribe", id)).toHaveLength(MAX_RETRIES + 1);
-        expect(onError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code: "TOO_MANY_REQUESTS" }));
+        expect(onError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code: "TOO_MANY_FRAMES" }));
         expect(client.syncStatus().pendingSubscriptions).toBe(0);
     });
 });
@@ -466,6 +466,151 @@ describe("a refused connect", () => {
 
         socket.receive(refusal("connect"));
         client.close();
+        vi.advanceTimersByTime(60_000);
+
+        expect(framesOf(socket, "connect")).toHaveLength(1);
+    });
+});
+
+/**
+ * A subscription the app's own limiter refused carries `TOO_MANY_REQUESTS` (the shard sends a refresh failure's own code,
+ * with its refresh hint). It is the query's answer, not a frame the shard declined to process: the subscriber hears
+ * it at once, every time, and the hint is the server's refresh retry, which this client's frame-retry bound does not cap.
+ */
+describe("an app-level TOO_MANY_REQUESTS", () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+        sockets.length = 0;
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    const appRefusal = (id: string): unknown => {
+        return {
+            code: "TOO_MANY_REQUESTS",
+            error: { code: "TOO_MANY_REQUESTS", message: "rate limit exceeded", retryAfterMs: 1000 },
+            id,
+            type: "error",
+        };
+    };
+
+    it("is reported at once on every refusal of a subscribe, and its refresh retry is not capped", () => {
+        expect.assertions(4);
+
+        const onError = vi.fn<(error: { code?: string }) => void>();
+        const client = newClient();
+
+        client.subscribe(fnRef("items:list"), {}, () => undefined, { onError });
+
+        const socket = latestSocket();
+
+        socket.open();
+
+        const id = framesOf(socket, "subscribe")[0]?.id as string;
+
+        socket.receive(appRefusal(id));
+
+        expect(onError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code: "TOO_MANY_REQUESTS" }));
+        expect(client.syncStatus().pendingSubscriptions).toBe(0);
+
+        for (let round = 1; round <= MAX_RETRIES; round += 1) {
+            vi.advanceTimersByTime(1000);
+            socket.receive(appRefusal(id));
+        }
+
+        // Every refusal reached the subscriber the moment it arrived, past the frame-retry bound too.
+        expect(onError).toHaveBeenCalledTimes(MAX_RETRIES + 1);
+
+        const before = framesOf(socket, "subscribe", id).length;
+
+        vi.advanceTimersByTime(1000);
+
+        expect(framesOf(socket, "subscribe", id).length).toBeGreaterThan(before);
+    });
+
+    it("is reported once and never re-sent when it carries no hint, as a refused seed does", () => {
+        expect.assertions(4);
+
+        const onError = vi.fn<(error: { code?: string }) => void>();
+        const client = newClient();
+
+        client.subscribe(fnRef("items:list"), {}, () => undefined, { onError });
+
+        const socket = latestSocket();
+
+        socket.open();
+
+        const id = framesOf(socket, "subscribe")[0]?.id as string;
+
+        socket.receive({ code: "TOO_MANY_REQUESTS", error: { code: "TOO_MANY_REQUESTS", message: "rate limit exceeded" }, id, type: "error" });
+        vi.advanceTimersByTime(60_000);
+
+        expect(onError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code: "TOO_MANY_REQUESTS" }));
+        expect(framesOf(socket, "subscribe", id)).toHaveLength(1);
+        expect(client.syncStatus().pendingSubscriptions).toBe(0);
+        expect(onError).toHaveBeenCalledTimes(1);
+    });
+
+    it("is reported at once for a shape_subscribe", () => {
+        expect.assertions(2);
+
+        const onError = vi.fn<(error: { code?: string }) => void>();
+        const client = newClient();
+
+        client.subscribeShape({ name: "items" }, () => undefined, { onError });
+
+        const socket = latestSocket();
+
+        socket.open();
+
+        const id = framesOf(socket, "shape_subscribe")[0]?.id as string;
+
+        socket.receive(appRefusal(id));
+
+        expect(onError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code: "TOO_MANY_REQUESTS" }));
+        expect(client.syncStatus().pendingSubscriptions).toBe(0);
+    });
+
+    it("fails a stream at once, and never re-sends it", async () => {
+        expect.assertions(3);
+
+        const client = newClient();
+        const iterator = client.stream(fnRef("items:feed") as FunctionReference<"stream">, {})[Symbol.asyncIterator]();
+        const socket = latestSocket();
+
+        socket.open();
+
+        const id = framesOf(socket, "stream")[0]?.id as string;
+        const settled = iterator.next().then(
+            () => undefined,
+            (error: unknown) => error,
+        );
+
+        socket.receive(appRefusal(id));
+
+        const error = await settled;
+
+        expect((error as { code?: string }).code).toBe("TOO_MANY_REQUESTS");
+
+        vi.advanceTimersByTime(60_000);
+
+        expect(framesOf(socket, "stream", id)).toHaveLength(1);
+        expect(isRateLimitedError(error)).toBe(true);
+    });
+
+    it("is not taken for a refused connect when it carries the connect id", () => {
+        expect.assertions(1);
+
+        const client = newClient();
+
+        client.subscribe(fnRef("items:list"), {}, () => undefined);
+
+        const socket = latestSocket();
+
+        socket.open();
+        socket.receive(appRefusal("connect"));
         vi.advanceTimersByTime(60_000);
 
         expect(framesOf(socket, "connect")).toHaveLength(1);

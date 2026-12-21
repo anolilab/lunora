@@ -68,6 +68,13 @@ const ERROR_CATALOG = {
     VALIDATION_ERROR: { status: 400, title: "Validation failed" },
 
     TOO_MANY_REQUESTS: { status: 429, title: "Too many requests" },
+
+    /**
+     * The shard refused a `connect`/`subscribe`/`shape_subscribe`/`stream` frame because the socket sent them faster
+     * than its per-socket budget. Distinct from `TOO_MANY_REQUESTS`, which is the app's own limiter: a client re-sends
+     * this refusal after `retryAfterMs` (the frame was never processed), and reports the other at once.
+     */
+    TOO_MANY_FRAMES: { status: 429, title: "Too many frames" },
     UNPROCESSABLE: { status: 422, title: "Unprocessable" },
     NOT_IMPLEMENTED: { status: 501, title: "Not implemented" },
 

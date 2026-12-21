@@ -70,7 +70,7 @@ const subscribe = (shard: FrameShard, ws: FakeSocket, id: string): Promise<void>
 
 const unsubscribe = (shard: FrameShard, ws: FakeSocket, id: string): Promise<void> => send(shard, ws, { id, type: "unsubscribe" });
 
-const refusals = (ws: FakeSocket): Frame[] => ws.frames.filter((frame) => frame.code === "TOO_MANY_REQUESTS");
+const refusals = (ws: FakeSocket): Frame[] => ws.frames.filter((frame) => frame.code === "TOO_MANY_FRAMES");
 
 const BURST = (ShardDO as unknown as { FRAME_RATE_BURST: number }).FRAME_RATE_BURST;
 const PER_SEC = (ShardDO as unknown as { FRAME_RATE_PER_SEC: number }).FRAME_RATE_PER_SEC;
@@ -124,7 +124,7 @@ describe("subscribe-frame rate limit", () => {
         expect(refused).toHaveLength(20);
         expect(refused[0]?.type).toBe("error");
         expect(refused[0]?.id).toBe(`sub_${String(BURST)}`);
-        expect(refused[0]?.error?.code).toBe("TOO_MANY_REQUESTS");
+        expect(refused[0]?.error?.code).toBe("TOO_MANY_FRAMES");
         expect(refused[0]?.error?.retryAfterMs).toBe(RETRY_AFTER_MS);
         // Every unsubscribe is acknowledged, and a refused subscribe is not: it never ran.
         expect(ws.frames.filter((frame) => frame.type === "ack")).toHaveLength(BURST * 2 + 20);
@@ -228,7 +228,7 @@ describe("subscribe-frame rate limit", () => {
         await send(shard, ws, { id: "stream_1", query: { functionPath: "tasks:feed" }, type: "stream" });
 
         expect(refusals(ws).map((frame) => frame.id)).toEqual(["shape_1", "stream_1"]);
-        expect(refusals(ws).every((frame) => frame.error?.code === "TOO_MANY_REQUESTS")).toBe(true);
+        expect(refusals(ws).every((frame) => frame.error?.code === "TOO_MANY_FRAMES")).toBe(true);
     });
 
     // What a client builds its retry on: the same refusal, with the hint and the frame's own id, whichever metered frame met it.
@@ -257,8 +257,8 @@ describe("subscribe-frame rate limit", () => {
         // One frame, no ack and no identity beside it: the refusal is the whole answer.
         expect(ws.frames).toHaveLength(1);
         expect(ws.frames[0]).toMatchObject({
-            code: "TOO_MANY_REQUESTS",
-            error: { code: "TOO_MANY_REQUESTS", retryAfterMs: RETRY_AFTER_MS },
+            code: "TOO_MANY_FRAMES",
+            error: { code: "TOO_MANY_FRAMES", retryAfterMs: RETRY_AFTER_MS },
             id: frame.id,
             type: "error",
         });

@@ -129,7 +129,7 @@ Two deliberate gaps:
 
 A subscription the server refuses is retried, not left dead. A live query whose
 re-run failed, and a `subscribe` or `shape_subscribe` refused with
-`TOO_MANY_REQUESTS` for sending frames faster than the socket's budget (50 per
+`TOO_MANY_FRAMES` for sending frames faster than the socket's budget (50 per
 second after a burst of 100), both carry a `retryAfterMs` hint. The client records
 a deadline for it, and your timer calls `retryDueSubscriptions` (`retry_due_subscriptions`
 in the snake-case languages) at `nextSubscriptionRetryAt`: a query is re-sent

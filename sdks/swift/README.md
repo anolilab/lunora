@@ -124,7 +124,7 @@ so a sender on those paths, and any socket-library callback that fires during `s
 `close`, must never call back into the client. Hand the call to another queue instead.
 
 A `subscribe` or `shape_subscribe` the shard refuses for sending frames faster
-than the socket's budget (`TOO_MANY_REQUESTS`, `retryAfterMs` 1000) is re-sent
+than the socket's budget (`TOO_MANY_FRAMES`, `retryAfterMs` 1000) is re-sent
 at that hint by the same `retryDueSubscriptions(now:)` timer: a query cold, a
 shape from its checkpoint. At most 5 re-sends in a row; the refusal reaches
 `onError` every time, and the one after the last re-send is only reported, so

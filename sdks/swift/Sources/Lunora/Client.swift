@@ -298,7 +298,7 @@ public final class LunoraClient {
     /// the id restarts the count.
     static let maxRateLimitRetries = 5
 
-    /// Consecutive `TOO_MANY_REQUESTS` refusals per subscription or shape id, which bounds
+    /// Consecutive `TOO_MANY_FRAMES` refusals per subscription or shape id, which bounds
     /// ``pendingRetries``. Guarded by the lock.
     var rateLimitAttempts: [String: Int] = [:]
 
@@ -1923,7 +1923,7 @@ public final class LunoraClient {
                     // row, then stays reported.
                     var exhausted = false
 
-                    if delay != nil, error.code == "TOO_MANY_REQUESTS" {
+                    if delay != nil, error.code == "TOO_MANY_FRAMES" {
                         rateLimitAttempts[id, default: 0] += 1
                         exhausted = rateLimitAttempts[id, default: 0] > LunoraClient.maxRateLimitRetries
                     }

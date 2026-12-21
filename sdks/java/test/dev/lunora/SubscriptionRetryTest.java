@@ -471,7 +471,7 @@ final class SubscriptionRetryTest {
 
             check(due != null, "the refusal must schedule a retry");
             check(
-                    errors.size() == 1 && "TOO_MANY_REQUESTS".equals(errors.get(0).code()),
+                    errors.size() == 1 && "TOO_MANY_FRAMES".equals(errors.get(0).code()),
                     "the refusal still reaches the subscriber once");
             check(
                     due - (t0 + delay) >= 0 && due - (t1 + delay) <= 0,
@@ -530,6 +530,58 @@ final class SubscriptionRetryTest {
             check(
                     hinted.nextSubscriptionRetryAtNanos() != null,
                     "only a rate-limit refusal is counted");
+        }
+
+        // The app's own limiter's code on a refresh failure is a refresh-failure hint too: every
+        // one is reported and its retry is never ended by the bound.
+        for (boolean shape : new boolean[] {false, true}) {
+            List<Map<String, Object>> sent = new ArrayList<>();
+            List<Client.SubscriptionError> errors = new ArrayList<>();
+            Client client = openRefusable(shape, false, sent, errors);
+            String appRefusal =
+                    Json.write(golden.get(shape ? "shapeAppRefusalFrame" : "queryAppRefusalFrame"));
+
+            for (int attempt = 0; attempt < attempts + 2; attempt++) {
+                client.handleFrame(appRefusal);
+
+                Long due = client.nextSubscriptionRetryAtNanos();
+
+                check(due != null, "the app's own limiter's hint is never ended by the bound");
+                check(client.retryDueSubscriptions(due) == 1, "and it is sent");
+            }
+
+            check(sent.size() == attempts + 2, "every app-level refusal is re-sent");
+            check(errors.size() == attempts + 2, "and reported");
+
+            for (Client.SubscriptionError error : errors) {
+                check("TOO_MANY_REQUESTS".equals(error.code()), "with the app's own code");
+            }
+        }
+
+        // Its seed refused by the same limiter arrives with no hint: reported once, nothing
+        // scheduled.
+        for (boolean shape : new boolean[] {false, true}) {
+            List<Map<String, Object>> sent = new ArrayList<>();
+            List<Client.SubscriptionError> errors = new ArrayList<>();
+            Client client = openRefusable(shape, false, sent, errors);
+
+            client.handleFrame(
+                    Json.write(
+                            golden.get(
+                                    shape
+                                            ? "shapeAppSeedRefusalFrame"
+                                            : "queryAppSeedRefusalFrame")));
+
+            check(
+                    client.nextSubscriptionRetryAtNanos() == null,
+                    "a hint-less refusal schedules nothing");
+            check(
+                    client.retryDueSubscriptions(System.nanoTime() + 3600 * SECOND_NANOS) == 0
+                            && sent.isEmpty(),
+                    "nothing is re-sent");
+            check(
+                    errors.size() == 1 && "TOO_MANY_REQUESTS".equals(errors.get(0).code()),
+                    "reported once");
         }
 
         // An answer to the id restarts the count.

@@ -460,7 +460,7 @@ module Lunora
       # The monotonic deadline of the one re-subscribe a retry hint asked for, per query id.
       # See +retry_due_subscriptions+.
       @pending_retries = {}
-      # Consecutive TOO_MANY_REQUESTS refusals per subscription or shape id, which bounds the retries above.
+      # Consecutive TOO_MANY_FRAMES refusals per subscription or shape id, which bounds the retries above.
       @rate_limit_attempts = {}
       # Query ids a reconnect has yet to re-send, in subscribe order, and the ones
       # sent and not yet heard back about, each with the monotonic deadline after
@@ -1761,7 +1761,7 @@ module Lunora
       # re-sent a bounded number of times in a row, then stays reported.
       if @subscriptions.key?(id) || @shapes.key?(id)
         delay = retry_after_seconds(envelope)
-        if delay && envelope["code"] == "TOO_MANY_REQUESTS"
+        if delay && envelope["code"] == "TOO_MANY_FRAMES"
           @rate_limit_attempts[id] = @rate_limit_attempts.fetch(id, 0) + 1
           if @rate_limit_attempts[id] > MAX_RATE_LIMIT_RETRIES
             @pending_retries.delete(id)

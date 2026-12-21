@@ -66,11 +66,15 @@ const isUnauthorizedError = (error: unknown): error is Error & { code: "UNAUTHOR
     error instanceof Error && (error as Error & { code?: unknown }).code === "UNAUTHORIZED";
 
 /**
- * Whether a rejection is a rate-limit denial (`TOO_MANY_REQUESTS`, HTTP 429).
+ * Whether a rejection is a rate-limit denial (HTTP 429): the app's own limiter (`TOO_MANY_REQUESTS`), or a frame
+ * the shard's per-socket budget kept refusing (`TOO_MANY_FRAMES`, reported once its retries are used up).
  * The retry hint (if the server sent one) is read with {@link getRetryAfterMs}.
  */
-const isRateLimitedError = (error: unknown): error is Error & { code: "TOO_MANY_REQUESTS" } =>
-    error instanceof Error && (error as Error & { code?: unknown }).code === "TOO_MANY_REQUESTS";
+const isRateLimitedError = (error: unknown): error is Error & { code: "TOO_MANY_FRAMES" | "TOO_MANY_REQUESTS" } => {
+    const code = error instanceof Error ? (error as Error & { code?: unknown }).code : undefined;
+
+    return code === "TOO_MANY_REQUESTS" || code === "TOO_MANY_FRAMES";
+};
 
 /**
  * Read the server's machine-readable `code` off a rejection, narrowed to the

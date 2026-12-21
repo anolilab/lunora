@@ -5,7 +5,7 @@ const isUsableHint = (hint: unknown): hint is number => typeof hint === "number"
 
 /**
  * The frames the client re-sends because the server asked it to, by id: the timer that sends each, and how many times in a
- * row a frame refused with `TOO_MANY_REQUESTS` has been re-sent.
+ * row a frame refused with `TOO_MANY_FRAMES` has been re-sent.
  *
  * The two are kept together because they end together: an answer, an unsubscribe or a reconnect drops the timer and the
  * count ({@link FrameRetries.cancel}). Only a timer that fires, or one replaced by the next retry, keeps the count, since
@@ -71,7 +71,7 @@ class FrameRetries {
     }
 
     /**
-     * Whether a frame the server refused with `TOO_MANY_REQUESTS` is to be sent again, and after how long: the server's hint,
+     * Whether a frame the server refused with `TOO_MANY_FRAMES` is to be sent again, and after how long: the server's hint,
      * for the first {@link MAX_RATE_LIMIT_RETRIES} refusals in a row. Counts this refusal. `undefined` once the retries are
      * used up, or when the server named no hint a timer can use: the refusal then stands, as it always did.
      */

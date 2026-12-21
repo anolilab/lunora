@@ -994,9 +994,9 @@ Narrows an unknown error to one with the `CONFLICT` code, which the server retur
 
 #### `isRateLimitedError`
 
-**Type:** `(error: unknown) => error is Error & { code: "TOO_MANY_REQUESTS" }`
+**Type:** `(error: unknown) => error is Error & { code: "TOO_MANY_FRAMES" | "TOO_MANY_REQUESTS" }`
 
-Narrows an unknown error to one with the `TOO_MANY_REQUESTS` code.
+Narrows an unknown error to a rate-limit denial: `TOO_MANY_REQUESTS` (the app's own limit) or `TOO_MANY_FRAMES` (a frame the socket's budget kept refusing).
 
 #### `getErrorCode`
 

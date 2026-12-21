@@ -67,7 +67,7 @@ const DEFAULT_PRELOAD_KEEP_WARM_MS = 30_000;
 const MAX_PENDING_STREAMS = 64;
 
 /**
- * How many times in a row a frame the server refused with `TOO_MANY_REQUESTS` is re-sent after the hint, before the
+ * How many times in a row a frame the server refused with `TOO_MANY_FRAMES` is re-sent after the hint, before the
  * refusal stands. The server's budget refills within the second it names, so one retry almost always lands; the bound
  * is for a socket that keeps the budget empty.
  */

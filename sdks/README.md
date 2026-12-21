@@ -304,14 +304,17 @@ an `error` for it without a hint, an unsubscribe, a socket close or open, or `cl
 A client that ignores the field delivers the error as before, so the subscription stays on it
 until, after the backoff window, a write lands in the ranges the query read, or the socket
 reconnects. The same frame also answers a `subscribe` or `shape_subscribe` refused with
-`TOO_MANY_REQUESTS` for sending those frames faster than the socket's budget (protocol/README.md
+`TOO_MANY_FRAMES` for sending those frames faster than the socket's budget (protocol/README.md
 §5.1); that subscription is not registered on the shard, so a client that ignores the hint holds
 it dead until the socket reconnects. All eight ports re-send such a refusal at the hint through the
 same pulled deadline: a `subscribe` cold, a `shape_subscribe` from the checkpoint the view holds. The
 re-sends are bounded, as the reference client's are: at most 5 in a row per id, and the
 refusal after the last one is only reported, so that subscription stays down until the socket
-reconnects. Only a `TOO_MANY_REQUESTS` refusal is bounded; a live query's refresh-failure hint is
-not, because the shard already paces it with a growing hint. The ports report every refusal to the
+reconnects. Only a `TOO_MANY_FRAMES` refusal is bounded; a live query's refresh-failure hint is
+not, because the shard already paces it with a growing hint, and that includes a refresh failure that
+carries the app's own `TOO_MANY_REQUESTS` (the `queryAppRefusalFrame` and `shapeAppRefusalFrame` goldens). The same
+code on a refused seed carries no hint, so it is reported once and nothing is scheduled (`queryAppSeedRefusalFrame`,
+`shapeAppSeedRefusalFrame`). The ports report every refusal to the
 error callback; the reference client tells its subscriber nothing while a re-send is pending and
 reports once, after the last. Any answer to the id (an `ack`, which the shard sends for a shape after its seed poke
 once the `shape_subscribe` is accepted, or an applied `data`, `delta`, `resume` or `settled`), an
