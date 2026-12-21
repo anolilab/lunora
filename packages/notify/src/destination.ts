@@ -208,6 +208,13 @@ interface GuardedRequest {
     headers: Record<string, string>;
     method: string;
     policy?: DestinationPolicy;
+
+    /**
+     * Cancels the request when it aborts. A caller that gives up on a send (a delivery loop with its own time limit) sets it so the
+     * request cannot land after the caller already treated it as failed and sent the message again. An abort is the caller's
+     * decision, so it fails as `rejected`: the retry middleware does not repeat it and the circuit does not count it.
+     */
+    signal?: AbortSignal;
     url: string;
 }
 
@@ -259,7 +266,16 @@ const guardedRequest = async (request: GuardedRequest, onFailure?: (response: Gu
         throw new DestinationError("rejected", `@lunora/notify: the request headers for destination host "${host}" are not valid`);
     }
 
-    const deadline = abortDeadline(undefined, policy.timeoutMs ?? DEFAULT_TIMEOUT_MS, () => new DOMException("timed out", "TimeoutError"));
+    const cancelled = (): DestinationError =>
+        new DestinationError("rejected", `@lunora/notify: request to destination host "${host}" was cancelled by the caller`);
+    // A function, so the checks below are not narrowed by the first one: the signal can abort during the request.
+    const callerAborted = (): boolean => request.signal?.aborted === true;
+
+    if (callerAborted()) {
+        throw cancelled();
+    }
+
+    const deadline = abortDeadline(request.signal, policy.timeoutMs ?? DEFAULT_TIMEOUT_MS, () => new DOMException("timed out", "TimeoutError"));
 
     try {
         let response: Response;
@@ -273,6 +289,10 @@ const guardedRequest = async (request: GuardedRequest, onFailure?: (response: Gu
                 signal: deadline.signal,
             });
         } catch (error) {
+            if (callerAborted()) {
+                throw cancelled();
+            }
+
             // The cause is not forwarded: a fetch error can quote the URL, which is a credential.
             const timedOut = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
 

@@ -1105,6 +1105,7 @@ interface AlertNotifyLike {
     chat: (payload: {
         plainText?: boolean;
         provider?: AlertChatProvider;
+        signal?: AbortSignal;
         text: string;
         to?: string;
     }) => Promise<AlertNotifyReceipt>;
@@ -1113,6 +1114,7 @@ interface AlertNotifyLike {
         headers?: Record<string, string>;
         method?: string;
         omitDefaultHeaders?: boolean;
+        signal?: AbortSignal;
         url?: string;
     }) => Promise<AlertNotifyReceipt>;
 }

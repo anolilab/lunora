@@ -46,6 +46,12 @@ interface LunoraWebhookPayload extends WebhookPayload {
      * is HMAC-SHA256 of `<t>.<body>` under this secret. The receiver checks it with `verifyWebhookSignature`.
      */
     secret?: string;
+
+    /**
+     * Cancels the request when it aborts, so a caller that stopped waiting for this send cannot have it land later and send the
+     * message again on its own retry. The send then fails as `rejected` and is neither retried nor counted by the circuit.
+     */
+    signal?: AbortSignal;
 }
 
 /** The id the engine reports for every webhook send. */
@@ -120,6 +126,7 @@ const webhookProvider = (config: WebhookConfig): Provider<unknown, WebhookPayloa
                     headers,
                     method,
                     policy: { allowedHosts: config.allowedHosts, maxResponseBytes: config.maxResponseBytes, timeoutMs: config.timeoutMs },
+                    signal: sent.signal,
                     url,
                 });
 

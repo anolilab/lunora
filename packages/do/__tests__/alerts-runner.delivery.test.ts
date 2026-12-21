@@ -175,7 +175,7 @@ describe("alerts alarm tier delivery", () => {
             expect(rig.clock - startedAt).toBeLessThanOrEqual(ALERTS_DELIVERY_BUDGET_MS);
             expect([chat.mock.calls.length, webhook.mock.calls.length]).toStrictEqual([2, 2]);
             // The rows in flight failed once; every other row never started, so its retry budget is whole.
-            expect(deliveries.filter((delivery) => delivery.attempts === 0 && !delivery.parked)).toHaveLength(18);
+            expect(deliveries.filter((delivery) => delivery.attempts === 0 && delivery.state === "pending")).toHaveLength(18);
             // They are due now: the alarm is re-armed for them rather than left for the next activity.
             expect(wake).toBeLessThanOrEqual(rig.clock);
         });
@@ -195,11 +195,32 @@ describe("alerts alarm tier delivery", () => {
             const [first, ...rest] = readAlertDeliveries(rig.harness.sql).toSorted((left, right) => left.seq - right.seq);
 
             expect(rig.clock - startedAt).toBe(ALERTS_SEND_TIMEOUT_MS);
-            expect(first).toMatchObject({ attempts: 1, lastError: expect.stringContaining("timed out"), parked: false });
+            expect(first).toMatchObject({ attempts: 1, lastError: expect.stringContaining("timed out"), state: "pending" });
             expect(first?.deliveredAt).toBeUndefined();
             expect(rest.every((delivery) => delivery.deliveredAt !== undefined)).toBe(true);
             // Every send that finished in time cancelled its timer.
             expect(rig.timers).toHaveLength(0);
+        });
+
+        it("cancels the request of a send that ran out of time, and only that one, so a late sink is not told twice", async () => {
+            expect.assertions(4);
+
+            const chat = vi.fn<AlertNotifyLike["chat"]>(async () => ok).mockImplementationOnce(() => new Promise<AlertNotifyReceipt>(() => {}));
+            const webhook = vi.fn<AlertNotifyLike["webhook"]>(async () => ok);
+            const runner = makeRunner(definition(twoIssueRules, { ops: { kind: "chat" }, pager: { kind: "webhook" } }), { chat, webhook });
+
+            twentyNewErrors(runner);
+            await driveTick(runner.poll());
+
+            const [hung] = chat.mock.calls;
+
+            // The first chat send hung: its request is cancelled when its time ran out, so it cannot land after the retry.
+            expect(hung?.[0].signal?.aborted).toBe(true);
+            // The webhook channel of the same firing answered in time and was left alone.
+            expect(webhook.mock.calls[0]?.[0].signal?.aborted).toBe(false);
+            // Every send that finished in time keeps a live signal.
+            expect(chat.mock.calls.slice(1).every(([payload]) => payload.signal?.aborted === false)).toBe(true);
+            expect(readAlertDeliveries(rig.harness.sql).filter((delivery) => delivery.state === "delivered")).toHaveLength(19);
         });
 
         it("gives every channel of a rule its whole timeout, so a rule with several slow-but-healthy channels is sent once", async () => {
@@ -337,7 +358,7 @@ describe("alerts alarm tier delivery", () => {
 
             expect(chat).not.toHaveBeenCalled();
             // Nothing was sent, so the row must not read as delivered: it is closed for a person to requeue.
-            expect(readAlertDeliveries(rig.harness.sql)[0]).toMatchObject({ parked: false, undeliverable: true });
+            expect(readAlertDeliveries(rig.harness.sql)[0]).toMatchObject({ state: "undeliverable" });
         });
 
         it("records a firing whose every channel was removed as undeliverable, never as delivered", async () => {
@@ -353,7 +374,7 @@ describe("alerts alarm tier delivery", () => {
             expect(chat).not.toHaveBeenCalled();
             expect(webhook).not.toHaveBeenCalled();
             expect(row?.deliveredAt).toBeUndefined();
-            expect(row).toMatchObject({ undeliverable: true });
+            expect(row).toMatchObject({ state: "undeliverable" });
         });
 
         it("records a firing of a rule that routes to no channel as undeliverable", async () => {
@@ -370,7 +391,7 @@ describe("alerts alarm tier delivery", () => {
 
             expect(chat).not.toHaveBeenCalled();
             expect(row?.deliveredAt).toBeUndefined();
-            expect(row).toMatchObject({ undeliverable: true });
+            expect(row).toMatchObject({ state: "undeliverable" });
         });
 
         it("closes a firing with no recipient as undeliverable even when the app has no notify module, spending no attempt", async () => {
@@ -384,7 +405,7 @@ describe("alerts alarm tier delivery", () => {
 
             const [row] = readAlertDeliveries(rig.harness.sql);
 
-            expect(row).toMatchObject({ attempts: 0, parked: false, undeliverable: true });
+            expect(row).toMatchObject({ attempts: 0, state: "undeliverable" });
             expect(row?.deliveredAt).toBeUndefined();
             expect(row?.lastError).toMatch(/no channel/u);
         });
@@ -400,7 +421,7 @@ describe("alerts alarm tier delivery", () => {
 
             const [row] = readAlertDeliveries(rig.harness.sql);
 
-            expect(row).toMatchObject({ attempts: 1, undeliverable: false });
+            expect(row).toMatchObject({ attempts: 1, state: "pending" });
             expect(row?.lastError).toMatch(/notify\.ts/u);
         });
 
@@ -426,7 +447,7 @@ describe("alerts alarm tier delivery", () => {
             redeclare(definition([errorRate], { ops: { kind: "chat", to: "#interns" } }));
             await retry();
 
-            expect(readAlertDeliveries(rig.harness.sql)[0]).toMatchObject({ undeliverable: true });
+            expect(readAlertDeliveries(rig.harness.sql)[0]).toMatchObject({ state: "undeliverable" });
 
             chat.mockResolvedValue(ok);
             rig.clock += MINUTE;
@@ -437,7 +458,7 @@ describe("alerts alarm tier delivery", () => {
             await runner.poll();
 
             expect(chat).toHaveBeenCalledWith(expect.objectContaining({ to: "#interns" }));
-            expect(readAlertDeliveries(rig.harness.sql)[0]).toMatchObject({ undeliverable: false });
+            expect(readAlertDeliveries(rig.harness.sql)[0]).toMatchObject({ state: "delivered" });
         });
 
         it("skips a channel removed after the incident and still sends through the ones that remain", async () => {

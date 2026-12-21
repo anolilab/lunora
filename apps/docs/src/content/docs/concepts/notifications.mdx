@@ -186,6 +186,10 @@ than one is wired, and a service's configured `to` is only the default. Telegram
 send, and Telegram refuses text it cannot parse as that markup (an unescaped `.` under `MarkdownV2`, a `<` under
 `HTML`); a send that carries machine-written text, such as an alert, sets `plainText: true` to go without it.
 
+A chat or webhook send also takes a `signal` (an `AbortSignal`). Aborting it cancels the request, so a caller that
+gave up waiting cannot have the message arrive later and then send it again on its own retry. A cancelled send
+fails as `rejected`: the notify retry does not repeat it and the circuit breaker does not count it.
+
 - **Destination guard.** The URL must be `https`, carry no credentials and name a host, not an IP. The
   host is resolved over DNS-over-HTTPS and refused when any address is private, loopback, link-local or a
   metadata address. Redirects are not followed, a request times out after `timeoutMs` (default 5000) and

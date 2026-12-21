@@ -1,6 +1,6 @@
 import { LunoraProvider } from "@lunora/react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 
 import AlertsPanel from "../../../src/features/alerts/alerts-panel";
 import type { AlertDelivery, AlertRule, AlertsResult, AlertState } from "../../../src/lib/admin";
@@ -21,7 +21,6 @@ const delivery = (overrides: Partial<AlertDelivery> = {}): AlertDelivery => {
     return {
         attempts: 1,
         deliveredAt: T0,
-        dropped: false,
         firing: {
             detail: "12.0% of 40 calls to all functions failed in the last 5m",
             firedAt: T0,
@@ -33,9 +32,8 @@ const delivery = (overrides: Partial<AlertDelivery> = {}): AlertDelivery => {
             title: "Error rate alert: error-spike",
         },
         nextAttemptAt: T0,
-        parked: false,
         seq: 1,
-        undeliverable: false,
+        state: "delivered",
         ...overrides,
     };
 };
@@ -97,8 +95,8 @@ describe("alertsPanel", () => {
                 createClient({
                     deliveries: [
                         delivery({ seq: 3 }),
-                        delivery({ attempts: 2, deliveredAt: undefined, lastError: "HTTP 503", seq: 2 }),
-                        delivery({ attempts: 8, deliveredAt: undefined, parked: true, seq: 1 }),
+                        delivery({ attempts: 2, deliveredAt: undefined, lastError: "HTTP 503", seq: 2, state: "pending" }),
+                        delivery({ attempts: 8, deliveredAt: undefined, seq: 1, state: "parked" }),
                     ],
                     rules: [errorRate],
                     states: [state()],
@@ -166,7 +164,7 @@ describe("alertsPanel", () => {
         render(
             renderPanel(
                 createClient({
-                    deliveries: [delivery({ deliveredAt: undefined, lastError: "no channel to send to", seq: 5, undeliverable: true })],
+                    deliveries: [delivery({ deliveredAt: undefined, lastError: "no channel to send to", seq: 5, state: "undeliverable" })],
                     rules: [errorRate],
                     states: [],
                 }),
@@ -285,6 +283,48 @@ describe("alertsPanel", () => {
         expect(mock.query).toHaveBeenCalledWith(expect.objectContaining({ __lunoraRef: ADMIN_FUNCTIONS.requeueParkedAlerts }), {}, expect.anything());
     });
 
+    it("names the signed-in named token as the person who requeued and who acknowledged", async () => {
+        expect.hasAssertions();
+
+        const mock = createMockClient({
+            query: (reference): unknown =>
+                reference === ADMIN_FUNCTIONS.getAlerts ? { deliveries: [], rules: [errorRate], states: [state()] } : { requeued: 1 },
+        });
+
+        const identity = vi.fn<() => Promise<{ kind: "named"; name: string; scopes: string[] }>>(async () => {
+            return { kind: "named", name: "ops-lead", scopes: [] };
+        });
+
+        Object.assign(mock.asClient, { getAdminTokenIdentity: identity });
+        render(renderPanel(mock));
+        // The person's name is read beside the alerts; act on a panel that has it.
+        await screen.findByTestId("alerts-ack-error-spike-*");
+        await waitFor(() => {
+            expect(identity).toHaveBeenCalledTimes(1);
+        });
+        await act(async () => {
+            await identity.mock.results[0]?.value;
+        });
+        fireEvent.click(await screen.findByTestId("alerts-requeue-parked"));
+        await screen.findByTestId("alerts-requeue-result");
+
+        expect(mock.query).toHaveBeenCalledWith(
+            expect.objectContaining({ __lunoraRef: ADMIN_FUNCTIONS.requeueParkedAlerts }),
+            { updatedBy: "ops-lead" },
+            expect.anything(),
+        );
+
+        fireEvent.click(await screen.findByTestId("alerts-ack-error-spike-*"));
+
+        await waitFor(() => {
+            expect(mock.query).toHaveBeenCalledWith(
+                expect.objectContaining({ __lunoraRef: ADMIN_FUNCTIONS.setAlertState }),
+                { revision: T0, rule: "error-spike", status: "acked", subject: "*", updatedBy: "ops-lead" },
+                expect.anything(),
+            );
+        });
+    });
+
     it("reads the alerts again after a requeue, so the requeued rows show as retrying", async () => {
         expect.assertions(1);
 
@@ -354,7 +394,7 @@ describe("alertsPanel", () => {
         render(
             renderPanel(
                 createClient({
-                    deliveries: [delivery({ deliveredAt: undefined, dropped: true, seq: 4 })],
+                    deliveries: [delivery({ deliveredAt: undefined, seq: 4, state: "dropped" })],
                     rules: [],
                     states: [state({ ruleName: "gone", status: "removed" })],
                 }),

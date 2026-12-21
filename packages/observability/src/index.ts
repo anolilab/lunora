@@ -20,6 +20,7 @@
 export type {
     AlertDelivery,
     AlertDeliveryReport,
+    AlertDeliveryState,
     AlertEvaluation,
     AlertFiring,
     AlertFiringChannel,
