@@ -269,15 +269,10 @@ const bindsFactory = (sourceFile: SourceFile, localName: string, exportName: str
     return false;
 };
 
-/** Whether a factory call is traced to its package through the project's own re-exports too, or by its own imports alone. */
-interface FactoryReach {
-    followReexports: boolean;
-}
-
 /**
  * Whether `call` invokes the factory `exportName` of a module `accepts` names, proven by the imports and never by the
  * name alone: a named import (an alias counts) or a member of a namespace import, and, with `followReexports`, either
- * reached through the project's own re-export. A same-named function declared locally, or imported from anywhere else,
+ * reached through the project's own re-export (without it, by the call's own imports alone). A same-named function declared locally, or imported from anywhere else,
  * is not one, which is what separates it from {@link resolvesToImportedName}. Read syntactically (see {@link importAliases}),
  * so it answers without type information.
  */
@@ -285,7 +280,7 @@ const callsPackageFactory = (
     call: CallExpression,
     exportName: string,
     accepts: (moduleSpecifier: string) => boolean,
-    { followReexports }: FactoryReach,
+    { followReexports }: { followReexports: boolean },
 ): boolean => {
     const callee = call.getExpression();
     const sourceFile = call.getSourceFile();

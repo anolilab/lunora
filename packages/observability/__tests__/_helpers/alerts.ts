@@ -43,19 +43,13 @@ const logError = (sql: SqlExec, ts: number, message: string, path = "posts:list"
 };
 
 /** The harness factory of the project running the scenario: each `run…Scenarios` hands over its own before registering any `it`. */
-let harnessFactory: (() => SqlHarness) | undefined;
+let harnessFactory: () => SqlHarness;
 
 const setHarnessFactory = (factory: () => SqlHarness): void => {
     harnessFactory = factory;
 };
 
-const createHarness = (): SqlHarness => {
-    if (harnessFactory === undefined) {
-        throw new Error("setHarnessFactory must run before a scenario opens a harness");
-    }
-
-    return harnessFactory();
-};
+const createHarness = (): SqlHarness => harnessFactory();
 
 /** The harness `sql` wrapped so every statement it runs is recorded. */
 const spy = (): SqlHarness & { statements: string[] } => {

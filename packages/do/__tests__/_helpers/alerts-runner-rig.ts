@@ -52,18 +52,11 @@ class RunnerRig {
 
     public timers: { at: number; fire: () => void }[] = [];
 
-    private opened: ReturnType<typeof createSqliteExec> | undefined;
-
-    public get harness(): ReturnType<typeof createSqliteExec> {
-        if (this.opened === undefined) {
-            throw new Error("the rig's database is only open while a test runs");
-        }
-
-        return this.opened;
-    }
+    /** Open while a test runs: `open` before it, `close` after. */
+    public harness!: ReturnType<typeof createSqliteExec>;
 
     public open(): void {
-        this.opened = createSqliteExec();
+        this.harness = createSqliteExec();
         this.changes = 0;
         this.clock = T0;
         this.fault = undefined;
@@ -72,8 +65,7 @@ class RunnerRig {
     }
 
     public close(): void {
-        this.opened?.close();
-        this.opened = undefined;
+        this.harness.close();
     }
 
     public readonly spySql = (): SqlExec => {

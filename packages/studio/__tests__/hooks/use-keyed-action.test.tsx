@@ -18,12 +18,12 @@ const deferred = (): { reject: (reason: unknown) => void; resolve: () => void; s
 
 describe("useKeyedAction", () => {
     const mount = (): { run: () => Run } => {
-        let current: Run | undefined;
+        const handle = {} as { run: Run };
 
         const Probe = (): React.ReactElement => {
             const { busyKeys, errors, run } = useKeyedAction();
 
-            current = run;
+            handle.run = run;
 
             return (
                 <>
@@ -35,15 +35,7 @@ describe("useKeyedAction", () => {
 
         render(<Probe />);
 
-        return {
-            run: () => {
-                if (current === undefined) {
-                    throw new Error("the probe has not rendered");
-                }
-
-                return current;
-            },
-        };
+        return { run: () => handle.run };
     };
 
     const busy = (): string | null => screen.getByTestId("busy").textContent;
