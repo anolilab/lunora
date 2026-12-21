@@ -1,6 +1,6 @@
 "use client";
 
-import type { ArgsOf, FunctionReference, ReturnOf } from "@lunora/client";
+import type { ArgsOf, FunctionReference, LunoraClient, ReturnOf } from "@lunora/client";
 import type { QuerySource, QueryValue } from "@lunora/client/query";
 import { createQuerySubscription, resolveSourceValue } from "@lunora/client/query";
 import { getCatalogEntry, LunoraError } from "@lunora/errors";
@@ -10,6 +10,14 @@ import { useLunora } from "./lunora-provider";
 import { stableWireKey } from "./query-key";
 import type { UseQuerySourceOptions, UseSubscriptionResult } from "./types";
 import useLocalRows from "./use-local-rows";
+
+/** What a subscription holds: its result, and whether it ever pushed a value, which ends the replica's stand-in for good. */
+interface Held<T> {
+    client: LunoraClient;
+    key: string;
+    pushed: boolean;
+    result: UseSubscriptionResult<T>;
+}
 
 /** The result before the current subscription has answered; one object so its identity is stable across renders. */
 const EMPTY: UseSubscriptionResult<unknown> = Object.freeze({ data: undefined, error: undefined });
@@ -46,7 +54,11 @@ const useSubscription = <F extends FunctionReference, S extends QuerySource = "n
     // subscription answers, and no reset `setState` is needed.
     // `shardKey ?? ""`: the client routes an absent shard key and `""` to the same (root) shard.
     const key = JSON.stringify([function_.__lunoraRef, serialized, options.shardKey ?? ""]);
-    const [state, setState] = useState<{ client: typeof client; key: string; result: UseSubscriptionResult<ReturnOf<F>> } | undefined>(undefined);
+    // An error after a pushed value is the network's to report, and the rows of the replica, which are in another shape,
+    // must not come back in its place.
+    const [state, setState] = useState<Held<ReturnOf<F>> | undefined>(undefined);
+    // Whether the current subscription has pushed: set by its first value, and cleared whenever the effect starts over.
+    const pushedRef = useRef(false);
 
     // The subscribe effect keys off the serialized args, so an inline `onError`
     // must not change its identity — read the latest handler through a ref.
@@ -79,6 +91,9 @@ const useSubscription = <F extends FunctionReference, S extends QuerySource = "n
         }
 
         let cancelled = false;
+
+        pushedRef.current = false;
+
         const { args: currentArgs, fn: currentFunction, keepWarmMs } = subscribeRef.current;
 
         // The subscribe → snapshot → error → cleanup lifecycle lives in the shared
@@ -97,7 +112,8 @@ const useSubscription = <F extends FunctionReference, S extends QuerySource = "n
                         return;
                     }
 
-                    setState({ client, key, result: { data: value, error: undefined } });
+                    pushedRef.current = true;
+                    setState({ client, key, pushed: true, result: { data: value, error: undefined } });
                 },
                 onError: (error) => {
                     // Preserve the server-supplied `code` (matching Vue/Svelte's
@@ -115,7 +131,7 @@ const useSubscription = <F extends FunctionReference, S extends QuerySource = "n
 
                     queueMicrotask(() => {
                         if (!cancelled) {
-                            setState({ client, key, result: { data: undefined, error: normalized } });
+                            setState({ client, key, pushed: pushedRef.current, result: { data: undefined, error: normalized } });
                         }
                     });
                 },
@@ -133,7 +149,8 @@ const useSubscription = <F extends FunctionReference, S extends QuerySource = "n
         };
     }, [client, function_.__lunoraRef, key, serialized, options.shardKey, skipped]);
 
-    const network = state?.client === client && state.key === key ? state.result : (EMPTY as UseSubscriptionResult<ReturnOf<F>>);
+    const current = state?.client === client && state.key === key ? state : undefined;
+    const network = current?.result ?? (EMPTY as UseSubscriptionResult<ReturnOf<F>>);
     const source = options.source ?? "network";
     const localRows = useLocalRows({
         // A skipped subscription binds to the inert store, which never reads them.
@@ -147,10 +164,11 @@ const useSubscription = <F extends FunctionReference, S extends QuerySource = "n
         skipped,
         source,
     });
+    const handedOff = source === "local-then-network" && current?.pushed === true;
     // One object per change, so a consumer that depends on the result sees a new one only when a value moved.
     const sourced = useMemo(
-        () => (source === "network" ? network : { data: resolveSourceValue(source, network.data, localRows), error: network.error }),
-        [localRows, network, source],
+        () => (source === "network" || handedOff ? network : { data: resolveSourceValue(source, network.data, localRows), error: network.error }),
+        [handedOff, localRows, network, source],
     );
 
     return sourced as UseSubscriptionResult<QueryValue<ReturnOf<F>, S>>;

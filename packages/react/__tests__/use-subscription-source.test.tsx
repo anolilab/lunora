@@ -10,6 +10,7 @@ import { createReplicaMock } from "./mock-replica-client";
 
 const LIST: FunctionReference = { __lunoraRef: "todos:list" };
 const NO_ARGS: Record<string, unknown> = {};
+const PAGE_TWO: Record<string, unknown> = { page: 2 };
 
 // What the server pushes, and what the replica holds for the same rows: a boolean is `0`/`1` and a nested object JSON text,
 // so a fixture of flat strings would pass for the wrong reason.
@@ -156,6 +157,57 @@ describe("useSubscription source", () => {
 
         // A reader that named none counts as the client's own: the option is left out, and the client applies its default.
         expect(mirrored()?.keepWarmMs).toBeUndefined();
+    });
+
+    it('"local-then-network" stays on the network once it pushed, an error included, and starts over with new args', async () => {
+        expect.assertions(5);
+
+        const mock = createReplicaMock();
+
+        mock.replica.open();
+        mock.replica.setRows("todos:list", LOCAL_ROWS);
+
+        const Detail = ({ args }: { args: Record<string, unknown> }): ReactElement => {
+            const { data, error } = useSubscription(LIST, args, { source: "local-then-network" });
+
+            return <div data-testid="display">{`${data === undefined ? "pending" : JSON.stringify(data)}|${error === undefined ? "ok" : error.message}`}</div>;
+        };
+
+        const view = render(
+            <LunoraProvider client={mock.asClient}>
+                <Detail args={NO_ARGS} />
+            </LunoraProvider>,
+        );
+
+        expect(text()).toBe(`${JSON.stringify(LOCAL_ROWS)}|ok`);
+
+        act(() => {
+            mock.emit("todos:list", SERVER_ROWS);
+        });
+
+        expect(text()).toBe(`${JSON.stringify(SERVER_ROWS)}|ok`);
+
+        // The error clears the pushed value; the replica's rows, which are in another shape, must not come back in its place.
+        await act(async () => {
+            mock.emitError("todos:list", { code: "FORBIDDEN", message: "denied" });
+        });
+
+        expect(text()).toBe("pending|denied");
+
+        view.rerender(
+            <LunoraProvider client={mock.asClient}>
+                <Detail args={PAGE_TWO} />
+            </LunoraProvider>,
+        );
+
+        // Other args are a subscription of their own, which has pushed nothing yet.
+        expect(text()).toBe(`${JSON.stringify(LOCAL_ROWS)}|ok`);
+
+        act(() => {
+            mock.emit("todos:list", SERVER_ROWS);
+        });
+
+        expect(text()).toBe(`${JSON.stringify(SERVER_ROWS)}|ok`);
     });
 
     it('"local" reads nothing for a skipped subscription', () => {
