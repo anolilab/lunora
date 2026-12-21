@@ -350,6 +350,68 @@ describe("lunoraClient — retry hint on a failing subscription", () => {
         expect(seen).toStrictEqual([]);
     });
 
+    it("hands a joiner the retry's snapshot even when it equals the value held", () => {
+        expect.assertions(1);
+
+        const { client, id, socket } = openSubscription();
+
+        socket.receive({ cursor: 7, data: [{ _id: "a", text: "x" }], epoch: "e1", id, type: "data" });
+        socket.receive(refreshFailure(id, 5000));
+
+        vi.advanceTimersByTime(5000);
+
+        const seen: unknown[] = [];
+
+        client.subscribe(fnRef("items:list"), { page: 1 }, (value) => {
+            seen.push(value);
+        });
+        socket.receive({ cursor: 8, data: [{ _id: "a", text: "x" }], epoch: "e1", id, type: "data" });
+
+        expect(seen).toStrictEqual([[{ _id: "a", text: "x" }]]);
+    });
+
+    it("hands a subscriber told of the error the retry's snapshot again, though it equals the value held", () => {
+        expect.assertions(1);
+
+        const client = new LunoraClient({
+            fetch: async () => jsonResponse({ result: null }),
+            reconnect: { initialDelayMs: 60_000, jitter: false, maxDelayMs: 60_000 },
+            url: "https://app.example",
+            WebSocket: createMockWebSocket(),
+        });
+        const log: unknown[] = [];
+
+        client.subscribe(
+            fnRef("items:list"),
+            { page: 1 },
+            (value) => {
+                log.push(value);
+            },
+            {
+                onError: (error) => {
+                    log.push(error.code);
+                },
+            },
+        );
+
+        const socket = latestSocket();
+
+        socket.open();
+
+        const id = firstSub(socket).id as string;
+
+        socket.receive({ cursor: 7, data: [{ _id: "a", text: "x" }], epoch: "e1", id, type: "data" });
+        socket.receive(refreshFailure(id, 5000));
+
+        vi.advanceTimersByTime(5000);
+
+        socket.receive({ cursor: 8, data: [{ _id: "a", text: "x" }], epoch: "e1", id, type: "data" });
+        // Once it holds the value again, an equal snapshot is not news.
+        socket.receive({ cursor: 9, data: [{ _id: "a", text: "x" }], epoch: "e1", id, type: "data" });
+
+        expect(log).toStrictEqual([[{ _id: "a", text: "x" }], "SUBSCRIPTION_REFRESH_FAILED", [{ _id: "a", text: "x" }]]);
+    });
+
     it("never re-subscribes an error that carries no hint", () => {
         expect.assertions(1);
 

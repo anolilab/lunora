@@ -1552,6 +1552,7 @@ interface SubscriptionState {
     };
     provenance?: QueryProvenance;
     readonly provenanceCallbacks: Map<(provenance: QueryProvenance) => void, QueryProvenance | undefined>;
+    redeliverValue?: boolean;
     refusal?: SubscriptionError;
     retirements?: number;
     serverBase: unknown;

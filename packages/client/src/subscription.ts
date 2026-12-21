@@ -194,6 +194,13 @@ export interface SubscriptionState {
     readonly provenanceCallbacks: Map<(provenance: QueryProvenance) => void, QueryProvenance | undefined>;
 
     /**
+     * Set when an error was fanned since the last value. The adapters drop their data on an error and
+     * take it back only from a value callback, so the next snapshot is delivered even when it equals
+     * `lastValue`, which structural sharing makes the same object.
+     */
+    redeliverValue?: boolean;
+
+    /**
      * The refusal the server answered this subscription with, handed to a subscriber
      * that joins later: the state is already `"acked"`, so no frame goes out and no
      * value will come. Kept until the subscription is re-armed or a value lands.
@@ -408,6 +415,22 @@ export const fanSubscriptionError = (callbacks: Iterable<SubscriptionErrorCallba
 };
 
 /**
+ * Whether the next value is owed to every subscriber even when it equals `lastValue`: a joiner held off by
+ * `awaitingSnapshot` has none yet, and a subscriber told of an error has dropped its own.
+ */
+export const owesValue = (state: SubscriptionState): boolean => state.awaitingSnapshot === true || state.redeliverValue === true;
+
+/** When `owed`, forget the value the subscribers are known not to hold, so the next refold fans it to them again. */
+export const settleOwedValue = (state: SubscriptionState, owed: boolean): void => {
+    if (owed) {
+        /* eslint-disable no-param-reassign -- the shared subscription's own state */
+        state.redeliverValue = false;
+        state.lastValue = undefined;
+        /* eslint-enable no-param-reassign */
+    }
+};
+
+/**
  * Report a subscription's failure to its subscribers. A snapshot `resnapshot` was waiting on
  * will not come now, so a subscriber that joins afterwards is handed the held value again
  * rather than waiting for nothing.
@@ -415,6 +438,8 @@ export const fanSubscriptionError = (callbacks: Iterable<SubscriptionErrorCallba
 export const failSubscription = (state: SubscriptionState, error: SubscriptionError): void => {
     // eslint-disable-next-line no-param-reassign -- the flag is the shared subscription's own state
     state.awaitingSnapshot = false;
+    // eslint-disable-next-line no-param-reassign -- the flag is the shared subscription's own state
+    state.redeliverValue = true;
     fanSubscriptionError(state.errorCallbacks, error);
 };
 
