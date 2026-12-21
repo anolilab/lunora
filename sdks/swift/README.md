@@ -123,6 +123,14 @@ return.
 so a sender on those paths, and any socket-library callback that fires during `send` or
 `close`, must never call back into the client. Hand the call to another queue instead.
 
+A `subscribe` or `shape_subscribe` the shard refuses for sending frames faster
+than the socket's budget (`TOO_MANY_REQUESTS`, `retryAfterMs` 1000) is re-sent
+at that hint by the same `retryDueSubscriptions(now:)` timer: a query cold, a
+shape from its checkpoint. At most 5 re-sends in a row; the refusal reaches
+`onError` every time, and the one after the last re-send is only reported, so
+the subscription stays down until the socket reconnects. An answer to the id, an
+unsubscribe or a reconnect starts the count over.
+
 Reconnect with exponential backoff capped at 30 s, jittered, reset on an `ack`
 (`handleFrame` returns the frame's type). The sender cannot throw, so a failed write
 closes the socket instead: that makes the blocked `receive()` throw, which ends the run

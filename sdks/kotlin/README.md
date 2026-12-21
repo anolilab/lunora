@@ -73,6 +73,14 @@ not a `reset` re-seeds the shape instead of splicing onto it: the view is emptie
 its checkpoint and epoch cleared, `onRows` told `[]`, the ops skipped, and a cold
 `shape_subscribe` sent at once through the attached socket.
 
+A `subscribe` or `shape_subscribe` the shard refuses for sending frames faster
+than the socket's budget (`TOO_MANY_REQUESTS`, `retryAfterMs` 1000) is re-sent
+at that hint by the same `retryDueSubscriptions()` timer: a query cold, a shape
+from its checkpoint. At most 5 re-sends in a row (`MAX_RATE_LIMIT_RETRIES`); the
+refusal reaches `onError` every time, and the one after the last re-send is only
+reported, so the subscription stays down until the socket reconnects. An answer
+to the id, an unsubscribe or a reconnect starts the count over.
+
 Reconnect with exponential backoff capped at 30 s, jittered, reset on an `ack`
 (the handler returns the frame's type):
 

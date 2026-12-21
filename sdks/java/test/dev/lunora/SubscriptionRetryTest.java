@@ -1,6 +1,7 @@
 package dev.lunora;
 
 import static dev.lunora.ConformanceTest.check;
+import static dev.lunora.ConformanceTest.covers;
 import static dev.lunora.ConformanceTest.fixture;
 
 import java.io.IOException;
@@ -27,7 +28,7 @@ final class SubscriptionRetryTest {
         answeringFramesCancelRetry(retry);
         framesWithoutAValidHintScheduleNothing(retry);
         unsubscribeSocketChangesAndCloseCancelRetry(retry);
-        shapeErrorSchedulesNothing(retry);
+        refusedSubscribeIsRetriedAtTheHint();
         hintIsClampedToMaxRetryAfter(retry);
         unsubscribeThatOvertakesRetryIsFollowedByAnother(retry);
         failedSendKeepsUnsentRetriesDue(retry);
@@ -272,34 +273,6 @@ final class SubscriptionRetryTest {
                 "closing the client must cancel the pending retry");
     }
 
-    private static void shapeErrorSchedulesNothing(Map<String, Object> retry) throws IOException {
-        List<Map<String, Object>> sent = new ArrayList<>();
-        Client client = new Client("https://app.example", null);
-
-        client.attachSocket(sent::add, null);
-        client.subscribeShape(
-                "messages:list", Map.of("channel", "general"), rows -> {}, error -> {});
-        client.handleFrame(
-                Json.write(
-                        Map.of(
-                                "id",
-                                "shape_1",
-                                "type",
-                                "error",
-                                "error",
-                                Map.of(
-                                        "code",
-                                        "SUBSCRIPTION_REFRESH_FAILED",
-                                        "message",
-                                        "refresh failed",
-                                        "retryAfterMs",
-                                        5000))));
-
-        check(
-                client.nextSubscriptionRetryAtNanos() == null,
-                "a shape error must not schedule a query re-subscribe");
-    }
-
     private static void hintIsClampedToMaxRetryAfter(Map<String, Object> retry) throws IOException {
         List<Map<String, Object>> sent = new ArrayList<>();
         Client client = openSubscribed(retry, sent, new ArrayList<>());
@@ -426,5 +399,204 @@ final class SubscriptionRetryTest {
         check(
                 client.retryDueSubscriptions(later) == 2,
                 "both retries must stay due after a failed write");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> limitedFixture() throws IOException {
+        return (Map<String, Object>) fixture("ws-frames.json").get("rateLimitRetry");
+    }
+
+    /** An attached client holding {@code sub_1} or {@code shape_1}, nothing yet sent. */
+    @SuppressWarnings("unchecked")
+    private static Client openRefusable(
+            boolean shape,
+            boolean resume,
+            List<Map<String, Object>> sent,
+            List<Client.SubscriptionError> errors)
+            throws IOException {
+        Client client = new Client("https://app.example", null);
+
+        client.attachSocket(sent::add, null);
+
+        if (!shape) {
+            client.subscribe(
+                    "messages:list", Map.of("channel", "general"), value -> {}, errors::add, null);
+        } else {
+            client.subscribeShape(
+                    "roomMessages", Map.of("room", "general"), rows -> {}, errors::add);
+
+            if (resume) {
+                Map<String, Object> pokes =
+                        (Map<String, Object>) fixture("ws-frames.json").get("shape");
+
+                for (Object frame : (List<Object>) pokes.get("pokeSequence")) {
+                    client.handleFrame(Json.write(frame));
+                }
+            }
+        }
+
+        sent.clear();
+
+        return client;
+    }
+
+    private static void refusedSubscribeIsRetriedAtTheHint() throws IOException {
+        covers("subscribe_refused_for_rate_is_retried_at_the_hint");
+
+        Map<String, Object> golden = limitedFixture();
+        long delay = ((Number) golden.get("retryAfterMs")).longValue() * 1_000_000L;
+        int attempts = ((Number) golden.get("maxAttempts")).intValue();
+        List<?> resets = (List<?>) golden.get("resetFrames");
+
+        // One retry at the hint: cold for a query and a fresh shape, from the checkpoint for a
+        // resumed one.
+        boolean[][] probes = {{false, false}, {true, false}, {true, true}};
+
+        for (boolean[] probe : probes) {
+            List<Map<String, Object>> sent = new ArrayList<>();
+            List<Client.SubscriptionError> errors = new ArrayList<>();
+            Client client = openRefusable(probe[0], probe[1], sent, errors);
+            Object refusal = golden.get(probe[0] ? "shapeRefusalFrame" : "queryRefusalFrame");
+            Object retryFrame =
+                    golden.get(
+                            !probe[0]
+                                    ? "queryRetryFrame"
+                                    : probe[1] ? "shapeResumeRetryFrame" : "shapeColdRetryFrame");
+            long t0 = System.nanoTime();
+
+            client.handleFrame(Json.write(refusal));
+
+            long t1 = System.nanoTime();
+            Long due = client.nextSubscriptionRetryAtNanos();
+
+            check(due != null, "the refusal must schedule a retry");
+            check(
+                    errors.size() == 1 && "TOO_MANY_REQUESTS".equals(errors.get(0).code()),
+                    "the refusal still reaches the subscriber once");
+            check(
+                    due - (t0 + delay) >= 0 && due - (t1 + delay) <= 0,
+                    "the deadline is the hint from now");
+            check(client.retryDueSubscriptions(due - 1_000_000L) == 0, "not before the hint");
+            check(sent.isEmpty(), "nothing is sent before the hint has elapsed");
+            check(client.retryDueSubscriptions(due) == 1, "one frame at the hint");
+            check(
+                    sent.size() == 1
+                            && Key.stableStringify(sent.get(0))
+                                    .equals(Key.stableStringify(retryFrame)),
+                    "the retry is the golden frame");
+            check(
+                    client.retryDueSubscriptions(due + 60 * SECOND_NANOS) == 0,
+                    "the retry fires once");
+            check(client.nextSubscriptionRetryAtNanos() == null, "nothing remains pending");
+        }
+
+        // Bounded: after maxAttempts re-sends the next refusal is reported and schedules nothing.
+        for (boolean shape : new boolean[] {false, true}) {
+            List<Map<String, Object>> sent = new ArrayList<>();
+            List<Client.SubscriptionError> errors = new ArrayList<>();
+            Client client = openRefusable(shape, false, sent, errors);
+            String refusal =
+                    Json.write(golden.get(shape ? "shapeRefusalFrame" : "queryRefusalFrame"));
+
+            for (int attempt = 0; attempt < attempts; attempt++) {
+                client.handleFrame(refusal);
+
+                Long due = client.nextSubscriptionRetryAtNanos();
+
+                check(due != null, "a refusal within the bound schedules a retry");
+                check(client.retryDueSubscriptions(due) == 1, "and it is sent");
+            }
+
+            check(sent.size() == attempts, "maxAttempts re-sends");
+
+            client.handleFrame(refusal);
+
+            check(
+                    client.nextSubscriptionRetryAtNanos() == null,
+                    "past the bound nothing is scheduled");
+            check(
+                    client.retryDueSubscriptions(System.nanoTime() + 3600 * SECOND_NANOS) == 0
+                            && sent.size() == attempts,
+                    "past the bound nothing is sent");
+            check(errors.size() == attempts + 1, "every refusal was reported");
+        }
+
+        // Only a rate-limit refusal is counted: a refresh-failure hint always schedules a retry.
+        Client hinted = openRefusable(false, false, new ArrayList<>(), new ArrayList<>());
+
+        for (int attempt = 0; attempt < attempts + 2; attempt++) {
+            hinted.handleFrame(Json.write(retryFixture().get("hintFrame")));
+
+            check(
+                    hinted.nextSubscriptionRetryAtNanos() != null,
+                    "only a rate-limit refusal is counted");
+        }
+
+        // An answer to the id restarts the count.
+        for (int index = 0; index < 2; index++) {
+            boolean shape = index == 1;
+            List<Map<String, Object>> sent = new ArrayList<>();
+            Client client = openRefusable(shape, false, sent, new ArrayList<>());
+            String refusal =
+                    Json.write(golden.get(shape ? "shapeRefusalFrame" : "queryRefusalFrame"));
+
+            for (int attempt = 0; attempt < attempts; attempt++) {
+                client.handleFrame(refusal);
+                client.retryDueSubscriptions(client.nextSubscriptionRetryAtNanos());
+            }
+
+            @SuppressWarnings("unchecked")
+            Map<String, Object> reset = (Map<String, Object>) resets.get(index);
+
+            client.handleFrame(Json.write(reset.get("frame")));
+            sent.clear();
+
+            for (int attempt = 0; attempt < attempts; attempt++) {
+                client.handleFrame(refusal);
+
+                Long due = client.nextSubscriptionRetryAtNanos();
+
+                check(due != null, "the count starts over after an answer");
+                client.retryDueSubscriptions(due);
+            }
+
+            check(sent.size() == attempts, "a full bound of retries after the answer");
+        }
+
+        // Unsubscribing and detaching both cancel a pending shape retry.
+        List<Map<String, Object>> sent = new ArrayList<>();
+        Client client = new Client("https://app.example", null);
+
+        client.attachSocket(sent::add, null);
+
+        Runnable unsubscribe =
+                client.subscribeShape(
+                        "roomMessages", Map.of("room", "general"), rows -> {}, error -> {});
+
+        client.handleFrame(Json.write(golden.get("shapeRefusalFrame")));
+        sent.clear();
+        unsubscribe.run();
+
+        check(client.nextSubscriptionRetryAtNanos() == null, "an unsubscribe cancels the retry");
+        check(
+                client.retryDueSubscriptions(System.nanoTime() + 3600 * SECOND_NANOS) == 0,
+                "nothing is re-sent for an unsubscribed shape");
+        check(
+                sent.size() == 1 && "shape_unsubscribe".equals(sent.get(0).get("type")),
+                "only the shape_unsubscribe was sent");
+
+        client.subscribeShape("roomMessages", Map.of("room", "general"), rows -> {}, error -> {});
+        client.handleFrame(
+                Json.write(
+                        Map.of(
+                                "id",
+                                "shape_2",
+                                "type",
+                                "error",
+                                "error",
+                                ((Map<?, ?>) golden.get("shapeRefusalFrame")).get("error"))));
+        client.detachSocket(null, null);
+
+        check(client.nextSubscriptionRetryAtNanos() == null, "a detach cancels the pending retry");
     }
 }

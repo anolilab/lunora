@@ -206,28 +206,6 @@ final class SubscriptionRetryTests: XCTestCase {
         XCTAssertNil(closed.nextSubscriptionRetryAt, "closing the client must cancel the pending retry")
     }
 
-    func testShapeErrorSchedulesNothing() throws {
-        let client = LunoraClient(url: "https://app.example")
-
-        client.attachSocket { _ in }
-        _ = client.subscribeShape("messages:list", args: ["channel": "general"], onRows: nil, onError: nil)
-
-        _ = client.handleFrame(
-            try json(
-                [
-                    "id": "shape_1",
-                    "type": "error",
-                    "error": [
-                        "code": "SUBSCRIPTION_REFRESH_FAILED",
-                        "message": "refresh failed",
-                        "retryAfterMs": 5000,
-                    ],
-                ] as [String: Any])
-        )
-
-        XCTAssertNil(client.nextSubscriptionRetryAt, "a shape error must not schedule a query re-subscribe")
-    }
-
     func testHintIsClampedToMaxRetryAfter() throws {
         let retry = try retryGolden()
         let recorder = Recorder()

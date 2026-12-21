@@ -158,6 +158,11 @@ const Set<String> authReplayErrorCodes = <String>{'TOKEN_EXPIRED', 'UNAUTHENTICA
 /// able to shorten it.
 const int maxRetryAfterMs = 60000;
 
+/// How many times in a row a subscribe refused for sending frames too fast is re-sent at the
+/// server's hint before the refusal stays reported and nothing more is sent. Any answer to the id
+/// restarts the count.
+const int maxRateLimitRetries = 5;
+
 /// The first wait of a hintless replay backoff, doubled per consecutive answered
 /// failure up to [maxRetryAfterMs] — the reference's `BASE_REPLAY_RETRY_DELAY_MS`.
 const int baseReplayRetryDelayMs = 1000;

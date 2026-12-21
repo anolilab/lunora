@@ -168,6 +168,7 @@ fn conformance_manifest_is_covered() {
             "identity_change_evicts_previous_session" => identity_change_evicts_previous_session(),
             "auth_token_redacted_when_printed" => auth_token_redacted_when_printed(),
             "offline_token_without_identity_is_refused" => offline_token_without_identity_is_refused(),
+            "subscribe_refused_for_rate_is_retried_at_the_hint" => retry_cases::subscribe_refused_for_rate_is_retried_at_the_hint(),
             "connect_frame_first_and_carries_session_token" => socket_cases::connect_frame_first_and_carries_session_token(),
             "ws_url_carries_only_the_admin_ticket" => socket_cases::ws_url_carries_only_the_admin_ticket(),
             "attach_socket_carries_connection_context" => socket_cases::attach_socket_carries_connection_context(),
@@ -1843,11 +1844,6 @@ fn a_hint_after_detach_or_close_schedules_nothing() {
 #[test]
 fn close_cancels() {
     retry_cases::close_cancels();
-}
-
-#[test]
-fn a_shape_error_never_schedules() {
-    retry_cases::a_shape_error_never_schedules();
 }
 
 #[test]

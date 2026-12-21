@@ -91,7 +91,7 @@ Future<void> main() async {
   await run(caseSubscriptionRetryCancelledByAnsweringFrames);
   await run(caseSubscriptionRetryIgnoresFramesWithoutAValidHint);
   await run(caseSubscriptionRetryCancelledByUnsubscribeSocketAndClose);
-  await run(caseSubscriptionRetryIgnoresShapeErrors);
+  await run(caseSubscribeRefusedForRateIsRetriedAtTheHint);
   await run(caseSubscriptionRetryClampedToMaxRetryAfter);
   await run(caseSubscriptionRetryFailedWriteKeepsUnsentRetriesDue);
   await run(caseSubscriptionRetryCancelledByAnOwedLeaveIsNotSent);

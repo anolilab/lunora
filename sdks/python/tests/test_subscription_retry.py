@@ -20,9 +20,12 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from lunora.client import LunoraClient, SubscriptionError, build_subscribe_frame, build_unsubscribe_frame, build_whisper_unsubscribe_frame
 from lunora.wire import TAG
 from tests._fixtures import load
+from tests._manifest import covers
 from tests.test_socket_session import _ReleaseHookedLock
 
 RETRY = load("ws-frames.json")["subscriptionRetry"]
+LIMITED = load("ws-frames.json")["rateLimitRetry"]
+SHAPE = load("ws-frames.json")["shape"]
 FAR_FUTURE = 3600.0
 # Bounds every wait on another thread, so a regression fails the test instead of hanging the suite.
 WAIT = 5.0
@@ -156,15 +159,6 @@ class TestSubscriptionRetry(unittest.TestCase):
         client.handle_frame(RETRY["hintFrame"])
 
         client.close()
-
-        self.assertIsNone(client.next_subscription_retry_at())
-
-    def test_a_shape_error_never_schedules(self):
-        client, _sent, _errors, _unsubscribe = _open()
-        client.subscribe_shape("messages", {}, lambda _rows: None)
-        shape_error = {"id": "shape_1", "type": "error", "error": {"code": "SUBSCRIPTION_REFRESH_FAILED", "message": "refresh failed", "retryAfterMs": 5000}}
-
-        client.handle_frame(shape_error)
 
         self.assertIsNone(client.next_subscription_retry_at())
 
@@ -557,3 +551,130 @@ class TestSubscriptionRetry(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _open_limited(kind: str, *, resume: bool = False):
+    """An attached client holding ``sub_1`` (``kind == "query"``) or ``shape_1`` (``"shape"``), nothing yet sent."""
+
+    sent: list = []
+    errors: list = []
+    client = LunoraClient("https://app.example", client_id="client-test")
+    client.attach_socket(sent.append)
+    if kind == "query":
+        client.subscribe("messages:list", {"channel": "general"}, lambda _value: None, errors.append)
+    else:
+        client.subscribe_shape("roomMessages", {"room": "general"}, lambda _rows: None, errors.append)
+        if resume:
+            for frame in SHAPE["pokeSequence"]:
+                client.handle_frame(frame)
+    sent.clear()
+    return client, sent, errors
+
+
+def _refusal(kind: str) -> dict:
+    return LIMITED["queryRefusalFrame"] if kind == "query" else LIMITED["shapeRefusalFrame"]
+
+
+def _retry_frame(kind: str, *, resume: bool = False) -> dict:
+    if kind == "query":
+        return LIMITED["queryRetryFrame"]
+    return LIMITED["shapeResumeRetryFrame"] if resume else LIMITED["shapeColdRetryFrame"]
+
+
+class TestRateLimitRetry(unittest.TestCase):
+    def test_a_refused_subscribe_is_re_sent_once_at_the_hint(self):
+        covers("subscribe_refused_for_rate_is_retried_at_the_hint")
+        for kind, resume in (("query", False), ("shape", False), ("shape", True)):
+            with self.subTest(kind=kind, resume=resume):
+                client, sent, errors = _open_limited(kind, resume=resume)
+
+                t0 = time.monotonic()
+                client.handle_frame(_refusal(kind))
+                t1 = time.monotonic()
+                d = client.next_subscription_retry_at()
+
+                self.assertEqual(len(errors), 1, "the refusal still reaches the subscriber")
+                self.assertEqual(errors[0].code, "TOO_MANY_REQUESTS")
+                self.assertIsNotNone(d)
+                self.assertTrue(t0 + LIMITED["retryAfterMs"] / 1000 <= d <= t1 + LIMITED["retryAfterMs"] / 1000)
+                self.assertEqual(client.retry_due_subscriptions(d - 0.001), 0)
+                self.assertEqual(sent, [], "nothing is sent before the hint has elapsed")
+
+                self.assertEqual(client.retry_due_subscriptions(d), 1)
+                self.assertEqual(sent, [_retry_frame(kind, resume=resume)])
+                self.assertEqual(client.retry_due_subscriptions(d + 60), 0, "the retry fires once")
+                self.assertIsNone(client.next_subscription_retry_at())
+
+    def test_the_retries_are_bounded_and_the_last_refusal_stays_reported(self):
+        covers("subscribe_refused_for_rate_is_retried_at_the_hint")
+        for kind in ("query", "shape"):
+            with self.subTest(kind=kind):
+                client, sent, errors = _open_limited(kind)
+
+                for _ in range(LIMITED["maxAttempts"]):
+                    client.handle_frame(_refusal(kind))
+                    d = client.next_subscription_retry_at()
+                    self.assertIsNotNone(d)
+                    self.assertEqual(client.retry_due_subscriptions(d), 1)
+
+                self.assertEqual(sent, [_retry_frame(kind)] * LIMITED["maxAttempts"])
+
+                client.handle_frame(_refusal(kind))
+
+                self.assertIsNone(client.next_subscription_retry_at(), "past the bound nothing is scheduled")
+                self.assertEqual(client.retry_due_subscriptions(time.monotonic() + FAR_FUTURE), 0)
+                self.assertEqual(len(sent), LIMITED["maxAttempts"])
+                self.assertEqual(len(errors), LIMITED["maxAttempts"] + 1, "every refusal was reported")
+
+    def test_a_refresh_failure_hint_is_never_bounded(self):
+        covers("subscribe_refused_for_rate_is_retried_at_the_hint")
+        client, _sent, _errors = _open_limited("query")
+
+        for _ in range(LIMITED["maxAttempts"] + 2):
+            client.handle_frame(RETRY["hintFrame"])
+
+            self.assertIsNotNone(client.next_subscription_retry_at(), "only a rate-limit refusal is counted")
+
+    def test_an_answer_restarts_the_count(self):
+        covers("subscribe_refused_for_rate_is_retried_at_the_hint")
+        for kind, reset in (("query", LIMITED["resetFrames"][0]), ("shape", LIMITED["resetFrames"][1])):
+            with self.subTest(kind=kind):
+                client, sent, _errors = _open_limited(kind)
+
+                for _ in range(LIMITED["maxAttempts"]):
+                    client.handle_frame(_refusal(kind))
+                    client.retry_due_subscriptions(client.next_subscription_retry_at())
+                client.handle_frame(reset["frame"])
+                sent.clear()
+
+                for _ in range(LIMITED["maxAttempts"]):
+                    client.handle_frame(_refusal(kind))
+                    d = client.next_subscription_retry_at()
+                    self.assertIsNotNone(d, "the count started over")
+                    client.retry_due_subscriptions(d)
+
+                self.assertEqual(len(sent), LIMITED["maxAttempts"])
+
+    def test_unsubscribe_cancels_a_pending_shape_retry(self):
+        covers("subscribe_refused_for_rate_is_retried_at_the_hint")
+        sent: list = []
+        client = LunoraClient("https://app.example", client_id="client-test")
+        client.attach_socket(sent.append)
+        unsubscribe = client.subscribe_shape("roomMessages", {"room": "general"}, lambda _rows: None, lambda _error: None)
+        client.handle_frame(LIMITED["shapeRefusalFrame"])
+        sent.clear()
+
+        unsubscribe()
+
+        self.assertIsNone(client.next_subscription_retry_at())
+        self.assertEqual(client.retry_due_subscriptions(time.monotonic() + FAR_FUTURE), 0)
+        self.assertEqual(sent, [{"id": "shape_1", "type": "shape_unsubscribe"}])
+
+    def test_detach_cancels_a_pending_shape_retry(self):
+        covers("subscribe_refused_for_rate_is_retried_at_the_hint")
+        client, _sent, _errors = _open_limited("shape")
+        client.handle_frame(LIMITED["shapeRefusalFrame"])
+
+        client.detach_socket()
+
+        self.assertIsNone(client.next_subscription_retry_at())

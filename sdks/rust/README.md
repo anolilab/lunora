@@ -110,6 +110,15 @@ error. A listener that joins a topic after this socket's `NOT_IMPLEMENTED` refus
 handed that refusal too; `TOO_MANY_WHISPER_TOPICS` reaches only the listeners registered when
 it arrives. A listener's `on_error` goes with it.
 
+A `subscribe` or `shape_subscribe` the shard refuses for sending frames faster
+than the socket's budget (`TOO_MANY_REQUESTS`, `retryAfterMs` 1000) is re-sent
+at that hint by the same `retry_due_subscriptions()` timer: a query cold, a
+shape from its checkpoint. At most 5 re-sends in a row
+(`MAX_RATE_LIMIT_RETRIES`); the refusal reaches the `on_error` handler every
+time, and the one after the last re-send is only reported, so the subscription
+stays down until the socket reconnects. An answer to the id, an unsubscribe or a
+reconnect starts the count over.
+
 Reconnect with exponential backoff capped at 30 s, jittered, reset on an `ack`
 (`handle_frame` returns the frame's type). Each new socket attaches (which sends `connect`
 first), then resubscribes and flushes that shard's offline queue; if the attach or the
