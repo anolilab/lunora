@@ -68,3 +68,11 @@ registered under the mutation's own reference and args.)
 
 If the server rejects the mutation the runtime rolls the cache back; if it
 succeeds the server-side delta replaces the optimistic entry.
+
+## Local replica
+
+Open the app with `?replica` (`/?replica=1`) to keep the list in a SQLite replica on the device: the WebAssembly
+build of SQLite, written back whole to the browser's origin-private file system. A second list, "On this device",
+shows what the replica holds (`useQuery(api.todos.list, {}, { source: "local" })`), which after a reload is there
+before the network has said anything. Signing out erases it. See `src/client/replica.ts`, and the browser tests in
+`tests/e2e/examples/todo-app.spec.ts`. Without the parameter the app is the plain one above.
