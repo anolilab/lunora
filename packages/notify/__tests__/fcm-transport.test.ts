@@ -512,6 +512,50 @@ describe("createFcmTransport", () => {
         expect(fetchMock).toHaveBeenCalledTimes(2);
     });
 
+    it("posts at most ten tokens at once and keeps each receipt with its token when some fail", async () => {
+        expect.hasAssertions();
+
+        const tokens = Array.from({ length: 25 }, (_, index) => `token-${String(index).padStart(2, "0")}`);
+        const settleAfter = async (ticks: number): Promise<void> => {
+            if (ticks > 0) {
+                await Promise.resolve();
+                await settleAfter(ticks - 1);
+            }
+        };
+        let inFlight = 0;
+        let maxInFlight = 0;
+        const fetchMock = vi.fn(async (_url: unknown, init?: RequestInit) => {
+            const { message } = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as { message: { token: string } };
+            const index = tokens.indexOf(message.token);
+
+            inFlight += 1;
+            maxInFlight = Math.max(maxInFlight, inFlight);
+            // Later tokens answer first, so completion order is the reverse of the input order.
+            await settleAfter(tokens.length - index);
+            inFlight -= 1;
+
+            if (index % 4 === 0) {
+                return Response.json(unregistered.body, { status: unregistered.status });
+            }
+
+            return Response.json({ name: `projects/demo-project/messages/${message.token}` }, { status: 200 });
+        });
+
+        const result = await createFcmTransport(config, { fetch: fetchMock }).provider.send({ body: "x", to: tokens });
+
+        expect(maxInFlight).toBe(10);
+        expect(fetchMock).toHaveBeenCalledTimes(tokens.length);
+        expect(result.success).toBe(true);
+
+        const recipients = result.success ? (result.data?.recipients ?? []) : [];
+
+        expect(recipients.map((recipient) => recipient.id)).toStrictEqual(tokens);
+        expect(recipients.map((recipient) => recipient.status)).toStrictEqual(tokens.map((_, index) => (index % 4 === 0 ? "failed" : "sent")));
+        expect(recipients.filter((recipient) => recipient.status === "sent").map((recipient) => recipient.messageId)).toStrictEqual(
+            tokens.filter((_, index) => index % 4 !== 0).map((token) => `projects/demo-project/messages/${token}`),
+        );
+    });
+
     it("waits out a device refusal's Retry-After before reporting the failure", async () => {
         expect.hasAssertions();
 
