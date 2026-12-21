@@ -1,7 +1,7 @@
-//! The subscription retry hint, against `subscriptionRetry` in `protocol/fixtures/ws-frames.json`.
+//! The subscription retry hint, against `subscriptionRetry` and `rateLimitRetry` in `protocol/fixtures/ws-frames.json`.
 //!
-//! Plain functions, dispatched from `conformance.rs` and wrapped in `#[test]` there. Not
-//! manifest cases yet: `conformance-cases.json` only lists behaviour every port has.
+//! Plain functions, dispatched from `conformance.rs` and wrapped in `#[test]` there. Only the
+//! `rateLimitRetry` case is a manifest case: `conformance-cases.json` lists behaviour every port has.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -203,20 +203,6 @@ pub fn close_cancels() {
     assert!(client.next_subscription_retry_at().is_none());
 }
 
-pub fn a_shape_error_never_schedules() {
-    let (mut client, _sent, _codes, _id) = open();
-    let shape_id = client.subscribe_shape("messages", None, None, None);
-    let shape_error = json!({
-        "id": shape_id,
-        "type": "error",
-        "error": { "code": "SUBSCRIPTION_REFRESH_FAILED", "message": "refresh failed", "retryAfterMs": 5000 }
-    });
-
-    client.handle_frame(&wire_text(&shape_error)).expect("shape error frame");
-
-    assert!(client.next_subscription_retry_at().is_none());
-}
-
 pub fn the_hint_is_clamped() {
     let mut frame = retry_fixture()["hintFrame"].clone();
     frame["error"]["retryAfterMs"] = json!(3_600_000);
@@ -296,4 +282,183 @@ pub fn a_slow_error_handler_does_not_push_the_retry_later() {
     let d = client.next_subscription_retry_at().expect("a retry is pending");
 
     assert!(d < t0 + Duration::from_secs(5) + Duration::from_millis(200), "the hint counts from arrival");
+}
+
+// --- A subscribe refused for the socket's frame budget (`rateLimitRetry`) ---
+
+fn limited_fixture() -> Value {
+    fixture("ws-frames.json")["rateLimitRetry"].clone()
+}
+
+#[derive(Clone, Copy)]
+enum Kind {
+    Query,
+    Shape { resume: bool },
+}
+
+/// An attached client holding `sub_1` or `shape_1`, with what it sent cleared and the error
+/// codes its handler heard. A resumed shape has applied the shape poke sequence first.
+fn open_limited(kind: Kind) -> (Client, Sent, Codes) {
+    let sent: Sent = Arc::new(Mutex::new(Vec::new()));
+    let codes: Codes = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&codes);
+    let on_error: lunora::client::ErrorHandler = Some(Box::new(move |error| recorded.lock().expect("codes").push(error.code.clone())));
+
+    let mut client = Client::new("https://app.example", None);
+    client.client_id = "client-test".to_string();
+    client.attach_socket(recording_sender(&sent), None);
+
+    match kind {
+        Kind::Query => {
+            let args = WireValue::Object(vec![("channel".into(), WireValue::String("general".into()))]);
+
+            client.subscribe("messages:list", args, None, on_error);
+        }
+        Kind::Shape { resume } => {
+            let args = WireValue::Object(vec![("room".into(), WireValue::String("general".into()))]);
+
+            client.subscribe_shape("roomMessages", Some(args), None, on_error);
+
+            if resume {
+                for frame in fixture("ws-frames.json")["shape"]["pokeSequence"].as_array().expect("poke sequence") {
+                    client.handle_frame(&wire_text(frame)).expect("poke frame");
+                }
+            }
+        }
+    }
+
+    take(&sent);
+
+    (client, sent, codes)
+}
+
+fn refusal(kind: Kind) -> Value {
+    let golden = limited_fixture();
+
+    match kind {
+        Kind::Query => golden["queryRefusalFrame"].clone(),
+        Kind::Shape { .. } => golden["shapeRefusalFrame"].clone(),
+    }
+}
+
+fn retry_frame(kind: Kind) -> Value {
+    let golden = limited_fixture();
+
+    match kind {
+        Kind::Query => golden["queryRetryFrame"].clone(),
+        Kind::Shape { resume: false } => golden["shapeColdRetryFrame"].clone(),
+        Kind::Shape { resume: true } => golden["shapeResumeRetryFrame"].clone(),
+    }
+}
+
+pub fn a_refused_subscribe_is_re_sent_once_at_the_hint() {
+    let golden = limited_fixture();
+    let delay = Duration::from_millis(golden["retryAfterMs"].as_u64().expect("retryAfterMs"));
+
+    for kind in [Kind::Query, Kind::Shape { resume: false }, Kind::Shape { resume: true }] {
+        let (mut client, sent, codes) = open_limited(kind);
+
+        let t0 = Instant::now();
+        client.handle_frame(&wire_text(&refusal(kind))).expect("refusal");
+        let t1 = Instant::now();
+        let d = client.next_subscription_retry_at().expect("the refusal schedules a retry");
+
+        assert_eq!(
+            *codes.lock().expect("codes"),
+            vec![Some("TOO_MANY_REQUESTS".to_string())],
+            "the refusal still reaches the handler"
+        );
+        assert!(t0 + delay <= d && d <= t1 + delay, "deadline is the hint from now");
+        assert_eq!(client.retry_due_subscriptions(d - Duration::from_millis(1)).expect("not yet due"), 0);
+        assert!(take(&sent).is_empty(), "nothing is sent before the hint has elapsed");
+
+        assert_eq!(client.retry_due_subscriptions(d).expect("due"), 1);
+        assert_eq!(take(&sent), vec![retry_frame(kind)]);
+        assert_eq!(client.retry_due_subscriptions(d + Duration::from_secs(60)).expect("fired once"), 0);
+        assert!(client.next_subscription_retry_at().is_none());
+    }
+}
+
+pub fn the_retries_are_bounded_and_the_last_refusal_stays_reported() {
+    let attempts = limited_fixture()["maxAttempts"].as_u64().expect("maxAttempts") as usize;
+
+    for kind in [Kind::Query, Kind::Shape { resume: false }] {
+        let (mut client, sent, codes) = open_limited(kind);
+
+        for _ in 0..attempts {
+            client.handle_frame(&wire_text(&refusal(kind))).expect("refusal");
+            let d = client.next_subscription_retry_at().expect("a refusal within the bound schedules a retry");
+
+            assert_eq!(client.retry_due_subscriptions(d).expect("due"), 1);
+        }
+
+        assert_eq!(take(&sent), vec![retry_frame(kind); attempts]);
+
+        client.handle_frame(&wire_text(&refusal(kind))).expect("refusal past the bound");
+
+        assert!(client.next_subscription_retry_at().is_none(), "past the bound nothing is scheduled");
+        assert_eq!(
+            client.retry_due_subscriptions(Instant::now() + Duration::from_secs(3600)).expect("nothing due"),
+            0
+        );
+        assert!(take(&sent).is_empty());
+        assert_eq!(codes.lock().expect("codes").len(), attempts + 1, "every refusal was reported");
+    }
+}
+
+pub fn a_refresh_failure_hint_is_never_bounded() {
+    let attempts = limited_fixture()["maxAttempts"].as_u64().expect("maxAttempts");
+    let (mut client, _sent, _codes) = open_limited(Kind::Query);
+
+    for _ in 0..attempts + 2 {
+        client.handle_frame(&wire_text(&retry_fixture()["hintFrame"])).expect("hint");
+
+        assert!(client.next_subscription_retry_at().is_some(), "only a rate-limit refusal is counted");
+    }
+}
+
+pub fn an_answer_restarts_the_refusal_count() {
+    let golden = limited_fixture();
+    let attempts = golden["maxAttempts"].as_u64().expect("maxAttempts") as usize;
+
+    for (index, kind) in [Kind::Query, Kind::Shape { resume: false }].into_iter().enumerate() {
+        let (mut client, sent, _codes) = open_limited(kind);
+
+        for _ in 0..attempts {
+            client.handle_frame(&wire_text(&refusal(kind))).expect("refusal");
+            let d = client.next_subscription_retry_at().expect("pending");
+
+            client.retry_due_subscriptions(d).expect("due");
+        }
+
+        client.handle_frame(&wire_text(&golden["resetFrames"][index]["frame"])).expect("answer");
+        take(&sent);
+
+        for _ in 0..attempts {
+            client.handle_frame(&wire_text(&refusal(kind))).expect("refusal");
+            let d = client.next_subscription_retry_at().expect("the count starts over after an answer");
+
+            client.retry_due_subscriptions(d).expect("due");
+        }
+
+        assert_eq!(take(&sent).len(), attempts);
+    }
+}
+
+pub fn detaching_cancels_a_pending_shape_retry() {
+    let (mut client, _sent, _codes) = open_limited(Kind::Shape { resume: false });
+    client.handle_frame(&wire_text(&refusal(Kind::Shape { resume: false }))).expect("refusal");
+
+    client.detach_socket(None, None);
+
+    assert!(client.next_subscription_retry_at().is_none());
+}
+
+/// The manifest case: every check above.
+pub fn subscribe_refused_for_rate_is_retried_at_the_hint() {
+    a_refused_subscribe_is_re_sent_once_at_the_hint();
+    the_retries_are_bounded_and_the_last_refusal_stays_reported();
+    a_refresh_failure_hint_is_never_bounded();
+    an_answer_restarts_the_refusal_count();
+    detaching_cancels_a_pending_shape_retry();
 }

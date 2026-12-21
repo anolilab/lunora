@@ -290,8 +290,17 @@ public final class LunoraClient {
     var subscriptions: [String: Subscription] = [:]
 
     /// The `ProcessInfo.systemUptime` deadline of the one re-subscribe a retry hint
-    /// asked for, per query subscription id. Guarded by the lock.
+    /// asked for, per query or shape id. Guarded by the lock.
     var pendingRetries: [String: TimeInterval] = [:]
+
+    /// How many times in a row a subscribe refused for sending frames too fast is re-sent at the
+    /// server's hint before the refusal stays reported and nothing more is sent. Any answer to
+    /// the id restarts the count.
+    static let maxRateLimitRetries = 5
+
+    /// Consecutive `TOO_MANY_REQUESTS` refusals per subscription or shape id, which bounds
+    /// ``pendingRetries``. Guarded by the lock.
+    var rateLimitAttempts: [String: Int] = [:]
 
     /// How many re-sent `subscribe` frames a reconnect keeps unanswered at once before it waits
     /// for a reply. Each one runs its query server-side to build a snapshot, and most land on the
@@ -582,6 +591,7 @@ public final class LunoraClient {
             socketGeneration = credentialGeneration
             socketAttachment += 1
             pendingRetries.removeAll()
+            rateLimitAttempts.removeAll()
             clearResubscribesLocked()
             // A run cut off by a dropped or failed socket will be replayed in full.
             discardRunsLocked()
@@ -620,6 +630,7 @@ public final class LunoraClient {
             send = nil
             socketAttachment += 1
             pendingRetries.removeAll()
+            rateLimitAttempts.removeAll()
             clearResubscribesLocked()
             discardRunsLocked()
             whisperRefusals.removeAll()
@@ -703,6 +714,7 @@ public final class LunoraClient {
             socketAttachment += 1
             whisperRefusals.removeAll()
             pendingRetries.removeAll()
+            rateLimitAttempts.removeAll()
             clearResubscribesLocked()
             discardRunsLocked()
 
@@ -1148,6 +1160,7 @@ public final class LunoraClient {
             let (sender, batch) = self.withLock { () -> (LunoraFrameSender?, [[String: Any]]) in
                 self.subscriptions.removeValue(forKey: id)
                 self.pendingRetries[id] = nil
+                self.rateLimitAttempts[id] = nil
 
                 // Its frame will never be answered now, so the slot it holds goes to the next one.
                 guard self.resubscribeSlots.removeValue(forKey: id) != nil else { return (self.send, []) }
@@ -1278,6 +1291,8 @@ public final class LunoraClient {
 
             let sender = self.withLock { () -> LunoraFrameSender? in
                 self.shapes.removeValue(forKey: id)
+                self.pendingRetries[id] = nil
+                self.rateLimitAttempts[id] = nil
 
                 return self.send
             }
@@ -1395,8 +1410,8 @@ public final class LunoraClient {
     /// nothing is dropped, while no socket is attached. The caller arms its own timer for
     /// ``nextSubscriptionRetryAt``.
     ///
-    /// Each re-subscribe is cold: the hint asks for a fresh snapshot, so the stored resume cursor
-    /// and epoch are cleared first.
+    /// A query re-subscribe is cold: the hint asks for a fresh snapshot, so the stored resume cursor
+    /// and epoch are cleared first. A shape re-subscribes from its checkpoint and epoch.
     ///
     /// It also frees each slot of ``resendSubscriptions()``' pacing that has gone unanswered past
     /// its deadline, and sends (and counts) the queued re-subscribes that then fit. Those keep their
@@ -1411,7 +1426,17 @@ public final class LunoraClient {
             for id in pendingRetries.filter({ $0.value <= now }).keys {
                 pendingRetries[id] = nil
 
-                guard let entry = subscriptions[id] else { continue }
+                guard let entry = subscriptions[id] else {
+                    // A shape view resumes from its checkpoint, as a reconnect's resend does.
+                    if let shape = shapes[id],
+                        let frame = try? LunoraClient.buildShapeSubscribeFrame(
+                            id: id, name: shape.name, args: shape.args, sinceCheckpoint: shape.checkpoint, sinceEpoch: shape.epoch)
+                    {
+                        frames.append(frame)
+                    }
+
+                    continue
+                }
 
                 entry.cursor = nil
                 entry.epoch = nil
@@ -1433,10 +1458,12 @@ public final class LunoraClient {
         // The frames went out after the lock was released, so an unsubscribe on another thread
         // may have reached the socket first; follow it with another, or the server keeps a
         // subscription this client no longer holds.
-        let dropped = withLock { frames.compactMap { $0["id"] as? String }.filter { subscriptions[$0] == nil } }
+        let dropped = withLock { frames.filter { subscriptions[$0["id"] as? String ?? ""] == nil && shapes[$0["id"] as? String ?? ""] == nil } }
 
-        for id in dropped {
-            sender(LunoraClient.buildUnsubscribeFrame(id: id))
+        for frame in dropped {
+            guard let id = frame["id"] as? String else { continue }
+
+            sender(frame["type"] as? String == "shape_subscribe" ? LunoraClient.buildShapeUnsubscribeFrame(id: id) : LunoraClient.buildUnsubscribeFrame(id: id))
         }
 
         let batch = withLock { () -> [[String: Any]] in
@@ -1695,7 +1722,10 @@ public final class LunoraClient {
         // `delta`, `resume` or `settled` cancels it only once applied, below: one that cannot be
         // applied answers nothing, and the retry's snapshot is what unfreezes the subscription.
         if let id, kind == "ack" {
-            withLock { pendingRetries[id] = nil }
+            withLock {
+                pendingRetries[id] = nil
+                rateLimitAttempts[id] = nil
+            }
         }
 
         // Every case below looks the subscription up UNDER the lock and hands the
@@ -1789,6 +1819,7 @@ public final class LunoraClient {
 
                 entry.discardRun()
                 pendingRetries[id] = nil
+                rateLimitAttempts[id] = nil
                 advance(entry, frame)
 
                 var queued: LunoraOptimistic.Deferred = []
@@ -1839,6 +1870,7 @@ public final class LunoraClient {
                 }
 
                 pendingRetries[id] = nil
+                rateLimitAttempts[id] = nil
                 advance(entry, frame)
 
                 // A resume/settled frame advances the cursor without a value
@@ -1884,14 +1916,29 @@ public final class LunoraClient {
             let handlers = withLock { () -> [(LunoraSubscriptionError) -> Void] in
                 guard let id else { return whisperRefusedLocked(topic: frame["topic"], error: error, readUnder: readUnder) }
 
-                if subscriptions[id] != nil {
-                    // A late frame from a detached or closed socket must not arm a retry no
-                    // sender can fire: it would sit due until the next attach, or forever.
-                    if let delay = LunoraClient.retryAfterSeconds(envelope), !closed, send != nil {
+                if subscriptions[id] != nil || shapes[id] != nil {
+                    let delay = LunoraClient.retryAfterSeconds(envelope)
+
+                    // A refusal for sending frames too fast is re-sent a bounded number of times in a
+                    // row, then stays reported.
+                    var exhausted = false
+
+                    if delay != nil, error.code == "TOO_MANY_REQUESTS" {
+                        rateLimitAttempts[id, default: 0] += 1
+                        exhausted = rateLimitAttempts[id, default: 0] > LunoraClient.maxRateLimitRetries
+                    }
+
+                    if exhausted {
+                        pendingRetries[id] = nil
+                    } else if let delay, !closed, send != nil {
+                        // A late frame from a detached or closed socket must not arm a retry no
+                        // sender can fire: it would sit due until the next attach, or forever.
                         pendingRetries[id] = ProcessInfo.processInfo.systemUptime + delay
                     } else {
                         // A hint-less error ends the subscription: drop an earlier hint's retry.
                         pendingRetries[id] = nil
+
+                        if delay == nil { rateLimitAttempts[id] = nil }
                     }
                 }
 

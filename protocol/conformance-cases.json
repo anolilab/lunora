@@ -109,6 +109,7 @@
         "offline_flush_batch_splits_on_payload_too_large",
         "optimistic_cursorless_frame_preserves_cursor",
         "offline_queue_hydrate_overflow_settles_discarded",
+        "offline_queue_hydrate_stale_settles_discarded",
         "offline_flush_unencodable_write_settles_terminal",
         "batch_entry_cap_matches_protocol",
         "offline_flush_empty_shard_key_routes_to_default",
@@ -122,6 +123,7 @@
         "identity_change_evicts_previous_session",
         "auth_token_redacted_when_printed",
         "offline_write_held_for_credential_replays_after_token_refresh",
-        "offline_token_without_identity_is_refused"
+        "offline_token_without_identity_is_refused",
+        "subscribe_refused_for_rate_is_retried_at_the_hint"
     ]
 }

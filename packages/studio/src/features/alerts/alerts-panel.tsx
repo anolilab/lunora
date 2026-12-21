@@ -13,10 +13,11 @@ import useKeyedAction from "../../hooks/use-keyed-action";
 import { useShardKey } from "../../hooks/use-shard-key";
 import useStudioClient from "../../hooks/use-studio-client";
 import { useT } from "../../i18n/i18n-context";
-import type { AlertDelivery, AlertRule, AlertsResult, AlertState, AlertStatus, RequeueParkedAlertsResult, SettableAlertStatus } from "../../lib/admin";
+import type { AlertDeliveryState, AlertRule, AlertsResult, AlertState, AlertStatus, RequeueParkedAlertsResult, SettableAlertStatus } from "../../lib/admin";
 import { ADMIN_FUNCTIONS } from "../../lib/admin";
 import { adminRef, callOptions, errorMessage, fireAndForget, formatTimestamp } from "../../lib/internal";
 import { severityVariant } from "../../lib/severity";
+import readOperatorName from "./operator-name";
 
 interface AlertsPanelProps {
     /** Shard key the panel reads from. Defaults to the root shard. */
@@ -76,8 +77,8 @@ const ruleSummary = (rule: AlertRule): string => {
         : `${scope}: p95 ≥ ${String(rule.thresholdMs)} ms in ${String(minutes)}m`;
 };
 
-/** Badge variant per delivery state: parked and undeliverable need a person, retrying is in progress, dropped is only history, delivered is done. */
-const deliveryVariant = (state: DeliveryState): "destructive" | "secondary" | "success" | "warning" => {
+/** Badge variant per delivery state: parked and undeliverable need a person, pending is in progress, dropped is only history, delivered is done. */
+const deliveryVariant = (state: AlertDeliveryState): "destructive" | "secondary" | "success" | "warning" => {
     if (state === "parked" || state === "undeliverable") {
         return "destructive";
     }
@@ -86,26 +87,7 @@ const deliveryVariant = (state: DeliveryState): "destructive" | "secondary" | "s
         return "secondary";
     }
 
-    return state === "retrying" ? "warning" : "success";
-};
-
-type DeliveryState = "delivered" | "dropped" | "parked" | "retrying" | "undeliverable";
-
-/** Where a firing is in its delivery: sent, waiting for a retry, given up, or closed unsent (its rule was removed, or no channel it was queued for is left). */
-const deliveryState = (delivery: AlertDelivery): DeliveryState => {
-    if (delivery.deliveredAt !== undefined) {
-        return "delivered";
-    }
-
-    if (delivery.dropped) {
-        return "dropped";
-    }
-
-    if (delivery.undeliverable) {
-        return "undeliverable";
-    }
-
-    return delivery.parked ? "parked" : "retrying";
+    return state === "pending" ? "warning" : "success";
 };
 
 /**
@@ -150,8 +132,14 @@ const AlertsPanel = ({ initialShardKey }: AlertsPanelProps): ReactElement => {
         await run(
             incidentKey(shard, state.ruleName, state.subject),
             async () => {
+                const updatedBy = await readOperatorName(client);
+
                 // The revision on screen: if the incident changed since this read, the shard refuses rather than act on the newer state.
-                await client.query(SET_ALERT_STATE, { revision: state.updatedAt, rule: state.ruleName, status, subject: state.subject }, callOptions(shard));
+                await client.query(
+                    SET_ALERT_STATE,
+                    { revision: state.updatedAt, rule: state.ruleName, status, subject: state.subject, ...(updatedBy === undefined ? {} : { updatedBy }) },
+                    callOptions(shard),
+                );
             },
             () => {
                 reread(shard);
@@ -166,7 +154,12 @@ const AlertsPanel = ({ initialShardKey }: AlertsPanelProps): ReactElement => {
         setRequeue({ busy: true });
 
         try {
-            const { requeued } = (await client.query(REQUEUE_PARKED_ALERTS, {}, callOptions(shard))) as RequeueParkedAlertsResult;
+            const updatedBy = await readOperatorName(client);
+            const { requeued } = (await client.query(
+                REQUEUE_PARKED_ALERTS,
+                updatedBy === undefined ? {} : { updatedBy },
+                callOptions(shard),
+            )) as RequeueParkedAlertsResult;
 
             setRequeue({ busy: false, requeued });
         } catch (error_) {
@@ -396,7 +389,7 @@ const AlertsPanel = ({ initialShardKey }: AlertsPanelProps): ReactElement => {
                                         </TableHeader>
                                         <TableBody>
                                             {deliveries.map((delivery) => {
-                                                const state = deliveryState(delivery);
+                                                const { state } = delivery;
 
                                                 return (
                                                     <TableRow data-testid={`alerts-delivery-${String(delivery.seq)}`} key={delivery.seq}>
@@ -422,7 +415,7 @@ const AlertsPanel = ({ initialShardKey }: AlertsPanelProps): ReactElement => {
                                                                 data-testid={`alerts-delivery-state-${String(delivery.seq)}`}
                                                                 variant={deliveryVariant(state)}
                                                             >
-                                                                {t(state)}
+                                                                {state === "pending" ? t("retrying") : t(state)}
                                                             </Badge>
                                                         </TableCell>
                                                         <TableCell className="text-right font-mono text-xs">{delivery.attempts}</TableCell>

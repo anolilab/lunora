@@ -221,7 +221,8 @@ class TestQueueHydration(unittest.TestCase):
 
         shard_keys, evicted = queue.hydrate()
 
-        self.assertEqual(evicted, [], "nothing exceeded the default capacity")
+        # The stale write is purged AND returned, once although the store holds it twice.
+        self.assertEqual(_discarded(evicted), [(mutation_id, case["settledCode"]) for mutation_id in case["discardedStale"]])
         # The durable store's order is authoritative: a prior-session write is
         # always older, so replaying the boot-time write first would let
         # last-writer-wins clobber newer data with stale.
@@ -275,6 +276,28 @@ class TestQueueHydration(unittest.TestCase):
         self.assertEqual(settled[0].error.code, case["settledCode"])
         # Read from the entry's own live_awaiter, which is what tells a consumer
         # this is a restored write's ONLY report rather than a second one.
+        self.assertEqual(settled[0].had_awaiter, case["settledHadAwaiter"])
+
+    def test_a_hydrated_write_dropped_for_a_stale_version_is_reported_to_the_client(self):
+        covers("offline_queue_hydrate_stale_settles_discarded")
+        case = FIXTURES["hydrate"]
+        store = _Store(
+            [
+                {"args": {}, "functionPath": "messages:send", "id": spec["id"], "shardKey": spec["shardKey"], "version": spec["version"]}
+                for spec in case["persisted"]
+            ]
+        )
+        settled = []
+        client = LunoraClient("https://app.example")
+        client.offline_queue = OfflineQueue(persistence=store, version=case["version"])
+        client.on_mutation_settled(settled.append)
+
+        client.hydrate_offline_queue()
+
+        self.assertEqual(store.removed, case["purged"])
+        self.assertEqual([event.mutation_id for event in settled], case["settledFromClient"])
+        self.assertEqual(settled[0].status, "rejected")
+        self.assertEqual(settled[0].error.code, case["settledCode"])
         self.assertEqual(settled[0].had_awaiter, case["settledHadAwaiter"])
 
     def test_version_gating_is_off_until_a_version_is_configured(self):

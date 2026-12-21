@@ -570,7 +570,13 @@ extension ConformanceTests {
 
         let (shardKeys, evicted) = try queue.hydrate()
 
-        XCTAssertTrue(evicted.isEmpty, "nothing exceeded the default capacity")
+        // The stale write is purged AND returned, once although the store holds it twice.
+        XCTAssertEqual(
+            evicted.map { $0.entry.id },
+            ids(testCase["discardedStale"]).compactMap { $0 },
+            "the stale-version write is returned as a discard, once"
+        )
+        XCTAssertTrue(evicted.allSatisfy { $0.code == testCase["settledCode"] as? String }, "carrying the stale-version code")
         // The durable store's order is authoritative: a prior-session write is
         // always older, so replaying the boot-time write first would let
         // last-writer-wins clobber newer data with stale.
@@ -1212,6 +1218,40 @@ extension ConformanceTests {
             testCase["settledHadAwaiter"] as? Bool,
             "and stamped as having no awaiter, because the caller did not survive the restart"
         )
+    }
+
+    /// A restored write dropped for a stale version reports to the CLIENT's observers, once.
+    ///
+    /// Driven through ``LunoraClient/hydrateOfflineQueue()`` for the reason the overflow
+    /// case above is: the restored entry has no settle handler of its own.
+    func caseOfflineQueueHydrateStaleSettlesDiscarded() throws {
+        let testCase = try scenario("offlineQueue", "hydrate")
+        let store = MemoryPersistence(records: persistedRecords(testCase))
+        var settled: [LunoraMutationSettled] = []
+        let client = LunoraClient(url: "https://app.example")
+
+        client.offlineQueue = LunoraOfflineQueue(persistence: store, version: testCase["version"] as? String)
+        client.onMutationSettled { settled.append($0) }
+
+        _ = try client.hydrateOfflineQueue()
+
+        XCTAssertEqual(
+            settled.map { $0.mutationID },
+            ids(testCase["settledFromClient"]).compactMap { $0 },
+            "the stale write settles through the client-level observer, once"
+        )
+        XCTAssertEqual(settled.first?.status, .rejected, "as a rejection")
+        XCTAssertEqual(
+            (settled.first?.error as? LunoraAPIError)?.code,
+            testCase["settledCode"] as? String,
+            "carrying the stale-version code"
+        )
+        XCTAssertEqual(
+            settled.first?.hadAwaiter,
+            testCase["settledHadAwaiter"] as? Bool,
+            "and stamped as having no awaiter"
+        )
+        XCTAssertEqual(store.removed, ids(testCase["purged"]).compactMap { $0 }, "and it is purged")
     }
 
     /// A queued write whose args cannot be wire-encoded settles TERMINALLY.

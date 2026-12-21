@@ -112,6 +112,7 @@ class ShapeRegistry {
     Object? args,
     LunoraRowsCallback? onRows,
     LunoraErrorCallback? onError,
+    void Function(String id)? onUnsubscribe,
   }) {
     _nextId += 1;
 
@@ -122,9 +123,18 @@ class ShapeRegistry {
 
     return () {
       if (_shapes.remove(id) != null) {
+        onUnsubscribe?.call(id);
         sender()?.call(buildUnsubscribeFrame(id));
       }
     };
+  }
+
+  /// The `shape_subscribe` frame that re-sends view [id] from the checkpoint and epoch it holds, or
+  /// null when it is not open. The re-send of a refused subscribe.
+  Map<String, Object?>? resubscribeFrame(String id) {
+    final shape = _shapes[id];
+
+    return shape == null ? null : buildSubscribeFrame(id, shape.name, args: shape.args, sinceCheckpoint: shape.checkpoint, sinceEpoch: shape.epoch);
   }
 
   /// Deliver a subscription-scoped error to the view with this id, if any.

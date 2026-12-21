@@ -93,13 +93,11 @@ type AlertChatProvider = "discord" | "googlechat" | "msteams" | "slack" | "teleg
 interface AlertDelivery {
     attempts: number;
     deliveredAt?: number;
-    dropped: boolean;
     firing: AlertFiring;
     lastError?: string;
     nextAttemptAt: number;
-    parked: boolean;
     seq: number;
-    undeliverable: boolean;
+    state: AlertDeliveryState;
 }
 ```
 
@@ -112,6 +110,12 @@ interface AlertDeliveryReport {
     parked: number;
     undeliverable: number;
 }
+```
+
+### `AlertDeliveryState` (type)
+
+```ts
+type AlertDeliveryState = "delivered" | "dropped" | "parked" | "pending" | "undeliverable";
 ```
 
 ### `AlertEvaluation` (interface)
