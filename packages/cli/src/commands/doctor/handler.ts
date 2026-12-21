@@ -2,7 +2,9 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 
 import { DEFAULT_TARGET, readProjectTarget, readServiceBindings } from "@lunora/codegen";
+import type { DiscoveryCache } from "@lunora/config";
 import {
+    createDiscoveryCache,
     D1_PLACEHOLDER_ID,
     DEV_VARS_EXAMPLE_FILE,
     discoverSchemaInfo,
@@ -192,7 +194,7 @@ const readWrangler = (cwd: string): { parsed: WranglerConfig | undefined; path: 
 };
 
 /** Check `wrangler.jsonc` is present and declares the SHARD DO binding (via the shared config validator). */
-const checkWrangler = (cwd: string, parsed: WranglerConfig | undefined, path: string | undefined, findings: Finding[]): void => {
+const checkWrangler = (cwd: string, parsed: WranglerConfig | undefined, path: string | undefined, findings: Finding[], cache: DiscoveryCache): void => {
     if (path === undefined) {
         findings.push({
             code: "wrangler-missing",
@@ -216,7 +218,7 @@ const checkWrangler = (cwd: string, parsed: WranglerConfig | undefined, path: st
     // exports never ran here, and `doctor` gave a clean bill of health to a tree
     // `wrangler` refuses to bundle. Its own `declared-export-missing` check
     // covers containers/workflows/agents off inference, and stopped there.
-    const { report } = validateWranglerProject({ projectRoot: cwd });
+    const { report } = validateWranglerProject({ cache, projectRoot: cwd });
 
     // Its OWN code, not `declared-export-missing`. That one is emitted from
     // binding inference over the schema's declarations (`checkDeclaredExports`),
@@ -387,8 +389,8 @@ const checkR2Lifecycle = (parsed: WranglerConfig | undefined, findings: Finding[
  * provisions them, so this exists for the case where someone deploys with
  * wrangler directly — and to name the exact command.
  */
-const checkVectorMetadataIndexes = (cwd: string, findings: Finding[]): void => {
-    const { error, info } = discoverSchemaInfo(cwd, "lunora");
+const checkVectorMetadataIndexes = (cwd: string, findings: Finding[], cache: DiscoveryCache): void => {
+    const { error, info } = discoverSchemaInfo(cwd, "lunora", cache);
 
     // `error` set means the schema is present but could not be parsed — "I could
     // not look", not "I looked and found nothing". Discarding it and falling
@@ -721,9 +723,9 @@ type InferredBindings = Awaited<ReturnType<typeof inferLunoraBindings>>;
  * Infer the project's bindings once for every check that needs them, or
  * `undefined` (reported as `declared-export-unchecked`) when the scan fails.
  */
-const inferBindings = async (cwd: string, findings: Finding[]): Promise<InferredBindings | undefined> => {
+const inferBindings = async (cwd: string, findings: Finding[], cache: DiscoveryCache): Promise<InferredBindings | undefined> => {
     try {
-        return await inferLunoraBindings({ projectRoot: cwd, schemaDir: resolveSchemaDirectory(cwd) });
+        return await inferLunoraBindings({ cache, projectRoot: cwd, schemaDir: resolveSchemaDirectory(cwd) });
     } catch (error: unknown) {
         // Best-effort — other checks own the real failures, so this does not fail
         // the run. It is still SAID: a silent return made a skipped check
@@ -1139,8 +1141,10 @@ const runDoctor = async (options: RunDoctorOptions): Promise<DoctorResult> => {
     const findings: Finding[] = [];
 
     const { parsed, path } = readWrangler(cwd);
+    // One memo for the run: the wrangler validator, the vector-index check and binding inference each need the schema facts.
+    const cache = createDiscoveryCache();
 
-    checkWrangler(cwd, parsed, path, findings);
+    checkWrangler(cwd, parsed, path, findings, cache);
     checkCloudflareCliConfig(cwd, findings);
     checkD1Placeholders(cwd, parsed, findings);
     checkEmailDestination(parsed, findings);
@@ -1151,13 +1155,13 @@ const runDoctor = async (options: RunDoctorOptions): Promise<DoctorResult> => {
     checkDevVariables(cwd, options.env, findings);
     checkAdminToken(cwd, findings);
     checkVersionSkew(cwd, findings);
-    checkVectorMetadataIndexes(cwd, findings);
+    checkVectorMetadataIndexes(cwd, findings, cache);
     checkStaleProjectConfig(cwd, findings);
     checkCliShadow(cwd, options.executablePath ?? process.argv[1], findings);
     checkServices(cwd, findings);
     checkPaidProducts(cwd, findings);
 
-    const inferred = await inferBindings(cwd, findings);
+    const inferred = await inferBindings(cwd, findings, cache);
 
     if (inferred !== undefined) {
         checkDeclaredExports(inferred, findings);
