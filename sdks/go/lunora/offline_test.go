@@ -364,8 +364,14 @@ func TestOfflineQueueHydratesPersistedWrites(t *testing.T) {
 		t.Fatalf("hydrate: %v", err)
 	}
 
-	if len(evicted) != 0 {
-		t.Fatalf("evicted: got %v, want none — nothing exceeded the default capacity", discardedPairs(evicted))
+	// The stale write is purged AND returned, once although the store holds it twice.
+	wantDiscarded := []string{}
+	for _, id := range fixtureStrings(scenario["discardedStale"]) {
+		wantDiscarded = append(wantDiscarded, id+":"+scenario["settledCode"].(string))
+	}
+
+	if got := discardedPairs(evicted); !reflect.DeepEqual(got, wantDiscarded) {
+		t.Fatalf("discarded: got %v, want %v", got, wantDiscarded)
 	}
 
 	// The durable store's order is authoritative: a prior-session write is always
@@ -475,6 +481,51 @@ func TestHydrateOverflowSettlesTheDiscardedWrite(t *testing.T) {
 
 	// Read from the entry's own LiveAwaiter, so a restored write's ONLY report is
 	// distinguishable from a live caller's second one.
+	if want, _ := scenario["settledHadAwaiter"].(bool); settled[0].HadAwaiter != want {
+		t.Fatalf("hadAwaiter: got %v, want %v", settled[0].HadAwaiter, want)
+	}
+}
+
+// TestHydrateStaleVersionSettlesTheDroppedWrite drives the version purge through
+// the CLIENT's hydrate path: a restored record has no per-write handler, so the
+// settled listener is the only place the app can learn its edit was dropped.
+func TestHydrateStaleVersionSettlesTheDroppedWrite(t *testing.T) {
+	covers("offline_queue_hydrate_stale_settles_discarded")
+
+	scenario := fixtureScenario(t, "offlineQueue", "hydrate")
+	version, _ := scenario["version"].(string)
+	store := &memoryStore{records: persistedRecords(scenario)}
+
+	client := NewClient("https://app.example", nil)
+	client.SetOfflineQueue(NewOfflineQueue(OfflineQueueOptions{Persistence: store, Version: version}))
+
+	var settled []MutationSettled
+
+	client.OnMutationSettled(func(event MutationSettled) { settled = append(settled, event) })
+
+	if _, err := client.HydrateOfflineQueue(); err != nil {
+		t.Fatalf("hydrate: %v", err)
+	}
+
+	if got, want := store.removed, fixtureStrings(scenario["purged"]); !reflect.DeepEqual(got, want) {
+		t.Fatalf("purged: got %v, want %v", got, want)
+	}
+
+	reported := make([]string, 0, len(settled))
+	for _, event := range settled {
+		reported = append(reported, event.MutationID)
+	}
+
+	if want := fixtureStrings(scenario["settledFromClient"]); !reflect.DeepEqual(reported, want) {
+		t.Fatalf("settled through the client: got %v, want %v", reported, want)
+	}
+
+	var offline OfflineError
+
+	if !errors.As(settled[0].Err, &offline) || offline.Code != scenario["settledCode"] {
+		t.Fatalf("settled error: got %v, want code %v", settled[0].Err, scenario["settledCode"])
+	}
+
 	if want, _ := scenario["settledHadAwaiter"].(bool); settled[0].HadAwaiter != want {
 		t.Fatalf("hadAwaiter: got %v, want %v", settled[0].HadAwaiter, want)
 	}

@@ -1,6 +1,6 @@
 import { LunoraProvider } from "@lunora/react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import AlertsPanel from "../../../src/features/alerts/alerts-panel";
 import type { AlertDelivery, AlertRule, AlertsResult, AlertState } from "../../../src/lib/admin";
@@ -21,7 +21,6 @@ const delivery = (overrides: Partial<AlertDelivery> = {}): AlertDelivery => {
     return {
         attempts: 1,
         deliveredAt: T0,
-        dropped: false,
         firing: {
             detail: "12.0% of 40 calls to all functions failed in the last 5m",
             firedAt: T0,
@@ -33,9 +32,8 @@ const delivery = (overrides: Partial<AlertDelivery> = {}): AlertDelivery => {
             title: "Error rate alert: error-spike",
         },
         nextAttemptAt: T0,
-        parked: false,
         seq: 1,
-        undeliverable: false,
+        state: "delivered",
         ...overrides,
     };
 };
@@ -97,8 +95,8 @@ describe("alertsPanel", () => {
                 createClient({
                     deliveries: [
                         delivery({ seq: 3 }),
-                        delivery({ attempts: 2, deliveredAt: undefined, lastError: "HTTP 503", seq: 2 }),
-                        delivery({ attempts: 8, deliveredAt: undefined, parked: true, seq: 1 }),
+                        delivery({ attempts: 2, deliveredAt: undefined, lastError: "HTTP 503", seq: 2, state: "pending" }),
+                        delivery({ attempts: 8, deliveredAt: undefined, seq: 1, state: "parked" }),
                     ],
                     rules: [errorRate],
                     states: [state()],
@@ -115,7 +113,7 @@ describe("alertsPanel", () => {
     });
 
     it("acknowledges a firing incident through setAlertState with its rule and subject", async () => {
-        expect.assertions(1);
+        expect.hasAssertions();
 
         const mock = createClient({ deliveries: [], rules: [errorRate], states: [state()] });
 
@@ -166,7 +164,7 @@ describe("alertsPanel", () => {
         render(
             renderPanel(
                 createClient({
-                    deliveries: [delivery({ deliveredAt: undefined, lastError: "no channel to send to", seq: 5, undeliverable: true })],
+                    deliveries: [delivery({ deliveredAt: undefined, lastError: "no channel to send to", seq: 5, state: "undeliverable" })],
                     rules: [errorRate],
                     states: [],
                 }),
@@ -193,7 +191,7 @@ describe("alertsPanel", () => {
     });
 
     it("reads the alerts again after an action, so the next one names the revision the write produced", async () => {
-        expect.assertions(1);
+        expect.hasAssertions();
 
         let revision = T0;
         const mock = createMockClient({
@@ -215,7 +213,7 @@ describe("alertsPanel", () => {
         fireEvent.click(await screen.findByTestId("alerts-reopen-error-spike-*"));
 
         await waitFor(() => {
-            expect(mock.query).toHaveBeenLastCalledWith(
+            expect(mock.query).toHaveBeenCalledWith(
                 expect.objectContaining({ __lunoraRef: ADMIN_FUNCTIONS.setAlertState }),
                 { revision: T0 + 1000, rule: "error-spike", status: "firing", subject: "*" },
                 expect.anything(),
@@ -282,6 +280,98 @@ describe("alertsPanel", () => {
         const result = await screen.findByTestId("alerts-requeue-result");
 
         expect(result.textContent).toContain("3");
+        expect(mock.query).toHaveBeenCalledWith(expect.objectContaining({ __lunoraRef: ADMIN_FUNCTIONS.requeueParkedAlerts }), {}, expect.anything());
+    });
+
+    it("names the signed-in named token as the person who requeued and who acknowledged", async () => {
+        expect.hasAssertions();
+
+        const mock = createMockClient({
+            query: (reference): unknown =>
+                reference === ADMIN_FUNCTIONS.getAlerts ? { deliveries: [], rules: [errorRate], states: [state()] } : { requeued: 1 },
+        });
+
+        const identity = vi.fn<() => Promise<{ kind: "named"; name: string; scopes: string[] }>>(async () => {
+            return { kind: "named", name: "ops-lead", scopes: [] };
+        });
+
+        Object.assign(mock.asClient, { getAdminTokenIdentity: identity });
+        render(renderPanel(mock));
+        await screen.findByTestId("alerts-ack-error-spike-*");
+        fireEvent.click(await screen.findByTestId("alerts-requeue-parked"));
+        await screen.findByTestId("alerts-requeue-result");
+
+        expect(mock.query).toHaveBeenCalledWith(
+            expect.objectContaining({ __lunoraRef: ADMIN_FUNCTIONS.requeueParkedAlerts }),
+            { updatedBy: "ops-lead" },
+            expect.anything(),
+        );
+
+        fireEvent.click(await screen.findByTestId("alerts-ack-error-spike-*"));
+
+        await waitFor(() => {
+            expect(mock.query).toHaveBeenCalledWith(
+                expect.objectContaining({ __lunoraRef: ADMIN_FUNCTIONS.setAlertState }),
+                { revision: T0, rule: "error-spike", status: "acked", subject: "*", updatedBy: "ops-lead" },
+                expect.anything(),
+            );
+        });
+    });
+
+    it("names the credential the action is made with when the client's token changes in place", async () => {
+        expect.hasAssertions();
+
+        const mock = createMockClient({
+            query: (reference): unknown =>
+                reference === ADMIN_FUNCTIONS.getAlerts ? { deliveries: [], rules: [errorRate], states: [state()] } : { requeued: 1 },
+        });
+        let name = "first-token";
+
+        Object.assign(mock.asClient, {
+            getAdminTokenIdentity: async () => {
+                return { kind: "named", name, scopes: [] };
+            },
+        });
+        render(renderPanel(mock));
+
+        const requeueCall = (updatedBy: string): void => {
+            expect(mock.query).toHaveBeenCalledWith(
+                expect.objectContaining({ __lunoraRef: ADMIN_FUNCTIONS.requeueParkedAlerts }),
+                { updatedBy },
+                expect.anything(),
+            );
+        };
+
+        fireEvent.click(await screen.findByTestId("alerts-requeue-parked"));
+        await waitFor(() => {
+            requeueCall("first-token");
+        });
+
+        // The same client, signed in with another token.
+        name = "second-token";
+        fireEvent.click(await screen.findByTestId("alerts-requeue-parked"));
+        await waitFor(() => {
+            requeueCall("second-token");
+        });
+    });
+
+    it("still acts when the identity read fails, naming no one", async () => {
+        expect.hasAssertions();
+
+        const mock = createMockClient({
+            query: (reference): unknown =>
+                reference === ADMIN_FUNCTIONS.getAlerts ? { deliveries: [], rules: [errorRate], states: [state()] } : { requeued: 1 },
+        });
+
+        Object.assign(mock.asClient, {
+            getAdminTokenIdentity: async () => {
+                throw new Error("identity unavailable");
+            },
+        });
+        render(renderPanel(mock));
+        fireEvent.click(await screen.findByTestId("alerts-requeue-parked"));
+        await screen.findByTestId("alerts-requeue-result");
+
         expect(mock.query).toHaveBeenCalledWith(expect.objectContaining({ __lunoraRef: ADMIN_FUNCTIONS.requeueParkedAlerts }), {}, expect.anything());
     });
 
@@ -354,7 +444,7 @@ describe("alertsPanel", () => {
         render(
             renderPanel(
                 createClient({
-                    deliveries: [delivery({ deliveredAt: undefined, dropped: true, seq: 4 })],
+                    deliveries: [delivery({ deliveredAt: undefined, seq: 4, state: "dropped" })],
                     rules: [],
                     states: [state({ ruleName: "gone", status: "removed" })],
                 }),
@@ -393,7 +483,7 @@ describe("alertsPanel", () => {
     });
 
     it("names the revision the row showed, not the time it was last notified", async () => {
-        expect.assertions(1);
+        expect.hasAssertions();
 
         const mock = createClient({ deliveries: [], rules: [errorRate], states: [state({ lastNotifiedAt: T0 + 9000, updatedAt: T0 + 5000 })] });
 

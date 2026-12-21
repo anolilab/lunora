@@ -644,7 +644,14 @@ pub fn offline_queue_hydrates_persisted_writes() {
 
     let (mut shard_keys, evicted) = queue.hydrate(|raw| decode_wire(raw).map_err(|error| error.to_string())).expect("hydrate");
 
-    assert!(evicted.is_empty(), "nothing exceeded the default capacity");
+    // The stale write is purged AND returned, once although the store holds it twice.
+    assert_eq!(
+        evicted.iter().map(|item| (item.entry.id.clone(), item.code.to_string())).collect::<Vec<_>>(),
+        ids(&case["discardedStale"])
+            .into_iter()
+            .map(|id| (id, case["settledCode"].as_str().expect("code").to_string()))
+            .collect::<Vec<_>>()
+    );
     // The durable store's order is authoritative: a prior-session write is always
     // older, so replaying the boot-time write first would let last-writer-wins
     // clobber newer data with stale.
@@ -1413,6 +1420,46 @@ pub fn offline_queue_hydrate_overflow_settles_discarded() {
         "the evicted durable write reaches the client-level listener"
     );
     assert_eq!(store.removed(), ids(&case["evicted"]), "and it is un-persisted");
+}
+
+/// A hydrated write dropped for a stale version reports through the CLIENT, the only
+/// place its caller's absence is visible: the settled listener hears it once,
+/// `rejected`, stamped `had_awaiter: false`.
+pub fn offline_queue_hydrate_stale_settles_discarded() {
+    let case = queue_case("hydrate");
+    let store = MemoryStore::seeded(persisted_records(&case));
+    let settled = Arc::new(Mutex::new(Vec::new()));
+    let observer = Arc::clone(&settled);
+    let mut client = Client::new("https://app.example", None);
+
+    client.offline_queue = OfflineQueue::new()
+        .with_persistence(Box::new(store.clone()))
+        .with_version(case["version"].as_str().expect("version"));
+    client.on_mutation_settled(Box::new(move |event| {
+        observer.lock().expect("settled").push((
+            event.mutation_id.clone(),
+            event.status,
+            event.error.as_ref().map(|error| error.code.clone()).unwrap_or_default(),
+            event.had_awaiter,
+        ));
+    }));
+
+    client.hydrate_offline_queue().expect("hydrate");
+
+    assert_eq!(
+        *settled.lock().expect("settled"),
+        ids(&case["settledFromClient"])
+            .into_iter()
+            .map(|id| (
+                id,
+                MutationStatus::Rejected,
+                case["settledCode"].as_str().expect("code").to_string(),
+                case["settledHadAwaiter"].as_bool().expect("awaiter")
+            ))
+            .collect::<Vec<_>>(),
+        "the dropped durable write reaches the client-level listener once"
+    );
+    assert_eq!(store.removed(), ids(&case["purged"]), "and it is purged");
 }
 
 /// An eviction raised from inside `submit` settles exactly once.

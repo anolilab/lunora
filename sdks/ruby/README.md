@@ -67,6 +67,15 @@ same one). Shape subscriptions all go out at once. Args that no longer encode ma
 `resend_subscriptions` raise before anything is sent; a query whose args stop encoding while
 it waits its turn is skipped.
 
+A `subscribe` or `shape_subscribe` the shard refuses for sending frames faster
+than the socket's budget (`TOO_MANY_REQUESTS`, `retryAfterMs` 1000) is re-sent
+at that hint by the same `retry_due_subscriptions` timer: a query cold, a shape
+from its checkpoint. At most 5 re-sends in a row
+(`Lunora::MAX_RATE_LIMIT_RETRIES`); the refusal reaches `on_error` every time,
+and the one after the last re-send is only reported, so the subscription stays
+down until the socket reconnects. An answer to the id, an unsubscribe or a
+reconnect starts the count over.
+
 Reconnect with exponential backoff capped at 30 s, jittered, reset on an `ack`
 (the handler returns the frame's type). `attach_socket` sends the `connect` frame
 first on each socket open, then the whisper joins; `resend_subscriptions` follows it
@@ -236,6 +245,14 @@ The overlay drops the moment a frame whose `cursor` reaches the write's echoed
 write rolls back. `client.flush_offline_queue(shard_key)` replays a shard's
 queued writes when its socket returns, and `client.hydrate_offline_queue`
 restores what a prior session persisted, returning the shard keys to flush.
+
+A restored record stamped with a different `version` than the queue's is purged,
+not replayed against a schema it was not written for, and reported through
+`client.on_mutation_settled` once as a rejection with the code
+`OFFLINE_VERSION_STALE` and no awaiter: its caller did not survive the restart,
+so that report is the only way the app learns the user's queued edit was
+dropped. Register the listener before hydrating. A record that was persisted
+twice is reported once.
 
 A queued write whose args cannot be wire-encoded settles terminally on the first
 flush (`OFFLINE_WRITE_UNENCODABLE`) rather than being retried forever, and every

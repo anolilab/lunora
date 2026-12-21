@@ -37,6 +37,7 @@ from tests._fixtures import load
 TIMEOUT = 5.0
 
 RETRY = load("ws-frames.json")["subscriptionRetry"]
+LIMITED = load("ws-frames.json")["rateLimitRetry"]
 
 
 class _FakeConnectionClosedError(Exception):
@@ -998,6 +999,39 @@ class TestConnectAndRun(unittest.IsolatedAsyncioTestCase):
         clock.advance(0.001)
         await _wait_for(lambda: len(socket.sent) == subscribed + 1)
         self.assertEqual(socket.sent[-1], RETRY["retryFrame"])
+
+        socket.close()
+        await asyncio.wait_for(run, TIMEOUT)
+
+    async def test_a_refused_shape_subscribe_is_re_sent_at_the_hint_on_the_open_socket(self):
+        """A shape refused for sending frames too fast is re-sent by the timer ``connect_and_run`` arms.
+
+        The shape has no query registration, so only the error frame's descriptor can arm it.
+        """
+
+        socket = _FakeSocket()
+        self._install(socket)
+        clock = _FakeClock()
+        patcher = unittest.mock.patch("lunora.client.time", types.SimpleNamespace(monotonic=clock.monotonic))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        client = LunoraClient("https://app.example", client_id="client-test")
+        client._call_later = clock.call_later
+        client.subscribe_shape("roomMessages", {"room": "general"}, lambda _rows: None)
+        run = asyncio.ensure_future(client.connect_and_run())
+        await asyncio.wait_for(socket.sent_at_least(2).wait(), TIMEOUT)
+        sent = len(socket.sent)
+
+        socket.inbound.put_nowait(json.dumps(LIMITED["shapeRefusalFrame"]))
+        await _wait_for(lambda: LIMITED["retryAfterMs"] / 1000 in clock.delays)
+
+        clock.advance(LIMITED["retryAfterMs"] / 1000 - 0.001)
+        await asyncio.sleep(0)
+        self.assertEqual(len(socket.sent), sent, "not before the hint")
+
+        clock.advance(0.001)
+        await _wait_for(lambda: len(socket.sent) == sent + 1)
+        self.assertEqual(socket.sent[-1], LIMITED["shapeColdRetryFrame"])
 
         socket.close()
         await asyncio.wait_for(run, TIMEOUT)

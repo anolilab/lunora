@@ -218,20 +218,23 @@ interface AlertState {
     updatedBy?: string;
 }
 
+/**
+ * Where an outbox row is in its life. `pending` is still sendable (a first attempt, or a retry after backoff);
+ * `parked` ran out of retries and {@link requeueParkedAlertDeliveries} puts it back; `undeliverable` was closed unsent
+ * because no channel it was queued for is left, and a requeue puts it back too, re-routed to the declared channels;
+ * `dropped` was closed unsent because its rule is no longer declared, and is never sent or requeued.
+ */
+type AlertDeliveryState = "delivered" | "dropped" | "parked" | "pending" | "undeliverable";
+
 /** One outbox row. */
 interface AlertDelivery {
     attempts: number;
     deliveredAt?: number;
-    /** Closed unsent because its rule is no longer declared; never sent or requeued. */
-    dropped: boolean;
     firing: AlertFiring;
     lastError?: string;
     nextAttemptAt: number;
-    /** Retries exhausted; {@link requeueParkedAlertDeliveries} puts it back. */
-    parked: boolean;
     seq: number;
-    /** Closed unsent because no channel it was queued for is left; {@link requeueParkedAlertDeliveries} puts it back, re-routed to the declared channels. */
-    undeliverable: boolean;
+    state: AlertDeliveryState;
 }
 
 /** What Studio and the MCP read tool show: the declared rules, every notified incident and the recent firings. */
@@ -841,17 +844,40 @@ interface AlertDeliveryRow {
     seq: number;
 }
 
+/** The column holds the unsent states; a delivered row keeps the `PENDING` it was sent from, so its stamp is what says so. */
+const deliveryStateOf = (row: AlertDeliveryRow): AlertDeliveryState => {
+    if (row.delivered_at !== null) {
+        return "delivered";
+    }
+
+    switch (row.parked) {
+        case DELIVERY_DROPPED: {
+            return "dropped";
+        }
+
+        case DELIVERY_PARKED: {
+            return "parked";
+        }
+
+        case DELIVERY_UNDELIVERABLE: {
+            return "undeliverable";
+        }
+
+        default: {
+            return "pending";
+        }
+    }
+};
+
 const hydrateDelivery = (row: AlertDeliveryRow): AlertDelivery => {
     return {
         attempts: row.attempts,
         ...(row.delivered_at === null ? {} : { deliveredAt: row.delivered_at }),
         firing: JSON.parse(row.payload) as AlertFiring,
         ...(row.last_error === null ? {} : { lastError: row.last_error }),
-        dropped: row.parked === DELIVERY_DROPPED,
         nextAttemptAt: row.next_attempt_at,
-        parked: row.parked === DELIVERY_PARKED,
         seq: row.seq,
-        undeliverable: row.parked === DELIVERY_UNDELIVERABLE,
+        state: deliveryStateOf(row),
     };
 };
 
@@ -1120,6 +1146,7 @@ export {
 export type {
     AlertDelivery,
     AlertDeliveryReport,
+    AlertDeliveryState,
     AlertEvaluation,
     AlertFiring,
     AlertFiringChannel,

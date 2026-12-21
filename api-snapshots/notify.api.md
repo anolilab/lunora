@@ -261,6 +261,7 @@ interface LunoraChatPayload extends ChatPayload {
     breakerKey?: string;
     plainText?: boolean;
     provider?: ChatProviderName;
+    signal?: AbortSignal;
 }
 ```
 
@@ -298,6 +299,7 @@ interface LunoraWebhookPayload extends WebhookPayload {
     breakerKey?: string;
     omitDefaultHeaders?: boolean;
     secret?: string;
+    signal?: AbortSignal;
 }
 ```
 

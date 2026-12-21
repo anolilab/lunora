@@ -65,7 +65,7 @@ const runAlertOutboxScenarios = (factory: () => SqlHarness): void => {
 
                 const [pending] = readAlertDeliveries(sql);
 
-                expect(pending).toMatchObject({ attempts: 1, lastError: "sink unreachable", nextAttemptAt: at + 30_000, parked: false });
+                expect(pending).toMatchObject({ attempts: 1, lastError: "sink unreachable", nextAttemptAt: at + 30_000, state: "pending" });
 
                 // Not due yet: the sender is not even called.
                 await expect(deliverPendingAlerts(sql, send, at + 10_000)).resolves.toStrictEqual({ delivered: 0, failed: 0, parked: 0, undeliverable: 0 });
@@ -107,7 +107,7 @@ const runAlertOutboxScenarios = (factory: () => SqlHarness): void => {
                 }
 
                 expect(report).toStrictEqual({ delivered: 0, failed: 1, parked: 1, undeliverable: 0 });
-                expect(readAlertDeliveries(sql)[0]).toMatchObject({ attempts: 8, parked: true });
+                expect(readAlertDeliveries(sql)[0]).toMatchObject({ attempts: 8, state: "parked" });
                 await expect(deliverPendingAlerts(sql, failing, now + HOUR)).resolves.toStrictEqual({ delivered: 0, failed: 0, parked: 0, undeliverable: 0 });
 
                 expect(requeueParkedAlertDeliveries(sql, now + HOUR)).toBe(1);
@@ -132,7 +132,7 @@ const runAlertOutboxScenarios = (factory: () => SqlHarness): void => {
                 const [row] = readAlertDeliveries(sql);
 
                 expect(report).toStrictEqual({ delivered: 0, failed: 0, parked: 0, undeliverable: 1 });
-                expect(row).toMatchObject({ attempts: 0, dropped: false, parked: false, undeliverable: true });
+                expect(row).toMatchObject({ attempts: 0, state: "undeliverable" });
                 expect(row?.deliveredAt).toBeUndefined();
                 expect(row?.lastError).toMatch(/no channel/u);
                 // Closed: nothing is due, so the outbox does not wake for it.
@@ -193,8 +193,8 @@ const runAlertOutboxScenarios = (factory: () => SqlHarness): void => {
                 sql.exec(`INSERT INTO "${ALERT_DELIVERIES_TABLE}" (payload, next_attempt_at, attempts, parked) VALUES ('{}', 0, 8, 1)`);
 
                 expect(requeueParkedAlertDeliveries(sql, T0 + HOUR)).toBe(100);
-                expect(readAlertDeliveries(sql, 500).filter((delivery) => delivery.parked)).toHaveLength(0);
-                expect(readAlertDeliveries(sql, 500).filter((delivery) => delivery.undeliverable)).toHaveLength(1);
+                expect(readAlertDeliveries(sql, 500).filter((delivery) => delivery.state === "parked")).toHaveLength(0);
+                expect(readAlertDeliveries(sql, 500).filter((delivery) => delivery.state === "undeliverable")).toHaveLength(1);
             } finally {
                 close();
             }
@@ -242,7 +242,7 @@ const runAlertOutboxScenarios = (factory: () => SqlHarness): void => {
                 await cycle(T0 + HOUR);
 
                 expect(sent).toStrictEqual(["restored"]);
-                expect(readAlertDeliveries(sql, 500).filter((delivery) => delivery.undeliverable)).toHaveLength(100);
+                expect(readAlertDeliveries(sql, 500).filter((delivery) => delivery.state === "undeliverable")).toHaveLength(100);
             } finally {
                 close();
             }
@@ -265,7 +265,7 @@ const runAlertOutboxScenarios = (factory: () => SqlHarness): void => {
 
                 const parkedSeqs = (): number[] =>
                     readAlertDeliveries(sql, 500)
-                        .filter((delivery) => delivery.parked)
+                        .filter((delivery) => delivery.state === "parked")
                         .map((delivery) => delivery.seq)
                         .toSorted((left, right) => left - right);
                 const before = parkedSeqs();
@@ -273,7 +273,7 @@ const runAlertOutboxScenarios = (factory: () => SqlHarness): void => {
                 expect(requeueParkedAlertDeliveries(sql, T0 + HOUR)).toBe(100);
                 // The oldest hundred went back with a fresh budget; the newest five and the delivered row were not touched.
                 expect(parkedSeqs()).toStrictEqual(before.slice(100));
-                expect(readAlertDeliveries(sql, 500).filter((delivery) => !delivery.parked && delivery.deliveredAt === undefined)).toHaveLength(100);
+                expect(readAlertDeliveries(sql, 500).filter((delivery) => delivery.state === "pending")).toHaveLength(100);
                 expect(readAlertDeliveries(sql, 500).filter((delivery) => delivery.attempts === 0 && delivery.deliveredAt === undefined)).toHaveLength(100);
                 expect(requeueParkedAlertDeliveries(sql, T0 + HOUR)).toBe(5);
                 expect(requeueParkedAlertDeliveries(sql, T0 + HOUR)).toBe(0);
@@ -395,7 +395,7 @@ const runAlertOutboxScenarios = (factory: () => SqlHarness): void => {
 
                 // 502 rows, 500 kept: the parked one goes, and the 501 that wait stay whatever the retention says.
                 expect(countRows(sql, ALERT_DELIVERIES_TABLE)).toBe(501);
-                expect(readAlertDeliveries(sql, 500).filter((delivery) => delivery.parked)).toHaveLength(0);
+                expect(readAlertDeliveries(sql, 500).filter((delivery) => delivery.state === "parked")).toHaveLength(0);
                 expect(sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM "${ALERT_DELIVERIES_TABLE}" WHERE delivered_at IS NULL AND parked = 0`).one().n).toBe(
                     501,
                 );
@@ -490,7 +490,7 @@ const runAlertOutboxScenarios = (factory: () => SqlHarness): void => {
 
                 const dropped = readAlertDeliveries(sql).find((delivery) => delivery.firing.ruleName === "scoped");
 
-                expect(dropped).toMatchObject({ dropped: true, parked: false });
+                expect(dropped).toMatchObject({ state: "dropped" });
                 expect(dropped).not.toHaveProperty("deliveredAt");
 
                 // A second pass finds nothing open: it closes nothing and rewrites nothing.
@@ -512,7 +512,7 @@ const runAlertOutboxScenarios = (factory: () => SqlHarness): void => {
                 closeRemovedAlertRules(sql, [errorRate], T0 + HOUR);
 
                 expect(requeueParkedAlertDeliveries(sql, T0 + 2 * HOUR)).toBe(0);
-                expect(readAlertDeliveries(sql).filter((delivery) => delivery.dropped)).toHaveLength(1);
+                expect(readAlertDeliveries(sql).filter((delivery) => delivery.state === "dropped")).toHaveLength(1);
                 // The delivered firing of a removed rule is history, not undelivered work.
                 expect(readAlertDeliveries(sql).filter((delivery) => delivery.deliveredAt !== undefined)).toHaveLength(1);
             } finally {

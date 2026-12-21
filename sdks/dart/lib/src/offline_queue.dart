@@ -370,7 +370,8 @@ class OfflineQueue {
   final LunoraPersistence? persistence;
 
   /// Stamped on every persisted write; a restored record whose stamp differs is
-  /// purged rather than replayed.
+  /// purged rather than replayed, and reported through [onSettled] as
+  /// `OFFLINE_VERSION_STALE`.
   final String? version;
 
   /// Notified with the new depth after any change — drives a "N writes pending"
@@ -501,6 +502,19 @@ class OfflineQueue {
             onPersistenceError?.call(PersistenceOperation.remove, error, record.id);
           }),
         );
+        // Reported, not just purged: the user's queued edit is gone and only the app can tell
+        // them. `seen` already holds the id, so a duplicate record reports once.
+        QueuedMutation(
+          id: record.id,
+          functionPath: record.functionPath,
+          args: null,
+          shardKey: record.shardKey,
+          clientId: record.clientId,
+          identity: record.identity,
+          identityStamped: record.identityStamped,
+        )
+          ..onSettled = onSettled
+          ..reject(LunoraApiException(offlineVersionStale, 'offline write dropped: it was persisted under a different version'));
 
         continue;
       }

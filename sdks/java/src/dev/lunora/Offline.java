@@ -74,6 +74,12 @@ public final class Offline {
     public static final String OFFLINE_WRITE_UNDECODABLE = "OFFLINE_WRITE_UNDECODABLE";
 
     /**
+     * A persisted write was stamped under another version than the client's, so it was purged
+     * rather than replayed against a schema it was not written for.
+     */
+    public static final String OFFLINE_VERSION_STALE = "OFFLINE_VERSION_STALE";
+
+    /**
      * Whether two shard keys name the same shard: an ABSENT key and an EMPTY one do.
      *
      * <p>A consumer that submits with {@code shardKey: ""} means the default shard, the same one
@@ -584,7 +590,7 @@ public final class Offline {
             }
 
             List<QueuedMutation> restored = new ArrayList<>();
-            List<Discarded> undecodable = new ArrayList<>();
+            List<Discarded> dropped = new ArrayList<>();
 
             for (Map<String, Object> record : persistence.load()) {
                 String id = record.get("id") instanceof String text ? text : "";
@@ -597,6 +603,23 @@ public final class Offline {
 
                 if (isStaleVersion(version, stamped)) {
                     persist("remove", id, () -> persistence.remove(id));
+
+                    // Reported, not just purged: the user's queued edit is gone and only the app
+                    // can tell them. seen already holds the id, so a duplicate record reports once.
+                    dropped.add(
+                            new Discarded(
+                                    new QueuedMutation(
+                                            record.get("functionPath") instanceof String path
+                                                    ? path
+                                                    : "",
+                                            null,
+                                            record.get("shardKey") instanceof String shard
+                                                    ? shard
+                                                    : null,
+                                            id),
+                                    OFFLINE_VERSION_STALE,
+                                    "offline write dropped: it was persisted under a different"
+                                            + " version"));
 
                     continue;
                 }
@@ -616,7 +639,7 @@ public final class Offline {
                                     record.get("shardKey") instanceof String shard ? shard : null,
                                     id);
 
-                    undecodable.add(
+                    dropped.add(
                             new Discarded(
                                     husk,
                                     OFFLINE_WRITE_UNDECODABLE,
@@ -630,7 +653,7 @@ public final class Offline {
 
             // A store holding more than maxItems (the cap was lowered between sessions, or writes
             // piled up across restarts) must not bypass it.
-            List<Discarded> evicted = new ArrayList<>(undecodable);
+            List<Discarded> evicted = new ArrayList<>(dropped);
 
             evicted.addAll(evictOverflow());
 

@@ -56,6 +56,10 @@ const (
 	// readable as wire values — the store was corrupted, or written by an
 	// incompatible build.
 	CodeOfflineWriteUndecodable = "OFFLINE_WRITE_UNDECODABLE"
+	// CodeOfflineVersionStale marks a persisted write stamped under another
+	// version than the client's: it was purged rather than replayed against a
+	// schema it was not written for.
+	CodeOfflineVersionStale = "OFFLINE_VERSION_STALE"
 )
 
 // DefaultMaxQueuedMutations bounds the queue when no capacity is configured.
@@ -488,7 +492,7 @@ func (q *OfflineQueue) Hydrate() ([]string, []Discarded, error) {
 
 	restored := make([]*QueuedMutation, 0, len(persisted))
 
-	var undecodable []Discarded
+	var dropped []Discarded
 
 	for _, record := range persisted {
 		id, _ := record["id"].(string)
@@ -501,6 +505,16 @@ func (q *OfflineQueue) Hydrate() ([]string, []Discarded, error) {
 		stamped, _ := record["version"].(string)
 		if IsStaleVersion(q.options.Version, stamped) {
 			q.report("remove", q.options.Persistence.Remove(id), id)
+
+			// Reported, not just purged: the user's queued edit is gone and only the app can
+			// tell them. seen already holds the id, so a duplicate record reports once.
+			functionPath, _ := record["functionPath"].(string)
+			shardKey, _ := record["shardKey"].(string)
+			dropped = append(dropped, Discarded{
+				Code:    CodeOfflineVersionStale,
+				Entry:   &QueuedMutation{FunctionPath: functionPath, ID: id, ShardKey: shardKey},
+				Message: "offline write dropped: it was persisted under a different version",
+			})
 
 			continue
 		}
@@ -515,7 +529,7 @@ func (q *OfflineQueue) Hydrate() ([]string, []Discarded, error) {
 
 			functionPath, _ := record["functionPath"].(string)
 			shardKey, _ := record["shardKey"].(string)
-			undecodable = append(undecodable, Discarded{
+			dropped = append(dropped, Discarded{
 				Code:    CodeOfflineWriteUndecodable,
 				Entry:   &QueuedMutation{FunctionPath: functionPath, ID: id, ShardKey: shardKey},
 				Message: "offline mutation restored from storage cannot be wire-decoded: " + err.Error(),
@@ -531,7 +545,7 @@ func (q *OfflineQueue) Hydrate() ([]string, []Discarded, error) {
 
 	// A store holding more than MaxItems (the cap was lowered between sessions,
 	// or writes piled up across restarts) must not bypass it.
-	evicted := append(undecodable, q.evictOverflow()...)
+	evicted := append(dropped, q.evictOverflow()...)
 
 	q.notifySize()
 

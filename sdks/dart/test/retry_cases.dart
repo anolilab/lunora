@@ -2,9 +2,9 @@
 /// cold re-subscribe of its query, which the caller pulls through
 /// `retryDueSubscriptions` at `nextSubscriptionRetryAt`.
 ///
-/// Asserted against the `subscriptionRetry` golden in `protocol/fixtures/ws-frames.json`.
-/// That group is deliberately outside `conformance-cases.json`, which only requires
-/// behaviour every port has, so these cases do not call `covers`.
+/// Asserted against the `subscriptionRetry` and `rateLimitRetry` goldens in `protocol/fixtures/ws-frames.json`.
+/// `subscriptionRetry` is deliberately outside `conformance-cases.json`, so its cases do not call `covers`;
+/// the refused-subscribe case is required there and does.
 ///
 /// Part of the conformance suite; `conformance.dart` owns `main()`.
 library;
@@ -181,22 +181,151 @@ void caseSubscriptionRetryLateHintAfterDetachOrCloseSchedulesNothing() {
   equals(closed.nextSubscriptionRetryAt, null, 'a hint arriving after close must not arm a retry');
 }
 
-/// A shape view's error is never a query re-run: it reaches the shape's callback and schedules nothing.
-void caseSubscriptionRetryIgnoresShapeErrors() {
-  final sent = <Map<String, Object?>>[];
-  final errors = <LunoraSubscriptionError>[];
+Map<String, Object?> _limitedGoldens() => fixture('ws-frames.json')['rateLimitRetry']! as Map<String, Object?>;
+
+/// An attached client holding `sub_1` (`shape == false`) or `shape_1`, with what it sent cleared; a
+/// resumed shape has applied the shape poke sequence first.
+LunoraClient _openRefusable(
+    {required bool shape, required bool resume, required List<Map<String, Object?>> sent, required List<LunoraSubscriptionError> errors}) {
   final client = LunoraClient(url: 'https://app.example');
 
   attachRecording(client, sent);
-  client.subscribeShape('messages:list', args: <String, Object?>{'channel': 'general'}, onRows: (_) {}, onError: errors.add);
-  client.handleFrame(jsonEncode(<String, Object?>{
-    'id': 'shape_1',
-    'type': 'error',
-    'error': <String, Object?>{'code': 'SUBSCRIPTION_REFRESH_FAILED', 'message': 'refresh failed', 'retryAfterMs': 5000},
-  }));
 
-  equals(errors.length, 1, 'the shape error must still reach the shape callback, which proves it was routed');
-  equals(client.nextSubscriptionRetryAt, null, 'a shape error must not schedule a query re-subscribe');
+  if (!shape) {
+    client.subscribe('messages:list', args: <String, Object?>{'channel': 'general'}, onError: errors.add);
+  } else {
+    client.subscribeShape('roomMessages', args: <String, Object?>{'room': 'general'}, onRows: (_) {}, onError: errors.add);
+
+    if (resume) {
+      final pokes = (fixture('ws-frames.json')['shape']! as Map<String, Object?>)['pokeSequence']! as List<Object?>;
+
+      for (final frame in pokes) {
+        client.handleFrame(jsonEncode(frame));
+      }
+    }
+  }
+
+  sent.clear();
+
+  return client;
+}
+
+/// A `subscribe` or `shape_subscribe` the shard refused for the socket's frame budget is re-sent once at the
+/// hint, a bounded number of times in a row, and an answer or an unsubscribe starts the count over.
+void caseSubscribeRefusedForRateIsRetriedAtTheHint() {
+  covers('subscribe_refused_for_rate_is_retried_at_the_hint');
+
+  final golden = _limitedGoldens();
+  final delay = golden['retryAfterMs']! as int;
+  final attempts = golden['maxAttempts']! as int;
+  final resets = golden['resetFrames']! as List<Object?>;
+
+  // One retry at the hint: cold for a query and a fresh shape, from the checkpoint for a resumed one.
+  for (final (shape, resume) in <(bool, bool)>[(false, false), (true, false), (true, true)]) {
+    final sent = <Map<String, Object?>>[];
+    final errors = <LunoraSubscriptionError>[];
+    final client = _openRefusable(shape: shape, resume: resume, sent: sent, errors: errors);
+    final retryFrame = golden[!shape ? 'queryRetryFrame' : (resume ? 'shapeResumeRetryFrame' : 'shapeColdRetryFrame')];
+    final before = client.retryClockMs;
+
+    client.handleFrame(jsonEncode(golden[shape ? 'shapeRefusalFrame' : 'queryRefusalFrame']));
+
+    final after = client.retryClockMs;
+    final due = client.nextSubscriptionRetryAt;
+
+    check(due != null, 'the refusal must schedule a retry');
+    equals(canonical(errors.map((error) => error.code).toList()), canonical(<String?>['TOO_MANY_REQUESTS']), 'the refusal still reaches the subscriber once');
+    check(due != null && due >= before + delay && due <= after + delay, 'the deadline is the hint from now');
+    equals(client.retryDueSubscriptions(nowMs: (due ?? 0) - 1), 0, 'not before the hint');
+    equals(sent.length, 0, 'nothing is sent before the hint has elapsed');
+    equals(client.retryDueSubscriptions(nowMs: due), 1, 'one frame at the hint');
+    equals(canonical(sent), canonical(<Object?>[retryFrame]), 'the retry is the golden frame');
+    equals(client.retryDueSubscriptions(nowMs: (due ?? 0) + 60000), 0, 'the retry fires once');
+    equals(client.nextSubscriptionRetryAt, null, 'nothing remains pending');
+  }
+
+  // Bounded: after maxAttempts re-sends the next refusal is reported and schedules nothing.
+  for (final shape in <bool>[false, true]) {
+    final sent = <Map<String, Object?>>[];
+    final errors = <LunoraSubscriptionError>[];
+    final client = _openRefusable(shape: shape, resume: false, sent: sent, errors: errors);
+    final refusal = jsonEncode(golden[shape ? 'shapeRefusalFrame' : 'queryRefusalFrame']);
+
+    for (var attempt = 0; attempt < attempts; attempt++) {
+      client.handleFrame(refusal);
+
+      final due = client.nextSubscriptionRetryAt;
+
+      check(due != null, 'a refusal within the bound schedules a retry');
+      equals(client.retryDueSubscriptions(nowMs: due), 1, 'and it is sent');
+    }
+
+    equals(sent.length, attempts, 'maxAttempts re-sends');
+
+    client.handleFrame(refusal);
+
+    equals(client.nextSubscriptionRetryAt, null, 'past the bound nothing is scheduled');
+    equals(client.retryDueSubscriptions(nowMs: client.retryClockMs + 3600000), 0, 'past the bound nothing is sent');
+    equals(sent.length, attempts, 'the sent count is unchanged past the bound');
+    equals(errors.length, attempts + 1, 'every refusal was reported');
+  }
+
+  // Only a rate-limit refusal is counted: a refresh-failure hint always schedules a retry.
+  final hinted = _openRefusable(shape: false, resume: false, sent: <Map<String, Object?>>[], errors: <LunoraSubscriptionError>[]);
+
+  for (var attempt = 0; attempt < attempts + 2; attempt++) {
+    hinted.handleFrame(jsonEncode(_retryGoldens()['hintFrame']));
+
+    check(hinted.nextSubscriptionRetryAt != null, 'only a rate-limit refusal is counted');
+  }
+
+  // An answer to the id restarts the count.
+  for (final (index, shape) in <(int, bool)>[(0, false), (1, true)]) {
+    final sent = <Map<String, Object?>>[];
+    final client = _openRefusable(shape: shape, resume: false, sent: sent, errors: <LunoraSubscriptionError>[]);
+    final refusal = jsonEncode(golden[shape ? 'shapeRefusalFrame' : 'queryRefusalFrame']);
+
+    for (var attempt = 0; attempt < attempts; attempt++) {
+      client.handleFrame(refusal);
+      client.retryDueSubscriptions(nowMs: client.nextSubscriptionRetryAt);
+    }
+
+    client.handleFrame(jsonEncode((resets[index]! as Map<String, Object?>)['frame']));
+    sent.clear();
+
+    for (var attempt = 0; attempt < attempts; attempt++) {
+      client.handleFrame(refusal);
+
+      final due = client.nextSubscriptionRetryAt;
+
+      check(due != null, 'the count starts over after an answer');
+      client.retryDueSubscriptions(nowMs: due);
+    }
+
+    equals(sent.length, attempts, 'a full bound of retries after the answer');
+  }
+
+  // Unsubscribing and detaching both cancel a pending shape retry.
+  final sent = <Map<String, Object?>>[];
+  final client = LunoraClient(url: 'https://app.example');
+
+  attachRecording(client, sent);
+
+  final unsubscribe = client.subscribeShape('roomMessages', args: <String, Object?>{'room': 'general'}, onRows: (_) {});
+
+  client.handleFrame(jsonEncode(golden['shapeRefusalFrame']));
+  sent.clear();
+  unsubscribe();
+
+  equals(client.nextSubscriptionRetryAt, null, 'an unsubscribe cancels the retry');
+  equals(client.retryDueSubscriptions(nowMs: client.retryClockMs + 3600000), 0, 'nothing is re-sent for an unsubscribed shape');
+  equals(canonical(sent.map((frame) => frame['type']).toList()), canonical(<Object?>['shape_unsubscribe']), 'only the shape_unsubscribe was sent');
+
+  client.subscribeShape('roomMessages', args: <String, Object?>{'room': 'general'}, onRows: (_) {});
+  client.handleFrame(jsonEncode(<String, Object?>{...(golden['shapeRefusalFrame']! as Map<String, Object?>), 'id': 'shape_2'}));
+  client.detachSocket();
+
+  equals(client.nextSubscriptionRetryAt, null, 'a detach cancels the pending retry');
 }
 
 /// A hint above [maxRetryAfterMs] is clamped to it: a 3600000 ms hint is due well before an hour.

@@ -296,10 +296,14 @@ class LunoraClient {
   _Attachment? _attachment;
   final Map<String, _Subscription> _subscriptions = <String, _Subscription>{};
 
-  /// The live-query retry hint's deadline per query subscription id, in milliseconds on [_retryClock].
+  /// The live-query retry hint's deadline per query or shape id, in milliseconds on [_retryClock].
   /// One per id: a newer hint replaces it. Nothing here arms a timer; the caller pulls
   /// [retryDueSubscriptions], as it does for a flush's retry.
   final Map<String, int> _pendingRetries = <String, int>{};
+
+  /// Consecutive `TOO_MANY_REQUESTS` refusals per subscription or shape id, which bounds
+  /// [_pendingRetries]. Any answer to the id, an unsubscribe, a re-attach or a close restarts it.
+  final Map<String, int> _rateLimitAttempts = <String, int>{};
 
   /// Query subscription ids a reconnect has yet to re-send, in subscribe order, and the ones it has
   /// sent and not yet heard back about, each with the deadline on [_retryClock] after which it stops
@@ -348,6 +352,7 @@ class LunoraClient {
     // detach the sender makes during the writes supersedes this attach.
     _send = null;
     _pendingRetries.clear();
+    _rateLimitAttempts.clear();
     _clearResubscribes();
     _discardHeldRuns();
     // The rejoins below hear this socket's own verdicts.
@@ -420,6 +425,7 @@ class LunoraClient {
     // undone by this method clearing the sender afterwards.
     _send = null;
     _pendingRetries.clear();
+    _rateLimitAttempts.clear();
     _clearResubscribes();
     _attachGeneration++;
     _discardHeldRuns();
@@ -600,6 +606,7 @@ class LunoraClient {
     _attachment = null;
     _subscriptions.clear();
     _pendingRetries.clear();
+    _rateLimitAttempts.clear();
     _clearResubscribes();
     _whisperListeners.clear();
 
@@ -846,6 +853,7 @@ class LunoraClient {
 
     return () {
       _pendingRetries.remove(id);
+      _rateLimitAttempts.remove(id);
       _pacedResends.remove(id);
       _unsentReplays.remove(id);
 
@@ -914,8 +922,17 @@ class LunoraClient {
   /// Opens a partially-replicated keyed view. `onRows` fires once per applied
   /// poke with the view's full contents, in insertion order. See
   /// [ShapeRegistry], which owns the protocol.
-  LunoraUnsubscribe subscribeShape(String name, {Object? args, LunoraRowsCallback? onRows, LunoraErrorCallback? onError}) =>
-      _shapeRegistry.subscribe(name, sender: () => _send, args: args, onRows: onRows, onError: onError);
+  LunoraUnsubscribe subscribeShape(String name, {Object? args, LunoraRowsCallback? onRows, LunoraErrorCallback? onError}) => _shapeRegistry.subscribe(
+        name,
+        sender: () => _send,
+        args: args,
+        onRows: onRows,
+        onError: onError,
+        onUnsubscribe: (id) {
+          _pendingRetries.remove(id);
+          _rateLimitAttempts.remove(id);
+        },
+      );
 
   /// A run is held against one socket's stream. Its cursor was never taken, so the
   /// next resume replays the whole run and keeping the held frames would apply it twice.
@@ -1121,8 +1138,8 @@ class LunoraClient {
   /// Re-subscribes every query whose retry hint has come due by [nowMs], and returns how many it
   /// sent. [nowMs] defaults to [retryClockMs], the clock [nextSubscriptionRetryAt] is read on.
   ///
-  /// Each re-subscribe is cold: the hint asks for a fresh snapshot, so the stored resume cursor and
-  /// epoch are cleared first. Nothing is sent, and nothing is due, while no socket is attached,
+  /// A query re-subscribe is cold: the hint asks for a fresh snapshot, so the stored resume cursor and
+  /// epoch are cleared first; a shape re-subscribes from its checkpoint and epoch. Nothing is sent, and nothing is due, while no socket is attached,
   /// because detaching cancels every pending retry. A sender that throws stops the batch and the
   /// retries not yet written stay due; a sender that closes, detaches or replaces the socket stops
   /// it too.
@@ -1186,6 +1203,11 @@ class LunoraClient {
       final entry = _subscriptions[id];
 
       if (entry == null) {
+        // A shape view resumes from its checkpoint, as a reconnect's resend does.
+        if (_shapeRegistry.resubscribeFrame(id) case final shapeFrame?) {
+          frames.add((id, shapeFrame));
+        }
+
         continue;
       }
 
@@ -1203,7 +1225,7 @@ class LunoraClient {
         break;
       }
 
-      if (!_subscriptions.containsKey(id)) {
+      if (!_subscriptions.containsKey(id) && !_shapeRegistry.isOpen(id)) {
         continue;
       }
 
@@ -1214,7 +1236,7 @@ class LunoraClient {
         // due; a newer hint or an unsubscribe has already decided the rest.
         if (!_closed && generation == _attachGeneration) {
           for (final (unsent, _) in frames.skip(index)) {
-            if (_subscriptions.containsKey(unsent)) {
+            if (_subscriptions.containsKey(unsent) || _shapeRegistry.isOpen(unsent)) {
               _pendingRetries.putIfAbsent(unsent, () => now);
             }
           }
@@ -1773,7 +1795,7 @@ class LunoraClient {
     }
 
     if (kind == 'shape_subscribe') {
-      // A shape has no retry of its own on a socket that stays open.
+      // A shape whose write threw is not re-sent, so its error callback hears it.
       try {
         _shapeRegistry.reportError(frame['id']! as String, LunoraSubscriptionError(null, 'shape subscribe was not written: $caught'));
       } on Object {
@@ -2080,6 +2102,7 @@ class LunoraClient {
     // carrying no hint, which the error case decides.
     if (id != null && kind == 'ack') {
       _pendingRetries.remove(id);
+      _rateLimitAttempts.remove(id);
     }
 
     // A frame of the old stream, handled while the query's replay waits behind an owed write: applied,
@@ -2201,6 +2224,7 @@ class LunoraClient {
           entry.serverBase = value;
           entry.hasServerBase = true;
           _pendingRetries.remove(id);
+          _rateLimitAttempts.remove(id);
           _advance(entry, frame);
           dropConfirmedLayers(entry, entry.serverCursor);
           notifyTarget(entry, foldOptimistic(value, entry.layers));
@@ -2231,6 +2255,7 @@ class LunoraClient {
           }
 
           _pendingRetries.remove(id);
+          _rateLimitAttempts.remove(id);
           _advance(entry, frame);
 
           // A `resume`/`settled` frame advances the cursor without a value
@@ -2266,15 +2291,21 @@ class LunoraClient {
         );
 
         if (id != null) {
-          // A shape view is never a query re-run, so only a registered query is scheduled. A hint
-          // replaces any pending retry; no hint cancels it, since a retry cannot fix what the server
-          // has given up on.
-          if (_subscriptions.containsKey(id)) {
+          // A hint re-sends a query (cold) or a shape (from its checkpoint) once, replacing any pending
+          // retry; no hint cancels it, since a retry cannot fix what the server has given up on. A
+          // refusal for sending frames too fast is re-sent a bounded number of times in a row, then
+          // stays reported.
+          if (_subscriptions.containsKey(id) || _shapeRegistry.isOpen(id)) {
             final delay = _retryHintMs(coded);
+            final exhausted =
+                delay != null && error.code == 'TOO_MANY_REQUESTS' && (_rateLimitAttempts[id] = (_rateLimitAttempts[id] ?? 0) + 1) > maxRateLimitRetries;
 
             // A late frame from a detached or closed socket must not arm a retry no sender can fire.
-            if (delay == null) {
+            if (exhausted) {
               _pendingRetries.remove(id);
+            } else if (delay == null) {
+              _pendingRetries.remove(id);
+              _rateLimitAttempts.remove(id);
             } else if (_send != null) {
               _pendingRetries[id] = _retryClock.elapsedMilliseconds + delay;
             }

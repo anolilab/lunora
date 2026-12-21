@@ -1282,12 +1282,17 @@ export interface AlertState {
     updatedBy?: string;
 }
 
+/**
+ * Where an outbox row is in its life, mirroring `@lunora/observability`'s `AlertDeliveryState`: `pending` is still sendable,
+ * `parked` ran out of retries (a requeue puts it back), `undeliverable` was closed unsent because no channel it was queued for
+ * is left (a requeue sends it to the channels declared now), `dropped` was closed unsent because its rule was removed.
+ */
+export type AlertDeliveryState = "delivered" | "dropped" | "parked" | "pending" | "undeliverable";
+
 /** One firing and its delivery state, mirroring `@lunora/observability`'s `AlertDelivery`. */
 export interface AlertDelivery {
     attempts: number;
     deliveredAt?: number;
-    /** Closed unsent because its rule was removed. */
-    dropped: boolean;
     firing: {
         detail: string;
         firedAt: number;
@@ -1300,11 +1305,8 @@ export interface AlertDelivery {
     };
     lastError?: string;
     nextAttemptAt: number;
-    /** Retries exhausted: the firing will not be sent again until it is requeued. */
-    parked: boolean;
     seq: number;
-    /** Closed unsent because no channel it was queued for is left; a requeue sends it to the channels declared now. */
-    undeliverable: boolean;
+    state: AlertDeliveryState;
 }
 
 /** Payload of a `__lunora_admin__:requeueParkedAlerts` call: how many deliveries the batch put back in the outbox. */

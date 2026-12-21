@@ -62,6 +62,12 @@ interface LunoraChatPayload extends ChatPayload {
      */
     plainText?: boolean;
     provider?: ChatProviderName;
+
+    /**
+     * Cancels the request when it aborts, so a caller that stopped waiting for this send cannot have it land later and send the
+     * message again on its own retry. The send then fails as `rejected` and is neither retried nor counted by the circuit.
+     */
+    signal?: AbortSignal;
 }
 
 /** The statuses a Teams delivery failure names that say to try again. */
@@ -361,6 +367,7 @@ const chatProvider = (config: ChatConfig): Provider<unknown, ChatPayload> => {
                         headers: { "content-type": "application/json", ...request.headers },
                         method: "POST",
                         policy: { ...request.policy, maxResponseBytes: config.maxResponseBytes, timeoutMs: config.timeoutMs },
+                        signal: sent.signal,
                         url: request.url,
                     },
                     request.onFailure,
