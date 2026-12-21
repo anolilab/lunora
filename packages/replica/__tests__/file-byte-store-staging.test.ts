@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import initSqlJs from "sql.js";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createSqlJsEngine } from "../src/adapters/sqljs";
 import { fileByteStore } from "../src/storage/node";
@@ -94,6 +94,42 @@ describe("fileByteStore staging files", () => {
         await expect(store.read("a.123-1.tmp")).resolves.toStrictEqual(bytes(3));
     });
 
+    it("lets two copies of the module write one name at once, as two worker threads load it", async () => {
+        expect.assertions(2);
+
+        const directory = await temporaryDirectory();
+
+        // A copy of the module has its own state, and shares the process id: whatever tells their writes apart cannot be either.
+        vi.resetModules();
+
+        const { fileByteStore: firstStore } = await import("../src/storage/node");
+
+        vi.resetModules();
+
+        const { fileByteStore: secondStore } = await import("../src/storage/node");
+        const first = firstStore(directory);
+        const second = secondStore(directory);
+
+        await expect(Promise.all([first.write("a.sqlite", bytes(1)), second.write("a.sqlite", bytes(2))])).resolves.toBeDefined();
+        await expect(staging(directory)).resolves.toStrictEqual([]);
+    });
+
+    it("says so when a file is in the staging directory's place, and refuses to publish a blob under its name", async () => {
+        expect.assertions(3);
+
+        const directory = await temporaryDirectory();
+        const store = fileByteStore(directory);
+
+        // The directory's name is the store's own: no blob is written under it, and the refusal names why.
+        await expect(store.write(STAGING, bytes(1))).rejects.toThrow("staging");
+
+        // A blob an earlier caller published under it is in the way of every write, which names the cause.
+        await writeFile(join(directory, STAGING), bytes(1));
+
+        await expect(store.write("a.sqlite", bytes(2))).rejects.toThrow("staging");
+        await expect(store.read("a.sqlite")).resolves.toBeUndefined();
+    });
+
     it("erases the staging file of a write that never finished, whatever it is called", async () => {
         expect.assertions(4);
 
@@ -103,9 +139,9 @@ describe("fileByteStore staging files", () => {
         await store.write("a.sqlite", bytes(1));
         // What a process killed mid-write leaves: rows of the partition in a file the snapshot's name does not give away.
         await mkdir(join(directory, STAGING), { recursive: true });
-        await writeFile(join(directory, STAGING, "a.sqlite.4242-7"), bytes(2));
+        await writeFile(join(directory, STAGING, "a.sqlite.11111111-1111-4111-8111-111111111111"), bytes(2));
         await writeFile(join(directory, "a.sqlite.retired"), new Uint8Array([1]));
-        await writeFile(join(directory, STAGING, "b.sqlite.4242-7"), bytes(3));
+        await writeFile(join(directory, STAGING, "b.sqlite.22222222-2222-4222-8222-222222222222"), bytes(3));
         // What an earlier build staged the same name in.
         await writeFile(join(directory, "a.sqlite.tmp"), bytes(4));
 
@@ -113,15 +149,15 @@ describe("fileByteStore staging files", () => {
 
         // Only this partition's staging files go: the marker and another partition's file are not its to remove.
         await expect(listed(directory)).resolves.toStrictEqual(["a.sqlite.retired"]);
-        await expect(staging(directory)).resolves.toStrictEqual(["b.sqlite.4242-7"]);
+        await expect(staging(directory)).resolves.toStrictEqual(["b.sqlite.22222222-2222-4222-8222-222222222222"]);
 
         await store.write("a.sqlite", bytes(1));
-        await writeFile(join(directory, STAGING, "a.sqlite.4242-8"), bytes(2));
+        await writeFile(join(directory, STAGING, "a.sqlite.33333333-3333-4333-8333-333333333333"), bytes(2));
 
         await store.removeIfMarked("a.sqlite", "a.sqlite.retired");
 
         await expect(listed(directory)).resolves.toStrictEqual(["a.sqlite.retired"]);
-        await expect(staging(directory)).resolves.toStrictEqual(["b.sqlite.4242-7"]);
+        await expect(staging(directory)).resolves.toStrictEqual(["b.sqlite.22222222-2222-4222-8222-222222222222"]);
     });
 });
 
@@ -141,7 +177,7 @@ describe("partition names of long identities", () => {
         const [file] = await listed(directory);
 
         // Every name the storage derives from it (marker, staging file) stays inside the 255-byte limit of a file name.
-        expect(Buffer.byteLength(`${file ?? ""}.retired.99999999-99999999`)).toBeLessThan(255);
+        expect(Buffer.byteLength(`${file ?? ""}.retired.99999999-9999-4999-8999-999999999999`)).toBeLessThan(255);
 
         const reopened = await storage.open(identity);
 

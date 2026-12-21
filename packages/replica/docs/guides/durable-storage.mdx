@@ -107,9 +107,10 @@ fails with the marker still down, the partition stays refused, and nothing is lo
 | `opfsByteStore`      | OPFS has no conditional delete, so `write`, `remove` and `removeIfMarked` of one name take the same Web Lock (`navigator.locks`, or `options.locks`). Without Web Locks it rejects.                                 |
 | `fileByteStore`      | The file is renamed to `<name>.erasing`, the marker is checked, then it is deleted, or linked back under its name when the marker is gone. A crash leaves the aside file, which `remove` and the next erase delete. |
 
-`fileByteStore` writes through a staging file named for the process and the write, in a `.lunora-staging`
-directory of its own inside the store's directory, so two writers of one partition never share one and no
-published name can be taken for one. `remove` and `removeIfMarked` delete every staging file of the name (and
+`fileByteStore` writes through a staging file named by a random id per write, in a `.lunora-staging`
+directory of its own inside the store's directory, so two writers of one partition (two processes, or two
+worker threads) never share one, and no published name can be taken for one. That directory's name is the store's own,
+and `write` refuses it as the name of a blob. `remove` and `removeIfMarked` delete every staging file of the name (and
 the `<name>.tmp` an earlier build staged in), so the rows of a write that was killed midway go with the
 partition.
 

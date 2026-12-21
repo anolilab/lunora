@@ -1,25 +1,22 @@
+import { randomUUID } from "node:crypto";
 import { link, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { pid } from "node:process";
 
 import type { ByteStore } from "./types";
 
 /**
- * A staging file per write, named by process and sequence: two writers of one partition (two processes, or two
- * sessions of one identity) must not share one, or a rename publishes the bytes the other is still writing and the
- * other's own rename finds nothing to move. The sequence is the process's, not a store's: two stores over one directory
- * would number their writes alike.
- */
-let staged = 0;
-
-/**
  * Where the staging files live: a directory of their own, so no name a caller publishes can be taken for one. A published
- * blob is a file in `directory` itself, and a name that is this one cannot be written as a blob at all.
+ * blob is a file in `directory` itself, so the one name that is this is the store's own and is not written as a blob.
  */
 const STAGING_DIRECTORY = ".lunora-staging";
 
-/** What follows `<name>.` in a staging file's name: the write's process and its sequence. */
-const STAGING_SUFFIX = /^\d+-\d+$/;
+/**
+ * What follows `<name>.` in a staging file's name: a random id, one per write. Two writers of one partition (two processes,
+ * two worker threads that each load this module, or two sessions of one identity) must not share a staging file, or a rename
+ * publishes the bytes the other is still writing and the other's own rename finds nothing to move. Nothing the writer holds in
+ * memory can tell them apart: the process id and a counter are shared by every copy of the module in a process.
+ */
+const STAGING_SUFFIX = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/;
 
 const isMissing = (error: unknown): boolean => typeof error === "object" && error !== null && (error as { code?: unknown }).code === "ENOENT";
 
@@ -124,13 +121,23 @@ const fileByteStore = (directory: string): ByteStore => {
             return false;
         },
         async write(name, bytes) {
-            await mkdir(stagingDirectory, { recursive: true });
+            if (name === STAGING_DIRECTORY) {
+                throw new Error(`@lunora/replica: '${STAGING_DIRECTORY}' is the file store's staging directory, and cannot name a blob`);
+            }
+
+            await mkdir(stagingDirectory, { recursive: true }).catch((error: unknown) => {
+                // A blob published under the directory's name by a build that did not reserve it.
+                if (["EEXIST", "ENOTDIR"].includes((error as { code?: string }).code ?? "")) {
+                    throw new Error(`@lunora/replica: a file named '${STAGING_DIRECTORY}' is in the way of the file store's staging directory`, {
+                        cause: error,
+                    });
+                }
+
+                throw error;
+            });
 
             const target = join(directory, name);
-
-            staged += 1;
-
-            const temporary = join(stagingDirectory, `${name}.${pid.toString()}-${staged.toString()}`);
+            const temporary = join(stagingDirectory, `${name}.${randomUUID()}`);
 
             try {
                 await writeFile(temporary, bytes);
