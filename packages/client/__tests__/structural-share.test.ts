@@ -33,6 +33,19 @@ describe(shareStructure, () => {
         expect(shareStructure(previous, rows(20))).toBe(previous);
     });
 
+    it("returns the decoded tree itself for a changed snapshot instead of copying it", () => {
+        expect.hasAssertions();
+
+        const previous = rows(20);
+        const decoded = rows(20, 5);
+        const changedRow = decoded[5]!;
+        const next = shareStructure(previous, decoded) as Record<string, unknown>[];
+
+        expect(next).toBe(decoded);
+        expect(next[5]).toBe(changedRow);
+        expect(next[4]).toBe(previous[4]);
+    });
+
     it("matches id-bearing rows by `_id`, so a row that moved keeps its identity", () => {
         expect.hasAssertions();
 
@@ -80,10 +93,12 @@ describe(shareStructure, () => {
         expect.hasAssertions();
 
         // `decodeWire` installs a wire `__proto__` key as an own property, like `JSON.parse`.
-        const changed = shareStructure(JSON.parse('{"__proto__":{"x":1},"a":1}'), JSON.parse('{"__proto__":{"x":1},"a":2}')) as Record<string, unknown>;
+        const previous = JSON.parse('{"__proto__":{"x":1},"a":1}') as Record<string, unknown>;
+        const changed = shareStructure(previous, JSON.parse('{"__proto__":{"x":1},"a":2}')) as Record<string, unknown>;
 
         expect(Object.getPrototypeOf(changed)).toBe(Object.prototype);
-        expect(Object.hasOwn(changed, "__proto__")).toBe(true);
+        // The shared `__proto__` value lands in the own field, not on the prototype chain.
+        expect(Object.getOwnPropertyDescriptor(changed, "__proto__")?.value).toBe(Object.getOwnPropertyDescriptor(previous, "__proto__")?.value);
         expect(changed["a"]).toBe(2);
 
         const added = shareStructure({ a: 1 }, JSON.parse('{"__proto__":{"x":1},"a":1,"constructor":{"y":1}}')) as Record<string, unknown>;
