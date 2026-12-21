@@ -194,6 +194,9 @@ const emitNotifyFragments = (hasNotify: boolean): HelperFragments => {
  * built from the worker `env` outside a request and kept for the instance so its destination circuit
  * breakers persist between ticks; without notify the hook is not overridden and a firing is retried then
  * parked. No `ctx` surface rides on it, so there is no platform-capability gate.
+ *
+ * The `createNotify` and `notifyConfig` the facade uses are imported by {@link emitNotifyFragments}, behind
+ * the same `hasNotify` gate; this fragment adds no import line for them, so the two must be emitted together.
  */
 const emitAlertsFragments = (hasAlerts: boolean, hasNotify: boolean): { importLines: string[]; overrides: string } => {
     if (!hasAlerts) {
