@@ -87,12 +87,7 @@ const deliveryVariant = (state: AlertDeliveryState): "destructive" | "secondary"
         return "secondary";
     }
 
-    if (state === "pending") {
-        return "warning";
-    }
-
-    // What is left is `delivered`; each other state above is named so a new one is a visible decision, not a silent green.
-    return "success";
+    return state === "pending" ? "warning" : "success";
 };
 
 /**
