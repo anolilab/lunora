@@ -9,6 +9,7 @@
     "compatibility_flags": ["nodejs_compat"],
     "services": [
         { "binding": "SERVICE_PARSER", "service": "parser" },
+        { "binding": "SERVICE_ECHO", "service": "echo" },
         { "binding": "SERVICE_GATEWAY", "service": "gateway", "entrypoint": "Gateway" },
     ],
 }
