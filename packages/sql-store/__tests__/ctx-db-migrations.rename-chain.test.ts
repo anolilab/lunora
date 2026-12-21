@@ -312,4 +312,29 @@ describe.each(routes)("a rename chain on one global store (%s)", (_route, makeHa
 
         warn.mockRestore();
     });
+
+    it("logs a failing changelog probe on a column rename and still renames the column", async () => {
+        expect.assertions(3);
+
+        await deploy(first, "notes", { body: "a row" });
+
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        const failing: SqlCtxExec = {
+            ...store.exec,
+            all: (query, parameters) =>
+                query.includes("sqlite_master") && parameters.includes("__cdc_log")
+                    ? Promise.reject(new Error("probe lost"))
+                    : store.exec.all(query, parameters),
+        };
+
+        await createSqlCtxDb({ cdc: true, clock: () => 1, dialect, exec: failing, schema: columnSecond }).insert("notes", { text: "after" });
+
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not rewrite the changelog entries of column "notes.body"'), expect.any(Error));
+        await expect(store.exec.all(`SELECT count(*) AS total FROM notes WHERE text IS NOT NULL`, []).then((rows) => Number(rows[0]?.["total"]))).resolves.toBe(
+            2,
+        );
+        await expect(logCount(`"table" = 'notes' AND doc LIKE '%"body"%'`)).resolves.toBe(1);
+
+        warn.mockRestore();
+    });
 });
