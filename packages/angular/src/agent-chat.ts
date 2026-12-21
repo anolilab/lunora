@@ -3,7 +3,8 @@ import { computed, signal } from "@angular/core";
 import type { FunctionReference, LunoraClient, OptimisticMessage, SubscriptionError, SubscriptionErrorCallback } from "@lunora/client";
 import { maxSeq, reconcileOptimistic } from "@lunora/client";
 
-import type { AgentChatMessage, AgentLiveEvent, AgentThreadRecord, AgentThreadStatus, AgentTokenDelta } from "./agent";
+import { createStreamingText } from "../../../shared/streaming-text";
+import type { AgentChatMessage, AgentLiveEvent, AgentThreadRecord, AgentThreadStatus } from "./agent";
 import { resolveLunoraClient } from "./client";
 import { stream } from "./stream";
 import { subscription } from "./subscription";
@@ -275,14 +276,12 @@ const agentChat = (options: AgentChatOptions): AgentChatResult => {
     // the turn's message lands the count advances and its deltas fall away — the
     // persisted message becomes the source of truth. Token deltas only — progress
     // events (`kind === "progress"`) ride the same stream but carry no turn text;
-    // `agentToolEvents` surfaces those.
+    // `agentToolEvents` surfaces those. Folded incrementally: re-joining every chunk per token is quadratic in the reply.
+    const foldStreamingText = createStreamingText();
     const streamingText = computed<string>(() => {
         const assistantCount = durable().filter((message) => message.role === "assistant").length;
 
-        return chunks()
-            .filter((event): event is AgentTokenDelta => event.kind !== "progress" && event.threadKey === threadKey && event.turn >= assistantCount)
-            .map((delta) => delta.text)
-            .join("");
+        return foldStreamingText(chunks(), threadKey, assistantCount);
     });
 
     const send = async (input: string, arguments_?: Record<string, unknown>): Promise<void> => {

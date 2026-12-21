@@ -3,6 +3,7 @@ import { maxSeq, reconcileOptimistic } from "@lunora/client";
 import type { ComputedRef, MaybeRefOrGetter } from "vue";
 import { computed, ref, toValue, watch } from "vue";
 
+import { createStreamingText } from "../../../shared/streaming-text";
 import type { AgentThreadRecord, AgentThreadStatus } from "./use-agent";
 import { NO_MUTATION_REF } from "./use-agent";
 import { useMutation } from "./use-mutation";
@@ -355,15 +356,12 @@ const useAgentChat = (options: UseAgentChatOptions): UseAgentChatResult => {
     // the turn's message lands the count advances and its deltas fall away — the
     // persisted message becomes the source of truth. Token deltas only — progress
     // events (`kind === "progress"`) ride the same stream but carry no turn text;
-    // `useAgentToolEvents` surfaces those.
+    // `useAgentToolEvents` surfaces those. Folded incrementally: re-joining every chunk per token is quadratic in the reply.
+    const foldStreamingText = createStreamingText();
     const streamingText = computed<string>(() => {
-        const key = toValue(threadKey);
         const assistantCount = durable.value.filter((message) => message.role === "assistant").length;
 
-        return chunks.value
-            .filter((event): event is AgentTokenDelta => event.kind !== "progress" && event.threadKey === key && event.turn >= assistantCount)
-            .map((delta) => delta.text)
-            .join("");
+        return foldStreamingText(chunks.value, toValue(threadKey), assistantCount);
     });
 
     const send = async (input: string, arguments_?: Record<string, unknown>): Promise<void> => {

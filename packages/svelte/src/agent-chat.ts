@@ -4,6 +4,7 @@ import type { Readable } from "svelte/store";
 import { writable } from "svelte/store";
 
 import { isBrowser } from "../../../shared/is-browser";
+import { createStreamingText } from "../../../shared/streaming-text";
 import type { AgentThreadRecord, AgentThreadStatus } from "./agent";
 import { isClient, NO_MUTATION_REF } from "./agent";
 import { getLunoraClient } from "./context";
@@ -302,15 +303,12 @@ const createAgentChatHandle = (client: LunoraClient, options: AgentChatOptions):
     // persisted message becomes the source of truth. Token deltas only — progress
     // events (`kind === "progress"`) ride the same stream but carry no turn text;
     // `agentToolEvents` surfaces those. Recomputed on every stream chunk AND every
-    // history change (the assistant count is the retire gate).
+    // history change (the assistant count is the retire gate). Folded incrementally: re-joining every chunk per token is quadratic in the reply.
+    const foldStreamingText = createStreamingText();
     const recomputeStreamingText = (): void => {
         const assistantCount = durable.filter((message) => message.role === "assistant").length;
-        const text = liveEvents
-            .filter((event): event is AgentTokenDelta => event.kind !== "progress" && event.threadKey === threadKey && event.turn >= assistantCount)
-            .map((delta) => delta.text)
-            .join("");
 
-        streamingTextStore.set(text);
+        streamingTextStore.set(foldStreamingText(liveEvents, threadKey, assistantCount));
     };
 
     // The subscriptions below are client-only side effects: a component's init
