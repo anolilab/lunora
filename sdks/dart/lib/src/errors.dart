@@ -115,6 +115,13 @@ const String payloadTooLarge = 'PAYLOAD_TOO_LARGE';
 /// caller made.
 const String offlineWriteUndecodable = 'OFFLINE_WRITE_UNDECODABLE';
 
+/// A persisted write was stamped under another version than the queue's, so it
+/// was purged rather than replayed against a schema it was not written for.
+///
+/// Terminal, and reported through `onSettled` with no awaiter: the caller that
+/// queued it did not survive the restart, so this is the only report it gets.
+const String offlineVersionStale = 'OFFLINE_VERSION_STALE';
+
 /// The server answered with a success whose `result` does not wire-decode.
 ///
 /// The write COMMITTED — only its value is unreadable — so a replay settles it
@@ -157,6 +164,11 @@ const Set<String> authReplayErrorCodes = <String>{'TOKEN_EXPIRED', 'UNAUTHENTICA
 /// otherwise strand every durable write on the queue for that hour with nothing
 /// able to shorten it.
 const int maxRetryAfterMs = 60000;
+
+/// How many times in a row a subscribe refused for sending frames too fast is re-sent at the
+/// server's hint before the refusal stays reported and nothing more is sent. Any answer to the id
+/// restarts the count.
+const int maxRateLimitRetries = 5;
 
 /// The first wait of a hintless replay backoff, doubled per consecutive answered
 /// failure up to [maxRetryAfterMs] — the reference's `BASE_REPLAY_RETRY_DELAY_MS`.

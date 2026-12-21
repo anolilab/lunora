@@ -36,6 +36,12 @@ const val OFFLINE_WRITE_UNENCODABLE: String = "OFFLINE_WRITE_UNENCODABLE"
  */
 const val OFFLINE_WRITE_UNDECODABLE: String = "OFFLINE_WRITE_UNDECODABLE"
 
+/**
+ * A persisted write was stamped under another version than the client's, so it was
+ * purged rather than replayed against a schema it was not written for.
+ */
+const val OFFLINE_VERSION_STALE: String = "OFFLINE_VERSION_STALE"
+
 /** The client was closed while the write was still queued. */
 const val CLIENT_CLOSED: String = "CLIENT_CLOSED"
 
@@ -444,8 +450,9 @@ class OfflineQueue(
      *
      * Returns the distinct shard keys of the records that SURVIVED — so the caller
      * can open exactly those sockets to trigger a flush — alongside every record
-     * this restore let go of: what the capacity cap evicted, and what would not
-     * decode. A no-op with no adapter configured.
+     * this restore let go of: a record stamped under another version (purged,
+     * [OFFLINE_VERSION_STALE]), what would not decode, and what the capacity cap
+     * evicted. A no-op with no adapter configured.
      *
      * Restored records are placed AHEAD of whatever is already queued. Hydration
      * runs after construction (a durable load takes time), so a write submitted
@@ -458,7 +465,7 @@ class OfflineQueue(
         val store = persistence ?: return Hydrated(emptyList(), emptyList())
         val seen = items.mapTo(mutableSetOf()) { it.id }
         val restored = mutableListOf<QueuedMutation>()
-        val undecodable = mutableListOf<Discarded>()
+        val dropped = mutableListOf<Discarded>()
 
         for (record in store.load()) {
             val id = record["id"] as? String ?: ""
@@ -467,6 +474,15 @@ class OfflineQueue(
 
             if (isStaleVersion(version, record["version"] as? String)) {
                 persist("remove", id) { store.remove(id) }
+                // Reported, not just purged: the user's queued edit is gone and only the app can
+                // tell them. `seen` already holds the id, so a duplicate record reports once.
+                dropped.add(
+                    Discarded(
+                        QueuedMutation(id, record["functionPath"] as? String ?: "", WireValue.Obj(emptyList()), record["shardKey"] as? String),
+                        OFFLINE_VERSION_STALE,
+                        "offline write dropped: it was persisted under a different version",
+                    ),
+                )
 
                 continue
             }
@@ -479,7 +495,7 @@ class OfflineQueue(
                 // replay, and failing the hydrate over one of them strands every
                 // OTHER durable write in the store.
                 persist("remove", id) { store.remove(id) }
-                undecodable.add(
+                dropped.add(
                     Discarded(
                         QueuedMutation(id, record["functionPath"] as? String ?: "", WireValue.Obj(emptyList()), record["shardKey"] as? String),
                         OFFLINE_WRITE_UNDECODABLE,
@@ -493,7 +509,7 @@ class OfflineQueue(
 
         // A store holding more than maxItems (the cap was lowered between
         // sessions, or writes piled up across restarts) must not bypass it.
-        val evicted = undecodable + evictOverflow()
+        val evicted = dropped + evictOverflow()
 
         notifySize()
 

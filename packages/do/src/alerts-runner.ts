@@ -41,8 +41,9 @@ const ALERTS_DELIVERY_BUDGET_MS = 10_000;
 /**
  * Longest one send may take before it counts as a failed attempt (retried with the outbox backoff). It matches
  * the notify layer's default request timeout: a shorter one would cut off a sink that answers in 3 to 5 s, which
- * notify accepts, and the abandoned request would still land, so the retry would send the alert again. Its job is
- * to bound a sink when the app has raised that timeout.
+ * notify accepts, and that alert would then be sent again by the retry. Its job is to bound a sink when the app
+ * has raised that timeout. A send that runs out of it has its request aborted, so a sink still working on it
+ * is not handed the alert a second time by the retry; one that had already received it can still deliver both.
  */
 const ALERTS_SEND_TIMEOUT_MS = 5000;
 
@@ -73,12 +74,13 @@ interface AlertNotifyReceipt {
 
 /** The slice of `ctx.notify` the tier sends through. */
 interface AlertNotifyLike {
-    chat: (payload: { plainText?: boolean; provider?: AlertChatProvider; text: string; to?: string }) => Promise<AlertNotifyReceipt>;
+    chat: (payload: { plainText?: boolean; provider?: AlertChatProvider; signal?: AbortSignal; text: string; to?: string }) => Promise<AlertNotifyReceipt>;
     webhook: (payload: {
         body: unknown;
         headers?: Record<string, string>;
         method?: string;
         omitDefaultHeaders?: boolean;
+        signal?: AbortSignal;
         url?: string;
     }) => Promise<AlertNotifyReceipt>;
 }
@@ -103,11 +105,16 @@ interface AlertsRunnerHost {
     startTimer: (ms: number, onTimeout: () => void) => () => void;
 }
 
-/** Settle with `work`, or reject once `ms` have passed. The abandoned work runs on; its late failure is no one's to report. */
-const withTimeout = async <Result>(host: AlertsRunnerHost, work: Promise<Result>, ms: number, what: string): Promise<Result> => {
+/**
+ * Settle with `work`, or reject once `ms` have passed and run `onTimeout`, which is where the caller cancels the request: a
+ * request left running could land after the retry has sent the alert again, and a chat sink has no
+ * idempotency key to tell the two apart. Work that ignores the cancel runs on; its late failure is no one's to report.
+ */
+const withTimeout = async <Result>(host: AlertsRunnerHost, work: Promise<Result>, ms: number, what: string, onTimeout: () => void): Promise<Result> => {
     let cancel: () => void = () => {};
     const timedOut = new Promise<never>((_resolve, reject) => {
         cancel = host.startTimer(ms, () => {
+            onTimeout();
             reject(new Error(`${what} timed out after ${String(ms)} ms`));
         });
     });
@@ -148,12 +155,20 @@ const withoutRoute = (firing: AlertFiring): Omit<AlertFiring, "channels"> =>
     Object.fromEntries(Object.entries(firing).filter(([key]) => key !== "channels")) as Omit<AlertFiring, "channels">;
 
 /** One send through a channel; a refused receipt becomes a thrown error so the outbox retries it. Only a webhook carries the key, so only it computes one. */
-const sendThrough = async (notify: AlertNotifyLike, channel: AlertChannel, firing: AlertFiring, channelName: string, shard: string): Promise<void> => {
+const sendThrough = async (
+    notify: AlertNotifyLike,
+    channel: AlertChannel,
+    firing: AlertFiring,
+    channelName: string,
+    shard: string,
+    signal: AbortSignal,
+): Promise<void> => {
     const receipt =
         channel.kind === "chat"
             ? await notify.chat({
                   // Alert text is written by the framework from error messages: never let a service parse it as markup.
                   plainText: true,
+                  signal,
                   text: clipChatText(`[${firing.severity}] ${firing.title}\n${firing.detail}`),
                   ...(channel.provider === undefined ? {} : { provider: channel.provider }),
                   ...(channel.to === undefined ? {} : { to: channel.to }),
@@ -163,6 +178,7 @@ const sendThrough = async (notify: AlertNotifyLike, channel: AlertChannel, firin
                   headers: { "idempotency-key": keyFor(shard, firing, channelName) },
                   // The firing is the body: a notify default of GET or HEAD would drop it and still answer success.
                   method: "POST",
+                  signal,
                   // The notify config's default headers are the credentials for its own default destination. A url the alert
                   // declares is a different recipient, so it gets only what the alert itself sets.
                   ...(channel.url === undefined ? {} : { omitDefaultHeaders: true, url: channel.url }),
@@ -486,8 +502,13 @@ class AlertsRunner {
 
         const outcomes = await Promise.all(
             targets.map(async ({ channel, name }) => {
+                // One per send: aborting it cancels only the request that ran out of time, never a sibling channel's.
+                const cancel = new AbortController();
+
                 try {
-                    await withTimeout(this.host, sendThrough(notify, channel, firing, name, shard), ALERTS_SEND_TIMEOUT_MS, "the send");
+                    await withTimeout(this.host, sendThrough(notify, channel, firing, name, shard, cancel.signal), ALERTS_SEND_TIMEOUT_MS, "the send", () => {
+                        cancel.abort();
+                    });
 
                     return undefined;
                 } catch (error) {

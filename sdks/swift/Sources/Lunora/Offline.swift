@@ -19,6 +19,9 @@ public enum LunoraOfflineCode {
     /// A restored record's args are not readable as wire values — the store was
     /// corrupted, or written by an incompatible build.
     public static let writeUndecodable = "OFFLINE_WRITE_UNDECODABLE"
+    /// A persisted write was stamped under another version than the client's, so it
+    /// was purged rather than replayed against a schema it was not written for.
+    public static let versionStale = "OFFLINE_VERSION_STALE"
     /// The client was closed while the write was still queued.
     public static let clientClosed = "CLIENT_CLOSED"
 
@@ -411,7 +414,9 @@ public final class LunoraOfflineQueue {
     ///
     /// Returns the distinct shard keys of the records that SURVIVED — so the
     /// caller can open exactly those sockets to trigger a flush — alongside
-    /// whatever the capacity cap evicted. A no-op with no adapter configured.
+    /// whatever the queue let go of: a record stamped under another version (purged,
+    /// `OFFLINE_VERSION_STALE`), one that no longer decodes, and what the capacity cap
+    /// evicted. A no-op with no adapter configured.
     ///
     /// Restored records are placed AHEAD of whatever is already queued. Hydration
     /// runs after construction (a durable load takes time), so a write submitted
@@ -425,7 +430,7 @@ public final class LunoraOfflineQueue {
         let persisted = try persistence.load()
         var seen = Set(entries.map(\.id))
         var restored: [LunoraQueuedMutation] = []
-        var undecodable: [LunoraDiscarded] = []
+        var dropped: [LunoraDiscarded] = []
 
         for record in persisted {
             let id = record["id"] as? String ?? ""
@@ -436,6 +441,20 @@ public final class LunoraOfflineQueue {
 
             if lunoraIsStaleVersion(version, record["version"] as? String) {
                 persist("remove", id) { try persistence.remove(id) }
+                // Reported, not just purged: the user's queued edit is gone and only the app can
+                // tell them. `seen` already holds the id, so a duplicate record reports once.
+                dropped.append(
+                    LunoraDiscarded(
+                        entry: LunoraQueuedMutation(
+                            id: id,
+                            functionPath: record["functionPath"] as? String ?? "",
+                            args: nil,
+                            shardKey: record["shardKey"] as? String
+                        ),
+                        code: LunoraOfflineCode.versionStale,
+                        message: "offline write dropped: it was persisted under a different version"
+                    )
+                )
 
                 continue
             }
@@ -448,7 +467,7 @@ public final class LunoraOfflineQueue {
                 // sending it with an empty argument object would commit a
                 // different write than the one the caller made.
                 persist("remove", id) { try persistence.remove(id) }
-                undecodable.append(
+                dropped.append(
                     LunoraDiscarded(
                         entry: LunoraQueuedMutation(
                             id: id,
@@ -469,7 +488,7 @@ public final class LunoraOfflineQueue {
 
         // A store holding more than `maxItems` (the cap was lowered between
         // sessions, or writes piled up across restarts) must not bypass it.
-        let evicted = undecodable + evictOverflow()
+        let evicted = dropped + evictOverflow()
 
         notifySize()
 

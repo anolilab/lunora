@@ -7,8 +7,9 @@
  *
  * Only declared renames are acted on, and each is idempotent: the old name gone and the new one present means it already
  * happened (another isolate, a hand-applied migration file, an earlier boot), so a hint left in the schema is inert. Both
- * names present is refused, never merged, and so is an engine that cannot rename in place; neither falls back to a drop
- * and an add.
+ * names present is resolved only when one side holds no rows (the empty one is what an isolate of the other release
+ * created, and dropping it loses nothing); two populated tables are refused, never merged, and so is an engine that
+ * cannot rename in place. Neither falls back to a drop and an add of data.
  */
 
 import { LunoraError } from "@lunora/errors";
@@ -109,10 +110,37 @@ const dropStrandedIndexes = async (exec: SqlCtxExec, dialect: SqlDialect, source
     }
 };
 
-/** Carry a renamed Postgres or MySQL table's indexes to their new names; an index that was never there has nothing to rename. */
+/** The index names `tableName` holds, as the catalog spells them. Postgres and MySQL only. */
+const heldIndexNames = async (exec: SqlCtxExec, dialect: SqlDialect, tableName: string): Promise<string[]> => {
+    const rows = await queryAll(
+        exec,
+        dialect,
+        dialect.name === "postgres"
+            ? sql`SELECT indexname AS name FROM pg_indexes WHERE schemaname = current_schema() AND tablename = ${tableName}`
+            : sql`SELECT DISTINCT index_name AS name FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = ${tableName}`,
+    );
+
+    return rows.map((row) => String(row["name"]));
+};
+
+/**
+ * Carry a renamed Postgres or MySQL table's indexes to their new names. Idempotent, so it runs on every pass that finds the
+ * table under its new name, not only in the one that renamed it: a pass that died between the `ALTER TABLE` and these
+ * renames leaves old-named indexes that nothing else would ever pick up. An index that is already under its new name, or
+ * was never there, is left alone, and the provisioner creates whichever is missing.
+ */
 const renameIndexes = async (exec: SqlCtxExec, dialect: SqlDialect, source: string, tableName: string, definition: TableDefinition): Promise<void> => {
+    // MySQL resolves index names case-insensitively, Postgres exactly.
+    const spelled = (name: string): string => (dialect.name === "mysql" ? foldIdentifier(name) : name);
+    const present = await heldIndexNames(exec, dialect, tableName);
+    const held = new Set(present.map((name) => spelled(name)));
+
     for (const spec of globalTableIndexSpecs(tableName, definition, dialect)) {
         const oldName = `${source}${spec.name.slice(tableName.length)}`;
+
+        if (!held.has(spelled(oldName)) || held.has(spelled(spec.name))) {
+            continue;
+        }
 
         if (dialect.name === "postgres") {
             // eslint-disable-next-line no-await-in-loop -- DDL runs sequentially on the single shared connection.
@@ -126,25 +154,70 @@ const renameIndexes = async (exec: SqlCtxExec, dialect: SqlDialect, source: stri
                     sql`ALTER TABLE ${sql.identifier(tableName)} RENAME INDEX ${sql.identifier(oldName)} TO ${sql.identifier(spec.name)}`,
                 );
             } catch {
-                // The provisioner creates the missing one.
+                // MySQL before 8.0 has no `RENAME INDEX`; the provisioner creates the missing one.
             }
         }
     }
 };
 
+/** Whether `tableName` holds at least one row. Soft-deleted rows count: they are data. */
+const hasRows = async (exec: SqlCtxExec, dialect: SqlDialect, tableName: string): Promise<boolean> => {
+    const rows = await queryAll(exec, dialect, sql`SELECT 1 AS present FROM ${sql.identifier(tableName)} LIMIT 1`);
+
+    return rows.length > 0;
+};
+
+/**
+ * Drop a table the caller has just found empty, with the ledger rows that vouch for its indexes (SQLite keeps them in a
+ * ledger of its own). A drop the database refuses (another table's foreign key points at it) is reported as the refusal
+ * of the rename, naming both tables, since nothing was changed.
+ */
+const dropEmptyTable = async (exec: SqlCtxExec, dialect: SqlDialect, tableName: string, source: string, target: string): Promise<void> => {
+    try {
+        await queryRun(exec, dialect, sql`DROP TABLE ${sql.identifier(tableName)}`);
+    } catch (error) {
+        const cause = error instanceof Error ? error.message : String(error);
+
+        refuse(
+            `table "${target}" is declared .renamedFrom("${source}"), the database holds both and "${tableName}" is empty, but it could not be dropped (${cause}). Drop "${tableName}" yourself, or move "${source}"'s rows by hand.`,
+        );
+    }
+
+    if (dialect.name === "sqlite" && (await tableExists(exec, dialect, INDEX_LEDGER_TABLE))) {
+        await queryRun(exec, dialect, sql`DELETE FROM ${sql.identifier(INDEX_LEDGER_TABLE)} WHERE "table_name" = ${tableName} COLLATE NOCASE`);
+    }
+};
+
 const renameTable = async (exec: SqlCtxExec, dialect: SqlDialect, source: string, tableName: string, definition: TableDefinition): Promise<void> => {
     if (!(await tableExists(exec, dialect, source))) {
-        if (dialect.name === "sqlite" && (await tableExists(exec, dialect, tableName))) {
-            await dropStrandedIndexes(exec, dialect, source, tableName, definition);
+        if (await tableExists(exec, dialect, tableName)) {
+            await (dialect.name === "sqlite"
+                ? dropStrandedIndexes(exec, dialect, source, tableName, definition)
+                : renameIndexes(exec, dialect, source, tableName, definition));
         }
 
         return;
     }
 
     if (await tableExists(exec, dialect, tableName)) {
-        refuse(
-            `table "${tableName}" is declared .renamedFrom("${source}"), but the database holds both "${source}" and "${tableName}" — renaming would overwrite one of them. Move or drop "${tableName}" first.`,
-        );
+        // A pass of the other release (a worker not yet rolled over, or one rolled back) creates the name it knows, empty, beside
+        // the one that holds the data. That is not a conflict: the empty side has nothing to lose. Only two populated tables are.
+        const [sourceHasRows, targetHasRows] = [await hasRows(exec, dialect, source), await hasRows(exec, dialect, tableName)];
+
+        if (sourceHasRows && targetHasRows) {
+            refuse(
+                `table "${tableName}" is declared .renamedFrom("${source}"), but the database holds both "${source}" and "${tableName}" and both have rows — renaming would overwrite one of them. Move or drop one of them first.`,
+            );
+        }
+
+        if (!sourceHasRows) {
+            // The new name wins when both are empty, and when the old one is: it is the table this release provisions.
+            await dropEmptyTable(exec, dialect, source, source, tableName);
+
+            return;
+        }
+
+        await dropEmptyTable(exec, dialect, tableName, source, tableName);
     }
 
     await renameStatement(
@@ -160,8 +233,47 @@ const renameTable = async (exec: SqlCtxExec, dialect: SqlDialect, source: string
         : renameIndexes(exec, dialect, source, tableName, definition));
 };
 
+/**
+ * A MySQL column renamed only in case (`Title` to `title`). MySQL resolves column names case-insensitively, so the probes
+ * below would find the "other" name present whichever spelling the table holds, and refuse the rename as a conflict with
+ * itself. The catalog keeps the spelling, so it is what says whether the rename is still to do.
+ */
+const renameCaseOnlyColumn = async (exec: SqlCtxExec, dialect: SqlDialect, tableName: string, column: string, source: string): Promise<void> => {
+    const stored = async (): Promise<boolean> => {
+        const rows = await queryAll(
+            exec,
+            dialect,
+            sql`SELECT column_name AS name FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ${tableName}`,
+        );
+
+        return rows.some((row) => String(row["name"]) === source);
+    };
+
+    if (!(await stored())) {
+        return;
+    }
+
+    await renameStatement(
+        exec,
+        dialect,
+        sql`ALTER TABLE ${sql.identifier(tableName)} RENAME COLUMN ${sql.identifier(source)} TO ${sql.identifier(column)}`,
+        async () => !(await stored()),
+        `column "${tableName}.${source}" to "${column}"`,
+    );
+};
+
 const renameColumn = async (exec: SqlCtxExec, dialect: SqlDialect, tableName: string, column: string, source: string): Promise<void> => {
-    if (!(await tableExists(exec, dialect, tableName)) || !(await probeColumns(exec, dialect, tableName, [source]))) {
+    if (!(await tableExists(exec, dialect, tableName))) {
+        return;
+    }
+
+    if (dialect.name === "mysql" && foldIdentifier(column) === foldIdentifier(source)) {
+        await renameCaseOnlyColumn(exec, dialect, tableName, column, source);
+
+        return;
+    }
+
+    if (!(await probeColumns(exec, dialect, tableName, [source]))) {
         return;
     }
 

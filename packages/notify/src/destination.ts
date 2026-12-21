@@ -208,6 +208,13 @@ interface GuardedRequest {
     headers: Record<string, string>;
     method: string;
     policy?: DestinationPolicy;
+
+    /**
+     * Cancels the request when it aborts. A caller that gives up on a send (a delivery loop with its own time limit) sets it so the
+     * request cannot land after the caller already treated it as failed and sent the message again. An abort is the caller's
+     * decision, so it fails as `rejected`: the retry middleware does not repeat it and the circuit does not count it.
+     */
+    signal?: AbortSignal;
     url: string;
 }
 
@@ -235,6 +242,33 @@ const settle = (response: Response, body: string, host: string, onFailure?: (res
     );
 };
 
+const cancelledByCaller = (): DestinationError =>
+    new DestinationError("rejected", "@lunora/notify: the request to the destination was cancelled by the caller");
+
+/**
+ * The destination guard, except that a send the caller already gave up on reads as cancelled. The validation can
+ * fail on its own (its lookup is a network call), and that failure is not a verdict on the destination: reported as an
+ * outage it would be retried and would count against the destination's circuit.
+ */
+const assertUnlessCancelled = async (request: GuardedRequest, policy: DestinationPolicy): Promise<URL> => {
+    // A function, so the check in the `catch` is not narrowed by the one before the `try`: the signal can abort during the lookup.
+    const callerAborted = (): boolean => request.signal?.aborted === true;
+
+    if (callerAborted()) {
+        throw cancelledByCaller();
+    }
+
+    try {
+        return await assertDestination(request.url, policy);
+    } catch (error) {
+        if (callerAborted() && error instanceof DestinationError && error.reason === "unavailable") {
+            throw cancelledByCaller();
+        }
+
+        throw error;
+    }
+};
+
 /**
  * One HTTP request through {@link assertDestination}, with redirects refused, the time bounded, and the
  * response read only up to a cap.
@@ -247,7 +281,10 @@ const settle = (response: Response, body: string, host: string, onFailure?: (res
  */
 const guardedRequest = async (request: GuardedRequest, onFailure?: (response: GuardedResponse) => DestinationError | undefined): Promise<GuardedResponse> => {
     const policy = request.policy ?? {};
-    const url = await assertDestination(request.url, policy);
+    const cancelled = cancelledByCaller;
+    // A function, so the checks below are not narrowed by the first one: the signal can abort during the request.
+    const callerAborted = (): boolean => request.signal?.aborted === true;
+    const url = await assertUnlessCancelled(request, policy);
     const host = normalizeHost(url.hostname);
 
     let headers: Headers;
@@ -259,7 +296,11 @@ const guardedRequest = async (request: GuardedRequest, onFailure?: (response: Gu
         throw new DestinationError("rejected", `@lunora/notify: the request headers for destination host "${host}" are not valid`);
     }
 
-    const deadline = abortDeadline(undefined, policy.timeoutMs ?? DEFAULT_TIMEOUT_MS, () => new DOMException("timed out", "TimeoutError"));
+    if (callerAborted()) {
+        throw cancelled();
+    }
+
+    const deadline = abortDeadline(request.signal, policy.timeoutMs ?? DEFAULT_TIMEOUT_MS, () => new DOMException("timed out", "TimeoutError"));
 
     try {
         let response: Response;
@@ -273,6 +314,10 @@ const guardedRequest = async (request: GuardedRequest, onFailure?: (response: Gu
                 signal: deadline.signal,
             });
         } catch (error) {
+            if (callerAborted()) {
+                throw cancelled();
+            }
+
             // The cause is not forwarded: a fetch error can quote the URL, which is a credential.
             const timedOut = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
 
@@ -286,6 +331,10 @@ const guardedRequest = async (request: GuardedRequest, onFailure?: (response: Gu
         } catch {
             // The status is already known. A 2xx whose body was cut off was still accepted, and failing it here would
             // make the retry middleware send the same message again; a failure status is classified as usual.
+            // A failure status read short because the caller gave up is the caller's decision, not the destination's outage.
+            if (callerAborted() && (response.status < 200 || response.status >= 300)) {
+                throw cancelled();
+            }
         }
 
         return settle(response, body, host, onFailure);

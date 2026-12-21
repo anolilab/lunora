@@ -51,6 +51,7 @@ final class OptimisticOfflineTest {
         typedArgsSurviveASerialisingStore();
         undecodablePersistedRecordSettlesRejected();
         offlineQueueHydrateOverflowSettlesDiscarded();
+        offlineQueueHydrateStaleSettlesDiscarded();
         batchRefusedForSizeIsSplitAndRetried();
         loneWriteSurvivesAnEnvelopeLess502();
         rateLimitedReplayRequeuesAndDefersTheNextFlush();
@@ -1256,7 +1257,17 @@ final class OptimisticOfflineTest {
         OfflineQueue.Hydrated hydrated = queue.hydrate();
         List<String> shardKeys = hydrated.shardKeys();
 
-        check(hydrated.evicted().isEmpty(), "nothing exceeded the default capacity");
+        // The stale write is purged AND returned, once although the store holds it twice.
+        check(
+                hydrated.evicted().stream()
+                        .map(item -> item.entry().id)
+                        .toList()
+                        .equals(strings(testCase.get("discardedStale"))),
+                "the stale-version write is returned as a discard, once");
+        check(
+                hydrated.evicted().stream()
+                        .allMatch(item -> item.code().equals(testCase.get("settledCode"))),
+                "carrying the stale-version code");
 
         // The durable store's order is authoritative: a prior-session write is always older, so
         // replaying the boot-time write first would let last-writer-wins clobber newer data.
@@ -1634,6 +1645,47 @@ final class OptimisticOfflineTest {
         check(
                 store.removed.equals(strings(overflow.get("evicted"))),
                 "the evicted write is un-persisted");
+    }
+
+    /**
+     * A restored write dropped for a stale version still reports, through the client-level
+     * observer, once, as a rejection with no live awaiter. Driven through {@link
+     * Client#hydrateOfflineQueue} for the reason the overflow case above is.
+     */
+    private static void offlineQueueHydrateStaleSettlesDiscarded() throws IOException {
+        covers("offline_queue_hydrate_stale_settles_discarded");
+
+        Map<String, Object> stale = scenario("offlineQueue", "hydrate");
+        MemoryStore store = new MemoryStore(persistedRecords(stale));
+        List<MutationSettled> settled = new ArrayList<>();
+        Client client =
+                new Client(
+                        "https://app.example",
+                        (url, headers, body) -> new Response(200, "{\"result\":null}"));
+
+        client.offlineQueue(
+                new OfflineQueue().persistence(store).version((String) stale.get("version")));
+        client.onMutationSettled(settled::add);
+        client.hydrateOfflineQueue();
+
+        List<String> reported = new ArrayList<>();
+
+        for (MutationSettled event : settled) {
+            reported.add(event.mutationId());
+        }
+
+        check(
+                reported.equals(strings(stale.get("settledFromClient"))),
+                "the stale write reaches the client-level settled observer, once");
+        check(
+                settled.get(0).status() == MutationStatus.REJECTED
+                        && settled.get(0).error() instanceof OfflineException coded
+                        && coded.code.equals(stale.get("settledCode")),
+                "as a rejection carrying the stale-version code");
+        check(
+                settled.get(0).hadAwaiter() == Boolean.TRUE.equals(stale.get("settledHadAwaiter")),
+                "stamped as having no live awaiter");
+        check(store.removed.equals(strings(stale.get("purged"))), "and it is purged");
     }
 
     /**

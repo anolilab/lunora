@@ -231,6 +231,40 @@ describe("subscribe-frame rate limit", () => {
         expect(refusals(ws).every((frame) => frame.error?.code === "TOO_MANY_REQUESTS")).toBe(true);
     });
 
+    // What a client builds its retry on: the same refusal, with the hint and the frame's own id, whichever metered frame met it.
+    it.each([
+        ["subscribe", { id: "sub_x", query: { table: "tasks" }, type: "subscribe" }],
+        ["shape_subscribe", { id: "shape_x", shape: { name: "tasks" }, type: "shape_subscribe" }],
+        ["stream", { id: "stream_x", query: { functionPath: "tasks:feed" }, type: "stream" }],
+        ["connect", { id: "connect", type: "connect" }],
+    ] as const)("answers a refused %s with the frame's id and the retry hint, on one error frame", async (_type, frame) => {
+        expect.assertions(3);
+
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(1_700_000_000_000);
+
+        const ws = makeSocket();
+        const shard = makeShard([ws]);
+
+        for (let index = 0; index < BURST; index += 1) {
+            // eslint-disable-next-line no-await-in-loop -- frames arrive in order on one socket
+            await subscribe(shard, ws, "same");
+        }
+
+        ws.frames.length = 0;
+        await send(shard, ws, frame);
+
+        // One frame, no ack and no identity beside it: the refusal is the whole answer.
+        expect(ws.frames).toHaveLength(1);
+        expect(ws.frames[0]).toMatchObject({
+            code: "TOO_MANY_REQUESTS",
+            error: { code: "TOO_MANY_REQUESTS", retryAfterMs: RETRY_AFTER_MS },
+            id: frame.id,
+            type: "error",
+        });
+        expect(new Set(Object.keys(ws.frames[0] ?? {}))).toStrictEqual(new Set(["code", "error", "id", "type"]));
+    });
+
     it("refuses a repeated connect past the budget without sending the identity frame", async () => {
         expect.assertions(3);
 

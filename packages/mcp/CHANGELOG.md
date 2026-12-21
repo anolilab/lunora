@@ -1,3 +1,7 @@
+## @lunora/mcp [1.0.0-alpha.306](https://github.com/anolilab/lunora/compare/@lunora/mcp@1.0.0-alpha.305...@lunora/mcp@1.0.0-alpha.306) (2026-12-21)
+
+- fix(alerts): cancel a timed-out send and report a delivery as one state (#2016)
+
 ## @lunora/mcp [1.0.0-alpha.305](https://github.com/anolilab/lunora/compare/@lunora/mcp@1.0.0-alpha.304...@lunora/mcp@1.0.0-alpha.305) (2026-12-21)
 
 - fix(mcp): load the client when a request needs it, not at Worker startup (#2024)

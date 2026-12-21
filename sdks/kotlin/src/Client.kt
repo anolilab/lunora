@@ -44,6 +44,13 @@ const val RESUBSCRIBE_CONCURRENCY: Int = 3
  */
 const val RESUBSCRIBE_ACK_TIMEOUT_NANOS: Long = 10_000_000_000L
 
+/**
+ * How many times in a row a subscribe refused for sending frames too fast is re-sent at the
+ * server's hint before the refusal stays reported and nothing more is sent. Any answer to the id
+ * restarts the count.
+ */
+const val MAX_RATE_LIMIT_RETRIES: Int = 5
+
 /** The close code the server sends when the session credential has expired (protocol §5.2). */
 private const val CLOSE_TOKEN_EXPIRED: Int = 4001
 
@@ -260,9 +267,16 @@ class Client(
 
     /**
      * The `System.nanoTime()` deadline of the one re-subscribe a retry hint asked for, per query
-     * subscription id. Guarded by [lock].
+     * or shape id. Guarded by [lock].
      */
     private val pendingRetries = HashMap<String, Long>()
+
+    /**
+     * Consecutive `TOO_MANY_REQUESTS` refusals per subscription or shape id, which bounds
+     * [pendingRetries]. Any answer to the id, an unsubscribe, a re-attach or a close restarts it.
+     * Guarded by [lock].
+     */
+    private val rateLimitAttempts = HashMap<String, Int>()
 
     /**
      * Query subscription ids a reconnect has yet to re-send, in subscribe order, and the ones it has
@@ -701,6 +715,7 @@ class Client(
         val (generation, credential, provider) = synchronized(lock) {
             send = null
             pendingRetries.clear()
+            rateLimitAttempts.clear()
             clearResubscribes()
             discardHeldRuns()
             // The rejoins below hear this socket's own verdicts.
@@ -768,6 +783,7 @@ class Client(
             send = null
             attachGeneration++
             pendingRetries.clear()
+            rateLimitAttempts.clear()
             clearResubscribes()
             discardHeldRuns()
             whisperRefusals.clear()
@@ -1100,6 +1116,7 @@ class Client(
             closed = true
             send = null
             pendingRetries.clear()
+            rateLimitAttempts.clear()
             clearResubscribes()
             offlineQueue.clear() to streams.toList()
         }
@@ -1268,6 +1285,7 @@ class Client(
             val (current, generation, released) = synchronized(lock) {
                 subscriptions.remove(id)
                 pendingRetries.remove(id)
+                rateLimitAttempts.remove(id)
 
                 // Its frame will never be answered now, so the slot it holds goes to the next one.
                 Triple(send, attachGeneration, releaseResubscribeSlot(id))
@@ -1398,6 +1416,8 @@ class Client(
         return {
             val current = synchronized(lock) {
                 shapes.remove(id)
+                pendingRetries.remove(id)
+                rateLimitAttempts.remove(id)
                 send
             }
 
@@ -1571,8 +1591,8 @@ class Client(
     }
 
     /**
-     * Re-subscribes every query whose retry hint has come due at [nowNanos], a `System.nanoTime()`
-     * reading, and returns how many frames it sent. Nothing is sent, and nothing is dropped, while
+     * Re-subscribes every query (cold) and shape (from its checkpoint) whose retry hint has come due
+     * at [nowNanos], a `System.nanoTime()` reading, and returns how many frames it sent. Nothing is sent, and nothing is dropped, while
      * no socket is attached. The caller arms its own timer for [nextSubscriptionRetryAtNanos].
      * A sender that throws stops the batch and the retries not yet written stay due; an attach,
      * detach or close while the batch is sent stops it too.
@@ -1596,7 +1616,16 @@ class Client(
 
                 pending.remove()
 
-                val subscription = subscriptions[retry.key] ?: continue
+                val subscription = subscriptions[retry.key]
+
+                if (subscription == null) {
+                    // A shape view resumes from its checkpoint, as a reconnect's resend does.
+                    shapes[retry.key]?.let { shape ->
+                        frames.add(retry.key to buildShapeSubscribeFrame(retry.key, shape.name, shape.args, shape.checkpoint, shape.epoch))
+                    }
+
+                    continue
+                }
 
                 subscription.cursor = null
                 subscription.epoch = null
@@ -1609,7 +1638,10 @@ class Client(
         var sent = 0
 
         for ((index, retry) in frames.withIndex()) {
-            val (current, registered) = synchronized(lock) { (attachGeneration == generation && !closed) to subscriptions.containsKey(retry.first) }
+            val (current, registered) = synchronized(lock) {
+                (attachGeneration == generation && !closed) to
+                    (subscriptions.containsKey(retry.first) || shapes.containsKey(retry.first))
+            }
 
             if (!current) break
             if (!registered) continue
@@ -1623,7 +1655,7 @@ class Client(
                 synchronized(lock) {
                     if (attachGeneration == generation && !closed) {
                         for ((id, _) in frames.subList(index, frames.size)) {
-                            if (subscriptions.containsKey(id)) pendingRetries.putIfAbsent(id, nowNanos)
+                            if (subscriptions.containsKey(id) || shapes.containsKey(id)) pendingRetries.putIfAbsent(id, nowNanos)
                         }
                     }
                 }
@@ -1797,7 +1829,10 @@ class Client(
         // `delta`, `resume` or `settled` cancels it only once applied, below: one that cannot be
         // applied answers nothing, and the retry's snapshot is what unfreezes the subscription.
         if (kind == "ack") {
-            synchronized(lock) { pendingRetries.remove(id) }
+            synchronized(lock) {
+                pendingRetries.remove(id)
+                rateLimitAttempts.remove(id)
+            }
         }
 
         // Each branch resolves the subscription UNDER the lock and hands the
@@ -1895,6 +1930,7 @@ class Client(
                         // must leave the resume cursor where it was, and `poisoned` keeps later frames
                         // from moving it, so a reconnect replays the dropped change.
                         pendingRetries.remove(id)
+                        rateLimitAttempts.remove(id)
                         advance(entry, frame)
                         // `cursor` is OPTIONAL on data/delta frames, and a frame
                         // that omits it — or sends an explicit null — must LEAVE
@@ -1939,6 +1975,7 @@ class Client(
 
                         entry.heldRun = null
                         pendingRetries.remove(id)
+                        rateLimitAttempts.remove(id)
 
                         advance(entry, frame)
                         // A resume/settled frame advances the cursor without a
@@ -1985,13 +2022,21 @@ class Client(
                 val (handlers, refused) = synchronized(lock) {
                     refusedUnder = attachGeneration
 
-                    // Only a query subscription is re-run at the hint. A hint-less error ends
-                    // it, so an earlier hint's retry for it is dropped too.
-                    if (subscriptions.containsKey(id)) {
-                        // A late frame from a detached or closed socket must not arm a retry no sender can fire.
-                        if (delay == null) {
+                    // A hint re-sends a query (cold) or a shape (from its checkpoint) once. A hint-less
+                    // error ends the subscription, so an earlier hint's retry for it is dropped too. A
+                    // refusal for sending frames too fast is re-sent a bounded number of times in a
+                    // row, then stays reported.
+                    if (subscriptions.containsKey(id) || shapes.containsKey(id)) {
+                        val exhausted = delay != null && error.code == "TOO_MANY_REQUESTS" &&
+                            rateLimitAttempts.merge(id, 1, Int::plus)!! > MAX_RATE_LIMIT_RETRIES
+
+                        if (exhausted) {
                             pendingRetries.remove(id)
+                        } else if (delay == null) {
+                            pendingRetries.remove(id)
+                            rateLimitAttempts.remove(id)
                         } else if (send != null) {
+                            // A late frame from a detached or closed socket must not arm a retry no sender can fire.
                             pendingRetries[id] = System.nanoTime() + delay
                         }
                     }

@@ -1,3 +1,7 @@
+## @lunora/do [1.0.0-alpha.336](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.335...@lunora/do@1.0.0-alpha.336) (2026-12-21)
+
+- fix(alerts): cancel a timed-out send and report a delivery as one state (#2016)
+
 ## @lunora/do [1.0.0-alpha.335](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.334...@lunora/do@1.0.0-alpha.335) (2026-12-21)
 
 - fix(shard-engine): stop declared renames splitting data, hiding rolled-back rows, or breaking replay (#2010)

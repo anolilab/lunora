@@ -1684,5 +1684,49 @@
                 "frame": { "id": "sub_1", "type": "error", "error": { "code": "TOKEN_EXPIRED", "message": "token expired", "retryAfterMs": 5000 } }
             }
         ]
+    },
+    "rateLimitRetry": {
+        "$comment": "A subscribe or shape_subscribe the shard refused for sending frames faster than the socket's budget (protocol/README.md 5.1): the frame was not processed, so nothing is registered on the shard, and the answer is an `error` frame carrying the frame's id, code TOO_MANY_REQUESTS and `retryAfterMs` 1000. A client that honours the hint re-sends the SAME subscribe once at the hint (`queryRefusalFrame` -> `queryRetryFrame`, COLD; `shapeRefusalFrame` -> `shapeColdRetryFrame`, or `shapeResumeRetryFrame` once the shape view holds a checkpoint, because a shape retry resumes where the view is). Nothing is sent before the hint has elapsed, and the error still reaches the subscriber's error callback on every refusal. The retries are bounded: after `maxAttempts` refusals in a row at one id, each re-sent at the hint, the next refusal is reported and schedules nothing. Only a TOO_MANY_REQUESTS refusal is counted: a refresh-failure hint (`subscriptionRetry.hintFrame`) schedules a retry however many arrive in a row. Any frame that answers the id (`resetFrames`: a query's `ack`, and a shape's `ack`, which the shard sends after the seed poke once a `shape_subscribe` is accepted) restarts the count, and so does an unsubscribe. `unsubscribe` and `shape_unsubscribe` are never refused, so cancelling a pending retry needs nothing from the server. Setup: `sub_1` subscribes `messages:list` {\"channel\":\"general\"}; `shape_1` subscribes shape `roomMessages` {\"room\":\"general\"} (`shape.shape-subscribe-cold`), and for `shapeResumeRetryFrame` has applied `shape.pokeSequence` first (checkpoint 5, epoch e1).",
+        "maxAttempts": 5,
+        "retryAfterMs": 1000,
+        "queryRefusalFrame": {
+            "id": "sub_1",
+            "type": "error",
+            "error": {
+                "code": "TOO_MANY_REQUESTS",
+                "message": "this socket is sending subscribe frames faster than 50 per second; retry shortly",
+                "retryAfterMs": 1000
+            }
+        },
+        "queryRetryFrame": {
+            "id": "sub_1",
+            "query": { "args": { "channel": "general" }, "functionPath": "messages:list", "table": "messages:list" },
+            "type": "subscribe"
+        },
+        "shapeRefusalFrame": {
+            "id": "shape_1",
+            "type": "error",
+            "error": {
+                "code": "TOO_MANY_REQUESTS",
+                "message": "this socket is sending shape_subscribe frames faster than 50 per second; retry shortly",
+                "retryAfterMs": 1000
+            }
+        },
+        "shapeColdRetryFrame": {
+            "id": "shape_1",
+            "shape": { "name": "roomMessages", "args": { "room": "general" } },
+            "type": "shape_subscribe"
+        },
+        "shapeResumeRetryFrame": {
+            "id": "shape_1",
+            "shape": { "name": "roomMessages", "args": { "room": "general" } },
+            "type": "shape_subscribe",
+            "sinceCheckpoint": 5,
+            "sinceEpoch": "e1"
+        },
+        "resetFrames": [
+            { "name": "ack", "frame": { "id": "sub_1", "type": "ack" } },
+            { "name": "shape-ack", "frame": { "id": "shape_1", "type": "ack" } }
+        ]
     }
 }
