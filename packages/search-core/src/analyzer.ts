@@ -323,11 +323,10 @@ const createSearchAnalyzer = (language: string | undefined): SearchAnalyzer => {
         const folded = foldText(text);
         const expand = HAS_CJK.test(folded);
         const tokens: string[] = [];
-        const runs = TOKEN_RUN_WALK;
 
-        runs.lastIndex = 0;
+        TOKEN_RUN_WALK.lastIndex = 0;
 
-        for (let match = runs.exec(folded); match !== null; match = runs.exec(folded)) {
+        for (let match = TOKEN_RUN_WALK.exec(folded); match !== null; match = TOKEN_RUN_WALK.exec(folded)) {
             for (const token of expand ? expandCjkRuns(match[0]) : [match[0]]) {
                 if (token.length <= MAX_TOKEN_LENGTH && !stopwords.has(token)) {
                     tokens.push(token);

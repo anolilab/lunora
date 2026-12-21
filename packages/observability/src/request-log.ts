@@ -1699,9 +1699,8 @@ const readErrorIssues = (sql: SqlExec, options: ReadIssuesOptions = {}): ErrorIs
         // message, so they stay consistent with `sampleMessage`; the grouping
         // `hash` prefers the write-time value captured from the RAW message
         // (see the docstring above) and only falls back to this recomputation
-        // for a row with no stored fingerprint.
-        // Run only when something reads it: a row with a stored fingerprint already has its hash, so
-        // `culprit`/`title` are needed for the first row of a group and for a newer sample, not for every row.
+        // for a row with no stored fingerprint. It runs only where its result is
+        // read: that row, the first row of a group, and a newer sample.
         let fingerprint: ReturnType<typeof fingerprintError> | undefined;
         const fingerprintOf = (): ReturnType<typeof fingerprintError> => {
             fingerprint ??= fingerprintError({ functionPath: row.function_path, message });
