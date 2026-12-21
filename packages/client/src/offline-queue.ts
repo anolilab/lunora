@@ -2,7 +2,7 @@ import { decodeWire, encodeWire } from "@lunora/wire";
 
 import { randomId } from "../../../shared/uuid";
 import isStaleVersion from "./persisted-version";
-import { isSealedEnvelope, openText, resolveEncryptionKey, sealText } from "./record-cipher";
+import { createRecordOpener, resolveEncryptionKey, sealText } from "./record-cipher";
 import type { OfflineQueueOptions, PersistedMutation, PersistenceAdapter, PersistenceEncryption, PersistenceErrorContext, PersistenceOperation } from "./types";
 
 interface QueuedMutation<T = unknown> {
@@ -709,29 +709,23 @@ class OfflineQueue {
      * configured. The key is asked for once per hydrate, and only when a sealed record needs it.
      */
     private async unseal(persisted: PersistedMutation[]): Promise<{ mutation: PersistedMutation; readable: boolean }[]> {
-        const { encryption } = this;
-        let key: Promise<CryptoKey> | undefined;
+        const opener = this.encryption === undefined ? undefined : createRecordOpener(this.encryption);
 
         return Promise.all(
             persisted.map(async (mutation) => {
                 const { sealed } = mutation;
 
-                if (sealed === undefined && encryption === undefined) {
+                if (sealed === undefined && opener === undefined) {
                     return { mutation, readable: true };
                 }
 
-                if (!encryption || !isSealedEnvelope(sealed)) {
+                if (opener === undefined) {
                     return { mutation, readable: false };
                 }
 
                 try {
-                    key ??= resolveEncryptionKey(encryption);
-
                     // The mirror of `sealMutation`: `args` is decoded from depth 0, as the call wire decodes it.
-                    const { args, ...rest } = JSON.parse(await openText(await key, sealed, "mutation", mutation.id, mutation.version)) as Record<
-                        string,
-                        unknown
-                    >;
+                    const { args, ...rest } = JSON.parse(await opener(sealed, "mutation", mutation.id, mutation.version)) as Record<string, unknown>;
                     const sensitive = { ...(decodeWire(rest) as object), args: decodeWire(args) } as PersistedMutation;
 
                     return {

@@ -164,9 +164,11 @@ Each dropped write settles as `rejected` with the code
 `onWriteRejected`. Any difference in version counts, so a downgrade drops writes as
 well as an upgrade. The event carries the write's `functionPath`, `args` and `id` so the
 app can tell the user which change was lost. Hydrate starts as soon as the client is
-constructed and the event is not buffered, so register `onMutationSettled` in the same
-place you create the client, not in a framework effect that runs after the first render: a
-listener added once hydrate has finished never hears about the write.
+constructed, so these drops can come before your code has a listener. The first
+`onMutationSettled` listener a client keeps (still registered a turn after it registers) is
+handed the ones that came before it, up to the first hundred, so you can register it where it
+suits you, a framework effect after the first render included. Only that listener is handed
+them, and a `@lunora/db` outbox write drops through `onWriteRejected`, which is not held this way.
 
 ## Encrypting what is stored
 

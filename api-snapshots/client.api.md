@@ -2793,6 +2793,12 @@ type SealScope = "mutation" | "outbox" | "query";
 const assertEncryptionSupported: (encryption: PersistenceEncryption) => void;
 ```
 
+### `createRecordOpener` (const)
+
+```ts
+const createRecordOpener: (encryption: PersistenceEncryption) => ((record: unknown, scope: SealScope, storageKey: string, version: string | undefined) => Promise<string>);
+```
+
 ### `digestStorageKey` (const)
 
 ```ts
