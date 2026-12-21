@@ -39,8 +39,11 @@ interface EmitAppOptions {
      * ⇒ no wiring, byte-identical output for email-free (and agent-free) projects.
      */
     emailAgents?: ReadonlyArray<{ className: string; exportName: string }>;
+    /** The named D1 databases (`.global({ database })`) the schema's tables use, sorted; empty when every global table is in the default database. */
+    globalDatabases?: ReadonlyArray<string>;
     /** App depends on `@lunora/cloudflare-access` → emit `.access()` (wire the Cloudflare Access `resolveIdentity`, composed ahead of `@lunora/auth` when both are present). */
     hasAccess: boolean;
+
     /** The target backs named admin tokens' revocation store → emit `.adminRevocations()`. Absent counts as true. */
     hasAdminRevocations?: boolean;
     /** App depends on `@lunora/auth` → emit `.auth()` + the lazy build/migrate dance. */
@@ -56,6 +59,7 @@ interface EmitAppOptions {
 
     /** App depends on a worker-composition framework adapter (`@lunora/astro`/`@lunora/svelte`/`@lunora/vue`), or hand-composes one in `src/worker.ts` → emit `.buildFrameworkWorker(host)`. */
     hasFramework: boolean;
+
     /** Schema declares **D1-backed** `.global()` tables → emit `.global()` (D1 ctx-db + studio introspector + cross-shard relations). */
     hasGlobal: boolean;
     /** Schema declares **Hyperdrive-backed** `.global({ backend: "hyperdrive" })` tables → emit `.hyperdriveGlobal()` (reactive Postgres/MySQL ctx-db over Hyperdrive). */
@@ -209,7 +213,10 @@ interface EmitAppOptions {
  * gate's verdict AND the declared index count — once, so every builder reads a
  * plain boolean instead of re-deriving (or `=== true`-guarding) it.
  */
-type ResolvedAppOptions = Omit<EmitAppOptions, "hasVectors"> & { readonly hasVectors: boolean };
+type ResolvedAppOptions = Omit<EmitAppOptions, "globalDatabases" | "hasVectors"> & {
+    readonly globalDatabases: ReadonlyArray<string>;
+    readonly hasVectors: boolean;
+};
 
 /**
  * The `.vectors()` builder method — `shardExtras`-backed like the long tail, but
@@ -594,13 +601,13 @@ const buildExec = (database: D1DatabaseLike, bookmark?: string, onBookmark?: (bo
 };
 
 /** Introspect \`.global()\` (D1-backed) tables for the studio's global data browser. */
-const buildGlobalIntrospector = (database: D1DatabaseLike): GlobalIntrospector => {
+const buildGlobalIntrospector = (database: D1DatabaseLike, databaseName = "default"): GlobalIntrospector => {
     const exec = buildExec(database);
 
     return {
-        facetColumn: (options) => facetGlobalColumn(exec, schema as never, options),
-        listTables: () => listGlobalTables(exec, schema as never),
-        readTablePage: (options) => readGlobalTablePage(exec, schema as never, options),
+        facetColumn: (options) => facetGlobalColumn(exec, schema as never, { ...options, database: databaseName }),
+        listTables: () => listGlobalTables(exec, schema as never, databaseName),
+        readTablePage: (options) => readGlobalTablePage(exec, schema as never, { ...options, database: databaseName }),
     };
 };
 
@@ -622,14 +629,15 @@ const buildGlobalIntrospector = (database: D1DatabaseLike): GlobalIntrospector =
  * \`op: "delete"\` removes the stored row it names.
  */
 const buildGlobalImporter =
-    (database: D1DatabaseLike, cdc: boolean) =>
+    (database: D1DatabaseLike, cdc: boolean, databaseName = "default") =>
     (request: { dryRun?: boolean; onConflict?: "replace" | "skip"; rows: ReadonlyArray<{ doc: Record<string, unknown>; line: number; op?: "delete"; table: string }>; startLine?: number }) => {
         const exec = buildExec(database);
         // Same reason the PITR applier carries it: a bulk import that skips the
         // changelog restores rows no downstream consumer is ever told about.
-        const writer = createD1CtxDb({ cdc, exec, schema: schema as unknown as D1CtxDbOptions["schema"] });
+        const writer = createD1CtxDb({ cdc, database: databaseName, exec, schema: schema as unknown as D1CtxDbOptions["schema"] });
 
         return importGlobalRows(writer, schema as unknown as D1CtxDbOptions["schema"], {
+            database: databaseName,
             dryRun: request.dryRun === true,
             exec,
             onConflict: request.onConflict ?? "skip",
@@ -644,7 +652,7 @@ const buildGlobalImporter =
  * \`importGlobals\` uses (changelog included), then prunes. See \`@lunora/d1\`'s
  * \`import-staging\` for what the commit guarantees without a transaction.
  */
-const buildGlobalImportStaging = (database: D1DatabaseLike, cdc: boolean) => {
+const buildGlobalImportStaging = (database: D1DatabaseLike, cdc: boolean, databaseName = "default") => {
     const globalSchema = schema as unknown as D1CtxDbOptions["schema"];
 
     return {
@@ -652,7 +660,7 @@ const buildGlobalImportStaging = (database: D1DatabaseLike, cdc: boolean) => {
         commit: (request: { generation: string; session: string; staged: boolean; tables: ReadonlyArray<string> }) => {
             const exec = buildExec(database);
 
-            return commitStagedGlobalRows(createD1CtxDb({ cdc, exec, schema: globalSchema }), exec, globalSchema, request);
+            return commitStagedGlobalRows(createD1CtxDb({ cdc, database: databaseName, exec, schema: globalSchema }), exec, globalSchema, { ...request, database: databaseName });
         },
         stage: (request: {
             generation: string;
@@ -660,7 +668,7 @@ const buildGlobalImportStaging = (database: D1DatabaseLike, cdc: boolean) => {
             session: string;
             tables: ReadonlyArray<string>;
         }) =>
-            stageGlobalRows(buildExec(database), globalSchema, request),
+            stageGlobalRows(buildExec(database), globalSchema, { ...request, database: databaseName }),
     };
 };
 
@@ -676,9 +684,9 @@ const buildGlobalImportStaging = (database: D1DatabaseLike, cdc: boolean) => {
  * \`selectGlobalTables\` reads an empty allowlist as.
  */
 const buildGlobalExporter =
-    (database: D1DatabaseLike) =>
+    (database: D1DatabaseLike, databaseName = "default") =>
     (request: { tables: ReadonlyArray<string> }) =>
-        exportGlobalRows(buildExec(database), schema as unknown as D1CtxDbOptions["schema"], { tables: request.tables });
+        exportGlobalRows(buildExec(database), schema as unknown as D1CtxDbOptions["schema"], { database: databaseName, tables: request.tables });
 
 /**
  * \`syncGlobals\` for the admin CDC sync + warehouse-connector endpoints: pages
@@ -739,9 +747,124 @@ const buildGlobalCdcApplier =
 `
         : "";
 
+/**
+ * The admin planes of an app whose schema names more than one \`.global()\` database. Each plane is table-addressed, so
+ * it follows the table's own database: listing and export walk every database, an import groups its rows by the
+ * database each row's table lives in, and a staged replace import runs against the one database its tables share.
+ * The planes that keep one cursor (changelog sync, point-in-time apply) cover the default database only, and say so.
+ */
+const buildNamedGlobalHelpers = (options: ResolvedAppOptions): string =>
+    options.hasGlobal && options.globalDatabases.length > 0
+        ? `
+/** The database a \`.global()\` table lives in: its \`database\` option, or the default database. */
+const databaseOfTable = (table: string): string =>
+    (schema.tables as Record<string, { shardMode?: { database?: string } } | undefined>)[table]?.shardMode?.database ?? "default";
+
+/** Every database's D1 binding, keyed by database name. */
+type GlobalBindings = Readonly<Record<string, D1DatabaseLike>>;
+
+/** The studio's global browser over every database: listing tags each table with its database, a table-addressed read follows the table's own. */
+const buildRoutedGlobalIntrospector = (bindings: GlobalBindings): GlobalIntrospector => {
+    const introspectors = Object.fromEntries(Object.entries(bindings).map(([name, binding]) => [name, buildGlobalIntrospector(binding, name)]));
+    const forTable = (table: string): GlobalIntrospector => introspectors[databaseOfTable(table)] ?? (introspectors["default"] as GlobalIntrospector);
+
+    return {
+        facetColumn: (options) => forTable(options.table).facetColumn(options),
+        listTables: async () =>
+            (await Promise.all(Object.entries(introspectors).map(async ([database, introspector]) => (await introspector.listTables()).map((entry) => ({ ...entry, database }))))).flat(),
+        readTablePage: (options) => forTable(options.table).readTablePage(options),
+    };
+};
+
+type GlobalImportRequest = Parameters<ReturnType<typeof buildGlobalImporter>>[0];
+type GlobalImportResult = Awaited<ReturnType<ReturnType<typeof buildGlobalImporter>>>;
+
+/** An import over every database: rows go to the database their table lives in, and the results add up. */
+const buildRoutedGlobalImporter = (bindings: GlobalBindings, cdc: boolean) => {
+    const importers = Object.fromEntries(Object.entries(bindings).map(([name, binding]) => [name, buildGlobalImporter(binding, cdc, name)]));
+
+    return async (request: GlobalImportRequest): Promise<GlobalImportResult> => {
+        const rowsByDatabase = new Map<string, GlobalImportRequest["rows"][number][]>();
+
+        for (const row of request.rows) {
+            const database = databaseOfTable(row.table);
+            const rows = rowsByDatabase.get(database) ?? [];
+
+            rows.push(row);
+            rowsByDatabase.set(database, rows);
+        }
+
+        const total: GlobalImportResult = { conflicts: 0, deleted: 0, errors: [], inserted: {}, replaced: 0 };
+
+        for (const [database, rows] of rowsByDatabase) {
+            const importer = importers[database];
+
+            if (importer === undefined) {
+                throw new LunoraError("MISCONFIGURED", \`no D1 binding resolves for the global database "\${database}"\`);
+            }
+
+            // Sequential on purpose: each database commits on its own, and a failure leaves the earlier ones written.
+            const result = await importer({ ...request, rows });
+
+            total.conflicts += result.conflicts;
+            total.deleted += result.deleted;
+            total.errors.push(...result.errors);
+            total.replaced += result.replaced;
+
+            for (const [table, count] of Object.entries(result.inserted)) {
+                total.inserted[table] = (total.inserted[table] ?? 0) + count;
+            }
+        }
+
+        return total;
+    };
+};
+
+/** A staged replace import runs against one database: a replace that spans several cannot commit atomically, so it is refused. */
+const buildRoutedGlobalImportStaging = (bindings: GlobalBindings, cdc: boolean) => {
+    const stagings = Object.fromEntries(Object.entries(bindings).map(([name, binding]) => [name, buildGlobalImportStaging(binding, cdc, name)]));
+    const forTables = (tables: ReadonlyArray<string>): ReturnType<typeof buildGlobalImportStaging> => {
+        const names = new Set(tables.map((table) => databaseOfTable(table)));
+
+        if (names.size > 1) {
+            throw new LunoraError("GLOBAL_DATABASE_PLANE_UNSUPPORTED", \`a replace import cannot cover tables of more than one global database (\${[...names].join(", ")}); import each database's tables in its own replace\`);
+        }
+
+        return stagings[[...names][0] ?? "default"] as ReturnType<typeof buildGlobalImportStaging>;
+    };
+
+    return {
+        // A session names no table when it is abandoned, so every database drops what it staged under it.
+        abort: async (request: { generation: string; session: string }) => {
+            await Promise.all(Object.values(stagings).map((staging) => staging.abort(request)));
+        },
+        commit: (request: Parameters<ReturnType<typeof buildGlobalImportStaging>["commit"]>[0]) => forTables(request.tables).commit(request),
+        stage: (request: Parameters<ReturnType<typeof buildGlobalImportStaging>["stage"]>[0]) => forTables(request.tables).stage(request),
+    };
+};
+
+/** Export every database's tables, the default database first. */
+const buildRoutedGlobalExporter = (bindings: GlobalBindings) => {
+    const exporters = Object.entries(bindings).map(([name, binding]) => buildGlobalExporter(binding, name));
+
+    return async function* (request: { tables: ReadonlyArray<string> }) {
+        for (const exporter of exporters) {
+            yield* exporter(request);
+        }
+    };
+};
+
+/** An admin plane with one changelog cursor, which a named database does not have yet: answer with the reason rather than leave it unset. */
+const refuseGlobalPlane = (plane: string) => (): never => {
+    throw new LunoraError("GLOBAL_DATABASE_PLANE_UNSUPPORTED", \`\${plane} covers the default global database only, and this schema names another with .global({ database })\`);
+};
+`
+        : "";
+
 export {
     buildD1Helpers,
     buildGlobalHelpers,
+    buildNamedGlobalHelpers,
     buildSchedulerHelper,
     buildStorageHelpers,
     hasEmailAgents,

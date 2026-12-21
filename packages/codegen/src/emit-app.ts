@@ -1,7 +1,7 @@
 import { GENERATED_HEADER } from "./emit";
-import { buildDeclarationBlocks, buildFieldLines, buildMethodBlocks, buildShardFactoryBody } from "./emit/app-builder";
+import { buildDeclarationBlocks, buildFieldLines, buildGlobalWriterMethod, buildMethodBlocks, buildShardFactoryBody } from "./emit/app-builder";
 import type { EmitAppOptions, ResolvedAppOptions } from "./emit/app-helpers";
-import { buildD1Helpers, buildGlobalHelpers, buildSchedulerHelper, buildStorageHelpers } from "./emit/app-helpers";
+import { buildD1Helpers, buildGlobalHelpers, buildNamedGlobalHelpers, buildSchedulerHelper, buildStorageHelpers } from "./emit/app-helpers";
 import buildImportLines from "./emit/app-imports";
 import { buildBaseWorkerOptions, buildFrameworkHostLine, buildWorkerOptionLines } from "./emit/app-worker-options";
 
@@ -203,6 +203,7 @@ const buildExportedTypes = (options: ResolvedAppOptions): string =>
         ...(options.hasAuth ? ["AuthDeclaration"] : []),
         "ComposedApp",
         ...(options.hasGlobal ? ["GlobalDeclaration"] : []),
+        ...(options.hasGlobal && options.globalDatabases.length > 0 ? ["GlobalDatabaseName"] : []),
         "LunoraConfig",
         ...(options.hasScheduler ? ["SchedulerDeclaration"] : []),
         "Selector",
@@ -342,7 +343,7 @@ const emitApp = (rawOptions: EmitAppOptions): string => {
     // make it. The `vectors` usage flag (an `@lunora/bindings/vectors` import)
     // does not decide the method — no `appMethod` hangs off that row.
     const hasVectors = (rawOptions.hasVectors ?? true) && (rawOptions.vectorIndexCount ?? 0) > 0;
-    const options: ResolvedAppOptions = { ...rawOptions, hasVectors };
+    const options: ResolvedAppOptions = { ...rawOptions, globalDatabases: rawOptions.globalDatabases ?? [], hasVectors };
     const { hasAuth } = options;
 
     const declarationBlocks = buildDeclarationBlocks(options);
@@ -596,7 +597,7 @@ ${
 }
         return composed;
     }
-${buildSchedulerHelper(options)}${buildD1Helpers(options)}${buildStorageHelpers(options.hasStorage)}
+${buildSchedulerHelper(options)}${buildD1Helpers(options)}${buildGlobalWriterMethod(options)}${buildStorageHelpers(options.hasStorage)}
     /** Fan the recorded declarations into the worker-side \`createWorker\` options. */
     private buildWorkerOptions(env: Env, ${getAuthParameter}): WorkerOptions {
         const options: WorkerOptions = {
@@ -626,7 +627,7 @@ ${
         return options;
     }
 }
-${buildGlobalHelpers(options.hasGlobal)}
+${buildGlobalHelpers(options.hasGlobal)}${buildNamedGlobalHelpers(options)}
 /**
  * Shape of the project's root \`lunora.config.*\`.
  *

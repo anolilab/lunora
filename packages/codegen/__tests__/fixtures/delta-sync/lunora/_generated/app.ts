@@ -19,7 +19,7 @@ type ShardConfig = NonNullable<Parameters<typeof createShardDO>[0]>;
 
 /** `.global(...)` declaration — the D1 binding backing `.global()` tables. Backs cross-tenant `ctx.db` reads/writes AND the studio's global data browser. */
 interface GlobalDeclaration<Env> {
-    /** The D1 binding (typically `env.DB`). */
+    /** The D1 binding of the default database (typically `env.DB`), where every `.global()` table that names no database lives. */
     d1: Selector<Env, D1DatabaseLike>;
     /** The worker origin used to fan reverse cross-backend relations across shards. Without it, such a relation throws a clear error. */
     origin?: Selector<Env, string>;
@@ -203,61 +203,7 @@ class AppBuilder<Env extends object> {
             ...(this.observabilitySink === undefined ? {} : { observability: this.observabilitySink }),
             ...(this.deliveryAuthorizationSelector === undefined ? {} : { deliveryAuthorization: this.deliveryAuthorizationSelector }),
             ...(this.relationExistsPushDownMode === undefined ? {} : { relationExistsPushDown: this.relationExistsPushDownMode }),
-            ...(this.globalDeclaration
-                ? {
-                      d1: (rawEnv: Record<string, unknown>, request?: { bookmark?: string; cdc?: boolean; cdcRetentionMs?: number; identity?: Record<string, unknown> | undefined; onBookmark?: (bookmark: string | undefined) => void; onWrite?: (table: string, settledLate?: boolean) => void; userId?: string | null | undefined }) => {
-                          const env = rawEnv as Env;
-                          const database = this.resolveGlobalD1(env);
-
-                          if (!database) {
-                              return undefined;
-                          }
-
-                          const origin = this.globalDeclaration?.origin?.(env);
-                          const crossShard = origin
-                              ? createCrossShardRelationCapabilities({
-                                    get identity() {
-                                        return request?.identity;
-                                    },
-                                    origin,
-                                    get userId() {
-                                        return request?.userId ?? undefined;
-                                    },
-                                })
-                              : undefined;
-
-                          return createD1CtxDb({
-                              ...(crossShard ? { crossShardCounter: crossShard.crossShardCounter, crossShardReader: crossShard.crossShardReader } : {}),
-                              ...(request?.cdcRetentionMs === undefined ? {} : { cdcRetentionMs: request.cdcRetentionMs }),
-                              // Getters, like the cross-shard identity above: reading the
-                              // request's caller marks the live query as caller-dependent, so
-                              // it may happen only when a `.serverDefault` column is stamped.
-                              auth: {
-                                  get identity() {
-                                      return request?.identity ?? null;
-                                  },
-                                  get userId() {
-                                      return request?.userId ?? null;
-                                  },
-                              },
-                              // Forwarded from the shard's own `cdc` config, so ONE
-                              // switch governs both changelogs. Built without it, the
-                              // global `__cdc_log` is never written and the shape
-                              // poll's changed-tables fast path is unreachable.
-                              cdc: request?.cdc ?? false,
-                              exec: buildExec(database, request?.bookmark, request?.onBookmark),
-                              // Announces a trigger's write to another global table, which the shard's
-                              // own broadcast cannot see. See `SqlCtxDbOptions.onWrite`.
-                              ...(request?.onWrite === undefined ? {} : { onWrite: request.onWrite }),
-                              // The binding outlives this per-request writer, so the
-                              // provisioning sweep runs once per isolate rather than
-                              // once per request. See `SqlCtxDbOptions.provisionScope`.
-                              provisionScope: database,
-                              schema: schema as unknown as D1CtxDbOptions["schema"],
-                          });
-                      },
-                  }
-                : {}),
+            ...(this.globalDeclaration ? { d1: this.globalWriter("default") } : {}),
             ...(this.shardRegistrySelector ? { shardRegistry: (rawEnv: Record<string, unknown>) => this.shardRegistrySelector?.(rawEnv as Env) } : {}),
             ...(this.sourceClientFactory === undefined ? {} : { sourceClient: this.sourceClientFactory }),
         });
@@ -312,6 +258,61 @@ class AppBuilder<Env extends object> {
         }
 
         return bindings.get(database);
+    }
+
+    /** The writer thunk of one `.global()` database, resolved against its own D1 binding. */
+    private globalWriter(databaseName: string): NonNullable<ShardConfig["d1"]> {
+        return (rawEnv: Record<string, unknown>, request?: { bookmark?: string; cdc?: boolean; cdcRetentionMs?: number; identity?: Record<string, unknown> | undefined; onBookmark?: (bookmark: string | undefined) => void; onWrite?: (table: string, settledLate?: boolean) => void; userId?: string | null | undefined }) => {
+                          const env = rawEnv as Env;
+                          const database = this.resolveGlobalD1(env, databaseName);
+
+                          if (!database) {
+                              return undefined;
+                          }
+
+                          const origin = this.globalDeclaration?.origin?.(env);
+                          const crossShard = origin
+                              ? createCrossShardRelationCapabilities({
+                                    get identity() {
+                                        return request?.identity;
+                                    },
+                                    origin,
+                                    get userId() {
+                                        return request?.userId ?? undefined;
+                                    },
+                                })
+                              : undefined;
+
+                          return createD1CtxDb({
+                              ...(crossShard ? { crossShardCounter: crossShard.crossShardCounter, crossShardReader: crossShard.crossShardReader } : {}),
+                              ...(request?.cdcRetentionMs === undefined ? {} : { cdcRetentionMs: request.cdcRetentionMs }),
+                              // Getters, like the cross-shard identity above: reading the
+                              // request's caller marks the live query as caller-dependent, so
+                              // it may happen only when a `.serverDefault` column is stamped.
+                              auth: {
+                                  get identity() {
+                                      return request?.identity ?? null;
+                                  },
+                                  get userId() {
+                                      return request?.userId ?? null;
+                                  },
+                              },
+                              // Forwarded from the shard's own `cdc` config, so ONE
+                              // switch governs both changelogs. Built without it, the
+                              // global `__cdc_log` is never written and the shape
+                              // poll's changed-tables fast path is unreachable.
+                              cdc: request?.cdc ?? false,
+                              exec: buildExec(database, request?.bookmark, request?.onBookmark),
+                              // Announces a trigger's write to another global table, which the shard's
+                              // own broadcast cannot see. See `SqlCtxDbOptions.onWrite`.
+                              ...(request?.onWrite === undefined ? {} : { onWrite: request.onWrite }),
+                              // The binding outlives this per-request writer, so the
+                              // provisioning sweep runs once per isolate rather than
+                              // once per request. See `SqlCtxDbOptions.provisionScope`.
+                              provisionScope: database,
+                              schema: schema as unknown as D1CtxDbOptions["schema"],
+                          });
+                      };
     }
 
     /** Fan the recorded declarations into the worker-side `createWorker` options. */
@@ -559,13 +560,13 @@ const buildExec = (database: D1DatabaseLike, bookmark?: string, onBookmark?: (bo
 };
 
 /** Introspect `.global()` (D1-backed) tables for the studio's global data browser. */
-const buildGlobalIntrospector = (database: D1DatabaseLike): GlobalIntrospector => {
+const buildGlobalIntrospector = (database: D1DatabaseLike, databaseName = "default"): GlobalIntrospector => {
     const exec = buildExec(database);
 
     return {
-        facetColumn: (options) => facetGlobalColumn(exec, schema as never, options),
-        listTables: () => listGlobalTables(exec, schema as never),
-        readTablePage: (options) => readGlobalTablePage(exec, schema as never, options),
+        facetColumn: (options) => facetGlobalColumn(exec, schema as never, { ...options, database: databaseName }),
+        listTables: () => listGlobalTables(exec, schema as never, databaseName),
+        readTablePage: (options) => readGlobalTablePage(exec, schema as never, { ...options, database: databaseName }),
     };
 };
 
@@ -587,14 +588,15 @@ const buildGlobalIntrospector = (database: D1DatabaseLike): GlobalIntrospector =
  * `op: "delete"` removes the stored row it names.
  */
 const buildGlobalImporter =
-    (database: D1DatabaseLike, cdc: boolean) =>
+    (database: D1DatabaseLike, cdc: boolean, databaseName = "default") =>
     (request: { dryRun?: boolean; onConflict?: "replace" | "skip"; rows: ReadonlyArray<{ doc: Record<string, unknown>; line: number; op?: "delete"; table: string }>; startLine?: number }) => {
         const exec = buildExec(database);
         // Same reason the PITR applier carries it: a bulk import that skips the
         // changelog restores rows no downstream consumer is ever told about.
-        const writer = createD1CtxDb({ cdc, exec, schema: schema as unknown as D1CtxDbOptions["schema"] });
+        const writer = createD1CtxDb({ cdc, database: databaseName, exec, schema: schema as unknown as D1CtxDbOptions["schema"] });
 
         return importGlobalRows(writer, schema as unknown as D1CtxDbOptions["schema"], {
+            database: databaseName,
             dryRun: request.dryRun === true,
             exec,
             onConflict: request.onConflict ?? "skip",
@@ -609,7 +611,7 @@ const buildGlobalImporter =
  * `importGlobals` uses (changelog included), then prunes. See `@lunora/d1`'s
  * `import-staging` for what the commit guarantees without a transaction.
  */
-const buildGlobalImportStaging = (database: D1DatabaseLike, cdc: boolean) => {
+const buildGlobalImportStaging = (database: D1DatabaseLike, cdc: boolean, databaseName = "default") => {
     const globalSchema = schema as unknown as D1CtxDbOptions["schema"];
 
     return {
@@ -617,7 +619,7 @@ const buildGlobalImportStaging = (database: D1DatabaseLike, cdc: boolean) => {
         commit: (request: { generation: string; session: string; staged: boolean; tables: ReadonlyArray<string> }) => {
             const exec = buildExec(database);
 
-            return commitStagedGlobalRows(createD1CtxDb({ cdc, exec, schema: globalSchema }), exec, globalSchema, request);
+            return commitStagedGlobalRows(createD1CtxDb({ cdc, database: databaseName, exec, schema: globalSchema }), exec, globalSchema, { ...request, database: databaseName });
         },
         stage: (request: {
             generation: string;
@@ -625,7 +627,7 @@ const buildGlobalImportStaging = (database: D1DatabaseLike, cdc: boolean) => {
             session: string;
             tables: ReadonlyArray<string>;
         }) =>
-            stageGlobalRows(buildExec(database), globalSchema, request),
+            stageGlobalRows(buildExec(database), globalSchema, { ...request, database: databaseName }),
     };
 };
 
@@ -641,9 +643,9 @@ const buildGlobalImportStaging = (database: D1DatabaseLike, cdc: boolean) => {
  * `selectGlobalTables` reads an empty allowlist as.
  */
 const buildGlobalExporter =
-    (database: D1DatabaseLike) =>
+    (database: D1DatabaseLike, databaseName = "default") =>
     (request: { tables: ReadonlyArray<string> }) =>
-        exportGlobalRows(buildExec(database), schema as unknown as D1CtxDbOptions["schema"], { tables: request.tables });
+        exportGlobalRows(buildExec(database), schema as unknown as D1CtxDbOptions["schema"], { database: databaseName, tables: request.tables });
 
 /**
  * `syncGlobals` for the admin CDC sync + warehouse-connector endpoints: pages

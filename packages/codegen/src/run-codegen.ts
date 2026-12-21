@@ -84,7 +84,7 @@ import emitCompanion from "./emit/companion";
 import { emitServiceDeclarations } from "./emit/service-declarations";
 import { isSensitiveFunction } from "./emit/shared";
 import { emitApp, emitAuthModule } from "./emit-app";
-import { isD1GlobalTable, isHyperdriveGlobalTable } from "./global-backend";
+import { isD1GlobalTable, isHyperdriveGlobalTable, namedGlobalDatabases } from "./global-backend";
 import type { AgentIR, FunctionIR, HttpRouteIR, MaskMetadataIR, MigrationIR, MutatorIR, ShapeIR, WorkflowIR } from "./ir";
 import { setStandardTypeResolver } from "./parse-validator";
 import { gateAdminTokenRevocation, platformFeatureAvailable, resolveCodegenTarget } from "./platform-target";
@@ -901,6 +901,7 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
         // `hasGlobal` means **D1-backed** global tables (the `.global()` / D1
         // app-builder wiring); Hyperdrive-backed globals are gated separately by
         // `hasHyperdriveGlobal` so an app picks the right binding+package.
+        globalDatabases: namedGlobalDatabases(schema.tables),
         hasGlobal: hasD1Global,
         hasHyperdriveGlobal: schema.tables.some((table) => isHyperdriveGlobalTable(table)),
         // Auto-wire the studio's KV introspector on the SAME condition the nav

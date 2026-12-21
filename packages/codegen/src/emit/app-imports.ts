@@ -119,6 +119,12 @@ const buildRuntimeImports = (options: ResolvedAppOptions): string[] => {
     ];
 };
 
+/** A schema that names a second \`.global()\` database throws \`LunoraError\` from the builder, so the generated app imports it. */
+const namedDatabaseImports = (options: ResolvedAppOptions): string[] =>
+    options.hasGlobal && options.globalDatabases.length > 0
+        ? [`import { LunoraError } from "${options.useUmbrella ? "lunorash/server" : "@lunora/server"}";`]
+        : [];
+
 /** Import lines — only what the enabled capabilities need. Add-ons via `@lunora/*`; the runtime via the umbrella subpath when the app depends on `lunora`. */
 const buildImportLines = (options: ResolvedAppOptions): string[] => {
     const { hasAccess, hasAuth, hasGlobal, hasHyperdriveGlobal, hasKvIntrospector, hasQueue, hasScheduler, hasStorage, hasWorkflow } = options;
@@ -170,6 +176,7 @@ const buildImportLines = (options: ResolvedAppOptions): string[] => {
               ]
             : []),
         `import { createShardDO } from "./shard.js";`,
+        ...namedDatabaseImports(options),
         ...(hasLiveStreamMounts(options) ? [`import { liveStreamRouter } from "${options.useUmbrella ? "lunorash/server" : "@lunora/server"}";`] : []),
         ...(options.hasVectors ? [`import { LUNORA_VECTOR_INDEXES } from "./vectors.js";`] : []),
     ];

@@ -98,6 +98,9 @@ const makeFixtureWorkdir = (fixtureRoot: string): string => {
  * pins the shard's two hooks (`alertsDefinition`, `alertNotify`) that arm the alert tier, and a
  * type-only import of the emitted shard makes `lint:types` check them against the base class.
  *
+ * `multi-database` spreads its `.global()` tables over two D1 databases, compiled like `delta-sync`: the golden pins the
+ * builder's typed `databases` map, the per-database writer thunks and the routed admin planes.
+ *
  * Shared by `capture-expected.ts` (which writes the goldens) and the tests that
  * assert them, so a new fixture is registered once. The optional third element
  * limits a fixture to those golden files.
@@ -114,6 +117,7 @@ const GOLDEN_FIXTURES: ReadonlyArray<readonly [string, string, ReadonlyArray<str
     ["random-replay", "lunora/_generated"],
     ["app-events", "lunora/_generated"],
     ["alerts", "lunora/_generated"],
+    ["multi-database", "lunora/_generated"],
 ];
 
 /** Every emitted artifact captured into a golden directory, as `[filename, CodegenResult key]`. */

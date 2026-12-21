@@ -184,6 +184,22 @@ ${
         : [];
 
 /** The per-capability blocks of `buildWorkerOptions` (the worker-side fan-out). */
+
+/**
+ * With more than one \`.global()\` database the admin planes route by table instead of reading one binding. None of them is
+ * left to its default: every plane is either routed or answers \`GLOBAL_DATABASE_PLANE_UNSUPPORTED\`, because an unset one
+ * fails silently (an export that quietly omits a database, a sync that never sees its writes).
+ */
+const NAMED_GLOBAL_PLANES = `
+                const bindings = this.globalDatabaseBindings(env);
+
+                options.globalIntrospector = buildRoutedGlobalIntrospector(bindings);
+                options.importGlobals = buildRoutedGlobalImporter(bindings, this.cdcEnabled);
+                options.importGlobalsStaging = buildRoutedGlobalImportStaging(bindings, this.cdcEnabled);
+                options.exportGlobals = buildRoutedGlobalExporter(bindings);
+                options.syncGlobals = refuseGlobalPlane("changelog sync");
+                options.applyGlobals = refuseGlobalPlane("point-in-time apply");`;
+
 const buildWorkerOptionLines = (options: ResolvedAppOptions): string[] => [
     ...buildTableShardingLines(options),
     ...(options.hasAdminRevocations === false ? [] : ADMIN_REVOCATIONS_LINES),
@@ -247,7 +263,7 @@ const buildWorkerOptionLines = (options: ResolvedAppOptions): string[] => [
                 // \`__lunora_sql_migrations\`. A file runs once per stage, and nothing else runs it. The schema lets a
                 // column a file adds be filled the way the runtime fills it, so its rows never read NULL.
                 options.applySqlMigrations = (request) =>
-                    applySqlMigrationFiles(database, request.files, { ...request, schema: schema as unknown as D1CtxDbOptions["schema"] });
+                    applySqlMigrationFiles(database, request.files, { ...request, schema: schema as unknown as D1CtxDbOptions["schema"] });${options.globalDatabases.length === 0 ? "" : NAMED_GLOBAL_PLANES}
             }
         }`,
           ]

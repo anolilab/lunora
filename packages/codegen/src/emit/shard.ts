@@ -5,7 +5,7 @@ import type { AdvisoryFinding, MaskPoliciesResult, RlsPoliciesResult, StorageRul
 import type { SchemaSnapshot } from "../../../../shared/schema-snapshot";
 import { hashSchemaSnapshot, serializeSchemaSnapshot } from "../../../../shared/schema-snapshot";
 import type { CapabilityKey } from "../capabilities";
-import { isD1GlobalTable, isHyperdriveGlobalTable } from "../global-backend";
+import { isD1GlobalTable, isHyperdriveGlobalTable, namedGlobalDatabases } from "../global-backend";
 import type {
     AgentIR,
     ContainerIR,
@@ -59,7 +59,15 @@ import {
 import { emitGlobalChangelogOverride, emitGlobalShapeReaderOverride, emitShapeFragments } from "./shard-shapes";
 import emitExternalSourceFragments from "./shard-sources";
 import emitVectorFragments from "./shard-vectors";
-import { assertIdentifier, baseSpecifiers, GENERATED_HEADER, IMPORT_PATH_RE, renderObjectKey, sensitiveArgNamesOf as sensitiveArgumentNamesOf } from "./shared";
+import {
+    assertIdentifier,
+    baseSpecifiers,
+    GENERATED_HEADER,
+    IMPORT_PATH_RE,
+    renderObjectKey,
+    renderPropertyKey,
+    sensitiveArgNamesOf as sensitiveArgumentNamesOf,
+} from "./shared";
 
 interface EmitShardOptions {
     advisories?: ReadonlyArray<Finding>;
@@ -541,9 +549,14 @@ ${declaredStreams.map((stream) => `            [${JSON.stringify(stream.id)}, ()
     // Undeclared, a direct `createShardDO({ d1 })` integration cannot read either
     // field under `noImplicitAny`. The Hyperdrive thunk below stays narrow on
     // purpose — it is handed the same object and simply never reads the extras.
-    const d1ConfigField = hasD1Global
-        ? `\n    d1?: (env: Record<string, unknown>, request?: { bookmark?: string; cdc?: boolean; cdcRetentionMs?: number; identity?: Record<string, unknown> | undefined; onBookmark?: (bookmark: string | undefined) => void; onWrite?: (table: string, settledLate?: boolean) => void; userId?: string | undefined }) => DatabaseWriterLike | undefined;`
-        : "";
+    const d1Thunk =
+        "(env: Record<string, unknown>, request?: { bookmark?: string; cdc?: boolean; cdcRetentionMs?: number; identity?: Record<string, unknown> | undefined; onBookmark?: (bookmark: string | undefined) => void; onWrite?: (table: string, settledLate?: boolean) => void; userId?: string | undefined }) => DatabaseWriterLike | undefined";
+    // A named database's writer comes from its own thunk: one binding per database, each its own provisioning scope.
+    // The shard hands it a request with no bookmark callbacks, because a D1 bookmark names one database only.
+    const namedDatabases = hasD1Global ? namedGlobalDatabases(schema.tables) : [];
+    const d1DatabasesConfigField =
+        namedDatabases.length === 0 ? "" : `\n    d1Databases?: { ${namedDatabases.map((name) => `${renderPropertyKey(name)}?: ${d1Thunk}`).join("; ")} };`;
+    const d1ConfigField = hasD1Global ? `\n    d1?: ${d1Thunk};${d1DatabasesConfigField}` : "";
 
     // Hyperdrive-backed `.global()` tables receive their writer via an optional
     // `hyperdriveGlobal` thunk (mirrors `d1`); the host builds it with the global
@@ -595,8 +608,9 @@ ${declaredStreams.map((stream) => `            [${JSON.stringify(stream.id)}, ()
         hasShardedVectors ? schema.vectorIndexes.filter((index) => shardedTableNames.has(index.table)).map((index) => index.name) : [],
     );
 
+    const globalDatabaseWriters = namedDatabases.length === 0 ? "{ default: globalDb }" : "{ default: globalDb, ...globalDatabases }";
     const globalDatabaseField = hasGlobalTables
-        ? "\n                globalDb: createGlobalDatabaseRouter(schema as unknown as SchemaLike, { default: globalDb }),"
+        ? `\n                globalDb: createGlobalDatabaseRouter(schema as unknown as SchemaLike, ${globalDatabaseWriters}),`
         : "";
     // Resolved request auth handed to `.serverDefault(fn)` column factories so
     // server-trusted columns (owner/tenant ids) stamp from the verified caller,
@@ -739,6 +753,27 @@ ${broadcastBody}
     // handing it to the narrower Hyperdrive thunk's `request` parameter type —
     // which does not declare these fields — doesn't trip an excess-property
     // error; the Hyperdrive factory simply never reads the extra properties.
+    // The writers of the named databases, built beside the default one. Their request carries no bookmark callbacks
+    // and pins reads to the primary: a D1 bookmark is meaningful for one database only, so the default database's
+    // must never reach another binding, nor a named database's be echoed as the response's.
+    const namedGlobalWriters =
+        namedDatabases.length === 0
+            ? ""
+            : `            const namedGlobalRequest = {
+                ...this.globalCdcOptions(config.cdc ?? false),
+                bookmark: "first-primary",
+                get identity(): Record<string, unknown> | undefined {
+                    return readIdentity();
+                },
+                onWrite: (table: string, settledLate?: boolean) => { if (settledLate === true) { this.recordLateGlobalWrite(table); } else { this.recordGlobalWrite(table, undefined, globalWriteSession); } },
+                get userId(): string | undefined {
+                    return readUserId();
+                },
+            };
+            const globalDatabases: Record<string, DatabaseWriterLike> = {
+${namedDatabases.map((name) => `                ${renderObjectKey(name)}: this.handlerGlobalDb(config.d1Databases?.[${JSON.stringify(name)}]?.(env, namedGlobalRequest) ?? globalDbStub),`).join("\n")}
+            };
+`;
     const globalDatabaseLine = hasGlobalTables
         ? `            const bookmark = options.readBookmark ?? this.getInboundBookmark();
             let writeBookmark: string | undefined;
@@ -754,11 +789,15 @@ ${broadcastBody}
                 get userId(): string | undefined {
                     return readUserId();
                 },
-            };\n            const globalDb: DatabaseWriterLike = this.handlerGlobalDb(${globalDatabaseThunk}?.(env, globalRequest) ?? globalDbStub);\n`
+            };\n            const globalDb: DatabaseWriterLike = this.handlerGlobalDb(${globalDatabaseThunk}?.(env, globalRequest) ?? globalDbStub);\n${namedGlobalWriters}`
         : "";
 
     const globalShapeReaderOverride =
-        emitGlobalShapeReaderOverride(hasShapes && hasGlobalTables, globalDatabaseThunk) +
+        emitGlobalShapeReaderOverride(
+            hasShapes && hasGlobalTables,
+            globalDatabaseThunk,
+            schema.tables.filter((table) => isD1GlobalTable(table) && table.globalDatabase !== undefined).map((table) => table.name),
+        ) +
         emitGlobalChangelogOverride(
             schema.tables.filter((table) => table.shardMode === "global").map((table) => table.name),
             globalDatabaseThunk,
