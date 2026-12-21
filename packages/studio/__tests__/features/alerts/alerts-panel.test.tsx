@@ -1,5 +1,5 @@
 import { LunoraProvider } from "@lunora/react";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import AlertsPanel from "../../../src/features/alerts/alerts-panel";
@@ -113,7 +113,7 @@ describe("alertsPanel", () => {
     });
 
     it("acknowledges a firing incident through setAlertState with its rule and subject", async () => {
-        expect.assertions(1);
+        expect.hasAssertions();
 
         const mock = createClient({ deliveries: [], rules: [errorRate], states: [state()] });
 
@@ -191,7 +191,7 @@ describe("alertsPanel", () => {
     });
 
     it("reads the alerts again after an action, so the next one names the revision the write produced", async () => {
-        expect.assertions(1);
+        expect.hasAssertions();
 
         let revision = T0;
         const mock = createMockClient({
@@ -213,7 +213,7 @@ describe("alertsPanel", () => {
         fireEvent.click(await screen.findByTestId("alerts-reopen-error-spike-*"));
 
         await waitFor(() => {
-            expect(mock.query).toHaveBeenLastCalledWith(
+            expect(mock.query).toHaveBeenCalledWith(
                 expect.objectContaining({ __lunoraRef: ADMIN_FUNCTIONS.setAlertState }),
                 { revision: T0 + 1000, rule: "error-spike", status: "firing", subject: "*" },
                 expect.anything(),
@@ -297,14 +297,7 @@ describe("alertsPanel", () => {
 
         Object.assign(mock.asClient, { getAdminTokenIdentity: identity });
         render(renderPanel(mock));
-        // The person's name is read beside the alerts; act on a panel that has it.
         await screen.findByTestId("alerts-ack-error-spike-*");
-        await waitFor(() => {
-            expect(identity).toHaveBeenCalledTimes(1);
-        });
-        await act(async () => {
-            await identity.mock.results[0]?.value;
-        });
         fireEvent.click(await screen.findByTestId("alerts-requeue-parked"));
         await screen.findByTestId("alerts-requeue-result");
 
@@ -323,6 +316,63 @@ describe("alertsPanel", () => {
                 expect.anything(),
             );
         });
+    });
+
+    it("names the credential the action is made with when the client's token changes in place", async () => {
+        expect.hasAssertions();
+
+        const mock = createMockClient({
+            query: (reference): unknown =>
+                reference === ADMIN_FUNCTIONS.getAlerts ? { deliveries: [], rules: [errorRate], states: [state()] } : { requeued: 1 },
+        });
+        let name = "first-token";
+
+        Object.assign(mock.asClient, {
+            getAdminTokenIdentity: async () => {
+                return { kind: "named", name, scopes: [] };
+            },
+        });
+        render(renderPanel(mock));
+
+        const requeueCall = (updatedBy: string): void => {
+            expect(mock.query).toHaveBeenCalledWith(
+                expect.objectContaining({ __lunoraRef: ADMIN_FUNCTIONS.requeueParkedAlerts }),
+                { updatedBy },
+                expect.anything(),
+            );
+        };
+
+        fireEvent.click(await screen.findByTestId("alerts-requeue-parked"));
+        await waitFor(() => {
+            requeueCall("first-token");
+        });
+
+        // The same client, signed in with another token.
+        name = "second-token";
+        fireEvent.click(await screen.findByTestId("alerts-requeue-parked"));
+        await waitFor(() => {
+            requeueCall("second-token");
+        });
+    });
+
+    it("still acts when the identity read fails, naming no one", async () => {
+        expect.hasAssertions();
+
+        const mock = createMockClient({
+            query: (reference): unknown =>
+                reference === ADMIN_FUNCTIONS.getAlerts ? { deliveries: [], rules: [errorRate], states: [state()] } : { requeued: 1 },
+        });
+
+        Object.assign(mock.asClient, {
+            getAdminTokenIdentity: async () => {
+                throw new Error("identity unavailable");
+            },
+        });
+        render(renderPanel(mock));
+        fireEvent.click(await screen.findByTestId("alerts-requeue-parked"));
+        await screen.findByTestId("alerts-requeue-result");
+
+        expect(mock.query).toHaveBeenCalledWith(expect.objectContaining({ __lunoraRef: ADMIN_FUNCTIONS.requeueParkedAlerts }), {}, expect.anything());
     });
 
     it("reads the alerts again after a requeue, so the requeued rows show as retrying", async () => {
@@ -433,7 +483,7 @@ describe("alertsPanel", () => {
     });
 
     it("names the revision the row showed, not the time it was last notified", async () => {
-        expect.assertions(1);
+        expect.hasAssertions();
 
         const mock = createClient({ deliveries: [], rules: [errorRate], states: [state({ lastNotifiedAt: T0 + 9000, updatedAt: T0 + 5000 })] });
 

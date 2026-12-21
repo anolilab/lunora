@@ -17,7 +17,7 @@ import type { AlertDeliveryState, AlertRule, AlertsResult, AlertState, AlertStat
 import { ADMIN_FUNCTIONS } from "../../lib/admin";
 import { adminRef, callOptions, errorMessage, fireAndForget, formatTimestamp } from "../../lib/internal";
 import { severityVariant } from "../../lib/severity";
-import useOperatorName from "./use-operator-name";
+import readOperatorName from "./operator-name";
 
 interface AlertsPanelProps {
     /** Shard key the panel reads from. Defaults to the root shard. */
@@ -106,7 +106,6 @@ const deliveryVariant = (state: AlertDeliveryState): "destructive" | "secondary"
 const AlertsPanel = ({ initialShardKey }: AlertsPanelProps): ReactElement => {
     const t = useT();
     const client = useStudioClient();
-    const updatedBy = useOperatorName();
 
     const { queryShardKey, setShardKey, shardKey } = useShardKey(initialShardKey);
     // Busy and error state are keyed by shard and incident, not global, so two overlapping writes disable only their own row.
@@ -133,6 +132,8 @@ const AlertsPanel = ({ initialShardKey }: AlertsPanelProps): ReactElement => {
         await run(
             incidentKey(shard, state.ruleName, state.subject),
             async () => {
+                const updatedBy = await readOperatorName(client);
+
                 // The revision on screen: if the incident changed since this read, the shard refuses rather than act on the newer state.
                 await client.query(
                     SET_ALERT_STATE,
@@ -153,6 +154,7 @@ const AlertsPanel = ({ initialShardKey }: AlertsPanelProps): ReactElement => {
         setRequeue({ busy: true });
 
         try {
+            const updatedBy = await readOperatorName(client);
             const { requeued } = (await client.query(
                 REQUEUE_PARKED_ALERTS,
                 updatedBy === undefined ? {} : { updatedBy },
