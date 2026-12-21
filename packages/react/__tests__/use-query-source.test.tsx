@@ -145,6 +145,44 @@ describe("useQuery source", () => {
         });
     });
 
+    describe("the window a reader attached with", () => {
+        it("is kept when it switches to a replica source and names none", () => {
+            expect.assertions(2);
+
+            const mock = createReplicaMock({ queryImpl: () => SERVER_ROWS });
+
+            mock.replica.open();
+            mock.replica.setRows("todos:list", LOCAL_ROWS);
+
+            const Switching = ({ source }: { source: QuerySource }): ReactElement => {
+                // Named while attached to the network and left out after: the reader's window is the one it attached with.
+                useQuery(LIST, NO_ARGS, source === "network" ? { keepWarmMs: 0, source } : { source });
+
+                return <div />;
+            };
+            const mirrored = (): { keepWarmMs?: number } | undefined =>
+                mock.subscribe.mock.calls
+                    .map((call) => call[3] as { keepWarmMs?: number; mirror?: boolean } | undefined)
+                    .find((options) => options?.mirror === true);
+
+            const view = render(
+                <LunoraProvider client={mock.asClient}>
+                    <Switching source="network" />
+                </LunoraProvider>,
+            );
+
+            expect(mirrored()).toBeUndefined();
+
+            view.rerender(
+                <LunoraProvider client={mock.asClient}>
+                    <Switching source="local" />
+                </LunoraProvider>,
+            );
+
+            expect(mirrored()?.keepWarmMs).toBe(0);
+        });
+    });
+
     describe("local", () => {
         it("is undefined until the replica is open and holds the table, then the rows, and ignores the network value", async () => {
             expect.hasAssertions();

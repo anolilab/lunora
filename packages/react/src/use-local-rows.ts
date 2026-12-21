@@ -37,7 +37,18 @@ const useLocalRows = ({ args, argsKey, client, function_, keepWarmMs, onError, s
     const active = source !== "network" && !skipped;
     // Content hash of the query identity, as `useQuerySubscription` keys its subscription: a fresh `args` object does not rebuild the store.
     // `\u0001` marks an absent shardKey so it stays distinct from `""`, as in the queryKey.
-    const key = `${String(active)}\u0000${function_.__lunoraRef}\u0000${argsKey}\u0000${shardKey ?? "\u0001"}`;
+    const identity = `${function_.__lunoraRef}\u0000${argsKey}\u0000${shardKey ?? "\u0001"}`;
+    const key = `${String(active)}\u0000${identity}`;
+    // The window is the one the reader attached with, taken when its subscription's identity last changed, which is when
+    // the network attachment took its own. A reader that later switches to a replica source and names none still holds that window.
+    const [taken, setTaken] = useState<{ client: LunoraClient; identity: string; keepWarmMs: number | undefined }>();
+    let captured = taken;
+
+    if (captured?.identity !== identity || captured.client !== client) {
+        captured = { client, identity, keepWarmMs };
+        setTaken(captured);
+    }
+
     const [held, setHeld] = useState<{ client: LunoraClient; key: string; store: LocalRowsStore }>();
     let bound = held;
 
@@ -46,7 +57,9 @@ const useLocalRows = ({ args, argsKey, client, function_, keepWarmMs, onError, s
         bound = {
             client,
             key,
-            store: active ? createLocalRows(client, { args, fn: function_, keepWarmMs, onError: reportError, shardKey }) : INERT_LOCAL_ROWS,
+            store: active
+                ? createLocalRows(client, { args, fn: function_, keepWarmMs: captured.keepWarmMs, onError: reportError, shardKey })
+                : INERT_LOCAL_ROWS,
         };
         setHeld(bound);
     }

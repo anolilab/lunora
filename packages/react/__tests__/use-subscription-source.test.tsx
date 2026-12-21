@@ -29,6 +29,10 @@ const Display = ({ args = NO_ARGS, source }: { args?: Record<string, unknown> | 
 
 const text = (): string | null => screen.getByTestId("display").textContent;
 
+/** The options of the `subscribe` that opted a query into the replica, if one has been made. */
+const mirroredOptions = (mock: ReturnType<typeof createReplicaMock>): { keepWarmMs?: number } | undefined =>
+    mock.subscribe.mock.calls.map((call) => call[3] as { keepWarmMs?: number; mirror?: boolean } | undefined).find((options) => options?.mirror === true);
+
 describe("useSubscription source", () => {
     it.each([undefined, "network"] as const)("with source %s never opts into the replica or touches it", (source) => {
         expect.hasAssertions();
@@ -132,10 +136,7 @@ describe("useSubscription source", () => {
 
             return <div />;
         };
-        const mirrored = (): { keepWarmMs?: number } | undefined =>
-            mock.subscribe.mock.calls
-                .map((call) => call[3] as { keepWarmMs?: number; mirror?: boolean } | undefined)
-                .find((options) => options?.mirror === true);
+        const mirrored = (): { keepWarmMs?: number } | undefined => mirroredOptions(mock);
 
         const { unmount } = render(
             <LunoraProvider client={mock.asClient}>
@@ -157,6 +158,40 @@ describe("useSubscription source", () => {
 
         // A reader that named none counts as the client's own: the option is left out, and the client applies its default.
         expect(mirrored()?.keepWarmMs).toBeUndefined();
+    });
+
+    it("keeps the window a reader attached with when it later switches to a replica source and names none", () => {
+        expect.assertions(2);
+
+        const mock = createReplicaMock();
+
+        mock.replica.open();
+        mock.replica.setRows("todos:list", LOCAL_ROWS);
+
+        const Switching = ({ source }: { source: QuerySource }): ReactElement => {
+            // `keepWarmMs` is named while attached to the network and left out after: the reader's window is the one it attached with.
+            useSubscription(LIST, NO_ARGS, source === "network" ? { keepWarmMs: 0, source } : { source });
+
+            return <div />;
+        };
+        const mirrored = (): { keepWarmMs?: number } | undefined => mirroredOptions(mock);
+
+        const view = render(
+            <LunoraProvider client={mock.asClient}>
+                <Switching source="network" />
+            </LunoraProvider>,
+        );
+
+        expect(mirrored()).toBeUndefined();
+
+        view.rerender(
+            <LunoraProvider client={mock.asClient}>
+                <Switching source="local" />
+            </LunoraProvider>,
+        );
+
+        // The network attachment still holds the `0` it was given, and the mirror, which is the same reader's, must not widen it.
+        expect(mirrored()?.keepWarmMs).toBe(0);
     });
 
     it('"local-then-network" stays on the network once it pushed, an error included, and starts over with new args', async () => {
