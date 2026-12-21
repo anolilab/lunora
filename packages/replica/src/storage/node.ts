@@ -12,8 +12,14 @@ import type { ByteStore } from "./types";
  */
 let staged = 0;
 
-/** What follows `<name>.` in a staging file: the write's own id and `tmp`, or just `tmp` (the name an earlier build used). */
-const STAGING_SUFFIX = /^(?:\d+-\d+\.)?tmp$/;
+/**
+ * Where the staging files live: a directory of their own, so no name a caller publishes can be taken for one. A published
+ * blob is a file in `directory` itself, and a name that is this one cannot be written as a blob at all.
+ */
+const STAGING_DIRECTORY = ".lunora-staging";
+
+/** What follows `<name>.` in a staging file's name: the write's process and its sequence. */
+const STAGING_SUFFIX = /^\d+-\d+$/;
 
 const isMissing = (error: unknown): boolean => typeof error === "object" && error !== null && (error as { code?: unknown }).code === "ENOENT";
 
@@ -38,9 +44,11 @@ const exists = async (path: string): Promise<boolean> =>
  * @experimental
  */
 const fileByteStore = (directory: string): ByteStore => {
+    const stagingDirectory = join(directory, STAGING_DIRECTORY);
+
     /** The staging files of `name`, whichever write left them: the erase must reach rows a killed write left behind. */
     const stagingOf = async (name: string): Promise<string[]> => {
-        const entries = await readdir(directory).catch((error: unknown) => {
+        const entries = await readdir(stagingDirectory).catch((error: unknown) => {
             if (isMissing(error)) {
                 return [];
             }
@@ -48,16 +56,16 @@ const fileByteStore = (directory: string): ByteStore => {
             throw error;
         });
 
-        // The marker's own staging file (`<name>.retired.<id>.tmp`) is another name's, so only `<name>.tmp` and `<name>.<id>.tmp` match.
         return entries
             .filter((entry) => entry.startsWith(`${name}.`) && STAGING_SUFFIX.test(entry.slice(name.length + 1)))
-            .map((entry) => join(directory, entry));
+            .map((entry) => join(stagingDirectory, entry));
     };
 
     const removeStaging = async (name: string): Promise<void> => {
         const paths = await stagingOf(name);
 
-        await Promise.all(paths.map(async (path) => rm(path, { force: true })));
+        // `<name>.tmp` is where an earlier build staged every write of the name.
+        await Promise.all([...paths, `${join(directory, name)}.tmp`].map(async (path) => rm(path, { force: true })));
     };
 
     return {
@@ -116,13 +124,13 @@ const fileByteStore = (directory: string): ByteStore => {
             return false;
         },
         async write(name, bytes) {
-            await mkdir(directory, { recursive: true });
+            await mkdir(stagingDirectory, { recursive: true });
 
             const target = join(directory, name);
 
             staged += 1;
 
-            const temporary = `${target}.${pid.toString()}-${staged.toString()}.tmp`;
+            const temporary = join(stagingDirectory, `${name}.${pid.toString()}-${staged.toString()}`);
 
             try {
                 await writeFile(temporary, bytes);

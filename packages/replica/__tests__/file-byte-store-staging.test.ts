@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -24,9 +24,18 @@ const temporaryDirectory = async (): Promise<string> => {
     return directory;
 };
 
-/** The names in `directory`, sorted: the order a file system lists them in is not part of any contract. */
+const STAGING = ".lunora-staging";
+
+/** The published names in `directory`, sorted: the order a file system lists them in is not part of any contract. */
 const listed = async (directory: string): Promise<string[]> => {
     const names = await readdir(directory);
+
+    return names.filter((name) => name !== STAGING).toSorted();
+};
+
+/** The staging files in `directory`, sorted. */
+const staging = async (directory: string): Promise<string[]> => {
+    const names = await readdir(join(directory, STAGING)).catch(() => [] as string[]);
 
     return names.toSorted();
 };
@@ -35,7 +44,7 @@ const bytes = (value: number): Uint8Array => new Uint8Array(1024).fill(value);
 
 describe("fileByteStore staging files", () => {
     it("lets two writers of one name finish, leaving one complete file and no staging file", async () => {
-        expect.assertions(3);
+        expect.assertions(4);
 
         const directory = await temporaryDirectory();
         const store = fileByteStore(directory);
@@ -47,11 +56,12 @@ describe("fileByteStore staging files", () => {
         const stored = await store.read("a.sqlite");
 
         expect([bytes(1), bytes(2)].some((candidate) => stored?.every((byte, index) => byte === candidate[index]))).toBe(true);
-        await expect(readdir(directory)).resolves.toStrictEqual(["a.sqlite"]);
+        await expect(listed(directory)).resolves.toStrictEqual(["a.sqlite"]);
+        await expect(staging(directory)).resolves.toStrictEqual([]);
     });
 
     it("lets two stores over one directory write one name at once", async () => {
-        expect.assertions(2);
+        expect.assertions(3);
 
         const directory = await temporaryDirectory();
 
@@ -59,32 +69,59 @@ describe("fileByteStore staging files", () => {
         await expect(
             Promise.all([fileByteStore(directory).write("a.sqlite", bytes(1)), fileByteStore(directory).write("a.sqlite", bytes(2))]),
         ).resolves.toBeDefined();
-        await expect(readdir(directory)).resolves.toStrictEqual(["a.sqlite"]);
+        await expect(listed(directory)).resolves.toStrictEqual(["a.sqlite"]);
+        await expect(staging(directory)).resolves.toStrictEqual([]);
+    });
+
+    it("never takes a published blob for the staging file of another name", async () => {
+        expect.assertions(4);
+
+        const directory = await temporaryDirectory();
+        const store = fileByteStore(directory);
+
+        // Named like a staging file of "a", but written through the store: it is a published blob, whoever chose its name.
+        await store.write("a.123-1.tmp", bytes(3));
+        await store.write("a", bytes(1));
+        await store.write("a.retired", new Uint8Array([1]));
+        await store.remove("a");
+
+        await expect(store.read("a")).resolves.toBeUndefined();
+        await expect(store.read("a.123-1.tmp")).resolves.toStrictEqual(bytes(3));
+
+        await store.write("a", bytes(1));
+
+        await expect(store.removeIfMarked("a", "a.retired")).resolves.toBe(true);
+        await expect(store.read("a.123-1.tmp")).resolves.toStrictEqual(bytes(3));
     });
 
     it("erases the staging file of a write that never finished, whatever it is called", async () => {
-        expect.assertions(2);
+        expect.assertions(4);
 
         const directory = await temporaryDirectory();
         const store = fileByteStore(directory);
 
         await store.write("a.sqlite", bytes(1));
         // What a process killed mid-write leaves: rows of the partition in a file the snapshot's name does not give away.
-        await writeFile(join(directory, "a.sqlite.4242-7.tmp"), bytes(2));
+        await mkdir(join(directory, STAGING), { recursive: true });
+        await writeFile(join(directory, STAGING, "a.sqlite.4242-7"), bytes(2));
         await writeFile(join(directory, "a.sqlite.retired"), new Uint8Array([1]));
-        await writeFile(join(directory, "b.sqlite.4242-7.tmp"), bytes(3));
+        await writeFile(join(directory, STAGING, "b.sqlite.4242-7"), bytes(3));
+        // What an earlier build staged the same name in.
+        await writeFile(join(directory, "a.sqlite.tmp"), bytes(4));
 
         await store.remove("a.sqlite");
 
         // Only this partition's staging files go: the marker and another partition's file are not its to remove.
-        await expect(listed(directory)).resolves.toStrictEqual(["a.sqlite.retired", "b.sqlite.4242-7.tmp"]);
+        await expect(listed(directory)).resolves.toStrictEqual(["a.sqlite.retired"]);
+        await expect(staging(directory)).resolves.toStrictEqual(["b.sqlite.4242-7"]);
 
         await store.write("a.sqlite", bytes(1));
-        await writeFile(join(directory, "a.sqlite.4242-8.tmp"), bytes(2));
+        await writeFile(join(directory, STAGING, "a.sqlite.4242-8"), bytes(2));
 
         await store.removeIfMarked("a.sqlite", "a.sqlite.retired");
 
-        await expect(listed(directory)).resolves.toStrictEqual(["a.sqlite.retired", "b.sqlite.4242-7.tmp"]);
+        await expect(listed(directory)).resolves.toStrictEqual(["a.sqlite.retired"]);
+        await expect(staging(directory)).resolves.toStrictEqual(["b.sqlite.4242-7"]);
     });
 });
 
@@ -101,10 +138,10 @@ describe("partition names of long identities", () => {
         session.mirror.applyDiff({ changes: [{ data: { id: "1" }, type: "insert" }], table: "todos", timestamp: 0 });
         await session.close();
 
-        const [file] = await readdir(directory);
+        const [file] = await listed(directory);
 
         // Every name the storage derives from it (marker, staging file) stays inside the 255-byte limit of a file name.
-        expect(Buffer.byteLength(`${file ?? ""}.retired.99999999-99999999.tmp`)).toBeLessThan(255);
+        expect(Buffer.byteLength(`${file ?? ""}.retired.99999999-99999999`)).toBeLessThan(255);
 
         const reopened = await storage.open(identity);
 
@@ -112,7 +149,7 @@ describe("partition names of long identities", () => {
 
         await reopened.destroy();
 
-        await expect(readdir(directory)).resolves.toStrictEqual([]);
+        await expect(listed(directory)).resolves.toStrictEqual([]);
 
         // Identities that differ only past the point the name is cut do not share a file.
         const sibling = await storage.open(`${identity}x`);
@@ -132,6 +169,6 @@ describe("partition names of long identities", () => {
         await session.close();
 
         // A store has no `list`: a partition renamed by a later build could not be found to erase.
-        await expect(readdir(directory)).resolves.toStrictEqual(["lunora-replica-u-subj%3Aa.sqlite"]);
+        await expect(listed(directory)).resolves.toStrictEqual(["lunora-replica-u-subj%3Aa.sqlite"]);
     });
 });
