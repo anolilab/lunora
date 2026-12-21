@@ -7,6 +7,7 @@ import type { ColumnValidator, Validator } from "@lunora/values";
 import { v } from "@lunora/values";
 
 import { effectiveKind } from "../../../shared/effective-kind";
+import { GLOBAL_DATABASE_NAME_RULE, isGlobalDatabaseName } from "../../../shared/global-database";
 import { globalTtlMessage } from "../../../shared/global-ttl";
 import { globalVectorIndexMessage } from "../../../shared/global-vector-index";
 import type { PrefixedTables, SchemaExtension } from "./plugin";
@@ -47,16 +48,10 @@ import type {
     VectorMetric,
 } from "./types";
 
-/** A `.global({ database })` name: lowercase, starts with a letter, at most 32 characters. `default` names the unnamed database and cannot be spelled. */
-const GLOBAL_DATABASE_NAME = /^[a-z][a-z0-9_]{0,31}$/u;
-
 /** Refuse a database name that breaks the naming rule, or a named database on a backend that has none. */
 const assertGlobalDatabaseName = (database: string, backend: GlobalBackend): void => {
-    if (!GLOBAL_DATABASE_NAME.test(database) || database === "default") {
-        throw new LunoraError(
-            "INTERNAL",
-            `.global({ database: "${database}" }): a database name starts with a lowercase letter, then lowercase letters, digits or "_", at most 32 characters in all; "default" is the unnamed database and cannot be spelled.`,
-        );
+    if (!isGlobalDatabaseName(database)) {
+        throw new LunoraError("INTERNAL", `.global({ database: "${database}" }): a database name ${GLOBAL_DATABASE_NAME_RULE}.`);
     }
 
     if (backend !== "d1") {

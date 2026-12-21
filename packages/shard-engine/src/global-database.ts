@@ -4,10 +4,8 @@
  * Every `.global()` table belongs to exactly one database. A table that names none lives in the default
  * database, so an app that declares a single database routes every table to one writer.
  */
+import { DEFAULT_GLOBAL_DATABASE } from "../../../shared/global-database";
 import type { DatabaseWriterLike, SchemaLike, TableDefinitionLike } from "./schema-types";
-
-/** The database a `.global()` table lives in when it names none. */
-const DEFAULT_GLOBAL_DATABASE = "default";
 
 /** The database a `.global()` table lives in. Meaningful only for a table whose `shardMode.kind` is `"global"`. */
 const globalDatabaseOf = (definition: Pick<TableDefinitionLike, "shardMode"> | undefined): string => definition?.shardMode?.database ?? DEFAULT_GLOBAL_DATABASE;
@@ -54,4 +52,6 @@ const createGlobalDatabaseRouter = (schema: Pick<SchemaLike, "tables">, writers:
 };
 
 export type { GlobalDatabaseRouter };
-export { createGlobalDatabaseRouter, DEFAULT_GLOBAL_DATABASE, globalDatabaseOf, holdsGlobalRows };
+export { createGlobalDatabaseRouter, globalDatabaseOf, holdsGlobalRows };
+
+export { DEFAULT_GLOBAL_DATABASE } from "../../../shared/global-database";

@@ -158,9 +158,7 @@ describe("emitApp — admin export/sync/apply wiring (.global())", () => {
 
         expect(output).toContain("options.exportGlobals = buildGlobalExporter(database);");
         expect(output).toContain("const buildGlobalExporter =");
-        expect(output).toContain(
-            'exportGlobalRows(buildExec(database), schema as unknown as D1CtxDbOptions["schema"], { database: databaseName, tables: request.tables })',
-        );
+        expect(output).toContain('exportGlobalRows(buildExec(database), schema as unknown as D1CtxDbOptions["schema"], { tables: request.tables })');
     });
 
     it("wires options.syncGlobals + options.applyGlobals for CDC sync and PITR apply", () => {

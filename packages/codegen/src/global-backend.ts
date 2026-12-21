@@ -16,6 +16,7 @@
  * forms agree on discovered schemas and only the negative form is right for the
  * rest.
  */
+import { DEFAULT_GLOBAL_DATABASE } from "../../../shared/global-database";
 import type { TableIR } from "./ir";
 
 /** A `.global()` table backed by D1 — the default when no `backend` is named. */
@@ -23,9 +24,6 @@ const isD1GlobalTable = (table: TableIR): boolean => table.shardMode === "global
 
 /** A `.global({ backend: "hyperdrive" })` table — Postgres/MySQL via Cloudflare Hyperdrive. */
 const isHyperdriveGlobalTable = (table: TableIR): boolean => table.shardMode === "global" && table.globalBackend === "hyperdrive";
-
-/** The database a `.global()` table with no `database` option lives in. */
-const DEFAULT_GLOBAL_DATABASE = "default";
 
 /** The D1 database a `.global()` table lives in: its `database` option, or the default database. */
 const globalDatabaseOf = (table: TableIR): string => table.globalDatabase ?? DEFAULT_GLOBAL_DATABASE;
@@ -38,4 +36,6 @@ const namedGlobalDatabases = (tables: ReadonlyArray<TableIR>): string[] =>
         ),
     ].toSorted((left, right) => left.localeCompare(right));
 
-export { DEFAULT_GLOBAL_DATABASE, globalDatabaseOf, isD1GlobalTable, isHyperdriveGlobalTable, namedGlobalDatabases };
+export { globalDatabaseOf, isD1GlobalTable, isHyperdriveGlobalTable, namedGlobalDatabases };
+
+export { DEFAULT_GLOBAL_DATABASE } from "../../../shared/global-database";

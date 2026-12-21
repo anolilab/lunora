@@ -11,6 +11,7 @@ import type { FieldSnapshot, SchemaIR, ValidatorIR } from "@lunora/codegen";
 import { buildSchemaSnapshot, globalDatabaseOf, isD1GlobalTable } from "@lunora/codegen";
 
 import { irAcceptsNull } from "../../../../shared/accepts-null";
+import { DEFAULT_GLOBAL_DATABASE } from "../../../../shared/global-database";
 import type { ColumnSnapshot, IndexSnapshot, SchemaSnapshot, TableSnapshot } from "./migration-diff";
 import { validatorKindToSqlType } from "./migration-diff";
 
@@ -70,11 +71,11 @@ const isGlobal = isD1GlobalTable;
 const renamedFromOf = (validator: ValidatorIR): string | undefined => validator.column?.renamedFrom ?? validator.inner?.column?.renamedFrom;
 
 /**
- * One snapshot per `.global()` database: a table is in the snapshot of the database it names, and the default
- * database's snapshot is the one an app that names none has always had. Without the filter a table of another
- * database would be created, by the default database's migration files, in the wrong database.
+ * The snapshot of one `.global()` database: only the tables that database holds. The default database's is the one an
+ * app that names none has always had, and `migrate generate` builds no other yet. Without the filter a table of
+ * another database would be created, by the default database's migration files, in the wrong database.
  */
-const schemaIrToSnapshot = (ir: SchemaIR, database = "default"): SchemaSnapshot => {
+const schemaIrToSnapshot = (ir: SchemaIR, database: string = DEFAULT_GLOBAL_DATABASE): SchemaSnapshot => {
     const tables: Record<string, TableSnapshot> = {};
     // The deploy gate's structural snapshot, built once from this same IR. Its
     // per-field shapes ride along in `ColumnSnapshot.field` so `migrate
