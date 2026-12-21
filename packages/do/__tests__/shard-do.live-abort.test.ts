@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { ShardDO } from "../src/shard-do";
 import { LIVE_ENV, signedControl } from "./_helpers/live-signing";
@@ -22,7 +22,7 @@ const control = async (shard: LiveShard, connectionId: string): Promise<Response
 
 describe("shardDO: live SSE connection teardown", () => {
     it("deregisters the subscriber when the request is aborted, without a stream cancel", async () => {
-        expect.assertions(2);
+        expect.hasAssertions();
 
         const shard = makeShard();
         const controller = new AbortController();
@@ -36,8 +36,11 @@ describe("shardDO: live SSE connection teardown", () => {
 
         controller.abort();
 
-        const after = await control(shard, connectionId);
+        // The deregistration runs when the abort is processed, which a control call (it signs first) may reach early.
+        await vi.waitFor(async () => {
+            const after = await control(shard, connectionId);
 
-        expect(after.status).toBe(404);
+            expect(after.status).toBe(404);
+        });
     });
 });
