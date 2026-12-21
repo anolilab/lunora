@@ -56,7 +56,7 @@ describe("localReplica", () => {
             { id: "2", title: "two" },
         ]);
         expect(offline.sockets.every((socket) => socket.sent.length === 0)).toBe(true);
-        expect(second.log.filter((entry) => entry.startsWith("read"))).toStrictEqual([`read ${fileOf("subj:user-a")}`]);
+        expect(second.log.filter((entry) => entry.startsWith("read") && !entry.endsWith(".epoch"))).toStrictEqual([`read ${fileOf("subj:user-a")}`]);
     });
 
     it("applies the first network frame only after the persisted rows are in place", async () => {
@@ -88,7 +88,7 @@ describe("localReplica", () => {
 
         // The seeded row the server no longer sends is gone, and the edited one is updated.
         expect(todos(client)).toStrictEqual([{ id: "1", title: "one, edited" }]);
-        expect(replica.log.filter((entry) => entry.startsWith("read"))).toStrictEqual([`read ${fileOf("subj:user-a")}`]);
+        expect(replica.log.filter((entry) => entry.startsWith("read") && !entry.endsWith(".epoch"))).toStrictEqual([`read ${fileOf("subj:user-a")}`]);
     });
 
     it("applies only the latest of several frames held while the file opens", async () => {
@@ -153,7 +153,10 @@ describe("localReplica", () => {
         await expect(replica.store.read(fileOf("subj:user-a"))).resolves.toBeUndefined();
         await expect(replica.store.read(ANON_FILE)).resolves.toBeDefined();
         expect(client.localQuery(`SELECT name FROM sqlite_master WHERE name = '${TABLE}'`)).toStrictEqual([]);
-        expect(replica.log.filter((entry) => entry.startsWith("read"))).toStrictEqual([`read ${fileOf("subj:user-a")}`, `read ${ANON_FILE}`]);
+        expect(replica.log.filter((entry) => entry.startsWith("read") && !entry.endsWith(".epoch"))).toStrictEqual([
+            `read ${fileOf("subj:user-a")}`,
+            `read ${ANON_FILE}`,
+        ]);
     });
 
     it("never reads another identity's file even when it is still on disk", async () => {
@@ -195,7 +198,7 @@ describe("localReplica", () => {
         client.setAuthToken("tok-a", "user-a");
         await client.whenLocalReady();
 
-        expect(replica.log.filter((entry) => entry.startsWith("read"))).toStrictEqual([`read ${fileOf("subj:user-a")}`]);
+        expect(replica.log.filter((entry) => entry.startsWith("read") && !entry.endsWith(".epoch"))).toStrictEqual([`read ${fileOf("subj:user-a")}`]);
         expect(client.localQuery(`SELECT name FROM sqlite_master WHERE name = '${TABLE}'`)).toStrictEqual([]);
     });
 

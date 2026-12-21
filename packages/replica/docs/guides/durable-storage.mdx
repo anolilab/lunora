@@ -137,6 +137,19 @@ A write that is in flight in another tab when a partition is retired lands after
 marker still stands when it lands, the writer finds it and deletes the file it just wrote with the same
 call.
 
+A write that lands after the erase cleared its marker is recognised by the partition's epoch. Besides the file and
+the marker the store holds a `<name>.epoch` blob: a random value the erase replaces right after it deleted the
+file, before it clears the marker, and never removes. Every session stamps its file with the epoch it read when it
+opened, so an export that a previous leader started before the retirement carries the old one. The next `open`
+finds a stamp that does not match, discards the file's bytes and starts empty, so those rows are never read again
+and are gone from disk once the open has written the empty database back. A fresh file the new leader published
+under the new epoch and that a late export then overwrote is dropped the same way, which costs a refetch. If the
+store cannot take the epoch, the erase rejects with the marker still standing, like any other failed erase, and the
+next `open` runs it again. A tab that kept its session through the retirement (a follower, emptied in place)
+adopts the new epoch when it becomes the writer. The epoch needs nothing from a store beyond `read` and `write`,
+so a custom `ByteStore` carries it with no change. A file written before the epoch existed has none, and keeps
+reading.
+
 What remains:
 
 - When the store cannot take the marker either, only the page's memory owes the erase, and a reload while
@@ -145,10 +158,11 @@ What remains:
   queued behind another, a reload writes no marker.
 - A marked partition is erased when that identity is next opened, not at start-up: the store has no
   `list`, so a partition whose identity never returns stays on disk, refused but present.
-- A previous leader's export that lands after the erase cleared its marker recreates the file, and nothing
-  deletes it again until that identity is retired next: a delete cannot stop a late write, only a store with
-  a conditional write could. The window is the export's own duration, and only the leader of an identity
-  has one in flight.
+- A previous leader's export that lands after the erase cleared its marker still recreates the file: a delete
+  cannot stop a late write. The file is refused and emptied when that identity is next opened, and until then
+  it stays on disk, as the other partitions of identities that never return do.
+- `<name>.epoch` is never removed: one small blob stays per identity that was ever retired, because a late
+  export can land at any time and the record that it is late has to outlive the erase.
 - The marker is cleared with a plain `remove`: a retirement that marks the partition again between the
   delete and that clear loses its durable record, and relies on its own erase finishing.
 

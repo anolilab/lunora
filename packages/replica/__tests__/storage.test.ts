@@ -478,7 +478,7 @@ describe("snapshot storage edges", () => {
         expect(session.mirror).toBeDefined();
     });
 
-    it("removes the file even when the write in flight fails", async () => {
+    it("removes the file even when the write in flight fails, and reports the erase unfinished", async () => {
         expect.assertions(2);
 
         const inner = memoryByteStore();
@@ -501,7 +501,8 @@ describe("snapshot storage edges", () => {
 
         fail?.();
 
-        await expect(destroyed).resolves.toBeUndefined();
+        // The store cannot take the epoch either, so the erase is owed again: it never claims a finish it cannot guard.
+        await expect(destroyed).rejects.toThrow("disk full");
         await expect(inner.read("lunora-replica-u-subj%3Aa.sqlite")).resolves.toBeUndefined();
     });
 

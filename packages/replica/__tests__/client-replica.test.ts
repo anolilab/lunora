@@ -84,7 +84,10 @@ describe("clientReplica", () => {
 
         // Alice's open resolved for an identity nobody holds any more: her file is erased, bob's is served.
         await expect(inner.read(fileOf("subj:a"))).resolves.toBeUndefined();
-        expect(log.filter((entry) => entry.startsWith("read"))).toStrictEqual([`read ${fileOf("subj:a")}`, `read ${fileOf("subj:b")}`]);
+        expect(log.filter((entry) => entry.startsWith("read") && !entry.endsWith(".epoch"))).toStrictEqual([
+            `read ${fileOf("subj:a")}`,
+            `read ${fileOf("subj:b")}`,
+        ]);
 
         await replica.close();
     });
