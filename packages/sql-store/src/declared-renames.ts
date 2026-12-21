@@ -112,12 +112,22 @@ const renameChangelogTable = async (exec: SqlCtxExec, dialect: SqlDialect, sourc
  * batches, because JSON editing in SQL differs on each engine; the `LIKE` only narrows what is read, and the parse decides.
  * The values are left as recorded (wire-tagged or not): only a top-level key changes. An entry holding both keys is left
  * alone, as the replay refuses it. Run in the pass that renames the column, where the old key is known to exist, and
- * capped at {@link CHANGELOG_COLUMN_MAX_ENTRIES}.
+ * capped at {@link CHANGELOG_COLUMN_MAX_ENTRIES}. `tableNames` is the table's name and, when the same pass renames the
+ * table, its previous one: entries a failed table rewrite left under it are not skipped here, as the next pass could no
+ * longer find the old column to run this for.
  */
-const renameChangelogColumn = async (exec: SqlCtxExec, dialect: SqlDialect, tableName: string, column: string, source: string): Promise<void> => {
+const renameChangelogColumn = async (
+    exec: SqlCtxExec,
+    dialect: SqlDialect,
+    tableNames: ReadonlyArray<string>,
+    column: string,
+    source: string,
+): Promise<void> => {
     const log = sql.identifier(CDC_LOG_TABLE);
+    // eslint-disable-next-line no-restricted-syntax -- drizzle tagged-template SQL binding a value, not a string conversion
+    const boundTables = tableNames.map((name) => sql`${name}`);
 
-    await bestEffort(`column "${tableName}.${source}"`, async () => {
+    await bestEffort(`column "${tableNames.join("/")}.${source}"`, async () => {
         if (!(await tableExists(exec, dialect, CDC_LOG_TABLE))) {
             return;
         }
@@ -129,7 +139,7 @@ const renameChangelogColumn = async (exec: SqlCtxExec, dialect: SqlDialect, tabl
             const rows = await queryAll(
                 exec,
                 dialect,
-                sql`SELECT seq, doc FROM ${log} WHERE ${sql.identifier("table")} = ${tableName} AND doc LIKE ${`%"${source}"%`} AND seq > ${after} ORDER BY seq ASC LIMIT ${sql.raw(String(CHANGELOG_COLUMN_BATCH))}`,
+                sql`SELECT seq, doc FROM ${log} WHERE ${sql.identifier("table")} IN (${sql.join(boundTables, sql`, `)}) AND doc LIKE ${['%"', source, '"%'].join("")} AND seq > ${after} ORDER BY seq ASC LIMIT ${sql.raw(String(CHANGELOG_COLUMN_BATCH))}`,
             );
             const updates: SQL[] = [];
 
@@ -357,7 +367,14 @@ const renameTable = async (exec: SqlCtxExec, dialect: SqlDialect, source: string
  * below would find the "other" name present whichever spelling the table holds, and refuse the rename as a conflict with
  * itself. The catalog keeps the spelling, so it is what says whether the rename is still to do.
  */
-const renameCaseOnlyColumn = async (exec: SqlCtxExec, dialect: SqlDialect, tableName: string, column: string, source: string): Promise<void> => {
+const renameCaseOnlyColumn = async (
+    exec: SqlCtxExec,
+    dialect: SqlDialect,
+    tableName: string,
+    column: string,
+    source: string,
+    previousTable?: string,
+): Promise<void> => {
     const stored = async (): Promise<boolean> => {
         const rows = await queryAll(
             exec,
@@ -372,7 +389,7 @@ const renameCaseOnlyColumn = async (exec: SqlCtxExec, dialect: SqlDialect, table
         return;
     }
 
-    await renameChangelogColumn(exec, dialect, tableName, column, source);
+    await renameChangelogColumn(exec, dialect, previousTable === undefined ? [tableName] : [tableName, previousTable], column, source);
 
     await renameStatement(
         exec,
@@ -383,13 +400,20 @@ const renameCaseOnlyColumn = async (exec: SqlCtxExec, dialect: SqlDialect, table
     );
 };
 
-const renameColumn = async (exec: SqlCtxExec, dialect: SqlDialect, tableName: string, column: string, source: string): Promise<void> => {
+const renameColumn = async (
+    exec: SqlCtxExec,
+    dialect: SqlDialect,
+    tableName: string,
+    column: string,
+    source: string,
+    previousTable?: string,
+): Promise<void> => {
     if (!(await tableExists(exec, dialect, tableName))) {
         return;
     }
 
     if (dialect.name === "mysql" && foldIdentifier(column) === foldIdentifier(source)) {
-        await renameCaseOnlyColumn(exec, dialect, tableName, column, source);
+        await renameCaseOnlyColumn(exec, dialect, tableName, column, source, previousTable);
 
         return;
     }
@@ -405,7 +429,7 @@ const renameColumn = async (exec: SqlCtxExec, dialect: SqlDialect, tableName: st
     }
 
     // Before the column moves: a pass that dies between the two still finds the old column, and runs both again.
-    await renameChangelogColumn(exec, dialect, tableName, column, source);
+    await renameChangelogColumn(exec, dialect, previousTable === undefined ? [tableName] : [tableName, previousTable], column, source);
 
     await renameStatement(
         exec,
@@ -441,7 +465,7 @@ const applyGlobalRenames = async (exec: SqlCtxExec, schema: SchemaLike, dialect:
 
         for (const [column, source] of columns) {
             // eslint-disable-next-line no-await-in-loop -- DDL runs sequentially on the single shared connection.
-            await renameColumn(exec, dialect, tableName, column, source);
+            await renameColumn(exec, dialect, tableName, column, source, definition.renamedFromTable);
         }
     }
 };

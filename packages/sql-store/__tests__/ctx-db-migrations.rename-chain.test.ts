@@ -217,4 +217,38 @@ describe.each(routes)("a rename chain on one global store (%s)", (_route, makeHa
 
         expect(rows[0]?.["doc"]).toBe('{"text":"x","other":2}');
     });
+
+    it("rewrites the field key of entries a failed table rewrite left under the old table name, and moves them on the next pass", async () => {
+        expect.assertions(4);
+
+        await deploy(first, "notes", { body: "a row" });
+
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        let failed = false;
+        const failing: SqlCtxExec = {
+            ...store.exec,
+            run: (query, parameters) => {
+                if (!failed && query.includes('SET "table"')) {
+                    failed = true;
+
+                    return Promise.reject(new Error("update lost"));
+                }
+
+                return store.exec.run(query, parameters);
+            },
+        };
+
+        await createSqlCtxDb({ cdc: true, clock: () => 1, dialect, exec: failing, schema: second }).insert("memos", { text: "after" });
+
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not rewrite the changelog entries of table "notes"'), expect.any(Error));
+        // The column's old key is gone from the entry although its table name is not moved yet: the next pass cannot find the old column.
+        await expect(logCount(`"table" = 'notes' AND doc LIKE '%"text"%' AND doc NOT LIKE '%"body"%'`)).resolves.toBe(1);
+
+        await createSqlCtxDb({ cdc: true, clock: () => 1, dialect, exec: store.exec, schema: second }).insert("memos", { text: "again" });
+
+        await expect(logCount(`"table" = 'notes'`)).resolves.toBe(0);
+        await expect(logCount(`"table" = 'memos' AND doc LIKE '%"text"%' AND doc NOT LIKE '%"body"%'`)).resolves.toBe(3);
+
+        warn.mockRestore();
+    });
 });

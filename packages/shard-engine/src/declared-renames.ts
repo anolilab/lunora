@@ -113,19 +113,33 @@ const dropOldKeyIndexes = (sql: SqlExec, tableName: string): void => {
  */
 const CHANGELOG_REWRITE_CHUNK = 10_000;
 
-/** Run `update` over the entries `where` selects, one chunk at a time, until none is left. A start that dies midway resumes at the next. */
+/**
+ * Run `update` over the entries `where` selects, `CHANGELOG_REWRITE_CHUNK` at a time, in `seq` order. Each chunk reads past
+ * the last `seq` the previous one covered, so a predicate on the document (which no index answers) is not rescanned from the
+ * first entry on every lap. A start that dies midway begins again from the first entry, and finds only what is left.
+ */
 const rewriteChangelog = (sql: SqlExec, where: SQL, update: SQL): void => {
     const log = dsql.identifier(CDC_LOG_TABLE);
+    const seq = dsql.identifier("seq");
+    let after = 0;
 
     for (;;) {
-        if (runDrizzle(sql, dsql`SELECT 1 AS present FROM ${log} WHERE ${where} LIMIT 1`).toArray().length === 0) {
+        const chunk = runDrizzle<{ first: null | number; last: null | number }>(
+            sql,
+            dsql`SELECT min(${seq}) AS first, max(${seq}) AS last FROM (SELECT ${seq} FROM ${log} WHERE ${where} AND ${seq} > ${after} ORDER BY ${seq} LIMIT ${dsql.raw(String(CHANGELOG_REWRITE_CHUNK))})`,
+        ).toArray()[0];
+
+        const first = chunk?.first;
+        const last = chunk?.last;
+
+        // `min` and `max` of nothing are NULL: no entry is left past `after`.
+        if (typeof first !== "number" || typeof last !== "number") {
             return;
         }
 
-        runDrizzle(
-            sql,
-            dsql`UPDATE ${log} SET ${update} WHERE seq IN (SELECT seq FROM ${log} WHERE ${where} ORDER BY seq LIMIT ${dsql.raw(String(CHANGELOG_REWRITE_CHUNK))})`,
-        );
+        runDrizzle(sql, dsql`UPDATE ${log} SET ${update} WHERE ${where} AND ${seq} BETWEEN ${first} AND ${last}`);
+
+        after = last;
     }
 };
 
