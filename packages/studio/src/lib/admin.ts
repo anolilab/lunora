@@ -1307,6 +1307,11 @@ export interface AlertDelivery {
     undeliverable: boolean;
 }
 
+/** Payload of a `__lunora_admin__:requeueParkedAlerts` call: how many deliveries the batch put back in the outbox. */
+export interface RequeueParkedAlertsResult {
+    requeued: number;
+}
+
 /** Payload of a `__lunora_admin__:getAlerts` call. */
 export interface AlertsResult {
     deliveries: AlertDelivery[];

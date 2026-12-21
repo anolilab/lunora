@@ -13,7 +13,7 @@ import useKeyedAction from "../../hooks/use-keyed-action";
 import { useShardKey } from "../../hooks/use-shard-key";
 import useStudioClient from "../../hooks/use-studio-client";
 import { useT } from "../../i18n/i18n-context";
-import type { AlertDelivery, AlertRule, AlertsResult, AlertState, AlertStatus, SettableAlertStatus } from "../../lib/admin";
+import type { AlertDelivery, AlertRule, AlertsResult, AlertState, AlertStatus, RequeueParkedAlertsResult, SettableAlertStatus } from "../../lib/admin";
 import { ADMIN_FUNCTIONS } from "../../lib/admin";
 import { adminRef, callOptions, errorMessage, fireAndForget, formatTimestamp } from "../../lib/internal";
 import { severityVariant } from "../../lib/severity";
@@ -166,7 +166,7 @@ const AlertsPanel = ({ initialShardKey }: AlertsPanelProps): ReactElement => {
         setRequeue({ busy: true });
 
         try {
-            const { requeued } = (await client.query(REQUEUE_PARKED_ALERTS, {}, callOptions(shard))) as { requeued: number };
+            const { requeued } = (await client.query(REQUEUE_PARKED_ALERTS, {}, callOptions(shard))) as RequeueParkedAlertsResult;
 
             setRequeue({ busy: false, requeued });
         } catch (error_) {
