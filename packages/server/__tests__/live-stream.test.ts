@@ -726,9 +726,10 @@ describe("defineLiveStream retention", () => {
         it("replaces whatever the browser sent, for a topic that keeps messages", async () => {
             expect.assertions(1);
 
-            await expect(forwardedBody({ action: "subscribe", retention: { maxAgeMs: 1, maxMessages: 1_000_000 }, topic: "feed" })).resolves.toMatchObject({
-                retention: { maxMessages: 50 },
-            });
+            // Both bounds are the declaration's, whatever the browser named: it cannot widen the replay window by either one.
+            await expect(
+                forwardedBody({ action: "subscribe", retention: { maxAgeMs: Number.MAX_SAFE_INTEGER, maxMessages: 1_000_000 }, topic: "feed" }),
+            ).resolves.toMatchObject({ retention: { maxAgeMs: 7 * 24 * 60 * 60 * 1000, maxMessages: 50 } });
         });
 
         it("is left off an unsubscribe, even one the browser gave a retention", async () => {
