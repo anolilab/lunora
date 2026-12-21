@@ -359,7 +359,8 @@ const createAgentChat = (options: CreateAgentChatOptions): CreateAgentChatResult
     // the turn's message lands the count advances and its deltas fall away — the
     // persisted message becomes the source of truth. Token deltas only — progress
     // events (`kind === "progress"`) ride the same stream but carry no turn text;
-    // `createAgentToolEvents` surfaces those. Folded incrementally: re-joining every chunk per token is quadratic in the reply.
+    // `createAgentToolEvents` surfaces those. Folded incrementally: re-joining every
+    // chunk per token is quadratic in the reply.
     const foldStreamingText = createStreamingText();
     const streamingText = createMemo<string>(() => {
         const assistantCount = durable().filter((message) => message.role === "assistant").length;

@@ -303,7 +303,8 @@ const createAgentChatHandle = (client: LunoraClient, options: AgentChatOptions):
     // persisted message becomes the source of truth. Token deltas only — progress
     // events (`kind === "progress"`) ride the same stream but carry no turn text;
     // `agentToolEvents` surfaces those. Recomputed on every stream chunk AND every
-    // history change (the assistant count is the retire gate). Folded incrementally: re-joining every chunk per token is quadratic in the reply.
+    // history change (the assistant count is the retire gate). Folded incrementally:
+    // re-joining every chunk per token is quadratic in the reply.
     const foldStreamingText = createStreamingText();
     const recomputeStreamingText = (): void => {
         const assistantCount = durable.filter((message) => message.role === "assistant").length;
