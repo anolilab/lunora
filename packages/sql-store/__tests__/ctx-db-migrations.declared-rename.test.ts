@@ -219,6 +219,40 @@ describe.each(routes)("global table renames (%s)", (_route, makeHarness) => {
         await expect(names("table")).resolves.toStrictEqual(["memos"]);
     });
 
+    it("keeps a row the other release inserts into the empty table after it was probed, and refuses", async () => {
+        expect.assertions(4);
+
+        const id = await open(before).insert("notes", { body: "kept", score: 1 });
+
+        await open(afterUndeclared).findMany("memos", { limit: 1 });
+
+        // The probe has answered "memos is empty"; an isolate still on the old release writes to it before the drop.
+        let inserted = false;
+        const racing = createSqlCtxDb({
+            clock: () => 1,
+            dialect,
+            exec: {
+                ...harness.exec,
+                all: async (query, parameters) => {
+                    const rows = await harness.exec.all(query, parameters);
+
+                    if (!inserted && query.includes(`FROM "memos" LIMIT 1`)) {
+                        inserted = true;
+                        await harness.exec.run(`INSERT INTO "memos" ("id", "_creationTime", "score", "text") VALUES ('late', 1, 2, 'late')`, []);
+                    }
+
+                    return rows;
+                },
+            },
+            schema: afterTable,
+        });
+
+        await expect(racing.get("memos", id)).rejects.toThrow(/"memos" gained rows after it was found empty/u);
+        expect(inserted).toBe(true);
+        await expect(harness.exec.all(`SELECT id FROM "memos"`, [])).resolves.toMatchObject([{ id: "late" }]);
+        await expect(harness.exec.all(`SELECT id FROM "notes"`, [])).resolves.toHaveLength(1);
+    });
+
     it("accepts a second isolate having dropped the empty old table first", async () => {
         expect.assertions(3);
 

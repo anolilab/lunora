@@ -336,65 +336,153 @@ const ledgerCleanup = async (exec: SqlCtxExec, dialect: SqlDialect, tableName: s
         ? [sql`DELETE FROM ${sql.identifier(INDEX_LEDGER_TABLE)} WHERE "table_name" = ${tableName} COLLATE NOCASE`]
         : [];
 
-const dropEmptyTable = async (exec: SqlCtxExec, dialect: SqlDialect, tableName: string, source: string, target: string): Promise<void> => {
-    try {
-        // `IF EXISTS`: another isolate's pass may have dropped it between the probe and here, which is the state wanted.
-        await queryRun(exec, dialect, sql`DROP TABLE IF EXISTS ${sql.identifier(tableName)}`);
-    } catch (error) {
-        refuseDrop(error, tableName, source, target);
+/** A row-holding table is what the guards below refuse to drop; this is its refusal. */
+const refusePopulated = (tableName: string, source: string, target: string): never =>
+    refuse(
+        `table "${target}" is declared .renamedFrom("${source}"), the database holds both, and "${tableName}" gained rows after it was found empty (a worker of the other release wrote to it). Nothing was dropped; move one table's rows into the other by hand, then drop the emptied one.`,
+    );
+
+/**
+ * SQLite has no conditional `DROP`, and a batch cannot read between its statements. This one raises `integer overflow`
+ * when the table holds a row, which aborts the batch, and so rolls back, before the drop is reached. The overflow sits in a
+ * `CASE` branch so SQLite does not evaluate it for an empty table.
+ */
+const sqliteEmptinessGuard = (tableName: string): SQL =>
+    sql`SELECT CASE WHEN EXISTS (SELECT 1 FROM ${sql.identifier(tableName)}) THEN abs(-9223372036854775808) ELSE 0 END`;
+
+/** Whether the exec's own transaction cannot be had here (a single MySQL connection rejects it before running `work`). */
+const transactionUnsupported = (error: unknown): boolean => error instanceof LunoraError && error.code === "GLOBAL_TRANSACTION_UNSUPPORTED";
+
+/**
+ * Drop `tableName`, then run `trailing`, only if the table still holds no row at the moment of the drop. The emptiness
+ * the caller probed earlier is not enough: a worker of the other release can insert between that probe and the drop, and
+ * a plain `DROP TABLE` then discards the row without a trace. A table that turns out populated throws, with nothing dropped.
+ *
+ * - SQLite: one `batch` (D1's ordered transaction) opening with {@link sqliteEmptinessGuard}; a write from another
+ *   connection cannot interleave inside it.
+ * - Postgres: a transaction that takes `ACCESS EXCLUSIVE` on the table first and reads it second. An insert that committed
+ *   earlier is seen; one that comes later waits for the lock and then fails on the dropped table instead of vanishing.
+ * - MySQL: DDL commits implicitly and a transaction holds nothing, so `LOCK TABLES … WRITE` on a pinned connection stands
+ *   in for the lock. `trailing` runs after `UNLOCK TABLES`, because a connection holding table locks may touch only those
+ *   tables. A write that lands between the unlock and the rename touches a table that no longer exists.
+ * - An exec with neither primitive (a single MySQL connection, a SQLite exec without `batch`) can only look again right
+ *   before the drop. That narrows the window and does not close it; no engine call can.
+ */
+const dropWhileEmpty = async (exec: SqlCtxExec, dialect: SqlDialect, tableName: string, trailing: SQL[]): Promise<void> => {
+    const table = sql.identifier(tableName);
+    const drop = sql`DROP TABLE IF EXISTS ${table}`;
+    const cleanup = await ledgerCleanup(exec, dialect, tableName);
+    const ensureEmpty = async (target: SqlCtxExec): Promise<void> => {
+        if (await hasRows(target, dialect, tableName)) {
+            throw new LunoraError("VALIDATION_ERROR", `table "${tableName}" holds rows`);
+        }
+    };
+    const inOrder = async (target: SqlCtxExec, statements: SQL[]): Promise<void> => {
+        for (const statement of statements) {
+            // eslint-disable-next-line no-await-in-loop -- DDL runs in order on the one connection.
+            await queryRun(target, dialect, statement);
+        }
+    };
+
+    if (dialect.name === "sqlite" && exec.batch !== undefined) {
+        await exec.batch([sqliteEmptinessGuard(tableName), drop, ...cleanup, ...trailing].map((statement) => dialect.render(statement)));
+
+        return;
     }
 
-    for (const cleanup of await ledgerCleanup(exec, dialect, tableName)) {
-        // eslint-disable-next-line no-await-in-loop -- DDL runs sequentially on the single shared connection.
-        await queryRun(exec, dialect, cleanup);
+    if (dialect.name === "postgres" && exec.transaction !== undefined) {
+        await exec.transaction(async (tx) => {
+            await queryRun(tx, dialect, sql`LOCK TABLE ${table} IN ACCESS EXCLUSIVE MODE`);
+            await ensureEmpty(tx);
+            await inOrder(tx, [drop, ...cleanup, ...trailing]);
+        });
+
+        return;
+    }
+
+    if (dialect.name === "mysql" && exec.transaction !== undefined) {
+        try {
+            await exec.transaction(async (tx) => {
+                await queryRun(tx, dialect, sql`LOCK TABLES ${table} WRITE`);
+
+                try {
+                    await ensureEmpty(tx);
+                    await queryRun(tx, dialect, drop);
+                } finally {
+                    // The pinned connection goes back to the pool: it must not take a lock with it.
+                    await queryRun(tx, dialect, sql`UNLOCK TABLES`);
+                }
+            });
+            await inOrder(exec, [...cleanup, ...trailing]);
+
+            return;
+        } catch (error) {
+            if (!transactionUnsupported(error)) {
+                throw error;
+            }
+        }
+    }
+
+    await ensureEmpty(exec);
+    await inOrder(exec, [drop, ...cleanup, ...trailing]);
+};
+
+/** Whether the dialect's guarded drop also carries the statements that follow it, so they commit or roll back with it. */
+const dropIsAtomic = (exec: SqlCtxExec, dialect: SqlDialect): boolean =>
+    (dialect.name === "sqlite" && exec.batch !== undefined) || (dialect.name === "postgres" && exec.transaction !== undefined);
+
+const dropEmptyTable = async (exec: SqlCtxExec, dialect: SqlDialect, tableName: string, source: string, target: string): Promise<void> => {
+    try {
+        await dropWhileEmpty(exec, dialect, tableName, []);
+    } catch (error) {
+        // Gone already is the state wanted: another isolate's pass may have dropped it between the probe and here.
+        if (!(await tableExists(exec, dialect, tableName).catch(() => true))) {
+            return;
+        }
+
+        if (await hasRows(exec, dialect, tableName).catch(() => false)) {
+            refusePopulated(tableName, source, target);
+        }
+
+        refuseDrop(error, tableName, source, target);
     }
 };
 
 /**
  * Drop the empty `tableName` and rename the populated `source` onto it as one unit. Two isolates that cold-start together
  * both probe "source has rows, target is empty"; run apart, the slower one's drop lands after the faster one's rename and
- * drops the populated table. Together, the loser's rename fails (the source is gone) and takes its drop back with it, and
- * the failure is then read as the other isolate having finished the rename. SQLite runs the unit as the exec's `batch` (D1's
- * ordered transaction) and Postgres in a transaction. MySQL commits DDL implicitly, so there, and on an exec with neither,
- * the source is probed again right before the drop, which narrows the window and does not close it.
+ * drops the populated table. Together, the loser's guard finds the table populated (or its rename fails because the source
+ * is gone) and nothing is dropped, which is then read as the other isolate having finished the rename. Where
+ * {@link dropWhileEmpty} cannot make the rename part of the drop (MySQL commits DDL implicitly), the rename follows it and
+ * a rename that finds the work done is accepted.
  */
 const replaceEmptyTable = async (exec: SqlCtxExec, dialect: SqlDialect, source: string, tableName: string): Promise<void> => {
     const rename = sql`ALTER TABLE ${sql.identifier(source)} RENAME TO ${sql.identifier(tableName)}`;
     const landed = async (): Promise<boolean> => !(await tableExists(exec, dialect, source)) && (await tableExists(exec, dialect, tableName));
-    const unit = [sql`DROP TABLE ${sql.identifier(tableName)}`, ...(await ledgerCleanup(exec, dialect, tableName)), rename];
-    const batch = dialect.name === "sqlite" ? exec.batch : undefined;
-    const transaction = dialect.name === "postgres" ? exec.transaction : undefined;
-
-    if (batch === undefined && transaction === undefined) {
-        if (!(await tableExists(exec, dialect, source))) {
-            return;
-        }
-
-        await dropEmptyTable(exec, dialect, tableName, source, tableName);
-        await renameStatement(exec, dialect, rename, landed, `table "${source}" to "${tableName}"`);
-
-        return;
-    }
+    let renamed = dropIsAtomic(exec, dialect);
 
     try {
-        await (batch === undefined
-            ? transaction?.call(exec, async (tx) => {
-                  for (const statement of unit) {
-                      // eslint-disable-next-line no-await-in-loop -- DDL runs in order inside the one transaction.
-                      await queryRun(tx, dialect, statement);
-                  }
-              })
-            : batch.call(
-                  exec,
-                  unit.map((statement) => dialect.render(statement)),
-              ));
+        await dropWhileEmpty(exec, dialect, tableName, renamed ? [rename] : []);
     } catch (error) {
         // A probe that cannot answer leaves the outcome unknown, so the unit's own failure is what surfaces.
         if (await landed().catch(() => false)) {
             return;
         }
 
-        refuseDrop(error, tableName, source, tableName, `replaced by "${source}"`);
+        if (await hasRows(exec, dialect, tableName).catch(() => false)) {
+            refusePopulated(tableName, source, tableName);
+        }
+
+        if (await tableExists(exec, dialect, tableName).catch(() => true)) {
+            refuseDrop(error, tableName, source, tableName, `replaced by "${source}"`);
+        }
+
+        // The empty table is gone, dropped by another isolate: the rename is all that is left, and the unit did not run it.
+        renamed = false;
+    }
+
+    if (!renamed) {
+        await renameStatement(exec, dialect, rename, landed, `table "${source}" to "${tableName}"`);
     }
 };
 
@@ -441,6 +529,21 @@ const renameTable = async (exec: SqlCtxExec, dialect: SqlDialect, source: string
     await (dialect.name === "sqlite"
         ? dropStrandedIndexes(exec, dialect, source, tableName, definition)
         : renameIndexes(exec, dialect, source, tableName, definition));
+};
+
+/**
+ * Whether one stored column of a MySQL table answers to both names, which is a rename that changes only case. The engine
+ * folds a column name by the collation of its catalog (`utf8mb3_tolower_ci`), so `Ä` and `ä` are one name there and `a`
+ * and `ä` are two; a fold written in code only agrees on ASCII. The catalog compares the two bound names itself.
+ */
+const isOneMysqlColumn = async (exec: SqlCtxExec, dialect: SqlDialect, tableName: string, column: string, source: string): Promise<boolean> => {
+    const rows = await queryAll(
+        exec,
+        dialect,
+        sql`SELECT 1 AS present FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ${tableName} AND column_name = ${column} AND column_name = ${source} LIMIT 1`,
+    );
+
+    return rows.length > 0;
 };
 
 /**
@@ -493,7 +596,7 @@ const renameColumn = async (
         return;
     }
 
-    if (dialect.name === "mysql" && foldIdentifier(column) === foldIdentifier(source)) {
+    if (dialect.name === "mysql" && (await isOneMysqlColumn(exec, dialect, tableName, column, source))) {
         await renameCaseOnlyColumn(exec, dialect, tableName, column, source, previousTable);
 
         return;
