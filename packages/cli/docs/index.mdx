@@ -105,6 +105,7 @@ lunora backup <create|list|restore|pitr> [--dir <d>] [--bucket <b>] [--at <iso>]
             [--format json]
 lunora seed [--table <t>] [--count n]   # deterministic fake data from schema.ts
             [--seed n] [--dry-run] [--format json]
+lunora services keygen --app <id>      # make the key pair for signed service calls
 lunora shards prune [--tables <a,b>]    # drop empty shards from the shard registry
             [--dry-run] [--format json]
 lunora pause [status] [--reason <text>] # incident switch: refuse calls, hold jobs/crons/queues
@@ -2396,6 +2397,26 @@ message when the worker has no organization capability. Every write is root-only
 `LUNORA_ADMIN_TOKEN`, not a named token. Under `inviteOnly()` the plane mints the sign-up
 invitation for a new user itself. Exit codes follow the usual table, and any failed user or
 organization makes the run exit non-zero after the rest have been tried.
+
+### `lunora services`
+
+Sets up [signed service calls](/docs/concepts/services#calls-with-an-identity). `keygen` makes the
+Ed25519 key pair a calling app signs with and a callee verifies with, and prints what each side sets:
+
+```bash
+lunora services keygen --app dashboard                          # print a pair, and the callee's line
+lunora services keygen --app dashboard --kid production-1         # name the key (default: the day and four random digits)
+lunora services keygen --app dashboard --output ~/keys/dashboard.key  # write the private key to a new 0600 file
+```
+
+`--app` is the calling app's id: its `serviceApp` in `lunora.config`, else the `name` in its wrangler
+config. The calling app gets `LUNORA_SERVICE_SIGNING_KEY` (a secret) and `LUNORA_SERVICE_KEY_ID`; the
+callee gets the printed `LUNORA_SERVICE_CALLER_KEYS` line (not secret), merged with the line of any other
+app it accepts. To rotate, add the new public key beside the old one on the callee, switch the caller, then
+remove the old one. Make one pair per environment: a callee accepts every key it is given, so a key set in
+staging and production lets a call from one pass in the other. `--output` refuses an existing file, and a
+path inside a git repository that git does not ignore (the key could be committed), and never prints the
+private key; with `--format json` the key is in the result document only.
 
 ### `lunora shards`
 
