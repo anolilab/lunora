@@ -521,8 +521,6 @@ const buildShardFactoryBody = (options: ResolvedAppOptions): string => {
     // `SchedulerLike` takes a target as a plain `<file>:<function>` string while
     // `Scheduler.runAfter` types it as a `FunctionReference | WorkflowReference`
     // — one object, one call, two compile-time projections of it.
-    const schedulerEntryFor = (optionsType: string): string => schedulerEntryForOptions(options, optionsType);
-
     const databasesEntry = options.hasNamedGlobalDatabases
         ? `, d1Databases: { ${options.globalDatabases.map((name) => `${JSON.stringify(name)}: this.globalWriter(${JSON.stringify(name)})`).join(", ")} }`
         : "";
@@ -579,7 +577,7 @@ const buildShardFactoryBody = (options: ResolvedAppOptions): string => {
                               : undefined;
 
                           return createHyperdriveGlobalCtxDb({
-                              ...(crossShard ? { crossShardCounter: crossShard.crossShardCounter, crossShardReader: crossShard.crossShardReader } : {}),${schedulerEntryFor("SqlCtxDbOptions")}
+                              ...(crossShard ? { crossShardCounter: crossShard.crossShardCounter, crossShardReader: crossShard.crossShardReader } : {}),${schedulerEntryForOptions(options, "SqlCtxDbOptions")}
                               ...(request?.cdcRetentionMs === undefined ? {} : { cdcRetentionMs: request.cdcRetentionMs }),
                               // Getters, like the cross-shard identity above: reading the
                               // request's caller marks the live query as caller-dependent, so
