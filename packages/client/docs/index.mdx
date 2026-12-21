@@ -333,6 +333,8 @@ Every adapter's live-query function takes the same `keepWarmMs` option to overri
 const messages = useQuery(api.messages.list, { channelId }, { keepWarmMs: 60_000 });
 ```
 
+A reader's window is read when it attaches to the query, and the window it attached with is the one that counts when it leaves. A query mirrored into the local replica (`source` of `"local"` or `"local-then-network"`, in React, Vue, Solid and Svelte) is attached for the mirror with that same window, so a reader that passes `keepWarmMs: 0` is not handed the client's default by its own mirror. In React, changing `keepWarmMs` on a mounted `useQuery` or `useSubscription` does not re-subscribe it: the value applies the next time the query attaches.
+
 `client.preload(fn, args, options?)` subscribes with no consumer and holds the query for the window, so a route can warm its data on hover or intent. It returns a function that drops the query early. Without a `keepWarmMs` of its own or on the client it holds for 30 seconds. Until the server has answered, a consumer that arrives reads `loading`. This is a live subscription; `preloadQuery` (see SSR preloading) is a one-shot server read that embeds a value in HTML, and the two do not share state.
 
 ```tsx
