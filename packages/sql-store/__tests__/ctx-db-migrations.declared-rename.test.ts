@@ -266,6 +266,19 @@ describe.each(routes)("global table renames (%s)", (_route, makeHarness) => {
         await expect(replay.get("notes", "b-1")).resolves.not.toHaveProperty("body");
     });
 
+    it("finds a table whose stored name differs from the declared source only by ASCII case, as SQLite resolves identifiers", async () => {
+        expect.assertions(3);
+
+        await open(before).insert("notes", { body: "kept", score: 1 });
+        // SQLite refuses a case-only rename in one step.
+        await harness.exec.run(`ALTER TABLE "notes" RENAME TO "notes_moved"`, []);
+        await harness.exec.run(`ALTER TABLE "notes_moved" RENAME TO "Notes"`, []);
+
+        await expect(open(afterTable).findMany("memos", { limit: 10 })).resolves.toHaveProperty("page.length", 1);
+        await expect(names("table")).resolves.toStrictEqual(["memos"]);
+        await expect(harness.exec.all(`SELECT 1 FROM "memos"`, [])).resolves.toHaveLength(1);
+    });
+
     it("renames nothing and creates the table on a fresh database where the old name never existed", async () => {
         expect.assertions(2);
 

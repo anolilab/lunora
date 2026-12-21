@@ -31,7 +31,12 @@ type TableDefinition = SchemaLike["tables"][string];
  * "absent" let the provisioner create the new table empty beside the old one and split the rows across the two.
  */
 const tableExists = async (exec: SqlCtxExec, dialect: SqlDialect, tableName: string): Promise<boolean> => {
-    const rows = await queryAll(exec, dialect, asSql(dialect.tableExists(tableName)));
+    // SQLite resolves table names ASCII-case-insensitively; the dialect's own probe matches the stored spelling exactly.
+    const probe =
+        dialect.name === "sqlite"
+            ? sql`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ${tableName} COLLATE NOCASE`
+            : asSql(dialect.tableExists(tableName));
+    const rows = await queryAll(exec, dialect, probe);
 
     return rows.length > 0;
 };
