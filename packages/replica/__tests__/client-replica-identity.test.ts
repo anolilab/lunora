@@ -58,7 +58,7 @@ describe("clientReplica identity edges", () => {
 
         // The rows read under the old claims are gone from memory and from disk, and the file is read again afterwards.
         expect(replica.query("SELECT name FROM sqlite_master WHERE name = 'fn_todos_list'")).toStrictEqual([]);
-        expect(log.filter((entry) => entry.startsWith("read"))).toHaveLength(2);
+        expect(log.filter((entry) => entry.startsWith("read") && !entry.endsWith(".epoch"))).toHaveLength(2);
         expect(log.lastIndexOf(`read ${fileOf("subj:a")}`)).toBeGreaterThan(log.indexOf(`remove ${fileOf("subj:a")}`));
 
         await replica.close();

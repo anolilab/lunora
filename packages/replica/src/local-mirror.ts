@@ -733,5 +733,13 @@ class LocalMirror {
     }
 }
 
-export { foldTableName, LocalMirror };
+/**
+ * Replace the stamp a persisted database carries, for a session that learns the file it writes now belongs to a newer one.
+ * Not part of the package's public surface: only the snapshot storage that owns the stamp calls it.
+ */
+const writeMirrorStamp = (database: SqliteAdapter, stamp: string): void => {
+    database.exec(`INSERT OR REPLACE INTO ${MIRROR_META_TABLE} (key, value) VALUES (?, ?)`, [STAMP_META_KEY, stamp]);
+};
+
+export { foldTableName, LocalMirror, writeMirrorStamp };
 export type { LocalMirrorOptions, MirrorTableDef };

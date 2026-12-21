@@ -248,7 +248,8 @@ describe("partition names of long identities", () => {
 
         await reopened.destroy();
 
-        await expect(listed(directory)).resolves.toStrictEqual([]);
+        // The erase leaves the epoch that tells a retired export from a live one: the one blob it never removes.
+        await expect(listed(directory)).resolves.toStrictEqual([`${file ?? ""}.epoch`]);
 
         // Identities that differ only past the point the name is cut do not share a file.
         const sibling = await storage.open(`${identity}x`);

@@ -1,5 +1,6 @@
 import { fnv1a64Hex } from "../../../../shared/fnv1a";
-import { LocalMirror } from "../local-mirror";
+import { randomId } from "../../../../shared/uuid";
+import { LocalMirror, writeMirrorStamp } from "../local-mirror";
 import { createMirrorFrameSink } from "../subscribe-mirror";
 import { ClientReplica } from "./client-replica";
 import type { ByteStore, PartitionEraser, ReplicaOpenOptions, ReplicaSession, ReplicaStorage, SnapshotDatabase, SnapshotEngine } from "./types";
@@ -36,6 +37,28 @@ const RETIRED_MARK = new Uint8Array([1]);
 
 /** The name of the marker that says the erase of the partition `name` is unfinished. */
 const retirementMarkerOf = (name: string): string => `${name}.retired`;
+
+/**
+ * The name of the blob that tells one retirement of the partition `name` from the next. Unlike the marker it is never
+ * removed: a delete cannot stop a write that is already in flight, so the record that the partition was retired has to
+ * outlive the erase for a late write to be recognised.
+ */
+const epochOf = (name: string): string => `${name}.epoch`;
+
+/**
+ * Replace the partition's epoch with a value no session has seen. A fresh random value, never a counter: two tabs that
+ * retire at once each write one with no read-modify-write between them, and either is as good as the other.
+ */
+const advanceEpoch = async (store: ByteStore, name: string): Promise<void> => {
+    await store.write(epochOf(name), new TextEncoder().encode(randomId()));
+};
+
+/** The epoch the partition is in, or `undefined` for one that was never retired. */
+const readEpoch = async (store: ByteStore, name: string): Promise<string | undefined> => {
+    const bytes = await store.read(epochOf(name));
+
+    return bytes === undefined ? undefined : new TextDecoder().decode(bytes);
+};
 
 /**
  * Open the engine on what the store holds, or on nothing when there is no file or
@@ -111,6 +134,7 @@ const createSnapshotStorage = (options: { engine: SnapshotEngine; store: ByteSto
         // The marker is down, so a failed erase of it is on record in the store.
         let marked = false;
         let settled = false;
+        let advanced = false;
 
         const run = async (): Promise<void> => {
             // First, so a failed erase leaves a durable record of it. If this write fails too the erase is still attempted:
@@ -135,6 +159,15 @@ const createSnapshotStorage = (options: { engine: SnapshotEngine; store: ByteSto
                 }
             } else {
                 await store.remove(name);
+            }
+
+            // After the delete and only for the erase that did it: a session that found the marker gone must not move the
+            // epoch under the file another one published. An export of the retired claims that lands from here on is in the
+            // old epoch and is dropped on open. A store that cannot take it leaves the marker standing and rejects, so the
+            // erase is owed and runs again rather than being reported finished with the late export still unguarded.
+            if (!advanced) {
+                await advanceEpoch(store, name);
+                advanced = true;
             }
 
             await store.remove(retired);
@@ -168,14 +201,32 @@ const createSnapshotStorage = (options: { engine: SnapshotEngine; store: ByteSto
         // failure here rejects the open: the partition stays unreadable rather than serving what it may still hold. Another
         // tab may be finishing the same erase and publish a fresh file: the delete holds only while the marker does.
         if ((await store.read(retired)) !== undefined && (await store.removeIfMarked(name, retired))) {
+            // As in `eraserOf`: only the erase that deleted moves the epoch, with the marker still standing if that fails.
+            await advanceEpoch(store, name);
             await store.remove(retired);
         }
 
-        const { database, fresh } = await openDatabase(engine, await store.read(name));
-        const stamp = JSON.stringify({ identity, version: openOptions.version });
-        // The stamp ties the file to its owner and to the app build: a file for another identity, or one written by
-        // another `version` or schema version, is dropped by the mirror on open instead of being read.
-        const mirror = new LocalMirror({ db: database.adapter, stamp, tables: openOptions.tables });
+        // The file first, the epoch second: a late export that lands between the two reads is then read under the epoch
+        // that retired it, and dropped, where the other order would pair its bytes with an epoch it never saw.
+        const stored = await store.read(name);
+        let epoch = await readEpoch(store, name);
+        const stampFor = (current: string | undefined): string => JSON.stringify({ epoch: current, identity, version: openOptions.version });
+        const stamp = stampFor(epoch);
+        // The stamp ties the file to its owner, to the app build and to the retirements it has seen: a file for another
+        // identity, one written by another `version` or schema version, or one a retired session exported after the
+        // erase, is dropped by the mirror on open instead of being read. A partition never retired has no epoch, which
+        // `JSON.stringify` leaves out, so the stamp of a file written before the epoch existed still matches.
+        let { database, fresh } = await openDatabase(engine, stored);
+        let mirror = new LocalMirror({ db: database.adapter, stamp, tables: openOptions.tables });
+
+        // `DROP TABLE` leaves the rows in the file's free pages, and the file is written back as it is: a database the
+        // stamp refused is replaced by an empty one, so the rows of a retired export do not stay on disk either.
+        if (mirror.resetOnOpen && !fresh) {
+            mirror.close();
+            database = await engine.open();
+            fresh = true;
+            mirror = new LocalMirror({ db: database.adapter, stamp, tables: openOptions.tables });
+        }
 
         // A function is the live role, asked again before every write: leadership moves with no frame to say so, and a
         // write issued after the move would overwrite the new leader's file.
@@ -185,6 +236,10 @@ const createSnapshotStorage = (options: { engine: SnapshotEngine; store: ByteSto
         // A dropped file is written back emptied, so the old rows do not stay on disk until some later change
         // happens to rewrite it.
         let dirty = fresh || mirror.resetOnOpen;
+        // A follower that kept its session through a retirement (its rows emptied in place) and was then made the writer
+        // adopts the epoch the retirement moved to: its rows were read under the new claims, so its file must not be
+        // refused for carrying the old one. A session that is the writer from the open already read the current epoch.
+        let adopting = false;
         let failure: Error | undefined;
         let ended = false;
         let writing: Promise<void> | undefined;
@@ -199,6 +254,15 @@ const createSnapshotStorage = (options: { engine: SnapshotEngine; store: ByteSto
             return writer;
         };
 
+        const adoptEpoch = async (): Promise<void> => {
+            const current = await readEpoch(store, name);
+
+            if (current !== epoch) {
+                epoch = current;
+                writeMirrorStamp(database.adapter, stampFor(current));
+            }
+        };
+
         // One write in flight at a time; changes that land meanwhile ride the next lap, so a burst of frames is one
         // write of the final state and the store never sees two writes of one name overlap.
         const drain = async (): Promise<void> => {
@@ -206,6 +270,12 @@ const createSnapshotStorage = (options: { engine: SnapshotEngine; store: ByteSto
                 dirty = false;
 
                 try {
+                    if (adopting) {
+                        // eslint-disable-next-line no-await-in-loop -- sequential by design: the epoch is read before the export it stamps
+                        await adoptEpoch();
+                        adopting = false;
+                    }
+
                     // eslint-disable-next-line no-await-in-loop -- sequential by design: each lap exports the state after the previous write
                     await store.write(name, database.export());
 
@@ -318,6 +388,7 @@ const createSnapshotStorage = (options: { engine: SnapshotEngine; store: ByteSto
 
                 // A tab that just became the writer persists what it already holds.
                 if (next && !wasWriter) {
+                    adopting = true;
                     dirty = true;
                     schedule();
                 }
