@@ -7,6 +7,7 @@ import type { SQL } from "drizzle-orm";
 import { sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 
+import { foldIdentifier } from "../../../shared/sql-identifier";
 import type { D1DatabaseLike } from "./d1-client";
 import { D1Client } from "./d1-client";
 import { d1Batch, d1Drizzle } from "./drizzle";
@@ -233,12 +234,6 @@ const unquoteIdentifier = (identifier: string): string => {
 
     return identifier;
 };
-
-/**
- * SQLite folds identifiers case-insensitively for ASCII only, so the comparison folds the same way. A plain
- * `toLowerCase` would also fold non-ASCII letters that SQLite keeps distinct.
- */
-const foldIdentifier = (identifier: string): string => identifier.replaceAll(/[A-Z]+/gu, (run) => run.toLowerCase());
 
 /** The statement without its leading comments, so its first keyword can be matched. */
 const bodyOf = (statementText: string): string => statementText.slice(LEADING_TRIVIA_RE.exec(statementText)?.[0].length ?? 0);

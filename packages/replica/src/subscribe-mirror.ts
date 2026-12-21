@@ -1,7 +1,7 @@
 import { stableWireKey } from "@lunora/wire";
 
+import { foldIdentifier } from "../../../shared/sql-identifier";
 import type { LocalMirror } from "./local-mirror";
-import { foldTableName } from "./local-mirror";
 import type { RowChange } from "./table-diff";
 
 // ── Helpers ──────────────────────────────────────────────────────────────
@@ -109,7 +109,7 @@ const createMirrorFrameSink = (mirror: LocalMirror, functionRef: { __lunoraRef: 
     // Keyed on the folded name: SQLite takes `fn_Todos` and `fn_todos` for one table, so their sinks share its record, and
     // neither seeds from, and then reconciles away, the rows the other wrote.
     const tables = sinksByMirror.get(mirror) ?? new Map<string, TableSinks>();
-    const registryKey = foldTableName(tableName);
+    const registryKey = foldIdentifier(tableName);
     const shared = tables.get(registryKey) ?? { live: 0, seed: undefined };
 
     sinksByMirror.set(mirror, tables);
@@ -140,7 +140,7 @@ const createMirrorFrameSink = (mirror: LocalMirror, functionRef: { __lunoraRef: 
     // it: another table's drop leaves these rows alone). Forget them so the next frame is diffed against an empty table and
     // re-inserts everything, instead of matching `known` and applying nothing.
     const unsubscribeMirror = mirror.onChange((reason, table) => {
-        if (reason === "clear" || (reason === "drop" && table !== undefined && foldTableName(table) === foldTableName(tableName))) {
+        if (reason === "clear" || (reason === "drop" && table !== undefined && foldIdentifier(table) === foldIdentifier(tableName))) {
             clearGeneration += 1;
             known = new Map();
             // The sweep emptied the table: no persisted key is left to reconcile.
