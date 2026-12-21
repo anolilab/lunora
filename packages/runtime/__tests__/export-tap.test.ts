@@ -412,6 +412,35 @@ describe("webhookExportSink — signing, replay rejection and filters", () => {
         await expect(verifyWebhookDelivery(secret, request.body, new Headers(headers), { now: nowMs + 1000 })).resolves.toBe(true);
     });
 
+    // The literal wire output, so a refactor of how the headers are assembled cannot change a byte a receiver reads.
+    it("sends exactly these headers and body for a signed, filtered delivery with mixed-case custom headers", async () => {
+        expect.assertions(2);
+
+        const sent: Sent[] = [];
+
+        await webhookExportSink({
+            fetchImpl: recordingFetch(sent),
+            filter: { tables: ["t"] },
+            headers: { "Content-Type": "application/x-custom", "X-Lunora-Cursor": "forged", "X-Trace": "abc" },
+            name: "hook",
+            now: () => nowMs,
+            secret,
+            url: "https://r.example/in",
+        }).deliver(batchOf(change("t", "1", 1)));
+
+        expect(sent[0]?.body).toBe('{"op":"insert","table":"t","doc":{"_id":"1","v":1},"id":"1","seq":1,"ts":1}\n');
+        expect(sent[0]?.headers).toStrictEqual({
+            "content-type": "application/x-custom",
+            "x-lunora-cursor": "9",
+            "x-lunora-delivery-id": "hook:s1:9:tables=t;actions=",
+            "x-lunora-filter": "tables=t;actions=",
+            "x-lunora-shard": "s1",
+            "x-lunora-signature": "t=1800000000,v2=fa918cd15d973fadb69da7822a19e43d7aa2cd7c787bd5279263412a4682ad44",
+            "x-lunora-sink": "hook",
+            "x-trace": "abc",
+        });
+    });
+
     it("rejects a captured delivery replayed with another cursor, delivery id, shard, sink or filter", async () => {
         expect.assertions(8);
 
