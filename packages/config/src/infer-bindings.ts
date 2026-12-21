@@ -23,7 +23,7 @@ import type { Dirent } from "node:fs";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 
-import type { CapabilityKey, NotifyChannels, ServiceBindingIR, SourceCapabilitySignals } from "@lunora/codegen";
+import type { CapabilityKey, CodegenResult, NotifyChannels, ServiceBindingIR, SourceCapabilitySignals } from "@lunora/codegen";
 import {
     ALL_NOTIFY_CHANNELS,
     capabilitiesUsedBy,
@@ -1043,18 +1043,33 @@ const notifyChannelFlags = (
 /** The generated classes wrangler binds by `class_name`, so each must be exported by the worker entry. */
 type ExportedClasses = Pick<InferredBindings, "agents" | "containers" | "workflows">;
 
+/** The declared classes as codegen reports them. */
+type DeclaredClasses = Pick<CodegenResult, "agents" | "containers" | "workflows">;
+
+interface ExportedClassesOptions extends Pick<InferOptions, "cache" | "projectRoot" | "schemaDir"> {
+    /** What a caller that just ran codegen already has, used instead of discovering each kind again in a ts-morph program of its own. */
+    declared?: DeclaredClasses;
+}
+
 const detectGeneratedClassExports = (
     projectRoot: string,
     schemaDirectory: string,
     entry: ReturnType<typeof resolveWorkerEntry>,
     cache: DiscoveryCache | undefined,
+    declared?: DeclaredClasses,
 ): ExportedClasses => {
+    const classes = declared ?? {
+        agents: discoverAgentInfo(projectRoot, schemaDirectory).agents,
+        containers: discoverContainerInfo(projectRoot, schemaDirectory, cache).containers,
+        workflows: discoverWorkflowInfo(projectRoot, schemaDirectory).workflows,
+    };
+
     return {
         // Agents compile onto Cloudflare Workflows, so — like workflows — only an
         // exported agent WorkflowEntrypoint class is safe to reconcile into `exports`.
-        agents: detectClassExports(entry, discoverAgentInfo(projectRoot, schemaDirectory).agents, "agents"),
-        containers: detectClassExports(entry, discoverContainerInfo(projectRoot, schemaDirectory, cache).containers, "containers"),
-        workflows: detectClassExports(entry, discoverWorkflowInfo(projectRoot, schemaDirectory).workflows, "workflows"),
+        agents: detectClassExports(entry, classes.agents, "agents"),
+        containers: detectClassExports(entry, classes.containers, "containers"),
+        workflows: detectClassExports(entry, classes.workflows, "workflows"),
     };
 };
 
@@ -1063,10 +1078,16 @@ const detectGeneratedClassExports = (
  * {@link inferLunoraBindings} an export-gap check needs, without the capability scan that parses every
  * source file under the scan directories.
  */
-const inferExportedClasses = async (options: InferOptions): Promise<ExportedClasses> => {
+const inferExportedClasses = async (options: ExportedClassesOptions): Promise<ExportedClasses> => {
     await initLexer();
 
-    return detectGeneratedClassExports(options.projectRoot, options.schemaDir ?? "lunora", resolveWorkerEntry(options.projectRoot), options.cache);
+    return detectGeneratedClassExports(
+        options.projectRoot,
+        options.schemaDir ?? "lunora",
+        resolveWorkerEntry(options.projectRoot),
+        options.cache,
+        options.declared,
+    );
 };
 
 const inferBindings = (options: InferOptions): InferredBindings => {
@@ -1222,5 +1243,15 @@ const inferLunoraBindings = async (options: InferOptions): Promise<InferredBindi
 };
 
 export type { AuthEnvKeys } from "./auth-env-keys";
-export type { ExportedClasses, InferOptions, InferredAgent, InferredBindings, InferredContainer, InferredQueue, InferredWorkflow };
+export type {
+    DeclaredClasses,
+    ExportedClasses,
+    ExportedClassesOptions,
+    InferOptions,
+    InferredAgent,
+    InferredBindings,
+    InferredContainer,
+    InferredQueue,
+    InferredWorkflow,
+};
 export { inferExportedClasses, inferLunoraBindings, releaseBindingScan, secretSourcesFromBindings };

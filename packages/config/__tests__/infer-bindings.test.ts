@@ -5,18 +5,21 @@ import { join, relative } from "node:path";
 import type { CapabilityProbe } from "@lunora/codegen";
 import { CAPABILITY_PROBES, discoverSandboxUsage } from "@lunora/codegen";
 import { parse as parseJsonc } from "jsonc-parser";
-import { Project, ts } from "ts-morph";
+import { Program, Project, ts } from "ts-morph";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Not part of codegen's public API: only this drift guard needs the whole-project probe.
 import { discoverFeatureUsage } from "../../codegen/src/discover/feature-usage";
+import { discoverAgentInfo } from "../src/agent-info";
 import { authEnvKeys } from "../src/auth-env-keys";
 import { reconcileWranglerBindings } from "../src/cloudflare/apply-bindings";
 import { validateWranglerProject } from "../src/cloudflare/wrangler-project";
+import { discoverContainerInfo } from "../src/container-info";
 import type { InferredBindings } from "../src/infer-bindings";
 import { inferExportedClasses, inferLunoraBindings, releaseBindingScan, secretSourcesFromBindings } from "../src/infer-bindings";
 import { mintableSecretKeysFor, secretsForPackages, SHARD_RELAY_HOST_PLACEHOLDER } from "../src/package-secrets-registry";
 import { parseModule } from "../src/replica-export-graph";
+import { discoverWorkflowInfo } from "../src/workflow-info";
 
 const SCHEMA_WITH_GLOBAL = `import { defineSchema, defineTable, v } from "@lunora/server";
 
@@ -172,6 +175,30 @@ export { SupportAgentWorkflow } from "../../lunora/_generated/agents.js";
             expect(exported.containers.map(({ exported: isExported }) => isExported).toSorted((a, b) => Number(a) - Number(b))).toStrictEqual([false, true]);
             expect(exported.workflows.map(({ exported: isExported }) => isExported).toSorted((a, b) => Number(a) - Number(b))).toStrictEqual([false, true]);
             expect(exported.agents.map(({ exported: isExported }) => isExported).toSorted((a, b) => Number(a) - Number(b))).toStrictEqual([false, true]);
+        });
+
+        it("checks the classes a caller already discovered without building a TypeScript program", async () => {
+            expect.assertions(2);
+
+            declareOneExportedOneNot();
+
+            const declared = {
+                agents: discoverAgentInfo(root, "lunora").agents,
+                containers: discoverContainerInfo(root, "lunora").containers,
+                workflows: discoverWorkflowInfo(root, "lunora").workflows,
+            };
+            const expected = await inferExportedClasses({ projectRoot: root });
+            const programs = vi.spyOn(Program.prototype, "compilerObject", "get");
+
+            try {
+                const exported = await inferExportedClasses({ declared, projectRoot: root });
+
+                expect(exported).toStrictEqual(expected);
+                expect(programs).not.toHaveBeenCalled();
+            } finally {
+                programs.mockRestore();
+                releaseBindingScan();
+            }
         });
 
         it("does not run the capability scan", async () => {

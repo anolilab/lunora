@@ -430,6 +430,12 @@ const DURABLE_OBJECT_BINDINGS: {
 };
 ```
 
+### `DeclaredClasses` (type)
+
+```ts
+type DeclaredClasses = Pick<CodegenResult, "agents" | "containers" | "workflows">;
+```
+
 ### `DeployDriver` (interface)
 
 ```ts
@@ -771,6 +777,14 @@ interface EnvKeyFailure {
 
 ```ts
 type ExportedClasses = Pick<InferredBindings, "agents" | "containers" | "workflows">;
+```
+
+### `ExportedClassesOptions` (interface)
+
+```ts
+interface ExportedClassesOptions extends Pick<InferOptions, "cache" | "projectRoot" | "schemaDir"> {
+    declared?: DeclaredClasses;
+}
 ```
 
 ### `FillDevSecretsResult` (interface)
@@ -1782,7 +1796,7 @@ const gitSecretFileStatus: (path: string) => GitSecretFileStatus;
 ### `inferExportedClasses` (const)
 
 ```ts
-const inferExportedClasses: (options: InferOptions) => Promise<ExportedClasses>;
+const inferExportedClasses: (options: ExportedClassesOptions) => Promise<ExportedClasses>;
 ```
 
 ### `inferLunoraBindings` (const)
