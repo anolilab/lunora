@@ -486,7 +486,7 @@ const isFtsAvailable = (wrapper: SqlExec, existingFtsTable?: string): boolean =>
  * tiebreak follows the last sort key's direction (see `tiebreakDirectionFor`),
  * so a descending read stays an index walk rather than producing that shape.
  *
- * The geo and rank companions (below) already index their sort keys. This brings
+ * The geo and rank companions (in `ctx-db-migrations.ts`) already index their sort keys. This brings
  * the user-declared index in line with them.
  */
 const INDEX_SORT_KEYS = dsql`_creationTime, id`;
@@ -498,7 +498,7 @@ const INDEX_SORT_KEYS_TAIL = `, ${renderSql("sqlite", INDEX_SORT_KEYS).sql})`;
 const foldIdentifier = (name: string): string => name.replaceAll(/[A-Z]/gu, (letter) => letter.toLowerCase());
 
 /**
- * Whether an index that predates the ledger looks like one this module created: named `<table>_<something>` (bar the
+ * Whether an index that predates the ledger looks like one `ctx-db-migrations.ts` created: named `<table>_<something>` (bar the
  * default-order {@link BY_CREATION_INDEX_SUFFIX} index) and built over the document column's JSON path or ending in the
  * {@link INDEX_SORT_KEYS} suffix. Only used once, to adopt the indexes of a database that has no ledger yet.
  */
