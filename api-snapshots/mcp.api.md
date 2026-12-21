@@ -41,6 +41,10 @@ interface CallAgentToolOptions {
 }
 ```
 
+### `CallToolOptions` (interface)
+
+Re-exported from `@lunora/mcp/worker` — signature tracked in that section.
+
 ### `DEFAULT_MAX_REQUEST_BYTES` (const)
 
 ```ts
@@ -219,6 +223,10 @@ interface ToolDefinition {
     outputSchema?: ToolOutputSchema;
 }
 ```
+
+### `ToolGates` (type)
+
+Re-exported from `@lunora/mcp/worker` — signature tracked in that section.
 
 ### `ToolHandler` (type)
 
@@ -679,6 +687,14 @@ type AuthedMcpServerOptions = ((claims: McpAccessTokenClaims) => Omit<LunoraMcpS
 
 Re-exported from `@lunora/mcp` — signature tracked in that section.
 
+### `CallToolOptions` (interface)
+
+```ts
+interface CallToolOptions extends ToolGates {
+    approve?: HumanApproval;
+}
+```
+
 ### `DEFAULT_MAX_REQUEST_BYTES` (const)
 
 Re-exported from `@lunora/mcp` — signature tracked in that section.
@@ -817,6 +833,12 @@ Re-exported from `@lunora/mcp` — signature tracked in that section.
 
 Re-exported from `@lunora/mcp` — signature tracked in that section.
 
+### `ToolGates` (type)
+
+```ts
+type ToolGates = Partial<Record<ToolGate, unknown>>;
+```
+
 ### `ToolHandler` (type)
 
 ```ts
@@ -903,14 +925,6 @@ Not exported, and reachable only through a signature above. Their members
 are part of that signature's meaning, so a change here is a change to the
 public API and is gated as one. Listed once per package, sorted by name.
 
-### `CallToolOptions` (interface)
-
-```ts
-interface CallToolOptions extends ToolGates {
-    approve?: HumanApproval;
-}
-```
-
 ### `ReadOnlyToolAnnotations` (interface)
 
 ```ts
@@ -940,12 +954,6 @@ interface ToolAnnotationsBase {
 
 ```ts
 type ToolGate = "allowDataReads" | "allowObservability" | "allowWrites";
-```
-
-### `ToolGates` (type)
-
-```ts
-type ToolGates = Partial<Record<ToolGate, unknown>>;
 ```
 
 ### `WriteToolAnnotations` (interface)
