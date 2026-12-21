@@ -1,3 +1,7 @@
+## @lunora/mcp [1.0.0-alpha.308](https://github.com/anolilab/lunora/compare/@lunora/mcp@1.0.0-alpha.307...@lunora/mcp@1.0.0-alpha.308) (2026-12-21)
+
+- refactor(mcp)!: take the tool gates as one bag in toolDefinitions (#2050)
+
 ## @lunora/mcp [1.0.0-alpha.307](https://github.com/anolilab/lunora/compare/@lunora/mcp@1.0.0-alpha.306...@lunora/mcp@1.0.0-alpha.307) (2026-12-21)
 
 - feat(mcp): keep the digest handshake on request and take callTool options as a bag (#2021)

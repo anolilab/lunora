@@ -1,3 +1,7 @@
+## @lunora/client [1.0.0-alpha.338](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.337...@lunora/client@1.0.0-alpha.338) (2026-12-21)
+
+- fix(client): replay durable writes in issue order (#2052)
+
 ## @lunora/client [1.0.0-alpha.337](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.336...@lunora/client@1.0.0-alpha.337) (2026-12-21)
 
 - fix(client): read a server error frame once and harden the offline queue (#2047)
