@@ -132,7 +132,7 @@ const useQuery = <F extends FunctionReference, S extends QuerySource = "network"
 
     useQuerySubscription({ args: argsRecord, argsKey, client, function_, keepWarmMs, onError, queryClient, queryKey, shardKey, skipped });
 
-    const localRows = useLocalRows({ args: argsRecord, argsKey, client, function_, keepWarmMs, onError, shardKey, skipped, source });
+    const localRows = useLocalRows({ args: argsRecord, argsKey, client, function_, keepWarmMs, onError, queryClient, shardKey, skipped, source });
 
     // When skipped, the queryKey collapses to `["lunora", ref, {}, null]` — the
     // same key a real `useQuery(fn, {})` uses — and TanStack still hands back

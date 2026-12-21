@@ -260,4 +260,117 @@ describe("useSubscription source", () => {
         expect(text()).toBe("pending");
         expect(mock.replica.optIns).toHaveLength(0);
     });
+
+    describe("the window a reader attached with", () => {
+        // Every window the replica was given, in order: a first-match lookup would pass for the wrong attachment.
+        const mirrorWindows = (mock: ReturnType<typeof createReplicaMock>): (number | undefined)[] =>
+            mock.subscribe.mock.calls
+                .map((call) => call[3] as { keepWarmMs?: number; mirror?: boolean } | undefined)
+                .filter((options) => options?.mirror === true)
+                .map((options) => options?.keepWarmMs);
+
+        interface Props {
+            args?: Record<string, unknown> | "skip";
+            keepWarmMs?: number;
+            source?: QuerySource;
+        }
+
+        const Windowed = ({ args = NO_ARGS, keepWarmMs, source = "network" }: Props): ReactElement => {
+            useSubscription(LIST, args, { keepWarmMs, source });
+
+            return <div />;
+        };
+
+        const openMock = (): ReturnType<typeof createReplicaMock> => {
+            const mock = createReplicaMock();
+
+            mock.replica.open();
+            mock.replica.setRows("todos:list", LOCAL_ROWS);
+
+            return mock;
+        };
+
+        const within = (client: ReturnType<typeof createReplicaMock>["asClient"], props: Props): ReactElement => (
+            <LunoraProvider client={client}>
+                <Windowed args={props.args} keepWarmMs={props.keepWarmMs} source={props.source} />
+            </LunoraProvider>
+        );
+
+        it("is the one named when the subscription leaves skip, and taken again at every attach after one", () => {
+            expect.assertions(1);
+
+            const mock = openMock();
+            const view = render(within(mock.asClient, { args: "skip", source: "local" }));
+
+            // A skipped subscription is keyed apart from `{}`, so its window is not the one the attachment is given.
+            view.rerender(within(mock.asClient, { args: NO_ARGS, keepWarmMs: 0, source: "local" }));
+            view.rerender(within(mock.asClient, { args: "skip", keepWarmMs: 0, source: "local" }));
+            view.rerender(within(mock.asClient, { args: NO_ARGS, keepWarmMs: 5, source: "local" }));
+
+            expect(mirrorWindows(mock)).toStrictEqual([0, 5]);
+        });
+
+        it("is the one named on attach when a skipped reader later switches to a replica source and names none", () => {
+            expect.assertions(1);
+
+            const mock = openMock();
+            const view = render(within(mock.asClient, { args: "skip", source: "network" }));
+
+            view.rerender(within(mock.asClient, { args: NO_ARGS, keepWarmMs: 0, source: "network" }));
+            view.rerender(within(mock.asClient, { args: NO_ARGS, source: "local" }));
+
+            expect(mirrorWindows(mock)).toStrictEqual([0]);
+        });
+
+        it("is taken again with new args, and not when they are rebuilt with the same content", () => {
+            expect.assertions(1);
+
+            const mock = openMock();
+            const view = render(within(mock.asClient, { args: { page: 1 }, keepWarmMs: 0, source: "local" }));
+
+            view.rerender(within(mock.asClient, { args: { page: 1 }, keepWarmMs: 3, source: "local" }));
+            view.rerender(within(mock.asClient, { args: PAGE_TWO, keepWarmMs: 7, source: "local" }));
+
+            expect(mirrorWindows(mock)).toStrictEqual([0, 7]);
+        });
+
+        it("applies a new value at the next attach, and never re-subscribes the live one", () => {
+            expect.assertions(3);
+
+            const mock = openMock();
+            const view = render(within(mock.asClient, { keepWarmMs: 0, source: "local" }));
+
+            view.rerender(within(mock.asClient, { keepWarmMs: 5, source: "local" }));
+
+            expect(mirrorWindows(mock)).toStrictEqual([0]);
+            expect(mock.replica.optIns).toHaveLength(1);
+            expect(mock.replica.optIns[0]?.active).toBe(true);
+        });
+
+        it("starts over when the reader is mounted again", () => {
+            expect.assertions(1);
+
+            const mock = openMock();
+            const view = render(within(mock.asClient, { keepWarmMs: 0, source: "local" }));
+
+            view.unmount();
+            render(within(mock.asClient, { source: "local" }));
+
+            expect(mirrorWindows(mock)).toStrictEqual([0, undefined]);
+        });
+
+        it("is taken again when the provider's client is swapped", () => {
+            expect.assertions(2);
+
+            const first = openMock();
+            const second = openMock();
+            const view = render(within(first.asClient, { keepWarmMs: 0, source: "network" }));
+
+            view.rerender(within(second.asClient, { keepWarmMs: 5, source: "network" }));
+            view.rerender(within(second.asClient, { keepWarmMs: 5, source: "local" }));
+
+            expect(mirrorWindows(first)).toStrictEqual([]);
+            expect(mirrorWindows(second)).toStrictEqual([5]);
+        });
+    });
 });
