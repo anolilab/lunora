@@ -473,7 +473,12 @@ const runBatchWriteScenarios = (factory: () => SqlHarness): void => {
 
                 runShardMigrations(sql, messagesSchema);
 
-                const writer = createShardContextDatabase({ clock: () => fixedTime, globalDb, schema: messagesSchema, sql }) as BatchWriter;
+                const writer = createShardContextDatabase({
+                    clock: () => fixedTime,
+                    globalDb: { writerFor: () => globalDb },
+                    schema: messagesSchema,
+                    sql,
+                }) as BatchWriter;
 
                 // `profiles` is declared `.global()` in messagesSchema → routes to globalDb.
                 const ids = await writer.insertManyUnsafe("profiles", [{ _id: "p_fixed", userId: "u1" }], { allowExplicitId: true });

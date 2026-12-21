@@ -92,7 +92,7 @@ const openMeteredRead = async (options: {
     const reading = createSqlCtxDb({ clock, dialect, exec: counting, schema });
     const writer = createShardCtxDb({
         clock,
-        globalDb: reading,
+        globalDb: { writerFor: () => reading },
         headroom: new TransactionHeadroomTracker(options.capRows === undefined ? {} : { maxReadBytes: documentBytes * options.capRows }),
         schema,
         sql: noLocalSql,

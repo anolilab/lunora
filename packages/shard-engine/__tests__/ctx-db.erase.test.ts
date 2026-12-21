@@ -117,7 +117,7 @@ describe("ctx-db.deleteAll", () => {
         const writer = createShardContextDatabase({
             broadcast: () => undefined,
             clock: () => fixedTime,
-            globalDb,
+            globalDb: { writerFor: () => globalDb },
             schema: messagesSchema,
             sql,
         }) as EraseWriter;
@@ -156,7 +156,7 @@ describe("ctx-db.deleteAll", () => {
         const writer = createShardContextDatabase({
             broadcast: () => undefined,
             clock: () => fixedTime,
-            globalDb,
+            globalDb: { writerFor: () => globalDb },
             schema: messagesSchema,
             sql,
         }) as EraseWriter;
@@ -204,7 +204,7 @@ describe("ctx-db.deleteAll", () => {
         const writer = createShardContextDatabase({
             broadcast: () => undefined,
             clock: () => fixedTime,
-            globalDb,
+            globalDb: { writerFor: () => globalDb },
             schema: messagesSchema,
             sql: spied,
         }) as EraseWriter & Required<Pick<DatabaseWriterLike, "deleteWhere">>;
@@ -244,7 +244,7 @@ describe("ctx-db.deleteAll", () => {
         const writer = createShardContextDatabase({
             broadcast: () => undefined,
             clock: () => fixedTime,
-            globalDb,
+            globalDb: { writerFor: () => globalDb },
             schema: messagesSchema,
             sql,
         }) as EraseWriter;
@@ -286,7 +286,7 @@ describe("ctx-db.deleteAll", () => {
             const writer = createShardContextDatabase({
                 broadcast: () => undefined,
                 clock: () => fixedTime,
-                globalDb,
+                globalDb: { writerFor: () => globalDb },
                 schema: messagesSchema,
                 sql,
             }) as EraseWriter & Required<Pick<DatabaseWriterLike, "deleteWhere">>;

@@ -147,7 +147,7 @@ describe("a global read that asks for the primary", () => {
         const globalDb = createSqlCtxDb({ clock, dialect: makeSqliteDialect(), exec: laggingReplicaOf(harness.exec), provisionScope, schema });
         const router = createShardCtxDb({
             clock,
-            globalDb,
+            globalDb: { writerFor: () => globalDb },
             headroom: new TransactionHeadroomTracker({}),
             schema,
             sql: noLocalSql,
@@ -164,7 +164,7 @@ describe("a global read that asks for the primary", () => {
         const provisionScope = await provisionAndWrite();
         const globalDb = createSqlCtxDb({ clock, dialect: makeSqliteDialect(), exec: laggingReplicaOf(harness.exec), provisionScope, schema });
         const headroom = new TransactionHeadroomTracker({});
-        const router = createShardCtxDb({ clock, globalDb, headroom, schema, sql: noLocalSql });
+        const router = createShardCtxDb({ clock, globalDb: { writerFor: () => globalDb }, headroom, schema, sql: noLocalSql });
 
         await router.findMany(TABLE, { consistency: "primary", where: { label: "absent" } });
 

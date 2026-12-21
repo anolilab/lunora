@@ -596,7 +596,7 @@ interface CtxDbOptions {
     clock?: Clock;
     companionMemo?: CompanionMemo;
     enforceRls?: boolean;
-    globalDb?: DatabaseWriterLike;
+    globalDb?: GlobalDatabaseRouter;
     headroom?: TransactionHeadroomTracker;
     idGenerator?: IdGenerator;
     inTransaction?: () => boolean;
@@ -630,6 +630,12 @@ const DATA_MIGRATION_STATE_TABLE = "__lunora_migrations";
 
 ```ts
 const DEFAULT_FANOUT_TOPIC_LIMIT = 20;
+```
+
+### `DEFAULT_GLOBAL_DATABASE` (const)
+
+```ts
+const DEFAULT_GLOBAL_DATABASE = "default";
 ```
 
 ### `DEFAULT_MAX_RELATION_KEYS` (const)
@@ -1220,6 +1226,14 @@ interface GeoScoredDocument {
     distanceMeters: null | number;
     document: Record<string, unknown>;
     score?: never;
+}
+```
+
+### `GlobalDatabaseRouter` (interface)
+
+```ts
+interface GlobalDatabaseRouter {
+    writerFor: (table: string) => DatabaseWriterLike | undefined;
 }
 ```
 
@@ -3789,6 +3803,7 @@ interface TableDefinitionLike {
     readonly searchIndexes?: ReadonlyArray<SearchIndexDefinitionLike>;
     readonly shape: Record<string, ValidatorLike>;
     readonly shardMode?: {
+        database?: string;
         field?: string;
         kind: "global" | "root" | "shardBy";
     };
@@ -4575,6 +4590,12 @@ const createDependencyTracker: () => DependencyTracker;
 const createFanoutCounters: () => FanoutPathCounters;
 ```
 
+### `createGlobalDatabaseRouter` (const)
+
+```ts
+const createGlobalDatabaseRouter: (schema: Pick<SchemaLike, "tables">, writers: Readonly<Record<string, DatabaseWriterLike>>) => GlobalDatabaseRouter;
+```
+
 ### `createGlobalPollCounters` (const)
 
 ```ts
@@ -4948,6 +4969,12 @@ const gateReplicaDispatch: (replica: ShardReplica, request: Request, functionPat
 const geoTableName: (table: string, indexName: string) => string;
 ```
 
+### `globalDatabaseOf` (const)
+
+```ts
+const globalDatabaseOf: (definition: Pick<TableDefinitionLike, "shardMode"> | undefined) => string;
+```
+
 ### `globalShapeReadKey` (const)
 
 ```ts
@@ -4988,6 +5015,12 @@ const hasTrigger: (schema: SchemaLike, tableName: string, op: TriggerOpLike) => 
 
 ```ts
 const haversineMeters: (a: GeoPoint, b: GeoPoint) => number;
+```
+
+### `holdsGlobalRows` (const)
+
+```ts
+const holdsGlobalRows: <T extends Pick<TableDefinitionLike, "shardMode">>(definition: T | undefined, database: string, lenient?: boolean) => definition is T;
 ```
 
 ### `importShardRows` (const)

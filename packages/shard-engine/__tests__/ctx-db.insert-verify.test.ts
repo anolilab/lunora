@@ -86,7 +86,7 @@ describe("insert verify", () => {
 
         const writer = createShardContextDatabase({
             clock: () => 1_700_000_000_000,
-            globalDb: { insert, insertMany } as unknown as DatabaseWriterLike,
+            globalDb: { writerFor: () => ({ insert, insertMany }) as unknown as DatabaseWriterLike },
             schema: globalSchema,
             sql,
         });

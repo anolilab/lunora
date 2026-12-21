@@ -211,7 +211,7 @@ describe("ctx-db constraints", () => {
             const globalPatch = vi.fn<NonNullable<DatabaseWriterLike["patch"]>>(async () => undefined);
             const writer = createShardContextDatabase({
                 clock: () => FIXED_CLOCK,
-                globalDb: { patch: globalPatch } as unknown as DatabaseWriterLike,
+                globalDb: { writerFor: () => ({ patch: globalPatch }) as unknown as DatabaseWriterLike },
                 schema: globalSchema,
                 sql: harness.sql,
             });

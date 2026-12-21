@@ -94,7 +94,7 @@ describe("per-row verify on a shard-local batch write", () => {
 
             runShardMigrations(sql, schema);
 
-            return createShardContextDatabase({ clock: () => 1, globalDb: globalDb as DatabaseWriterLike, schema, sql });
+            return createShardContextDatabase({ clock: () => 1, globalDb: { writerFor: () => globalDb as DatabaseWriterLike }, schema, sql });
         };
         const deleteMany = vi.fn<NonNullable<DatabaseWriterLike["deleteMany"]>>(async (_table, ids) => {
             return { deleted: ids.length };

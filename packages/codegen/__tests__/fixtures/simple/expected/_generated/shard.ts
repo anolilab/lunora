@@ -2,7 +2,7 @@
 // Run `lunora codegen` to regenerate.
 
 import type { AdvisoryFinding, DatabaseWriterLike, DataMigrationLike, DispatchBookmark, ExportRow, ImportShardResult, KeyRange, MaskPoliciesResult, MigrationRunResult, QueryReadScope, RelatedPage, RunShardApplyCdcArgs, RunShardExportArgs, RunShardFindRelatedArgs, RunShardImportArgs, RunShardMigrationArgs, RlsPoliciesResult, RunShardRankBeforeArgs, RunShardRankPageArgs, RunShardWriteArgs, RunShardWriteResult, SchedulerLike, SensitiveScope, SearchBackfillProgress, TransactionHeadroomTracker, SchemaLike, ShardDOState, DeliveryAuthorization, ShardRankPageResult, SqlExec, StorageRulesResult, StudioFeaturesResult, SubscriptionIdentity, SystemReaderStorageLike, TelemetrySink, TransactionCaller } from "@lunora/do";
-import { applyCdcChanges, createStableIdFactory, createStableRandomFactory, backfillSearchIndexes, buildReprojectionMigration, createReadFootprint, createShardCtxDb, exportShardRows, importShardRows, markUnvouchableReads, runDataMigration, runShardMigrations, serveRelationFanout, ShardDO as ShardDOBase } from "@lunora/do";
+import { applyCdcChanges, createStableIdFactory, createStableRandomFactory, backfillSearchIndexes, buildReprojectionMigration, createReadFootprint, createGlobalDatabaseRouter, createShardCtxDb, exportShardRows, importShardRows, markUnvouchableReads, runDataMigration, runShardMigrations, serveRelationFanout, ShardDO as ShardDOBase } from "@lunora/do";
 import { asBucketStorage, beginDeferredDeletes, beginDeferredSchedules, createSecrets, flushDeferredDeletes, LunoraError, withDeferredDeletes, withDeferredSchedules } from "@lunora/server";
 import type { FacadeEntry } from "@lunora/server";
 import { bindOrm, installTableFacades, tableFacadeDescriptors } from "@lunora/server";
@@ -1409,7 +1409,7 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
                 schema: schema as unknown as SchemaLike,
                 sql: this.sql as SqlExec,
                 storage,
-                globalDb,
+                globalDb: createGlobalDatabaseRouter(schema as unknown as SchemaLike, { default: globalDb }),
             }), logFunctionPath, traceAnchor, observability, options.sensitive), logFunctionPath, kind);
 
             const facade = db as unknown as Record<string, FacadeEntry>;

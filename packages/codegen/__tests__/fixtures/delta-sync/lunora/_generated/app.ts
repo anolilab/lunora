@@ -50,7 +50,8 @@ class AppBuilder<Env extends object> {
     private relationExistsPushDownMode?: ShardConfig["relationExistsPushDown"];
     private readonly extendFns: ((env: Env, derived: Readonly<WorkerOptions>) => Partial<WorkerOptions>)[] = [];
     private globalDeclaration?: GlobalDeclaration<Env>;
-    private globalD1Memo = new WeakMap<object, D1DatabaseLike | undefined>();
+    private globalD1Memo = new WeakMap<object, Map<string, D1DatabaseLike | undefined>>();
+    private globalD1Selectors = new Map<string, Selector<Env, D1DatabaseLike>>();
     private httpRouterApp?: HttpRouterLike;
     private readonly routeMap: Record<string, Route> = {};
     private shardRegistrySelector?: Selector<Env, ShardNamespaceLike | ShardRegistryRpc>;
@@ -132,6 +133,7 @@ class AppBuilder<Env extends object> {
     /** Back `.global()` (cross-tenant) tables with D1 — wires `ctx.db` routing, the studio global browser, and reverse cross-shard relations. */
     public global(declaration: GlobalDeclaration<Env>): this {
         this.globalDeclaration = declaration;
+        this.globalD1Selectors = new Map([["default", declaration.d1]]);
         // A new declaration starts over, and so does `.auth()`, which falls back to this binding.
         this.globalD1Memo = new WeakMap();
 
@@ -296,13 +298,20 @@ class AppBuilder<Env extends object> {
         return composed;
     }
 
-    /** The `.global()` D1 binding for this env, resolved once. */
-    private resolveGlobalD1(env: Env): D1DatabaseLike | undefined {
-        if (!this.globalD1Memo.has(env)) {
-            this.globalD1Memo.set(env, this.globalDeclaration?.d1(env));
+    /** The D1 binding of one `.global()` database for this env, resolved once per name. `"default"` is the database every `.global()` table lives in unless it names another. */
+    private resolveGlobalD1(env: Env, database = "default"): D1DatabaseLike | undefined {
+        let bindings = this.globalD1Memo.get(env);
+
+        if (bindings === undefined) {
+            bindings = new Map();
+            this.globalD1Memo.set(env, bindings);
         }
 
-        return this.globalD1Memo.get(env);
+        if (!bindings.has(database)) {
+            bindings.set(database, this.globalD1Selectors.get(database)?.(env));
+        }
+
+        return bindings.get(database);
     }
 
     /** Fan the recorded declarations into the worker-side `createWorker` options. */

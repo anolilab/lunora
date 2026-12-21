@@ -382,7 +382,13 @@ const runHeadroomScenarios = (factory: () => SqlHarness): void => {
                 },
             } as unknown as DatabaseWriterLike;
             const buildGlobal = (tracker: TransactionHeadroomTracker): DatabaseWriterLike =>
-                createShardContextDatabase({ clock: () => 1_700_000_000_000, globalDb: fakeGlobal, headroom: tracker, schema: globalSchema, sql });
+                createShardContextDatabase({
+                    clock: () => 1_700_000_000_000,
+                    globalDb: { writerFor: () => fakeGlobal },
+                    headroom: tracker,
+                    schema: globalSchema,
+                    sql,
+                });
 
             it("refuses a global read that loads more than the read ceiling", async () => {
                 expect.assertions(3);
@@ -401,7 +407,7 @@ const runHeadroomScenarios = (factory: () => SqlHarness): void => {
                 const tracker = new TransactionHeadroomTracker();
                 const writer = createShardContextDatabase({
                     clock: () => 1_700_000_000_000,
-                    globalDb: { get: async () => fat } as unknown as DatabaseWriterLike,
+                    globalDb: { writerFor: () => ({ get: async () => fat }) as unknown as DatabaseWriterLike },
                     headroom: tracker,
                     schema: globalSchema,
                     sql,
@@ -417,11 +423,14 @@ const runHeadroomScenarios = (factory: () => SqlHarness): void => {
                 const writer = createShardContextDatabase({
                     clock: () => 1_700_000_000_000,
                     globalDb: {
-                        query: () =>
-                            (async function* streamRows() {
-                                yield* rows;
-                            })(),
-                    } as unknown as DatabaseWriterLike,
+                        writerFor: () =>
+                            ({
+                                query: () =>
+                                    (async function* streamRows() {
+                                        yield* rows;
+                                    })(),
+                            }) as unknown as DatabaseWriterLike,
+                    },
                     headroom: new TransactionHeadroomTracker({ maxReadBytes: 250 }),
                     schema: globalSchema,
                     sql,
@@ -452,7 +461,7 @@ const runHeadroomScenarios = (factory: () => SqlHarness): void => {
                 const tracker = new TransactionHeadroomTracker();
                 const writer = createShardContextDatabase({
                     clock: () => 1_700_000_000_000,
-                    globalDb: { get: async () => rows[0] } as unknown as DatabaseWriterLike,
+                    globalDb: { writerFor: () => ({ get: async () => rows[0] }) as unknown as DatabaseWriterLike },
                     headroom: tracker,
                     schema: twoGlobals,
                     sql,
@@ -476,7 +485,13 @@ const runHeadroomScenarios = (factory: () => SqlHarness): void => {
                     },
                 } as unknown as DatabaseWriterLike;
                 const tracker = new TransactionHeadroomTracker({ maxReadBytes: 250 });
-                const writer = createShardContextDatabase({ clock: () => 1_700_000_000_000, globalDb: ranked, headroom: tracker, schema: globalSchema, sql });
+                const writer = createShardContextDatabase({
+                    clock: () => 1_700_000_000_000,
+                    globalDb: { writerFor: () => ranked },
+                    headroom: tracker,
+                    schema: globalSchema,
+                    sql,
+                });
 
                 await expect(codeOf(async () => writer.rankPage("shared", "by_score", {}))).resolves.toBe("TRANSACTION_LIMIT_EXCEEDED");
                 expect(tracker.headroom().readBytes).toBeGreaterThan(250);
@@ -503,7 +518,7 @@ const runHeadroomScenarios = (factory: () => SqlHarness): void => {
                 const tracker = new TransactionHeadroomTracker({ maxReadBytes: 250 });
                 const writer = createShardContextDatabase({
                     clock: () => 1_700_000_000_000,
-                    globalDb: projecting,
+                    globalDb: { writerFor: () => projecting },
                     headroom: tracker,
                     schema: globalSchema,
                     sql,
@@ -514,7 +529,7 @@ const runHeadroomScenarios = (factory: () => SqlHarness): void => {
 
                 const roomy = createShardContextDatabase({
                     clock: () => 1_700_000_000_000,
-                    globalDb: projecting,
+                    globalDb: { writerFor: () => projecting },
                     headroom: new TransactionHeadroomTracker(),
                     schema: globalSchema,
                     sql,
@@ -576,7 +591,13 @@ const runHeadroomScenarios = (factory: () => SqlHarness): void => {
                     return { calls, fetched: () => rowsServed, writer };
                 };
                 const metered = (writer: DatabaseWriterLike, tracker: TransactionHeadroomTracker): DatabaseWriterLike =>
-                    createShardContextDatabase({ clock: () => 1_700_000_000_000, globalDb: writer, headroom: tracker, schema: globalSchema, sql });
+                    createShardContextDatabase({
+                        clock: () => 1_700_000_000_000,
+                        globalDb: { writerFor: () => writer },
+                        headroom: tracker,
+                        schema: globalSchema,
+                        sql,
+                    });
 
                 it("stops at the page that crosses the cap instead of loading every row", async () => {
                     expect.assertions(4);
@@ -912,7 +933,7 @@ const runHeadroomScenarios = (factory: () => SqlHarness): void => {
 
             return createShardContextDatabase({
                 clock: () => 1_700_000_000_000,
-                globalDb,
+                globalDb: { writerFor: () => globalDb },
                 headroom: new TransactionHeadroomTracker({ maxWrittenRows }),
                 schema: globalSchema,
                 sql,
@@ -1009,7 +1030,7 @@ const runHeadroomScenarios = (factory: () => SqlHarness): void => {
 
             const writer = createShardContextDatabase({
                 clock: () => 1_700_000_000_000,
-                globalDb: globalDouble(crossed, gate),
+                globalDb: { writerFor: () => globalDouble(crossed, gate) },
                 // One row of room: the batch's single row spends it, so the sibling
                 // write racing alongside it must be refused.
                 headroom: new TransactionHeadroomTracker({ maxWrittenRows: 1 }),

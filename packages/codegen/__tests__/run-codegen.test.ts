@@ -5781,7 +5781,7 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
             // `globalDb` is passed into the shard ctx-db so the generic
             // `ctx.db.insert("<global>", …)`/`query`/… methods route to D1 (not just
             // the property-style `ctx.db.<global>` facade).
-            expect(output).toContain("\n                globalDb,");
+            expect(output).toContain("\n                globalDb: createGlobalDatabaseRouter(schema as unknown as SchemaLike, { default: globalDb }),");
 
             // Every table — shard-local AND `.global()` — binds its facade through
             // `db` (the shard ctx-db). `createShardCtxDb` routes global ops to the

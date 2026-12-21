@@ -94,7 +94,11 @@ const buildFieldLines = (options: ResolvedAppOptions): string[] => [
     `    private relationExistsPushDownMode?: ShardConfig["relationExistsPushDown"];`,
     `    private readonly extendFns: ((env: Env, derived: Readonly<WorkerOptions>) => Partial<WorkerOptions>)[] = [];`,
     ...(options.hasGlobal
-        ? [`    private globalDeclaration?: GlobalDeclaration<Env>;`, `    private globalD1Memo = new WeakMap<object, D1DatabaseLike | undefined>();`]
+        ? [
+              `    private globalDeclaration?: GlobalDeclaration<Env>;`,
+              `    private globalD1Memo = new WeakMap<object, Map<string, D1DatabaseLike | undefined>>();`,
+              `    private globalD1Selectors = new Map<string, Selector<Env, D1DatabaseLike>>();`,
+          ]
         : []),
     ...(options.hasAuth ? [`    private authD1Memo = new WeakMap<object, unknown>();`] : []),
     ...(options.hasHyperdriveGlobal ? [`    private hyperdriveGlobalDeclaration?: HyperdriveGlobalDeclaration<Env>;`] : []),
@@ -245,6 +249,7 @@ ${
               `    /** Back \`.global()\` (cross-tenant) tables with D1 — wires \`ctx.db\` routing, the studio global browser, and reverse cross-shard relations. */
     public global(declaration: GlobalDeclaration<Env>): this {
         this.globalDeclaration = declaration;
+        this.globalD1Selectors = new Map([["default", declaration.d1]]);
         // A new declaration starts over, and so does \`.auth()\`, which falls back to this binding.
         this.globalD1Memo = new WeakMap();${options.hasAuth ? "\n        this.authD1Memo = new WeakMap();" : ""}
 

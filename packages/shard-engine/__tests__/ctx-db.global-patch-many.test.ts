@@ -28,7 +28,7 @@ const setup = (globalDb: Partial<DatabaseWriterLike>, maxWrittenRows?: number): 
     const writer = createShardContextDatabase({
         broadcast: (delta) => deltas.push(delta),
         clock: () => 1_700_000_000_000,
-        globalDb: globalDb as DatabaseWriterLike,
+        globalDb: { writerFor: () => globalDb as DatabaseWriterLike },
         ...(maxWrittenRows === undefined ? {} : { headroom: new TransactionHeadroomTracker({ maxWrittenRows }) }),
         schema,
         sql,

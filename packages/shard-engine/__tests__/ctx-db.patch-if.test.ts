@@ -33,7 +33,7 @@ const setupWriter = (
     const writer = createShardContextDatabase({
         broadcast: (delta) => deltas.push(delta),
         clock: () => fixedTime,
-        globalDb,
+        globalDb: { writerFor: () => globalDb },
         schema: messagesSchema,
         sql: recordingSql,
     });

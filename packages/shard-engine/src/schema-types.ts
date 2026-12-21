@@ -253,7 +253,7 @@ export interface TableDefinitionLike {
     readonly renamedFromTable?: string;
     readonly searchIndexes?: ReadonlyArray<SearchIndexDefinitionLike>;
     readonly shape: Record<string, ValidatorLike>;
-    readonly shardMode?: { field?: string; kind: "global" | "root" | "shardBy" };
+    readonly shardMode?: { database?: string; field?: string; kind: "global" | "root" | "shardBy" };
     readonly softDeleteMode?: { field: string };
     readonly triggerMap?: Record<string, TriggerDefinitionLike>;
     readonly ttlPolicy?: { after?: number; field: string };
