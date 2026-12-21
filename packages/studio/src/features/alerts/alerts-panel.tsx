@@ -67,12 +67,12 @@ const ruleSummary = (rule: AlertRule): string => {
         return "new or regressed error";
     }
 
-    const minutes = Math.round((rule.windowMs ?? 0) / 60_000);
+    const minutes = Math.round(rule.windowMs / 60_000);
     const scope = rule.path ?? "*";
 
     return rule.kind === "errorRate"
-        ? `${scope}: ≥ ${String(Math.round((rule.threshold ?? 0) * 1000) / 10)}% errors in ${String(minutes)}m`
-        : `${scope}: p95 ≥ ${String(rule.thresholdMs ?? 0)} ms in ${String(minutes)}m`;
+        ? `${scope}: ≥ ${String(Math.round(rule.threshold * 1000) / 10)}% errors in ${String(minutes)}m`
+        : `${scope}: p95 ≥ ${String(rule.thresholdMs)} ms in ${String(minutes)}m`;
 };
 
 /** Badge variant per delivery state: parked and undeliverable need a person, retrying is in progress, dropped is only history, delivered is done. */
@@ -96,11 +96,11 @@ const deliveryState = (delivery: AlertDelivery): DeliveryState => {
         return "delivered";
     }
 
-    if (delivery.dropped === true) {
+    if (delivery.dropped) {
         return "dropped";
     }
 
-    if (delivery.undeliverable === true) {
+    if (delivery.undeliverable) {
         return "undeliverable";
     }
 

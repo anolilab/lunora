@@ -1228,28 +1228,46 @@ export type AlertStatus = "acked" | "cleared" | "firing" | "removed" | "resolved
 /** The states `__lunora_admin__:setAlertState` accepts. */
 export type SettableAlertStatus = Exclude<AlertStatus, "cleared" | "removed">;
 
-/**
- * One alert rule as declared in `lunora/alerts.ts`, mirroring `@lunora/observability`'s `AlertRule`
- * with the per-kind fields optional: an `issue` rule carries none of them, a metric rule carries a
- * window and a threshold.
- */
-export interface AlertRule {
+/** Fields every alert rule carries. */
+export interface AlertRuleBase {
     /** Channels that carry the rule; absent means every declared channel. */
     channels?: string[];
     cooldownMs?: number;
-    kind: "errorRate" | "issue" | "latencyP95";
-    minCalls?: number;
     name: string;
-    /** The `<file>:<function>` a metric rule is scoped to; absent means every function. */
-    path?: string;
     severity: IssueSeverity;
-    /** Error-rate fraction in (0, 1] (`errorRate` rules). */
-    threshold?: number;
-    /** p95 duration in ms (`latencyP95` rules). */
-    thresholdMs?: number;
-    /** Window in ms (`errorRate` and `latencyP95` rules). */
-    windowMs?: number;
 }
+
+/** Fires for an error Issue that is new, or that regressed after a person resolved it. */
+export interface IssueAlertRule extends AlertRuleBase {
+    kind: "issue";
+}
+
+/** Fires when errors over calls in the window is at least `threshold`. */
+export interface ErrorRateAlertRule extends AlertRuleBase {
+    kind: "errorRate";
+    minCalls?: number;
+    /** The `<file>:<function>` the rule is scoped to; absent means every function. */
+    path?: string;
+    /** Error-rate fraction in (0, 1]. */
+    threshold: number;
+    /** Window in ms. */
+    windowMs: number;
+}
+
+/** Fires when the p95 handler duration in the window is at least `thresholdMs`. */
+export interface LatencyAlertRule extends AlertRuleBase {
+    kind: "latencyP95";
+    minCalls?: number;
+    /** The `<file>:<function>` the rule is scoped to; absent means every function. */
+    path?: string;
+    /** p95 duration in ms. */
+    thresholdMs: number;
+    /** Window in ms. */
+    windowMs: number;
+}
+
+/** One alert rule as declared in `lunora/alerts.ts`, mirroring `@lunora/observability`'s `AlertRule`: the fields a kind needs are required on it. */
+export type AlertRule = ErrorRateAlertRule | IssueAlertRule | LatencyAlertRule;
 
 /** One incident a rule notified, mirroring `@lunora/observability`'s `AlertState`. */
 export interface AlertState {
@@ -1269,7 +1287,7 @@ export interface AlertDelivery {
     attempts: number;
     deliveredAt?: number;
     /** Closed unsent because its rule was removed. */
-    dropped?: boolean;
+    dropped: boolean;
     firing: {
         detail: string;
         firedAt: number;
@@ -1286,7 +1304,7 @@ export interface AlertDelivery {
     parked: boolean;
     seq: number;
     /** Closed unsent because no channel it was queued for is left; a requeue sends it to the channels declared now. */
-    undeliverable?: boolean;
+    undeliverable: boolean;
 }
 
 /** Payload of a `__lunora_admin__:getAlerts` call. */
