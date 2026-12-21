@@ -219,9 +219,7 @@ describe("chat and webhook destinations", () => {
             const controller = new AbortController();
             const receipt = send(notify, controller.signal);
 
-            await vi.waitFor(() => {
-                expect(stub.calls).toHaveLength(1);
-            });
+            await stub.reached(1);
             controller.abort();
 
             await expect(receipt).resolves.toMatchObject({ reason: "rejected", successful: false });
@@ -335,9 +333,7 @@ describe("chat and webhook destinations", () => {
                 const receipt = notify.webhook({ body: {}, signal: controller.signal, url: "https://cancel.example.com/x" });
 
                 // eslint-disable-next-line no-await-in-loop -- each send must reach the stubbed fetch before it is cancelled
-                await vi.waitFor(() => {
-                    expect(stub.calls).toHaveLength(attempt + 1);
-                });
+                await stub.reached(attempt + 1);
                 controller.abort();
                 // eslint-disable-next-line no-await-in-loop -- one cancelled send settles before the next starts
                 await receipt;
