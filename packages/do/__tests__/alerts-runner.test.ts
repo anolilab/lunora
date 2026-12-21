@@ -1,5 +1,5 @@
 import type { AlertRule } from "@lunora/observability";
-import { appendRequestLogRows, buildRequestLogRow, readAlertDeliveries } from "@lunora/observability";
+import { appendRequestLogRows, buildRequestLogRow, readAlertDeliveries, readAlertStates } from "@lunora/observability";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AlertNotifyLike } from "../src/alerts-runner";
@@ -325,6 +325,53 @@ describe("alerts alarm tier", () => {
         await runner.poll();
 
         expect(readAlertStatuses()).toStrictEqual(["cleared"]);
+        expect(rig.changes).toBe(settled + 1);
+    });
+
+    it("does not tell a live reader about a tick that only recorded the Issues that predate the rule", async () => {
+        expect.assertions(3);
+
+        const { chat, notify } = notifyFake();
+        const runner = makeRunner(definition([issues]), notify);
+
+        appendRequestLogRows(rig.harness.sql, [
+            buildRequestLogRow({ durationMs: 1, errorMessage: "old failure", functionPath: "posts:list", outcome: "error", ts: T0 - MINUTE }),
+        ]);
+        runner.register();
+        runner.markActive();
+        rig.clock = T0 + ALERTS_TICK_INTERVAL_MS;
+        await runner.poll();
+
+        // The baseline row exists (it is how the Issue is remembered), and no reader can see it.
+        expect(rig.harness.raw(`SELECT COUNT(*) AS n FROM "__lunora_alert_state__" WHERE fired_count = 0`)).toEqual([{ n: 1 }]);
+        expect(chat).not.toHaveBeenCalled();
+        expect(rig.changes).toBe(0);
+    });
+
+    it("tells a live reader when an evaluation forgets a notified incident whose Issue left the log long ago", async () => {
+        expect.assertions(2);
+
+        const { notify } = notifyFake();
+        const runner = makeRunner(definition([issues]), notify);
+
+        runner.register();
+        appendRequestLogRows(rig.harness.sql, [
+            buildRequestLogRow({ durationMs: 1, errorMessage: "fresh failure", functionPath: "posts:list", outcome: "error", ts: T0 + 1000 }),
+        ]);
+        runner.markActive();
+        rig.clock = T0 + ALERTS_TICK_INTERVAL_MS;
+        await runner.poll();
+
+        const settled = rig.changes;
+
+        // The request log rolled over and the incident is past its retention: this tick forgets it and fires nothing.
+        rig.harness.sql.exec(`DELETE FROM "__lunora_reqlog__"`);
+        rig.clock += 31 * 24 * 60 * MINUTE;
+        runner.markActive();
+        rig.clock += ALERTS_TICK_INTERVAL_MS;
+        await runner.poll();
+
+        expect(readAlertStates(rig.harness.sql)).toHaveLength(0);
         expect(rig.changes).toBe(settled + 1);
     });
 
