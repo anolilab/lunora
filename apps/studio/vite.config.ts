@@ -46,7 +46,15 @@ export default defineConfig(({ command, mode }) => {
     const workerUrl = env["LUNORA_DEV_PROXY"] ?? `http://localhost:${String(ports.playground)}`;
 
     return {
-        plugins: [react(), babel({ presets: [reactCompilerPreset({ panicThreshold: "none" })] }), tailwindcss()],
+        plugins: [
+            react(),
+            // The compiler pass dominates `vite build`; worker threads cut its wall
+            // time but each loads its own Babel + compiler, so the build uses more
+            // CPU and memory. The dev server transforms on demand, so it keeps the
+            // single-threaded path.
+            babel({ parallel: command === "build", presets: [reactCompilerPreset({ panicThreshold: "none" })] }),
+            tailwindcss(),
+        ],
         resolve: {
             // Resolve the studio library to its SOURCE (not the built dist), so
             // editing a panel HMRs instantly and the build compiles from source —
