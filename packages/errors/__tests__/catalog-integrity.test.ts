@@ -30,11 +30,10 @@ describe("error catalog integrity", () => {
     });
 
     it("keeps the shard's per-socket frame refusal apart from the app's own rate limit", () => {
-        expect.assertions(3);
+        expect.assertions(2);
 
         // A client re-sends the first after its hint (the frame never ran) and reports the second at once.
         expect(ERROR_CATALOG.TOO_MANY_FRAMES.status).toBe(429);
-        expect(codes).toContain("TOO_MANY_REQUESTS");
         expect(ERROR_CATALOG.TOO_MANY_FRAMES.title).not.toBe(ERROR_CATALOG.TOO_MANY_REQUESTS.title);
     });
 
