@@ -123,6 +123,7 @@
         "identity_change_evicts_previous_session",
         "auth_token_redacted_when_printed",
         "offline_write_held_for_credential_replays_after_token_refresh",
-        "offline_token_without_identity_is_refused"
+        "offline_token_without_identity_is_refused",
+        "subscribe_refused_for_rate_is_retried_at_the_hint"
     ]
 }

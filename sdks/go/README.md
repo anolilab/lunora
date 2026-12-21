@@ -131,6 +131,14 @@ when it returns. A refusal reaches no listener once another socket has replaced 
 it. An `onError` must not wait for another goroutine that closes one of the same client's rooms:
 that close waits for the `onError` to return.
 
+A `subscribe` or `shape_subscribe` the shard refuses for sending frames faster
+than the socket's budget (`TOO_MANY_REQUESTS`, `retryAfterMs` 1000) is re-sent
+at that hint by the same `RetryDueSubscriptions` timer: a query cold, a shape
+from its checkpoint. At most 5 re-sends in a row (`MaxRateLimitRetries`); the
+refusal reaches the error handler every time, and the one after the last re-send
+is only reported, so the subscription stays down until the socket reconnects. An
+answer to the id, an unsubscribe or a reconnect starts the count over.
+
 Reconnect with exponential backoff capped at 30 s, jittered, reset on an `ack`
 (the handler returns the frame's type). Each new socket attaches (which sends `connect`
 first), then resubscribes and flushes that shard's offline queue; if the attach or the

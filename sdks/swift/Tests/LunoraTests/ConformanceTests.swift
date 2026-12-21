@@ -127,6 +127,7 @@ final class ConformanceTests: XCTestCase {
             case "offline_write_held_for_credential_replays_after_token_refresh":
                 try caseOfflineWriteHeldForCredentialReplaysAfterTokenRefresh()
             case "offline_token_without_identity_is_refused": try caseOfflineTokenWithoutIdentityIsRefused()
+            case "subscribe_refused_for_rate_is_retried_at_the_hint": try caseSubscribeRefusedForRateIsRetriedAtTheHint()
             case "offline_online_only_refused_when_disconnected": try caseOfflineOnlineOnlyRefusedWhenDisconnected()
             case "offline_online_only_sends_when_connected": try caseOfflineOnlineOnlySendsWhenConnected()
             case "offline_online_only_transport_failure_refused": try caseOfflineOnlineOnlyTransportFailureRefused()

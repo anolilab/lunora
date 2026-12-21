@@ -105,6 +105,15 @@ deadline, and `retry_due_subscriptions()` at or after it sends the next. `connec
 arms that timer itself; a caller with its own socket feeds every frame to `handle_frame`
 and pulls `retry_due_subscriptions()` on the deadline. Shape subscriptions all go out at once.
 
+A `subscribe` or `shape_subscribe` the shard refuses for sending frames faster
+than the socket's budget (`TOO_MANY_REQUESTS`, `retryAfterMs` 1000) is re-sent
+at that hint by the same `retry_due_subscriptions()` timer: a query cold, a
+shape from its checkpoint. At most 5 re-sends in a row
+(`MAX_RATE_LIMIT_RETRIES`); the refusal reaches `on_error` every time, and the
+one after the last re-send is only reported, so the subscription stays down
+until the socket reconnects. An answer to the id, an unsubscribe or a reconnect
+starts the count over.
+
 The server refuses a credential by closing the socket. `on_token_expired(listener)`
 runs when that happens: a 4001 always, a `TOKEN_EXPIRED` error frame always, and a
 4003 once per credential. Refresh the credential in the listener and assign

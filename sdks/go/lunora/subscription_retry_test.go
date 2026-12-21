@@ -2,8 +2,7 @@ package lunora
 
 // The live-query retry hint: a query error's retryAfterMs schedules exactly one cold
 // re-subscribe, which the caller fires through RetryDueSubscriptions. Checked against
-// the subscriptionRetry golden in protocol/fixtures/ws-frames.json. Written without the
-// Go toolchain available, so this file has not been compiled or run.
+// the subscriptionRetry golden in protocol/fixtures/ws-frames.json.
 
 import (
 	"encoding/json"
@@ -327,21 +326,6 @@ func TestSubscriptionRetryUnsubscribeAndSocketChangesCancel(t *testing.T) {
 	})
 }
 
-func TestSubscriptionRetryShapeErrorSchedulesNothing(t *testing.T) {
-	var sent []map[string]any
-
-	client := NewClient("https://app.example", nil)
-	client.AttachSocket(recordSubscriptionFrames(&sent), nil)
-	client.SubscribeShape("messages:list", map[string]any{"channel": "general"}, func([]any) {}, func(SubscriptionError) {})
-
-	hint := map[string]any{"code": "SUBSCRIPTION_REFRESH_FAILED", "message": "refresh failed", "retryAfterMs": 5000}
-	feedFrame(t, client, map[string]any{"id": "shape_1", "type": "error", "error": hint})
-
-	if _, ok := client.NextSubscriptionRetryAt(); ok {
-		t.Fatal("a shape error must not schedule a query re-subscribe")
-	}
-}
-
 func TestSubscriptionRetryHintIsClampedToMaxRetryAfter(t *testing.T) {
 	retry := subscriptionRetryFixture(t)
 
@@ -492,5 +476,267 @@ func TestSubscriptionRetrySettledThatCutsOffARunKeepsTheRetry(t *testing.T) {
 
 	if _, ok := client.NextSubscriptionRetryAt(); !ok {
 		t.Fatal("a resume a frozen subscription ignores must keep the retry")
+	}
+}
+
+// rateLimitFixture returns the rateLimitRetry golden.
+func rateLimitFixture(t *testing.T) map[string]any {
+	t.Helper()
+
+	golden, _ := loadFixture(t, "ws-frames.json")["rateLimitRetry"].(map[string]any)
+	if golden == nil {
+		t.Fatal("ws-frames.json has no rateLimitRetry group")
+	}
+
+	return golden
+}
+
+// openLimited returns an attached client holding sub_1 (kind "query") or shape_1 (kind
+// "shape"), and the errors its callback heard. A resumed shape has applied the shape poke
+// sequence first. sent is emptied before it is returned.
+func openLimited(t *testing.T, kind string, resume bool, sent *[]map[string]any, errs *[]SubscriptionError) *Client {
+	t.Helper()
+
+	client := NewClient("https://app.example", nil)
+	client.AttachSocket(recordSubscriptionFrames(sent), nil)
+
+	onError := func(err SubscriptionError) { *errs = append(*errs, err) }
+
+	if kind == "query" {
+		client.Subscribe("messages:list", map[string]any{"channel": "general"}, func(any) {}, onError, "")
+	} else {
+		client.SubscribeShape("roomMessages", map[string]any{"room": "general"}, func([]any) {}, onError)
+
+		if resume {
+			shape, _ := loadFixture(t, "ws-frames.json")["shape"].(map[string]any)
+			for _, frame := range shape["pokeSequence"].([]any) {
+				feedFrame(t, client, frame)
+			}
+		}
+	}
+
+	*sent = nil
+
+	return client
+}
+
+func limitedFrames(golden map[string]any, kind string, resume bool) (refusal any, retry any) {
+	if kind == "query" {
+		return golden["queryRefusalFrame"], golden["queryRetryFrame"]
+	}
+
+	if resume {
+		return golden["shapeRefusalFrame"], golden["shapeResumeRetryFrame"]
+	}
+
+	return golden["shapeRefusalFrame"], golden["shapeColdRetryFrame"]
+}
+
+func TestRefusedSubscribeIsRetriedAtTheHint(t *testing.T) {
+	covers("subscribe_refused_for_rate_is_retried_at_the_hint")
+
+	golden := rateLimitFixture(t)
+	delay := time.Duration(golden["retryAfterMs"].(float64)) * time.Millisecond
+
+	for _, probe := range []struct {
+		kind   string
+		resume bool
+	}{{"query", false}, {"shape", false}, {"shape", true}} {
+		var (
+			sent []map[string]any
+			errs []SubscriptionError
+		)
+
+		client := openLimited(t, probe.kind, probe.resume, &sent, &errs)
+		refusal, retry := limitedFrames(golden, probe.kind, probe.resume)
+		t0 := time.Now()
+
+		feedFrame(t, client, refusal)
+
+		t1 := time.Now()
+
+		due, ok := client.NextSubscriptionRetryAt()
+		if !ok {
+			t.Fatalf("%v: the refusal must schedule a retry", probe)
+		}
+
+		if len(errs) != 1 || errs[0].Code != "TOO_MANY_REQUESTS" {
+			t.Fatalf("%v: the refusal must still reach the subscriber once, got %v", probe, errs)
+		}
+
+		if due.Before(t0.Add(delay)) || due.After(t1.Add(delay)) {
+			t.Fatalf("%v: retry due at %v, want between %v and %v", probe, due, t0.Add(delay), t1.Add(delay))
+		}
+
+		if n, err := client.RetryDueSubscriptions(due.Add(-time.Millisecond)); err != nil || n != 0 || len(sent) != 0 {
+			t.Fatalf("%v: before the hint: n=%d err=%v sent=%d", probe, n, err, len(sent))
+		}
+
+		if n, err := client.RetryDueSubscriptions(due); err != nil || n != 1 || len(sent) != 1 {
+			t.Fatalf("%v: at the hint: n=%d err=%v sent=%d, want one frame", probe, n, err, len(sent))
+		}
+
+		if !reflect.DeepEqual(normalise(t, sent[0]), normalise(t, retry)) {
+			t.Fatalf("%v: retry frame = %v, want %v", probe, sent[0], retry)
+		}
+
+		if n, _ := client.RetryDueSubscriptions(due.Add(time.Minute)); n != 0 {
+			t.Fatalf("%v: a fired retry fired again", probe)
+		}
+
+		if _, ok := client.NextSubscriptionRetryAt(); ok {
+			t.Fatalf("%v: nothing may remain pending once it has fired", probe)
+		}
+	}
+}
+
+func TestRefusedSubscribeRetriesAreBounded(t *testing.T) {
+	covers("subscribe_refused_for_rate_is_retried_at_the_hint")
+
+	golden := rateLimitFixture(t)
+	attempts := int(golden["maxAttempts"].(float64))
+
+	for _, kind := range []string{"query", "shape"} {
+		var (
+			sent []map[string]any
+			errs []SubscriptionError
+		)
+
+		client := openLimited(t, kind, false, &sent, &errs)
+		refusal, retry := limitedFrames(golden, kind, false)
+
+		for range attempts {
+			feedFrame(t, client, refusal)
+
+			due, ok := client.NextSubscriptionRetryAt()
+			if !ok {
+				t.Fatalf("%s: a refusal within the bound must schedule a retry", kind)
+			}
+
+			if n, err := client.RetryDueSubscriptions(due); err != nil || n != 1 {
+				t.Fatalf("%s: n=%d err=%v", kind, n, err)
+			}
+		}
+
+		if len(sent) != attempts || !reflect.DeepEqual(normalise(t, sent[0]), normalise(t, retry)) {
+			t.Fatalf("%s: sent %d frames, want %d copies of the retry", kind, len(sent), attempts)
+		}
+
+		feedFrame(t, client, refusal)
+
+		if _, ok := client.NextSubscriptionRetryAt(); ok {
+			t.Fatalf("%s: past the bound nothing may be scheduled", kind)
+		}
+
+		if n, _ := client.RetryDueSubscriptions(time.Now().Add(time.Hour)); n != 0 || len(sent) != attempts {
+			t.Fatalf("%s: past the bound nothing may be sent", kind)
+		}
+
+		if len(errs) != attempts+1 {
+			t.Fatalf("%s: heard %d errors, want every refusal (%d)", kind, len(errs), attempts+1)
+		}
+	}
+}
+
+func TestRefreshFailureHintsAreNeverBounded(t *testing.T) {
+	covers("subscribe_refused_for_rate_is_retried_at_the_hint")
+
+	var (
+		sent []map[string]any
+		errs []SubscriptionError
+	)
+
+	attempts := int(rateLimitFixture(t)["maxAttempts"].(float64))
+	client := openLimited(t, "query", false, &sent, &errs)
+
+	for range attempts + 2 {
+		feedFrame(t, client, subscriptionRetryFixture(t)["hintFrame"])
+
+		if _, ok := client.NextSubscriptionRetryAt(); !ok {
+			t.Fatal("only a rate-limit refusal is counted")
+		}
+	}
+}
+
+func TestAnswerRestartsTheRefusalCount(t *testing.T) {
+	covers("subscribe_refused_for_rate_is_retried_at_the_hint")
+
+	golden := rateLimitFixture(t)
+	attempts := int(golden["maxAttempts"].(float64))
+	resets := golden["resetFrames"].([]any)
+
+	for index, kind := range []string{"query", "shape"} {
+		var (
+			sent []map[string]any
+			errs []SubscriptionError
+		)
+
+		client := openLimited(t, kind, false, &sent, &errs)
+		refusal, _ := limitedFrames(golden, kind, false)
+
+		for range attempts {
+			feedFrame(t, client, refusal)
+
+			due, _ := client.NextSubscriptionRetryAt()
+			_, _ = client.RetryDueSubscriptions(due)
+		}
+
+		feedFrame(t, client, resets[index].(map[string]any)["frame"])
+
+		sent = nil
+
+		for range attempts {
+			feedFrame(t, client, refusal)
+
+			due, ok := client.NextSubscriptionRetryAt()
+			if !ok {
+				t.Fatalf("%s: the count must start over after an answer", kind)
+			}
+
+			_, _ = client.RetryDueSubscriptions(due)
+		}
+
+		if len(sent) != attempts {
+			t.Fatalf("%s: sent %d, want %d", kind, len(sent), attempts)
+		}
+	}
+}
+
+func TestShapeUnsubscribeAndDetachCancelAPendingRetry(t *testing.T) {
+	covers("subscribe_refused_for_rate_is_retried_at_the_hint")
+
+	golden := rateLimitFixture(t)
+
+	var sent []map[string]any
+
+	client := NewClient("https://app.example", nil)
+	client.AttachSocket(recordSubscriptionFrames(&sent), nil)
+
+	unsubscribe := client.SubscribeShape("roomMessages", map[string]any{"room": "general"}, func([]any) {}, func(SubscriptionError) {})
+
+	feedFrame(t, client, golden["shapeRefusalFrame"])
+
+	sent = nil
+
+	unsubscribe()
+
+	if _, ok := client.NextSubscriptionRetryAt(); ok {
+		t.Fatal("an unsubscribe must cancel the pending retry")
+	}
+
+	if n, _ := client.RetryDueSubscriptions(time.Now().Add(time.Hour)); n != 0 {
+		t.Fatal("nothing may be re-sent for a shape that was unsubscribed")
+	}
+
+	if len(sent) != 1 || sent[0]["type"] != "shape_unsubscribe" {
+		t.Fatalf("sent %v, want exactly the shape_unsubscribe", sent)
+	}
+
+	client.SubscribeShape("roomMessages", map[string]any{"room": "general"}, func([]any) {}, func(SubscriptionError) {})
+	feedFrame(t, client, map[string]any{"id": "shape_2", "type": "error", "error": golden["shapeRefusalFrame"].(map[string]any)["error"]})
+	client.DetachSocket(0, "")
+
+	if _, ok := client.NextSubscriptionRetryAt(); ok {
+		t.Fatal("a detach must cancel the pending retry")
 	}
 }
