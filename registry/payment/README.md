@@ -17,7 +17,7 @@ This:
 
 ## 1. Merge the payment tables — do this first
 
-Add one `.extend` to your `lunora/schema.ts`. Until you do, the first `ctx.payments.*` call — and `mySubscriptions` — fails with `UNKNOWN_TABLE`.
+Add one `.extend` to your `lunora/schema.ts`. Until you do, the first `ctx.payments.*` call — and `mySubscriptions` — fails with `UNKNOWN_TABLE`, and codegen refuses the project with `RLS_POLICY_UNKNOWN_TABLE`: `mySubscriptions` carries an `rls()` policy for `payment_subscriptions`, which the schema does not declare yet.
 
 ```ts
 // lunora/schema.ts
