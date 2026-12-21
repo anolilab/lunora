@@ -1,3 +1,7 @@
+## @lunora/mcp [1.0.0-alpha.305](https://github.com/anolilab/lunora/compare/@lunora/mcp@1.0.0-alpha.304...@lunora/mcp@1.0.0-alpha.305) (2026-12-21)
+
+- fix(mcp): load the client when a request needs it, not at Worker startup (#2024)
+
 ## @lunora/mcp [1.0.0-alpha.304](https://github.com/anolilab/lunora/compare/@lunora/mcp@1.0.0-alpha.303...@lunora/mcp@1.0.0-alpha.304) (2026-12-21)
 
 - security: stop masks, export signatures and approval prompts silently not applying (#2011)
