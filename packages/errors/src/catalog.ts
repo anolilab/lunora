@@ -567,6 +567,33 @@ const ERROR_CATALOG = {
     },
 
     /**
+     * A service call carried no usable call token: malformed, signed by a key the callee does not hold,
+     * for another audience, method or path, issued in the future, or with a lifetime past the cap, or the
+     * callee has no keys configured at all. One code for all of them, so the response never tells a
+     * caller which check it failed (the reason is in the callee's log). Retryable on purpose: fixing a
+     * key or a clock clears it, and a retry mints a fresh token, so it is NOT one of the statuses
+     * (400/403/404/422) a dispatch consumer treats as final. Never `TOKEN_EXPIRED`, `UNAUTHORIZED` or
+     * `UNAUTHENTICATED`: those tell a browser client to hold a write and replay it after a refresh.
+     */
+    SERVICE_TOKEN_INVALID: { status: 401, title: "Service call token invalid" },
+
+    /** A well-formed, correctly signed call token past its `exp` (a slow hop or clock skew). Retrying mints a fresh one. */
+    SERVICE_TOKEN_EXPIRED: { status: 401, title: "Service call token expired" },
+
+    /**
+     * The call token is good and the callee declines the call: the issuing app is not in `incomingCalls`,
+     * or the request is one a token may not open (a WebSocket upgrade). A policy verdict, so 403: a workflow
+     * step or queue message that hits it stops retrying.
+     */
+    SERVICE_CALL_REFUSED: { status: 403, title: "Service call refused" },
+
+    /** A service call chain is deeper than the cap, on the minting side or at the callee. Deterministic, so 403: a retry loop must not retry it. */
+    SERVICE_CALL_DEPTH_EXCEEDED: { status: 403, title: "Service call depth exceeded" },
+
+    /** The calling app has no signing key or app id, so a call that was meant to carry an identity is not sent without one. */
+    SERVICE_IDENTITY_NOT_CONFIGURED: { status: 500, title: "Service identity not configured" },
+
+    /**
      * A dispatch arrived carrying an `x-lunora-mutation-id` whose handler is
      * ALREADY executing in the shard, on the ungated (non-mutation) path where
      * nothing serialises the two. The shard declines the second delivery rather
