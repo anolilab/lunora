@@ -6065,6 +6065,7 @@ interface AuditHookContext {
     method?: string;
     params?: Record<string, unknown>;
     path?: string;
+    query?: Record<string, unknown>;
     request?: Request;
 }
 ```

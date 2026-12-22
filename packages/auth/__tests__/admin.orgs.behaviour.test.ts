@@ -97,6 +97,17 @@ describe("createAuthAdmin — organizations", () => {
         expect(database["member"]).toHaveLength(2); // the seeded owner + this member
     });
 
+    it("addMember refuses a user who is already a member, whatever the role", async () => {
+        expect.assertions(2);
+
+        const org = await adminApi.createOrganization({ name: "Twice" });
+        const userId = await createUserRow(adminApi, "twice@example.com", "Twice");
+        const member = await adminApi.addMember({ organizationId: org.id, userId });
+
+        await expect(adminApi.addMember({ organizationId: org.id, role: "admin", userId })).rejects.toMatchObject({ code: "MEMBER_ALREADY_EXISTS" });
+        expect(database["member"]).toStrictEqual([expect.objectContaining({ id: member.id, role: "member" })]);
+    });
+
     it('addMember defaults the role to "member" when omitted', async () => {
         expect.assertions(1);
 
@@ -273,6 +284,20 @@ describe("createAuthAdmin — organizations", () => {
         expect(synthesized.id).toBe("nonexistent-org-id");
     });
 
+    it("updateOrganization clears the logo when it is given as an empty string", async () => {
+        expect.assertions(2);
+
+        const org = await adminApi.createOrganization({ logo: "https://example.com/logo.png", name: "Logo Co" });
+
+        await adminApi.updateOrganization({ name: "Logo Company", organizationId: org.id });
+
+        expect(database["organization"]).toMatchObject([{ logo: "https://example.com/logo.png", name: "Logo Company" }]);
+
+        await adminApi.updateOrganization({ logo: "", organizationId: org.id });
+
+        expect(database["organization"]).toMatchObject([{ logo: null, name: "Logo Company" }]);
+    });
+
     it("listOrganizations / listMembers / listInvitations return what was seeded, respecting limit", async () => {
         expect.assertions(6);
 
@@ -392,6 +417,19 @@ describe("createAuthAdmin — teams & org roles", () => {
         expect(remainingIds).not.toContain(teamMemberA.id);
         expect(remainingIds).toContain(teamMemberB.id);
         expect(remainingIds).toHaveLength(1);
+    });
+
+    it("addTeamMember returns the existing row for a user already on the team", async () => {
+        expect.assertions(2);
+
+        const org = await adminApi.createOrganization({ name: "Kappa" });
+        const team = await adminApi.createTeam({ name: "Ops", organizationId: org.id });
+        const userId = await createUserRow(adminApi, "again@example.com", "Again");
+        const first = await adminApi.addTeamMember({ teamId: team.id, userId });
+        const second = await adminApi.addTeamMember({ teamId: team.id, userId });
+
+        expect(second).toStrictEqual(first);
+        expect(database["teamMember"]).toHaveLength(1);
     });
 
     it("removeTeam deletes the team and its memberships", async () => {

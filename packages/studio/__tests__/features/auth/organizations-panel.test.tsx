@@ -88,6 +88,49 @@ describe("organizationsPanel", () => {
         expect(mock.createAuthOrganization).toHaveBeenCalledWith(expect.objectContaining({ name: "Globex" }));
     });
 
+    it("sends an explicit clear only for the logo and metadata the operator emptied", async () => {
+        expect.assertions(2);
+
+        const mock = createMockClient();
+
+        mock.getAuthConfig.mockResolvedValue(authConfig(true));
+        mock.listAuthOrganizations.mockResolvedValue({
+            rows: [
+                { id: "org_1", logo: "https://example.com/logo.png", metadata: '{"plan":"pro"}', name: "Acme", slug: "acme" },
+                { id: "org_2", name: "Bare", slug: "bare" },
+            ],
+            total: 2,
+        });
+
+        render(renderPanel(mock));
+
+        fireEvent.click(await screen.findByTestId("org-edit-org_1"));
+        fireEvent.change(await screen.findByTestId("org-form-logo"), { target: { value: "" } });
+        fireEvent.change(screen.getByTestId("org-form-metadata"), { target: { value: "" } });
+        fireEvent.click(screen.getByTestId("org-form-submit"));
+
+        await waitFor(() => {
+            if (screen.queryByTestId("org-form-submit") !== null) {
+                throw new Error("dialog still open");
+            }
+        });
+
+        expect(mock.updateAuthOrganization).toHaveBeenLastCalledWith(expect.objectContaining({ logo: "", metadata: {}, organizationId: "org_1" }));
+
+        fireEvent.click(screen.getByTestId("org-edit-org_2"));
+        fireEvent.click(await screen.findByTestId("org-form-submit"));
+
+        await waitFor(() => {
+            if (screen.queryByTestId("org-form-submit") !== null) {
+                throw new Error("dialog still open");
+            }
+        });
+
+        expect(mock.updateAuthOrganization).toHaveBeenLastCalledWith(
+            expect.objectContaining({ logo: undefined, metadata: undefined, organizationId: "org_2" }),
+        );
+    });
+
     it("adds a member to the selected organization", async () => {
         expect.assertions(1);
 

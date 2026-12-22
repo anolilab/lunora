@@ -52,6 +52,9 @@ const jsonInitial = (value: unknown): string => {
     return JSON.stringify(value, null, 2);
 };
 
+/** What a field left blank sends: `cleared` when it held a value, since the server keeps whatever is left out, else nothing. */
+const whenCleared = <T,>(cleared: T, stored: string): T | undefined => (stored === "" ? undefined : cleared);
+
 /** One labelled `<input>` row. */
 const Field = ({ children, htmlFor, label }: { children: ReactNode; htmlFor: string; label: string }): ReactElement => (
     <div className="flex flex-col gap-1">
@@ -143,8 +146,8 @@ const OrgFormDialog = ({ mode, onClose, onDone, org }: { mode: "create" | "edit"
                 });
             } else {
                 await client.updateAuthOrganization({
-                    logo: logo.trim() === "" ? undefined : logo.trim(),
-                    metadata: parsedMetadata,
+                    logo: logo.trim() === "" ? whenCleared("", formatCell(org?.["logo"])) : logo.trim(),
+                    metadata: parsedMetadata ?? whenCleared({}, jsonInitial(org?.["metadata"])),
                     name: name.trim() === "" ? undefined : name.trim(),
                     organizationId: formatCell(org?.["id"]),
                     slug: slug.trim() === "" ? undefined : slug.trim(),

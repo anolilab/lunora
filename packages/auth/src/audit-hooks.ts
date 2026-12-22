@@ -70,6 +70,8 @@ interface AuditHookContext {
     /** Path parameters, e.g. `{ userId }`. Can carry secrets, so only allow-listed keys are ever copied. */
     params?: Record<string, unknown>;
     path?: string;
+    /** The parsed query string. Can carry secrets, so it is only tested for the presence of a key, never copied. */
+    query?: Record<string, unknown>;
     request?: Request;
 }
 
@@ -479,11 +481,36 @@ const resolveActor = (context: AuditHookContext, event: AuthAuditEvent | undefin
 };
 
 /**
+ * The `Location` of a redirect answer, or `undefined` for any other. better-auth throws its redirects, so one arrives
+ * as an `APIError` like a refusal does, told apart by its 3xx status.
+ */
+const redirectLocationOf = (context: AuditHookContext): string | undefined => {
+    const returned = context.context?.returned;
+    const status = Number(fieldOf(returned, "statusCode"));
+    const headers = fieldOf(returned, "headers");
+
+    return status >= 300 && status < 400 && headers instanceof Headers ? (headers.get("location") ?? undefined) : undefined;
+};
+
+/** better-auth reports a failure it redirects for as an `error` query parameter. */
+const ERROR_PARAMETER = /^[^#]*[?&]error=/u;
+
+/**
  * An APIError-shaped return (thrown endpoints that dispatch captures into
  * `returned`) means the operation failed. Everything else is treated as success.
+ *
+ * A redirect is the exception: it ends a flow that worked as well as one that failed. A sign-in worked when it set a
+ * session; any other event did unless the target names an error.
  */
-const resolveOutcome = (context: AuditHookContext): AuthAuditOutcome => {
+const resolveOutcome = (context: AuditHookContext, event: AuthAuditEvent): AuthAuditOutcome => {
     const returned = context.context?.returned;
+    const location = redirectLocationOf(context);
+
+    if (location !== undefined) {
+        const succeeded = event === "sign-in" ? Boolean(context.context?.newSession) : !ERROR_PARAMETER.test(location);
+
+        return succeeded ? "success" : "failure";
+    }
 
     if (returned instanceof Error) {
         return "failure";
@@ -595,6 +622,33 @@ const isLogoutConfirmation = (context: AuditHookContext): boolean =>
 /** Device-flow errors that mean the user has not approved yet: the client polls again, and nothing failed. */
 const DEVICE_POLL_PENDING: ReadonlySet<string> = new Set(["authorization_pending", "slow_down"]);
 
+/**
+ * Settle what a sign-in endpoint that answered with a redirect did. Not every such redirect ends a sign-in attempt:
+ * a callback also completes an account link, and some redirects only move the browser on to the request that decides.
+ */
+const refineSignInRedirect = (context: AuditHookContext, path: string, location: string): AuthAuditEvent | undefined => {
+    const isCallback = path.includes("/callback/");
+    const hasError = ERROR_PARAMETER.test(location);
+    // A provider that POSTs its answer is sent back to the same callback as a GET, which records the outcome.
+    const isRepostedAsGet = isCallback && context.method === "POST";
+    // The SAML consumer signs in on POST. Its GET only forwards a browser that is already signed in, and reading that
+    // session can refresh it, which sets `newSession` as a sign-in would.
+    const isSamlForward = path.includes("/saml2/sp/acs/") && context.method === "GET" && !hasError;
+
+    let refined: AuthAuditEvent | undefined;
+
+    if (isRepostedAsGet || isSamlForward) {
+        refined = undefined;
+    } else if (context.context?.newSession || hasError) {
+        refined = "sign-in";
+    } else if (isCallback && context.query?.["state"] !== undefined) {
+        // Without `state` the flow was started at the provider, and the redirect sends it back there to start over with one.
+        refined = "account-link";
+    }
+
+    return refined;
+};
+
 /** Settle the events the path decides only with the request: an email change, a logout's confirmation step, and a reset code. */
 const refinePathEvent = (context: AuditHookContext, event: AuthAuditEvent, path: string): AuthAuditEvent | undefined => {
     let refined: AuthAuditEvent | undefined = event;
@@ -614,11 +668,12 @@ const refinePathEvent = (context: AuditHookContext, event: AuthAuditEvent, path:
 
 /**
  * Settle the endpoint's event from the request body and the response, where the path alone cannot tell.
- * Returns `undefined` for a device poll that is still waiting for approval.
+ * Returns `undefined` for a device poll that is still waiting for approval, and for a redirect that settles nothing.
  */
 const refineEvent = (context: AuditHookContext, event: AuthAuditEvent): AuthAuditEvent | undefined => {
     const path = context.path?.toLowerCase() ?? "";
     const returned = context.context?.returned;
+    const location = redirectLocationOf(context);
     const pendingDevicePoll = DEVICE_POLL_PENDING.has(stringOf(fieldOf(fieldOf(returned, "body"), "error")) ?? "");
 
     let refined: AuthAuditEvent | undefined;
@@ -628,12 +683,14 @@ const refineEvent = (context: AuditHookContext, event: AuthAuditEvent): AuthAudi
         // back with no token, and nobody is signed in. With `updatePhoneNumber` the number is attached to an existing account.
         // A failed request is recorded as a failed sign-in attempt, as before. A successful one signs in only with a token.
         const hasToken = stringOf(fieldOf(returned, "token")) !== undefined;
-        const signsIn = context.body?.["updatePhoneNumber"] !== true && (hasToken || resolveOutcome(context) === "failure");
+        const signsIn = context.body?.["updatePhoneNumber"] !== true && (hasToken || resolveOutcome(context, event) === "failure");
         refined = signsIn ? "sign-in" : "phone-verification";
     } else if (event === "user-delete" && path.endsWith("/delete-user") && stringOf(fieldOf(returned, "message")) === "Verification email sent") {
         refined = "user-delete-request";
     } else if (event === "sign-in" && path.endsWith("/device/token") && pendingDevicePoll) {
         refined = undefined;
+    } else if (event === "sign-in" && location !== undefined) {
+        refined = refineSignInRedirect(context, path, location);
     } else {
         refined = refinePathEvent(context, event, path);
     }
@@ -736,7 +793,7 @@ const clientIdFromBasic = (authorization: string | undefined): string | undefine
 
 /** The client id a client-registration response returns, for `oauth-client-create` (its request does not carry one). */
 const createdClientId = (context: AuditHookContext, event: AuthAuditEvent): string | undefined =>
-    event === "oauth-client-create" && resolveOutcome(context) === "success" ? detailId(fieldOf(context.context?.returned, "client_id")) : undefined;
+    event === "oauth-client-create" && resolveOutcome(context, event) === "success" ? detailId(fieldOf(context.context?.returned, "client_id")) : undefined;
 
 /** The role or roles a member is set to: one name, or several names joined, so a multi-role change keeps every role it assigned. */
 const memberRoleOf = (value: unknown): string | undefined => {
@@ -952,7 +1009,7 @@ const buildAuditEntry = (
     return {
         ...resolveActor(context, event),
         event,
-        outcome: event === "oauth-consent" && context.body?.["accept"] === false ? "failure" : resolveOutcome(context),
+        outcome: event === "oauth-consent" && context.body?.["accept"] === false ? "failure" : resolveOutcome(context, event),
         ts: now,
         ...(ip === undefined ? {} : { ip }),
         ...(targetEmail === undefined ? {} : { targetEmail }),
