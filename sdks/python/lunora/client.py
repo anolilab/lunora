@@ -22,14 +22,18 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import http.client
 import inspect
 import json
 import logging
 import math
 import random
+import select
 import threading
 import time
+import urllib.error
 import urllib.request
+import weakref
 from collections.abc import AsyncIterator, Awaitable
 from functools import partial
 from typing import Any, Callable, Optional, Union
@@ -645,7 +649,12 @@ class LunoraClient:
         self.client_id = client_id if client_id is not None else f"client-{random_id()}"
         # `timeout` only applies to the default transport: a caller who injects
         # their own `http_post` keeps whatever timeout semantics it already has.
-        self._http_post = http_post if http_post is not None else partial(_urllib_post, timeout=timeout)
+        #: The default transport's idle connections, closed by :meth:`close`; None when one is injected.
+        self._http_pool: Optional[_HttpPool] = None
+        if http_post is None:
+            self._http_pool = _HttpPool(timeout)
+            http_post = self._http_pool.post
+        self._http_post = http_post
         #: The durable write queue. Pass one preconfigured (capacity, persistence
         #: adapter, app version) or take the in-memory default.
         self.offline_queue = offline_queue if offline_queue is not None else OfflineQueue()
@@ -1614,6 +1623,7 @@ class LunoraClient:
         returns — without this a consumer's ``async for`` over a closed client
         waited forever, and the read loop went on delivering frames to it.
         Durable storage is untouched: the next session restores those writes.
+        The default transport's idle connections are closed.
         """
 
         close_queue(self)
@@ -1622,11 +1632,13 @@ class LunoraClient:
             self._clear_resubscribes()
             hooks = list(self._close_hooks)
         _run_callbacks(hooks, "close hook")
+        if self._http_pool is not None:
+            self._http_pool.close()
 
     # --- HTTP RPC -----------------------------------------------------------
 
     async def query(self, function_path: str, args: Any = None, shard_key: Optional[str] = None) -> Any:
-        return await self._rpc(function_path, args, shard_key, mutation_id=None)
+        return await self._rpc(function_path, args, shard_key, mutation_id=None, read_only=True)
 
     async def mutation(self, function_path: str, args: Any = None, shard_key: Optional[str] = None, mutation_id: Optional[str] = None) -> Any:
         """Invoke a mutation over HTTP, right now.
@@ -1650,8 +1662,8 @@ class LunoraClient:
 
         return await self._rpc(function_path, args, shard_key, mutation_id=None)
 
-    async def _rpc(self, function_path: str, args: Any, shard_key: Optional[str], mutation_id: Optional[str]) -> Any:
-        value, _, decode_error = await self._rpc_full(function_path, args, shard_key, mutation_id)
+    async def _rpc(self, function_path: str, args: Any, shard_key: Optional[str], mutation_id: Optional[str], read_only: bool = False) -> Any:
+        value, _, decode_error = await self._rpc_full(function_path, args, shard_key, mutation_id, read_only=read_only)
         if decode_error is not None:
             raise decode_error
         return value
@@ -1671,6 +1683,7 @@ class LunoraClient:
         mutation_id: Optional[str],
         client_id: Optional[str] = None,
         token: Any = LIVE_TOKEN,
+        read_only: bool = False,
     ) -> tuple:
         """One RPC round-trip, returning ``(result, commit_cursor, decode_error)``.
 
@@ -1684,6 +1697,10 @@ class LunoraClient:
         ``token`` is the bearer to send; left out, the one held now. A replay
         passes the token its identity gate judged the pass against, so a token
         swapped mid-flush cannot carry the rest of it.
+
+        ``read_only`` marks a query, which the default transport may send again
+        after a reused connection dropped it (see :class:`_HttpPool`); an
+        injected poster keeps its three-argument form.
         """
 
         headers = self._headers(token)
@@ -1696,7 +1713,8 @@ class LunoraClient:
             # another client's write.
             headers["x-lunora-client-id"] = client_id if client_id is not None else self.client_id
         body = json.dumps(build_rpc_body(function_path, args, shard_key)).encode("utf-8")
-        status, parsed = await asyncio.get_event_loop().run_in_executor(None, lambda: self._http_post(_join(self.url, RPC_PATH), headers, body))
+        post = partial(self._http_pool.post, read_only=True) if read_only and self._http_pool is not None else self._http_post
+        status, parsed = await asyncio.get_event_loop().run_in_executor(None, lambda: post(_join(self.url, RPC_PATH), headers, body))
         # `parse_rpc_response`, split at the decode so a committed-but-undecodable
         # result keeps its cursor instead of being raised like a failure.
         error = reply_error(parsed, status)
@@ -3040,46 +3058,225 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirect)
 
 
-def _urllib_post(url: str, headers: dict, body: bytes, timeout: float = DEFAULT_HTTP_TIMEOUT) -> tuple[int, Any]:
-    """The default poster: ``(status, parsed body)``.
+#: The opener's request preprocessing, run on a pooled request so it carries exactly the headers
+#: ``urlopen`` sends (``Host``, the opener's ``User-Agent``, the form ``Content-Type`` it defaults
+#: to) but ``Connection: close``. Parented, not added: the opener's own handler chain is unchanged.
+_HTTP_HANDLER = urllib.request.HTTPHandler()
+_HTTP_HANDLER.add_parent(_NO_REDIRECT_OPENER)
 
-    The body is whatever the JSON parses to — ``parse_rpc_response`` reads only a
-    ``dict`` — or ``None`` when it is not JSON at all. A 2xx HTML page (a captive
-    portal, a misrouted edge) raised ``JSONDecodeError`` out of here, past every
-    handler written for this SDK's errors.
+#: Read when the opener's ``ProxyHandler`` read it, at import. A request it would send through a
+#: proxy still goes through it, connection and all (see :func:`_urlopen_post`).
+_PROXIES = urllib.request.getproxies()
+
+#: The idempotency key the shard deduplicates writes on, spelled as the request sends it.
+_REPLAY_KEY_HEADER = "X-Lunora-Mutation-Id"
+
+
+def _dropped(connection: http.client.HTTPConnection) -> bool:
+    """True when an idle connection is readable: no request is pending on it, so that is the
+    server's close (or bytes nobody asked for), and the next request would be written into it."""
+
+    sock = connection.sock
+    if sock is None:
+        return True
+    # `poll` where there is one: `select` refuses a descriptor past FD_SETSIZE on POSIX.
+    if hasattr(select, "poll"):
+        poller = select.poll()
+        poller.register(sock, select.POLLIN)
+        return bool(poller.poll(0))
+    return bool(select.select([sock], [], [], 0)[0])
+
+
+class _Parked:
+    """One worker thread's idle connection. Only that thread's ``threading.local`` holds it, so it
+    is closed when the thread ends."""
+
+    __slots__ = ("__weakref__", "connection", "key")
+
+    def __init__(self) -> None:
+        self.connection: Optional[http.client.HTTPConnection] = None
+        self.key: Optional[tuple[str, str]] = None
+
+    def __del__(self) -> None:
+        if self.connection is not None:
+            self.connection.close()
+
+
+class _HttpPool:
+    """The default poster, reusing a kept-alive connection instead of opening one per call.
+
+    ``run_in_executor`` calls the poster from the loop's worker threads, and each thread keeps the
+    connection of its last call between calls, so no two requests share a socket and at most one
+    idle connection exists per worker. It is closed when its thread ends or by :meth:`close`.
+
+    A reused connection can turn out stale: the server closed it while idle, or closes it as the
+    request arrives. A readable idle connection is discarded before anything is written. A request
+    that failed on a reused connection is sent once more on a fresh one only when running it twice
+    is harmless: when the write itself failed, since a POST whose body never fully left cannot have
+    run; or, for a failure while waiting for the reply, when it is a query (``read_only``, which
+    only :meth:`LunoraClient.query` passes) or carries the idempotency key the shard deduplicates
+    on, so a replayed write that did commit is answered from its recorded result, never run again.
+    An action, or a mutation sent with no id, raises as it would on a fresh connection: either may
+    have run. A timeout is never retried.
     """
 
-    request = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    def __init__(self, timeout: float) -> None:
+        self._timeout = timeout
+        self._local = threading.local()
+        self._lock = threading.Lock()
+        self._parked: weakref.WeakSet = weakref.WeakSet()
+        self._closed = False
+
+    def post(self, url: str, headers: dict, body: bytes, read_only: bool = False) -> tuple[int, Any]:
+        """``(status, parsed body)``, as :func:`_urlopen_post` returns it. A redirect is returned as its
+        status, never followed. ``read_only`` says the call is a query, which may run twice."""
+
+        request = urllib.request.Request(url, data=body, headers=headers, method="POST")
+        if request.type not in ("http", "https") or (request.type in _PROXIES and not (request.host and urllib.request.proxy_bypass(request.host))):
+            return _urlopen_post(request, self._timeout)
+
+        _HTTP_HANDLER.do_request_(request)
+        sent = dict(request.unredirected_hdrs)
+        sent.update(request.headers)
+        sent = {name.title(): value for name, value in sent.items()}
+        key = (request.type, request.host)
+        idle = self._take(key)
+        while True:
+            # A second pass is the one retry, and always on a fresh connection.
+            reused = idle is not None
+            if idle is not None:
+                connection = idle
+            else:
+                factory = http.client.HTTPSConnection if request.type == "https" else http.client.HTTPConnection
+                connection = factory(request.host, timeout=self._timeout)
+            idle = None
+            try:
+                try:
+                    connection.request("POST", request.selector, request.data, sent)
+                except OSError as failure:
+                    if reused and isinstance(failure, ConnectionError):
+                        connection.close()
+                        continue
+                    # What `urlopen` raises for a refused connect, a connect timeout or a failed write.
+                    raise urllib.error.URLError(failure) from failure
+                try:
+                    response = connection.getresponse()
+                except ConnectionError:
+                    if reused and (read_only or _REPLAY_KEY_HEADER in sent):
+                        connection.close()
+                        continue
+                    raise
+                try:
+                    raw = response.read()
+                except OSError:
+                    # A refused redirect or a proxy's challenge page often closes the socket with no
+                    # body, and resets a POST whose body it never read. The STATUS is what the
+                    # caller needs; a failed body read must not replace it with a socket error.
+                    if 200 <= response.status < 300:
+                        raise
+                    raw = b""
+                    connection.close()
+            except BaseException:
+                connection.close()
+                raise
+            break
+
+        if response.will_close or connection.sock is None:
+            connection.close()
+        else:
+            self._park(key, connection)
+        return _parse_reply(response.status, raw.decode("utf-8", errors="replace"))
+
+    def close(self) -> None:
+        """Close every idle connection. A call still in flight closes its own when it returns."""
+
+        with self._lock:
+            self._closed = True
+            idle = [parked.connection for parked in self._parked]
+            for parked in self._parked:
+                parked.connection = None
+        for connection in idle:
+            if connection is not None:
+                connection.close()
+
+    def _take(self, key: tuple[str, str]) -> Optional[http.client.HTTPConnection]:
+        with self._lock:
+            parked = getattr(self._local, "parked", None)
+            if parked is None or parked.connection is None:
+                return None
+            connection = parked.connection
+            parked.connection = None
+            same = parked.key == key
+        if same and not _dropped(connection):
+            return connection
+        connection.close()
+        return None
+
+    def _park(self, key: tuple[str, str], connection: http.client.HTTPConnection) -> None:
+        with self._lock:
+            if not self._closed:
+                parked = getattr(self._local, "parked", None)
+                if parked is None:
+                    parked = self._local.parked = _Parked()
+                    self._parked.add(parked)
+                previous, parked.connection, parked.key = parked.connection, connection, key
+            else:
+                previous = connection
+        if previous is not None:
+            previous.close()
+
+
+def _urllib_post(url: str, headers: dict, body: bytes, timeout: float = DEFAULT_HTTP_TIMEOUT) -> tuple[int, Any]:
+    """One call over a connection of its own, closed before it returns: the default poster without reuse."""
+
+    pool = _HttpPool(timeout)
+    try:
+        return pool.post(url, headers, body)
+    finally:
+        pool.close()
+
+
+def _parse_reply(status: int, raw: str) -> tuple[int, Any]:
+    """``(status, parsed body)`` for a reply read in full.
+
+    A 2xx body is whatever the JSON parses to — ``parse_rpc_response`` reads only a ``dict`` — or
+    ``None`` when it is not JSON at all. A 2xx HTML page (a captive portal, a misrouted edge) raised
+    ``JSONDecodeError`` out of here, past every handler written for this SDK's errors.
+
+    Any other status keeps its JSON error envelope, or gets ``{}``: an HTML error page from a proxy,
+    or a refused redirect's empty body. Reported as the status with NO envelope, never a synthesized
+    one: `parse_rpc_response` raises an envelope-less non-2xx as `transient=True` precisely because
+    nothing reached the shard, and a manufactured `INTERNAL` verdict is in neither of `submit`'s
+    replayable code sets — it settles a queued durable write terminally against a body no Lunora
+    function wrote.
+    """
+
+    if 200 <= status < 300:
+        try:
+            return status, json.loads(raw)
+        except json.JSONDecodeError:
+            return status, None
+    try:
+        return status, json.loads(raw) if raw else {}
+    except json.JSONDecodeError:
+        return status, {}
+
+
+def _urlopen_post(request: urllib.request.Request, timeout: float) -> tuple[int, Any]:
+    """:meth:`_HttpPool.post` for a request the opener sends through a proxy, which keeps its own
+    connection handling. A timeout raises `socket.timeout` (`TimeoutError` from 3.10+), which is not
+    an `HTTPError` and so is left to propagate — it is not a server response and must not be
+    dressed up as one."""
+
     try:
         with _NO_REDIRECT_OPENER.open(request, timeout=timeout) as response:
-            raw = response.read().decode("utf-8", errors="replace")
-            try:
-                return response.status, json.loads(raw)
-            except json.JSONDecodeError:
-                return response.status, None
+            return _parse_reply(response.status, response.read().decode("utf-8", errors="replace"))
     except urllib.error.HTTPError as exc:  # error envelopes still carry a JSON body
         try:
             raw = exc.read().decode("utf-8", errors="replace")
         except OSError:
-            # A refused redirect or a proxy's challenge page often closes the
-            # socket with no body — and resets a POST whose body it never read.
-            # The STATUS is what the caller needs; a failed body read must not
-            # replace it with a socket error.
+            # As in `_HttpPool.post`: a failed body read must not replace the status.
             raw = ""
         finally:
             exc.close()
-
-        try:
-            return exc.code, json.loads(raw) if raw else {}
-        except json.JSONDecodeError:
-            # An HTML error page from a proxy, or a refused redirect's empty
-            # body. Reported as the status with NO envelope, never a synthesized
-            # one: `parse_rpc_response` raises an envelope-less non-2xx as
-            # `transient=True` precisely because nothing reached the shard, and
-            # a manufactured `INTERNAL` verdict is in neither of `submit`'s
-            # replayable code sets — it settles a queued durable write
-            # terminally against a body no Lunora function wrote.
-            return exc.code, {}
-    # A timeout raises `socket.timeout` (`TimeoutError` from 3.10+), which is not
-    # an `HTTPError` and so is left to propagate — it is not a server response
-    # and must not be dressed up as one.
+        return _parse_reply(exc.code, raw)
