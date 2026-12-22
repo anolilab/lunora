@@ -66,14 +66,14 @@ const standaloneVectorIndexFromProperty = (property: Node, locate: SiteLocator):
 /**
  * The members of a map as the runtime object holds them: a spread is followed when it names a readable map, and a
  * later member replaces an earlier one with the same key in that key's first position, as object spread does.
- * `visited` guards a spread that refers back to itself.
+ * `enclosing` holds the maps being read, so a spread that refers back to one ends; a map spread again after it is read again.
  */
 const effectiveMembers = (
     object: ObjectLiteralExpression,
     members = new Map<string, ObjectLiteralElementLike>(),
-    visited = new Set<Node>(),
+    enclosing = new Set<Node>(),
 ): Map<string, ObjectLiteralElementLike> => {
-    visited.add(object);
+    enclosing.add(object);
 
     for (const property of object.getProperties()) {
         if (!Node.isSpreadAssignment(property)) {
@@ -84,10 +84,12 @@ const effectiveMembers = (
 
         const spread = resolveObjectLiteral(property.getExpression());
 
-        if (spread !== undefined && !visited.has(spread)) {
-            effectiveMembers(spread, members, visited);
+        if (spread !== undefined && !enclosing.has(spread)) {
+            effectiveMembers(spread, members, enclosing);
         }
     }
+
+    enclosing.delete(object);
 
     return members;
 };

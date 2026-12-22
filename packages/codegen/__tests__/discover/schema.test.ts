@@ -1376,6 +1376,29 @@ describe("discoverSchema", () => {
         expect(schema.unresolvedExtensions).toBeUndefined();
     });
 
+    it.each([
+        ["a standalone", "defineSchema({ docs: defineTable({ text: v.string() }) }, { ...defaults, ...custom, ...defaults })", "byText"],
+        [
+            "an extension",
+            'defineSchema({ todos: defineTable({ title: v.string() }) }).extend(defineSchemaExtension("voting", { tables: { docs: defineTable({ text: v.string() }) }, vectorIndexes: { ...defaults, ...custom, ...defaults } }))',
+            "voting_byText",
+        ],
+    ])("keeps the entry of a map spread again last in %s vector-index map", (_label, schema, name) => {
+        expect.assertions(1);
+
+        const { project, schemaPath } = projectWith(`
+            import { defineSchema, defineSchemaExtension, defineTable, defineVectorIndex, v } from "@lunora/server";
+            import { embed } from "../app/embed";
+
+            const defaults = { byText: defineVectorIndex({ source: { table: "docs", select: (row) => row.text }, dimensions: 768, embed }) };
+            const custom = { byText: defineVectorIndex({ source: { table: "docs", select: (row) => row.text }, dimensions: 384, embed }) };
+
+            export const schema = ${schema};
+        `);
+
+        expect(discoverSchema(project, schemaPath).vectorIndexes.map((index) => [index.name, index.dimensions])).toStrictEqual([[name, 768]]);
+    });
+
     it("reads extension `tables` that a spread before it cannot replace", () => {
         expect.assertions(1);
 
