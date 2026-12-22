@@ -4,6 +4,7 @@ import type { EmitAppOptions, ResolvedAppOptions } from "./emit/app-helpers";
 import { buildD1Helpers, buildGlobalHelpers, buildSchedulerHelper, buildStorageHelpers } from "./emit/app-helpers";
 import buildImportLines from "./emit/app-imports";
 import { buildBaseWorkerOptions, buildFrameworkHostLine, buildWorkerOptionLines } from "./emit/app-worker-options";
+import toJsLiteral from "./js-literal";
 
 /** The per-`env` identity memo store an assembled worker owns; emitted only with `.auth()`. */
 const identityMemoStoreType = (hasAuth: boolean): string =>
@@ -152,7 +153,7 @@ const buildEmailAgentsBlock = (options: ResolvedAppOptions): string => {
     }
 
     const targets = (indent: string): string =>
-        emailAgents.map((agent) => `${indent}{ agent: lunoraAgentDefinitions.${agent.exportName}, className: ${JSON.stringify(agent.className)} },`).join("\n");
+        emailAgents.map((agent) => `${indent}{ agent: lunoraAgentDefinitions.${agent.exportName}, className: ${toJsLiteral(agent.className)} },`).join("\n");
 
     if (options.lazyFunctions !== true) {
         return `        composed.email = dispatchAgentEmail([
@@ -194,7 +195,7 @@ const buildSecurityHeadersConst = (options: ResolvedAppOptions): string =>
  * the build writes into the static assets' \`_headers\`. An app that calls \`createWorker\` itself passes it as
  * \`security: { headers: LUNORA_SECURITY_HEADERS }\`.
  */
-const LUNORA_SECURITY_HEADERS: SecurityOptions["headers"] = ${JSON.stringify(options.securityHeaders)};
+const LUNORA_SECURITY_HEADERS: SecurityOptions["headers"] = ${toJsLiteral(options.securityHeaders)};
 `;
 
 /** The `export type { ... }` list — only the declaration types that were emitted. */
@@ -510,7 +511,7 @@ ${buildSecurityHeadersConst(options)}${identityMemoStoreType(hasAuth)}${buildDef
 // Module scope, so every isolate loading this script (the worker and each Durable
 // Object class it exports) knows the schema's jurisdiction before a request runs.
 // \`@lunora/mail\` reads it to pin its shard RPC like every other DO path.
-declareAppJurisdiction(${JSON.stringify(options.jurisdiction)});
+declareAppJurisdiction(${toJsLiteral(options.jurisdiction)});
 `
             : ""
     }

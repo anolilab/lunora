@@ -1,11 +1,12 @@
 import type { TableIR } from "../ir";
+import toJsLiteral from "../js-literal";
 import type { ResolvedAppOptions } from "./app-helpers";
 import { hasLiveStreamMounts, hasShardedTables } from "./app-helpers";
 import { assertIdentifier, IMPORT_PATH_RE, jurisdictionLiteral } from "./shared";
 
 /** The declared claim names as a TS array literal, or `undefined` when the app declares none. */
 const authClaimsLiteral = (options: ResolvedAppOptions): string | undefined =>
-    options.authClaims === undefined || options.authClaims.length === 0 ? undefined : JSON.stringify(options.authClaims);
+    options.authClaims === undefined || options.authClaims.length === 0 ? undefined : toJsLiteral(options.authClaims);
 
 /** The trailing `, [...]` argument for the D1 `resolveSessionIdentity` call, or empty when the app declares none. */
 const d1ClaimsArgument = (options: ResolvedAppOptions): string => {
@@ -36,14 +37,12 @@ const doAuthJurisdictionLine = (options: ResolvedAppOptions): string =>
                 // the local runtime, which cannot pin, tell development from a deployed worker
                 // (spread, so an older \`@lunora/auth\` without the option still typechecks).
                 ...{ env },
-                jurisdiction: ${JSON.stringify(options.jurisdiction)},`
+                jurisdiction: ${toJsLiteral(options.jurisdiction)},`
         : "";
 
 /** A table's IR shard mode as a runtime `ShardingInfo` literal. */
 const shardingLiteral = (shardMode: TableIR["shardMode"]): string =>
-    typeof shardMode === "string"
-        ? `{ mode: { kind: ${JSON.stringify(shardMode)} } }`
-        : `{ mode: { field: ${JSON.stringify(shardMode.field)}, kind: "shardBy" } }`;
+    typeof shardMode === "string" ? `{ mode: { kind: ${toJsLiteral(shardMode)} } }` : `{ mode: { field: ${toJsLiteral(shardMode.field)}, kind: "shardBy" } }`;
 
 /**
  * The worker's view of the schema's tables: the literal table map behind
@@ -63,7 +62,7 @@ const buildTableShardingLines = (options: ResolvedAppOptions): string[] => [
     ...(options.tables.length > 0
         ? [
               `        const tableSharding = new Map<string, ShardingInfo>([
-${options.tables.map((table) => `            [${JSON.stringify(table.name)}, ${shardingLiteral(table.shardMode)}],`).join("\n")}
+${options.tables.map((table) => `            [${toJsLiteral(table.name)}, ${shardingLiteral(table.shardMode)}],`).join("\n")}
         ]);
 
         options.listSchemaTables = () => [...tableSharding.keys()];
@@ -108,7 +107,7 @@ const liveStreamMountEntries = (options: ResolvedAppOptions): string[] =>
             throw new Error(`@lunora/codegen: live stream file path is not safe to import: ${JSON.stringify(stream.filePath)}`);
         }
 
-        return `                { id: ${JSON.stringify(stream.id)}, load: () => import("../${stream.filePath}.js").then((m) => m.${stream.exportName}) },`;
+        return `                { id: ${toJsLiteral(stream.id)}, load: () => import("../${stream.filePath}.js").then((m) => m.${stream.exportName}) },`;
     });
 
 /**
@@ -133,8 +132,8 @@ const buildLiveStreamRouteLines = (options: ResolvedAppOptions): string[] =>
         ? [
               `            liveStreamRoutes: [`,
               ...(options.liveStreamDeclarations ?? []).flatMap((stream) => [
-                  `                ${JSON.stringify(`GET /live/${stream.id}/connect`)},`,
-                  `                ${JSON.stringify(`POST /live/${stream.id}/control`)},`,
+                  `                ${toJsLiteral(`GET /live/${stream.id}/connect`)},`,
+                  `                ${toJsLiteral(`POST /live/${stream.id}/control`)},`,
               ]),
               `            ],`,
           ]
@@ -154,7 +153,7 @@ const buildFrameworkHostLine = (options: ResolvedAppOptions): string =>
  * list would strip their `shardKey` as if any of them could be an agent run.
  */
 const buildAgentWorkflowLines = (options: ResolvedAppOptions): string[] =>
-    options.agentWorkflows === undefined ? [] : [`        options.agentWorkflows = ${JSON.stringify(options.agentWorkflows)};`];
+    options.agentWorkflows === undefined ? [] : [`        options.agentWorkflows = ${toJsLiteral(options.agentWorkflows)};`];
 
 /** The Cloudflare Access wiring of `buildWorkerOptions`: the resolver, and the get-session probe in front of any auth handler. */
 const buildAccessWorkerLines = (options: ResolvedAppOptions): string[] =>
@@ -228,7 +227,7 @@ const buildWorkerOptionLines = (options: ResolvedAppOptions): string[] => [
     // Only for an app that declares `incomingCalls`; without it the worker never reads a call token.
     ...(options.incomingCalls === undefined
         ? []
-        : [`        options.incomingCalls = { accept: ${JSON.stringify(options.incomingCalls.accept)}, app: ${JSON.stringify(options.incomingCalls.app)} };`]),
+        : [`        options.incomingCalls = { accept: ${toJsLiteral(options.incomingCalls.accept)}, app: ${toJsLiteral(options.incomingCalls.app)} };`]),
     ...(options.hasScheduler
         ? [
               `        if (this.schedulerDeclaration) {
@@ -628,10 +627,7 @@ const buildWorkerOptionLines = (options: ResolvedAppOptions): string[] => [
         ? [
               `        options.voiceAgents = {
 ${options.voiceAgents
-    .map(
-        (agent) =>
-            `            ${JSON.stringify(agent.exportName)}: (env as Record<string, unknown>)[${JSON.stringify(agent.bindingName)}] as ShardNamespaceLike,`,
-    )
+    .map((agent) => `            ${toJsLiteral(agent.exportName)}: (env as Record<string, unknown>)[${toJsLiteral(agent.bindingName)}] as ShardNamespaceLike,`)
     .join("\n")}
         };`,
           ]
@@ -723,9 +719,7 @@ const buildStudioDocumentLines = (options: ResolvedAppOptions): string[] => {
 
         return studioAssetsBinding === undefined
             ? [`            ${option}: () => import("./${file}.js").then((module) => module.${exportName}),`]
-            : [
-                  `            ${option}: () => loadStudioDocument((env as Record<string, unknown>)[${JSON.stringify(studioAssetsBinding)}], ${JSON.stringify(file)}),`,
-              ];
+            : [`            ${option}: () => loadStudioDocument((env as Record<string, unknown>)[${toJsLiteral(studioAssetsBinding)}], ${toJsLiteral(file)}),`];
     });
 };
 
@@ -749,7 +743,7 @@ const buildBaseWorkerOptions = (options: ResolvedAppOptions): string[] => [
     // A lazy registry's entries are stubs until their module loads; `explainAccess` reads the
     // policies the module carries, so the worker needs the loader. Eager output stays unchanged.
     ...(options.lazyFunctions === true ? [`            loadFunction,`] : []),
-    ...(options.rlsProtectedTables === undefined ? [] : [`            rlsProtectedTables: ${JSON.stringify(options.rlsProtectedTables)},`]),
+    ...(options.rlsProtectedTables === undefined ? [] : [`            rlsProtectedTables: ${toJsLiteral(options.rlsProtectedTables)},`]),
     // The declared `defineIdentity(...)` contract — wires the runtime trust
     // boundary so `wrapResolverWithContract` validates every resolved identity
     // against it before it becomes `ctx.auth`. Emitted only when the app declares
@@ -765,7 +759,7 @@ const buildBaseWorkerOptions = (options: ResolvedAppOptions): string[] => [
     // so an app on an older `@lunora/runtime`, whose `WorkerOptions` has no `env`,
     // still typechecks; that runtime ignores the key and keeps pinning strictly.
     ...(options.jurisdiction
-        ? [`            ...{ env },`, `            jurisdiction: ${JSON.stringify(options.jurisdiction)},`]
+        ? [`            ...{ env },`, `            jurisdiction: ${toJsLiteral(options.jurisdiction)},`]
         : [`            jurisdiction: false,`]),
     ...buildStudioDocumentLines(options),
     ...buildQueueConsumerLines(options),
@@ -784,7 +778,7 @@ const buildBaseWorkerOptions = (options: ResolvedAppOptions): string[] => [
         ? []
         : [
               `            spaAssets: (${options.spaAssetsBindings
-                  .map((binding) => `(env as Record<string, unknown>)[${JSON.stringify(binding)}]`)
+                  .map((binding) => `(env as Record<string, unknown>)[${toJsLiteral(binding)}]`)
                   .join(" ?? ")}) as WorkerOptions["spaAssets"],`,
           ]),
 ];

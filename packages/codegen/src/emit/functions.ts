@@ -2,6 +2,7 @@ import { LunoraError } from "@lunora/errors";
 
 import compileArgsValidator from "../compile-validator";
 import type { AgentIR, FunctionIR, MigrationIR, MutatorIR, ShapeIR, ValidatorIR } from "../ir";
+import toJsLiteral from "../js-literal";
 import { validatorContainsSensitive } from "../parse-validator";
 import { sanitizeNamespace } from "../paths";
 import { renderAgentFunctionRegistry, renderSandboxFunctionRegistry } from "./api";
@@ -27,7 +28,7 @@ const moduleAlias = (filePath: string, index: number): string => `lunora_${sanit
 
 /** The compact validator facts the admin discovery endpoint can serve without loading user code. */
 const renderArgumentDescriptors = (args: Record<string, ValidatorIR>): string =>
-    JSON.stringify(
+    toJsLiteral(
         Object.entries(args)
             .toSorted(([left], [right]) => left.localeCompare(right))
             .map(([name, original]) => {
@@ -126,7 +127,7 @@ const renderFrozenLiteral = (value: unknown): string => {
     }
 
     if (value !== null && typeof value === "object") {
-        const entries = Object.entries(value).map(([key, entry]) => `${JSON.stringify(key)}: ${renderFrozenLiteral(entry)}`);
+        const entries = Object.entries(value).map(([key, entry]) => `${toJsLiteral(key)}: ${renderFrozenLiteral(entry)}`);
 
         return `Object.freeze({ ${entries.join(", ")} })`;
     }
@@ -136,7 +137,7 @@ const renderFrozenLiteral = (value: unknown): string => {
         return Object.is(value, -0) ? "-0" : String(value);
     }
 
-    return JSON.stringify(value);
+    return toJsLiteral(value);
 };
 
 // Split this generated lookup so no-secrets can keep checking strings without
@@ -281,7 +282,7 @@ const renderFunctionRegistry = (
                 const entry =
                     listenerSensitiveArgs.length === 0
                         ? reference
-                        : `(${reference} === undefined ? undefined : { ...${reference}, sensitiveArgs: ${JSON.stringify(listenerSensitiveArgs)} })`;
+                        : `(${reference} === undefined ? undefined : { ...${reference}, sensitiveArgs: ${toJsLiteral(listenerSensitiveArgs)} })`;
 
                 return `    "${sanitizeNamespace(definition.filePath)}:${definition.exportName}": ${entry} as unknown as RegisteredLunoraFunction,`;
             }
@@ -292,7 +293,7 @@ const renderFunctionRegistry = (
             const sensitiveArgs = sensitiveArgumentNamesOf(definition.args);
 
             // The fields are inlined as literal properties rather than spread, so `satisfies` checks their names as well as their types.
-            const stubFields = JSON.stringify({
+            const stubFields = toJsLiteral({
                 argumentDescriptors: JSON.parse(renderArgumentDescriptors(definition.args)) as unknown,
                 kind: definition.kind,
                 ...(sensitiveArgs.length === 0 ? {} : { sensitiveArgs }),
@@ -314,7 +315,7 @@ const renderFunctionRegistry = (
     const migrationEntries = migrations
         .map(
             (migration) =>
-                `    ${JSON.stringify(migration.id)}: ${aliasByPath.get(migration.filePath) ?? ""}.${migration.exportName} as unknown as RegisteredDataMigration,`,
+                `    ${toJsLiteral(migration.id)}: ${aliasByPath.get(migration.filePath) ?? ""}.${migration.exportName} as unknown as RegisteredDataMigration,`,
         )
         .join("\n");
 
@@ -385,7 +386,7 @@ const renderFunctionRegistry = (
         .filter((definition) => definition.channel?.kind === "room")
         .map(
             (definition) =>
-                `    ${JSON.stringify(definition.channel?.name ?? "")}: RoomMessageOf<typeof ${aliasByPath.get(definition.filePath) ?? ""}[${JSON.stringify(definition.exportName)}]>;`,
+                `    ${toJsLiteral(definition.channel?.name ?? "")}: RoomMessageOf<typeof ${aliasByPath.get(definition.filePath) ?? ""}[${toJsLiteral(definition.exportName)}]>;`,
         )
         .join("\n");
 
@@ -440,7 +441,7 @@ const renderFunctionRegistry = (
                       ...(definition.x402?.price === undefined ? {} : { x402: { price: definition.x402.price } }),
                   };
 
-                  return `    ${JSON.stringify(path)}: ${JSON.stringify(staticFields)},`;
+                  return `    ${toJsLiteral(path)}: ${toJsLiteral(staticFields)},`;
               })
               .join("\n")
         : "";
@@ -454,7 +455,7 @@ const renderFunctionRegistry = (
 
                   const moduleId = aliasByPath.get(filePath) ?? "";
 
-                  return `    ${JSON.stringify(moduleId)}: () => import(${JSON.stringify(`./fn/${moduleId}.js`)}),`;
+                  return `    ${toJsLiteral(moduleId)}: () => import(${toJsLiteral(`./fn/${moduleId}.js`)}),`;
               })
               .join("\n")
         : "";
@@ -616,7 +617,7 @@ const renderLazySocketRegistry = (functions: ReadonlyArray<FunctionIR>): string 
         }
 
         owners.set(path, { functionPath, origin });
-        entries.push(`    ${JSON.stringify(path)}: { auth: ${String(auth)}, functionPath: ${JSON.stringify(functionPath)} },`);
+        entries.push(`    ${toJsLiteral(path)}: { auth: ${String(auth)}, functionPath: ${toJsLiteral(functionPath)} },`);
     }
 
     return `\n/**\n * Socket registry: the URL path of each \`defineWebSocket\` route → its function path + auth requirement.\n * Static, so building the worker never evaluates a route's module. The generated ShardDO's \`socketRoute\` override\n * resolves an upgraded socket through this map.\n */\nexport const LUNORA_SOCKETS: Readonly<Record<string, { auth: boolean; functionPath: string }>> = {\n${entries.join("\n")}\n};\n`;
@@ -696,7 +697,7 @@ const renderRoomRegistry = (hasRooms: boolean, lazyFunctions: boolean, functions
             .filter((definition) => definition.channel?.kind === "room")
             .map(
                 (definition) =>
-                    `        { owner: ${JSON.stringify(definition.filePath)}, path: ${JSON.stringify(`${sanitizeNamespace(definition.filePath)}:${definition.exportName}`)}, topic: ${JSON.stringify(`room:${definition.channel?.name ?? ""}`)} },`,
+                    `        { owner: ${toJsLiteral(definition.filePath)}, path: ${toJsLiteral(`${sanitizeNamespace(definition.filePath)}:${definition.exportName}`)}, topic: ${toJsLiteral(`room:${definition.channel?.name ?? ""}`)} },`,
             )
             .join(
                 "\n",
@@ -788,12 +789,12 @@ const emitFunctions = (options: EmitFunctionsOptions): string => {
             : "";
     const mutatorPathsRegistry =
         mutatorPaths.length > 0
-            ? `\n/**\n * Custom-mutator function paths — the \`LUNORA_FUNCTIONS\` keys the generated\n * ShardDO's \`isCustomMutator\` override routes through the client-watermark push\n * protocol (\`x-lunora-client-id\`/\`x-lunora-client-seq\` ordering).\n */\nexport const LUNORA_MUTATOR_PATHS: ReadonlySet<string> = new Set([${mutatorPaths.map((path) => JSON.stringify(path)).join(", ")}]);\n`
+            ? `\n/**\n * Custom-mutator function paths — the \`LUNORA_FUNCTIONS\` keys the generated\n * ShardDO's \`isCustomMutator\` override routes through the client-watermark push\n * protocol (\`x-lunora-client-id\`/\`x-lunora-client-seq\` ordering).\n */\nexport const LUNORA_MUTATOR_PATHS: ReadonlySet<string> = new Set([${mutatorPaths.map((path) => toJsLiteral(path)).join(", ")}]);\n`
             : "";
 
     const ipReadersRegistry =
         ipReaderPaths.length > 0
-            ? `\n/**\n * Queries and shapes that may read \`ctx.ip\`, decided statically (failing closed). The generated ShardDO marks them\n * address-keyed from its first run, so it never resumes one warm: its rows can depend on the address the cursor\n * was read at, which a claims fingerprint leaves out.\n */\nexport const LUNORA_IP_READER_PATHS: ReadonlySet<string> = new Set([${ipReaderPaths.map((path) => JSON.stringify(path)).join(", ")}]);\n`
+            ? `\n/**\n * Queries and shapes that may read \`ctx.ip\`, decided statically (failing closed). The generated ShardDO marks them\n * address-keyed from its first run, so it never resumes one warm: its rows can depend on the address the cursor\n * was read at, which a claims fingerprint leaves out.\n */\nexport const LUNORA_IP_READER_PATHS: ReadonlySet<string> = new Set([${ipReaderPaths.map((path) => toJsLiteral(path)).join(", ")}]);\n`
             : "";
 
     const roomsRegistry = renderRoomRegistry(hasRooms, lazyFunctions, functions);
@@ -1021,11 +1022,11 @@ export const LUNORA_LIFECYCLE_HOOKS: {
     reactor: readonly string[];
     whisper: readonly string[];
 } = {
-    connect: [${lifecycleHooks.connect.map((path) => JSON.stringify(path)).join(", ")}],
-    disconnect: [${lifecycleHooks.disconnect.map((path) => JSON.stringify(path)).join(", ")}],
-    init: [${lifecycleHooks.init.map((path) => JSON.stringify(path)).join(", ")}],
-    reactor: [${lifecycleHooks.reactor.map((path) => JSON.stringify(path)).join(", ")}],
-    whisper: [${lifecycleHooks.whisper.map((path) => JSON.stringify(path)).join(", ")}],
+    connect: [${lifecycleHooks.connect.map((path) => toJsLiteral(path)).join(", ")}],
+    disconnect: [${lifecycleHooks.disconnect.map((path) => toJsLiteral(path)).join(", ")}],
+    init: [${lifecycleHooks.init.map((path) => toJsLiteral(path)).join(", ")}],
+    reactor: [${lifecycleHooks.reactor.map((path) => toJsLiteral(path)).join(", ")}],
+    whisper: [${lifecycleHooks.whisper.map((path) => toJsLiteral(path)).join(", ")}],
 };
 
 /**

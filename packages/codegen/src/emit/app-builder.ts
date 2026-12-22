@@ -1,3 +1,4 @@
+import toJsLiteral from "../js-literal";
 import type { ResolvedAppOptions } from "./app-helpers";
 import { hasShardedTables, hasShardExtras, shardExtrasMethods } from "./app-helpers";
 
@@ -12,7 +13,7 @@ const authD1Note = (hasGlobal: boolean): string =>
 const globalDatabaseNameType = (options: ResolvedAppOptions): string =>
     options.hasNamedGlobalDatabases
         ? `/** The names a schema gives its \`.global({ database })\` databases. */
-type GlobalDatabaseName = ${options.globalDatabases.map((name) => JSON.stringify(name)).join(" | ")};
+type GlobalDatabaseName = ${options.globalDatabases.map((name) => toJsLiteral(name)).join(" | ")};
 
 `
         : "";
@@ -32,7 +33,7 @@ const globalDatabasesProperty = (options: ResolvedAppOptions): string =>
 const globalDatabaseSelectors = (options: ResolvedAppOptions): string =>
     options.hasNamedGlobalDatabases
         ? `
-        for (const name of ${JSON.stringify(options.globalDatabases)} as const) {
+        for (const name of ${toJsLiteral(options.globalDatabases)} as const) {
             const database = declaration.databases?.[name];
 
             if (!database) {
@@ -432,7 +433,7 @@ const buildGlobalWriterMethod = (options: ResolvedAppOptions): string => {
     private globalDatabaseBindings(env: Env): Record<string, D1DatabaseLike> {
         const bindings: Record<string, D1DatabaseLike> = {};
 
-        for (const name of ["default", ...${JSON.stringify(options.globalDatabases)}]) {
+        for (const name of ["default", ...${toJsLiteral(options.globalDatabases)}]) {
             const binding = this.resolveGlobalD1(env, name);
 
             if (!binding) {
@@ -522,7 +523,7 @@ const buildShardFactoryBody = (options: ResolvedAppOptions): string => {
     // `Scheduler.runAfter` types it as a `FunctionReference | WorkflowReference`
     // — one object, one call, two compile-time projections of it.
     const databasesEntry = options.hasNamedGlobalDatabases
-        ? `, d1Databases: { ${options.globalDatabases.map((name) => `${JSON.stringify(name)}: this.globalWriter(${JSON.stringify(name)})`).join(", ")} }`
+        ? `, d1Databases: { ${options.globalDatabases.map((name) => `${toJsLiteral(name)}: this.globalWriter(${toJsLiteral(name)})`).join(", ")} }`
         : "";
 
     const entries = [
