@@ -101,5 +101,15 @@ describe("sqlAutocomplete", () => {
                 value: "SELECT * FROM messages",
             });
         });
+
+        it("offers a mixed-case table's columns behind its name and its alias", () => {
+            expect.assertions(2);
+
+            const schema: SqlSchema = { columns: { blogPosts: ["id", "__doc__"] }, tables: ["blogPosts"] };
+            const labelsAt = (value: string, caret: number): string[] => suggestionsFor(value, caret, schema).map((hit) => hit.label);
+
+            expect(labelsAt("SELECT blogPosts. FROM blogPosts", 17)).toStrictEqual(["id", "__doc__"]);
+            expect(labelsAt("SELECT p. FROM blogPosts p", 9)).toStrictEqual(["id", "__doc__"]);
+        });
     });
 });

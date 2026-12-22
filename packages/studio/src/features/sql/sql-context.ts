@@ -123,21 +123,23 @@ const cteNames = (masked: string): Set<string> => {
 
 /**
  * Map every qualifier that can stand for a table — the table's own name, plus
- * any alias bound in a `FROM`/`JOIN` — to the table it resolves to. Both sides
- * lowercased, because SQL identifiers are matched case-insensitively here.
+ * any alias bound in a `FROM`/`JOIN` — to the table it resolves to. Qualifiers
+ * are lowercased, because SQL identifiers are matched case-insensitively here; the
+ * table keeps its real spelling, because that is what the schema maps are keyed by.
  *
- * `known` gates which sources count, so a CTE or a typo'd table never binds an
+ * `known` (lowercased name → real name) gates which sources count, so a CTE or a typo'd table never binds an
  * alias that would then be used to "check" columns against nothing.
  */
-const qualifierTargets = (masked: string, known: ReadonlySet<string>): Map<string, string> => {
+const qualifierTargets = (masked: string, known: ReadonlyMap<string, string>): Map<string, string> => {
     const targets = new Map<string, string>();
 
     for (const match of masked.matchAll(SOURCE_WITH_ALIAS)) {
-        const table = (match[1] ?? "").toLowerCase();
+        const source = (match[1] ?? "").toLowerCase();
         const alias = (match[2] ?? "").toLowerCase();
+        const table = known.get(source);
 
-        if (known.has(table)) {
-            targets.set(table, table);
+        if (table !== undefined) {
+            targets.set(source, table);
 
             if (alias !== "" && !NOT_AN_ALIAS.has(alias)) {
                 targets.set(alias, table);
@@ -154,14 +156,14 @@ interface SqlContext {
     readonly ctes: Set<string>;
     /** The draft with comments and string literals blanked, offsets preserved. */
     readonly masked: string;
-    /** Qualifier (table name or alias) → the table it resolves to. */
+    /** Lowercased qualifier (table name or alias) → the real name of the table it resolves to. */
     readonly targets: Map<string, string>;
 }
 
 /** Read a draft's lexical context against the set of known table names. */
 const sqlContextOf = (draft: string, tables: ReadonlyArray<string>): SqlContext => {
     const masked = maskNonCode(draft);
-    const known = new Set(tables.map((table) => table.toLowerCase()));
+    const known = new Map(tables.map((table) => [table.toLowerCase(), table]));
 
     return { ctes: cteNames(masked), masked, targets: qualifierTargets(masked, known) };
 };

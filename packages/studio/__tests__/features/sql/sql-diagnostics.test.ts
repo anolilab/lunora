@@ -297,3 +297,25 @@ describe("doc fields written as columns", () => {
         expect(lintDraft("SELECT status FROM messages", schema)).toStrictEqual([]);
     });
 });
+
+describe("lintDraft — mixed-case table names", () => {
+    const camelSchema: SqlSchema = {
+        columns: { blogPosts: ["id", "_creationTime", "__doc__"] },
+        docFields: { blogPosts: ["status"] },
+        tables: ["blogPosts"],
+    };
+
+    it("flags a document field read as a column", () => {
+        expect.assertions(1);
+
+        expect(lintDraft("SELECT status FROM blogPosts", camelSchema)[0]?.message).toContain("json_extract(__doc__, '$.status')");
+    });
+
+    it("names the table as the schema spells it, whatever case the draft uses", () => {
+        expect.assertions(1);
+
+        expect(lintDraft("SELECT p.nope FROM BLOGPOSTS p", camelSchema).map((diagnostic) => diagnostic.message)).toStrictEqual([
+            "`blogPosts` has no column `nope`",
+        ]);
+    });
+});

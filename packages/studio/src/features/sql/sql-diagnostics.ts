@@ -112,7 +112,7 @@ const unknownColumnDiagnostics = (masked: string, schema: SqlSchema, targets: Ma
         const qualifier = (match[1] ?? "").toLowerCase();
         const column = match[2] ?? "";
         const table = targets.get(qualifier);
-        const columns = table === undefined ? undefined : columnsByTable.get(table);
+        const columns = table === undefined ? undefined : columnsByTable.get(table.toLowerCase());
 
         if (columns !== undefined && !columns.has(column.toLowerCase())) {
             diagnostics.push({
