@@ -564,6 +564,57 @@ describe("onFollowerSubscriptionData", () => {
             expect(owesValue(state)).toBe(true);
         });
 
+        it("hands an unchanged value to this tab's subscribers once more after the leader's error", () => {
+            expect.assertions(1);
+
+            const state = liveSubscription();
+            const { host } = fakeHost({ subscription: () => state });
+            const log: unknown[] = [];
+
+            state.callbacks.add((value) => log.push(value));
+            state.errorCallbacks.add((error) => log.push(error.code));
+
+            onFollowerSubscriptionData(host, "s1", 5, 5, "e1", "subj:a");
+            onFollowerSubscriptionError(host, "s1", { code: "INTERNAL", message: "no" }, "subj:a");
+            onFollowerSubscriptionData(host, "s1", 5, 6, "e1", "subj:a");
+            onFollowerSubscriptionData(host, "s1", 5, 7, "e1", "subj:a");
+
+            expect(log).toStrictEqual([5, "INTERNAL", 5]);
+        });
+
+        it("hands the held value back when the leader's settled frame follows its error", () => {
+            expect.assertions(1);
+
+            const state = liveSubscription();
+            const { host } = fakeHost({ subscription: () => state });
+            const log: unknown[] = [];
+
+            state.callbacks.add((value) => log.push(value));
+            state.errorCallbacks.add((error) => log.push(error.code));
+
+            onFollowerSubscriptionData(host, "s1", 5, 5, "e1", "subj:a");
+            onFollowerSubscriptionError(host, "s1", { code: "INTERNAL", message: "no" }, "subj:a");
+            onFollowerSubscriptionSettled(host, "s1", 6, "e1", undefined, undefined, "subj:a");
+
+            expect(log).toStrictEqual([5, "INTERNAL", 5]);
+        });
+
+        it("still tells subscribers of a withdrawn value when the leader's error came first", () => {
+            expect.assertions(1);
+
+            const state = liveSubscription();
+            const { host } = fakeHost({ subscription: () => state });
+            const values: unknown[] = [];
+
+            state.callbacks.add((value) => values.push(value));
+
+            onFollowerSubscriptionData(host, "s1", 5, 5, "e1", "subj:a");
+            onFollowerSubscriptionError(host, "s1", { code: "INTERNAL", message: "no" }, "subj:a");
+            onFollowerSubscriptionData(host, "s1", undefined, undefined, undefined, "subj:a", undefined, true);
+
+            expect(values).toStrictEqual([5, undefined]);
+        });
+
         it("does not take an error the leader found under claims this tab does not hold", () => {
             expect.assertions(3);
 

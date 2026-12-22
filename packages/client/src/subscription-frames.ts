@@ -1,6 +1,7 @@
 import type { ConnectionStatus } from "./connection-state";
-import { deferNotification } from "./optimistic-layers";
+import { deferNotification, refoldSubscription } from "./optimistic-layers";
 import type { SubscriptionState } from "./subscription";
+import { settleOwedValue } from "./subscription";
 
 /**
  * Advance a subscription's custom-mutator watermark. `Math.max`, never a bare
@@ -74,6 +75,31 @@ export const withdrawBase = (state: SubscriptionState): void => {
     state.serverCursor = undefined;
     /* eslint-enable no-param-reassign */
 };
+
+/**
+ * Hand the held value to the subscribers again, for a frame that proves it current without carrying
+ * it while they are owed one: the adapters dropped theirs on an error, and no data frame is coming.
+ */
+export const redeliverHeldValue = (state: SubscriptionState): void => {
+    if (state.serverBase !== undefined) {
+        settleOwedValue(state, true);
+        refoldSubscription(state, state.serverBase);
+    }
+};
+
+/**
+ * Whether a `settled` frame owes the subscribers their held value back. It must be read before the
+ * frame is acknowledged, which clears the refusal. The refusal is what separates an error the server
+ * answered with, which leaves the base as last sent, from a frame that could not be decoded, whose
+ * value the server counts as delivered and this base lacks.
+ */
+export const settledOwesValue = (state: SubscriptionState): boolean => state.redeliverValue === true && state.refusal !== undefined;
+
+/**
+ * Whether the base lacks a value the server counts as delivered, because its frame could not be decoded.
+ * The resume cursor then stays put: moved past that value, a reconnect would confirm the older base as current.
+ */
+export const missedValue = (state: SubscriptionState): boolean => state.redeliverValue === true && state.refusal === undefined;
 
 /**
  * The value to replay to a subscriber that joins `state`: its last value, unless a

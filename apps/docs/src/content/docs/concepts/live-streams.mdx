@@ -322,7 +322,7 @@ const { lastEvent, error } = useLiveTopic(live.posts.post({ postId }), {
 The stream's route is resolved against the `LunoraClient` from the framework's provider,
 so you write no URL and no topic string, and `lastEvent` and `onEvent` are typed by the
 payload the topic declares. Hooks share one connection when their stream route and connection options
-(`shardKey`, `sessionKey`, credentials, headers, retry tuning) match, and the
+(`shardKey`, `sessionKey`, credentials, headers, retry tuning, idle bound) match, and the
 connection closes after the last one unmounts.
 
 | Framework | Hook              | Result                                      | Needs the client from                           |
@@ -338,7 +338,7 @@ shard refuses the subscription. The second argument takes `onEvent`, `onError`,
 `onGap` (a topic that [keeps messages](#keep-recent-messages) could not catch you up),
 `shardKey` (follow a `.shardBy` shard, and publish to the same one), `sessionKey`
 (see the limits below), and the transport tuning `headers`, `withCredentials`,
-`retryDelay` and `maxDelayMs`. Svelte and Angular read the client when you call
+`retryDelay`, `maxDelayMs` and `idleTimeoutMs`. Svelte and Angular read the client when you call
 them, so call them during component init (or pass `client` and `destroyRef` to the
 Angular one).
 
@@ -351,7 +351,7 @@ store in Svelte, a function in Angular. A new topic moves the subscription. A ne
 `subscribeLiveTopic` is the transport layer the hooks call. It takes the connect URL
 and the wire topic as strings, which is why an app normally goes through a hook and a
 reference instead. It keeps one connection per URL, credentials setting, retry settings,
-header set and `sessionKey`, opens it for the first subscriber, and closes it after the
+idle bound, header set and `sessionKey`, opens it for the first subscriber, and closes it after the
 last one unsubscribes. `liveTopicSubscription(client, ref, options)` turns a reference
 into those options:
 

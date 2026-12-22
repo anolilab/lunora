@@ -230,6 +230,31 @@ describe(subscribeLiveTopic, () => {
         off();
     });
 
+    it("keeps a quiet connection open when idleTimeoutMs is 0, and does not share it with one that has the default bound", async () => {
+        expect.assertions(3);
+
+        vi.useFakeTimers();
+
+        const { aborted, connects } = stubFetch();
+        const url = "/live/idle/connect";
+        const offUnbounded = subscribeLiveTopic({ idleTimeoutMs: 0, topic: "a", url });
+
+        await vi.advanceTimersByTimeAsync(200_000);
+
+        expect(connects).toHaveLength(1);
+        expect(aborted[0]).toBe(false);
+
+        const offDefault = subscribeLiveTopic({ topic: "a", url });
+
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(connects).toHaveLength(2);
+
+        offUnbounded();
+        offDefault();
+        await vi.advanceTimersByTimeAsync(5);
+    });
+
     it("does not share a connection between different session keys, and closes the old one when its subscribers leave", async () => {
         expect.hasAssertions();
 

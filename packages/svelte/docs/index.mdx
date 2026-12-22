@@ -433,7 +433,7 @@ Call `liveTopic` while a component initialises: it reads the client with
 `getContext`, which throws outside that window. `topic` is a reference or a
 `Readable` of one, and a new topic resubscribes. `options` are `onEvent`,
 `onError`, `shardKey`, `sessionKey`, and the transport tuning `headers`,
-`withCredentials`, `retryDelay` and `maxDelayMs`. `options` may be a `Readable` as
+`withCredentials`, `retryDelay`, `maxDelayMs` and `idleTimeoutMs`. `options` may be a `Readable` as
 well, e.g. to move to a new `sessionKey` on sign-out; a new `onEvent` or `onError`
 is read at call time and does not resubscribe.
 

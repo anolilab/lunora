@@ -174,6 +174,17 @@ describe(useLiveTopic, () => {
         expect(subscriptionAt(1).options.sessionKey).toBe("user-2");
     });
 
+    it("hands on idleTimeoutMs, and resubscribes when it changes", () => {
+        expect.hasAssertions();
+
+        const { rerender } = renderHook(({ idleTimeoutMs }) => useLiveTopic(ref("a"), { idleTimeoutMs }), { initialProps: { idleTimeoutMs: 1000 } });
+
+        rerender({ idleTimeoutMs: 0 });
+
+        expect(subscribeLiveTopic).toHaveBeenCalledTimes(2);
+        expect(subscriptionAt(1).options.idleTimeoutMs).toBe(0);
+    });
+
     it("does not resubscribe when only the callback identity changes, and calls the latest one", () => {
         expect.hasAssertions();
 

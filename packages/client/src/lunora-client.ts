@@ -114,7 +114,18 @@ import {
     SubscriptionRegistry,
     wrapSubscriber,
 } from "./subscription";
-import { advanceWatermark, commitDataFrame, fanCheckpoints, isNonFinalRunFrame, isStaleDataFrame, replayableValue, withdrawBase } from "./subscription-frames";
+import {
+    advanceWatermark,
+    commitDataFrame,
+    fanCheckpoints,
+    isNonFinalRunFrame,
+    isStaleDataFrame,
+    missedValue,
+    redeliverHeldValue,
+    replayableValue,
+    settledOwesValue,
+    withdrawBase,
+} from "./subscription-frames";
 import type { LeaderMirror, TabLeadershipHost } from "./tab-leadership";
 import {
     onBecomeLeader,
@@ -653,6 +664,25 @@ const controlRefusalOf = (text: string): { code?: string; message?: string } => 
     } catch {
         return {};
     }
+};
+
+/** Decode one stream chunk for its consumer. One that does not decode fails the stream: skipping it would hide the gap. */
+const pushStreamChunk = (handle: StreamHandle, data: unknown): void => {
+    let chunk: unknown;
+
+    try {
+        chunk = decodeWire(data);
+    } catch (error) {
+        handle.fail(
+            new LunoraError("WIRE_DECODE_FAILED", `could not decode a stream chunk — ${error instanceof Error ? error.message : String(error)}`, {
+                cause: error,
+            }),
+        );
+
+        return;
+    }
+
+    handle.push(chunk);
 };
 
 /**
@@ -4169,6 +4199,13 @@ class LunoraClient {
             onCancel: () => {
                 this.cancelStream(id, shardKey);
             },
+            // A failure raised on this side, such as a buffer overflow: the server still runs the stream. Every
+            // other failure forgets the stream first, since the server ended it or its socket is gone.
+            onFail: () => {
+                if (this.streams.has(id)) {
+                    this.cancelStream(id, shardKey);
+                }
+            },
         });
 
         this.ensureSocket(shardKey);
@@ -4253,8 +4290,8 @@ class LunoraClient {
                 const droppedStream = droppedId ? this.streams.get(droppedId) : undefined;
 
                 if (droppedStream) {
-                    droppedStream.handle.fail(new LunoraError("STREAM_QUEUE_OVERFLOW", "stream-start frame evicted while socket was unreachable"));
                     this.forgetStream(droppedId as string);
+                    droppedStream.handle.fail(new LunoraError("STREAM_QUEUE_OVERFLOW", "stream-start frame evicted while socket was unreachable"));
                 }
             }
 
@@ -4487,11 +4524,10 @@ class LunoraClient {
         // Fail any in-flight streams so consumers see a deterministic
         // termination instead of an iterator that hangs forever after the
         // underlying socket goes away.
-        for (const stream of this.streams.values()) {
+        for (const [id, stream] of this.streams) {
+            this.streams.delete(id);
             stream.handle.fail(new LunoraError("CLIENT_CLOSED", "LunoraClient closed"));
         }
-
-        this.streams.clear();
 
         for (const conn of this.connections.values()) {
             this.teardownConnection(conn);
@@ -5067,8 +5103,8 @@ class LunoraClient {
                 continue;
             }
 
-            stream.handle.fail(new LunoraError("STREAM_DISCONNECTED", "stream terminated: the connection carrying it was torn down"));
             this.streams.delete(id);
+            stream.handle.fail(new LunoraError("STREAM_DISCONNECTED", "stream terminated: the connection carrying it was torn down"));
         }
 
         // Every consumer these frames belonged to was just failed above, and the
@@ -8222,8 +8258,8 @@ class LunoraClient {
                 continue;
             }
 
-            stream.handle.fail(new LunoraError("STREAM_DISCONNECTED", "stream terminated: WebSocket disconnected"));
             this.forgetStream(id);
+            stream.handle.fail(new LunoraError("STREAM_DISCONNECTED", "stream terminated: WebSocket disconnected"));
         }
 
         if (this.WebSocketImpl === undefined || conn.parked === true) {
@@ -8585,7 +8621,9 @@ class LunoraClient {
                     stream.durable = true;
                 }
 
-                stream?.handle.push(decodeWire(data));
+                if (stream) {
+                    pushStreamChunk(stream.handle, data);
+                }
 
                 return;
             }
@@ -8751,8 +8789,8 @@ class LunoraClient {
             return;
         }
 
-        stream.handle.fail(buildStreamError(frame));
         this.forgetStream(id);
+        stream.handle.fail(buildStreamError(frame));
     }
 
     /** A query subscription's refusal, reported to its subscribers and, from the leader, to the follower tabs. */
@@ -9472,6 +9510,9 @@ class LunoraClient {
                     // eslint-disable-next-line unicorn/no-null -- `null` is "known to have no claims"
                     this.ownClaimsValue = null;
                     this.releaseHeldFrames();
+                } else {
+                    // A refusal the worker answered as a JSON error envelope is as unanswered as a request that never landed.
+                    this.scheduleOwnClaimsRetry();
                 }
 
                 return undefined;
@@ -9529,7 +9570,8 @@ class LunoraClient {
      * still current. We keep `lastValue` as-is, mark the sub acked, and advance
      * the cursor (re-persisting so the next reconnect resumes from the newer
      * watermark). No callback fires — the value didn't change, and `subscribe()`
-     * already replayed the cached value to every consumer synchronously.
+     * already replayed the cached value to every consumer synchronously — unless the
+     * subscribers are owed a value (see {@link owesValue}), which no other frame will bring.
      */
     private handleResumeMessage(message: ServerResumeMessage): void {
         const state = this.subscriptions.getById(message.id);
@@ -9540,6 +9582,10 @@ class LunoraClient {
 
         // The cached value is current as of the cursor it resumed from, so a run cut off before it is void.
         state.pendingDeltaRun = undefined;
+
+        // Read before `awaitingSnapshot` is cleared.
+        const owed = owesValue(state);
+
         // A reconnect after a discarded run resumes from the cursor before it, which proves the base current.
         state.awaitingSnapshot = false;
         state.baseIncomplete = false;
@@ -9550,8 +9596,8 @@ class LunoraClient {
         this.ackAndAdvanceCursor(state, message.cursor, message.epoch);
         // The value the cursor resumed from (a hydrated one) is confirmed now, and no data frame is coming to say so.
         // Only a value: a resume that proves nothing current must not read as a withdrawal.
-        if (state.serverBase !== undefined) {
-            this.mirrorBase(state);
+        if (state.serverBase !== undefined && this.mirrorBase(state) && owed) {
+            redeliverHeldValue(state);
         }
 
         notifyProvenance(state);
@@ -9597,7 +9643,14 @@ class LunoraClient {
             return;
         }
 
-        this.ackAndAdvanceCursor(state, message.cursor, message.epoch);
+        const owed = settledOwesValue(state);
+        const missed = missedValue(state);
+
+        this.ackAndAdvanceCursor(state, missed ? undefined : message.cursor, missed ? undefined : message.epoch);
+
+        if (owed) {
+            redeliverHeldValue(state);
+        }
 
         if (message.lastMutationId !== undefined) {
             // `Math.max`, like the `data`-frame and cross-tab `settled` siblings.

@@ -323,6 +323,45 @@ describe("stream", () => {
             client.close();
         });
 
+        it("a buffer overflow sends one unsubscribe frame, so the server stops the stream", async () => {
+            expect.assertions(2);
+
+            const client = new LunoraClient({ url: "https://app.example", WebSocket: createMockWebSocket() });
+            const iterable = client.stream(fnRef<number>("metrics:loop"), {}, { maxBuffer: 2 });
+            const socket = latestSocket();
+
+            socket.open();
+
+            const frames = () => socket.sent.map((raw) => JSON.parse(raw) as Record<string, unknown>);
+            const id = frames().find((frame) => frame.type === "stream")?.id as string;
+
+            for (const data of [1, 2, 3, 4]) {
+                socket.receive({ data, id, type: "chunk" });
+            }
+
+            expect(frames().filter((frame) => frame.type === "unsubscribe")).toStrictEqual([{ id, type: "unsubscribe" }]);
+            await expect(iterable[Symbol.asyncIterator]().next()).rejects.toMatchObject({ code: "STREAM_BACKPRESSURE" });
+
+            client.close();
+        });
+
+        it("sends no unsubscribe frame for a stream the server or the client itself ended", () => {
+            expect.assertions(1);
+
+            const client = new LunoraClient({ url: "https://app.example", WebSocket: createMockWebSocket() });
+
+            client.stream(fnRef<number>("metrics:boom"), {});
+            client.stream(fnRef<number>("metrics:loop"), {});
+
+            const socket = latestSocket();
+
+            socket.open();
+            socket.receive({ error: { code: "FORBIDDEN", message: "nope" }, id: "stream_1", type: "error" });
+            client.close();
+
+            expect(socket.sent.map((raw) => JSON.parse(raw) as Record<string, unknown>).filter((frame) => frame.type === "unsubscribe")).toStrictEqual([]);
+        });
+
         it("server-side error surfaces as a rejection on the consumer", async () => {
             expect.assertions(1);
 

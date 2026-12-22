@@ -85,6 +85,7 @@ const keyFor = (options: SubscribeLiveTopicOptions): string =>
         options.withCredentials === true,
         options.retryDelay,
         options.maxDelayMs,
+        options.idleTimeoutMs,
         Object.entries(options.headers ?? {}).toSorted(([a], [b]) => a.localeCompare(b)),
     ]);
 
@@ -97,12 +98,12 @@ const subscribeLiveTopic = (options: SubscribeLiveTopicOptions): (() => void) =>
     let entry = shared.get(key);
 
     if (entry === undefined) {
-        const { fetch: fetchImpl, headers, maxDelayMs, retryDelay, withCredentials } = options;
+        const { fetch: fetchImpl, headers, idleTimeoutMs, maxDelayMs, retryDelay, withCredentials } = options;
 
         entry = {
             closeTimer: undefined,
             refs: 0,
-            stream: connectLiveStream(options.url, { fetch: fetchImpl, headers, maxDelayMs, retryDelay, withCredentials }),
+            stream: connectLiveStream(options.url, { fetch: fetchImpl, headers, idleTimeoutMs, maxDelayMs, retryDelay, withCredentials }),
         };
         shared.set(key, entry);
     }

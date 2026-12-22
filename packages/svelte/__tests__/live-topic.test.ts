@@ -143,6 +143,18 @@ describe("liveTopic store", () => {
         stop();
     });
 
+    it("hands on idleTimeoutMs, and resubscribes when it changes", () => {
+        const options = writable<LiveTopicOptions>({ idleTimeoutMs: 1000 });
+        const stop = liveTopic(ref("post:1"), options).subscribe(() => {});
+
+        options.set({ idleTimeoutMs: 0 });
+
+        expect(subscribeMock).toHaveBeenCalledTimes(2);
+        expect(lastOptions().idleTimeoutMs).toBe(0);
+
+        stop();
+    });
+
     it("does not resubscribe when only the callback identities change, and calls the latest", () => {
         const firstHandler = vi.fn<() => void>();
         const latestHandler = vi.fn<() => void>();
