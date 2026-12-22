@@ -419,6 +419,44 @@ describe("expandUnreachableType over tuples", () => {
         expect(expand(`declare const subject: readonly [label: string, count?: number];`)).toBe("readonly [label: string, count?: number | undefined]");
     });
 
+    it("drops the checker's missing marker from an optional element under exactOptionalPropertyTypes, keeping a written `undefined`", () => {
+        expect.assertions(4);
+
+        const project = new Project({
+            compilerOptions: { exactOptionalPropertyTypes: true, strict: true },
+            skipAddingFilesFromTsConfig: true,
+            useInMemoryFileSystem: true,
+        });
+        const file = project.createSourceFile(
+            "/app/handler.ts",
+            `export {};\n${LOCAL_POST_AND_TAG}\ndeclare const implicit: [Post?];\ndeclare const written: [(Post | undefined)?];\ndeclare const labelled: [post: Post, count?: number];`,
+        );
+        const expandExact = (name: string): string | undefined => {
+            const declaration = file.getVariableDeclarationOrThrow(name);
+
+            return expandUnreachableType(declaration.getType(), declaration, file.getFilePath(), 0, new Set<Type>());
+        };
+        const implicit = expandExact("implicit");
+
+        expect(implicit).toBe("[{ id: string }?]");
+        expect(expandExact("written")).toBe("[(undefined | { id: string })?]");
+        expect(expandExact("labelled")).toBe("[post: { id: string }, count?: number]");
+
+        // `[undefined]` must stay a type error, as it is against the handler's own `[Post?]`.
+        const probe = new Project({
+            compilerOptions: { exactOptionalPropertyTypes: true, strict: true },
+            skipAddingFilesFromTsConfig: true,
+            useInMemoryFileSystem: true,
+        });
+
+        expect(
+            probe
+                .createSourceFile("/probe.ts", `export {};\nconst probe: ${String(implicit)} = [undefined];`)
+                .getPreEmitDiagnostics()
+                .map((diagnostic) => diagnostic.getCode()),
+        ).toStrictEqual([2322]);
+    });
+
     it("drops the labels of a tuple that labels only some elements, which older compilers reject", () => {
         expect.assertions(1);
 

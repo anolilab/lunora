@@ -238,12 +238,38 @@ const tupleElementText = (flag: ts.ElementFlags, label: string | undefined, elem
 };
 
 /**
+ * An optional element's type with the checker's "missing" marker removed — the
+ * members a value in that slot can actually hold.
+ *
+ * Under `exactOptionalPropertyTypes` the checker types `[T?]`'s element as `T`
+ * plus a dedicated undefined type it never prints, while `[(T | undefined)?]`
+ * carries the ordinary `undefined`, which it does. Keeping the marker would write
+ * `(T | undefined)?` and accept `[undefined]`, which the handler's type rejects.
+ * Without the flag the two are one type and both forms mean the same, so the
+ * member stays — as the checker prints it.
+ */
+const presentMembers = (element: Type, node: Node): Type[] => {
+    if (!element.isUnion()) {
+        return [element];
+    }
+
+    const undefinedType = node.getProject().getTypeChecker().compilerObject.getUndefinedType();
+
+    const members = element.getUnionTypes();
+    const present = members.filter((member) => !member.isUndefined() || member.compilerType === undefinedType);
+
+    // Nothing removed: hand back the union itself, so it renders through the union branch like any other.
+    return present.length === members.length ? [element] : present;
+};
+
+/**
  * Expand a tuple type element by element; returns `undefined` when any element
  * can't be reproduced. Receives `expand` as a parameter to avoid a
  * forward-reference cycle.
  *
  * Writes the tuple the way the checker prints one it can name: labels kept,
- * an optional element's `| undefined` kept, `readonly` kept. A rest element's
+ * `readonly` kept, an optional element's `| undefined` kept only where the
+ * checker prints it (see {@link presentMembers}). A rest element's
  * argument is its ELEMENT type (`Tag` for `...Tag[]`), so the array suffix is
  * added back here. A variadic element (`...T` over an unresolved type
  * parameter) has no concrete shape to write and declines.
@@ -261,13 +287,25 @@ const expandTupleType = (type: Type, node: Node, handlerFilePath: string, depth:
 
     for (const [index, flag] of tuple.elementFlags.entries()) {
         const element = elements[index];
-        const rendered = element === undefined || flag === ts.ElementFlags.Variadic ? undefined : expand(element, node, handlerFilePath, depth + 1, nextSeen);
 
-        if (rendered === undefined) {
+        if (element === undefined || flag === ts.ElementFlags.Variadic) {
             return undefined;
         }
 
-        parts.push(tupleElementText(flag, labels?.[index], element, rendered));
+        const members = flag === ts.ElementFlags.Optional ? presentMembers(element, node) : [element];
+        const rendered: string[] = [];
+
+        for (const member of members) {
+            const text = expand(member, node, handlerFilePath, depth + 1, nextSeen);
+
+            if (text === undefined) {
+                return undefined;
+            }
+
+            rendered.push(text);
+        }
+
+        parts.push(tupleElementText(flag, labels?.[index], members.length === 1 ? members[0] : undefined, rendered.join(" | ")));
     }
 
     return `${tuple.readonly ? "readonly " : ""}[${parts.join(", ")}]`;
