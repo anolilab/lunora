@@ -601,9 +601,10 @@ Each returns an `AgentToolDefinition` you drop into the `tools` map:
   The child thread inherits the parent run's `owner`, so it stays under the same
   row-level security (RLS) scope. A child that runs out of turns reports its turn cap rather than
   returning an empty answer.
-- **`mcpTools`**: adapt the tools an MCP server lists. Pass a pre-connected
-  `client` (the SSE/HTTP transport cannot run in workerd), optionally filtered
-  with `only` and namespaced with `prefix`.
+- **`mcpTools`**: adapt the tools an MCP server lists. Pass the `url` of a
+  Streamable HTTP server (or an SSE one, with `transport: "sse"`), or inject a
+  pre-connected `client`. The stdio transport cannot run in workerd. Filter the
+  tools with `only` and namespace them with `prefix`.
 
 ```ts
 import { agentAsTool, functionTool, mcpTools } from "@lunora/agent";
@@ -611,7 +612,7 @@ import { agentAsTool, functionTool, mcpTools } from "@lunora/agent";
 tools: {
     lookupOrder: functionTool("orders:byId", { description: "Look up an order by id.", inputSchema }),
     research: agentAsTool({ description: "Delegate deep research.", name: "researcher" }),
-    ...(await mcpTools({ client: docsClient, prefix: "docs_" })),
+    ...(await mcpTools({ prefix: "docs_", url: "https://mcp.example.com/mcp" })),
 }
 ```
 

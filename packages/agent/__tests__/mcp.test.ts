@@ -39,6 +39,8 @@ const timeTool: McpToolInfo = {
 
 const CRASH_AFTER_TOOL = /crash after tool/u;
 const STDIO_UNSUPPORTED = /stdio transport.*cannot run in the Workers runtime/u;
+const REPEATED_CURSOR = /same `nextCursor` twice/u;
+const TOO_MANY_PAGES = /more than 100 pages/u;
 const REQUIRES_URL = /requires a `url`/u;
 
 describe(adaptMcpResult, () => {
@@ -55,6 +57,72 @@ describe(adaptMcpResult, () => {
         expect(adaptMcpResult({ content: [{ text: "boom", type: "text" }], isError: true })).toBe("MCP tool error: boom");
         expect(adaptMcpResult({ isError: true })).toBe("MCP tool error: unknown error");
         expect(adaptMcpResult({ content: [{ data: "…", type: "image" }] })).toStrictEqual([{ data: "…", type: "image" }]);
+    });
+
+    it("reports a failed call as an error even when it carries structuredContent", () => {
+        expect.assertions(2);
+
+        expect(adaptMcpResult({ content: [{ text: "city not found", type: "text" }], isError: true, structuredContent: { code: 404 } })).toBe(
+            "MCP tool error: city not found",
+        );
+        expect(adaptMcpResult({ isError: true, structuredContent: { code: 404 } })).toBe('MCP tool error: {"code":404}');
+    });
+});
+
+describe("mcpTools pagination", () => {
+    /** A client whose `tools/list` answers with `pageOf(cursor)`, recording the cursors it was asked for. */
+    const pagedClient = (
+        pageOf: (cursor: string | undefined) => { nextCursor?: string; tools: McpToolInfo[] },
+    ): { client: McpClientLike; cursors: (string | undefined)[] } => {
+        const cursors: (string | undefined)[] = [];
+
+        return {
+            client: {
+                callTool: async () => {
+                    return {};
+                },
+                listTools: async (params) => {
+                    cursors.push(params?.cursor);
+
+                    return pageOf(params?.cursor);
+                },
+            },
+            cursors,
+        };
+    };
+
+    it("adapts the tools of every page", async () => {
+        expect.assertions(2);
+
+        const { client, cursors } = pagedClient((cursor) => (cursor === undefined ? { nextCursor: "p2", tools: [weatherTool] } : { tools: [timeTool] }));
+
+        expect(Object.keys(await mcpTools({ client }))).toStrictEqual(["get_weather", "get_time"]);
+        expect(cursors).toStrictEqual([undefined, "p2"]);
+    });
+
+    it("fails when the server repeats a cursor", async () => {
+        expect.assertions(2);
+
+        const { client, cursors } = pagedClient(() => {
+            return { nextCursor: "again", tools: [weatherTool] };
+        });
+
+        await expect(mcpTools({ client })).rejects.toThrow(REPEATED_CURSOR);
+        expect(cursors).toStrictEqual([undefined, "again"]);
+    });
+
+    it("fails at the page cap instead of returning a partial tool set", async () => {
+        expect.assertions(2);
+
+        const { client, cursors } = pagedClient((cursor) => {
+            const page = Number(cursor ?? 0);
+
+            // Ends eventually, so a missing cap fails this test rather than hanging it.
+            return page < 150 ? { nextCursor: String(page + 1), tools: [weatherTool] } : { tools: [] };
+        });
+
+        await expect(mcpTools({ client })).rejects.toThrow(TOO_MANY_PAGES);
+        expect(cursors).toHaveLength(100);
     });
 });
 
