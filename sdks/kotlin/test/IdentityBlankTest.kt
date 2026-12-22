@@ -16,3 +16,24 @@ internal fun runIdentityBlankCases() {
     client.identity = "u2"
     check(seen.size == 2 && seen[1] == WireValue.Null, "a switch blanks the displayed value: $seen")
 }
+
+/** A layer rolled back after an identity switch re-folds onto the evicted base, so the base must be blank too. */
+internal fun runIdentitySwitchRollbackCases() {
+    val client = Client("https://app.example")
+    val seen = mutableListOf<WireValue>()
+
+    client.offlineQueue = OfflineQueue(queueBeforeFirstConnect = true)
+    client.identity = "u1"
+    client.subscribe("f:q", WireValue.Obj(emptyList()), { seen.add(it) })
+    client.handleFrame("""{"cursor":3,"data":[{"_id":"x"}],"epoch":"e","id":"sub_1","type":"data"}""")
+
+    val write = SubmitOptions("f:q", WireValue.Obj(emptyList()))
+
+    write.optimistic = { current -> WireValue.Arr((current as? WireValue.Arr)?.items.orEmpty() + WireValue.Obj(listOf("_id" to WireValue.Text("opt")))) }
+    check(client.submit(write).status == MutationStatus.QUEUED, "the write queues under the first identity")
+
+    client.identity = "u2"
+    client.flushOfflineQueue()
+
+    check(seen.last() == WireValue.Null, "a rollback after an identity switch must not republish the previous identity's rows: ${seen.last()}")
+}

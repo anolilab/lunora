@@ -2181,7 +2181,9 @@ class Client(
             // A cached base belongs to the previous identity; a row change must not merge into it.
             entry.state.hasBase = false
             // What the subscriber displays is that identity's rows: blank it until the new identity's
-            // snapshot arrives (still-pending optimistic layers fold onto nothing).
+            // snapshot arrives. The base goes too, or a layer rolled back later would re-fold onto it
+            // and republish the previous identity's rows.
+            entry.state.serverBase = WireValue.Null
             Optimistic.notifySubscription(entry.state, Optimistic.fold(WireValue.Null, entry.state.layers), deferred)
         }
 
