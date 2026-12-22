@@ -664,7 +664,76 @@ describe("voice turn compaction", () => {
         expect(JSON.stringify(sent)).toContain("THE BRIEF");
     });
 
-    it("sends the full history when the agent declares no compaction (unchanged)", async () => {
+    it("bounds the history to the newest window when the agent declares no compaction", async () => {
+        expect.assertions(4);
+
+        // 300 rows whose newest 200 open on a tool result: its call fell outside the window.
+        const thread: AgentMessageRow[] = Array.from({ length: 300 }, (_unused, index) => {
+            return { content: `m${String(index)}`, role: "user" as const, seq: index };
+        });
+
+        thread[100] = { content: "orphan", role: "tool", seq: 100, toolCallId: "c1", toolName: "t" };
+
+        const reads: unknown[] = [];
+        const { run: base } = statusRecordingRun();
+        const run: AgentRunFunction = async (reference, args) => {
+            if (reference["__lunoraRef"] !== DEFAULT_AGENT_FUNCTION_PATHS.listMessages) {
+                return base(reference, args);
+            }
+
+            reads.push(args);
+
+            return typeof args?.["limit"] === "number" ? thread.slice(-args["limit"]) : thread;
+        };
+        let sent: ReadonlyArray<unknown> = [];
+
+        await runVoiceTurn(
+            turnOptions({
+                run,
+                streamGenerate: async (options) => {
+                    sent = options.messages;
+
+                    return { text: "Hi.", toolCalls: [] };
+                },
+            }),
+        );
+
+        expect(reads).toStrictEqual([{ key: "t1", limit: 200 }]);
+        // The instructions, then the window without its orphaned tool result.
+        expect(sent).toHaveLength(200);
+        expect(JSON.stringify(sent[1])).toContain("m101");
+        expect(JSON.stringify(sent)).not.toContain("orphan");
+    });
+
+    it("reads the whole thread when the agent compacts, so the summary covers all of it", async () => {
+        expect.assertions(1);
+
+        const reads: unknown[] = [];
+        const { run: base } = statusRecordingRun();
+        const compacting = defineAgent({
+            compaction: { keepRecent: 2, maxMessages: 4 },
+            model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+            voice: {},
+        });
+
+        await runVoiceTurn(
+            turnOptions({
+                agent: compacting,
+                compact: async () => "unused",
+                run: async (reference, args) => {
+                    if (reference["__lunoraRef"] === DEFAULT_AGENT_FUNCTION_PATHS.listMessages) {
+                        reads.push(args);
+                    }
+
+                    return base(reference, args);
+                },
+            }),
+        );
+
+        expect(reads).toStrictEqual([{ key: "t1" }]);
+    });
+
+    it("sends the full history when a thread is shorter than the window", async () => {
         const history: AgentMessageRow[] = Array.from({ length: 12 }, (_unused, index) => {
             return { content: `m${String(index)}`, role: "user" as const, seq: index };
         });

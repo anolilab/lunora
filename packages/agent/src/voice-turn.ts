@@ -2,6 +2,7 @@ import { fromBase64 } from "../../../shared/base64";
 import { decodeIdentityHeader } from "../../../shared/identity-header";
 import { resolveWorkflowHandle } from "../../../shared/workflow-binding";
 import { compactHistory } from "./agent-loop";
+import { readHistoryWindow } from "./history-window";
 import { buildModelMessages } from "./model-messages";
 import { agentClassName } from "./naming";
 import { toFunctionReference } from "./paths";
@@ -376,7 +377,11 @@ const runVoiceTurn = async (options: RunVoiceTurnOptions): Promise<VoiceTurnResu
         await run(patchThread, { key: threadKey, status: "running" });
 
         const instructions = typeof agent.instructions === "function" ? agent.instructions({ env, input: userText, threadKey }) : agent.instructions;
-        const rawHistory = (await run(listMessages, { key: threadKey })) as AgentMessageRow[];
+        const readMessages = async (window: { limit?: number }): Promise<AgentMessageRow[]> =>
+            (await run(listMessages, { key: threadKey, ...window })) as AgentMessageRow[];
+        // Bounded like the durable loop's read. Compaction needs the whole thread,
+        // because it summarizes what falls outside the rows it keeps.
+        const rawHistory = agent.compaction === undefined ? await readHistoryWindow(async (limit) => readMessages({ limit })) : await readMessages({});
         // The SAME compaction the durable loop applies. Voice and text turns share
         // one thread by design, so an agent configured with `compaction` was
         // getting it on text turns and silently losing it on voice — a long shared
