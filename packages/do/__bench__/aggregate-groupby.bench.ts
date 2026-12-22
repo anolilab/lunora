@@ -2,6 +2,7 @@ import type { AggregateIndexDefinitionLike, DatabaseWriterLike, SchemaLike } fro
 import { createShardCtxDb as createShardContextDatabase, runShardMigrations } from "@lunora/shard-engine";
 import { beforeAll, describe, test } from "vitest";
 
+import { batchedAsync } from "../../../tools/bench-batch";
 import createSqliteExec from "../__tests__/_helpers/node-sqlite";
 
 /**
@@ -19,6 +20,13 @@ import createSqliteExec from "../__tests__/_helpers/node-sqlite";
  * Row count: 10 000 across 10 projects so the scan and groupBy bench has
  * real cardinality to chew on.
  */
+
+/**
+ * Calls per sample for the indexed cases; `tools/bench-batch.ts` says why a sample is a batch.
+ * The 10k-row scans take milliseconds a call, so a single call already outweighs the post-GC
+ * recovery and they stay unbatched: divide an indexed value by `CALLS` to compare it with a scan.
+ */
+const CALLS = 100;
 
 const ROW_COUNT = 10_000;
 const PROJECTS = 10;
@@ -98,10 +106,13 @@ beforeAll(async () => {
 });
 
 describe("aggregate() — indexed vs scan", () => {
-    test("indexed: aggregate(sum, seq) by projectId", async ({ bench }) => {
-        await bench("indexed: aggregate(sum, seq) by projectId", async () => {
-            await indexedWriter.aggregate("todos", { field: "seq", op: "sum", where: { projectId: "p5" } });
-        }).run();
+    test(`indexed: aggregate(sum, seq) by projectId ×${String(CALLS)}`, async ({ bench }) => {
+        await bench(
+            `indexed: aggregate(sum, seq) by projectId ×${String(CALLS)}`,
+            batchedAsync(CALLS, async () => {
+                await indexedWriter.aggregate("todos", { field: "seq", op: "sum", where: { projectId: "p5" } });
+            }),
+        ).run();
     });
 
     test("scan: aggregate(sum, seq) by projectId", async ({ bench }) => {
@@ -110,10 +121,13 @@ describe("aggregate() — indexed vs scan", () => {
         }).run();
     });
 
-    test("indexed: aggregate(max, seq) by projectId", async ({ bench }) => {
-        await bench("indexed: aggregate(max, seq) by projectId", async () => {
-            await indexedWriter.aggregate("todos", { field: "seq", op: "max", where: { projectId: "p5" } });
-        }).run();
+    test(`indexed: aggregate(max, seq) by projectId ×${String(CALLS)}`, async ({ bench }) => {
+        await bench(
+            `indexed: aggregate(max, seq) by projectId ×${String(CALLS)}`,
+            batchedAsync(CALLS, async () => {
+                await indexedWriter.aggregate("todos", { field: "seq", op: "max", where: { projectId: "p5" } });
+            }),
+        ).run();
     });
 
     test("scan: aggregate(max, seq) by projectId", async ({ bench }) => {
@@ -124,10 +138,13 @@ describe("aggregate() — indexed vs scan", () => {
 });
 
 describe("groupBy() — indexed vs scan", () => {
-    test("indexed: groupBy(projectId) — count (read every counter row)", async ({ bench }) => {
-        await bench("indexed: groupBy(projectId) — count (read every counter row)", async () => {
-            await indexedWriter.groupBy("todos", { by: ["projectId"] });
-        }).run();
+    test(`indexed: groupBy(projectId) — count (read every counter row) ×${String(CALLS)}`, async ({ bench }) => {
+        await bench(
+            `indexed: groupBy(projectId) — count (read every counter row) ×${String(CALLS)}`,
+            batchedAsync(CALLS, async () => {
+                await indexedWriter.groupBy("todos", { by: ["projectId"] });
+            }),
+        ).run();
     });
 
     test("scan: groupBy(projectId) — count (SQL GROUP BY)", async ({ bench }) => {

@@ -1,6 +1,7 @@
 import type { SchemaLike } from "@lunora/shard-engine";
 import { describe, test } from "vitest";
 
+import { batched } from "../../../tools/bench-batch";
 import { ShardDO } from "../src/shard-do";
 import { makeCdcShardFixture } from "./shared";
 
@@ -27,6 +28,9 @@ import { makeCdcShardFixture } from "./shared";
  * A flat line across the first three is the property Linear reports from moving
  * this question onto an index, and the one this path now has.
  */
+
+/** Calls per sample; `tools/bench-batch.ts` says why a sample is a batch. */
+const CALLS = 100;
 
 /** Documents are padded to ~512 bytes so the cost of decoding them is visible against the cost of finding them. */
 const benchSchema = {
@@ -79,27 +83,39 @@ describe("evaluateResume — cost vs how far behind the client is", async () => 
     const far = await buildShard(5000);
     const beyond = await buildShard(15_000);
 
-    test("near — 100 changes behind, read-set untouched", async ({ bench }) => {
-        await bench("near — 100 changes behind, read-set untouched", () => {
-            near.probe(UNTOUCHED);
-        }).run();
+    test(`near — 100 changes behind, read-set untouched ×${String(CALLS)}`, async ({ bench }) => {
+        await bench(
+            `near — 100 changes behind, read-set untouched ×${String(CALLS)}`,
+            batched(CALLS, () => {
+                near.probe(UNTOUCHED);
+            }),
+        ).run();
     });
 
-    test("far — 5 000 changes behind, read-set untouched", async ({ bench }) => {
-        await bench("far — 5 000 changes behind, read-set untouched", () => {
-            far.probe(UNTOUCHED);
-        }).run();
+    test(`far — 5 000 changes behind, read-set untouched ×${String(CALLS)}`, async ({ bench }) => {
+        await bench(
+            `far — 5 000 changes behind, read-set untouched ×${String(CALLS)}`,
+            batched(CALLS, () => {
+                far.probe(UNTOUCHED);
+            }),
+        ).run();
     });
 
-    test("beyond the old 10 000 scan cap — 15 000 changes behind, read-set untouched", async ({ bench }) => {
-        await bench("beyond the old 10 000 scan cap — 15 000 changes behind, read-set untouched", () => {
-            beyond.probe(UNTOUCHED);
-        }).run();
+    test(`beyond the old 10 000 scan cap — 15 000 changes behind, read-set untouched ×${String(CALLS)}`, async ({ bench }) => {
+        await bench(
+            `beyond the old 10 000 scan cap — 15 000 changes behind, read-set untouched ×${String(CALLS)}`,
+            batched(CALLS, () => {
+                beyond.probe(UNTOUCHED);
+            }),
+        ).run();
     });
 
-    test("beyond the old cap — 15 000 changes behind, read-set TOUCHED (early exit)", async ({ bench }) => {
-        await bench("beyond the old cap — 15 000 changes behind, read-set TOUCHED (early exit)", () => {
-            beyond.probe(TOUCHED);
-        }).run();
+    test(`beyond the old cap — 15 000 changes behind, read-set TOUCHED (early exit) ×${String(CALLS)}`, async ({ bench }) => {
+        await bench(
+            `beyond the old cap — 15 000 changes behind, read-set TOUCHED (early exit) ×${String(CALLS)}`,
+            batched(CALLS, () => {
+                beyond.probe(TOUCHED);
+            }),
+        ).run();
     });
 });

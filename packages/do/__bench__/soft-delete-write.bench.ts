@@ -1,6 +1,7 @@
 import type { DatabaseWriterLike, SchemaLike } from "@lunora/shard-engine";
 import { beforeAll, describe, test } from "vitest";
 
+import { batchedAsync } from "../../../tools/bench-batch";
 import { makeWriter } from "./shared";
 
 /**
@@ -15,6 +16,10 @@ import { makeWriter } from "./shared";
  * The seed row is built in `beforeAll` (not at module scope) so it lives in the
  * same context the measured body runs in — see `write-throughput-patch.bench.ts`.
  */
+
+/** Calls per sample; `tools/bench-batch.ts` says why a sample is a batch. */
+const CALLS = 20;
+
 const SEED_ID = "seed";
 
 const schema: SchemaLike = {
@@ -36,12 +41,15 @@ beforeAll(async () => {
 });
 
 describe("write throughput — soft delete", () => {
-    test("soft delete + restore round-trip (rank-companion drop + re-add)", async ({ bench }) => {
-        await bench("soft delete + restore round-trip (rank-companion drop + re-add)", async () => {
-            // delete() → soft delete (marker UPDATE, rank entry dropped, onWrite delete)
-            await writer.delete("scores", SEED_ID);
-            // restore() → clears the marker + force-re-inserts the rank entry
-            await writer.restore?.("scores", SEED_ID);
-        }).run();
+    test(`soft delete + restore round-trip (rank-companion drop + re-add) ×${String(CALLS)}`, async ({ bench }) => {
+        await bench(
+            `soft delete + restore round-trip (rank-companion drop + re-add) ×${String(CALLS)}`,
+            batchedAsync(CALLS, async () => {
+                // delete() → soft delete (marker UPDATE, rank entry dropped, onWrite delete)
+                await writer.delete("scores", SEED_ID);
+                // restore() → clears the marker + force-re-inserts the rank entry
+                await writer.restore?.("scores", SEED_ID);
+            }),
+        ).run();
     });
 });

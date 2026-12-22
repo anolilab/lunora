@@ -1,6 +1,7 @@
 import type { MutationDelta, SocketAttachment, SubscriptionQuery } from "@lunora/shard-engine";
 import { describe, test } from "vitest";
 
+import { batched } from "../../../tools/bench-batch";
 import type { ShardDOState } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
 
@@ -18,6 +19,9 @@ import { ShardDO } from "../src/shard-do";
  * The DO state is a hand-rolled fake: no Workers runtime needed, the bench
  * stays a pure node process and isolates the hot loop.
  */
+
+/** Calls per sample; `tools/bench-batch.ts` says why a sample is a batch. */
+const CALLS = 100;
 
 interface FakeWebSocket {
     attachment: SocketAttachment | undefined;
@@ -89,10 +93,13 @@ describe("broadcastDelta — fan-out", () => {
         lowSockets.push(createFakeWebSocket({ [`sub-${String(index)}`]: { table: "messages" } }));
     }
 
-    test("low fanout — 5 sockets × 1 sub each, table match", async ({ bench }) => {
-        await bench("low fanout — 5 sockets × 1 sub each, table match", () => {
-            lowShard.emit(deltaMatching);
-        }).run();
+    test(`low fanout — 5 sockets × 1 sub each, table match ×${String(CALLS)}`, async ({ bench }) => {
+        await bench(
+            `low fanout — 5 sockets × 1 sub each, table match ×${String(CALLS)}`,
+            batched(CALLS, () => {
+                lowShard.emit(deltaMatching);
+            }),
+        ).run();
     });
 
     const highSockets: FakeWebSocket[] = [];
@@ -102,10 +109,13 @@ describe("broadcastDelta — fan-out", () => {
         highSockets.push(createFakeWebSocket({ [`sub-${String(index)}`]: { table: "messages" } }));
     }
 
-    test("high fanout — 500 sockets × 1 sub each, table match", async ({ bench }) => {
-        await bench("high fanout — 500 sockets × 1 sub each, table match", () => {
-            highShard.emit(deltaMatching);
-        }).run();
+    test(`high fanout — 500 sockets × 1 sub each, table match ×${String(CALLS)}`, async ({ bench }) => {
+        await bench(
+            `high fanout — 500 sockets × 1 sub each, table match ×${String(CALLS)}`,
+            batched(CALLS, () => {
+                highShard.emit(deltaMatching);
+            }),
+        ).run();
     });
 
     const mixedSockets: FakeWebSocket[] = [];
@@ -119,10 +129,13 @@ describe("broadcastDelta — fan-out", () => {
         mixedSockets.push(createFakeWebSocket({ [`sub-${String(index)}`]: { table } }));
     }
 
-    test("selective fanout — 500 sockets, 10% match the delta's table", async ({ bench }) => {
-        await bench("selective fanout — 500 sockets, 10% match the delta's table", () => {
-            mixedShard.emit(deltaMatching);
-        }).run();
+    test(`selective fanout — 500 sockets, 10% match the delta's table ×${String(CALLS)}`, async ({ bench }) => {
+        await bench(
+            `selective fanout — 500 sockets, 10% match the delta's table ×${String(CALLS)}`,
+            batched(CALLS, () => {
+                mixedShard.emit(deltaMatching);
+            }),
+        ).run();
     });
 });
 
@@ -140,10 +153,13 @@ describe("broadcastDelta — args filter", () => {
         );
     }
 
-    test("100 sockets, args narrow to single match", async ({ bench }) => {
-        await bench("100 sockets, args narrow to single match", () => {
-            shard.emit(deltaMatching);
-        }).run();
+    test(`100 sockets, args narrow to single match ×${String(CALLS)}`, async ({ bench }) => {
+        await bench(
+            `100 sockets, args narrow to single match ×${String(CALLS)}`,
+            batched(CALLS, () => {
+                shard.emit(deltaMatching);
+            }),
+        ).run();
     });
 });
 
@@ -159,9 +175,12 @@ describe("broadcastDelta — delete fallback", () => {
         );
     }
 
-    test("100 sockets, delete with no row → broadcast-all path", async ({ bench }) => {
-        await bench("100 sockets, delete with no row → broadcast-all path", () => {
-            shard.emit(deltaDelete);
-        }).run();
+    test(`100 sockets, delete with no row → broadcast-all path ×${String(CALLS)}`, async ({ bench }) => {
+        await bench(
+            `100 sockets, delete with no row → broadcast-all path ×${String(CALLS)}`,
+            batched(CALLS, () => {
+                shard.emit(deltaDelete);
+            }),
+        ).run();
     });
 });

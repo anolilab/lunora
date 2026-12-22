@@ -1,6 +1,7 @@
 import type { SchemaLike } from "@lunora/shard-engine";
 import { describe, test } from "vitest";
 
+import { batchedAsync } from "../../../tools/bench-batch";
 import { makeWriter } from "./shared";
 
 /**
@@ -13,6 +14,10 @@ import { makeWriter } from "./shared";
  * and shares suite fixtures across benches, so a writer mutated by a sibling
  * bench corrupts the measurement.
  */
+
+/** Calls per sample; `tools/bench-batch.ts` says why a sample is a batch. */
+const CALLS = 100;
+
 const schema: SchemaLike = {
     tables: {
         todos: {
@@ -26,10 +31,13 @@ const writer = makeWriter(schema);
 let counter = 0;
 
 describe("write throughput — bare insert", () => {
-    test("bare: insert (no triggers, no indexes)", async ({ bench }) => {
-        await bench("bare: insert (no triggers, no indexes)", async () => {
-            counter += 1;
-            await writer.insert("todos", { _id: `b${String(counter)}`, projectId: "p1", seq: counter });
-        }).run();
+    test(`bare: insert (no triggers, no indexes) ×${String(CALLS)}`, async ({ bench }) => {
+        await bench(
+            `bare: insert (no triggers, no indexes) ×${String(CALLS)}`,
+            batchedAsync(CALLS, async () => {
+                counter += 1;
+                await writer.insert("todos", { _id: `b${String(counter)}`, projectId: "p1", seq: counter });
+            }),
+        ).run();
     });
 });
