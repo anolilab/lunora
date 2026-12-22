@@ -1,3 +1,7 @@
+## @lunora/cli [1.0.0-alpha.562](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.561...@lunora/cli@1.0.0-alpha.562) (2026-12-22)
+
+- fix(cli)!: honour the plugin's schemaDir in every command (#2091)
+
 ## @lunora/cli [1.0.0-alpha.561](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.560...@lunora/cli@1.0.0-alpha.561) (2026-12-22)
 
 - fix: close the review findings left open on service identity and named databases (#2079)

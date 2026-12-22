@@ -1,3 +1,8 @@
+## @lunora/agent [1.0.0-alpha.295](https://github.com/anolilab/lunora/compare/@lunora/agent@1.0.0-alpha.294...@lunora/agent@1.0.0-alpha.295) (2026-12-22)
+
+- fix(agent): allow system messages in model calls (#2075)
+- fix(agent)!: release threads held by cancelled, timed-out and voice runs (#2077)
+
 ## @lunora/agent [1.0.0-alpha.294](https://github.com/anolilab/lunora/compare/@lunora/agent@1.0.0-alpha.293...@lunora/agent@1.0.0-alpha.294) (2026-12-22)
 
 - release every package

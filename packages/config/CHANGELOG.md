@@ -1,3 +1,7 @@
+## @lunora/config [1.0.0-alpha.507](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.506...@lunora/config@1.0.0-alpha.507) (2026-12-22)
+
+- fix(cli)!: honour the plugin's schemaDir in every command (#2091)
+
 ## @lunora/config [1.0.0-alpha.506](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.505...@lunora/config@1.0.0-alpha.506) (2026-12-22)
 
 - release every package

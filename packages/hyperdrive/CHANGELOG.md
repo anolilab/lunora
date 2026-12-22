@@ -1,3 +1,7 @@
+## @lunora/hyperdrive [1.0.0-alpha.240](https://github.com/anolilab/lunora/compare/@lunora/hyperdrive@1.0.0-alpha.239...@lunora/hyperdrive@1.0.0-alpha.240) (2026-12-22)
+
+- fix(hyperdrive): return every requested match from pgvector above topK 40 (#2090)
+
 ## @lunora/hyperdrive [1.0.0-alpha.239](https://github.com/anolilab/lunora/compare/@lunora/hyperdrive@1.0.0-alpha.238...@lunora/hyperdrive@1.0.0-alpha.239) (2026-12-22)
 
 - release every package

@@ -1,3 +1,8 @@
+## @lunora/do [1.0.0-alpha.343](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.342...@lunora/do@1.0.0-alpha.343) (2026-12-22)
+
+- fix(shard-engine,do): erase replayed deletes and keep ttl sweeps moving (#2072)
+- fix(shard-engine)!: stop geo queries from silently missing rows (#2073)
+
 ## @lunora/do [1.0.0-alpha.342](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.341...@lunora/do@1.0.0-alpha.342) (2026-12-22)
 
 - perf(shard-engine,react): load _count concurrently, keep moved rows in hooks (#2104)

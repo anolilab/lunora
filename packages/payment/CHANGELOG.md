@@ -1,3 +1,7 @@
+## @lunora/payment [1.0.0-alpha.290](https://github.com/anolilab/lunora/compare/@lunora/payment@1.0.0-alpha.289...@lunora/payment@1.0.0-alpha.290) (2026-12-22)
+
+- fix(payment): stop recording unpaid autumn top-ups as revenue (#2088)
+
 ## @lunora/payment [1.0.0-alpha.289](https://github.com/anolilab/lunora/compare/@lunora/payment@1.0.0-alpha.288...@lunora/payment@1.0.0-alpha.289) (2026-12-22)
 
 - release every package

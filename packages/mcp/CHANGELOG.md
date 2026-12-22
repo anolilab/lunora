@@ -1,3 +1,7 @@
+## @lunora/mcp [1.0.0-alpha.310](https://github.com/anolilab/lunora/compare/@lunora/mcp@1.0.0-alpha.309...@lunora/mcp@1.0.0-alpha.310) (2026-12-22)
+
+- fix(mcp): refuse a wrong-typed shardKey and accept bigint and bytes arguments (#2086)
+
 ## @lunora/mcp [1.0.0-alpha.309](https://github.com/anolilab/lunora/compare/@lunora/mcp@1.0.0-alpha.308...@lunora/mcp@1.0.0-alpha.309) (2026-12-22)
 
 - release every package

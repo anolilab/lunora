@@ -1,3 +1,7 @@
+## @lunora/advisor [1.0.0-alpha.311](https://github.com/anolilab/lunora/compare/@lunora/advisor@1.0.0-alpha.310...@lunora/advisor@1.0.0-alpha.311) (2026-12-22)
+
+- fix(advisor): keep a prefix index that a read takes in its own order (#2114)
+
 ## @lunora/advisor [1.0.0-alpha.310](https://github.com/anolilab/lunora/compare/@lunora/advisor@1.0.0-alpha.309...@lunora/advisor@1.0.0-alpha.310) (2026-12-22)
 
 - release every package

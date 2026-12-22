@@ -1,3 +1,10 @@
+## @lunora/codegen [1.0.0-alpha.497](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.496...@lunora/codegen@1.0.0-alpha.497) (2026-12-22)
+
+- fix(agent)!: release threads held by cancelled, timed-out and voice runs (#2077)
+- fix(codegen): stop dropping cron arguments and null from generated output (#2087)
+- fix(codegen): stop local types in Omit/Pick/Record return types breaking the generated API (#2115)
+- fix(advisor): keep a prefix index that a read takes in its own order (#2114)
+
 ## @lunora/codegen [1.0.0-alpha.496](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.495...@lunora/codegen@1.0.0-alpha.496) (2026-12-22)
 
 - fix: close the review findings left open on service identity and named databases (#2079)

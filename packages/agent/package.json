@@ -1,6 +1,6 @@
 {
     "name": "@lunora/agent",
-    "version": "1.0.0-alpha.294",
+    "version": "1.0.0-alpha.295",
     "description": "Durable AI agents for Lunora: defineAgent compiles a replay-safe tool-loop onto Cloudflare Workflows, with DO SQLite threads and live message subscriptions",
     "keywords": [
         "agent",
@@ -102,8 +102,8 @@
         "@lunora/ai": "^1.0.0-alpha.169",
         "@lunora/errors": ">=1.0.0-alpha.51 <2.0.0-0",
         "@lunora/mail": "^1.0.0-alpha.146",
-        "@lunora/platform": "^1.0.0-alpha.96",
-        "@lunora/server": "^1.0.0-alpha.321",
+        "@lunora/platform": "^1.0.0-alpha.98",
+        "@lunora/server": "^1.0.0-alpha.323",
         "@lunora/values": "^1.0.0-alpha.102",
         "@lunora/workflow": "^1.0.0-alpha.117",
         "@modelcontextprotocol/sdk": "catalog:mcp",
@@ -115,7 +115,7 @@
         "@cloudflare/workers-types": "catalog:cloudflare",
         "@lunora/container": "^1.0.0-alpha.118",
         "@lunora/dispatch": "workspace:*",
-        "@lunora/shard-engine": "^1.0.0-alpha.248",
+        "@lunora/shard-engine": "^1.0.0-alpha.250",
         "@lunora/wire": "^1.0.0-alpha.10",
         "@types/node": "catalog:types",
         "@visulima/packem": "catalog:build",

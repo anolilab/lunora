@@ -1,6 +1,6 @@
 {
     "name": "@lunora/do",
-    "version": "1.0.0-alpha.342",
+    "version": "1.0.0-alpha.343",
     "description": "Lunora Durable Objects: ShardDO (SQLite, OCC, hibernated WebSocket subscriptions) and SessionDO",
     "keywords": [
         "cloudflare",
@@ -65,9 +65,9 @@
     "dependencies": {
         "@lunora/errors": ">=1.0.0-alpha.114 <2.0.0-0",
         "@lunora/observability": "^1.0.0-alpha.218",
-        "@lunora/platform": "^1.0.0-alpha.96",
+        "@lunora/platform": "^1.0.0-alpha.98",
         "@lunora/platform-cloudflare": "^1.0.0-alpha.129",
-        "@lunora/shard-engine": "^1.0.0-alpha.249",
+        "@lunora/shard-engine": "^1.0.0-alpha.250",
         "@lunora/values": "^1.0.0-alpha.102",
         "@lunora/wire": "^1.0.0-alpha.10",
         "drizzle-orm": "catalog:drizzle"

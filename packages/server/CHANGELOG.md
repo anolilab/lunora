@@ -1,3 +1,7 @@
+## @lunora/server [1.0.0-alpha.323](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.322...@lunora/server@1.0.0-alpha.323) (2026-12-22)
+
+- fix(server): close two gaps in the rls and mask guards (#2074)
+
 ## @lunora/server [1.0.0-alpha.322](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.321...@lunora/server@1.0.0-alpha.322) (2026-12-22)
 
 - fix: close the review findings left open on service identity and named databases (#2079)

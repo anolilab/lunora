@@ -1,3 +1,7 @@
+## @lunora/sql-store [1.0.0-alpha.270](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.269...@lunora/sql-store@1.0.0-alpha.270) (2026-12-22)
+
+- fix(shard-engine,do): erase replayed deletes and keep ttl sweeps moving (#2072)
+
 ## @lunora/sql-store [1.0.0-alpha.269](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.268...@lunora/sql-store@1.0.0-alpha.269) (2026-12-22)
 
 - fix: close the review findings left open on service identity and named databases (#2079)

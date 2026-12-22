@@ -1,3 +1,7 @@
+## @lunora/runtime [1.0.0-alpha.331](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.330...@lunora/runtime@1.0.0-alpha.331) (2026-12-22)
+
+- fix(runtime)!: keep the CDC epoch in the export tap cursor (#2083)
+
 ## @lunora/runtime [1.0.0-alpha.330](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.329...@lunora/runtime@1.0.0-alpha.330) (2026-12-22)
 
 - fix: close the review findings left open on service identity and named databases (#2079)

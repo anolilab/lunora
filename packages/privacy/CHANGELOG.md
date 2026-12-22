@@ -1,3 +1,7 @@
+## @lunora/privacy [1.0.0-alpha.63](https://github.com/anolilab/lunora/compare/@lunora/privacy@1.0.0-alpha.62...@lunora/privacy@1.0.0-alpha.63) (2026-12-22)
+
+- fix(privacy)!: remove two dataset options that did nothing (#2092)
+
 ## @lunora/privacy [1.0.0-alpha.62](https://github.com/anolilab/lunora/compare/@lunora/privacy@1.0.0-alpha.61...@lunora/privacy@1.0.0-alpha.62) (2026-12-22)
 
 - release every package
