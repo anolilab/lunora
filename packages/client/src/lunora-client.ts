@@ -655,6 +655,25 @@ const controlRefusalOf = (text: string): { code?: string; message?: string } => 
     }
 };
 
+/** Decode one stream chunk for its consumer. One that does not decode fails the stream: skipping it would hide the gap. */
+const pushStreamChunk = (handle: StreamHandle, data: unknown): void => {
+    let chunk: unknown;
+
+    try {
+        chunk = decodeWire(data);
+    } catch (error) {
+        handle.fail(
+            new LunoraError("WIRE_DECODE_FAILED", `could not decode a stream chunk — ${error instanceof Error ? error.message : String(error)}`, {
+                cause: error,
+            }),
+        );
+
+        return;
+    }
+
+    handle.push(chunk);
+};
+
 /**
  * One control POST (a live grant, a socket re-auth), bounded by {@link LIVE_CONTROL_TIMEOUT_MS}.
  * The clock starts when the POST is sent, not when it was queued, and covers the body read too: a
@@ -4169,6 +4188,13 @@ class LunoraClient {
             onCancel: () => {
                 this.cancelStream(id, shardKey);
             },
+            // A failure raised on this side, such as a buffer overflow: the server still runs the stream. Every
+            // other failure forgets the stream first, since the server ended it or its socket is gone.
+            onFail: () => {
+                if (this.streams.has(id)) {
+                    this.cancelStream(id, shardKey);
+                }
+            },
         });
 
         this.ensureSocket(shardKey);
@@ -4253,8 +4279,8 @@ class LunoraClient {
                 const droppedStream = droppedId ? this.streams.get(droppedId) : undefined;
 
                 if (droppedStream) {
-                    droppedStream.handle.fail(new LunoraError("STREAM_QUEUE_OVERFLOW", "stream-start frame evicted while socket was unreachable"));
                     this.forgetStream(droppedId as string);
+                    droppedStream.handle.fail(new LunoraError("STREAM_QUEUE_OVERFLOW", "stream-start frame evicted while socket was unreachable"));
                 }
             }
 
@@ -4487,11 +4513,10 @@ class LunoraClient {
         // Fail any in-flight streams so consumers see a deterministic
         // termination instead of an iterator that hangs forever after the
         // underlying socket goes away.
-        for (const stream of this.streams.values()) {
+        for (const [id, stream] of this.streams) {
+            this.streams.delete(id);
             stream.handle.fail(new LunoraError("CLIENT_CLOSED", "LunoraClient closed"));
         }
-
-        this.streams.clear();
 
         for (const conn of this.connections.values()) {
             this.teardownConnection(conn);
@@ -5067,8 +5092,8 @@ class LunoraClient {
                 continue;
             }
 
-            stream.handle.fail(new LunoraError("STREAM_DISCONNECTED", "stream terminated: the connection carrying it was torn down"));
             this.streams.delete(id);
+            stream.handle.fail(new LunoraError("STREAM_DISCONNECTED", "stream terminated: the connection carrying it was torn down"));
         }
 
         // Every consumer these frames belonged to was just failed above, and the
@@ -8222,8 +8247,8 @@ class LunoraClient {
                 continue;
             }
 
-            stream.handle.fail(new LunoraError("STREAM_DISCONNECTED", "stream terminated: WebSocket disconnected"));
             this.forgetStream(id);
+            stream.handle.fail(new LunoraError("STREAM_DISCONNECTED", "stream terminated: WebSocket disconnected"));
         }
 
         if (this.WebSocketImpl === undefined || conn.parked === true) {
@@ -8585,7 +8610,9 @@ class LunoraClient {
                     stream.durable = true;
                 }
 
-                stream?.handle.push(decodeWire(data));
+                if (stream) {
+                    pushStreamChunk(stream.handle, data);
+                }
 
                 return;
             }
@@ -8751,8 +8778,8 @@ class LunoraClient {
             return;
         }
 
-        stream.handle.fail(buildStreamError(frame));
         this.forgetStream(id);
+        stream.handle.fail(buildStreamError(frame));
     }
 
     /** A query subscription's refusal, reported to its subscribers and, from the leader, to the follower tabs. */

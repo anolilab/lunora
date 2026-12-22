@@ -223,6 +223,31 @@ describe("subscription resilience", () => {
         client.close();
     });
 
+    it("fails a stream on a chunk the wire codec cannot decode, and stops it on the server", async () => {
+        expect.assertions(3);
+
+        const client = makeClient();
+        const iterator = client.stream({ __lunoraRef: "chat:answer" }, {})[Symbol.asyncIterator]();
+        const socket = latestSocket();
+
+        socket.open();
+
+        const id = frames(socket).find((frame) => frame.type === "stream")?.id as string;
+
+        socket.receive({ data: "before", id, seq: 1, type: "chunk" });
+
+        await expect(iterator.next()).resolves.toStrictEqual({ done: false, value: "before" });
+
+        socket.receive({ data: OVER_LONG_BIGINT, id, seq: 2, type: "chunk" });
+        socket.receive({ data: "after", id, seq: 3, type: "chunk" });
+        socket.receive({ id, type: "complete" });
+
+        await expect(iterator.next()).rejects.toMatchObject({ code: "WIRE_DECODE_FAILED" });
+        expect(frames(socket).filter((frame) => frame.type === "unsubscribe")).toStrictEqual([{ id, type: "unsubscribe" }]);
+
+        client.close();
+    });
+
     it("does not let an undecodable whisper frame escape the message listener", () => {
         expect.assertions(2);
 
