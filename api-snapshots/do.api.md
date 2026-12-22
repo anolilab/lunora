@@ -691,23 +691,23 @@ abstract class ShardDO {
     protected recordGlobalWrite(table: string, bookmark: string | undefined, writer?: object): void;
     protected recordLateGlobalWrite(table: string): void;
     protected flushMigrationProgress(): Promise<void>;
-    protected recordUserLog(functionPath: string, level: ContextLogLevel, args: unknown[], message: string, fields: Record<string, unknown> | undefined, sink?: TelemetrySink, eventName?: string, anchor?: TraceAnchor, error?: ErrorDetail | undefined, pinned?: {
+    protected recordUserLog(functionPath: string, level: ContextLogLevel, args: unknown[], message: string, fields: Record<string, unknown> | undefined, sink?: TelemetrySink, eventName?: string, error?: ErrorDetail | undefined, pinned?: {
         trace: TraceAnchor | undefined;
         userId: string | undefined;
     }): void;
-    protected makeLogger(functionPath: string, sink?: TelemetrySink, boundFields?: Record<string, unknown>, scope?: SensitiveScope): ContextLogger;
-    protected makeTracer(functionPath: string, sink?: TelemetrySink, anchor?: TraceAnchor, scope?: SensitiveScope): ContextTracer;
-    protected resolveDispatchAnchor(identityScoped: boolean): TraceAnchor;
-    protected instrumentDb<T extends object>(database: T, functionPath: string, anchor: TraceAnchor, sink?: TelemetrySink, scope?: SensitiveScope): T;
+    protected makeLogger(functionPath: string, sink?: TelemetrySink, anchor?: DispatchAnchor, scope?: SensitiveScope, boundFields?: Record<string, unknown>): ContextLogger;
+    protected makeTracer(functionPath: string, sink?: TelemetrySink, anchor?: DispatchAnchor, scope?: SensitiveScope): ContextTracer;
+    protected resolveDispatchAnchor(identity?: SubscriptionIdentity): DispatchAnchor;
+    protected instrumentDb<T extends object>(database: T, functionPath: string, anchor: DispatchAnchor, sink?: TelemetrySink, scope?: SensitiveScope): T;
     protected handlerDb<T extends object>(database: T, functionPath: string, kind: string | undefined): T;
     protected guardRemoteSideEffects(context: Record<string, unknown>, kind: string | undefined): void;
     protected handlerGlobalDb<T extends object>(database: T): T;
-    protected instrumentSql<T extends SqlClientLike>(client: T, functionPath: string, anchor: TraceAnchor, sink?: TelemetrySink, scope?: SensitiveScope): T;
+    protected instrumentSql<T extends SqlClientLike>(client: T, functionPath: string, anchor: DispatchAnchor, sink?: TelemetrySink, scope?: SensitiveScope): T;
     protected watchActionWork(functionPath: string, context: unknown): () => void;
-    protected makeFetch(functionPath: string, anchor: TraceAnchor, sink?: TelemetrySink, scope?: SensitiveScope): ContextFetch;
-    protected makeDispatchSpan(anchor: TraceAnchor, sink?: TelemetrySink, scope?: SensitiveScope): SpanHandle;
-    protected makeMetrics(functionPath: string, sink?: TelemetrySink, scope?: SensitiveScope): ContextMetrics;
-    protected recordMetric(event: MetricEvent, sink?: TelemetrySink): void;
+    protected makeFetch(functionPath: string, anchor: DispatchAnchor, sink?: TelemetrySink, scope?: SensitiveScope): ContextFetch;
+    protected makeDispatchSpan(dispatchAnchor: DispatchAnchor, sink?: TelemetrySink, scope?: SensitiveScope): SpanHandle;
+    protected makeMetrics(functionPath: string, sink?: TelemetrySink, anchor?: DispatchAnchor, scope?: SensitiveScope): ContextMetrics;
+    protected recordMetric(event: MetricEvent, sink?: TelemetrySink, trace?: TraceAnchor | undefined): void;
     protected handleWebSocketMessage(ws: ShardSocketLike, message: string | ArrayBuffer, deliveredAfterClose?: boolean): Promise<void>;
     protected handleFetchCloudflare(request: Request): Promise<Response>;
     protected admitInClientOrder(request: Request): Promise<() => void>;
@@ -716,7 +716,7 @@ abstract class ShardDO {
     protected captureRequestScope(): RequestScope;
     protected restoreRequestScope(scope: RequestScope): void;
     protected flushRequestLog(): void;
-    protected recordSpan(span: SpanEvent, sink?: TelemetrySink, sampledSnapshot?: boolean): void;
+    protected recordSpan(span: SpanEvent, sink: TelemetrySink | undefined, anchor: TraceAnchor): void;
     protected isIdentityIndependent(functionPath: string): boolean;
     protected readShapeCdcKeys(sql: SqlExec, table: string, sinceSeq: number, upTo: number): CdcChangeKey[];
     protected globalCdcOptions(cdc: boolean): {
@@ -1157,6 +1157,15 @@ interface ContextLogger {
     trace: (...args: unknown[]) => void;
     warn: (...args: unknown[]) => void;
     with: (fields: LogFields) => ContextLogger;
+}
+```
+
+### `DispatchAnchor` (interface)
+
+```ts
+interface DispatchAnchor {
+    trace: TraceAnchor;
+    userId: string | undefined;
 }
 ```
 

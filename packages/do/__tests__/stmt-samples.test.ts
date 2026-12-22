@@ -62,11 +62,7 @@ class StmtSampleShard extends ShardDO {
 
     public override async handleRpc(): Promise<unknown> {
         if (this.attachSpan) {
-            const anchor = this.getCurrentTrace();
-
-            if (anchor !== undefined) {
-                this.makeDispatchSpan(anchor).setAttribute("probe", true);
-            }
+            this.makeDispatchSpan(this.resolveDispatchAnchor()).setAttribute("probe", true);
         }
 
         const sql = this.sql as SqlExec;
@@ -275,6 +271,68 @@ describe("statement sample buffer (OBS-04)", () => {
 
             // The three distinct literals normalise to one statement shape with exec_count 3.
             expect(readQueryMetrics(database.sql)).toMatchObject([{ execCount: 3 }]);
+        } finally {
+            database.close();
+        }
+    });
+
+    it("counts a write whose cursor the caller discards, with the rows it wrote", async () => {
+        expect.assertions(1);
+
+        const database = createSqliteExec();
+        const realExec = database.sql.exec.bind(database.sql);
+
+        database.raw("CREATE TABLE notes (id INTEGER)");
+        // A Durable Object's cursor carries these counters; an INSERT has run in full once `exec` returns.
+        database.sql.exec = ((query: string, ...params: unknown[]) =>
+            Object.assign(realExec(query, ...params), { rowsRead: 0, rowsWritten: query.startsWith("INSERT INTO notes") ? 2 : 0 })) as typeof database.sql.exec;
+
+        const shard = new (class extends StmtSampleShard {
+            public override async handleRpc(): Promise<unknown> {
+                (this.sql as SqlExec).exec("INSERT INTO notes VALUES (1), (2)");
+
+                return { ok: true };
+            }
+        })(sqliteStateDouble(database), { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN, LUNORA_METRICS_FLUSH_EVERY: "1" });
+
+        try {
+            await shard.fetch(userRequest("probe:mutation"));
+
+            expect(readQueryMetrics(database.sql)).toMatchObject([{ execCount: 1, rowsRead: 0, rowsWritten: 2 }]);
+        } finally {
+            database.close();
+        }
+    });
+
+    it("counts a statement once when its rows are read, with the totals the finished cursor reports", async () => {
+        expect.assertions(1);
+
+        const database = createSqliteExec();
+        const realExec = database.sql.exec.bind(database.sql);
+
+        // SQLite scans as the cursor is read: one row in when `exec` returns, all of them once drained.
+        database.sql.exec = ((query: string, ...params: unknown[]) => {
+            const cursor = Object.assign(realExec(query, ...params), { rowsRead: 1, rowsWritten: 0 });
+            const { toArray } = cursor;
+
+            cursor.toArray = () => {
+                cursor.rowsRead = 40;
+
+                return toArray();
+            };
+
+            return cursor;
+        }) as typeof database.sql.exec;
+
+        const shard = new StmtSampleShard(sqliteStateDouble(database), { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN, LUNORA_METRICS_FLUSH_EVERY: "1" });
+
+        shard.attachSpan = false;
+        shard.distinctQueries = 1;
+
+        try {
+            await shard.fetch(userRequest("probe:query"));
+
+            expect(readQueryMetrics(database.sql)).toMatchObject([{ execCount: 1, rowsRead: 40, rowsWritten: 0 }]);
         } finally {
             database.close();
         }

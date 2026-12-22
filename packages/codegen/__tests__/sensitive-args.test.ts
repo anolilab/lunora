@@ -242,10 +242,10 @@ describe("emitted artifacts for a sensitive function", () => {
 
         // A record written on a dispatch's behalf is scrubbed only through the scope its
         // maker receives, so each maker the generated `buildCtx` calls must get it.
-        expect(shard).toContain("this.makeLogger(logFunctionPath, observability, undefined, options.sensitive)");
+        expect(shard).toContain("this.makeLogger(logFunctionPath, observability, traceAnchor, options.sensitive)");
         expect(shard).toContain("this.makeDispatchSpan(traceAnchor, observability, options.sensitive)");
         expect(shard).toContain("this.makeTracer(logFunctionPath, observability, traceAnchor, options.sensitive)");
-        expect(shard).toContain("this.makeMetrics(logFunctionPath, observability, options.sensitive)");
+        expect(shard).toContain("this.makeMetrics(logFunctionPath, observability, traceAnchor, options.sensitive)");
         expect(shard).toContain("this.makeFetch(logFunctionPath, traceAnchor, observability, options.sensitive)");
         expect(shard).toContain("this.instrumentDb(createShardCtxDb(");
         expect(shard).toContain("const own = this.openSensitiveScope(functionPath, args);");

@@ -1317,8 +1317,11 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
             // dispatch's wide-event handle.
             const observability = config.observability?.(env);
             const logFunctionPath = options.functionPath ?? "";
-            const log = this.makeLogger(logFunctionPath, observability, undefined, options.sensitive);
-            const traceAnchor = this.resolveDispatchAnchor(Boolean(options.identity));
+            // The trace and user all telemetry below is filed under, resolved once: a
+            // handler logs after its awaits, when the per-request fields may belong to
+            // another dispatch, and a deferred caller (`options.identity`) never owned them.
+            const traceAnchor = this.resolveDispatchAnchor(options.identity);
+            const log = this.makeLogger(logFunctionPath, observability, traceAnchor, options.sensitive);
 
             // `ctx.span`: the handle onto the DISPATCH's own span — the wide-event
             // surface. Attributes attached here accumulate for the whole request
@@ -1421,11 +1424,8 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
 
 
             // `ctx.trace` / `ctx.metrics`: spans and measurements to the same sink.
-            // The trace anchor is threaded explicitly for the same reason `identity`
-            // is — a deferred caller (a subscription re-run) must not inherit the
-            // writing mutation's trace from the shared per-request field.
             const trace = this.makeTracer(logFunctionPath, observability, traceAnchor, options.sensitive);
-            const metrics = this.makeMetrics(logFunctionPath, observability, options.sensitive);
+            const metrics = this.makeMetrics(logFunctionPath, observability, traceAnchor, options.sensitive);
 
             const { notify, push } = createNotify(notifyConfig, env, { log, metrics });
 

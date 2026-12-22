@@ -28,15 +28,11 @@ class SamplingShard extends ShardDO {
     public plan!: (trace: ContextTracer, functionPath: string) => Promise<void>;
 
     public override async handleRpc(functionPath: string): Promise<unknown> {
-        const trace = this.makeTracer(
-            functionPath,
-            {
-                onSpan: (span: SpanEvent) => {
-                    this.exportedSpans.push(span);
-                },
+        const trace = this.makeTracer(functionPath, {
+            onSpan: (span: SpanEvent) => {
+                this.exportedSpans.push(span);
             },
-            this.getCurrentTrace(),
-        );
+        });
 
         await this.plan(trace, functionPath);
 
@@ -90,10 +86,10 @@ const makeState = (database: ReturnType<typeof createSqliteExec>): ShardDOState 
  * sampled flag (`01` in / `00` out) and the `x-lunora-sample-errors` tail-bias
  * header. Omitting `keepErrors` leaves the header off (defaulting to keep).
  */
-const request = (functionPath: string, options: { keepErrors?: boolean; sampled: boolean; traceId?: string }): Request => {
+const request = (functionPath: string, options: { keepErrors?: boolean; parentSpanId?: string; sampled: boolean; traceId?: string }): Request => {
     const headers: Record<string, string> = {
         "content-type": "application/json",
-        traceparent: `00-${options.traceId ?? TRACE_ID}-${PARENT_SPAN_ID}-${options.sampled ? "01" : "00"}`,
+        traceparent: `00-${options.traceId ?? TRACE_ID}-${options.parentSpanId ?? PARENT_SPAN_ID}-${options.sampled ? "01" : "00"}`,
     };
 
     if (options.keepErrors !== undefined) {
@@ -365,6 +361,46 @@ describe("shardDO trace sampling", () => {
 
             expect(shard.exportedSpans.filter((span) => span.traceId === TRACE_ID).map((span) => span.name)).toContain("slow-error");
             expect(shard.exportedSpans.filter((span) => span.traceId === TRACE_ID_B).map((span) => span.name)).toContain("fast-ok");
+        } finally {
+            database.close();
+        }
+    });
+
+    it("keeps a failing call's held spans when a concurrent call in the same trace starts and finishes first", async () => {
+        expect.assertions(1);
+
+        const database = createSqliteExec();
+
+        try {
+            const shard = new SamplingShard(makeState(database), {});
+            const held = Promise.withResolvers<undefined>();
+            const resume = Promise.withResolvers<undefined>();
+
+            shard.plan = async (trace, functionPath) => {
+                if (functionPath !== "slow:fails") {
+                    await trace("sibling", () => undefined);
+
+                    return;
+                }
+
+                await trace("slow-before", () => undefined);
+                held.resolve(undefined);
+                await resume.promise;
+                await trace("slow-after", () => undefined);
+
+                throw new Error("boom");
+            };
+
+            const slow = shard.fetch(request("slow:fails", { sampled: false }));
+
+            await held.promise;
+            // The runtime gives each call its own span id under the caller's one trace id.
+            await shard.fetch(request("fast:ok", { parentSpanId: "00f067aa0ba902b7", sampled: false }));
+
+            resume.resolve(undefined);
+            await slow;
+
+            expect(shard.exportedSpans.map((span) => span.name)).toStrictEqual(["slow-before", "slow-after"]);
         } finally {
             database.close();
         }

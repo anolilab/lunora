@@ -2930,7 +2930,7 @@ describe("shardDO admin data migrations", () => {
         shard.log("messages:list", "info", ["loaded", { count: 3 }], { onLog: (event) => seen.push(event) });
 
         // Forwarded to the programmatic sink, args un-redacted, attributed, with
-        // the parsed structured `fields` and (absent here) trace-correlation ids.
+        // the parsed structured `fields` and the ids of the logger's own trace.
         expect(seen).toStrictEqual([
             {
                 args: ["loaded", { count: 3 }],
@@ -2939,8 +2939,8 @@ describe("shardDO admin data migrations", () => {
                 level: "info",
                 message: "loaded",
                 shardKey: undefined,
-                spanId: undefined,
-                traceId: undefined,
+                spanId: expect.any(String),
+                traceId: expect.any(String),
                 ts: expect.any(Number),
                 userId: undefined,
             },

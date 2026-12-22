@@ -15,7 +15,7 @@
  */
 
 import { LunoraError } from "@lunora/errors";
-import type { IndexHit, IssueSeverity, IssueStatus, LogEntry, SettableAlertStatus, TraceAnchor } from "@lunora/observability";
+import type { IndexHit, IssueSeverity, IssueStatus, LogEntry, SettableAlertStatus } from "@lunora/observability";
 import { ISSUE_SEVERITIES, ISSUE_STATUSES, SETTABLE_ALERT_STATUSES } from "@lunora/observability";
 import type {
     CdcChange,
@@ -1157,21 +1157,6 @@ const parseRecordQueueMessageArgs = (args: Record<string, unknown>): RecordQueue
 };
 
 /**
- * Key for `ShardDO`'s dispatch-span map: the anchor's full span identity, not its
- * trace id.
- *
- * `resolveTraceAnchor` takes `traceId` from the inbound `traceparent`, so two
- * concurrent RPCs forwarded under the SAME client trace share it while carrying
- * different `rootSpanId`s (the runtime mints a fresh span id per dispatch). Keyed
- * by `traceId` alone their wide events would merge into one collector, and
- * whichever dispatch finished first would delete the entry and drop the other's.
- *
- * `traceSampling` keying by `traceId` is correct because a sampling verdict IS
- * per-trace; a wide event is per-dispatch, which is the distinction this encodes.
- */
-const dispatchSpanKey = (anchor: TraceAnchor): string => `${anchor.traceId}:${anchor.rootSpanId}`;
-
-/**
  * Validate the `__lunora_admin__:sendQueueMessage` payload (also the replay path's
  * resolved target). Requires a non-empty `exportName`; `delaySeconds` must be a
  * non-negative number when present; `batch` (when an array) switches the op to a
@@ -1793,7 +1778,6 @@ export {
     buildTestMailInput,
     cdcSuffix,
     decodeIndexHitKey,
-    dispatchSpanKey,
     extractBearerToken,
     isIssueStatus,
     parseAlertStateArguments,

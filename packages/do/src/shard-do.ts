@@ -313,7 +313,6 @@ import {
     findLoggedError,
     WANT_ERROR_DETAIL_HEADER,
 } from "../../../shared/error-detail";
-import { evictOldestEntry } from "../../../shared/evict-oldest";
 import { decodeIdentityExpiryHeader, decodeUserIdHeader, dropExpiredCredentialSocket, isIdentityExpired } from "../../../shared/identity-header";
 import { jsonResponse } from "../../../shared/json-response";
 import { recordRuntimeEnvironment } from "../../../shared/jurisdiction-pin";
@@ -386,7 +385,6 @@ import {
     bookmarkHeaders,
     buildTestMailInput,
     cdcSuffix,
-    dispatchSpanKey,
     extractBearerToken,
     parseAlertStateArguments,
     parseApplyCdcArgs,
@@ -1404,6 +1402,17 @@ interface DispatchBookmark {
 }
 
 /**
+ * Which trace and which user one ctx's telemetry is filed under. Captured when the
+ * ctx is built and passed BY VALUE to every telemetry factory: a handler logs and
+ * closes spans after its awaits, when the shared per-request fields may already
+ * belong to a concurrent dispatch.
+ */
+interface DispatchAnchor {
+    trace: TraceAnchor;
+    userId: string | undefined;
+}
+
+/**
  * The scan / index-hit / statement collectors `beginDispatch` mints for one
  * dispatch. The tail of the dispatch reads these, not the `current*` fields,
  * because a concurrent dispatch replaces the fields across an `await`.
@@ -2021,23 +2030,14 @@ const TTL_SWEEP_MAX_BATCHES = 20;
 const TTL_SWEEP_INTERVAL_MS = 30_000;
 
 /**
- * FIFO bound on {@link ShardDO.dispatchSpans}. A dispatch deletes its own entry
- * in the `finally`, so this only matters for ctxs built outside one (an alarm, a
- * subscription re-run) which mint an anchor and never reach that boundary. Sized
- * well above any realistic interleave depth — it is a leak backstop, not a
- * working set.
- */
-const MAX_TRACKED_DISPATCH_SPANS = 256;
-
-/**
- * Bound on the per-trace held-span array a sampled-out dispatch accumulates for
+ * Bound on the held-span array a sampled-out dispatch accumulates for
  * the tail-bias flush (see {@link ShardDO.recordSpan}). Matches the span ring's
- * capacity — a trace holding more spans than the whole ring could retain is
+ * capacity — a dispatch holding more spans than the whole ring could retain is
  * already pathological, and the array is dropped wholesale when the dispatch
  * `finally` deletes the `traceSampling` entry, so this is a backstop against a
- * runaway single trace, not a working set.
+ * runaway single dispatch, not a working set.
  */
-const MAX_HELD_SPANS_PER_TRACE = 500;
+const MAX_HELD_SPANS_PER_DISPATCH = 500;
 
 /**
  * `event.name` of the per-dispatch wide event. Namespaced so it never collides
@@ -2849,8 +2849,10 @@ abstract class ShardDO {
     private currentTriggerTrace: TraceAnchor | undefined;
 
     /**
-     * Per-trace head-sampling state, keyed by `traceId` so concurrent dispatches on
-     * the same DO instance can't clobber each other's decision. A DO interleaves
+     * Per-dispatch head-sampling state, keyed by the dispatch's own anchor OBJECT so
+     * concurrent dispatches on the same DO instance can't clobber each other: two calls
+     * forwarded under one client trace share a `traceId`, and keyed by that id the
+     * second would drop the spans the first is holding. A DO interleaves
      * dispatches across `await` points, and the span-recording and error-flush
      * choke points run after a span body (or the whole dispatch) settles — by which
      * point a flat per-instance field could have been overwritten by a sibling
@@ -2861,21 +2863,21 @@ abstract class ShardDO {
      * and re-decided in the dispatch `finally` as a tail bias), `keepErrors` (the
      * runtime's `x-lunora-sample-errors` / `alwaysSampleErrors` toggle — a sampled-out
      * trace that errored is still exported whole unless off), `sink` (captured
-     * when a sampled-out span is first held, so the `finally` can flush the trace's
+     * when a sampled-out span is first held, so the `finally` can flush the dispatch's
      * held spans), and `held` (the sampled-out spans themselves, buffered ON THIS
      * ENTRY rather than read back from the shared span ring — the ring is bounded and
-     * a concurrent trace could evict this trace's error spans before the flush, which
+     * a concurrent trace could evict this dispatch's error spans before the flush, which
      * would silently defeat `alwaysSampleErrors`; bounded by
-     * {@link MAX_HELD_SPANS_PER_TRACE}). Registered at dispatch entry by the
-     * dispatch's own `traceId`, read by `span.traceId`, and deleted in the `finally`
+     * {@link MAX_HELD_SPANS_PER_DISPATCH}). Registered at dispatch entry, read through
+     * the anchor of the ctx that recorded the span, and deleted in the `finally`
      * (which drops `held` with it, so no spans leak past the dispatch).
      */
-    private traceSampling = new Map<string, { held?: SpanEvent[]; keepErrors: boolean; sampled: boolean; sink?: TelemetrySink }>();
+    private traceSampling = new WeakMap<TraceAnchor, { held?: SpanEvent[]; keepErrors: boolean; sampled: boolean; sink?: TelemetrySink }>();
 
     /**
      * The per-dispatch **wide event** — everything a handler attached through
-     * `ctx.span` — keyed by `traceId` for exactly the reason `traceSampling`
-     * is: a DO interleaves dispatches across `await` points, and a flat field
+     * `ctx.span` — keyed by the anchor object for exactly the reason
+     * `traceSampling` is: a DO interleaves dispatches across `await` points, and a flat field
      * would let a sibling dispatch's attributes land on this one's span.
      *
      * A wide event is the answer to "monitor everything without drowning in
@@ -2885,16 +2887,12 @@ abstract class ShardDO {
      * record it can group and aggregate. Cost is flat — one span per request,
      * however much you attach.
      *
-     * Keyed by {@link dispatchSpanKey} (trace id AND root span id) rather than
-     * `traceId` alone — see there for the concurrent-dispatch collision that
-     * distinction prevents.
-     *
-     * Bounded by {@link MAX_TRACKED_DISPATCH_SPANS}: the dispatch `finally`
-     * deletes its own entry, but a ctx built outside a dispatch (an alarm, a
-     * subscription re-run) mints its own anchor and has no such boundary, so the
-     * map is FIFO-capped rather than trusted to drain.
+     * Weak because a ctx built outside a dispatch (a subscription re-run) mints its
+     * own anchor and has no `finally` to delete its entry: the entry goes with the
+     * anchor. A size cap instead would evict the oldest entry, which on a shard with
+     * many re-runs is a slow call still running.
      */
-    private dispatchSpans = new Map<string, DispatchSpanEntry>();
+    private dispatchSpans = new WeakMap<TraceAnchor, DispatchSpanEntry>();
 
     /**
      * Wire-encoded JSON of a subscription outcome's result, memoised per outcome
@@ -4561,102 +4559,118 @@ abstract class ShardDO {
             return rawSql;
         }
 
-        // Fold one execution's timing/result-size into its statement's running
-        // entry (keyed by the raw query text — see `currentStmtSamples`), rather
-        // than appending a new array entry per execution. A handler that queries
-        // in a loop reuses the same prepared-statement text every iteration, so
-        // this collapses the loop to one entry that `foldStmtSamples` drains
-        // with a single upsert. Bounded at `MAX_STMT_SAMPLES_PER_DISPATCH`
-        // DISTINCT entries; a brand-new statement shape past that cap is
-        // dropped and `currentStmtSamplesTruncated` is set — already-tracked
-        // statements keep folding regardless of the cap.
-        const foldSample = (query: string, durationMs: number, rowsRead: number, rowsWritten: number): void => {
-            const existing = samples.get(query);
+        // The statement's running entry (keyed by the raw query text — see
+        // `currentStmtSamples`) with this execution counted, rather than a new array
+        // entry per execution. A handler that queries in a loop reuses the same
+        // prepared-statement text every iteration, so this collapses the loop to one
+        // entry that `foldStmtSamples` drains with a single upsert. Bounded at
+        // `MAX_STMT_SAMPLES_PER_DISPATCH` DISTINCT entries; a brand-new statement
+        // shape past that cap is dropped and `currentStmtSamplesTruncated` is set —
+        // already-tracked statements keep folding regardless of the cap.
+        const countExecution = (query: string): StmtSample | undefined => {
+            let sample = samples.get(query);
 
-            if (existing !== undefined) {
-                existing.count += 1;
-                existing.totalDurationMs += durationMs;
-                existing.rowsRead += rowsRead;
-                existing.rowsWritten += rowsWritten;
+            if (sample === undefined) {
+                if (samples.size >= MAX_STMT_SAMPLES_PER_DISPATCH) {
+                    this.currentStmtSamplesTruncated = true;
+
+                    return undefined;
+                }
+
+                sample = { count: 0, rowsRead: 0, rowsWritten: 0, totalDurationMs: 0 };
+                samples.set(query, sample);
+            }
+
+            sample.count += 1;
+
+            return sample;
+        };
+
+        // Add one execution's timing and row counts to its statement's entry: once
+        // now, and again with the final totals if the caller reads the cursor.
+        const measure = (query: string, start: number, cursor: unknown): void => {
+            const sample = countExecution(query);
+
+            if (sample === undefined) {
+                return;
+            }
+
+            // What this execution has added to `sample` so far.
+            let durationMs = 0;
+            let rowsRead = 0;
+            let rowsWritten = 0;
+
+            const settle = (totalRowsRead: number, totalRowsWritten: number): void => {
+                const elapsedMs = Date.now() - start;
+
+                sample.totalDurationMs += elapsedMs - durationMs;
+                sample.rowsRead += totalRowsRead - rowsRead;
+                sample.rowsWritten += totalRowsWritten - rowsWritten;
+                durationMs = elapsedMs;
+                rowsRead = totalRowsRead;
+                rowsWritten = totalRowsWritten;
+            };
+
+            if (cursor === null || typeof cursor !== "object") {
+                settle(0, 0);
 
                 return;
             }
 
-            if (samples.size >= MAX_STMT_SAMPLES_PER_DISPATCH) {
-                this.currentStmtSamplesTruncated = true;
+            const c = cursor as Record<string, unknown>;
 
-                return;
-            }
+            /**
+             * Rows the statement SCANNED and WROTE so far, read off the cursor.
+             * This is the number SQLite actually did work for and the one
+             * storage bills — a query filtering on an unindexed column scans
+             * the whole table to return three rows, so the result-set size
+             * reports 3 while the real cost grows with the table. Reading the
+             * result array instead would make the leaderboard understate
+             * exactly the queries it exists to surface.
+             *
+             * Falls back to the result-set size when the host doesn't
+             * expose the counters (test doubles, non-workerd hosts), which
+             * still orders a leaderboard sensibly — just without the
+             * scan/return distinction.
+             */
+            const counterOf = (key: "rowsRead" | "rowsWritten"): number | undefined => {
+                const value = c[key];
 
-            samples.set(query, { count: 1, rowsRead, rowsWritten, totalDurationMs: durationMs });
+                return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+            };
+
+            // Settled here and not only on a read: a write's cursor is discarded unread.
+            settle(counterOf("rowsRead") ?? 0, counterOf("rowsWritten") ?? 0);
+
+            // A `SELECT` scans as its cursor is read, so its totals are final only after
+            // `.toArray()` / `.one()`. Wrapped rather than buffering the rows ourselves.
+            const wrap = (name: "one" | "toArray", rowsOf: (value: unknown) => number): void => {
+                const method = c[name];
+
+                if (typeof method !== "function") {
+                    return;
+                }
+
+                const original = method.bind(c) as () => unknown;
+
+                c[name] = () => {
+                    const value = original();
+
+                    settle(counterOf("rowsRead") ?? rowsOf(value), counterOf("rowsWritten") ?? 0);
+
+                    return value;
+                };
+            };
+
+            wrap("toArray", (rows) => (rows as unknown[]).length);
+            wrap("one", () => 1);
         };
 
         const instrumentedExec = (query: string, ...params: unknown[]): unknown => {
             const start = Date.now();
             const cursor = (rawExec as (...args: unknown[]) => unknown).call(rawSql, query, ...params);
-            // We wrap `.toArray()` and `.one()` on the cursor to capture result
-            // sizes synchronously without buffering the rows ourselves.
-            let wrapped = false;
 
-            if (cursor !== null && typeof cursor === "object") {
-                const c = cursor as Record<string, unknown>;
-
-                /**
-                 * Rows the statement SCANNED and WROTE, read off the cursor
-                 * after iteration. This is the number SQLite actually did work
-                 * for and the one storage bills — a query filtering on an
-                 * unindexed column scans the whole table to return three rows,
-                 * so the result-set size reports 3 while the real cost grows
-                 * with the table. Reading the result array instead would make
-                 * the leaderboard understate exactly the queries it exists to
-                 * surface.
-                 *
-                 * Falls back to the result-set size when the host doesn't
-                 * expose the counters (test doubles, non-workerd hosts), which
-                 * is the previous behaviour and still orders a leaderboard
-                 * sensibly — just without the scan/return distinction.
-                 */
-                const counterOf = (key: "rowsRead" | "rowsWritten"): number | undefined => {
-                    const value = c[key];
-
-                    return typeof value === "number" && Number.isFinite(value) ? value : undefined;
-                };
-
-                const wrap = (name: "one" | "toArray", rowsOf: (value: unknown) => number): boolean => {
-                    const method = c[name];
-
-                    if (typeof method !== "function") {
-                        return false;
-                    }
-
-                    const original = method.bind(c) as () => unknown;
-
-                    c[name] = () => {
-                        const value = original();
-
-                        foldSample(query, Date.now() - start, counterOf("rowsRead") ?? rowsOf(value), counterOf("rowsWritten") ?? 0);
-
-                        return value;
-                    };
-
-                    return true;
-                };
-
-                const wrappedToArray = wrap("toArray", (rows) => (rows as unknown[]).length);
-                const wrappedOne = wrap("one", () => 1);
-
-                wrapped = wrappedToArray || wrappedOne;
-            }
-
-            // When neither `.toArray()` nor `.one()` will fold a sample — DDL /
-            // DML the caller discards without iterating, or a defensive guard
-            // against a non-object return — record a zero-rows sample immediately
-            // so the statement still appears in the leaderboard. The wrapped
-            // methods take priority when they are used: they fold their own
-            // samples and this fallback never fires for the same execution.
-            if (!wrapped) {
-                foldSample(query, Date.now() - start, 0, 0);
-            }
+            measure(query, start, cursor);
 
             return cursor;
         };
@@ -8154,15 +8168,14 @@ abstract class ShardDO {
         fields: Record<string, unknown> | undefined,
         sink?: TelemetrySink,
         eventName?: string,
-        anchor?: TraceAnchor,
         // The `Error` the line logged. Searched in `fields` too, which covers
         // `ctx.log.event(name, { err })`; `makeLogger` passes it explicitly when
         // the Error sat in a `with()` bound field, which `fields` has already
         // stringified by the time it gets here.
         error: ErrorDetail | undefined = findLoggedError(fields === undefined ? args : [...args, fields]),
-        // Trace AND user pinned by a caller that runs after the handler's awaits,
-        // for the same reason as `anchor`. Taken as given — an absent trace or
-        // user stays absent rather than falling back to the shared fields.
+        // Trace AND user pinned by a caller that runs after the handler's awaits, when
+        // the shared fields may already belong to an interleaved dispatch. Taken as
+        // given — an absent trace or user stays absent rather than falling back to them.
         pinned?: { trace: TraceAnchor | undefined; userId: string | undefined },
     ): void {
         // Correlate the line to its dispatch span. Read from the resolved anchor
@@ -8171,11 +8184,7 @@ abstract class ShardDO {
         // server-initiated call) still correlates: re-parsing would yield
         // `undefined` there and silently split a handler's logs from its spans,
         // which is exactly what the docs promise doesn't happen.
-        //
-        // An explicit `anchor` pins the trace for a caller that runs AFTER the
-        // handler's awaits — the dispatch `finally` emitting the wide event —
-        // where the shared field may already belong to an interleaved dispatch.
-        const trace = pinned === undefined ? (anchor ?? this.currentRequestTrace) : pinned.trace;
+        const trace = pinned === undefined ? this.currentRequestTrace : pinned.trace;
 
         // One canonical event built once, fed to all three destinations. Only the
         // console event drops raw `args` (see emitLogEvent); the buffer and sink
@@ -8227,8 +8236,9 @@ abstract class ShardDO {
     protected makeLogger(
         functionPath: string,
         sink?: TelemetrySink,
-        boundFields?: Record<string, unknown>,
+        anchor: DispatchAnchor = this.resolveDispatchAnchor(),
         scope: SensitiveScope = NO_SENSITIVE_SCOPE,
+        boundFields?: Record<string, unknown>,
     ): ContextLogger {
         // A handler may keep its logger and write through it after it has returned. The hold is
         // never released on purpose: a late write that found the values already dropped would be
@@ -8258,8 +8268,8 @@ abstract class ShardDO {
                     scope.fields(fields),
                     sink,
                     undefined,
-                    undefined,
                     error === undefined ? undefined : scope.value(error),
+                    anchor,
                 );
             };
 
@@ -8281,6 +8291,8 @@ abstract class ShardDO {
                     scope.fields(boundFields ? { ...boundFields, ...fields } : fields),
                     sink,
                     eventName,
+                    undefined,
+                    anchor,
                 );
             },
             fatal: at("fatal"),
@@ -8288,7 +8300,7 @@ abstract class ShardDO {
             log: at("log"),
             trace: at("trace"),
             warn: at("warn"),
-            with: (fields: Record<string, unknown>) => this.makeLogger(functionPath, sink, boundFields ? { ...boundFields, ...fields } : fields, scope),
+            with: (fields: Record<string, unknown>) => this.makeLogger(functionPath, sink, anchor, scope, boundFields ? { ...boundFields, ...fields } : fields),
         };
     }
 
@@ -8301,22 +8313,20 @@ abstract class ShardDO {
      * there for why nesting is explicit rather than ambient). Everything it needs
      * from the shard is passed explicitly.
      *
-     * `anchor` is the trace this ctx's spans belong to; omit it for a ctx with no
-     * owning dispatch (an alarm, a subscription re-run) to mint a fresh anchor, so
-     * `ctx.trace` still yields a coherent self-contained trace there.
+     * `anchor` is the trace and user this ctx's spans belong to (see
+     * {@link ShardDO.resolveDispatchAnchor}).
      *
      * The Cloudflare custom-spans bridge is threaded here but stays off unless the
      * resolved sink sets `fuseCloudflareTraces` (see {@link resolveHostTracing}).
      */
-    protected makeTracer(functionPath: string, sink?: TelemetrySink, anchor?: TraceAnchor, scope: SensitiveScope = NO_SENSITIVE_SCOPE): ContextTracer {
-        // Resolve the anchor once so its `sampled` verdict is snapshotted for every
-        // span this tracer records — carried to `recordSpan` rather than re-looked-up
-        // from `traceSampling` at span-close time, so a span that ends AFTER the
-        // dispatch tore its entry down still honours the trace's sampling decision.
-        const resolvedAnchor = anchor ?? resolveTraceAnchor(undefined);
-
+    protected makeTracer(
+        functionPath: string,
+        sink?: TelemetrySink,
+        anchor: DispatchAnchor = this.resolveDispatchAnchor(),
+        scope: SensitiveScope = NO_SENSITIVE_SCOPE,
+    ): ContextTracer {
         return createTracer({
-            anchor: resolvedAnchor,
+            anchor: anchor.trace,
             // Raw span error messages/stacktraces in dev only — production
             // defaults to the same redacted posture as the request log and
             // function-metrics sinks (see `context-telemetry.ts`'s `captureRaw`).
@@ -8324,30 +8334,28 @@ abstract class ShardDO {
             fuseHostSpans: sink?.fuseCloudflareTraces === true,
             functionPath,
             record: (span) => {
-                this.recordSpan(span, sink, resolvedAnchor.sampled);
+                this.recordSpan(span, sink, anchor.trace);
             },
             resolveHostTracing,
             scope,
             shardKey: this.runner.shardKey,
-            userId: () => this.getCurrentUserId(),
+            userId: () => anchor.userId,
         });
     }
 
     /**
-     * The trace anchor a ctx's `trace` and `span` both hang off.
+     * The trace and user everything a ctx records is filed under. Resolved once per
+     * `buildCtx` and shared, so `ctx.log` lines, `ctx.trace` spans, `ctx.metrics`
+     * and the `ctx.span` wide event all land in the SAME trace.
      *
-     * Resolved once per `buildCtx` and shared, so `ctx.trace` spans and the
-     * `ctx.span` wide event land in the SAME trace. Previously each consumer
-     * minted its own fallback when there was no current trace, which was fine
-     * while `ctx.trace` was the only consumer and silently splits the two now
-     * that there are two.
-     *
-     * `identityScoped` marks a deferred/interleaved caller (a subscription seed
-     * or refresh): those must NOT inherit the shared per-request trace, which a
-     * concurrent RPC may have re-set, so they mint their own self-contained one.
+     * `identity` is set by a deferred/interleaved caller (a subscription seed or
+     * refresh): it must NOT inherit the shared per-request fields, which belong to
+     * the writing or a concurrent RPC, so it gets the subscriber and a trace of its own.
      */
-    protected resolveDispatchAnchor(identityScoped: boolean): TraceAnchor {
-        return (identityScoped ? undefined : this.getCurrentTrace()) ?? resolveTraceAnchor(undefined);
+    protected resolveDispatchAnchor(identity?: SubscriptionIdentity): DispatchAnchor {
+        return identity === undefined
+            ? { trace: this.getCurrentTrace() ?? resolveTraceAnchor(undefined), userId: this.getCurrentUserId() }
+            : { trace: resolveTraceAnchor(undefined), userId: identity.userId };
     }
 
     /**
@@ -8361,7 +8369,7 @@ abstract class ShardDO {
     protected instrumentDb<T extends object>(
         database: T,
         functionPath: string,
-        anchor: TraceAnchor,
+        anchor: DispatchAnchor,
         sink?: TelemetrySink,
         scope: SensitiveScope = NO_SENSITIVE_SCOPE,
     ): T {
@@ -8442,7 +8450,7 @@ abstract class ShardDO {
     protected instrumentSql<T extends SqlClientLike>(
         client: T,
         functionPath: string,
-        anchor: TraceAnchor,
+        anchor: DispatchAnchor,
         sink?: TelemetrySink,
         scope: SensitiveScope = NO_SENSITIVE_SCOPE,
     ): T {
@@ -8479,7 +8487,6 @@ abstract class ShardDO {
                     sink,
                     "lunora.action.unawaited_work",
                     undefined,
-                    undefined,
                     pinned,
                 );
             }
@@ -8499,21 +8506,16 @@ abstract class ShardDO {
      * nobody collects, and an app calling a third party it would rather not send
      * trace ids to needs a way to say so.
      */
-    protected makeFetch(functionPath: string, anchor: TraceAnchor, sink?: TelemetrySink, scope: SensitiveScope = NO_SENSITIVE_SCOPE): ContextFetch {
+    protected makeFetch(functionPath: string, anchor: DispatchAnchor, sink?: TelemetrySink, scope: SensitiveScope = NO_SENSITIVE_SCOPE): ContextFetch {
         const base: ContextFetch = (input, init) => globalThis.fetch(input, init);
 
         if (sink === undefined || sink.traceFetch === false) {
             return base;
         }
 
-        // Captured now, not read when the span is built: that happens after the
-        // network await, and `currentRequestUserId` is per-instance state a
-        // concurrent request may have re-set by then.
-        const userId = this.getCurrentUserId();
-
         return createTracedFetch(
             {
-                anchor,
+                anchor: anchor.trace,
                 // Raw fetch error messages in dev only. A failed `ctx.fetch` throws
                 // a message that embeds the request URL, query string included, and
                 // spans fan out to third-party collectors — so production takes the
@@ -8522,11 +8524,11 @@ abstract class ShardDO {
                 functionPath,
                 ...(typeof sink.traceFetch === "object" && sink.traceFetch.propagate !== undefined ? { propagate: sink.traceFetch.propagate } : {}),
                 record: (span) => {
-                    this.recordSpan(span, sink, anchor.sampled);
+                    this.recordSpan(span, sink, anchor.trace);
                 },
                 scope,
                 shardKey: this.runner.shardKey,
-                userId: () => userId,
+                userId: () => anchor.userId,
             },
             base,
         );
@@ -8547,11 +8549,11 @@ abstract class ShardDO {
      * wide event, needing no non-standard "canonical log line" convention on the
      * collector side.
      *
-     * Keyed by `dispatchSpanKey` — trace id AND root span id — so two concurrent
-     * dispatches forwarded under the same client trace accumulate separately.
+     * Keyed by the trace anchor object, so two concurrent dispatches forwarded under the
+     * same client trace accumulate separately.
      */
-    protected makeDispatchSpan(anchor: TraceAnchor, sink?: TelemetrySink, scope: SensitiveScope = NO_SENSITIVE_SCOPE): SpanHandle {
-        const spanKey = dispatchSpanKey(anchor);
+    protected makeDispatchSpan(dispatchAnchor: DispatchAnchor, sink?: TelemetrySink, scope: SensitiveScope = NO_SENSITIVE_SCOPE): SpanHandle {
+        const { trace: anchor } = dispatchAnchor;
 
         /**
          * The collector is LAZY on purpose. `buildCtx` builds `ctx.span` for every
@@ -8569,14 +8571,11 @@ abstract class ShardDO {
         this.lastTelemetrySink = sink ?? this.lastTelemetrySink;
 
         if (sink !== undefined) {
-            evictOldestEntry(this.dispatchSpans, MAX_TRACKED_DISPATCH_SPANS);
-            this.dispatchSpans.set(spanKey, this.dispatchSpans.get(spanKey) ?? { sink });
+            this.dispatchSpans.set(anchor, this.dispatchSpans.get(anchor) ?? { sink });
         }
 
         const collector = (): SpanCollector => {
-            evictOldestEntry(this.dispatchSpans, MAX_TRACKED_DISPATCH_SPANS);
-
-            const entry = this.dispatchSpans.get(spanKey) ?? { sink };
+            const entry = this.dispatchSpans.get(anchor) ?? { sink };
 
             // Raw `recordException` stacktraces/messages in dev only — matches
             // `makeTracer`'s `captureRaw` posture for the wide event's collector.
@@ -8585,7 +8584,7 @@ abstract class ShardDO {
                 isDevEnvironment(this.env),
                 scope,
             );
-            this.dispatchSpans.set(spanKey, entry);
+            this.dispatchSpans.set(anchor, entry);
 
             return entry.collector;
         };
@@ -8626,11 +8625,16 @@ abstract class ShardDO {
      * Build the `ctx.metrics` recorder for one dispatched function. Thin wiring
      * over {@link createMetrics}, which owns the instrument semantics.
      */
-    protected makeMetrics(functionPath: string, sink?: TelemetrySink, scope: SensitiveScope = NO_SENSITIVE_SCOPE): ContextMetrics {
+    protected makeMetrics(
+        functionPath: string,
+        sink?: TelemetrySink,
+        anchor: DispatchAnchor = this.resolveDispatchAnchor(),
+        scope: SensitiveScope = NO_SENSITIVE_SCOPE,
+    ): ContextMetrics {
         return createMetrics({
             functionPath,
             record: (event) => {
-                this.recordMetric(event, sink);
+                this.recordMetric(event, sink, anchor.trace);
             },
             scope,
             shardKey: this.runner.shardKey,
@@ -8650,12 +8654,12 @@ abstract class ShardDO {
      * logs and spans — a "recent metrics on this instance" dev readout. Durable,
      * cross-instance aggregation is still the sink's job.
      */
-    protected recordMetric(event: MetricEvent, sink?: TelemetrySink): void {
+    protected recordMetric(event: MetricEvent, sink?: TelemetrySink, trace: TraceAnchor | undefined = this.currentRequestTrace): void {
         // Stamp the exemplar: the measurement inherits the recording dispatch's
         // trace id (when it ran inside one), so a metric point can link to a trace.
         // Owned here, not by `createMetrics` — the shard is what knows the current
         // request's trace context.
-        const exemplarTraceId = this.currentRequestTrace?.traceId;
+        const exemplarTraceId = trace?.traceId;
         const stamped: MetricEvent = exemplarTraceId === undefined ? event : { ...event, traceId: exemplarTraceId };
 
         // Every target is best-effort: recording a measurement must never break the
@@ -9608,10 +9612,16 @@ abstract class ShardDO {
         } finally {
             // Guard hoisted to the call site so the common case — a handler that
             // produced no telemetry at all — is visibly a no-op here.
-            const dispatchSpan = this.dispatchSpans.get(dispatchSpanKey(dispatchTrace));
+            const dispatchSpan = this.dispatchSpans.get(dispatchTrace);
             const rootSpan =
                 this.spans.hasTrace(dispatchTrace.traceId) || hasRootSpanContent(dispatchSpan)
-                    ? this.recordDispatchRootSpan(payload.functionPath, dispatchStartedAt, dispatchError, dispatchTrace, sensitive)
+                    ? this.recordDispatchRootSpan(
+                          payload.functionPath,
+                          dispatchStartedAt,
+                          dispatchError,
+                          { trace: dispatchTrace, userId: dispatchScope.userId },
+                          sensitive,
+                      )
                     : undefined;
 
             // Outside that gate: a handler that threw before recording anything
@@ -9619,7 +9629,7 @@ abstract class ShardDO {
             // read as failed. The sink was registered eagerly by `makeDispatchSpan`.
             this.mirrorHostRootSpan(dispatchSpan?.sink, rootSpan, dispatchError, dispatchServerFault, sensitive);
 
-            this.dispatchSpans.delete(dispatchSpanKey(dispatchTrace));
+            this.dispatchSpans.delete(dispatchTrace);
 
             // Invocation boundary for the shard, mirroring the worker's: a batching
             // sink is told to ship what this dispatch produced. Without it the DO's
@@ -9637,7 +9647,7 @@ abstract class ShardDO {
             // spans (tail bias) or drop them. A no-op for sampled-in traces (their
             // spans already streamed live).
             this.flushSampledOutTrace(dispatchTrace, dispatchError !== undefined);
-            this.traceSampling.delete(dispatchTrace.traceId);
+            this.traceSampling.delete(dispatchTrace);
             // Released LAST, after the tail has written the dedup row (or the
             // `catch` has decided there is none). A handler that threw leaves
             // neither, so the next delivery runs it — at-least-once.
@@ -10914,7 +10924,7 @@ abstract class ShardDO {
     private databaseTelemetryDeps(
         surface: TallySurface,
         functionPath: string,
-        anchor: TraceAnchor,
+        anchor: DispatchAnchor,
         sink: TelemetrySink | undefined,
         scope: SensitiveScope,
     ): DatabaseTelemetryDeps | undefined {
@@ -10927,20 +10937,15 @@ abstract class ShardDO {
             return undefined;
         }
 
-        // Captured now, not read when a span is built: that happens after the
-        // call's await, and `currentRequestUserId` is per-instance state a
-        // concurrent request may have re-set by then.
-        const userId = this.getCurrentUserId();
-
         return {
-            anchor,
+            anchor: anchor.trace,
             // Raw driver/constraint error messages in dev only — matches
             // `makeTracer`'s `captureRaw` posture.
             captureRaw: isDevEnvironment(this.env),
             functionPath,
             mode,
             record: (recorded) => {
-                this.recordSpan(recorded, sink, anchor.sampled);
+                this.recordSpan(recorded, sink, anchor.trace);
             },
             scope,
             shardKey: this.runner.shardKey,
@@ -10950,8 +10955,8 @@ abstract class ShardDO {
             // record that root span (see `hasRootSpanContent`) — otherwise the
             // counters were computed on the hot path of every db-touching
             // dispatch and discarded, which is the common shape.
-            tally: this.dispatchTally(anchor, surface),
-            userId: () => userId,
+            tally: this.dispatchTally(anchor.trace, surface),
+            userId: () => anchor.userId,
         };
     }
 
@@ -10961,16 +10966,13 @@ abstract class ShardDO {
      * per surface — see `instrumentDb` / `instrumentSql`.
      */
     private dispatchTally(anchor: TraceAnchor, surface: TallySurface): DatabaseTally {
-        evictOldestEntry(this.dispatchSpans, MAX_TRACKED_DISPATCH_SPANS);
-
-        const key = dispatchSpanKey(anchor);
-        const entry = this.dispatchSpans.get(key) ?? {};
+        const entry = this.dispatchSpans.get(anchor) ?? {};
         const tallies = entry.tallies ?? {};
         const tally = tallies[surface] ?? createDatabaseTally();
 
         tallies[surface] = tally;
         entry.tallies = tallies;
-        this.dispatchSpans.set(key, entry);
+        this.dispatchSpans.set(anchor, entry);
 
         return tally;
     }
@@ -11029,10 +11031,10 @@ abstract class ShardDO {
             // Only when the trigger actually produced telemetry — an idle alarm
             // that did nothing should not mint a bar in the studio waterfall and
             // evict a real trace from the bounded ring.
-            const triggerSpan = this.dispatchSpans.get(dispatchSpanKey(anchor));
+            const triggerSpan = this.dispatchSpans.get(anchor);
             const rootSpan =
                 this.spans.hasTrace(anchor.traceId) || hasRootSpanContent(triggerSpan)
-                    ? this.recordDispatchRootSpan(name, startedAt, failure, anchor)
+                    ? this.recordDispatchRootSpan(name, startedAt, failure, { trace: anchor, userId: undefined })
                     : undefined;
 
             // A trigger re-throws, so any failure is a real one — a 4xx-coded
@@ -11040,7 +11042,7 @@ abstract class ShardDO {
             // No ctx may have registered a sink, so fall back to the last seen.
             this.mirrorHostRootSpan(triggerSpan?.sink ?? this.lastTelemetrySink, rootSpan, failure, true);
 
-            this.dispatchSpans.delete(dispatchSpanKey(anchor));
+            this.dispatchSpans.delete(anchor);
             this.flushTelemetry();
         }
     }
@@ -11069,9 +11071,9 @@ abstract class ShardDO {
      * with single-bar traces from uninstrumented handlers and evict the
      * instrumented ones the panel exists to show.
      *
-     * `anchor` carries the dispatch's trace ids, captured at entry rather than
+     * `anchor` carries the dispatch's trace and user, captured at entry rather than
      * read from `this` here — this runs after the handler's awaits, where the
-     * shared field may already belong to an interleaved dispatch.
+     * shared fields may already belong to an interleaved dispatch.
      *
      * When the handler attached a **wide event** through `ctx.span`, this also
      * exports it — see {@link exportWideEvent} for why it goes out as an OTel
@@ -11081,10 +11083,10 @@ abstract class ShardDO {
         functionPath: string,
         startedAt: number,
         failure: { thrown: unknown } | undefined,
-        anchor: TraceAnchor,
+        anchor: DispatchAnchor,
         sensitive?: SensitiveScope,
     ): SpanEvent | undefined {
-        const wide = this.dispatchSpans.get(dispatchSpanKey(anchor));
+        const wide = this.dispatchSpans.get(anchor.trace);
         const durationMs = Date.now() - startedAt;
         // Auto-instrumentation counters ride whatever root span is being recorded,
         // each surface under its own prefix (`db.*`, `sql.*`).
@@ -11113,7 +11115,7 @@ abstract class ShardDO {
 
         try {
             rootSpan = dispatchRootSpan({
-                anchor,
+                anchor: anchor.trace,
                 // Raw failure messages in dev only — matches `makeTracer`'s
                 // `captureRaw` posture for this synthetic root span.
                 captureRaw: isDevEnvironment(this.env),
@@ -11125,7 +11127,7 @@ abstract class ShardDO {
                 scope: sensitive,
                 shardKey: this.runner.shardKey,
                 startTs: startedAt,
-                userId: this.getCurrentUserId(),
+                userId: anchor.userId,
             });
 
             this.spans.push(rootSpan);
@@ -11203,7 +11205,7 @@ abstract class ShardDO {
         functionPath: string,
         durationMs: number,
         failure: { thrown: unknown } | undefined,
-        anchor: TraceAnchor,
+        anchor: DispatchAnchor,
         wide: { collected: SpanCollection; sink?: TelemetrySink },
     ): void {
         try {
@@ -11227,6 +11229,7 @@ abstract class ShardDO {
                 },
                 wide.sink,
                 WIDE_EVENT_NAME,
+                undefined,
                 anchor,
             );
         } catch {
@@ -11250,7 +11253,7 @@ abstract class ShardDO {
      * trace (a subscription re-run mints its own anchor), stream immediately.
      */
     // eslint-disable-next-line @typescript-eslint/member-ordering -- kept in the span-recording cluster (next to recordDispatchRootSpan) for cohesion rather than hoisted above every private member
-    protected recordSpan(span: SpanEvent, sink?: TelemetrySink, sampledSnapshot?: boolean): void {
+    protected recordSpan(span: SpanEvent, sink: TelemetrySink | undefined, anchor: TraceAnchor): void {
         try {
             this.spans.push(span);
         } catch {
@@ -11261,15 +11264,15 @@ abstract class ShardDO {
             return;
         }
 
-        // Look the live verdict up by the SPAN's own `traceId` (not the shared
+        // Looked up by the recording ctx's own anchor (not the shared
         // `currentRequestTrace`, which a sibling dispatch may have overwritten by now).
-        const sampling = this.traceSampling.get(span.traceId);
+        const sampling = this.traceSampling.get(anchor);
 
         if (sampling !== undefined) {
             if (!sampling.sampled) {
                 // Sampled out, dispatch still in flight: hold this span back and
-                // remember the sink so the `finally` can flush the trace's held
-                // spans if it turns out to error. Held ON THIS PER-TRACE ENTRY —
+                // remember the sink so the `finally` can flush the dispatch's held
+                // spans if it turns out to error. Held ON THIS PER-DISPATCH ENTRY —
                 // NOT re-read from the shared span ring at flush time, where a
                 // concurrent trace could have evicted these error spans first.
                 sampling.sink = sink;
@@ -11281,7 +11284,7 @@ abstract class ShardDO {
 
                     held.push(span);
 
-                    if (held.length > MAX_HELD_SPANS_PER_TRACE) {
+                    if (held.length > MAX_HELD_SPANS_PER_DISPATCH) {
                         held.shift();
                     }
                 }
@@ -11298,12 +11301,10 @@ abstract class ShardDO {
         // (an alarm or subscription re-run mints its own anchor and never registers
         // one — those must export) or a LATE span whose dispatch already tore its
         // entry down in the `finally` (a streaming AI-SDK span, a detached hook).
-        // Decide from the verdict snapshotted onto the span when it OPENED (the
-        // `createTracedFetch`/`anchor.sampled` pattern) rather than the deleted
-        // entry: a sampled-OUT late span is dropped (previously it fell through and
-        // exported unconditionally, leaking an orphan child of a sampled-out trace),
-        // a sampled-in one still exports.
-        if (sampledSnapshot === false) {
+        // Decide from the verdict on the anchor rather than the deleted entry: a
+        // sampled-OUT late span is dropped, since exporting it would leak an orphan
+        // child of a sampled-out trace, and a sampled-in one still exports.
+        if (anchor.sampled === false) {
             return;
         }
 
@@ -11341,16 +11342,14 @@ abstract class ShardDO {
      * streamed live, so this returns early for it; a sampled-out trace exports its
      * held `ctx.trace` spans only when `alwaysSampleErrors` is set AND the trace
      * errored (the dispatch threw, or a held span settled `ok: false`) — the tail
-     * bias — and otherwise drops them. Held spans are drained from the per-trace
+     * bias — and otherwise drops them. Held spans are drained from the per-dispatch
      * `held` array `recordSpan` accumulated (the synthetic dispatch root is never
      * held, since it never goes to `onSpan`) — NOT re-read from the shared span
      * ring, whose bound a concurrent trace could have used to evict these very
      * error spans before this flush ran.
      */
-    private flushSampledOutTrace(trace: { traceId: string }, dispatchFailed: boolean): void {
-        // Read THIS trace's own verdict + held sink (keyed by traceId), so an
-        // interleaved sibling dispatch's state can't drop this trace's error spans.
-        const sampling = this.traceSampling.get(trace.traceId);
+    private flushSampledOutTrace(anchor: TraceAnchor, dispatchFailed: boolean): void {
+        const sampling = this.traceSampling.get(anchor);
 
         if (!sampling || sampling.sampled || !sampling.keepErrors) {
             return;
@@ -18325,7 +18324,6 @@ abstract class ShardDO {
                 this.lastTelemetrySink,
                 "lunora.transaction.near_limit",
                 undefined,
-                undefined,
                 pin,
             );
         });
@@ -18428,10 +18426,8 @@ abstract class ShardDO {
         // Trace-sampling verdict propagated by the runtime: the `traceparent`
         // sampled flag carries the head decision (absent → keep, so this path is
         // unchanged for alarms / subscription re-runs / non-Lunora callers) and
-        // `x-lunora-sample-errors` carries the tail-bias toggle. Registered keyed by
-        // THIS dispatch's `traceId` (not a flat field) so a concurrent dispatch's
-        // `recordSpan` / `finally` reads its own verdict — see `traceSampling`.
-        this.traceSampling.set(dispatchTrace.traceId, {
+        // `x-lunora-sample-errors` carries the tail-bias toggle.
+        this.traceSampling.set(dispatchTrace, {
             keepErrors: this.currentRequestSampleErrors ?? true,
             sampled: parseTraceparent(this.currentRequestTraceparent)?.sampled ?? true,
         });
