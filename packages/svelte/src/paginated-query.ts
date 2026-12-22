@@ -553,28 +553,31 @@ export function paginatedQuery<F extends FunctionReference>(
  *
  * Pass `client` explicitly, or omit it to resolve the ambient client from the
  * Svelte context.
+ *
+ * `args` may also be a `Readable` store, as with `paginatedQuery`: each emission
+ * resets to the first page, and a `"skip"` emission tears down without re-opening.
  */
 export function infiniteQuery<F extends FunctionReference>(
     function_: F,
-    args: "skip" | PaginatedArgs<F>,
+    args: ReactivePaginatedArgs<F>,
     options: InfiniteQueryOptions,
 ): InfiniteQueryHandle<PageItemOf<F>>;
 export function infiniteQuery<F extends FunctionReference>(
     client: LunoraClient,
     function_: F,
-    args: "skip" | PaginatedArgs<F>,
+    args: ReactivePaginatedArgs<F>,
     options: InfiniteQueryOptions,
 ): InfiniteQueryHandle<PageItemOf<F>>;
 export function infiniteQuery<F extends FunctionReference>(
     clientOrFunction: F | LunoraClient,
-    functionOrArguments: F | "skip" | PaginatedArgs<F>,
-    argumentsOrOptions: InfiniteQueryOptions | "skip" | PaginatedArgs<F>,
+    functionOrArguments: F | ReactivePaginatedArgs<F>,
+    argumentsOrOptions: InfiniteQueryOptions | ReactivePaginatedArgs<F>,
     maybeOptions?: InfiniteQueryOptions,
 ): InfiniteQueryHandle<PageItemOf<F>> {
     const hasExplicitClient = !isFunctionReference(clientOrFunction);
     const client = hasExplicitClient ? clientOrFunction : getLunoraClient();
     const functionRef = (hasExplicitClient ? functionOrArguments : clientOrFunction) as F;
-    const args = (hasExplicitClient ? argumentsOrOptions : functionOrArguments) as "skip" | PaginatedArgs<F>;
+    const args = (hasExplicitClient ? argumentsOrOptions : functionOrArguments) as ReactivePaginatedArgs<F>;
     const options = (hasExplicitClient ? maybeOptions : argumentsOrOptions) as InfiniteQueryOptions;
     const { initialNumItems } = options;
 

@@ -386,7 +386,7 @@ called with the same error.
 
 `infiniteQuery` is the TanStack-Query-shaped variant: `{ pages, status,
 isLoading, hasNextPage, isFetchingNextPage, fetchNextPage, error }`, where `pages` keeps
-each loaded page as its own inner array.
+each loaded page as its own inner array. `args` takes a `Readable` or `"skip"`, as `paginatedQuery` does.
 
 ### `presence(roomId, options)`
 
