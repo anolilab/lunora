@@ -650,5 +650,5 @@ const annotationRendering = (declaration: Node, node: Node, handlerFilePath: str
     return needsRenaming ? EXPAND : VERBATIM;
 };
 
-export { annotationRendering, classifyType, isGloballyDeclared };
+export { annotationRendering, classifyType, isGloballyDeclared, mentionsBareName };
 export type { QualifiedImport };
