@@ -320,14 +320,12 @@ const resolveOnes = async (writer: RelationWriteWriterLike, parsed: ParsedWrite)
 
 const connectChild = async (
     writer: RelationWriteWriterLike,
-    { info, name }: ManyWrite<KeyedRelationWriteInfoLike>,
-    id: string,
+    { info }: ManyWrite<KeyedRelationWriteInfoLike>,
+    child: Record<string, unknown>,
     parentValue: unknown,
 ): Promise<void> => {
-    const child = await loadRow(writer, name, "connect", info.table, id);
-
     if (child[info.field] !== parentValue) {
-        await writer.patch(info.table, id, { [info.field]: parentValue });
+        await writer.patch(info.table, String(child["_id"]), { [info.field]: parentValue });
     }
 };
 
@@ -476,14 +474,19 @@ const applyKeyedMany = async (writer: RelationWriteWriterLike, write: ManyWrite<
         release = current.filter((row) => diff.release.has(String(row["_id"])));
     }
 
+    // Every row to attach is read before the first child is written (as `applyThrough` does), so a missing or hidden
+    // target stops the write before it releases or attaches anything. The release and attach sets never overlap, so
+    // none of these images is changed by the release writes below.
+    const children = await Promise.all(attach.map((id) => loadRow(writer, write.name, "connect", write.info.table, id)));
+
     for (const child of release) {
         // eslint-disable-next-line no-await-in-loop -- at most one gated write per row
         await disconnectChild(writer, write, child, parentValue);
     }
 
-    for (const id of attach) {
-        // eslint-disable-next-line no-await-in-loop -- one gated read and at most one gated write per row
-        await connectChild(writer, write, id, parentValue);
+    for (const child of children) {
+        // eslint-disable-next-line no-await-in-loop -- at most one gated write per row, in order
+        await connectChild(writer, write, child, parentValue);
     }
 };
 

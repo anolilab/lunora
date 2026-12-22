@@ -289,6 +289,28 @@ describe("nested relation writes", () => {
             expect(((await table("users").get(user as never)) as Record<string, unknown>)["name"]).toBe("ada");
         });
 
+        it("a to-many connect naming a missing row patches none of the rows named before it", async () => {
+            expect.assertions(3);
+
+            const album = (await table("albums").insert({ title: "debut" })) as string;
+            const first = (await table("tracks").insert({ name: "Intro" })) as string;
+            const second = (await table("tracks").insert({ name: "Outro" })) as string;
+
+            await expect(table("albums").patch(album as never, { tracks: { connect: [first, "nope", second] } })).rejects.toMatchObject({ code: "NOT_FOUND" });
+            expect(((await table("tracks").get(first as never)) as Record<string, unknown>)["albumId"] ?? null).toBeNull();
+            expect(((await table("tracks").get(second as never)) as Record<string, unknown>)["albumId"] ?? null).toBeNull();
+        });
+
+        it("a to-many set naming a missing row releases nothing", async () => {
+            expect.assertions(2);
+
+            const album = (await table("albums").insert({ title: "debut" })) as string;
+            const kept = (await table("tracks").insert({ albumId: album, name: "Intro" })) as string;
+
+            await expect(table("albums").patch(album as never, { tracks: { set: ["nope"] } })).rejects.toMatchObject({ code: "NOT_FOUND" });
+            expect(((await table("tracks").get(kept as never)) as Record<string, unknown>)["albumId"]).toBe(album);
+        });
+
         it("rejects an unknown operator instead of storing the object as a column", async () => {
             expect.assertions(2);
 
