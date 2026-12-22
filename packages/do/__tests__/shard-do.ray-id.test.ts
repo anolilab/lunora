@@ -29,7 +29,7 @@ class RayShard extends ShardDO {
                 this.seenSpans.push(span);
             },
         };
-        const trace = this.makeTracer(functionPath, sink, this.getCurrentTrace());
+        const trace = this.makeTracer(functionPath, sink);
 
         await trace("work", () => undefined);
         this.recordUserLog(functionPath, "info", ["hello"], "hello", undefined, sink);

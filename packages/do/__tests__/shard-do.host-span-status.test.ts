@@ -47,7 +47,7 @@ class ThrowingShard extends ShardDO {
     public thrown: unknown;
 
     public override async handleRpc(): Promise<unknown> {
-        this.makeDispatchSpan(this.resolveDispatchAnchor(false), FUSED_SINK);
+        this.makeDispatchSpan(this.resolveDispatchAnchor(), FUSED_SINK);
 
         throw this.thrown;
     }

@@ -20,7 +20,7 @@ class DatabaseOnlyShard extends ShardDO {
     public readonly sink: TelemetrySink = { instrumentDatabase: "summary" };
 
     public override async handleRpc(functionPath: string): Promise<unknown> {
-        const database = this.instrumentDb(fakeDatabase, functionPath, this.resolveDispatchAnchor(false), this.sink);
+        const database = this.instrumentDb(fakeDatabase, functionPath, this.resolveDispatchAnchor(), this.sink);
 
         await database.findMany();
         await database.findMany();
@@ -90,7 +90,7 @@ describe('instrumentDatabase: "summary" — where the counters land', () => {
         try {
             const shard = new (class extends DatabaseOnlyShard {
                 public override async handleRpc(functionPath: string): Promise<unknown> {
-                    const anchor = this.resolveDispatchAnchor(false);
+                    const anchor = this.resolveDispatchAnchor();
                     const tracer = this.makeTracer(functionPath, this.sink, anchor);
                     const instrumented = this.instrumentDb(fakeDatabase, functionPath, anchor, this.sink);
 
@@ -125,7 +125,7 @@ describe('instrumentDatabase: "summary" — where the counters land', () => {
         try {
             const shard = new (class extends DatabaseOnlyShard {
                 public override async handleRpc(functionPath: string): Promise<unknown> {
-                    const anchor = this.resolveDispatchAnchor(false);
+                    const anchor = this.resolveDispatchAnchor();
 
                     this.makeDispatchSpan(anchor, this.sink).setAttribute("order", "o-1");
                     await this.instrumentDb(fakeDatabase, functionPath, anchor, this.sink).findMany();
@@ -136,7 +136,7 @@ describe('instrumentDatabase: "summary" — where the counters land', () => {
                 }
 
                 public buildRerunContext(): void {
-                    const anchor = this.resolveDispatchAnchor(true);
+                    const anchor = this.resolveDispatchAnchor({});
 
                     this.makeDispatchSpan(anchor, this.sink);
                     this.instrumentDb(fakeDatabase, "feed:list", anchor, this.sink);
@@ -179,7 +179,7 @@ describe('instrumentDatabase: "summary" — where the counters land', () => {
         try {
             const shard = new (class extends DatabaseOnlyShard {
                 public override async handleRpc(functionPath: string): Promise<unknown> {
-                    const anchor = this.resolveDispatchAnchor(false);
+                    const anchor = this.resolveDispatchAnchor();
                     const instrumentedDb = this.instrumentDb(fakeDatabase, functionPath, anchor, this.sink);
                     const sql = this.instrumentSql(sqlClient, functionPath, anchor, this.sink);
 
@@ -217,7 +217,7 @@ describe('instrumentDatabase: "summary" — where the counters land', () => {
                 public readonly sink: TelemetrySink = { instrumentDatabase: "spans" };
 
                 public override async handleRpc(functionPath: string): Promise<unknown> {
-                    await this.instrumentSql(sqlClient, functionPath, this.resolveDispatchAnchor(false), this.sink).query("insert into t values (?)", [1]);
+                    await this.instrumentSql(sqlClient, functionPath, this.resolveDispatchAnchor(), this.sink).query("insert into t values (?)", [1]);
 
                     return { ok: true };
                 }
@@ -247,7 +247,7 @@ describe('instrumentDatabase: "summary" — where the counters land', () => {
         try {
             const shard = new (class extends ShardDO {
                 public override async handleRpc(functionPath: string): Promise<unknown> {
-                    seen = this.instrumentSql(sqlClient, functionPath, this.resolveDispatchAnchor(false));
+                    seen = this.instrumentSql(sqlClient, functionPath, this.resolveDispatchAnchor());
 
                     return { ok: true };
                 }
@@ -284,7 +284,7 @@ describe('instrumentDatabase: "summary" — where the counters land', () => {
                             },
                         },
                         functionPath,
-                        this.resolveDispatchAnchor(false),
+                        this.resolveDispatchAnchor(),
                         {
                             instrumentDatabase: "spans",
                             onSpan: (span) => {

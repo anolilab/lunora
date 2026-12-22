@@ -1,6 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
-import { resolveTraceAnchor } from "@lunora/observability";
 import type { CdcChange, DatabaseWriterLike, ExportRow, RemoteWriteOwnerView, ServerDefaultContextLike } from "@lunora/shard-engine";
 import { ADMIN_FUNCTIONS } from "@lunora/shard-engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -224,7 +223,7 @@ class MirrorShard extends ShardDO {
                         },
                     },
                     functionPath,
-                    resolveTraceAnchor(undefined),
+                    this.resolveDispatchAnchor(),
                 ),
                 functionPath,
                 kind,

@@ -62,11 +62,7 @@ class StmtSampleShard extends ShardDO {
 
     public override async handleRpc(): Promise<unknown> {
         if (this.attachSpan) {
-            const anchor = this.getCurrentTrace();
-
-            if (anchor !== undefined) {
-                this.makeDispatchSpan(anchor).setAttribute("probe", true);
-            }
+            this.makeDispatchSpan(this.resolveDispatchAnchor()).setAttribute("probe", true);
         }
 
         const sql = this.sql as SqlExec;

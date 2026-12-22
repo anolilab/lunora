@@ -28,15 +28,11 @@ class SamplingShard extends ShardDO {
     public plan!: (trace: ContextTracer, functionPath: string) => Promise<void>;
 
     public override async handleRpc(functionPath: string): Promise<unknown> {
-        const trace = this.makeTracer(
-            functionPath,
-            {
-                onSpan: (span: SpanEvent) => {
-                    this.exportedSpans.push(span);
-                },
+        const trace = this.makeTracer(functionPath, {
+            onSpan: (span: SpanEvent) => {
+                this.exportedSpans.push(span);
             },
-            this.getCurrentTrace(),
-        );
+        });
 
         await this.plan(trace, functionPath);
 

@@ -74,6 +74,20 @@ class EmittedShardContract extends ShardDO {
         return this.getCurrentBaselineSeq();
     }
 
+    /** Mirrors the telemetry locals of the emitted `buildCtx`: one anchor, handed to every factory. */
+    protected telemetryLocals(options: { identity?: SubscriptionIdentity }): unknown[] {
+        const traceAnchor = this.resolveDispatchAnchor(options.identity);
+
+        return [
+            this.makeLogger("a:b", undefined, traceAnchor),
+            this.makeDispatchSpan(traceAnchor),
+            this.instrumentDb({}, "a:b", traceAnchor),
+            this.makeTracer("a:b", undefined, traceAnchor),
+            this.makeMetrics("a:b", undefined, traceAnchor),
+            this.makeFetch("a:b", traceAnchor),
+        ];
+    }
+
     /**
      * Mirrors the generated sensitive `resolveShape` wrapper: a scope opened from the raw args, a
      * thrown error scrubbed through it before the scope is cleared on every exit.

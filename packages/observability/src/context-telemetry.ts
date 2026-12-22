@@ -300,7 +300,11 @@ export interface TracerDeps {
     /** Shard key for single-shard calls; absent for the unnamed root DO. */
     shardKey: string | undefined;
 
-    /** Read lazily — the acting user is resolved per span, not per ctx. */
+    /**
+     * The acting user. Called as each span ends, after the body's awaits, so return a
+     * value captured when the tracer was built: per-request shared state read by then
+     * may belong to a concurrent request.
+     */
     userId: () => string | undefined;
 }
 
@@ -702,7 +706,7 @@ export interface TracedFetchDeps {
     scope?: SensitiveScope;
     /** Shard key for single-shard calls; absent for the unnamed root DO. */
     shardKey: string | undefined;
-    /** Read lazily — the acting user is resolved per span. */
+    /** The acting user, captured when the wrapper was built (see {@link TracerDeps.userId}). */
     userId: () => string | undefined;
 }
 

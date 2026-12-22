@@ -1393,6 +1393,17 @@ interface DispatchBookmark {
 }
 
 /**
+ * Which trace and which user one ctx's telemetry is filed under. Captured when the
+ * ctx is built and passed BY VALUE to every telemetry factory: a handler logs and
+ * closes spans after its awaits, when the shared per-request fields may already
+ * belong to a concurrent dispatch.
+ */
+interface DispatchAnchor {
+    trace: TraceAnchor;
+    userId: string | undefined;
+}
+
+/**
  * The scan / index-hit / statement collectors `beginDispatch` mints for one
  * dispatch. The tail of the dispatch reads these, not the `current*` fields,
  * because a concurrent dispatch replaces the fields across an `await`.
@@ -8122,15 +8133,14 @@ abstract class ShardDO {
         fields: Record<string, unknown> | undefined,
         sink?: TelemetrySink,
         eventName?: string,
-        anchor?: TraceAnchor,
         // The `Error` the line logged. Searched in `fields` too, which covers
         // `ctx.log.event(name, { err })`; `makeLogger` passes it explicitly when
         // the Error sat in a `with()` bound field, which `fields` has already
         // stringified by the time it gets here.
         error: ErrorDetail | undefined = findLoggedError(fields === undefined ? args : [...args, fields]),
-        // Trace AND user pinned by a caller that runs after the handler's awaits,
-        // for the same reason as `anchor`. Taken as given — an absent trace or
-        // user stays absent rather than falling back to the shared fields.
+        // Trace AND user pinned by a caller that runs after the handler's awaits, when
+        // the shared fields may already belong to an interleaved dispatch. Taken as
+        // given — an absent trace or user stays absent rather than falling back to them.
         pinned?: { trace: TraceAnchor | undefined; userId: string | undefined },
     ): void {
         // Correlate the line to its dispatch span. Read from the resolved anchor
@@ -8139,11 +8149,7 @@ abstract class ShardDO {
         // server-initiated call) still correlates: re-parsing would yield
         // `undefined` there and silently split a handler's logs from its spans,
         // which is exactly what the docs promise doesn't happen.
-        //
-        // An explicit `anchor` pins the trace for a caller that runs AFTER the
-        // handler's awaits — the dispatch `finally` emitting the wide event —
-        // where the shared field may already belong to an interleaved dispatch.
-        const trace = pinned === undefined ? (anchor ?? this.currentRequestTrace) : pinned.trace;
+        const trace = pinned === undefined ? this.currentRequestTrace : pinned.trace;
 
         // One canonical event built once, fed to all three destinations. Only the
         // console event drops raw `args` (see emitLogEvent); the buffer and sink
@@ -8195,8 +8201,9 @@ abstract class ShardDO {
     protected makeLogger(
         functionPath: string,
         sink?: TelemetrySink,
-        boundFields?: Record<string, unknown>,
+        anchor: DispatchAnchor = this.resolveDispatchAnchor(),
         scope: SensitiveScope = NO_SENSITIVE_SCOPE,
+        boundFields?: Record<string, unknown>,
     ): ContextLogger {
         // A handler may keep its logger and write through it after it has returned. The hold is
         // never released on purpose: a late write that found the values already dropped would be
@@ -8226,8 +8233,8 @@ abstract class ShardDO {
                     scope.fields(fields),
                     sink,
                     undefined,
-                    undefined,
                     error === undefined ? undefined : scope.value(error),
+                    anchor,
                 );
             };
 
@@ -8249,6 +8256,8 @@ abstract class ShardDO {
                     scope.fields(boundFields ? { ...boundFields, ...fields } : fields),
                     sink,
                     eventName,
+                    undefined,
+                    anchor,
                 );
             },
             fatal: at("fatal"),
@@ -8256,7 +8265,7 @@ abstract class ShardDO {
             log: at("log"),
             trace: at("trace"),
             warn: at("warn"),
-            with: (fields: Record<string, unknown>) => this.makeLogger(functionPath, sink, boundFields ? { ...boundFields, ...fields } : fields, scope),
+            with: (fields: Record<string, unknown>) => this.makeLogger(functionPath, sink, anchor, scope, boundFields ? { ...boundFields, ...fields } : fields),
         };
     }
 
@@ -8269,19 +8278,20 @@ abstract class ShardDO {
      * there for why nesting is explicit rather than ambient). Everything it needs
      * from the shard is passed explicitly.
      *
-     * `anchor` is the trace this ctx's spans belong to; omit it for a ctx with no
-     * owning dispatch (an alarm, a subscription re-run) to mint a fresh anchor, so
-     * `ctx.trace` still yields a coherent self-contained trace there.
+     * `anchor` is the trace and user this ctx's spans belong to (see
+     * {@link ShardDO.resolveDispatchAnchor}).
      *
      * The Cloudflare custom-spans bridge is threaded here but stays off unless the
      * resolved sink sets `fuseCloudflareTraces` (see {@link resolveHostTracing}).
      */
-    protected makeTracer(functionPath: string, sink?: TelemetrySink, anchor?: TraceAnchor, scope: SensitiveScope = NO_SENSITIVE_SCOPE): ContextTracer {
-        // Resolved once, so every span this tracer records is filed under one anchor.
-        const resolvedAnchor = anchor ?? resolveTraceAnchor(undefined);
-
+    protected makeTracer(
+        functionPath: string,
+        sink?: TelemetrySink,
+        anchor: DispatchAnchor = this.resolveDispatchAnchor(),
+        scope: SensitiveScope = NO_SENSITIVE_SCOPE,
+    ): ContextTracer {
         return createTracer({
-            anchor: resolvedAnchor,
+            anchor: anchor.trace,
             // Raw span error messages/stacktraces in dev only — production
             // defaults to the same redacted posture as the request log and
             // function-metrics sinks (see `context-telemetry.ts`'s `captureRaw`).
@@ -8289,30 +8299,28 @@ abstract class ShardDO {
             fuseHostSpans: sink?.fuseCloudflareTraces === true,
             functionPath,
             record: (span) => {
-                this.recordSpan(span, sink, resolvedAnchor);
+                this.recordSpan(span, sink, anchor.trace);
             },
             resolveHostTracing,
             scope,
             shardKey: this.runner.shardKey,
-            userId: () => this.getCurrentUserId(),
+            userId: () => anchor.userId,
         });
     }
 
     /**
-     * The trace anchor a ctx's `trace` and `span` both hang off.
+     * The trace and user everything a ctx records is filed under. Resolved once per
+     * `buildCtx` and shared, so `ctx.log` lines, `ctx.trace` spans, `ctx.metrics`
+     * and the `ctx.span` wide event all land in the SAME trace.
      *
-     * Resolved once per `buildCtx` and shared, so `ctx.trace` spans and the
-     * `ctx.span` wide event land in the SAME trace. Previously each consumer
-     * minted its own fallback when there was no current trace, which was fine
-     * while `ctx.trace` was the only consumer and silently splits the two now
-     * that there are two.
-     *
-     * `identityScoped` marks a deferred/interleaved caller (a subscription seed
-     * or refresh): those must NOT inherit the shared per-request trace, which a
-     * concurrent RPC may have re-set, so they mint their own self-contained one.
+     * `identity` is set by a deferred/interleaved caller (a subscription seed or
+     * refresh): it must NOT inherit the shared per-request fields, which belong to
+     * the writing or a concurrent RPC, so it gets the subscriber and a trace of its own.
      */
-    protected resolveDispatchAnchor(identityScoped: boolean): TraceAnchor {
-        return (identityScoped ? undefined : this.getCurrentTrace()) ?? resolveTraceAnchor(undefined);
+    protected resolveDispatchAnchor(identity?: SubscriptionIdentity): DispatchAnchor {
+        return identity === undefined
+            ? { trace: this.getCurrentTrace() ?? resolveTraceAnchor(undefined), userId: this.getCurrentUserId() }
+            : { trace: resolveTraceAnchor(undefined), userId: identity.userId };
     }
 
     /**
@@ -8326,7 +8334,7 @@ abstract class ShardDO {
     protected instrumentDb<T extends object>(
         database: T,
         functionPath: string,
-        anchor: TraceAnchor,
+        anchor: DispatchAnchor,
         sink?: TelemetrySink,
         scope: SensitiveScope = NO_SENSITIVE_SCOPE,
     ): T {
@@ -8407,7 +8415,7 @@ abstract class ShardDO {
     protected instrumentSql<T extends SqlClientLike>(
         client: T,
         functionPath: string,
-        anchor: TraceAnchor,
+        anchor: DispatchAnchor,
         sink?: TelemetrySink,
         scope: SensitiveScope = NO_SENSITIVE_SCOPE,
     ): T {
@@ -8444,7 +8452,6 @@ abstract class ShardDO {
                     sink,
                     "lunora.action.unawaited_work",
                     undefined,
-                    undefined,
                     pinned,
                 );
             }
@@ -8464,21 +8471,16 @@ abstract class ShardDO {
      * nobody collects, and an app calling a third party it would rather not send
      * trace ids to needs a way to say so.
      */
-    protected makeFetch(functionPath: string, anchor: TraceAnchor, sink?: TelemetrySink, scope: SensitiveScope = NO_SENSITIVE_SCOPE): ContextFetch {
+    protected makeFetch(functionPath: string, anchor: DispatchAnchor, sink?: TelemetrySink, scope: SensitiveScope = NO_SENSITIVE_SCOPE): ContextFetch {
         const base: ContextFetch = (input, init) => globalThis.fetch(input, init);
 
         if (sink === undefined || sink.traceFetch === false) {
             return base;
         }
 
-        // Captured now, not read when the span is built: that happens after the
-        // network await, and `currentRequestUserId` is per-instance state a
-        // concurrent request may have re-set by then.
-        const userId = this.getCurrentUserId();
-
         return createTracedFetch(
             {
-                anchor,
+                anchor: anchor.trace,
                 // Raw fetch error messages in dev only. A failed `ctx.fetch` throws
                 // a message that embeds the request URL, query string included, and
                 // spans fan out to third-party collectors — so production takes the
@@ -8487,11 +8489,11 @@ abstract class ShardDO {
                 functionPath,
                 ...(typeof sink.traceFetch === "object" && sink.traceFetch.propagate !== undefined ? { propagate: sink.traceFetch.propagate } : {}),
                 record: (span) => {
-                    this.recordSpan(span, sink, anchor);
+                    this.recordSpan(span, sink, anchor.trace);
                 },
                 scope,
                 shardKey: this.runner.shardKey,
-                userId: () => userId,
+                userId: () => anchor.userId,
             },
             base,
         );
@@ -8512,10 +8514,12 @@ abstract class ShardDO {
      * wide event, needing no non-standard "canonical log line" convention on the
      * collector side.
      *
-     * Keyed by the anchor object, so two concurrent dispatches forwarded under the
+     * Keyed by the trace anchor object, so two concurrent dispatches forwarded under the
      * same client trace accumulate separately.
      */
-    protected makeDispatchSpan(anchor: TraceAnchor, sink?: TelemetrySink, scope: SensitiveScope = NO_SENSITIVE_SCOPE): SpanHandle {
+    protected makeDispatchSpan(dispatchAnchor: DispatchAnchor, sink?: TelemetrySink, scope: SensitiveScope = NO_SENSITIVE_SCOPE): SpanHandle {
+        const { trace: anchor } = dispatchAnchor;
+
         /**
          * The collector is LAZY on purpose. `buildCtx` builds `ctx.span` for every
          * dispatch, but most handlers never touch it — allocating a collector and a
@@ -8586,11 +8590,16 @@ abstract class ShardDO {
      * Build the `ctx.metrics` recorder for one dispatched function. Thin wiring
      * over {@link createMetrics}, which owns the instrument semantics.
      */
-    protected makeMetrics(functionPath: string, sink?: TelemetrySink, scope: SensitiveScope = NO_SENSITIVE_SCOPE): ContextMetrics {
+    protected makeMetrics(
+        functionPath: string,
+        sink?: TelemetrySink,
+        anchor: DispatchAnchor = this.resolveDispatchAnchor(),
+        scope: SensitiveScope = NO_SENSITIVE_SCOPE,
+    ): ContextMetrics {
         return createMetrics({
             functionPath,
             record: (event) => {
-                this.recordMetric(event, sink);
+                this.recordMetric(event, sink, anchor.trace);
             },
             scope,
             shardKey: this.runner.shardKey,
@@ -8610,12 +8619,12 @@ abstract class ShardDO {
      * logs and spans — a "recent metrics on this instance" dev readout. Durable,
      * cross-instance aggregation is still the sink's job.
      */
-    protected recordMetric(event: MetricEvent, sink?: TelemetrySink): void {
+    protected recordMetric(event: MetricEvent, sink?: TelemetrySink, trace: TraceAnchor | undefined = this.currentRequestTrace): void {
         // Stamp the exemplar: the measurement inherits the recording dispatch's
         // trace id (when it ran inside one), so a metric point can link to a trace.
         // Owned here, not by `createMetrics` — the shard is what knows the current
         // request's trace context.
-        const exemplarTraceId = this.currentRequestTrace?.traceId;
+        const exemplarTraceId = trace?.traceId;
         const stamped: MetricEvent = exemplarTraceId === undefined ? event : { ...event, traceId: exemplarTraceId };
 
         // Every target is best-effort: recording a measurement must never break the
@@ -9571,7 +9580,13 @@ abstract class ShardDO {
             const dispatchSpan = this.dispatchSpans.get(dispatchTrace);
             const rootSpan =
                 this.spans.hasTrace(dispatchTrace.traceId) || hasRootSpanContent(dispatchSpan)
-                    ? this.recordDispatchRootSpan(payload.functionPath, dispatchStartedAt, dispatchError, dispatchTrace, sensitive)
+                    ? this.recordDispatchRootSpan(
+                          payload.functionPath,
+                          dispatchStartedAt,
+                          dispatchError,
+                          { trace: dispatchTrace, userId: dispatchScope.userId },
+                          sensitive,
+                      )
                     : undefined;
 
             // Outside that gate: a handler that threw before recording anything
@@ -10868,7 +10883,7 @@ abstract class ShardDO {
     private databaseTelemetryDeps(
         surface: TallySurface,
         functionPath: string,
-        anchor: TraceAnchor,
+        anchor: DispatchAnchor,
         sink: TelemetrySink | undefined,
         scope: SensitiveScope,
     ): DatabaseTelemetryDeps | undefined {
@@ -10881,20 +10896,15 @@ abstract class ShardDO {
             return undefined;
         }
 
-        // Captured now, not read when a span is built: that happens after the
-        // call's await, and `currentRequestUserId` is per-instance state a
-        // concurrent request may have re-set by then.
-        const userId = this.getCurrentUserId();
-
         return {
-            anchor,
+            anchor: anchor.trace,
             // Raw driver/constraint error messages in dev only — matches
             // `makeTracer`'s `captureRaw` posture.
             captureRaw: isDevEnvironment(this.env),
             functionPath,
             mode,
             record: (recorded) => {
-                this.recordSpan(recorded, sink, anchor);
+                this.recordSpan(recorded, sink, anchor.trace);
             },
             scope,
             shardKey: this.runner.shardKey,
@@ -10904,8 +10914,8 @@ abstract class ShardDO {
             // record that root span (see `hasRootSpanContent`) — otherwise the
             // counters were computed on the hot path of every db-touching
             // dispatch and discarded, which is the common shape.
-            tally: this.dispatchTally(anchor, surface),
-            userId: () => userId,
+            tally: this.dispatchTally(anchor.trace, surface),
+            userId: () => anchor.userId,
         };
     }
 
@@ -10983,7 +10993,7 @@ abstract class ShardDO {
             const triggerSpan = this.dispatchSpans.get(anchor);
             const rootSpan =
                 this.spans.hasTrace(anchor.traceId) || hasRootSpanContent(triggerSpan)
-                    ? this.recordDispatchRootSpan(name, startedAt, failure, anchor)
+                    ? this.recordDispatchRootSpan(name, startedAt, failure, { trace: anchor, userId: undefined })
                     : undefined;
 
             // A trigger re-throws, so any failure is a real one — a 4xx-coded
@@ -11020,9 +11030,9 @@ abstract class ShardDO {
      * with single-bar traces from uninstrumented handlers and evict the
      * instrumented ones the panel exists to show.
      *
-     * `anchor` carries the dispatch's trace ids, captured at entry rather than
+     * `anchor` carries the dispatch's trace and user, captured at entry rather than
      * read from `this` here — this runs after the handler's awaits, where the
-     * shared field may already belong to an interleaved dispatch.
+     * shared fields may already belong to an interleaved dispatch.
      *
      * When the handler attached a **wide event** through `ctx.span`, this also
      * exports it — see {@link exportWideEvent} for why it goes out as an OTel
@@ -11032,10 +11042,10 @@ abstract class ShardDO {
         functionPath: string,
         startedAt: number,
         failure: { thrown: unknown } | undefined,
-        anchor: TraceAnchor,
+        anchor: DispatchAnchor,
         sensitive?: SensitiveScope,
     ): SpanEvent | undefined {
-        const wide = this.dispatchSpans.get(anchor);
+        const wide = this.dispatchSpans.get(anchor.trace);
         const durationMs = Date.now() - startedAt;
         // Auto-instrumentation counters ride whatever root span is being recorded,
         // each surface under its own prefix (`db.*`, `sql.*`).
@@ -11064,7 +11074,7 @@ abstract class ShardDO {
 
         try {
             rootSpan = dispatchRootSpan({
-                anchor,
+                anchor: anchor.trace,
                 // Raw failure messages in dev only — matches `makeTracer`'s
                 // `captureRaw` posture for this synthetic root span.
                 captureRaw: isDevEnvironment(this.env),
@@ -11076,7 +11086,7 @@ abstract class ShardDO {
                 scope: sensitive,
                 shardKey: this.runner.shardKey,
                 startTs: startedAt,
-                userId: this.getCurrentUserId(),
+                userId: anchor.userId,
             });
 
             this.spans.push(rootSpan);
@@ -11154,7 +11164,7 @@ abstract class ShardDO {
         functionPath: string,
         durationMs: number,
         failure: { thrown: unknown } | undefined,
-        anchor: TraceAnchor,
+        anchor: DispatchAnchor,
         wide: { collected: SpanCollection; sink?: TelemetrySink },
     ): void {
         try {
@@ -11178,6 +11188,7 @@ abstract class ShardDO {
                 },
                 wide.sink,
                 WIDE_EVENT_NAME,
+                undefined,
                 anchor,
             );
         } catch {
@@ -18293,7 +18304,6 @@ abstract class ShardDO {
                 { ...warning },
                 this.lastTelemetrySink,
                 "lunora.transaction.near_limit",
-                undefined,
                 undefined,
                 pin,
             );

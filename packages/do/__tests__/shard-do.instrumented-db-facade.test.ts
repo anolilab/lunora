@@ -24,7 +24,7 @@ class FacadeShard extends ShardDO {
     }
 
     public override async handleRpc(functionPath: string): Promise<unknown> {
-        const database = this.instrumentDb(fakeDatabase(), functionPath, this.resolveDispatchAnchor(false), this.sink);
+        const database = this.instrumentDb(fakeDatabase(), functionPath, this.resolveDispatchAnchor(), this.sink);
 
         database["notes"] = { findFirst: async (): Promise<string> => "row" };
 

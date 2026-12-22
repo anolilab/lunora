@@ -185,7 +185,7 @@ class TelemetryShard extends ShardDO {
     ): Promise<unknown> {
         this.captured = sensitive;
 
-        const anchor = this.resolveDispatchAnchor(false);
+        const anchor = this.resolveDispatchAnchor();
         const log = this.makeLogger(functionPath, this.sink, undefined, sensitive);
 
         if (functionPath === "vault:normalize") {

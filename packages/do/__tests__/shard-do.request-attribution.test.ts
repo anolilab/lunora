@@ -1,6 +1,9 @@
 import { readRequestLog } from "@lunora/observability";
 import { describe, expect, it } from "vitest";
 
+import type { LogEvent } from "../../../shared/log-event";
+import type { MetricEvent } from "../../../shared/metric-event";
+import type { SpanEvent } from "../../../shared/span-event";
 import type { QueryReadScope, ShardDOState } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
 import createSqliteExec from "./_helpers/node-sqlite";
@@ -145,6 +148,145 @@ describe("shardDO request-log attribution", () => {
             // never A's, and files its own cache-hit verdict.
             expect(byPath.get("other:list")?.tablesRead).toStrictEqual(["other"]);
             expect(byPath.get("other:list")?.cacheHit).toBe(false);
+        } finally {
+            database.close();
+        }
+    });
+});
+
+const TRACE_A = "0af7651916cd43dd8448eb211c80319c";
+const TRACE_B = "1bb7652917de54ee9559fc322d91420d";
+
+/** A shard whose handler builds its telemetry first and uses it only after its gate opens, as an action awaiting a fetch does. */
+class TelemetryShard extends AttributionShard {
+    public readonly logged: LogEvent[] = [];
+
+    public readonly measured: MetricEvent[] = [];
+
+    public readonly exportedSpans: SpanEvent[] = [];
+
+    private readonly sink = {
+        onLog: (event: LogEvent) => {
+            this.logged.push(event);
+        },
+        onMetric: (event: MetricEvent) => {
+            this.measured.push(event);
+        },
+        onSpan: (span: SpanEvent) => {
+            this.exportedSpans.push(span);
+        },
+    };
+
+    public override async handleRpc(functionPath: string): Promise<unknown> {
+        const log = this.makeLogger(functionPath, this.sink);
+        const metrics = this.makeMetrics(functionPath, this.sink);
+        const anchor = this.resolveDispatchAnchor();
+        const trace = this.makeTracer(functionPath, this.sink, anchor);
+
+        this.makeDispatchSpan(anchor, this.sink).setAttribute("probe", true);
+        this.recordChangedTable("notes");
+        this.entered.get(functionPath)?.();
+
+        await this.gates.get(functionPath);
+
+        log.error("late");
+        log.with({ part: 1 }).event("late.event");
+        metrics.count("late");
+        await trace("late", () => undefined);
+
+        return { ok: true };
+    }
+
+    /** One traced `ctx.db` read and one log line of a live-query re-run for the socket of `userId`. */
+    public async rerun(userId: string): Promise<void> {
+        const anchor = this.resolveDispatchAnchor({ userId });
+
+        this.makeLogger("notes:list", this.sink, anchor).info("rerun");
+        await this.instrumentDb({ get: async () => undefined }, "notes:list", anchor, { ...this.sink, instrumentDatabase: "spans" }).get();
+    }
+}
+
+const callerRpc = (functionPath: string, userId: string, traceId: string): Request => {
+    const request = rpc(functionPath);
+
+    request.headers.set("x-lunora-userid", userId);
+    request.headers.set("traceparent", `00-${traceId}-b7ad6b7169203331-01`);
+
+    return request;
+};
+
+describe("shardDO ctx telemetry attribution", () => {
+    it("files late log lines, spans and measurements under their own call after another call ran", async () => {
+        expect.assertions(3);
+
+        const database = createSqliteExec();
+
+        try {
+            const shard = new TelemetryShard(makeState(database), {});
+            const parked = gate();
+            const entered = gate();
+
+            shard.gates.set("a:run", parked.wait);
+            shard.entered.set("a:run", entered.open);
+
+            const a = shard.fetch(callerRpc("a:run", "alice", TRACE_A));
+
+            await entered.wait;
+            await shard.fetch(callerRpc("b:run", "bob", TRACE_B));
+
+            parked.open();
+            await a;
+
+            const own = { functionPath: "a:run", traceId: TRACE_A, userId: "alice" };
+
+            expect(shard.logged.filter((event) => event.functionPath === "a:run" && event.message !== "lunora.dispatch")).toMatchObject([own, own]);
+            expect(shard.exportedSpans.filter((span) => span.functionPath === "a:run")).toMatchObject([own]);
+            expect(shard.measured.filter((event) => event.functionPath === "a:run")).toMatchObject([{ traceId: TRACE_A }]);
+        } finally {
+            database.close();
+        }
+    });
+
+    it("names the call's own user on its wide event when another call runs during its write flush", async () => {
+        expect.assertions(1);
+
+        const database = createSqliteExec();
+
+        try {
+            const shard = new TelemetryShard(makeState(database), {});
+
+            shard.parkOnFlush = async () => {
+                await shard.fetch(callerRpc("b:run", "bob", TRACE_B));
+            };
+
+            await shard.fetch(callerRpc("a:run", "alice", TRACE_A));
+
+            expect(shard.logged.filter((event) => event.functionPath === "a:run" && event.message === "lunora.dispatch")).toMatchObject([
+                { traceId: TRACE_A, userId: "alice" },
+            ]);
+        } finally {
+            database.close();
+        }
+    });
+
+    it("files a live-query re-run under the subscriber and one trace of its own, not the writer's", async () => {
+        expect.assertions(3);
+
+        const database = createSqliteExec();
+
+        try {
+            const shard = new TelemetryShard(makeState(database), {});
+
+            shard.parkOnFlush = () => shard.rerun("subscriber");
+
+            await shard.fetch(callerRpc("a:run", "alice", TRACE_A));
+
+            const line = shard.logged.find((event) => event.functionPath === "notes:list");
+            const read = shard.exportedSpans.find((span) => span.functionPath === "notes:list");
+
+            expect([line?.userId, read?.userId]).toStrictEqual(["subscriber", "subscriber"]);
+            expect(line?.traceId).toBe(read?.traceId);
+            expect(line?.traceId).not.toBe(TRACE_A);
         } finally {
             database.close();
         }
