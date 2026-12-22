@@ -19,7 +19,7 @@ import createBenchProject from "./fixture";
 //     so the plugin's startup and first codegen pass are paid every time; the
 //     no-plugin arm is the same build without it, so the delta is the plugin's share
 //   - incremental watch rebuild: one long-lived `compiler.watch()`, timed from a
-//     file write to the `done` of the compilation that saw it
+//     file write to the `done` of the compilation that saw it (local runs only)
 //   - Rsbuild production build with two environments (web + node), the case where
 //     one plugin instance is applied to two compilers
 //
@@ -220,8 +220,14 @@ describe("rspack build (real compiler)", () => {
     });
 });
 
-describe("rspack watch rebuild (real compiler)", () => {
-    const options = { iterations: reduced ? 3 : 20, time: 0, warmupIterations: reduced ? 1 : 2 };
+// Not under CodSpeed. "app file edited" times a file write, the OS watcher's
+// event, Rspack's native threads and their file reads, and Simulation counts none
+// of the waiting or the syscalls, so the number swings with the runner while the
+// work (one compilation per edit) stays constant; a schema edit's full codegen pass
+// inside a real watch rebuild runs past REBUILD_TIMEOUT_MS there. `rebuild-hooks.bench.ts`
+// measures the plugin's share of both edits under CodSpeed.
+describe.skipIf(reduced)("rspack watch rebuild (real compiler)", () => {
+    const options = { iterations: 20, time: 0, warmupIterations: 2 };
 
     test("app file edited", async ({ bench }) => {
         await bench("app file edited", async () => {
@@ -229,10 +235,7 @@ describe("rspack watch rebuild (real compiler)", () => {
         }).run(options);
     });
 
-    // Under CodSpeed's instrumentation a schema edit's full codegen pass inside a
-    // real watch rebuild runs past REBUILD_TIMEOUT_MS; `rebuild-hooks.bench.ts`
-    // measures the plugin's share of the same edit there.
-    test.skipIf(reduced)("lunora/schema.ts edited", async ({ bench }) => {
+    test("lunora/schema.ts edited", async ({ bench }) => {
         await bench("lunora/schema.ts edited", async () => {
             await silence(async () => rebuildAfter(schemaFile, `${SCHEMA}\n// edit ${nextEdit()}\n`));
         }).run(options);
