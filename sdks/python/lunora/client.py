@@ -2808,10 +2808,19 @@ class LunoraClient:
             # One timer per paced re-subscribe deadline, so a frame the server never answers
             # frees its slot without waiting for another frame to arrive. The handles are kept so
             # the timers die with this socket: left running, one would arm more for the next
-            # socket's slots.
+            # socket's slots. Only PENDING timers are held: a socket lives through any number of
+            # retry hints and paced resends, and a handle for each timer it ever armed grew with them.
             watchdogs: set = set()
-            watchdog_handles: list = []
+            watchdog_handles: set = set()
             watchdogs_alive = {"value": True}
+
+            def arm(delay: float, callback: Callable[[], None]) -> None:
+                def fire() -> None:
+                    watchdog_handles.discard(handle)
+                    callback()
+
+                handle = (self._call_later or loop.call_later)(delay, fire)
+                watchdog_handles.add(handle)
 
             def resubscribe_timed_out(deadline: float) -> None:
                 if not watchdogs_alive["value"]:
@@ -2824,9 +2833,7 @@ class LunoraClient:
                     deadlines = [deadline for deadline in self._resubscribe_slots.values() if deadline not in watchdogs]
                 for deadline in deadlines:
                     watchdogs.add(deadline)
-                    watchdog_handles.append(
-                        (self._call_later or loop.call_later)(max(0.0, deadline - time.monotonic()), partial(resubscribe_timed_out, deadline))
-                    )
+                    arm(max(0.0, deadline - time.monotonic()), partial(resubscribe_timed_out, deadline))
 
             def retry_hint_due(deadline: float) -> None:
                 if watchdogs_alive["value"]:
@@ -2872,7 +2879,7 @@ class LunoraClient:
                         delay = max(0.0, armed - time.monotonic())
                         # Kept with the watchdogs so it dies with this socket: left running, it would
                         # free the next socket's pacing slots early.
-                        watchdog_handles.append((self._call_later or loop.call_later)(delay, partial(retry_hint_due, armed)))
+                        arm(delay, partial(retry_hint_due, armed))
                     # Only a frame the client recognised proves a live server;
                     # `null` or an unknown `type` must not reset the backoff. An
                     # `error` frame does not either: a TOKEN_EXPIRED arrives just before
