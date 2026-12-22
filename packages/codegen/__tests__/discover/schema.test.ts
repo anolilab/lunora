@@ -521,6 +521,23 @@ describe("discoverSchema", () => {
         expect(table?.globalBackend).toBe("hyperdrive");
     });
 
+    it.each(["backend: BACKEND", "backend"])("refuses .global({ %s }), which codegen cannot read, instead of assuming d1", (member) => {
+        expect.assertions(1);
+
+        const { project, schemaPath } = projectWith(`
+            import { defineSchema, defineTable, v } from "@lunora/server";
+
+            const BACKEND = "hyperdrive";
+            const backend = BACKEND;
+
+            export const schema = defineSchema({
+                settings: defineTable({ key: v.string() }).global({ ${member} }),
+            });
+        `);
+
+        expect(() => discoverSchema(project, schemaPath)).toThrow("`.global({ backend })` takes the string literal");
+    });
+
     it("captures a .rankIndex() name + sortBy + partitionBy into the IR", () => {
         expect.assertions(3);
 

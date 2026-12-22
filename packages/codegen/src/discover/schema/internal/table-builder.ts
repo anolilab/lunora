@@ -488,7 +488,10 @@ const parseVectorizeCall = (args: ReadonlyArray<Node>, table: string): VectorInd
     };
 };
 
-/** Read the optional `{ backend }` argument of a `.global({ backend })` call; defaults to `"d1"`. */
+/**
+ * Read the optional `{ backend }` argument of a `.global({ backend })` call; defaults to `"d1"`.
+ * A `backend` codegen cannot read is refused: taken for D1, it would wire a Hyperdrive table to the wrong store.
+ */
 const parseGlobalBackend = (args: ReadonlyArray<Node>): TableIR["globalBackend"] => {
     const optionsExpression = args[0];
 
@@ -497,6 +500,13 @@ const parseGlobalBackend = (args: ReadonlyArray<Node>): TableIR["globalBackend"]
 
         if (backend === "hyperdrive") {
             return "hyperdrive";
+        }
+
+        if (backend === undefined && findObjectProperty(optionsExpression, "backend") !== undefined) {
+            throw diagnosticAt(
+                optionsExpression,
+                '`.global({ backend })` takes the string literal "d1" or "hyperdrive", which codegen reads without running the schema',
+            );
         }
     }
 
