@@ -103,6 +103,7 @@ describe("umbrella projects", () => {
                 'import { c } from "lunorash/server";\n\nexport const listInvoices = c.query(async () => []);\n',
                 { exportName: "listInvoices", kind: "wireRls", policies: "invoicesPolicies" },
                 "lunorash/server",
+                "./invoices.policies",
             ),
         );
 
@@ -116,7 +117,12 @@ describe("wireRlsIntoProcedure", () => {
         expect.assertions(4);
 
         const result = okWire(
-            wireRlsIntoProcedure(BUILDER_PROCEDURE, { exportName: "listInvoices", kind: "wireRls", policies: "invoicesPolicies" }, "@lunora/server"),
+            wireRlsIntoProcedure(
+                BUILDER_PROCEDURE,
+                { exportName: "listInvoices", kind: "wireRls", policies: "invoicesPolicies" },
+                "@lunora/server",
+                "./invoices.policies",
+            ),
         );
 
         expect(result.ok).toBe(true);
@@ -127,6 +133,63 @@ describe("wireRlsIntoProcedure", () => {
         expect(result.text).toMatch(/import \{[^}]*\brls\b[^}]*\} from "@lunora\/server"/u);
     });
 
+    it("imports the policy set, unless the file already has it", () => {
+        expect.assertions(3);
+
+        const edit = { exportName: "listInvoices", kind: "wireRls", policies: "invoicesPolicies" } as const;
+        const missing = okWire(wireRlsIntoProcedure(BUILDER_PROCEDURE, edit, "@lunora/server", "./invoices.policies"));
+        const imported = okWire(
+            wireRlsIntoProcedure(`import { rules as invoicesPolicies } from "./rules";\n${BUILDER_PROCEDURE}`, edit, "@lunora/server", "./invoices.policies"),
+        );
+        const declared = okWire(wireRlsIntoProcedure(`${BUILDER_PROCEDURE}\nconst invoicesPolicies = [];\n`, edit, "@lunora/server", undefined));
+
+        expect(missing.text).toContain('import { invoicesPolicies } from "./invoices.policies";');
+        expect(imported.text).not.toContain("./invoices.policies");
+        expect(declared.text).toContain(".use(rls(invoicesPolicies))");
+    });
+
+    it("refuses a policy set that no file provides", () => {
+        expect.assertions(1);
+
+        expect(
+            wireRlsIntoProcedure(BUILDER_PROCEDURE, { exportName: "listInvoices", kind: "wireRls", policies: "invoicesPolicies" }, "@lunora/server", undefined),
+        ).toStrictEqual({ ok: false, reason: "unknown-policies" });
+    });
+
+    it.each(['import type { Doc } from "@lunora/server";', 'import * as server from "@lunora/server";'])(
+        "adds a value import of rls next to one that cannot carry it: %s",
+        (existing) => {
+            expect.assertions(2);
+
+            const { text } = okWire(
+                wireRlsIntoProcedure(
+                    `${existing}\n${BUILDER_PROCEDURE}`,
+                    { exportName: "listInvoices", kind: "wireRls", policies: "invoicesPolicies" },
+                    "@lunora/server",
+                    "./invoices.policies",
+                ),
+            );
+
+            expect(text).toContain(existing);
+            expect(text).toContain('import { rls } from "@lunora/server";');
+        },
+    );
+
+    it("does not import rls twice when the file already has it from another module", () => {
+        expect.assertions(1);
+
+        const { text } = okWire(
+            wireRlsIntoProcedure(
+                BUILDER_PROCEDURE.replace("{ c }", "{ c, rls }"),
+                { exportName: "listInvoices", kind: "wireRls", policies: "invoicesPolicies" },
+                "@lunora/server",
+                "./invoices.policies",
+            ),
+        );
+
+        expect(text).not.toContain("@lunora/server");
+    });
+
     it("reports a procedure that is already wired", () => {
         expect.assertions(1);
 
@@ -135,7 +198,14 @@ describe("wireRlsIntoProcedure", () => {
 export const listInvoices = c.use(rls(invoicesPolicies)).query(async () => []);
 `;
 
-        expect(wireRlsIntoProcedure(source, { exportName: "listInvoices", kind: "wireRls", policies: "invoicesPolicies" }, "@lunora/server")).toStrictEqual({
+        expect(
+            wireRlsIntoProcedure(
+                source,
+                { exportName: "listInvoices", kind: "wireRls", policies: "invoicesPolicies" },
+                "@lunora/server",
+                "./invoices.policies",
+            ),
+        ).toStrictEqual({
             ok: false,
             reason: "already-wired",
         });
@@ -149,7 +219,14 @@ export const listInvoices = c.use(rls(invoicesPolicies)).query(async () => []);
 export const listInvoices = query({ args: {}, handler: async () => [] });
 `;
 
-        expect(wireRlsIntoProcedure(source, { exportName: "listInvoices", kind: "wireRls", policies: "invoicesPolicies" }, "@lunora/server")).toStrictEqual({
+        expect(
+            wireRlsIntoProcedure(
+                source,
+                { exportName: "listInvoices", kind: "wireRls", policies: "invoicesPolicies" },
+                "@lunora/server",
+                "./invoices.policies",
+            ),
+        ).toStrictEqual({
             ok: false,
             reason: "unsupported-procedure-shape",
         });
@@ -159,7 +236,12 @@ export const listInvoices = query({ args: {}, handler: async () => [] });
         expect.assertions(1);
 
         expect(
-            wireRlsIntoProcedure(BUILDER_PROCEDURE, { exportName: "missing", kind: "wireRls", policies: "invoicesPolicies" }, "@lunora/server"),
+            wireRlsIntoProcedure(
+                BUILDER_PROCEDURE,
+                { exportName: "missing", kind: "wireRls", policies: "invoicesPolicies" },
+                "@lunora/server",
+                "./invoices.policies",
+            ),
         ).toStrictEqual({
             ok: false,
             reason: "unknown-procedure",
@@ -170,7 +252,7 @@ export const listInvoices = query({ args: {}, handler: async () => [] });
         expect.assertions(1);
 
         expect(
-            wireRlsIntoProcedure(BUILDER_PROCEDURE, { exportName: "listInvoices", kind: "wireRls", policies: "not an ident" }, "@lunora/server"),
+            wireRlsIntoProcedure(BUILDER_PROCEDURE, { exportName: "listInvoices", kind: "wireRls", policies: "not an ident" }, "@lunora/server", undefined),
         ).toStrictEqual({
             ok: false,
             reason: "invalid-identifier",

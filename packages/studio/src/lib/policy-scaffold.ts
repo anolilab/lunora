@@ -48,6 +48,7 @@ const FAILURE_MESSAGES: Readonly<Record<string, string>> = {
     "already-wired": "That procedure already has an rls(...) policy wired in.",
     "file-exists": "A policy file with that name already exists — pick another name or edit it by hand.",
     "invalid-identifier": "Name, table, and policy-set must be plain identifiers (letters, digits, _ or $).",
+    "unknown-policies": "That policy set must be exported by exactly one file under lunora/, or be in the procedure's own file already.",
     "unknown-procedure": "No exported procedure was found at that file path.",
     "unsupported-procedure-shape": "That procedure uses the bare query({…}) form — convert it to the builder form (c.use(…).query(…)) before wiring RLS.",
 };

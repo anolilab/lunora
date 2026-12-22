@@ -1211,7 +1211,7 @@ type PolicyEdit = AdditivePolicyEdit | DestructivePolicyEdit;
 ### `PolicyScaffoldFailureReason` (type)
 
 ```ts
-type PolicyScaffoldFailureReason = "already-wired" | "destructive" | "invalid-identifier" | "unknown-procedure" | "unsupported-procedure-shape";
+type PolicyScaffoldFailureReason = "already-wired" | "destructive" | "invalid-identifier" | "unknown-policies" | "unknown-procedure" | "unsupported-procedure-shape";
 ```
 
 ### `PostCodegenHookResult` (interface)
@@ -2301,7 +2301,7 @@ const upsertDevVariableLine: (content: string, key: string, value: string) => st
 ### `wireRlsIntoProcedure` (const)
 
 ```ts
-const wireRlsIntoProcedure: (source: string, edit: WireRlsEdit, serverModule: string) => WireResult;
+const wireRlsIntoProcedure: (source: string, edit: WireRlsEdit, serverModule: string, policiesModule: string | undefined) => WireResult;
 ```
 
 ### `wranglerDotenvFiles` (const)
