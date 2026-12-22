@@ -377,7 +377,7 @@ describe("useGenerateRows — insertBatch routes through the bulk importShard RP
         let outcome: InsertBatchOutcome | undefined;
 
         await act(async () => {
-            outcome = await result.current.insertBatch(rows, vi.fn());
+            outcome = await result.current.insertBatch(rows);
         });
 
         expect(outcome?.error).toBeUndefined();
@@ -411,7 +411,7 @@ describe("useGenerateRows — insertBatch routes through the bulk importShard RP
         let outcome: InsertBatchOutcome | undefined;
 
         await act(async () => {
-            outcome = await result.current.insertBatch([{ title: "a" }, { title: "b" }, { title: "c" }], vi.fn());
+            outcome = await result.current.insertBatch([{ title: "a" }, { title: "b" }, { title: "c" }]);
         });
 
         expect(outcome?.error).toContain("row 3 (posts): bad title");
@@ -439,7 +439,7 @@ describe("useGenerateRows — insertBatch routes through the bulk importShard RP
         let outcome: InsertBatchOutcome | undefined;
 
         await act(async () => {
-            outcome = await result.current.insertBatch([{ title: "a" }, { title: "b" }], vi.fn());
+            outcome = await result.current.insertBatch([{ title: "a" }, { title: "b" }]);
         });
 
         expect(outcome?.error).toBeUndefined();
@@ -473,7 +473,6 @@ describe("useGenerateRows — insertBatch routes through the bulk importShard RP
                 Array.from({ length: 200 }, () => {
                     return { title: "row" };
                 }),
-                vi.fn(),
             );
         });
 
@@ -499,7 +498,7 @@ describe("useGenerateRows — insertBatch routes through the bulk importShard RP
         let outcome: InsertBatchOutcome | undefined;
 
         await act(async () => {
-            outcome = await result.current.insertBatch([{ title: "a" }], vi.fn());
+            outcome = await result.current.insertBatch([{ title: "a" }]);
         });
 
         expect(outcome?.error).toBe("network down");

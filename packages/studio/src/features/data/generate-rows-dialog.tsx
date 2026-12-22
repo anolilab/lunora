@@ -22,7 +22,9 @@ interface GenerateRowsDialogProps {
     readonly columns: ReadonlyArray<ColumnMeta>;
     /** FK pools: column.ref → existing row ids for FK columns. Pass `{}` when no FK resolution is needed. */
     readonly fkPools: Readonly<Record<string, ReadonlyArray<string>>>;
-    /** Dismiss without inserting. */
+    /** Why the table's columns could not be loaded; shown in place of them, with generation disabled. */
+    readonly loadError?: string;
+    /** Dismiss the dialog. */
     readonly onClose: () => void;
 
     /**
@@ -51,12 +53,13 @@ interface GenerateRowsDialogProps {
  * Those columns are listed and the generate button is disabled until their
  * parents are seeded.
  */
-const GenerateRowsDialog = ({ columns, fkPools, onClose, onInsertRows, table }: GenerateRowsDialogProps): ReactElement => {
+const GenerateRowsDialog = ({ columns, fkPools, loadError, onClose, onInsertRows, table }: GenerateRowsDialogProps): ReactElement => {
     const t = useT();
 
     const [count, setCount] = useState<number>(10);
     const [inserting, setInserting] = useState<boolean>(false);
-    const [error, setError] = useState<string | undefined>(undefined);
+    const [insertError, setError] = useState<string | undefined>(undefined);
+    const error = loadError ?? insertError;
     const [inserted, setInserted] = useState<number | undefined>(undefined);
     /** Rows skipped as id conflicts on the last successful (`error === undefined`) insert — surfaced alongside `inserted` so "0 inserted, 200 conflicts" never reads as "200 inserted". */
     const [conflicts, setConflicts] = useState<number>(0);
@@ -220,7 +223,7 @@ const GenerateRowsDialog = ({ columns, fkPools, onClose, onInsertRows, table }: 
                 <button
                     className={BTN_DESTRUCTIVE}
                     data-testid="gen-rows-generate"
-                    disabled={inserting || blockedFkColumns.length > 0}
+                    disabled={inserting || loadError !== undefined || blockedFkColumns.length > 0}
                     onClick={onGenerate}
                     type="button"
                 >

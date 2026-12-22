@@ -6,7 +6,7 @@ import { encodeWire } from "@lunora/wire";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { useState } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import type { DataBrowserProps } from "../../../src/features/data/data-browser";
 import { DataBrowser } from "../../../src/features/data/data-browser";
@@ -1399,6 +1399,80 @@ describe("dataBrowser — editable", () => {
         pressEnterOnText();
 
         expect(screen.getByTestId("db-cell-input-m1-text")).toBeDefined();
+    });
+
+    it("keeps the generate-rows dialog open to show what was inserted", async () => {
+        expect.assertions(1);
+
+        const mock = createMockClient({
+            query: (reference): unknown => {
+                if (reference === ADMIN_FUNCTIONS.listTables) {
+                    return TABLES;
+                }
+
+                if (reference === ADMIN_FUNCTIONS.describeTable) {
+                    return { columns: [{ name: "text", optional: false, type: "string" }] };
+                }
+
+                if (reference === ADMIN_FUNCTIONS.importShard) {
+                    return { conflicts: 4, errors: [], inserted: { messages: 6 } };
+                }
+
+                return { columns: ["__id__", "text"], rows: MESSAGE_ROWS, total: MESSAGE_ROWS.length };
+            },
+        });
+
+        onTestFinished(() => {
+            vi.unstubAllGlobals();
+        });
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(async () => Response.json({ ok: true, rows: [{ text: "seeded" }] })),
+        );
+
+        render(
+            <LunoraProvider client={mock.asClient}>
+                <DataBrowser canGenerateRows editable tableParam="messages" />
+            </LunoraProvider>,
+        );
+
+        fireEvent.click(await screen.findByTestId("db-generate-rows"));
+        fireEvent.click(await screen.findByTestId("gen-rows-generate"));
+
+        const success = await screen.findByTestId("gen-rows-success");
+
+        expect(success.textContent).toBe("Inserted 6 of 10 rows — 4 skipped as id conflicts.");
+    });
+
+    it("shows why the generate-rows dialog could not load the table's columns", async () => {
+        expect.assertions(2);
+
+        const mock = createMockClient({
+            query: (reference): unknown => {
+                if (reference === ADMIN_FUNCTIONS.listTables) {
+                    return TABLES;
+                }
+
+                if (reference === ADMIN_FUNCTIONS.describeTable) {
+                    throw new Error("describe failed");
+                }
+
+                return { columns: ["__id__", "text"], rows: MESSAGE_ROWS, total: MESSAGE_ROWS.length };
+            },
+        });
+
+        render(
+            <LunoraProvider client={mock.asClient}>
+                <DataBrowser canGenerateRows editable tableParam="messages" />
+            </LunoraProvider>,
+        );
+
+        fireEvent.click(await screen.findByTestId("db-generate-rows"));
+
+        const error = await screen.findByTestId("gen-rows-error");
+
+        expect(error.textContent).toBe("describe failed");
+        expect(screen.getByTestId<HTMLButtonElement>("gen-rows-generate").disabled).toBe(true);
     });
 
     it("drops each row from the staged buffer as its own patch lands, so a mid-batch failure leaves only the unwritten ones", async () => {
