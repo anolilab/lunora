@@ -1603,6 +1603,55 @@ describe.each(STORES)("createNodeWorkflowHost — $name", ({ make: freshStore })
         expect(refunds).toBe(1);
     });
 
+    it("lets a running step finish before it is compensated, and starts no step from it", async () => {
+        expect.hasAssertions();
+
+        const landed = Promise.withResolvers<undefined>();
+        const failed = Promise.withResolvers<undefined>();
+        const events: string[] = [];
+        const failing = defineWorkflow<Record<string, never>>({
+            handler: async (ctx) =>
+                Promise.all([
+                    ctx.step.do(
+                        "charge",
+                        async () => {
+                            await landed.promise;
+                            events.push("charged");
+
+                            return "charge-1";
+                        },
+                        {
+                            rollback: async ({ output }) => {
+                                events.push(`refund ${String(output)}`);
+                            },
+                        },
+                    ),
+                    ctx.step.do("notify", async () => {
+                        await landed.promise;
+                        // The instance has failed, so this never returns, and the unwind must not wait for it.
+                        await ctx.step.do("mail", async () => events.push("mailed"));
+                    }),
+                    ctx.step.do("reserve", async () => {
+                        failed.resolve(undefined);
+
+                        throw new Error("out of stock");
+                    }),
+                ]),
+        });
+
+        const host = createNodeWorkflowHost({ store: freshStore(), workflows: { failing } });
+        const creating = host.bindings.failing.create({});
+
+        await failed.promise;
+        await nextMacrotask();
+        landed.resolve(undefined);
+
+        const instance = await creating;
+
+        await expect(instance.status()).resolves.toMatchObject({ error: { message: "out of stock" }, status: "errored" });
+        expect(events).toStrictEqual(["charged", "refund charge-1"]);
+    });
+
     it("does not retry a step after the instance failed and was compensated", async () => {
         expect.hasAssertions();
 

@@ -347,13 +347,13 @@ const retryWaitMs = async (
     return backoffMs(baseDelay, config.retries?.backoff, attempt);
 };
 
-/** One registered `rollback`. Registered when its step starts, so it covers a step that failed or never finished. */
+/** One registered `rollback`. Registered when its step starts, so it covers a step that failed or could not finish. */
 interface Compensation {
     /** The latest attempt's context. */
     context: WorkflowStepContextLike;
     handler: WorkflowRollbackHandlerLike;
     name: string;
-    /** What the step returned, or `undefined` when it failed or had not finished — as on Cloudflare. */
+    /** What the step returned, or `undefined` when it failed or could not finish. */
     output: unknown;
 }
 
@@ -432,7 +432,8 @@ const mapStatus = (status: RunStatus): WorkflowInstanceStatus => {
  * a crash mid-backoff restarts the step at attempt 1 instead of resuming the
  * countdown — at-least-once either way — and it is capped at {@link MAX_TIMER_MS}.
  * - Rollbacks: they run when the body fails, not when a step does, so a step
- * failure the body handles compensates nothing. The list is per activation; the
+ * failure the body handles compensates nothing. Steps still running then finish
+ * first: undoing a write that has not landed yet undoes nothing. The list is per activation; the
  * engine re-executes the body from the top on every activation, so a `step.do`
  * whose result is memoized registers its rollback again. Compensations are plain
  * calls, not durable steps — a crash *during* the unwind leaves it half-done, and
@@ -483,6 +484,8 @@ const runActivation = async (context: RunContext, body: (step: WorkflowStepLike)
     const currentScope = (): CallScope => caller.getStore() ?? bodyScope;
 
     let ended = false;
+    /** Resolves when `ended` is set, so that a step does not sit out a backoff nobody will act on. */
+    const activationEnded = Promise.withResolvers<undefined>();
 
     /** Whether an abandoned branch is calling after the activation ended. A rollback handler may still use steps. */
     const isAbandoned = (): boolean => ended && !currentScope().inRollback;
@@ -506,10 +509,24 @@ const runActivation = async (context: RunContext, body: (step: WorkflowStepLike)
         return scope.engineId === undefined ? local : `${scope.engineId}${REPEAT_SEPARATOR}>${local}`;
     };
 
+    /** For a call that never returns to its step: the step cannot settle in this activation, nor can the steps around it. */
+    const releaseSteps = (scope: CallScope): void => {
+        for (let { step } = scope; step !== undefined; step = step.calledFrom.step) {
+            step.release();
+        }
+    };
+
+    /** Leaves an abandoned call pending. */
+    const abandon = async <T>(): Promise<T> => {
+        releaseSteps(currentScope());
+
+        return never();
+    };
+
     /** Make an engine call that may suspend the run, keeping the suspension away from the body. */
     const suspendable = async <T>(call: () => Promise<T>): Promise<T> => {
         if (isAbandoned()) {
-            return never();
+            return abandon();
         }
 
         try {
@@ -522,11 +539,7 @@ const runActivation = async (context: RunContext, body: (step: WorkflowStepLike)
                 throw error;
             }
 
-            // A callback that sleeps cannot settle in this activation, nor can the steps around it.
-            for (let { step } = scope; step !== undefined; step = step.calledFrom.step) {
-                step.release();
-            }
-
+            releaseSteps(scope);
             suspension.resolve(error);
 
             return never();
@@ -552,7 +565,7 @@ const runActivation = async (context: RunContext, body: (step: WorkflowStepLike)
             maybeRollback?: WorkflowStepRollbackOptionsLike,
         ) => {
             if (isAbandoned()) {
-                return never();
+                return abandon();
             }
 
             const hasConfig = typeof configOrCallback !== "function";
@@ -624,15 +637,18 @@ const runActivation = async (context: RunContext, body: (step: WorkflowStepLike)
                             throw error;
                         }
 
+                        const backoff = async (): Promise<void> => {
+                            const wait = await retryWaitMs(config, baseDelay, attempt, attemptContext, error);
+
+                            if (wait > 0) {
+                                await delay(wait);
+                            }
+                        };
+
                         // eslint-disable-next-line no-await-in-loop -- see above
-                        const wait = await retryWaitMs(config, baseDelay, attempt, attemptContext, error);
+                        await Promise.race([backoff(), activationEnded.promise]);
 
-                        if (wait > 0) {
-                            // eslint-disable-next-line no-await-in-loop -- see above
-                            await delay(wait);
-                        }
-
-                        // The instance failed during the backoff and has been compensated; another attempt would redo what was undone.
+                        // The instance failed during the backoff and is being compensated; another attempt would redo what is undone.
                         if (isAbandoned()) {
                             throw error;
                         }
@@ -718,6 +734,7 @@ const runActivation = async (context: RunContext, body: (step: WorkflowStepLike)
         (await Promise.race([outcome, suspension.promise.then(() => undefined)])) ?? (await Promise.race([outcome, stepsSettled().then(() => undefined)]));
 
     ended = true;
+    activationEnded.resolve(undefined);
 
     if (settled === undefined) {
         throw await suspension.promise;
@@ -726,6 +743,8 @@ const runActivation = async (context: RunContext, body: (step: WorkflowStepLike)
     if (settled.ok) {
         return settled.output;
     }
+
+    await stepsSettled();
 
     // An id that starts with the separator is one no name in the body can produce.
     await caller.run(createScope({ engineId: `${REPEAT_SEPARATOR}rollback`, inRollback: true }), async () => compensate(compensations, settled.error));

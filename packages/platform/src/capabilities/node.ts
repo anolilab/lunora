@@ -159,7 +159,7 @@ const NODE_CAPABILITIES: PlatformCapabilities = {
         },
         workflowRollback: {
             level: "emulated",
-            note: "createNodeWorkflowHost runs the registered rollbacks in reverse declaration order when the instance fails, as Cloudflare does: a step failure the body catches compensates nothing, and a step that failed or had not finished is included with `output` undefined. The compensations are plain calls, not durable steps — a crash during the unwind leaves it half-done — and rollbackConfig is ignored",
+            note: "createNodeWorkflowHost lets running steps finish when the instance fails, then runs the registered rollbacks in reverse declaration order, as Cloudflare does: a step failure the body catches compensates nothing, and a step that failed or could not finish is included with `output` undefined. The compensations are plain calls, not durable steps — a crash during the unwind leaves it half-done — and rollbackConfig is ignored",
         },
         workflows: {
             level: "emulated",
