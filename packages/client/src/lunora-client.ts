@@ -9472,6 +9472,9 @@ class LunoraClient {
                     // eslint-disable-next-line unicorn/no-null -- `null` is "known to have no claims"
                     this.ownClaimsValue = null;
                     this.releaseHeldFrames();
+                } else {
+                    // A refusal the worker answered as a JSON error envelope is as unanswered as a request that never landed.
+                    this.scheduleOwnClaimsRetry();
                 }
 
                 return undefined;

@@ -1348,6 +1348,35 @@ describe("a follower tab and a change of its claims", () => {
         client.close();
     });
 
+    it("retries a claims request the server refused with a JSON error, and then replays the held frame", async () => {
+        expect.assertions(3);
+
+        let refused = false;
+        const { claimsCalls, client, internals } = build(async () => {
+            if (!refused) {
+                refused = true;
+
+                return Response.json({ error: { code: "INTERNAL", message: "try again" } }, { status: 503 });
+            }
+
+            return jsonResponse({ claims: "fp-mine" });
+        });
+        const retry = vi.fn<() => void>();
+
+        client.setAuthToken("token-1", "user-1");
+        internals.followerClaims("k", retry);
+        await settle();
+
+        expect(retry).not.toHaveBeenCalled();
+
+        await vi.advanceTimersByTimeAsync(500);
+
+        expect(claimsCalls()).toHaveLength(2);
+        expect(retry).toHaveBeenCalledTimes(1);
+
+        client.close();
+    });
+
     it("retries a failed claims request while frames wait, with a growing delay, and stops at close", async () => {
         expect.assertions(4);
 
