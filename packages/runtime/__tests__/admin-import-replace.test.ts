@@ -470,6 +470,21 @@ describe("admin import — single-request replace", () => {
         await expect(texts("c1")).resolves.toStrictEqual({ m1: "edited since", m2: "created since" });
     });
 
+    it("offers no session to commit when the commit never began and its staging could not be dropped", async () => {
+        expect.assertions(3);
+
+        await seed();
+
+        cluster.hooks.refuse = (_key, functionPath, args) =>
+            functionPath.endsWith(":importAbort") || (functionPath.endsWith(":importManifest") && args["state"] === "committing");
+
+        const response = await postImport(workerWith(), "?mode=replace&tables=messages", [message("m1", "c1", "as snapshotted")]);
+
+        expect(response.ok).toBe(false);
+        await expect(response.json()).resolves.not.toHaveProperty("session");
+        await expect(texts("c1")).resolves.toStrictEqual({ m1: "edited since", m2: "created since" });
+    });
+
     it("writes nothing when a line is refused before the fan-out", async () => {
         expect.assertions(3);
 

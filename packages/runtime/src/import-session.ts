@@ -792,13 +792,16 @@ const replaceImport = async (
     try {
         outcome = await commitImport(context, session);
     } catch (error) {
-        // A session that aborts had not begun committing. One that does not may hold replaced data.
-        const untouched = await abortImport(context, session).then(
+        // Only a session that began committing holds replaced data and can be committed again. One whose state cannot be
+        // read might, so it is reported as one that did.
+        const began = await readManifest(context, session).then(
+            (manifest) => manifest?.state === "committing" || manifest?.state === "committed",
             () => true,
-            () => false,
         );
 
-        if (untouched) {
+        if (!began) {
+            await abortImport(context, session).catch(() => undefined);
+
             throw error;
         }
 
