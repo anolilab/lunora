@@ -1,5 +1,5 @@
 import { LunoraProvider } from "@lunora/react";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -8,6 +8,7 @@ import { SqlEditorPanel } from "../../../src/features/sql/sql-editor-panel";
 import type { SqlConsoleResult } from "../../../src/lib/admin";
 import { ADMIN_FUNCTIONS } from "../../../src/lib/admin";
 import { loadRecentShards } from "../../../src/lib/shard-history";
+import drainMicrotasks from "../../drain-microtasks";
 import type { MockClientHooks } from "../../mock-client";
 import { createMockClient } from "../../mock-client";
 
@@ -934,6 +935,47 @@ describe("sqlEditorPanel", () => {
         expect(screen.queryByTestId("sql-result")).toBeNull();
         expect(screen.queryByTestId("sql-count")).toBeNull();
         expect(screen.getByTestId("sql-empty")).toBeDefined();
+        expect(screen.getByTestId<HTMLButtonElement>("sql-run").disabled).toBe(false);
+    });
+
+    it("keeps the newest run's result when an older run on the same tab finishes last", async () => {
+        expect.assertions(3);
+
+        const pending = new Map<string, (value: SqlConsoleResult) => void>();
+        const mock = createMockClient({
+            query: (reference, args): unknown => {
+                if (reference === ADMIN_FUNCTIONS.runSql) {
+                    return new Promise<SqlConsoleResult>((resolve) => {
+                        pending.set((args as { sql: string }).sql, resolve);
+                    });
+                }
+
+                return { columns: [], rowCount: 0, rows: [], truncated: false };
+            },
+        });
+        const answer = async (sql: string, name: string): Promise<void> => {
+            await act(async () => {
+                pending.get(sql)?.({ columns: ["name"], rowCount: 1, rows: [{ name }], truncated: false });
+                await drainMicrotasks();
+            });
+        };
+
+        render(renderPanel(mock));
+
+        fireEvent.change(screen.getByTestId("sql-input"), { target: { value: "SELECT 'old'" } });
+        fireEvent.click(screen.getByTestId("sql-run"));
+
+        // The shortcut is not disabled by a run in flight, so a second one can start.
+        fireEvent.change(screen.getByTestId("sql-input"), { target: { value: "SELECT 'new'" } });
+        fireEvent.keyDown(screen.getByTestId("sql-input"), { ctrlKey: true, key: "Enter" });
+
+        await answer("SELECT 'new'", "new-row");
+
+        expect(screen.getByTestId("sql-result").textContent).toContain("new-row");
+
+        await answer("SELECT 'old'", "old-row");
+
+        expect(screen.getByTestId("sql-result").textContent).toContain("new-row");
         expect(screen.getByTestId<HTMLButtonElement>("sql-run").disabled).toBe(false);
     });
 });

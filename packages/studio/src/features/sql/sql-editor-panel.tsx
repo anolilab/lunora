@@ -46,22 +46,28 @@ const seedTab = (): SqlTab => makeTab(TEMPLATES[0]?.sql ?? "");
 const defaultNow = (): number => performance.now();
 
 /**
- * Per-tab run generations. Replacing a tab's draft advances its generation, and a run
- * lands its output only if the generation it started under is still current — else
- * the tab would show the replaced query's result under the new draft.
+ * Per-tab run generations. Replacing a tab's draft or starting another run advances
+ * its generation, and a run lands its output only if the generation it started under is
+ * still current — else the tab would show an older query's result.
  */
 const useRunGenerations = (): { readonly advance: (tabId: string) => void; readonly begin: (tabId: string) => () => boolean } => {
     const generations = useRef(new Map<string, number>());
 
-    return {
-        advance: (tabId) => {
-            generations.current.set(tabId, (generations.current.get(tabId) ?? 0) + 1);
-        },
-        // The check is true only while no load has superseded the run it was taken for.
-        begin: (tabId) => {
-            const generation = generations.current.get(tabId) ?? 0;
+    const advance = (tabId: string): number => {
+        const next = (generations.current.get(tabId) ?? 0) + 1;
 
-            return () => (generations.current.get(tabId) ?? 0) === generation;
+        generations.current.set(tabId, next);
+
+        return next;
+    };
+
+    return {
+        advance,
+        // The check is true only while no load or later run has superseded the run it was taken for.
+        begin: (tabId) => {
+            const generation = advance(tabId);
+
+            return () => generations.current.get(tabId) === generation;
         },
     };
 };
@@ -330,7 +336,7 @@ export const SqlEditorPanel = ({ initialShardKey, now = defaultNow }: SqlEditorP
 
         recordShard(shardScope, shardKey);
 
-        // The draft was replaced while this ran: its output must not land in the tab.
+        // The draft was replaced, or run again, while this ran: its output must not land in the tab.
         if (!stillCurrent()) {
             return;
         }
