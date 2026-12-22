@@ -1,3 +1,7 @@
+## @lunora/workflow [1.0.0-alpha.118](https://github.com/anolilab/lunora/compare/@lunora/workflow@1.0.0-alpha.117...@lunora/workflow@1.0.0-alpha.118) (2026-12-22)
+
+- fix(platform-node)!: make workflows wake, time out and roll back as on Cloudflare (#2071)
+
 ## @lunora/workflow [1.0.0-alpha.117](https://github.com/anolilab/lunora/compare/@lunora/workflow@1.0.0-alpha.116...@lunora/workflow@1.0.0-alpha.117) (2026-12-22)
 
 - release every package

@@ -1,3 +1,8 @@
+## @lunora/hyperdrive [1.0.0-alpha.241](https://github.com/anolilab/lunora/compare/@lunora/hyperdrive@1.0.0-alpha.240...@lunora/hyperdrive@1.0.0-alpha.241) (2026-12-22)
+
+- fix(sql-store): let isolates that start together on postgres all come up (#2105)
+- fix(sql-store)!: make tables with a min or max index writable on postgres and mysql (#2102)
+
 ## @lunora/hyperdrive [1.0.0-alpha.240](https://github.com/anolilab/lunora/compare/@lunora/hyperdrive@1.0.0-alpha.239...@lunora/hyperdrive@1.0.0-alpha.240) (2026-12-22)
 
 - fix(hyperdrive): return every requested match from pgvector above topK 40 (#2090)

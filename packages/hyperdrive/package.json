@@ -1,6 +1,6 @@
 {
     "name": "@lunora/hyperdrive",
-    "version": "1.0.0-alpha.240",
+    "version": "1.0.0-alpha.241",
     "description": "Bring-your-own Postgres/MySQL for Lunora via Cloudflare Hyperdrive: a driver-agnostic, action-only ctx.sql",
     "keywords": [
         "cloudflare",
@@ -63,9 +63,9 @@
     },
     "dependencies": {
         "@lunora/errors": ">=1.0.0-alpha.51 <2.0.0-0",
-        "@lunora/platform": "^1.0.0-alpha.98",
-        "@lunora/shard-engine": "^1.0.0-alpha.250",
-        "@lunora/sql-store": "^1.0.0-alpha.270",
+        "@lunora/platform": "^1.0.0-alpha.99",
+        "@lunora/shard-engine": "^1.0.0-alpha.251",
+        "@lunora/sql-store": "^1.0.0-alpha.271",
         "drizzle-orm": "catalog:drizzle"
     },
     "devDependencies": {

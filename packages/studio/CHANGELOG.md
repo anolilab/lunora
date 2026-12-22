@@ -1,3 +1,10 @@
+## @lunora/studio [1.0.0-alpha.412](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.411...@lunora/studio@1.0.0-alpha.412) (2026-12-22)
+
+- fix(studio): never report a healthy or empty state that was not read (#2110)
+- fix(studio): stop the data grid and its panels from changing the wrong thing (#2107)
+- fix(auth): keep guards and the audit log correct for large organizations and redirects (#2103)
+- build(deps)!: update dependencies and fix all audit findings (#2113)
+
 ## @lunora/studio [1.0.0-alpha.411](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.410...@lunora/studio@1.0.0-alpha.411) (2026-12-22)
 
 - release every package

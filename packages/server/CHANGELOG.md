@@ -1,3 +1,7 @@
+## @lunora/server [1.0.0-alpha.324](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.323...@lunora/server@1.0.0-alpha.324) (2026-12-22)
+
+- build(deps)!: update dependencies and fix all audit findings (#2113)
+
 ## @lunora/server [1.0.0-alpha.323](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.322...@lunora/server@1.0.0-alpha.323) (2026-12-22)
 
 - fix(server): close two gaps in the rls and mask guards (#2074)

@@ -1,6 +1,6 @@
 {
     "name": "@lunora/runtime",
-    "version": "1.0.0-alpha.331",
+    "version": "1.0.0-alpha.332",
     "description": "Lunora Worker runtime: the RPC router, shard resolver, and query coordinator",
     "keywords": [
         "cloudflare",
@@ -59,10 +59,10 @@
         "fallow:health": "fallow health --score"
     },
     "dependencies": {
-        "@lunora/bindings": "^1.0.0-alpha.157",
+        "@lunora/bindings": "^1.0.0-alpha.158",
         "@lunora/errors": ">=1.0.0-alpha.99 <2.0.0-0",
-        "@lunora/observability": "^1.0.0-alpha.218",
-        "@lunora/platform": "^1.0.0-alpha.98",
+        "@lunora/observability": "^1.0.0-alpha.219",
+        "@lunora/platform": "^1.0.0-alpha.99",
         "@lunora/wire": "^1.0.0-alpha.10",
         "@noble/hashes": "catalog:storage"
     },
@@ -70,9 +70,9 @@
         "@cloudflare/vitest-plugin": "catalog:cloudflare",
         "@cloudflare/workers-types": "catalog:cloudflare",
         "@codspeed/vitest-plugin": "catalog:test",
-        "@lunora/do": "^1.0.0-alpha.343",
-        "@lunora/shard-engine": "^1.0.0-alpha.250",
-        "@lunora/workflow": "^1.0.0-alpha.117",
+        "@lunora/do": "^1.0.0-alpha.344",
+        "@lunora/shard-engine": "^1.0.0-alpha.251",
+        "@lunora/workflow": "^1.0.0-alpha.118",
         "@types/node": "catalog:types",
         "@visulima/packem": "catalog:build",
         "@vitest/coverage-v8": "catalog:test",

@@ -1,3 +1,7 @@
+## @lunora/auth [1.0.0-alpha.299](https://github.com/anolilab/lunora/compare/@lunora/auth@1.0.0-alpha.298...@lunora/auth@1.0.0-alpha.299) (2026-12-22)
+
+- fix(auth): keep guards and the audit log correct for large organizations and redirects (#2103)
+
 ## @lunora/auth [1.0.0-alpha.298](https://github.com/anolilab/lunora/compare/@lunora/auth@1.0.0-alpha.297...@lunora/auth@1.0.0-alpha.298) (2026-12-22)
 
 - release every package

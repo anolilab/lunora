@@ -1,3 +1,7 @@
+## @lunora/bindings [1.0.0-alpha.158](https://github.com/anolilab/lunora/compare/@lunora/bindings@1.0.0-alpha.157...@lunora/bindings@1.0.0-alpha.158) (2026-12-22)
+
+- fix(saas-ui,bindings)!: show the base plan as current and stop emitting invalid image URLs (#2093)
+
 ## @lunora/bindings [1.0.0-alpha.157](https://github.com/anolilab/lunora/compare/@lunora/bindings@1.0.0-alpha.156...@lunora/bindings@1.0.0-alpha.157) (2026-12-22)
 
 - release every package

@@ -1,3 +1,7 @@
+## @lunora/agent [1.0.0-alpha.296](https://github.com/anolilab/lunora/compare/@lunora/agent@1.0.0-alpha.295...@lunora/agent@1.0.0-alpha.296) (2026-12-22)
+
+- build(deps)!: update dependencies and fix all audit findings (#2113)
+
 ## @lunora/agent [1.0.0-alpha.295](https://github.com/anolilab/lunora/compare/@lunora/agent@1.0.0-alpha.294...@lunora/agent@1.0.0-alpha.295) (2026-12-22)
 
 - fix(agent): allow system messages in model calls (#2075)

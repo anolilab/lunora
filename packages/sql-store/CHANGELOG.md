@@ -1,3 +1,8 @@
+## @lunora/sql-store [1.0.0-alpha.271](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.270...@lunora/sql-store@1.0.0-alpha.271) (2026-12-22)
+
+- fix(sql-store): let isolates that start together on postgres all come up (#2105)
+- fix(sql-store)!: make tables with a min or max index writable on postgres and mysql (#2102)
+
 ## @lunora/sql-store [1.0.0-alpha.270](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.269...@lunora/sql-store@1.0.0-alpha.270) (2026-12-22)
 
 - fix(shard-engine,do): erase replayed deletes and keep ttl sweeps moving (#2072)

@@ -1,3 +1,8 @@
+## @lunora/cli [1.0.0-alpha.563](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.562...@lunora/cli@1.0.0-alpha.563) (2026-12-22)
+
+- build(deps)!: update dependencies and fix all audit findings (#2113)
+- fix(seed)!: seed tables with bigint, bytes, geo and unique boolean columns (#2080)
+
 ## @lunora/cli [1.0.0-alpha.562](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.561...@lunora/cli@1.0.0-alpha.562) (2026-12-22)
 
 - fix(cli)!: honour the plugin's schemaDir in every command (#2091)

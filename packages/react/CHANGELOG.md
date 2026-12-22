@@ -1,3 +1,9 @@
+## @lunora/react [1.0.0-alpha.326](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.325...@lunora/react@1.0.0-alpha.326) (2026-12-22)
+
+- fix(react,vue,solid,svelte,angular): close error and paging gaps between adapters (#2094)
+- build(deps)!: update dependencies and fix all audit findings (#2113)
+- fix(client): show live data again after an error clears (#2100)
+
 ## @lunora/react [1.0.0-alpha.325](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.324...@lunora/react@1.0.0-alpha.325) (2026-12-22)
 
 - perf(shard-engine,react): load _count concurrently, keep moved rows in hooks (#2104)

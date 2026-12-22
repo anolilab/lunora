@@ -1,3 +1,7 @@
+## @lunora/platform [1.0.0-alpha.99](https://github.com/anolilab/lunora/compare/@lunora/platform@1.0.0-alpha.98...@lunora/platform@1.0.0-alpha.99) (2026-12-22)
+
+- fix(platform-node)!: make workflows wake, time out and roll back as on Cloudflare (#2071)
+
 ## @lunora/platform [1.0.0-alpha.98](https://github.com/anolilab/lunora/compare/@lunora/platform@1.0.0-alpha.97...@lunora/platform@1.0.0-alpha.98) (2026-12-22)
 
 - fix(shard-engine,do): erase replayed deletes and keep ttl sweeps moving (#2072)

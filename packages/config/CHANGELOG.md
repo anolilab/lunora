@@ -1,3 +1,9 @@
+## @lunora/config [1.0.0-alpha.508](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.507...@lunora/config@1.0.0-alpha.508) (2026-12-22)
+
+- build(deps)!: update dependencies and fix all audit findings (#2113)
+- fix(config): apply defineContainer edits to an existing wrangler config (#2081)
+- fix(seed)!: seed tables with bigint, bytes, geo and unique boolean columns (#2080)
+
 ## @lunora/config [1.0.0-alpha.507](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.506...@lunora/config@1.0.0-alpha.507) (2026-12-22)
 
 - fix(cli)!: honour the plugin's schemaDir in every command (#2091)

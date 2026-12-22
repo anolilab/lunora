@@ -1,3 +1,7 @@
+## @lunora/ai [1.0.0-alpha.170](https://github.com/anolilab/lunora/compare/@lunora/ai@1.0.0-alpha.169...@lunora/ai@1.0.0-alpha.170) (2026-12-22)
+
+- build(deps)!: update dependencies and fix all audit findings (#2113)
+
 ## @lunora/ai [1.0.0-alpha.169](https://github.com/anolilab/lunora/compare/@lunora/ai@1.0.0-alpha.168...@lunora/ai@1.0.0-alpha.169) (2026-12-22)
 
 - release every package

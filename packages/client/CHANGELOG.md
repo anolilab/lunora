@@ -1,3 +1,8 @@
+## @lunora/client [1.0.0-alpha.344](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.343...@lunora/client@1.0.0-alpha.344) (2026-12-22)
+
+- build(deps)!: update dependencies and fix all audit findings (#2113)
+- fix(client): show live data again after an error clears (#2100)
+
 ## @lunora/client [1.0.0-alpha.343](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.342...@lunora/client@1.0.0-alpha.343) (2026-12-22)
 
 - perf(client): stop a full snapshot paying twice for row sharing (#2085)

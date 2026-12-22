@@ -1,3 +1,7 @@
+## @lunora/shard-engine [1.0.0-alpha.251](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.250...@lunora/shard-engine@1.0.0-alpha.251) (2026-12-22)
+
+- fix(sql-store)!: make tables with a min or max index writable on postgres and mysql (#2102)
+
 ## @lunora/shard-engine [1.0.0-alpha.250](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.249...@lunora/shard-engine@1.0.0-alpha.250) (2026-12-22)
 
 - fix(shard-engine,do): erase replayed deletes and keep ttl sweeps moving (#2072)

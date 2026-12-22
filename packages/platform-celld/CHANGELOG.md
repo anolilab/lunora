@@ -1,3 +1,7 @@
+## @lunora/platform-celld [1.0.0-alpha.49](https://github.com/anolilab/lunora/compare/@lunora/platform-celld@1.0.0-alpha.48...@lunora/platform-celld@1.0.0-alpha.49) (2026-12-22)
+
+- build(deps)!: update dependencies and fix all audit findings (#2113)
+
 ## @lunora/platform-celld [1.0.0-alpha.48](https://github.com/anolilab/lunora/compare/@lunora/platform-celld@1.0.0-alpha.47...@lunora/platform-celld@1.0.0-alpha.48) (2026-12-22)
 
 - release every package

@@ -1,3 +1,7 @@
+## @lunora/mail [1.0.0-alpha.147](https://github.com/anolilab/lunora/compare/@lunora/mail@1.0.0-alpha.146...@lunora/mail@1.0.0-alpha.147) (2026-12-22)
+
+- build(deps)!: update dependencies and fix all audit findings (#2113)
+
 ## @lunora/mail [1.0.0-alpha.146](https://github.com/anolilab/lunora/compare/@lunora/mail@1.0.0-alpha.145...@lunora/mail@1.0.0-alpha.146) (2026-12-22)
 
 - release every package

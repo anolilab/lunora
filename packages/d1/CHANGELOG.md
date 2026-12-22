@@ -1,3 +1,7 @@
+## @lunora/d1 [1.0.0-alpha.252](https://github.com/anolilab/lunora/compare/@lunora/d1@1.0.0-alpha.251...@lunora/d1@1.0.0-alpha.252) (2026-12-22)
+
+- fix(sql-store)!: make tables with a min or max index writable on postgres and mysql (#2102)
+
 ## @lunora/d1 [1.0.0-alpha.251](https://github.com/anolilab/lunora/compare/@lunora/d1@1.0.0-alpha.250...@lunora/d1@1.0.0-alpha.251) (2026-12-22)
 
 - fix: close the review findings left open on service identity and named databases (#2079)

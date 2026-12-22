@@ -1,3 +1,9 @@
+## @lunora/runtime [1.0.0-alpha.332](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.331...@lunora/runtime@1.0.0-alpha.332) (2026-12-22)
+
+- fix(auth): keep guards and the audit log correct for large organizations and redirects (#2103)
+- fix(runtime): return real data from queries that fan out over shards (#2097)
+- fix(runtime): fail a connector sync the shard can never serve (#2095)
+
 ## @lunora/runtime [1.0.0-alpha.331](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.330...@lunora/runtime@1.0.0-alpha.331) (2026-12-22)
 
 - fix(runtime)!: keep the CDC epoch in the export tap cursor (#2083)

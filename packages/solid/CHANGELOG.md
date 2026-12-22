@@ -1,3 +1,8 @@
+## @lunora/solid [1.0.0-alpha.308](https://github.com/anolilab/lunora/compare/@lunora/solid@1.0.0-alpha.307...@lunora/solid@1.0.0-alpha.308) (2026-12-22)
+
+- fix(react,vue,solid,svelte,angular): close error and paging gaps between adapters (#2094)
+- fix(client): show live data again after an error clears (#2100)
+
 ## @lunora/solid [1.0.0-alpha.307](https://github.com/anolilab/lunora/compare/@lunora/solid@1.0.0-alpha.306...@lunora/solid@1.0.0-alpha.307) (2026-12-22)
 
 - release every package

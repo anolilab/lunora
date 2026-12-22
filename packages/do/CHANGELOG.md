@@ -1,3 +1,8 @@
+## @lunora/do [1.0.0-alpha.344](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.343...@lunora/do@1.0.0-alpha.344) (2026-12-22)
+
+- fix(do): file logs, spans and query metrics under the call that made them (#2112)
+- fix(do): stop a socket hook from making an action run twice (#2101)
+
 ## @lunora/do [1.0.0-alpha.343](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.342...@lunora/do@1.0.0-alpha.343) (2026-12-22)
 
 - fix(shard-engine,do): erase replayed deletes and keep ttl sweeps moving (#2072)

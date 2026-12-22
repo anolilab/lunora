@@ -1,3 +1,7 @@
+## @lunora/observability [1.0.0-alpha.219](https://github.com/anolilab/lunora/compare/@lunora/observability@1.0.0-alpha.218...@lunora/observability@1.0.0-alpha.219) (2026-12-22)
+
+- fix(do): file logs, spans and query metrics under the call that made them (#2112)
+
 ## @lunora/observability [1.0.0-alpha.218](https://github.com/anolilab/lunora/compare/@lunora/observability@1.0.0-alpha.217...@lunora/observability@1.0.0-alpha.218) (2026-12-22)
 
 - release every package

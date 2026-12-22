@@ -1,3 +1,11 @@
+## @lunora/codegen [1.0.0-alpha.499](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.498...@lunora/codegen@1.0.0-alpha.499) (2026-12-22)
+
+- fix(do): file logs, spans and query metrics under the call that made them (#2112)
+- fix(codegen): generate SDK types that match the function they belong to (#2111)
+- fix(sql-store)!: make tables with a min or max index writable on postgres and mysql (#2102)
+- build(deps)!: update dependencies and fix all audit findings (#2113)
+- fix(seed)!: seed tables with bigint, bytes, geo and unique boolean columns (#2080)
+
 ## @lunora/codegen [1.0.0-alpha.498](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.497...@lunora/codegen@1.0.0-alpha.498) (2026-12-22)
 
 - fix(advisor): keep a prefix index that findMany or a relation load walks in order (#2116)

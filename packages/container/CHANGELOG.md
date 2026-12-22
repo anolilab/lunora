@@ -1,3 +1,7 @@
+## @lunora/container [1.0.0-alpha.119](https://github.com/anolilab/lunora/compare/@lunora/container@1.0.0-alpha.118...@lunora/container@1.0.0-alpha.119) (2026-12-22)
+
+- fix(config): apply defineContainer edits to an existing wrangler config (#2081)
+
 ## @lunora/container [1.0.0-alpha.118](https://github.com/anolilab/lunora/compare/@lunora/container@1.0.0-alpha.117...@lunora/container@1.0.0-alpha.118) (2026-12-22)
 
 - release every package
