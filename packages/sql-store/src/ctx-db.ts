@@ -88,6 +88,7 @@ import {
     globalDatabaseOf,
     hasTrigger,
     holdsGlobalRows,
+    isLiveForCompanion,
     isPushableWhere,
     matchesRankStaticWhere,
     matchesStaticWhere,
@@ -521,10 +522,9 @@ const mapGroupByRows = (definition: TableDefinitionLike, by: ReadonlyArray<strin
  * Whether none of the fields a rank index reads (partition / sort / static
  * `where`) differ between two row versions — the fast path that lets a patch of
  * an unrelated field skip the rank companion's DELETE+INSERT. Twin of
- * `@lunora/do`'s `rankIndexFieldsUnchanged` (replicated rather than imported —
- * it is a private helper there). This is also what keeps `restore()`'s forced
- * rank re-add correct: a marker-clearing patch touches no rank field, so the
- * patch-path sync skips and `restore()` performs the single re-INSERT.
+ * `@lunora/shard-engine`'s `rankIndexFieldsUnchanged` (replicated rather than
+ * imported — it is a private helper there). It does not cover the soft-delete
+ * marker, whose liveness the caller compares as well.
  */
 const rankIndexFieldsUnchanged = (index: RankIndexDefinitionLike, previous: Record<string, unknown>, next: Record<string, unknown>): boolean => {
     const fields = [...(index.partitionBy ?? []), ...index.sortBy.map((key) => key.field), ...(index.where ? Object.keys(index.where) : [])];
@@ -1867,9 +1867,12 @@ const fencedInsertRows = (
  */
 const companionBackfillKey = (kind: "aggregate" | "rank", tableName: string, indexName: string): string => JSON.stringify([kind, tableName, indexName]);
 
-/** The definition a rebuild tallied under, so a writer built against a changed one rebuilds rather than trusting it. */
-const companionDefinition = (index: AggregateIndexDefinitionLike | RankIndexDefinitionLike): string =>
-    JSON.stringify(index, (_, value: unknown) => (typeof value === "bigint" ? `${String(value)}n` : value));
+/**
+ * The definition a rebuild tallied under, so a writer built against a changed one rebuilds rather than trusting it. A
+ * rank companion passes its table's soft-delete marker too, because a rebuild leaves out the rows it marks.
+ */
+const companionDefinition = (index: AggregateIndexDefinitionLike | RankIndexDefinitionLike, softField?: string): string =>
+    JSON.stringify([index, softField], (_, value: unknown) => (typeof value === "bigint" ? `${String(value)}n` : value));
 
 /**
  * The server `in` renderer, with one change for path values. Their items are SQL fragments (see
@@ -2901,8 +2904,11 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             await queryBatch(exec, dialect, fence.guardedInsertRows(insertColumns, batch));
         };
 
+        const softField = definition.softDeleteMode?.field;
+
         await forEachRowPaged(exec, dialect, definition, tableName, async (document) => {
-            if (index.where && !matchesRankStaticWhere(document, index.where)) {
+            // The rank readers do not filter on the marker, so a soft-deleted row must hold no entry.
+            if (!isLiveForCompanion(document, softField) || (index.where && !matchesRankStaticWhere(document, index.where))) {
                 return;
             }
 
@@ -2924,8 +2930,10 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
     };
 
     const ensureRankBackfilled = (tableName: string, index: RankIndexDefinitionLike): Promise<boolean> =>
-        backfillOnce(companionBackfillKey("rank", tableName, index.name), companionDefinition(index), (superseded) =>
-            rebuildRankCompanion(tableName, index, superseded),
+        backfillOnce(
+            companionBackfillKey("rank", tableName, index.name),
+            companionDefinition(index, schema.tables[tableName]?.softDeleteMode?.field),
+            (superseded) => rebuildRankCompanion(tableName, index, superseded),
         );
 
     /** Pre-write hook: rebuild rank companions once per scope. */
@@ -2963,26 +2971,21 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             return statements;
         }
 
-        // A soft-deleted `next` row must never (re-)enter the rank companion:
-        // `delete()`'s soft path drops the entry, and any later write into the
-        // still-deleted row (admin fix-up, `$onUpdateFn` stamp, `onSetNull`
-        // cascade) must not resurrect it into `rank()`/`rankPage()`. `restore()`
-        // clears the marker *before* re-adding, so its INSERT still runs.
-        /* eslint-disable @typescript-eslint/no-unnecessary-condition -- the schema type over-narrows softDeleteMode; this guard defends the real runtime shape */
-        const softField = definition?.softDeleteMode?.field;
-        const nextFieldValue = softField === undefined || next === undefined ? undefined : next[softField];
-        const nextSoftDeleted = nextFieldValue !== null && nextFieldValue !== undefined;
-        /* eslint-enable @typescript-eslint/no-unnecessary-condition */
+        const softField = definition.softDeleteMode?.field;
 
         for (const index of indexes) {
-            // Fast path: both images exist and no field THIS index reads
-            // (partition / sort / static `where`) changed — the companion entry
-            // is already correct, so skip the DELETE+INSERT pair entirely
-            // (mirrors the DO twin). Besides the write saving, this is what makes
-            // `restore()`'s forced re-add correct (a marker-clearing patch leaves
-            // every rank field unchanged, so the patch-path sync skips and the
-            // forced `restore()` INSERT is the sole re-add — no duplicate PK).
-            if (previous !== undefined && next !== undefined && rankIndexFieldsUnchanged(index, previous, next)) {
+            // Fast path: both images exist, and neither the soft-delete marker's
+            // liveness nor a field THIS index reads (partition / sort / static
+            // `where`) changed — the companion entry is already correct, so skip
+            // the DELETE+INSERT pair (mirrors the DO twin). Liveness is part of
+            // the test because a deleted row holds no entry: clearing the marker,
+            // by `restore()` or any other write, must insert one.
+            if (
+                previous !== undefined &&
+                next !== undefined &&
+                isLiveForCompanion(previous, softField) === isLiveForCompanion(next, softField) &&
+                rankIndexFieldsUnchanged(index, previous, next)
+            ) {
                 continue;
             }
 
@@ -2991,7 +2994,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             // immediately before this sync, so this reads its settled answer
             // rather than re-probing `sqlite_master`.
             // eslint-disable-next-line no-await-in-loop -- resolves from the memo, sequentially so DELETE/INSERT pairs don't interleave across indexes.
-            const exists = await settledBackfill(companionBackfillKey("rank", tableName, index.name), companionDefinition(index));
+            const exists = await settledBackfill(companionBackfillKey("rank", tableName, index.name), companionDefinition(index, softField));
 
             if (!exists) {
                 continue;
@@ -3003,7 +3006,8 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
                 statements.push(sql`DELETE FROM ${sql.identifier(rankTable)} WHERE ${sql.identifier("__id__")} = ${id}`);
             }
 
-            if (next && !nextSoftDeleted) {
+            // A write into a still-deleted row (admin fix-up, `$onUpdateFn` stamp, `onSetNull` cascade) must not bring its entry back.
+            if (next && isLiveForCompanion(next, softField)) {
                 if (index.where && !matchesRankStaticWhere(next, index.where)) {
                     continue;
                 }
@@ -5211,11 +5215,8 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
 
         async restore(table, id, restoreOptions) {
             const tableName = await resolveGlobalTable(table);
-            // Snapshot the raw row before the patch so we know whether it was
-            // actually soft-deleted (drives the rank re-add) and have its sort
-            // fields to rebuild the rank-companion entry. Read before the table
-            // check because a pinned table is not probed for the id, and an
-            // absent row reports as not found whatever its table.
+            // Read before the table check because a pinned table is not probed for the id, and an absent row reports as
+            // not found whatever its table.
             const snapshot = tableName === undefined ? undefined : await rawRow(tableName, id);
 
             if (!tableName || snapshot === undefined) {
@@ -5229,41 +5230,9 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
                 throw new LunoraError("INTERNAL", `ctx.db.restore: table "${tableName}" is not a .softDelete() table`);
             }
 
-            const wasDeleted = snapshot[field] !== null && snapshot[field] !== undefined;
-
+            // `patch` sees the marker change and re-adds the row's rank entry with the write.
             // eslint-disable-next-line unicorn/no-null -- clearing the soft-delete marker writes SQL NULL into the column
             await writer.patch(table, id, { [field]: null }, restoreOptions);
-
-            // Soft delete dropped this row's rank-companion entry; `patch`'s rank
-            // sync skips re-adding it (rank fields unchanged, so its fast path
-            // treats the entry as present), so force a pure INSERT
-            // (`previous=undefined`) — only when restoring an actually soft-deleted
-            // row, to avoid a duplicate on a no-op restore. Re-add the RESTORED
-            // image (marker cleared): `snapshot` predates the patch and still
-            // carries the marker, and `rankStatements`' soft-delete guard would skip a
-            // still-deleted `next`.
-            if (wasDeleted) {
-                const row = decodeRow(definition, snapshot);
-
-                if (row !== null) {
-                    // The row was written by the `patch` above; this only re-adds its rank entry.
-                    await writeWithCompanions(
-                        tableName,
-                        async () => await Promise.resolve(true),
-                        // eslint-disable-next-line unicorn/no-null -- the restored image clears the soft-delete marker, matching what `patch` persisted.
-                        async () => await rankStatements(tableName, id, undefined, { ...row, [field]: null }),
-                        id,
-                        [],
-                    ).catch((error: unknown) => {
-                        // The patch already committed, so a rolled-back re-add leaves the rank behind the row: rebuild it.
-                        if (exec.transaction !== undefined) {
-                            evictCompanionBackfills(tableName);
-                        }
-
-                        throw error;
-                    });
-                }
-            }
         },
 
         query(tableName) {

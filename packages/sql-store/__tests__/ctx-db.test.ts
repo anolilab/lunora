@@ -769,6 +769,110 @@ describe("createSqlCtxDb — soft-delete + rank companion", () => {
         await expect(writer.findFirst("notes", { where: { slug: "a" } })).resolves.toBeNull();
     });
 
+    const seedAB = async (writer: ReturnType<typeof makeSoftRankWriter>): Promise<string> => {
+        const id = await writer.insert("notes", { archived: false, body: "a", priority: 30, slug: "a" });
+
+        await writer.insert("notes", { archived: false, body: "b", priority: 20, slug: "b" });
+
+        return id;
+    };
+
+    const rankedSlugs = async (writer: ReturnType<typeof makeSoftRankWriter>): Promise<unknown[]> => {
+        const { page } = await writer.rankPage("notes", "byPriority", { take: 10 });
+
+        return page.map((row) => row.slug);
+    };
+
+    it("a rebuild leaves soft-deleted rows out, and restore() then adds the row back", async () => {
+        expect.assertions(4);
+
+        const first = makeSoftRankWriter();
+        const id = await seedAB(first);
+
+        await first.delete("notes", id);
+
+        // A second writer shares no rebuild state with the first, so its first rank read rebuilds the companion.
+        const second = makeSoftRankWriter();
+
+        await expect(rankedSlugs(second)).resolves.toStrictEqual(["b"]);
+
+        const live = await second.findFirst("notes", { where: { slug: "b" } });
+
+        await expect(second.rank("notes", "byPriority", { row: String(live?._id) })).resolves.toStrictEqual({ position: 1, total: 1 });
+        await expect(second.restore?.("notes", id)).resolves.toBeUndefined();
+        await expect(rankedSlugs(second)).resolves.toStrictEqual(["a", "b"]);
+    });
+
+    it("rebuilds for a writer whose schema has since turned soft delete on", async () => {
+        expect.assertions(2);
+
+        const provisionScope = {};
+        const writerFor = (softRank: SchemaLike) =>
+            createSqlCtxDb({ clock: () => 1, dialect: makeSqliteDialect(), exec: harness.exec, provisionScope, schema: softRank });
+        const hard = writerFor({ tables: { notes: { ...softRankSchema.tables["notes"]!, softDeleteMode: undefined } } });
+
+        await hard.insert("notes", { archived: false, body: "a", deletedAt: 1, priority: 30, slug: "a" });
+        await hard.insert("notes", { archived: false, body: "b", priority: 20, slug: "b" });
+
+        await expect(rankedSlugs(hard)).resolves.toStrictEqual(["a", "b"]);
+        await expect(rankedSlugs(writerFor(softRankSchema))).resolves.toStrictEqual(["b"]);
+    });
+
+    it("clearing the marker with patch() or replace() puts the row back in rank", async () => {
+        expect.assertions(3);
+
+        const writer = makeSoftRankWriter();
+        const id = await seedAB(writer);
+
+        await writer.delete("notes", id);
+        await writer.patch("notes", id, { deletedAt: null });
+
+        await expect(rankedSlugs(writer)).resolves.toStrictEqual(["a", "b"]);
+
+        await writer.delete("notes", id);
+
+        await expect(rankedSlugs(writer)).resolves.toStrictEqual(["b"]);
+
+        await writer.replace("notes", id, { archived: false, body: "a", priority: 30, slug: "a" });
+
+        await expect(rankedSlugs(writer)).resolves.toStrictEqual(["a", "b"]);
+    });
+
+    it("setting the marker with patch() takes the row out of rank", async () => {
+        expect.assertions(1);
+
+        const writer = makeSoftRankWriter();
+        const id = await seedAB(writer);
+
+        await writer.patch("notes", id, { deletedAt: 5 });
+
+        await expect(rankedSlugs(writer)).resolves.toStrictEqual(["b"]);
+    });
+
+    it("restore() ranks the row once, by the value an update hook gave its sort field", async () => {
+        expect.assertions(2);
+
+        const notes = softRankSchema.tables["notes"]!;
+        let stamp = 0;
+        const nextStamp = (): number => {
+            stamp += 1;
+
+            return stamp;
+        };
+        const writer = createSqlCtxDb({
+            clock: () => 1,
+            dialect: makeSqliteDialect(),
+            exec: harness.exec,
+            schema: { tables: { notes: { ...notes, shape: { ...notes.shape, priority: col("number", { onUpdateFn: nextStamp }) } } } },
+        });
+        const id = await seedAB(writer);
+
+        await writer.delete("notes", id);
+
+        await expect(writer.restore?.("notes", id)).resolves.toBeUndefined();
+        await expect(rankedSlugs(writer)).resolves.toStrictEqual(["b", "a"]);
+    });
+
     it("patching a rank field of a soft-deleted row does not resurrect it in rank (regression)", async () => {
         expect.assertions(1);
 
