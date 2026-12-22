@@ -34,6 +34,7 @@ import {
     propertyKeyName,
     stringPropertyFor,
     symbolConstInitializer,
+    unwrapToCallExpression,
 } from "./ast";
 import { addressableExportNameOf } from "./attribution";
 
@@ -665,13 +666,12 @@ const containersFromSource = (source: SourceFile): ContainerIR[] => {
     const exportByBinding = new Map<string, string>();
 
     for (const declaration of source.getVariableDeclarations()) {
-        const initializer = declaration.getInitializer();
+        const call = unwrapToCallExpression(declaration.getInitializer());
 
-        if (initializer?.getKind() !== SyntaxKind.CallExpression) {
+        if (!call) {
             continue;
         }
 
-        const call = initializer as CallExpression;
         const callee = call.getExpression();
 
         if (!Node.isIdentifier(callee) || !isDefineContainer(callee)) {

@@ -5,7 +5,7 @@ import type { ExportDeclaration, ExportedDeclarations, Project, SourceFile, Type
 import { Node } from "ts-morph";
 
 import { isBindingName } from "../reserved-words";
-import { listLunoraSourceFiles, lunoraRelativePath } from "./ast";
+import { listLunoraSourceFiles, lunoraRelativePath, unwrapExpression } from "./ast";
 import { exportedVariableDeclarationsOf, exportNamesOfDeclaration, isAddressableExportName } from "./attribution";
 
 /**
@@ -204,11 +204,7 @@ const registrationOf = (node: Node): Registration | undefined => {
  * skipped without touching the checker.
  */
 const mayHideRegistration = (declaration: VariableDeclaration): boolean => {
-    const initializer = declaration.getInitializer();
-
-    if (initializer === undefined) {
-        return false;
-    }
+    const initializer = unwrapExpression(declaration.getInitializer());
 
     return Node.isCallExpression(initializer) || Node.isIdentifier(initializer) || Node.isPropertyAccessExpression(initializer);
 };

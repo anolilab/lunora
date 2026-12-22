@@ -8,7 +8,16 @@ import { Node, SyntaxKind } from "ts-morph";
 import { CodegenDiagnosticError, diagnosticAt } from "../diagnostics";
 import type { AgentIR, CronJobIR, WorkflowIR } from "../ir";
 import { isCronSourceModule } from "../module-specifiers";
-import { declarationLineOf, functionKeyOf, listLunoraSourceFiles, lunoraRelativePath, propertyKeyName, symbolConstInitializer, unwrapExpression } from "./ast";
+import {
+    declarationLineOf,
+    functionKeyOf,
+    listLunoraSourceFiles,
+    lunoraRelativePath,
+    propertyKeyName,
+    symbolConstInitializer,
+    unwrapExpression,
+    unwrapToCallExpression,
+} from "./ast";
 
 /** All builder method names — the structured schedules plus the raw `.cron`. */
 const CRON_METHODS = new Set<string>([...CRON_SCHEDULE_KINDS, "cron"]);
@@ -51,13 +60,7 @@ const collectCronBuilderNames = (source: SourceFile): Set<string> => {
     const names = new Set<string>();
 
     for (const declaration of source.getVariableDeclarations()) {
-        const initializer = declaration.getInitializer();
-
-        if (initializer?.getKind() !== SyntaxKind.CallExpression) {
-            continue;
-        }
-
-        const callee = (initializer as CallExpression).getExpression();
+        const callee = unwrapToCallExpression(declaration.getInitializer())?.getExpression();
 
         if (Node.isIdentifier(callee) && isCronJobsFactory(callee)) {
             names.add(declaration.getName());

@@ -95,6 +95,20 @@ describe("discover/queues", () => {
         expect(topics.map((topic) => [topic.exportName, topic.hasSchema])).toEqual([["indirect", true]]);
     });
 
+    it("discovers a defineQueue initializer wrapped in satisfies/as/parens", () => {
+        expect.assertions(1);
+
+        writeQueues(`
+            import { defineQueue, type QueueDefinition } from "@lunora/queue";
+
+            export const viaSatisfies = defineQueue({ handler: async () => {} }) satisfies QueueDefinition;
+            export const viaAs = defineQueue({ handler: async () => {} }) as QueueDefinition;
+            export const viaParens = (defineQueue({ handler: async () => {} }));
+        `);
+
+        expect(discoverQueues(newProject(), workdir).map((entry) => entry.exportName)).toStrictEqual(["viaAs", "viaParens", "viaSatisfies"]);
+    });
+
     it("honors an explicit non-empty name override", () => {
         expect.assertions(1);
 

@@ -4,11 +4,11 @@ import { join } from "node:path";
 import { LunoraError } from "@lunora/errors";
 import { queueBindingName, queueDefaultName } from "@lunora/queue";
 import type { CallExpression, Expression, Identifier, ObjectLiteralExpression, Project, SourceFile } from "ts-morph";
-import { Node, SyntaxKind } from "ts-morph";
+import { Node } from "ts-morph";
 
 import { diagnosticAt } from "../diagnostics";
 import type { QueueIR, TopicIR } from "../ir";
-import { declarationLineOf, findObjectProperty, lunoraRelativePath, stringPropertyFor } from "./ast";
+import { declarationLineOf, findObjectProperty, lunoraRelativePath, stringPropertyFor, unwrapToCallExpression } from "./ast";
 import { addressableExportNameOf } from "./attribution";
 import { resolveHandlerReference } from "./handler-reference";
 import { discoverModules } from "./modules";
@@ -253,13 +253,12 @@ const factoryExports = (source: SourceFile): FactoryExport[] => {
     const found: FactoryExport[] = [];
 
     for (const declaration of source.getVariableDeclarations()) {
-        const initializer = declaration.getInitializer();
+        const call = unwrapToCallExpression(declaration.getInitializer());
 
-        if (initializer?.getKind() !== SyntaxKind.CallExpression) {
+        if (!call) {
             continue;
         }
 
-        const call = initializer as CallExpression;
         const callee = call.getExpression();
         const factory = Node.isIdentifier(callee) ? queueFactoryOf(callee) : undefined;
 

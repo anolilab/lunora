@@ -2,8 +2,8 @@ import type { CallExpression, Project, PropertyAccessExpression, SourceFile } fr
 import { Node } from "ts-morph";
 
 import type { HttpRouteIR, ValidatorIR } from "../ir";
-import { parseObjectShape, parseValidator } from "../parse-validator";
-import { listLunoraSourceFiles, lunoraRelativePath } from "./ast";
+import { parseObjectShape, parseValidator, resolveObjectLiteral } from "../parse-validator";
+import { listLunoraSourceFiles, lunoraRelativePath, unwrapToCallExpression } from "./ast";
 import { exportedNameOf, exportedVariableDeclarationsOf } from "./attribution";
 import { unwrapHandlerReturn } from "./functions/unwrap-handler-return";
 import { HTTP_ROUTE_TERMINAL_STEPS, httpRouteChainOf } from "./http-route-grammar";
@@ -26,7 +26,9 @@ interface RouteChainState {
 const readMapArgument = (call: CallExpression): Record<string, ValidatorIR> => {
     const first = call.getArguments()[0];
 
-    return first && Node.isObjectLiteralExpression(first) ? parseObjectShape(first) : {};
+    const shape = first && Node.isExpression(first) ? resolveObjectLiteral(first) : undefined;
+
+    return shape === undefined ? {} : parseObjectShape(shape);
 };
 
 /**
@@ -126,19 +128,14 @@ const discoverFileRoutes = (source: SourceFile, relativePath: string): HttpRoute
     const found: HttpRouteIR[] = [];
 
     for (const declaration of exportedVariableDeclarationsOf(source)) {
-        const initializer = declaration.getInitializer();
+        const call = unwrapToCallExpression(declaration.getInitializer());
+        const callee = call?.getExpression();
 
-        if (!initializer || !Node.isCallExpression(initializer)) {
+        if (!call || !Node.isPropertyAccessExpression(callee)) {
             continue;
         }
 
-        const callee = initializer.getExpression();
-
-        if (!Node.isPropertyAccessExpression(callee)) {
-            continue;
-        }
-
-        const route = routeFromTerminal(initializer, callee, exportedNameOf(declaration) ?? declaration.getName(), relativePath);
+        const route = routeFromTerminal(call, callee, exportedNameOf(declaration) ?? declaration.getName(), relativePath);
 
         if (route) {
             found.push(route);

@@ -18,11 +18,11 @@ import type {
 import { Node, SyntaxKind } from "ts-morph";
 
 import { diagnosticAt } from "../diagnostics";
-import type { MutatorIR, ValidatorIR } from "../ir";
+import type { MutatorIR } from "../ir";
 import { isServerSurfaceModule } from "../module-specifiers";
-import { parseObjectShape } from "../parse-validator";
-import { findObjectProperty, isConstDeclaration, unwrapExpression } from "./ast";
+import { findObjectProperty, isConstDeclaration, unwrapExpression, unwrapToCallExpression } from "./ast";
 import { declarationOf, exportedNameOf, exportNamesOfDeclaration, isAddressableExportName } from "./attribution";
+import { argsFromCall } from "./functions/internal/expose";
 import { unwrapHandlerReturn } from "./functions/unwrap-handler-return";
 
 /** The only file custom mutators may be declared in — mirrors `lunora/queues.ts`. */
@@ -190,9 +190,9 @@ const referencedServerImplOf = (reference: TsNode | undefined): MutatorServerImp
  * whose wrapper could hand `fn` different arguments — so callers fail closed.
  */
 const mutatorServerImplOf = (declaration: VariableDeclaration): MutatorServerImpl | undefined => {
-    const call = declaration.getInitializer();
+    const call = unwrapToCallExpression(declaration.getInitializer());
 
-    if (!Node.isCallExpression(call) || !isDefineMutatorCallee(call.getExpression())) {
+    if (!call || !isDefineMutatorCallee(call.getExpression())) {
         return undefined;
     }
 
@@ -209,24 +209,6 @@ const mutatorServerImplOf = (declaration: VariableDeclaration): MutatorServerImp
     const impl = Node.isPropertyAssignment(property) ? unwrapExpression(property.getInitializer()) : undefined;
 
     return Node.isArrowFunction(impl) || Node.isFunctionExpression(impl) ? impl : referencedServerImplOf(impl);
-};
-
-/**
- * The mutator's `args` validator map, parsed with the same `parseObjectShape` a
- * procedure's `args` goes through so `api.mutators.<name>` and `api.<file>.<fn>`
- * can never render a validator differently. `{}` when `args` is absent (a
- * parameterless mutator) or isn't an inline object literal.
- */
-const argsFromMutator = (literal: ObjectLiteralExpression | undefined): Record<string, ValidatorIR> => {
-    const argsProperty = findObjectProperty(literal, "args");
-
-    if (!argsProperty || !Node.isPropertyAssignment(argsProperty)) {
-        return {};
-    }
-
-    const initializer = argsProperty.getInitializer();
-
-    return initializer && Node.isObjectLiteralExpression(initializer) ? parseObjectShape(initializer) : {};
 };
 
 /**
@@ -278,13 +260,12 @@ const mutatorsFromSource = (source: SourceFile): MutatorIR[] => {
             continue;
         }
 
-        const initializer = declaration.getInitializer();
+        const call = unwrapToCallExpression(declaration.getInitializer());
 
-        if (initializer?.getKind() !== SyntaxKind.CallExpression) {
+        if (!call) {
             continue;
         }
 
-        const call = initializer as CallExpression;
         const callee = call.getExpression();
 
         if (!isDefineMutatorCallee(callee)) {
@@ -302,7 +283,7 @@ const mutatorsFromSource = (source: SourceFile): MutatorIR[] => {
         // Under every name the module exports it as; the dispatch table reads it off the namespace by name.
         for (const exportName of exportNamesOfDeclaration(declaration).filter((name) => isAddressableExportName(name))) {
             mutators.push({
-                args: argsFromMutator(literal),
+                args: argsFromCall(call),
                 exportName,
                 filePath: "mutators",
                 line: call.getStartLineNumber(),

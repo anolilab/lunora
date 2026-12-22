@@ -5,11 +5,11 @@ import type { CallExpression, Identifier, Node as TsNode, Project, SourceFile } 
 import { Node, SyntaxKind } from "ts-morph";
 
 import { diagnosticAt } from "../diagnostics";
-import type { ShapeIR, ValidatorIR } from "../ir";
+import type { ShapeIR } from "../ir";
 import { isServerPackageModule } from "../module-specifiers";
-import { parseObjectShape } from "../parse-validator";
-import { declarationLineOf, findObjectProperty } from "./ast";
+import { declarationLineOf, findObjectProperty, unwrapToCallExpression } from "./ast";
 import { addressableExportNameOf } from "./attribution";
+import { argsFromCall } from "./functions/internal/expose";
 import mayReadIp from "./ip-reads";
 
 /** The only file shapes may be declared in — mirrors `lunora/queues.ts`. */
@@ -113,35 +113,6 @@ const tableLiteralFrom = (call: CallExpression): string | undefined => {
 };
 
 /**
- * Read the `args` validator map from a `defineShape({ args: { … } })` config, so
- * `_generated/collections.ts` can type a shape's partition selector instead of
- * widening it to `Record<string, unknown>`. Returns `{}` for a parameterless shape
- * (or one whose `args` isn't a plain object literal — the runtime object stays
- * authoritative either way).
- */
-const argsFrom = (call: CallExpression): Record<string, ValidatorIR> => {
-    const [config] = call.getArguments();
-
-    if (!config || !Node.isObjectLiteralExpression(config)) {
-        return {};
-    }
-
-    const argsProperty = findObjectProperty(config, "args");
-
-    if (!argsProperty || !Node.isPropertyAssignment(argsProperty)) {
-        return {};
-    }
-
-    const initializer = argsProperty.getInitializer();
-
-    if (!initializer || !Node.isObjectLiteralExpression(initializer)) {
-        return {};
-    }
-
-    return parseObjectShape(initializer);
-};
-
-/**
  * Whether the shape's `where` may read `ctx.ip`. Failing closed: a `where` that is not an inline function (a reference,
  * a method) or whose context parameter is used under another name than `ctx` is a body or a binding the scan cannot follow.
  */
@@ -170,13 +141,12 @@ const shapesFromSource = (source: SourceFile): ShapeIR[] => {
     const shapes: ShapeIR[] = [];
 
     for (const declaration of source.getVariableDeclarations()) {
-        const initializer = declaration.getInitializer();
+        const callExpression = unwrapToCallExpression(declaration.getInitializer());
 
-        if (initializer?.getKind() !== SyntaxKind.CallExpression) {
+        if (!callExpression) {
             continue;
         }
 
-        const callExpression = initializer as CallExpression;
         const callee = callExpression.getExpression();
 
         if (!isDefineShapeCallee(callee)) {
@@ -201,7 +171,7 @@ const shapesFromSource = (source: SourceFile): ShapeIR[] => {
         }
 
         shapes.push({
-            args: argsFrom(callExpression),
+            args: argsFromCall(callExpression),
             exportName,
             filePath: "shapes",
             line: declarationLineOf(declaration),

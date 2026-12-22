@@ -1,7 +1,7 @@
 import type { CallExpression, Node as TsNode, ObjectLiteralExpression } from "ts-morph";
 import { Node } from "ts-morph";
 
-import { findObjectProperty, propertyKeyName } from "./discover/ast";
+import { findObjectProperty, memberValueOf, propertyKeyName } from "./discover/ast";
 import { resolveObjectLiteral } from "./parse-validator";
 
 /**
@@ -80,11 +80,7 @@ const argumentsOfFactory = (call: CallExpression): ProcedureArgumentObjects => {
         return { objects: [], opaque: false };
     }
 
-    if (!Node.isPropertyAssignment(argumentsProperty)) {
-        return { objects: [], opaque: true };
-    }
-
-    const initializer = argumentsProperty.getInitializer();
+    const initializer = memberValueOf(argumentsProperty);
     const resolved = initializer === undefined ? undefined : resolveObjectLiteral(initializer);
 
     if (resolved === undefined) {

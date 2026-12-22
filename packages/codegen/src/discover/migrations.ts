@@ -1,6 +1,5 @@
 import type {
     ArrowFunction,
-    CallExpression,
     FunctionDeclaration,
     FunctionExpression,
     Identifier,
@@ -15,7 +14,7 @@ import { Node, SyntaxKind } from "ts-morph";
 import { diagnosticAt } from "../diagnostics";
 import type { MigrationIR } from "../ir";
 import { isServerPackageModule } from "../module-specifiers";
-import { findObjectProperty, listLunoraSourceFiles, lunoraRelativePath } from "./ast";
+import { findObjectProperty, listLunoraSourceFiles, lunoraRelativePath, unwrapToCallExpression } from "./ast";
 import { addressableExportNameOf, exportedVariableDeclarationsOf } from "./attribution";
 
 /**
@@ -215,19 +214,19 @@ const hasIdentityUp = (object: ObjectLiteralExpression): boolean => {
  * Throws when a recognised call lacks a static string-literal `id`.
  */
 const migrationFromDeclaration = (declaration: VariableDeclaration, relativePath: string): MigrationIR | undefined => {
-    const initializer = declaration.getInitializer();
+    const call = unwrapToCallExpression(declaration.getInitializer());
 
-    if (initializer?.getKind() !== SyntaxKind.CallExpression) {
+    if (!call) {
         return undefined;
     }
 
-    const callee = (initializer as CallExpression).getExpression();
+    const callee = call.getExpression();
 
     if (!Node.isIdentifier(callee) || !isDefineMigration(callee)) {
         return undefined;
     }
 
-    const argument = (initializer as CallExpression).getArguments()[0];
+    const argument = call.getArguments()[0];
 
     if (!argument || !Node.isObjectLiteralExpression(argument)) {
         return undefined;

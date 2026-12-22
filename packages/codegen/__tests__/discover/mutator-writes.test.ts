@@ -30,6 +30,17 @@ describe("discover/mutator-writes", () => {
         expect(discoverMutatorWrites(newProject(), workdir)).toEqual([]);
     });
 
+    it("reads a mutator wrapped in satisfies", () => {
+        expect.assertions(1);
+
+        writeMutators(`import { defineMutator, type RegisteredMutator } from "@lunora/server";
+
+export const rename = defineMutator({ server: async (ctx, args) => { await ctx.db.replace("channels", args.id, args); } }) satisfies RegisteredMutator;
+`);
+
+        expect(discoverMutatorWrites(newProject(), workdir)).toStrictEqual([{ exportName: "rename", file: "lunora/mutators.ts", line: 3 }]);
+    });
+
     it("lifts a `ctx.db.replace(...)` from a mutator's server impl", () => {
         expect.assertions(1);
 
