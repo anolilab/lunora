@@ -18,6 +18,8 @@ import { makeRateLimiter } from "./ratelimit/schema";
 const limiter = (ctx: MutationCtx) => makeRateLimiter(ctx);
 const byCaller = { key: (ctx: { auth: { userId?: null | string }; ip?: string }): string => ctx.auth.userId ?? ctx.ip ?? "anon" };
 
+const LIST_LIMIT = 200;
+
 interface TodoDocument {
     _id: Id<"todos">;
     createdAt: number;
@@ -29,11 +31,10 @@ interface TodoDocument {
  * List todos newest-first. Subscribers receive deltas the moment any of
  * `add` / `toggle` / `remove` mutate the table.
  */
-export const list = query.query(async ({ ctx }): Promise<TodoDocument[]> => {
-    const rows = await ctx.db.query("todos").withIndex("by_creation").collect();
-
-    return rows.toSorted((a, b) => b.createdAt - a.createdAt);
-});
+export const list = query.query(async ({ ctx }): Promise<TodoDocument[]> =>
+    // Capped: a live query re-reads its whole result on every write to the table.
+    ctx.db.query("todos").withIndex("by_creation").order("desc").take(LIST_LIMIT),
+);
 
 export const add = mutation
     .use(rateLimit(limiter, "write", byCaller))
