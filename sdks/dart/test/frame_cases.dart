@@ -566,6 +566,31 @@ void caseShapeDeletesKeepSurvivorOrder() {
   equals(canonical(ids()), canonical(<Object?>['c', 'a', 'e']), 'a key deleted and set again in one poke moves to the end');
 }
 
+/// An identity switch blanks what a query's subscriber displays: the previous identity's rows must not stay on
+/// screen until the new identity's snapshot arrives.
+void caseIdentitySwitchBlanksTheDisplayedQueryValue() {
+  final client = LunoraClient(url: 'https://app.example');
+  final seen = <Object?>[];
+  final handle = client.attachSocket((_) {});
+
+  client.subscribe('f:q', args: <String, Object?>{}, onData: seen.add);
+  handle(jsonEncode({
+    'id': 'sub_1',
+    'type': 'data',
+    'data': {'n': 1},
+    'cursor': 3,
+    'epoch': 'e'
+  }));
+
+  client.authSubject = 'u1';
+  client.authSubject = 'u1';
+  equals(seen.length, 1, 'a first sign-in and a same identity publish nothing');
+
+  client.authSubject = 'u2';
+  equals(seen.length, 2, 'a switch publishes once');
+  equals(seen[1], null, 'a switch blanks the displayed value');
+}
+
 void casePokePartsDoNotApplyBeforePokeEnd() {
   covers('poke_parts_do_not_apply_before_poke_end');
 
