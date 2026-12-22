@@ -55,6 +55,9 @@ interface LocalEndpointResponse {
 /** A transport-agnostic local-dev handler (schema edit, policy scaffold). */
 type LocalEndpointHandler = (request: LocalEndpointRequest) => LocalEndpointResponse | Promise<LocalEndpointResponse>;
 
+/** Raised by {@link readBody} past {@link MAX_BODY_BYTES}, so the adapter can answer 413 instead of 500. */
+class RequestBodyTooLargeError extends Error {}
+
 /** Read a request body to a string, rejecting once it exceeds {@link MAX_BODY_BYTES}. */
 const readBody = async (request: IncomingMessage): Promise<string> =>
     await new Promise<string>((resolve, reject) => {
@@ -65,7 +68,7 @@ const readBody = async (request: IncomingMessage): Promise<string> =>
             size += chunk.length;
 
             if (size > MAX_BODY_BYTES) {
-                reject(new Error("request body too large"));
+                reject(new RequestBodyTooLargeError("request body too large"));
 
                 return;
             }
@@ -177,7 +180,9 @@ const csrfRejectionReason = (request: IncomingMessage): string | undefined => {
  * handler. `GET` carries no body (the schema editor uses it to read the parsed
  * schema); every other method has its body read + JSON-parsed first. The
  * handler's `{ status, body }` is serialised back as JSON. A malformed body is a
- * `400`; an unexpected throw (e.g. the body-size guard) is a `500`.
+ * `400` and an oversized one a `413`. Any other throw is a `500` with a fixed
+ * message: the error itself, which can carry file paths and stack text, goes to
+ * the dev server's terminal and never into the response.
  *
  * `context` carries the host's own Lunora options through to the handler: its
  * `schemaDirectory` (so a custom `schemaDir` targets the right directory instead
@@ -218,7 +223,15 @@ const serveJsonHandler = (
 
             respondJson(response, result.status, result.body);
         } catch (error: unknown) {
-            respondJson(response, 500, { error: error instanceof Error ? error.message : String(error), ok: false });
+            if (error instanceof RequestBodyTooLargeError) {
+                respondJson(response, 413, { error: "request body too large", ok: false });
+
+                return;
+            }
+
+            // eslint-disable-next-line no-console -- the host passes no logger here, and the terminal is the only place the detail may go
+            console.error("@lunora/config: local studio endpoint failed", error);
+            respondJson(response, 500, { error: "unexpected error; the dev server's terminal has the details", ok: false });
         }
     };
 
