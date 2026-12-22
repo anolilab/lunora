@@ -4533,102 +4533,118 @@ abstract class ShardDO {
             return rawSql;
         }
 
-        // Fold one execution's timing/result-size into its statement's running
-        // entry (keyed by the raw query text — see `currentStmtSamples`), rather
-        // than appending a new array entry per execution. A handler that queries
-        // in a loop reuses the same prepared-statement text every iteration, so
-        // this collapses the loop to one entry that `foldStmtSamples` drains
-        // with a single upsert. Bounded at `MAX_STMT_SAMPLES_PER_DISPATCH`
-        // DISTINCT entries; a brand-new statement shape past that cap is
-        // dropped and `currentStmtSamplesTruncated` is set — already-tracked
-        // statements keep folding regardless of the cap.
-        const foldSample = (query: string, durationMs: number, rowsRead: number, rowsWritten: number): void => {
-            const existing = samples.get(query);
+        // The statement's running entry (keyed by the raw query text — see
+        // `currentStmtSamples`) with this execution counted, rather than a new array
+        // entry per execution. A handler that queries in a loop reuses the same
+        // prepared-statement text every iteration, so this collapses the loop to one
+        // entry that `foldStmtSamples` drains with a single upsert. Bounded at
+        // `MAX_STMT_SAMPLES_PER_DISPATCH` DISTINCT entries; a brand-new statement
+        // shape past that cap is dropped and `currentStmtSamplesTruncated` is set —
+        // already-tracked statements keep folding regardless of the cap.
+        const countExecution = (query: string): StmtSample | undefined => {
+            let sample = samples.get(query);
 
-            if (existing !== undefined) {
-                existing.count += 1;
-                existing.totalDurationMs += durationMs;
-                existing.rowsRead += rowsRead;
-                existing.rowsWritten += rowsWritten;
+            if (sample === undefined) {
+                if (samples.size >= MAX_STMT_SAMPLES_PER_DISPATCH) {
+                    this.currentStmtSamplesTruncated = true;
+
+                    return undefined;
+                }
+
+                sample = { count: 0, rowsRead: 0, rowsWritten: 0, totalDurationMs: 0 };
+                samples.set(query, sample);
+            }
+
+            sample.count += 1;
+
+            return sample;
+        };
+
+        // Add one execution's timing and row counts to its statement's entry: once
+        // now, and again with the final totals if the caller reads the cursor.
+        const measure = (query: string, start: number, cursor: unknown): void => {
+            const sample = countExecution(query);
+
+            if (sample === undefined) {
+                return;
+            }
+
+            // What this execution has added to `sample` so far.
+            let durationMs = 0;
+            let rowsRead = 0;
+            let rowsWritten = 0;
+
+            const settle = (totalRowsRead: number, totalRowsWritten: number): void => {
+                const elapsedMs = Date.now() - start;
+
+                sample.totalDurationMs += elapsedMs - durationMs;
+                sample.rowsRead += totalRowsRead - rowsRead;
+                sample.rowsWritten += totalRowsWritten - rowsWritten;
+                durationMs = elapsedMs;
+                rowsRead = totalRowsRead;
+                rowsWritten = totalRowsWritten;
+            };
+
+            if (cursor === null || typeof cursor !== "object") {
+                settle(0, 0);
 
                 return;
             }
 
-            if (samples.size >= MAX_STMT_SAMPLES_PER_DISPATCH) {
-                this.currentStmtSamplesTruncated = true;
+            const c = cursor as Record<string, unknown>;
 
-                return;
-            }
+            /**
+             * Rows the statement SCANNED and WROTE so far, read off the cursor.
+             * This is the number SQLite actually did work for and the one
+             * storage bills — a query filtering on an unindexed column scans
+             * the whole table to return three rows, so the result-set size
+             * reports 3 while the real cost grows with the table. Reading the
+             * result array instead would make the leaderboard understate
+             * exactly the queries it exists to surface.
+             *
+             * Falls back to the result-set size when the host doesn't
+             * expose the counters (test doubles, non-workerd hosts), which
+             * still orders a leaderboard sensibly — just without the
+             * scan/return distinction.
+             */
+            const counterOf = (key: "rowsRead" | "rowsWritten"): number | undefined => {
+                const value = c[key];
 
-            samples.set(query, { count: 1, rowsRead, rowsWritten, totalDurationMs: durationMs });
+                return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+            };
+
+            // Settled here and not only on a read: a write's cursor is discarded unread.
+            settle(counterOf("rowsRead") ?? 0, counterOf("rowsWritten") ?? 0);
+
+            // A `SELECT` scans as its cursor is read, so its totals are final only after
+            // `.toArray()` / `.one()`. Wrapped rather than buffering the rows ourselves.
+            const wrap = (name: "one" | "toArray", rowsOf: (value: unknown) => number): void => {
+                const method = c[name];
+
+                if (typeof method !== "function") {
+                    return;
+                }
+
+                const original = method.bind(c) as () => unknown;
+
+                c[name] = () => {
+                    const value = original();
+
+                    settle(counterOf("rowsRead") ?? rowsOf(value), counterOf("rowsWritten") ?? 0);
+
+                    return value;
+                };
+            };
+
+            wrap("toArray", (rows) => (rows as unknown[]).length);
+            wrap("one", () => 1);
         };
 
         const instrumentedExec = (query: string, ...params: unknown[]): unknown => {
             const start = Date.now();
             const cursor = (rawExec as (...args: unknown[]) => unknown).call(rawSql, query, ...params);
-            // We wrap `.toArray()` and `.one()` on the cursor to capture result
-            // sizes synchronously without buffering the rows ourselves.
-            let wrapped = false;
 
-            if (cursor !== null && typeof cursor === "object") {
-                const c = cursor as Record<string, unknown>;
-
-                /**
-                 * Rows the statement SCANNED and WROTE, read off the cursor
-                 * after iteration. This is the number SQLite actually did work
-                 * for and the one storage bills — a query filtering on an
-                 * unindexed column scans the whole table to return three rows,
-                 * so the result-set size reports 3 while the real cost grows
-                 * with the table. Reading the result array instead would make
-                 * the leaderboard understate exactly the queries it exists to
-                 * surface.
-                 *
-                 * Falls back to the result-set size when the host doesn't
-                 * expose the counters (test doubles, non-workerd hosts), which
-                 * is the previous behaviour and still orders a leaderboard
-                 * sensibly — just without the scan/return distinction.
-                 */
-                const counterOf = (key: "rowsRead" | "rowsWritten"): number | undefined => {
-                    const value = c[key];
-
-                    return typeof value === "number" && Number.isFinite(value) ? value : undefined;
-                };
-
-                const wrap = (name: "one" | "toArray", rowsOf: (value: unknown) => number): boolean => {
-                    const method = c[name];
-
-                    if (typeof method !== "function") {
-                        return false;
-                    }
-
-                    const original = method.bind(c) as () => unknown;
-
-                    c[name] = () => {
-                        const value = original();
-
-                        foldSample(query, Date.now() - start, counterOf("rowsRead") ?? rowsOf(value), counterOf("rowsWritten") ?? 0);
-
-                        return value;
-                    };
-
-                    return true;
-                };
-
-                const wrappedToArray = wrap("toArray", (rows) => (rows as unknown[]).length);
-                const wrappedOne = wrap("one", () => 1);
-
-                wrapped = wrappedToArray || wrappedOne;
-            }
-
-            // When neither `.toArray()` nor `.one()` will fold a sample — DDL /
-            // DML the caller discards without iterating, or a defensive guard
-            // against a non-object return — record a zero-rows sample immediately
-            // so the statement still appears in the leaderboard. The wrapped
-            // methods take priority when they are used: they fold their own
-            // samples and this fallback never fires for the same execution.
-            if (!wrapped) {
-                foldSample(query, Date.now() - start, 0, 0);
-            }
+            measure(query, start, cursor);
 
             return cursor;
         };
