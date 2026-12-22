@@ -135,6 +135,9 @@ const isOptionalProperty = (property: TsSymbol, propertyType: Type): boolean => 
     return propertyType.isUnion() && propertyType.getUnionTypes().some((member) => member.isUndefined());
 };
 
+/** The checker's description of `type`'s elements when it is a tuple, else `undefined`. */
+const tupleTarget = (type: Type): ts.TupleType | undefined => (type.isTuple() ? (type.getTargetType()?.compilerType as ts.TupleType | undefined) : undefined);
+
 /**
  * `rendered` — the text of `type` — parenthesised unless it is a plain object or
  * a primitive, the only renderings nothing can split.
@@ -147,11 +150,15 @@ const isOptionalProperty = (property: TsSymbol, propertyType: Type): boolean => 
  * An allowlist rather than a list of the operators that bind loosely, so a
  * rendering this function has not met (a `readonly T[]`, a conditional) is
  * grouped rather than trusted.
+ *
+ * A mutable tuple is bracketed, so nothing splits it. A `readonly` one is not:
+ * `readonly [A][]` reads as `readonly ([A][])`, a readonly array of tuples.
  */
 const groupedUnlessAtomic = (type: Type | undefined, rendered: string): string => {
     const atomic =
         type !== undefined &&
         (isExpandableObject(type) ||
+            tupleTarget(type)?.readonly === false ||
             type.isString() ||
             type.isNumber() ||
             type.isBigInt() ||
@@ -192,6 +199,78 @@ const expandArrayType = (type: Type, node: Node, handlerFilePath: string, depth:
     }
 
     return `${groupedUnlessAtomic(element, rendered)}[]`;
+};
+
+/**
+ * The label every element of `tuple` is declared with, or `undefined` when any
+ * element has none. All or nothing: a tuple that mixes labelled and unlabelled
+ * elements is an error before TypeScript 5.2, which a consumer may still run.
+ * A label from a spread parameter list (`Parameters<fn>`) can be a binding
+ * pattern, which is no label at all.
+ */
+const tupleLabels = (tuple: ts.TupleType): string[] | undefined => {
+    const labels: string[] = [];
+
+    for (const declaration of tuple.labeledElementDeclarations ?? []) {
+        if (declaration === undefined || !ts.isIdentifier(declaration.name)) {
+            return undefined;
+        }
+
+        labels.push(declaration.name.text);
+    }
+
+    return labels.length === tuple.elementFlags.length ? labels : undefined;
+};
+
+/** One tuple element, `rendered` being its element type's text: `T`, `name: T`, `T?`, `name?: T`, `...T[]` or `...name: T[]`. */
+const tupleElementText = (flag: ts.ElementFlags, label: string | undefined, element: Type | undefined, rendered: string): string => {
+    const prefix = label === undefined ? "" : `${label}: `;
+
+    if (flag === ts.ElementFlags.Rest) {
+        return `...${prefix}${groupedUnlessAtomic(element, rendered)}[]`;
+    }
+
+    if (flag === ts.ElementFlags.Optional) {
+        return label === undefined ? `${groupedUnlessAtomic(element, rendered)}?` : `${label}?: ${rendered}`;
+    }
+
+    return `${prefix}${rendered}`;
+};
+
+/**
+ * Expand a tuple type element by element; returns `undefined` when any element
+ * can't be reproduced. Receives `expand` as a parameter to avoid a
+ * forward-reference cycle.
+ *
+ * Writes the tuple the way the checker prints one it can name: labels kept,
+ * an optional element's `| undefined` kept, `readonly` kept. A rest element's
+ * argument is its ELEMENT type (`Tag` for `...Tag[]`), so the array suffix is
+ * added back here. A variadic element (`...T` over an unresolved type
+ * parameter) has no concrete shape to write and declines.
+ */
+const expandTupleType = (type: Type, node: Node, handlerFilePath: string, depth: number, nextSeen: Set<Type>, expand: ExpandFunction): string | undefined => {
+    const tuple = tupleTarget(type);
+
+    if (tuple === undefined) {
+        return undefined;
+    }
+
+    const labels = tupleLabels(tuple);
+    const elements = type.getTypeArguments();
+    const parts: string[] = [];
+
+    for (const [index, flag] of tuple.elementFlags.entries()) {
+        const element = elements[index];
+        const rendered = element === undefined || flag === ts.ElementFlags.Variadic ? undefined : expand(element, node, handlerFilePath, depth + 1, nextSeen);
+
+        if (rendered === undefined) {
+            return undefined;
+        }
+
+        parts.push(tupleElementText(flag, labels?.[index], element, rendered));
+    }
+
+    return `${tuple.readonly ? "readonly " : ""}[${parts.join(", ")}]`;
 };
 
 /**
@@ -465,9 +544,10 @@ const containsUnencodableMember = (type: Type, node: Node, depth: number, seen: 
         return true;
     }
 
-    // Members are walked only for shapes structural expansion would itself walk —
-    // which excludes arrays, tuples, and anything carrying call or index
-    // signatures, so a prototype method never reaches the callable test above.
+    // Members are walked only for the plain objects `isExpandableObject` admits —
+    // not arrays, tuples (their elements are type arguments, walked above), or
+    // anything carrying call or index signatures, so a prototype method never
+    // reaches the callable test above.
     const unencodable =
         isExpandableObject(type) &&
         type.getProperties().some((property) => containsUnencodableMember(property.getTypeAtLocation(node), node, depth + 1, nextSeen, encodable));
@@ -616,6 +696,10 @@ const expandUnreachableType = (type: Type, node: Node, handlerFilePath: string, 
 
     if (type.isArray()) {
         return expandArrayType(type, node, handlerFilePath, depth, nextSeen, expandUnreachableType);
+    }
+
+    if (type.isTuple()) {
+        return expandTupleType(type, node, handlerFilePath, depth, nextSeen, expandUnreachableType);
     }
 
     if (type.isUnion()) {

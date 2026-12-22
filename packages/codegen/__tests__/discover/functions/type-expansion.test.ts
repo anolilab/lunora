@@ -185,11 +185,10 @@ describe("expandUnreachableType", () => {
         expect(expand(`${money}\ninterface Plain { id: string }\ndeclare const subject: Money | Plain;`)).toBeUndefined();
     });
 
-    it("declines shapes structural expansion cannot reproduce — index signatures and tuples", () => {
-        expect.assertions(2);
+    it("declines a shape structural expansion cannot reproduce — an index signature", () => {
+        expect.assertions(1);
 
         expect(expand(`interface Bag { [key: string]: number }\ndeclare const subject: Bag;`)).toBeUndefined();
-        expect(expand(`interface A { x: string }\ndeclare const subject: [A, number];`)).toBeUndefined();
     });
 
     it("expands a global mapped alias over a local type to the shape it resolves to", () => {
@@ -383,6 +382,109 @@ describe("expandUnreachableType", () => {
         // so this rendering never reaches `_generated/` on its own.
         expect(expand(source)).toBe("{ go: () => void; id: string }");
         expect(unencodable(source)).toBe(true);
+    });
+});
+
+/** `Post` and `Tag`, declared in the handler's own module — the names a tuple element must not leak. */
+const LOCAL_POST_AND_TAG = "interface Post { id: string }\ninterface Tag { name: string }";
+
+describe("expandUnreachableType over tuples", () => {
+    const expandTuple = (subject: string, siblings: Record<string, string> = {}): string | undefined =>
+        expand(`${LOCAL_POST_AND_TAG}\ndeclare const subject: ${subject};`, siblings);
+
+    it("expands each element of a tuple over a local type", () => {
+        expect.assertions(2);
+
+        const rendered = expandTuple("[Post, number]");
+
+        expect(rendered).toBe("[{ id: string }, number]");
+        expect(typeErrorsIn(`declare const probe: ${String(rendered)};\nconst check: [{ id: string }, number] = probe;`)).toStrictEqual([]);
+    });
+
+    it("keeps `readonly` and writes a rest element with its array suffix", () => {
+        expect.assertions(3);
+
+        expect(expandTuple("readonly [Post, ...Tag[]]")).toBe("readonly [{ id: string }, ...{ name: string }[]]");
+        // A rest element in the middle stays in the middle.
+        expect(expandTuple("[Post, ...Tag[], number]")).toBe("[{ id: string }, ...{ name: string }[], number]");
+        expect(expandTuple("[Post, ...(Tag | null)[]]")).toBe("[{ id: string }, ...(null | { name: string })[]]");
+    });
+
+    it("keeps labels, and an optional element's `| undefined` as the checker prints it", () => {
+        expect.assertions(4);
+
+        expect(expandTuple("[post: Post, count?: number]")).toBe("[post: { id: string }, count?: number | undefined]");
+        expect(expandTuple("[post: Post, ...tags: Tag[]]")).toBe("[post: { id: string }, ...tags: { name: string }[]]");
+        // Unlabelled, the optional marker follows the element, which has to be grouped first.
+        expect(expandTuple("[Post, Tag?]")).toBe("[{ id: string }, (undefined | { name: string })?]");
+        // The same form the checker prints for a tuple it can name outright.
+        expect(expand(`declare const subject: readonly [label: string, count?: number];`)).toBe("readonly [label: string, count?: number | undefined]");
+    });
+
+    it("drops the labels of a tuple that labels only some elements, which older compilers reject", () => {
+        expect.assertions(1);
+
+        expect(expandTuple("[post: Post, number]")).toBe("[{ id: string }, number]");
+    });
+
+    it("compiles every rendering to the tuple it describes", () => {
+        expect.assertions(2);
+
+        const cases = ["readonly [Post, ...Tag[]]", "[post: Post, count?: number]", "[Post, Tag?]", "[Post, ...Tag[], number]"];
+        const renderings = cases.map((subject) => expandTuple(subject));
+        // Each probe is assigned back to the source tuple, so a rendering that compiles to some OTHER type still fails.
+        const probes = renderings.map(
+            (rendered, index) =>
+                `declare const probe${String(index)}: ${String(rendered)};\nconst check${String(index)}: ${String(cases[index])} = probe${String(index)};`,
+        );
+
+        expect(renderings).not.toContain(undefined);
+        expect(typeErrorsIn(`${LOCAL_POST_AND_TAG}\n${probes.join("\n")}`)).toStrictEqual([]);
+    });
+
+    it("writes an array of tuples without grouping a mutable tuple, and groups a readonly one", () => {
+        expect.assertions(3);
+
+        expect(expandTuple("[Post, number][]")).toBe("[{ id: string }, number][]");
+
+        const readonlyElements = expandTuple("(readonly [Post])[]");
+
+        // Ungrouped, `readonly [A][]` is a readonly ARRAY of mutable tuples.
+        expect(readonlyElements).toBe("(readonly [{ id: string }])[]");
+        expect(typeErrorsIn(`declare const probe: ${String(readonlyElements)};\nprobe[0] = [{ id: "" }];`)).toStrictEqual([]);
+    });
+
+    it("expands a tuple nested in a Record, a Map, an Omit result and an object", () => {
+        expect.assertions(4);
+
+        expect(expandTuple("Record<string, [Post, number]>")).toBe("Record<string, [{ id: string }, number]>");
+        expect(expandTuple("Map<string, [Post, Tag]>")).toBe("Map<string, [{ id: string }, { name: string }]>");
+        expect(expandTuple(`Omit<{ pair: [Post, Tag]; x: string }, "x">`)).toBe("{ pair: [{ id: string }, { name: string }] }");
+        expect(expandTuple("{ page: [Post, ...Tag[]] | null }")).toBe("{ page: null | [{ id: string }, ...{ name: string }[]] }");
+    });
+
+    it("expands a local alias of a tuple, and qualifies an imported one", () => {
+        expect.assertions(2);
+
+        expect(expand(`${LOCAL_POST_AND_TAG}\ntype Pair = [Post, number];\ndeclare const subject: Pair[];`)).toBe("[{ id: string }, number][]");
+        expect(
+            expand(`import type { Pair } from "./pair";\ndeclare const subject: [Pair, number];`, {
+                "/app/pair.ts": `interface Post { id: string }\nexport type Pair = [Post, number];`,
+            }),
+        ).toBe(`[import("./pair.js").Pair, number]`);
+    });
+
+    it("renders an enum element by value", () => {
+        expect.assertions(1);
+
+        expect(expand(`enum Status { Done = "done", Open = "open" }\ndeclare const subject: [Status.Done, number];`)).toBe(`["done", number]`);
+    });
+
+    it("declines a tuple carrying a class instance, while expanding the same tuple over a plain type", () => {
+        expect.assertions(2);
+
+        expect(expandTuple("[Post, Tag]")).toBe("[{ id: string }, { name: string }]");
+        expect(expand(`class Money { format(): string { return ""; } }\ndeclare const subject: [Money, number];`)).toBeUndefined();
     });
 });
 
@@ -595,6 +697,14 @@ describe("referencesUnreachableLocalType", () => {
         ).toBe(true);
     });
 
+    it("descends tuple elements, rest elements included", () => {
+        expect.assertions(3);
+
+        expect(unreachable(`interface Post { id: string }\ndeclare const subject: [Post, number];`)).toBe(true);
+        expect(unreachable(`interface Tag { name: string }\ndeclare const subject: readonly [string, ...Tag[]];`)).toBe(true);
+        expect(unreachable(`declare const subject: [label: string, count?: number];`)).toBe(false);
+    });
+
     it("descends the arguments of a global alias the checker prints by name", () => {
         expect.assertions(2);
 
@@ -639,6 +749,14 @@ describe("containsUnencodableMember", () => {
 
         expect(unencodable(`${money}\ndeclare const subject: Map<string, Money>;`)).toBe(true);
         expect(unencodable(`${money}\ndeclare const subject: Money[];`)).toBe(true);
+    });
+
+    it("is true for a class or a function carried in a tuple element", () => {
+        expect.assertions(3);
+
+        expect(unencodable(`class Money { format(): string { return ""; } }\ndeclare const subject: [Money, number];`)).toBe(true);
+        expect(unencodable(`interface Post { id: string }\ndeclare const subject: [Post, (() => void)?];`)).toBe(true);
+        expect(unencodable(`interface Post { id: string }\ndeclare const subject: readonly [Post, ...Post[]];`)).toBe(false);
     });
 
     it("is true for a callable member", () => {
