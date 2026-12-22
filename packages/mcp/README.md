@@ -214,7 +214,9 @@ reading the text block). All but `lunora_get_migration_status` take a `limit`
 clamped server-side; migration status takes only `shardKey` and returns every
 migration, because truncating that list would hide the pending one. Each also
 takes an optional `shardKey` — on a `.shardBy()`-partitioned deployment these
-reads are **per-shard**, not deployment-wide.
+reads are **per-shard**, not deployment-wide. A `shardKey` that is not a string is
+refused with `BAD_REQUEST`, here and on the run tools, rather than read as the
+default shard; omitted, `null` or `""` means the default shard.
 
 ### Raw row reads (privileged)
 

@@ -173,7 +173,10 @@ The three run-tools share one base input schema:
   JSON object — is **rejected** with a `BAD_REQUEST` `isError` result naming the
   actual mistake, not coerced to `{}`.
 - `shardKey` (string): an optional shard key when the function is
-  [`.shardBy()`](/docs/concepts/sharding)-partitioned.
+  [`.shardBy()`](/docs/concepts/sharding)-partitioned. Omitted, `null` or `""`
+  means the default shard. Any other non-string is **rejected** with a
+  `BAD_REQUEST` result rather than answered from the default shard; a write is
+  refused before it is proposed. The observability tools apply the same rule.
 
 The two **write** tools take three more fields — `confirmed`, `actionDigest` and
 `idempotencyKey` — which drive the digest handshake below. They are ignored when the

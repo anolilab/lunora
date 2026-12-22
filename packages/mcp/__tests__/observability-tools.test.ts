@@ -417,6 +417,19 @@ describe("the remaining reads", () => {
         expect(result.structuredContent).toStrictEqual({ entries: [], nextCursor: "1:200:job-9" });
     });
 
+    it("refuses a shardKey of the wrong type instead of reading the default shard", async () => {
+        expect.assertions(3);
+
+        const mock = mockClient();
+        const results = await Promise.all(
+            OBSERVABILITY_TOOL_DEFINITIONS.map(async (tool) => callTool(mock.asClient, tool.name, { shardKey: 42 }, { allowObservability: true })),
+        );
+
+        expect(results.every((result) => result.isError === true)).toBe(true);
+        expect(results.every((result) => result.content[0]!.text.includes("shardKey"))).toBe(true);
+        expect(mock.query).not.toHaveBeenCalled();
+    });
+
     it("surfaces a failed admin read as an error result rather than rejecting", async () => {
         expect.assertions(2);
 

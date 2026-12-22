@@ -7,6 +7,7 @@ import { decodeWire, encodeWire } from "@lunora/wire";
 import { callErrorTool, ERROR_TOOL_DEFINITIONS, ERROR_TOOL_NAMES } from "./error-tools";
 import { callObservabilityTool, OBSERVABILITY_TOOL_DEFINITIONS, OBSERVABILITY_TOOL_NAMES } from "./observability-tools";
 import { callRowReadTool, ROW_READ_TOOL_DEFINITIONS, ROW_READ_TOOL_NAMES } from "./row-read-tools";
+import readShardKey from "./shard-key";
 import { errorFromThrown, errorResult, ok } from "./tool-result";
 import type { ToolDefinition, ToolInputSchema, ToolResult } from "./tool-types";
 import type { HumanApproval } from "./write-confirmation";
@@ -217,13 +218,7 @@ const readArgumentsBag = (raw: unknown): Record<string, unknown> => {
 const readRunArguments = (input: Record<string, unknown>): { args: Record<string, unknown>; functionPath: string; shardKey: string | undefined } => {
     const functionPath = readFunctionPath(input);
 
-    const args = readArgumentsBag(input.args);
-    // Treat an empty/blank shardKey as absent: forwarding `shardKey: ""` would
-    // resolve a different (empty-string) shard than the unsharded default the
-    // caller intends, so coalesce it to `undefined`.
-    const shardKey = typeof input.shardKey === "string" && input.shardKey.length > 0 ? input.shardKey : undefined;
-
-    return { args, functionPath, shardKey };
+    return { args: readArgumentsBag(input.args), functionPath, shardKey: readShardKey(input) };
 };
 
 const reference = (functionPath: string): FunctionReference => {

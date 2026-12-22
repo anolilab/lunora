@@ -396,6 +396,31 @@ describe("callTool", () => {
         expect(mock.query).toHaveBeenCalledWith({ __lunoraRef: "messages:list" }, {}, { shardKey: undefined });
     });
 
+    it("treats a null shardKey as omitted, as clients that send null for an absent optional mean it", async () => {
+        expect.assertions(1);
+
+        const mock = mockClient();
+
+        await callTool(mock.asClient, "lunora_run_query", { args: {}, functionPath: "messages:list", shardKey: null });
+
+        expect(mock.query).toHaveBeenCalledWith({ __lunoraRef: "messages:list" }, {}, { shardKey: undefined });
+    });
+
+    it("refuses a shardKey of the wrong type instead of reading the default shard", async () => {
+        expect.assertions(3);
+
+        const mock = mockClient();
+        const results = await Promise.all(
+            [42, 0, false, ["room-1"], { room: 1 }].map(async (shardKey) =>
+                callTool(mock.asClient, "lunora_run_query", { functionPath: "messages:list", shardKey }),
+            ),
+        );
+
+        expect(results.map((result) => result.isError)).toStrictEqual([true, true, true, true, true]);
+        expect(results.every((result) => result.content[0]!.text.includes("BAD_REQUEST") && result.content[0]!.text.includes("shardKey"))).toBe(true);
+        expect(mock.query).not.toHaveBeenCalled();
+    });
+
     it("rejects a non-object args payload (e.g. an array) with an error result instead of coercing to {}", async () => {
         expect.assertions(3);
 
@@ -837,6 +862,21 @@ describe("write confirmation handshake", () => {
 
         expect(result.isError).toBe(true);
         expect(mock.mutation).not.toHaveBeenCalled();
+    });
+
+    it("refuses a shardKey of the wrong type before proposing the write", async () => {
+        expect.assertions(4);
+
+        const mock = mockClient();
+        const results = await Promise.all([
+            callTool(mock.asClient, "lunora_run_mutation", { functionPath: "messages:send", shardKey: 42 }, { allowWrites: true }),
+            callTool(mock.asClient, "lunora_run_action", { functionPath: "sync:stripe", shardKey: 42 }, { allowWrites: true }),
+        ]);
+
+        expect(results.map((result) => result.isError)).toStrictEqual([true, true]);
+        expect(results.every((result) => result.content[0]!.text.includes("shardKey") && !result.content[0]!.text.includes("actionDigest"))).toBe(true);
+        expect(mock.mutation).not.toHaveBeenCalled();
+        expect(mock.action).not.toHaveBeenCalled();
     });
 
     it("is unaffected by argument key order — the digest is over a canonical form", async () => {

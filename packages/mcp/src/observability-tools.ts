@@ -21,6 +21,7 @@ import type { FunctionReference, LunoraClient } from "@lunora/client";
 import { LunoraError } from "@lunora/errors";
 import { ADMIN_FUNCTIONS } from "@lunora/shard-engine";
 
+import readShardKey from "./shard-key";
 import { okStructured, withErrorShape } from "./tool-result";
 import type { ToolDefinition, ToolInputSchema, ToolResult } from "./tool-types";
 
@@ -328,7 +329,7 @@ interface LogRow {
  * every tool family reports failures the same way.
  */
 const callObservabilityTool = async (client: LunoraClient, name: string, input: Record<string, unknown>): Promise<ToolResult> => {
-    const shardKey = readText(input.shardKey);
+    const shardKey = readShardKey(input);
     const limit = readLimit(input.limit);
 
     switch (name) {
