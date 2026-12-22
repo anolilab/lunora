@@ -6,7 +6,7 @@ import { resolveSourceValue } from "@lunora/client/query";
 import { useQuery as useTanStackQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
-import { getSubscriptionRegistry, lunoraQueryKeyFromArgsKey } from "./cache";
+import { getSubscriptionRegistry, keepClientSharing, lunoraQueryKeyFromArgsKey } from "./cache";
 import { useLunora, useLunoraQueryClient } from "./lunora-provider";
 import useQuerySubscription from "./query-core";
 import { stableWireKey } from "./query-key";
@@ -125,6 +125,7 @@ const useQuery = <F extends FunctionReference, S extends QuerySource = "network"
             // Lunora is push-driven: once the initial fetch resolves, the WS owns
             // freshness, so the value never goes stale on a timer.
             staleTime: Number.POSITIVE_INFINITY,
+            structuralSharing: keepClientSharing,
         },
         queryClient,
     );

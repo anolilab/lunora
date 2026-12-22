@@ -1,6 +1,9 @@
 import type { FunctionReference, LunoraClient, SubscriptionErrorCallback, Unsubscribe } from "@lunora/client";
 import type { Query, QueryClient, QueryKey } from "@tanstack/react-query";
+import { replaceEqualDeep } from "@tanstack/react-query";
 
+import { isPlainObject } from "../../../shared/is-plain-object";
+import { ID_FIELD } from "../../../shared/page-result";
 import { keyHash } from "./query-key";
 
 /**
@@ -66,6 +69,59 @@ const blankQuery = (query: Query | undefined): void => {
 type LiveState = { readonly status: "errored" | "idle" } | { readonly status: "pushed"; readonly value: unknown };
 
 const IDLE: LiveState = { status: "idle" };
+
+/** A document row: compared whole, never merged field by field, so the query ends up holding the client's own row objects. */
+const isRow = (value: unknown): boolean => isPlainObject(value) && typeof value[ID_FIELD] === "string";
+
+/**
+ * The `structuralSharing` of every Lunora live query.
+ *
+ * The client decodes each pushed snapshot against the one before it and keeps the object of every row that did not
+ * change, even one that moved. TanStack's default pairs array items by position, so after a row was inserted ahead of
+ * the others it compared each row with its predecessor and built a copy of every one, and each memoised row
+ * re-rendered. This walks arrays and plain wrappers by position too, but takes a row as a whole: the previous row when
+ * it is deep-equal to the one at the same position, otherwise the new row as it came, which is the client's object
+ * when the client kept it. A value the client did not share (an HTTP snapshot, an optimistic overlay, a follower tab's
+ * relayed copy) still keeps every row that did not change in place.
+ */
+const keepClientSharing = (previous: unknown, next: unknown): unknown => {
+    if (previous === next) {
+        return previous;
+    }
+
+    if (Array.isArray(previous) && Array.isArray(next)) {
+        let unchanged = previous.length === next.length;
+        const merged = next.map((item: unknown, index) => {
+            const shared = keepClientSharing(previous[index], item);
+
+            unchanged &&= shared === previous[index];
+
+            return shared;
+        });
+
+        return unchanged ? previous : merged;
+    }
+
+    if (isPlainObject(previous) && isPlainObject(next) && !isRow(next)) {
+        const keys = Object.keys(next);
+        let unchanged = keys.length === Object.keys(previous).length;
+        // `fromEntries` defines each key as a field, so a parsed `__proto__` key never becomes the prototype.
+        const merged = Object.fromEntries(
+            keys.map((key) => {
+                const held = Object.hasOwn(previous, key);
+                const shared = keepClientSharing(held ? previous[key] : undefined, next[key]);
+
+                unchanged &&= held && shared === previous[key];
+
+                return [key, shared];
+            }),
+        );
+
+        return unchanged ? previous : merged;
+    }
+
+    return replaceEqualDeep(previous, next) === previous ? previous : next;
+};
 
 /**
  * A key's live state plus the `queryFn`s waiting for its first value. Created
@@ -586,5 +642,5 @@ const getSubscriptionRegistry = (client: LunoraClient): LunoraSubscriptionRegist
     return registry;
 };
 
-export { getSubscriptionRegistry, LunoraSubscriptionRegistry };
+export { getSubscriptionRegistry, keepClientSharing, LunoraSubscriptionRegistry };
 export { lunoraQueryKey, lunoraQueryKeyFromArgsKey, serializeQueryKey } from "./query-key";

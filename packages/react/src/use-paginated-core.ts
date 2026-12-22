@@ -6,7 +6,7 @@ import { applyLoadMore, classifyPageFailure, derivePaginationStatus, headPage, i
 import type { QueryKey } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 
-import { getSubscriptionRegistry, lunoraQueryKey, serializeQueryKey } from "./cache";
+import { getSubscriptionRegistry, keepClientSharing, lunoraQueryKey, serializeQueryKey } from "./cache";
 import isCancelledFetch from "./cancelled-fetch";
 import { useLunora, useLunoraQueryClient } from "./lunora-provider";
 import useLazyRef from "./use-lazy-ref";
@@ -342,6 +342,7 @@ const usePaginatedCore = function <T>(
                     queryFn: async ({ signal }) => registry.liveValue(queryClient, entry.key, signal, { fetch: fetchSnapshot, shardKey: desired.shardKey }),
                     queryKey: entry.key,
                     staleTime: 0,
+                    structuralSharing: keepClientSharing,
                 });
 
                 // A page whose FIRST fetch rejects has no live subscription frame
