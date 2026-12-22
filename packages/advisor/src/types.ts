@@ -329,7 +329,7 @@ export interface LintContext {
     failOpenGuards?: ReadonlyArray<AdvisorFailOpenGuard>;
 
     /**
-     * `findMany` / `findFirst` / `findFirstOrThrow` reads and the facade's `exists` /
+     * `findMany` / `findFirst` / `findFirstOrThrow` / `findUnique` reads and the facade's `exists` /
      * `upsert` lookups — the `duplicate_index` input for reads that name no index. Supplied by the codegen feeder; absent
      * means unknown, so `duplicate_index` reports no prefix index without it.
      */

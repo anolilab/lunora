@@ -60,12 +60,17 @@ describe("discoverFindReads", () => {
     });
 
     it("leaves what it cannot read unknown", () => {
-        expect.assertions(8);
+        expect.assertions(14);
 
         expect(readOf(`ctx.db.feedback.findMany(args.options)`)?.pinned).toBeUndefined();
         expect(readOf(`ctx.db.feedback.findMany({ where: args.where })`)?.pinned).toBeUndefined();
         expect(readOf(`ctx.db.feedback.findMany({ where: { ...args.where } })`)?.pinned).toBeUndefined();
         expect(readOf(`ctx.db.feedback.findMany({ where: { OR: [{ status: "open" }, { status: "planned" }] } })`)?.pinned).toBeUndefined();
+        // A shorthand combinator is still a combinator.
+        expect(readOf(`ctx.db.feedback.findMany({ where: { AND } })`)?.pinned).toBeUndefined();
+        // A computed or spread options key could be `where` itself.
+        expect(readOf(`ctx.db.feedback.findMany({ [args.key]: { status: "open" } })`)?.pinned).toBeUndefined();
+        expect(readOf(`ctx.db.feedback.findMany({ limit: 1, ...args.options })`)?.pinned).toBeUndefined();
     });
 
     it("leaves an unreadable orderBy unknown but keeps the pins", () => {
@@ -78,11 +83,13 @@ describe("discoverFindReads", () => {
     });
 
     it("records exists and upsert, which look their row up with findFirst", () => {
-        expect.assertions(6);
+        expect.assertions(8);
 
         expect(readOf(`ctx.db.sessions.exists({ userId: args.userId })`)).toMatchObject({ creationOrdered: true, pinned: ["userId"], table: "sessions" });
         expect(readOf(`ctx.db.sessions.upsert({ create: args.session, target: ["userId", "device"] })`)?.pinned).toStrictEqual(["userId", "device"]);
         expect(readOf(`ctx.db.sessions.upsert({ create: args.session, target: args.target })`)?.pinned).toBeUndefined();
+        // A spread after `target` can replace it.
+        expect(readOf(`ctx.db.sessions.upsert({ target: "slug", ...args.lookup })`)?.pinned).toBeUndefined();
     });
 
     it("sees through type wrappers", () => {
@@ -95,18 +102,10 @@ describe("discoverFindReads", () => {
         expect(readOf(`ctx.db.feedback.findMany({ where: { status: { gt: "a" } as object } })`)?.pinned).toStrictEqual([]);
     });
 
-    it("reads the table-arg form and skips findUnique", () => {
-        expect.assertions(3);
+    it("reads the table-arg form and findUnique, which reads up to two rows in creation order", () => {
+        expect.assertions(4);
 
         expect(readOf(`ctx.db.findMany("feedback", { where: { status: "open" } })`)?.table).toBe("feedback");
-
-        writeFileSync(
-            join(workdir, "lunora", "feedback.ts"),
-            `export const one = query(async ({ args, ctx }) => ctx.db.feedback.findUnique({ where: { slug: args.slug } }));`,
-            "utf8",
-        );
-        project = new Project({ skipAddingFilesFromTsConfig: true, useInMemoryFileSystem: false });
-
-        expect(discoverFindReads(project, join(workdir, "lunora"))).toStrictEqual([]);
+        expect(readOf(`ctx.db.feedback.findUnique({ where: { authorId: args.authorId } })`)).toMatchObject({ creationOrdered: true, pinned: ["authorId"] });
     });
 });

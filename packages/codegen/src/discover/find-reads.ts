@@ -1,15 +1,28 @@
-import type { CallExpression, Node as TsNode, Project } from "ts-morph";
+import type { CallExpression, Node as TsNode, ObjectLiteralExpression, Project } from "ts-morph";
 import { Node } from "ts-morph";
 
 import type { FindReadIR } from "../ir";
 import { collectCallRows, findObjectProperty, propertyInitializer, propertyKeyName, unwrapExpression } from "./ast";
 import { isDatabaseAccessor, readTargetOf } from "./database-calls";
 
-/** The list reads whose sort an index can serve; `findUnique` matches at most one row, so no index changes its cost. */
-const ORDERED_METHODS = new Set(["findFirst", "findFirstOrThrow", "findMany"]);
+/**
+ * The list reads whose sort an index can serve. `findUnique` belongs here too: it
+ * takes an ordinary `where` and reads up to two rows in creation order to assert
+ * there is only one, which a prefix index answers without sorting every match.
+ */
+const ORDERED_METHODS = new Set(["findFirst", "findFirstOrThrow", "findMany", "findUnique"]);
 
 /** `where` keys that combine predicates rather than name a field. */
 const WHERE_COMBINATORS = new Set(["AND", "NOT", "OR"]);
+
+/**
+ * Whether `node` is an object literal whose every member is a plain `key: value`
+ * with a literal key: a spread, shorthand, method or computed key could supply or
+ * override a property the feeder reads by name.
+ */
+const isLiteralKeyedObject = (node: TsNode | undefined): node is ObjectLiteralExpression =>
+    Node.isObjectLiteralExpression(node) &&
+    node.getProperties().every((property) => Node.isPropertyAssignment(property) && !Node.isComputedPropertyName(property.getNameNode()));
 
 /** Whether a `where` value pins its field: anything but an operator object other than a lone `{ eq }`. */
 const pinsField = (value: TsNode | undefined): boolean => {
@@ -35,24 +48,20 @@ const pinnedFieldsOf = (value: TsNode | undefined): string[] | undefined => {
     const pinned: string[] = [];
 
     for (const property of where.getProperties()) {
-        if (Node.isShorthandPropertyAssignment(property)) {
-            pinned.push(property.getName());
+        const shorthand = Node.isShorthandPropertyAssignment(property);
 
-            continue;
-        }
-
-        if (!Node.isPropertyAssignment(property) || Node.isComputedPropertyName(property.getNameNode())) {
+        if (!shorthand && (!Node.isPropertyAssignment(property) || Node.isComputedPropertyName(property.getNameNode()))) {
             return undefined;
         }
 
-        const field = propertyKeyName(property);
+        const field = shorthand ? property.getName() : propertyKeyName(property);
 
         // A combinator's fields still reach the SQL `WHERE`, so they could pin an index the read walks.
         if (WHERE_COMBINATORS.has(field)) {
             return undefined;
         }
 
-        if (pinsField(property.getInitializer())) {
+        if (shorthand || pinsField(property.getInitializer())) {
             pinned.push(field);
         }
     }
@@ -89,7 +98,7 @@ const isCreationOrdered = (value: TsNode | undefined, pinned: ReadonlyArray<stri
     return keys.every((key) => key === "_creationTime" || pinned.includes(key));
 };
 
-/** A `findMany` / `findFirst` / `findFirstOrThrow` read from its options object. */
+/** A `findMany` / `findFirst` / `findFirstOrThrow` / `findUnique` read from its options object. */
 const listReadOf = (read: Omit<FindReadIR, "creationOrdered" | "pinned">, value: TsNode | undefined): FindReadIR => {
     const options = unwrapExpression(value);
 
@@ -97,7 +106,7 @@ const listReadOf = (read: Omit<FindReadIR, "creationOrdered" | "pinned">, value:
         return { ...read, creationOrdered: true, pinned: [] };
     }
 
-    if (!Node.isObjectLiteralExpression(options) || options.getProperties().some((property) => !Node.isPropertyAssignment(property))) {
+    if (!isLiteralKeyedObject(options)) {
         return read;
     }
 
@@ -116,7 +125,13 @@ const listReadOf = (read: Omit<FindReadIR, "creationOrdered" | "pinned">, value:
 
 /** The fields an `upsert`'s `target` names (one string or a list of them), or `undefined` when they are not literals. */
 const upsertTargetOf = (value: TsNode | undefined): string[] | undefined => {
-    const target = unwrapExpression(propertyInitializer(unwrapExpression(value), "target"));
+    const options = unwrapExpression(value);
+
+    if (!isLiteralKeyedObject(options)) {
+        return undefined;
+    }
+
+    const target = unwrapExpression(propertyInitializer(options, "target"));
 
     if (Node.isStringLiteral(target)) {
         return [target.getLiteralText()];
@@ -170,7 +185,7 @@ const findReadOf = (call: CallExpression, file: string): FindReadIR | undefined 
 
 /**
  * Discover every `ctx.db` read that names no index but sorts — `findMany` /
- * `findFirst` / `findFirstOrThrow`, and the facade's `exists` / `upsert` — under the
+ * `findFirst` / `findFirstOrThrow` / `findUnique`, and the facade's `exists` / `upsert` — under the
  * lunora source directory: the `duplicate_index` input that keeps a prefix index
  * a creation-ordered read walks in order. Every call site counts, helpers
  * included, because which index a read can use does not depend on who calls it.

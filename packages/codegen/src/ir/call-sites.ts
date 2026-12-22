@@ -211,13 +211,12 @@ export interface QueryReadIR {
 }
 
 /**
- * A `ctx.db.<table>.findMany(...)` / `findFirst(...)` / `findFirstOrThrow(...)`
- * read, or a facade `exists(where)` / `upsert({ target })` (both look their row up
+ * A `ctx.db.<table>.findMany(...)` / `findFirst(...)` / `findFirstOrThrow(...)` /
+ * `findUnique(...)` read, or a facade `exists(where)` / `upsert({ target })` (both look their row up
  * with `findFirst`), reduced to what decides which index can serve its sort.
  * These reads name no index: SQLite picks one, and the store always ends them in
  * an explicit `ORDER BY` (creation order unless `orderBy` says otherwise), so an
- * index matters to the read's cost, never to its result. `findUnique` is left
- * out: it matches at most one row, so no index changes its cost.
+ * index matters to the read's cost, never to its result.
  */
 export interface FindReadIR {
     /**

@@ -1,6 +1,6 @@
 /**
- * One `ctx.db.<table>.findMany(...)` / `findFirst(...)` / `findFirstOrThrow(...)`
- * read, or a facade `exists(where)` / `upsert({ target })`, which look their row
+ * One `ctx.db.<table>.findMany(...)` / `findFirst(...)` / `findFirstOrThrow(...)` /
+ * `findUnique(...)` read, or a facade `exists(where)` / `upsert({ target })`, which look their row
  * up with `findFirst` — the input `duplicate_index` weighs a prefix index
  * against. These reads name no index: SQLite picks one, and the store always ends
  * them in an explicit `ORDER BY` (creation order unless `orderBy` says otherwise),
