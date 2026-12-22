@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 import type { CodegenResult } from "@lunora/codegen";
 import { runCodegen } from "@lunora/codegen";
+import { resolveSchemaDirectory } from "@lunora/config";
 import { resolveLazyFunctions } from "@lunora/config/cli";
 import { wranglerCodegenInputs } from "@lunora/config/cloudflare";
 
@@ -214,7 +215,8 @@ const runVerifyCommand = async (options: VerifyCommandOptions): Promise<VerifyCo
     // stdout carries only the serialized structured result.
     const { logger } = options;
 
-    const validation = validateWrangler({ environment: options.env, projectRoot: cwd });
+    const schemaDirectory = resolveSchemaDirectory(cwd);
+    const validation = validateWrangler({ environment: options.env, projectRoot: cwd, schemaDir: schemaDirectory });
     const errors: string[] = [...validation.report.errors];
     const warnings: string[] = [...validation.report.warnings];
 
@@ -242,6 +244,7 @@ const runVerifyCommand = async (options: VerifyCommandOptions): Promise<VerifyCo
             apiSpec: options.apiSpec,
             lazyFunctions: resolveLazyFunctions(options.lazyFunctions),
             dryRun: true,
+            lunoraDirectory: schemaDirectory,
             projectRoot: cwd,
             target: resolvedTarget.target,
             ...wranglerCodegenInputs(cwd, resolvedTarget.target),

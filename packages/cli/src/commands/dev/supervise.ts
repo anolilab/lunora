@@ -174,12 +174,12 @@ interface Teardown {
  * worker's console; the container process's own stdout/stderr would otherwise be
  * invisible. Set `LUNORA_CONTAINER_LOGS=0` to opt out.
  */
-const startContainerLogStreaming = (cwd: string, logger: Logger): ContainerLogStreamHandle | undefined => {
+const startContainerLogStreaming = (cwd: string, schemaDirectory: string, logger: Logger): ContainerLogStreamHandle | undefined => {
     if (process.env.LUNORA_CONTAINER_LOGS === "0") {
         return undefined;
     }
 
-    const discovery = discoverContainerInfo(cwd, "lunora");
+    const discovery = discoverContainerInfo(cwd, schemaDirectory);
     const containers = discovery.containers.map((container) => {
         return { className: container.className, exportName: container.exportName };
     });

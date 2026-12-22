@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 
 import { discoverSchema, schemaFromIr } from "@lunora/codegen";
+import { resolveSchemaDirectory } from "@lunora/config";
 import { seedPlan } from "@lunora/seed";
 import { join } from "@visulima/path";
 import { Project } from "ts-morph";
@@ -269,7 +270,7 @@ const runSeedCommand = async (options: SeedCommandOptions): Promise<SeedCommandR
     const json = options.format === "json";
     // Routed once, here: the reset and import legs are handed this same logger,
     // so in json mode every human line lands on stderr.
-    const schemaPath = join(cwd, "lunora", "schema.ts");
+    const schemaPath = join(cwd, resolveSchemaDirectory(cwd), "schema.ts");
 
     const guard = guardSeedTargets(options, schemaPath);
 

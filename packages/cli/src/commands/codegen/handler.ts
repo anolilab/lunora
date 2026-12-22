@@ -1,5 +1,3 @@
-import { join } from "node:path";
-
 import type { Finding } from "@lunora/codegen";
 import { runCodegen } from "@lunora/codegen";
 import type { DeclaredClasses } from "@lunora/config";
@@ -65,8 +63,9 @@ interface CodegenCommandResult extends CodegenCommandData {
 }
 
 /** Run codegen and also return the classes it discovered, so the export-gap check in `execute` need not discover them again. */
-const runCodegenWithClasses = (options: CodegenCommandOptions): { declared?: DeclaredClasses; result: CodegenCommandResult } => {
+const runCodegenWithClasses = (options: CodegenCommandOptions): { declared?: DeclaredClasses; result: CodegenCommandResult; schemaDirectory: string } => {
     const projectRoot = options.cwd ?? process.cwd();
+    const schemaDirectory = resolveSchemaDirectory(projectRoot);
     const { logger } = options;
 
     // CI is the default gate: a pipeline should fail on an ERROR advisory, a
@@ -93,6 +92,7 @@ const runCodegenWithClasses = (options: CodegenCommandOptions): { declared?: Dec
                 failedAdvisories: 0,
                 outputDirectory: "",
             },
+            schemaDirectory,
         };
     }
 
@@ -101,6 +101,7 @@ const runCodegenWithClasses = (options: CodegenCommandOptions): { declared?: Dec
     const result = runCodegen({
         apiSpec: options.apiSpec,
         lazyFunctions: resolveLazyFunctions(options.lazyFunctions),
+        lunoraDirectory: schemaDirectory,
         projectRoot,
         target,
         ...wranglerCodegenInputs(projectRoot, target),
@@ -183,7 +184,7 @@ const runCodegenWithClasses = (options: CodegenCommandOptions): { declared?: Dec
         );
     }
 
-    return { declared: result, result: { ...commandResult, failedAdvisories: strictAdvisories ? errorAdvisories.length : 0 } };
+    return { declared: result, result: { ...commandResult, failedAdvisories: strictAdvisories ? errorAdvisories.length : 0 }, schemaDirectory };
 };
 
 const runCodegenCommand = (options: CodegenCommandOptions): CodegenCommandResult => runCodegenWithClasses(options).result;
@@ -209,15 +210,11 @@ const runCodegenCommand = (options: CodegenCommandOptions): CodegenCommandResult
  * async and that function is a published sync entry point for exactly the IaC
  * callers this helps — see `concepts/monorepos-and-iac`.
  */
-const warnAboutExportGaps = async (projectRoot: string, logger: Logger, declared: DeclaredClasses | undefined, outputDirectory: string): Promise<void> => {
+const warnAboutExportGaps = async (projectRoot: string, logger: Logger, declared: DeclaredClasses | undefined, schemaDirectory: string): Promise<void> => {
     let gaps: ReadonlyArray<ExportGap>;
-    const schemaDirectory = resolveSchemaDirectory(projectRoot);
-    // Codegen's classes stand in only when it read the schema directory this check reads, which a plugin's `schemaDir` can move.
-    // `join`, not `resolve`: both sides build the path that way, and an absolute `schemaDir` is joined onto the root.
-    const reusable = join(projectRoot, schemaDirectory, "_generated") === outputDirectory ? declared : undefined;
 
     try {
-        gaps = collectExportGaps(await inferExportedClasses({ declared: reusable, projectRoot, schemaDir: schemaDirectory }));
+        gaps = collectExportGaps(await inferExportedClasses({ declared, projectRoot, schemaDir: schemaDirectory }));
     } catch (error: unknown) {
         // Best-effort: inference failures are owned by the commands that gate on
         // them, so this does not fail the run. It is still SAID, though —
@@ -236,7 +233,7 @@ const warnAboutExportGaps = async (projectRoot: string, logger: Logger, declared
     for (const gap of gaps) {
         logger.warn(
             `${gap.kind} "${gap.exportName}" is declared but ${gap.className} is not exported by the worker entry — ` +
-                `add \`export * from "./lunora/_generated/${gap.module}"\` so wrangler can provision its binding. ` +
+                `add \`export * from "./${schemaDirectory}/_generated/${gap.module}"\` so wrangler can provision its binding. ` +
                 `Until then it deploys with nothing to run.`,
         );
     }
@@ -271,7 +268,7 @@ const syncLintIgnores = (projectRoot: string, logger: Logger): void => {
 
 /** `lunora codegen` handler (lazy-loaded via the command's `loader`). */
 const execute: CommandHandler<CodegenOptions> = defineHandler<CodegenOptions, CodegenCommandData>(async ({ cwd, format, logger, options }) => {
-    const { declared, result } = runCodegenWithClasses({
+    const { declared, result, schemaDirectory } = runCodegenWithClasses({
         apiSpec: parseApiSpec(options.apiSpec),
         cwd,
         format,
@@ -295,7 +292,7 @@ const execute: CommandHandler<CodegenOptions> = defineHandler<CodegenOptions, Co
         const commandLogger = logger;
 
         syncLintIgnores(cwd, commandLogger);
-        await warnAboutExportGaps(cwd, commandLogger, declared, result.outputDirectory);
+        await warnAboutExportGaps(cwd, commandLogger, declared, schemaDirectory);
         // Lunora keeps wrangler.jsonc in step with what codegen emits; a `cf`
         // config beside it never is (#964). Once per process tree.
         warnCloudflareCliConfigOnce(cwd, (message) => {

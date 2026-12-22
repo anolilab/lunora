@@ -176,7 +176,9 @@ const resolveComposedWorkerEntry = (cwd: string): string | undefined => (existsS
  * error message, or `undefined` when all sources exist (or none are local).
  */
 const checkContainerSourcesExist = (cwd: string, logger: Logger, command: PreDeployCommand = "deploy", cache?: DiscoveryCache): string | undefined => {
-    for (const container of discoverContainerInfo(cwd, "lunora", cache).containers) {
+    const schemaDirectory = resolveSchemaDirectory(cwd);
+
+    for (const container of discoverContainerInfo(cwd, schemaDirectory, cache).containers) {
         const image = container.schedulingPolicy === undefined ? container.image : undefined;
         // A `durable_object` container's local sources are its named images.
         const dockerfiles = [
@@ -188,7 +190,7 @@ const checkContainerSourcesExist = (cwd: string, logger: Logger, command: PreDep
         const missing = dockerfiles.find((dockerfile) => !existsSync(join(cwd, dockerfile.path)));
 
         if (missing !== undefined) {
-            const message = `${command} blocked: container "${container.exportName}" references a Dockerfile at "${missing.path}" that does not exist. Create it or fix the \`${missing.field}\` path in lunora/containers.ts.`;
+            const message = `${command} blocked: container "${container.exportName}" references a Dockerfile at "${missing.path}" that does not exist. Create it or fix the \`${missing.field}\` path in ${schemaDirectory}/containers.ts.`;
 
             logger.error(message);
 
@@ -196,7 +198,7 @@ const checkContainerSourcesExist = (cwd: string, logger: Logger, command: PreDep
         }
 
         if (image?.kind === "build" && !existsSync(join(cwd, image.buildDir))) {
-            const message = `${command} blocked: container "${container.exportName}" references a Railpack build directory "${image.buildDir}" that does not exist. Create it or fix the \`image.build\` path in lunora/containers.ts.`;
+            const message = `${command} blocked: container "${container.exportName}" references a Railpack build directory "${image.buildDir}" that does not exist. Create it or fix the \`image.build\` path in ${schemaDirectory}/containers.ts.`;
 
             logger.error(message);
 

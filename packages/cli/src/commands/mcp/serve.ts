@@ -201,7 +201,9 @@ const writeToStderr = (message: string): void => {
  */
 const serveFunctions = async (options: McpServeOptions, connect: (options: FunctionMcpServerOptions) => Promise<ClosableServer>): Promise<McpServeResult> => {
     const writeError = options.writeError ?? writeToStderr;
-    const specPath = join(options.cwd, "lunora", "_generated", "openrpc.json");
+    // Loaded here: `@lunora/config` brings `ts-morph`, which the generic server never needs.
+    const { resolveSchemaDirectory } = await import("@lunora/config");
+    const specPath = join(options.cwd, resolveSchemaDirectory(options.cwd), "_generated", "openrpc.json");
 
     // Resolved on every call, not once: the editor starts this process before `lunora dev`
     // is running, and the server keeps the URL current when the dev server moves.

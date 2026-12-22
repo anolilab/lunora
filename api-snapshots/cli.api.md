@@ -1077,7 +1077,7 @@ interface CodegenWatcherOptions {
     jsonLogs?: boolean;
     lazyFunctions?: CodegenOptions["lazyFunctions"];
     logger: Logger;
-    lunoraDirectory?: string;
+    lunoraDirectory: string;
     onSettled?: (run: {
         hookRan: boolean;
         sequence: number;

@@ -329,7 +329,7 @@ const afterWorkerSpawn = (
     // there is nothing of its to tail.
     if (plan.nodeHost !== true) {
         try {
-            containerLogs = startContainerLogStreaming(cwd, logger);
+            containerLogs = startContainerLogStreaming(cwd, resolveSchemaDirectory(cwd), logger);
         } catch {
             /* never fatal */
         }

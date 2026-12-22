@@ -14,12 +14,13 @@
  */
 import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
-import { relative, resolve, sep } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 
 import { LunoraError } from "@lunora/errors";
 
 import type { Logger } from "../../../util/logger";
 import isInsideDirectory from "../../../util/path-containment";
+import resolveImportFile from "../schema-directory-file";
 import type { StreamingFetchLike } from "../shared";
 import type { BlobUploadContext, StorageMetadataRow } from "../storage-blobs";
 import { listStorageObjects, uploadStorageBlob } from "../storage-blobs";
@@ -216,7 +217,7 @@ const listLocalObjects = async (directory: string): Promise<SourceObject[]> => {
 const moveOneObject = async (
     context: BlobUploadContext,
     entry: SourceObject,
-    options: { cwd: string; keyPrefix: string; source: string },
+    options: { checkpointPath: string; keyPrefix: string },
     alreadyStored: Map<string, { size?: number }>,
     logger: Logger,
 ): Promise<string> => {
@@ -230,7 +231,7 @@ const moveOneObject = async (
         await uploadStorageBlob(context, key, bytes, metadata, logger);
     }
 
-    await recordTransfer(options.cwd, options.source, { key, path: entry.path, size: bytes.length });
+    await recordTransfer(options.checkpointPath, { key, path: entry.path, size: bytes.length });
 
     return key;
 };
@@ -269,7 +270,10 @@ const transferStorageObjects = async (
     logger: Logger,
 ): Promise<Map<string, string>> => {
     const transferred = new Map<string, string>();
-    const done = await readTransferProgress(options.cwd, options.source, logger);
+    // Resolved once: the run must append to the file it resumed from.
+    const checkpointFile = await resolveImportFile(options.cwd, progressFileFor(options.source), logger);
+    const checkpointPath = join(options.cwd, checkpointFile);
+    const done = await readTransferProgress(checkpointPath, logger);
     const stored = await listStorageObjects(context, options.keyPrefix);
     const alreadyStored = new Map(stored.map((entry) => [entry.key, entry]));
 
@@ -302,14 +306,14 @@ const transferStorageObjects = async (
 
         try {
             // eslint-disable-next-line no-await-in-loop -- one object at a time; the checkpoint is only exact if the upload precedes the next read
-            const key = await moveOneObject(context, entry, options, alreadyStored, logger);
+            const key = await moveOneObject(context, entry, { checkpointPath, keyPrefix: options.keyPrefix }, alreadyStored, logger);
 
             transferred.set(entry.path, key);
         } catch (error: unknown) {
             const message = error instanceof Error ? error.message : String(error);
 
             logger.error(`failed transferring ${entry.path} after ${String(completed)} object(s): ${message}`);
-            logger.error(`progress is saved — re-run the same command to continue from here (delete ${progressFileFor(options.source)} to start over)`);
+            logger.error(`progress is saved — re-run the same command to continue from here (delete ${checkpointFile} to start over)`);
 
             throw error;
         }

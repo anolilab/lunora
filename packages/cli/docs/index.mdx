@@ -180,6 +180,19 @@ JSON **log-line** format for a long-running process, not a single result
 document. See [CLI exit codes](/docs/exit-codes) for the other half of the
 automation contract.
 
+### Projects with a custom `schemaDir`
+
+The commands read the `schemaDir` literal passed to `lunora()` in `vite.config.*`,
+`lunoraRsbuild()` in `rsbuild.config.*` or `lunoraRspack()` in `rspack.config.*`,
+and use that directory wherever this page says `lunora/`. The first of those
+configs that calls the plugin decides. The config is parsed, never run, so a
+computed `schemaDir` reads as `lunora`.
+
+A `migrations/` directory, an `import-*.json` mapping or a storage-import
+checkpoint still under `lunora/` stays in use, with a warning naming where to
+move it. `lunora add` and `lunora registry add` still install items under
+`lunora/` and say so.
+
 ### `lunora init`
 
 Scaffolds a new Lunora project by fetching a template from
@@ -2140,7 +2153,7 @@ output and Studio's shard export end with it too.
 `--with-storage` migrates file storage too (from a Convex export made with
 `npx convex export --include-file-storage --path <dir>`), with a verified upload: Convex `_storage` blobs, or a
 Supabase or Firebase bucket whose objects `--storage-dir <dir>` points at. `--scan` writes a candidate
-`lunora/import-convex.json` storage-column mapping and exits, and `--verify` checks row parity and
+`import-convex.json` storage-column mapping beside your `schema.ts` and exits, and `--verify` checks row parity and
 dangling storage references afterwards, exiting non-zero on a mismatch.
 
 `--mode` says what happens to rows the target already holds:
@@ -2219,8 +2232,8 @@ local worker as `lunora import --mode replace`. That decides what you get:
   reads them live), and so are the auth tables, which hold password hashes. With
   no `--tables`, `pull` asks the deployed worker for the tables your local
   `schema.ts` declares (it refuses when the `lunora()` plugin's `schemaDir` is
-  computed or overridden by a later spread in the Vite config, when two `lunora()`
-  calls name different directories, or when the config loads `@lunora/vite`
+  computed or overridden by a later spread in the bundler config, when two plugin
+  calls name different directories, or when the config loads the plugin package
   through `require`, `import()` or a default import, since it cannot tell which
   `schema.ts` that is), minus better-auth's credential tables (`account`,
   `session`, `verification`, `twoFactor`, `passkey`, `apikey`, `jwks`, …), its

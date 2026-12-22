@@ -212,7 +212,7 @@ const defaultTables = (cwd: string, logger: Logger): CommandResult<PullCommandDa
 
     // Read from the default directory instead, a stale or missing schema there would choose the tables.
     if (schemaDirectory === undefined) {
-        return fail(logger, EXIT_CODE.USAGE, "pull: cannot read the lunora() plugin's schemaDir from the Vite config; name the tables with --tables");
+        return fail(logger, EXIT_CODE.USAGE, "pull: cannot read the lunora() plugin's schemaDir from the bundler config; name the tables with --tables");
     }
 
     const schemaPath = join(cwd, schemaDirectory, "schema.ts");

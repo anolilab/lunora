@@ -14,7 +14,7 @@
  * corrupt file that strands the whole migration.
  */
 import { appendFile, mkdir, readFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 
 import type { Logger } from "../../../util/logger";
 
@@ -25,8 +25,8 @@ interface TransferredObject {
     size: number;
 }
 
-/** Where a provider's checkpoint lives. Deliberately dot-prefixed: it is a resume artifact, not config. */
-const progressFileFor = (provider: string): string => join("lunora", `.import-storage-${provider}.ndjson`);
+/** A provider's checkpoint file, inside the project's schema directory. Deliberately dot-prefixed: it is a resume artifact, not config. */
+const progressFileFor = (provider: string): string => `.import-storage-${provider}.ndjson`;
 
 /**
  * Read the checkpoint, returning what has already been transferred.
@@ -36,12 +36,12 @@ const progressFileFor = (provider: string): string => join("lunora", `.import-st
  * fatal: it can only be the torn tail of a killed process, and the cost of
  * skipping it is re-transferring one object.
  */
-const readTransferProgress = async (cwd: string, provider: string, logger: Logger): Promise<Map<string, TransferredObject>> => {
+const readTransferProgress = async (checkpointPath: string, logger: Logger): Promise<Map<string, TransferredObject>> => {
     const done = new Map<string, TransferredObject>();
     let content: string;
 
     try {
-        content = await readFile(join(cwd, progressFileFor(provider)), "utf8");
+        content = await readFile(checkpointPath, "utf8");
     } catch (error: unknown) {
         if ((error as { code?: string }).code === "ENOENT") {
             return done;
@@ -83,11 +83,9 @@ const readTransferProgress = async (cwd: string, provider: string, logger: Logge
 };
 
 /** Record one completed transfer. Appended immediately, so the checkpoint never trails the work by more than one object. */
-const recordTransfer = async (cwd: string, provider: string, entry: TransferredObject): Promise<void> => {
-    const file = join(cwd, progressFileFor(provider));
-
-    await mkdir(dirname(file), { recursive: true });
-    await appendFile(file, `${JSON.stringify(entry)}\n`, "utf8");
+const recordTransfer = async (checkpointPath: string, entry: TransferredObject): Promise<void> => {
+    await mkdir(dirname(checkpointPath), { recursive: true });
+    await appendFile(checkpointPath, `${JSON.stringify(entry)}\n`, "utf8");
 };
 
 export { progressFileFor, readTransferProgress, recordTransfer };

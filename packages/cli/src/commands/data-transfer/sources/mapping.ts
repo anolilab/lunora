@@ -14,6 +14,7 @@ import { LunoraError } from "@lunora/errors";
 
 import type { Logger } from "../../../util/logger";
 import { assertMappingObject, assertOptionalString, assertOptionalStringArray, isPlainObject } from "../mapping-shapes";
+import resolveImportFile from "../schema-directory-file";
 import type { ReshapeKind } from "./reshape";
 import { isReshapeKind, RESHAPE_KINDS } from "./reshape";
 
@@ -114,15 +115,15 @@ const parseImportSourceMapping = (rawMapping: unknown, mappingPath: string): Imp
     return { auth: auth as ImportSourceMapping["auth"], keyPrefix, tables: parseTables(tables, mappingPath) };
 };
 
-/** Where a source's mapping file lives inside a project. */
-const mappingFileFor = (source: "firebase" | "supabase"): string => join("lunora", `import-${source}.json`);
+/** A source's mapping file name, inside the project's schema directory. */
+const mappingFileFor = (source: "firebase" | "supabase"): string => `import-${source}.json`;
 
 /**
  * Read `lunora/import-<source>.json`. Returns `undefined` only when the file
  * does not exist; an unreadable or invalid mapping throws.
  */
 const readImportSourceMapping = async (cwd: string, source: "firebase" | "supabase", logger: Logger): Promise<ImportSourceMapping | undefined> => {
-    const relative = mappingFileFor(source);
+    const relative = await resolveImportFile(cwd, mappingFileFor(source), logger);
     const mappingPath = join(cwd, relative);
     let content: string;
 
