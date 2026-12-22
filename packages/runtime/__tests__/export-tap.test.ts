@@ -2,8 +2,9 @@ import { createHmac } from "node:crypto";
 
 import { describe, expect, it, vi } from "vitest";
 
-import type { ExportBatch } from "../src/export-tap";
+import type { ExportBatch, ExportCursorStore } from "../src/export-tap";
 import {
+    createKvCursorStore,
     createMemoryCursorStore,
     defineExportSink,
     r2Sink,
@@ -27,28 +28,32 @@ const noopShardDO: ShardNamespaceLike = {
 
 /** Build a fake coordinator whose `orchestrateCdcSync` returns scripted per-shard pages, recording the requests it was called with. */
 const fakeCoordinator = (
-    pages: (cursors: Record<string, number>) => {
+    pages: (
+        cursors: Record<string, number>,
+        epochs: Record<string, string>,
+    ) => {
         failed: number;
         ok: number;
         shards: ReadonlyArray<{
             changes?: ReadonlyArray<Record<string, unknown>>;
             cursor: number;
+            epoch?: string;
             error?: { message: string; timedOut: boolean };
             shardKey: string;
         }>;
     },
 ) => {
     const calls: Record<string, number>[] = [];
-    const requests: { defaultShardKey: string | null; limit?: number }[] = [];
+    const requests: { defaultShardKey: string | null; epochs?: Record<string, string>; limit?: number }[] = [];
     const coordinator = {
         orchestrateCdcSync: async (
             _namespace: ShardNamespaceLike,
-            request: { cursors?: Record<string, number>; defaultShardKey: string | null; limit?: number },
+            request: { cursors?: Record<string, number>; defaultShardKey: string | null; epochs?: Record<string, string>; limit?: number },
         ) => {
             calls.push({ ...request.cursors });
-            requests.push({ defaultShardKey: request.defaultShardKey, limit: request.limit });
+            requests.push({ defaultShardKey: request.defaultShardKey, epochs: request.epochs, limit: request.limit });
 
-            return pages(request.cursors ?? {});
+            return pages(request.cursors ?? {}, request.epochs ?? {});
         },
     } as unknown as QueryCoordinator;
 
@@ -90,7 +95,7 @@ describe("export-tap — continuous CDC drain", () => {
         // Per-shard ordering preserved (seq 1 then 2 for tenant-a).
         expect(delivered.find((b) => b.shardKey === "tenant-a")?.changes.map((c) => c.seq)).toEqual([1, 2]);
         // Cursor persisted durably per shard.
-        expect(store.snapshot()["warehouse"]).toEqual({ "tenant-a": 2, "tenant-b": 5 });
+        expect(store.snapshot()["warehouse"]).toEqual({ "tenant-a": { cursor: 2 }, "tenant-b": { cursor: 5 } });
 
         // A second pass resumes from the persisted cursor (no re-scan from zero).
         await runExportTap({ coordinator, cursorStore: store, defaultShardKey: null, shardDO: noopShardDO, sink, tables: ["messages"] });
@@ -142,7 +147,7 @@ describe("export-tap — continuous CDC drain", () => {
         expect(result.failures.map((f) => f.shardKey)).toEqual(["tenant-a"]);
         expect(result.hasMore).toBe(true);
         // Only the healthy shard's cursor advanced; the failed shard stays at 0.
-        expect(store.snapshot()["flaky"]).toEqual({ "tenant-b": 3 });
+        expect(store.snapshot()["flaky"]).toEqual({ "tenant-b": { cursor: 3 } });
         expect(store.snapshot()["flaky"]?.["tenant-a"]).toBeUndefined();
     });
 
@@ -185,7 +190,7 @@ describe("export-tap — continuous CDC drain", () => {
         // 2 failures + 1 success = 3 deliver calls, 2 backoff sleeps.
         expect(deliver).toHaveBeenCalledTimes(3);
         expect(sleep).toHaveBeenCalledTimes(2);
-        expect(store.snapshot()["retry"]).toEqual({ s: 1 });
+        expect(store.snapshot()["retry"]).toEqual({ s: { cursor: 1 } });
     });
 
     it("webhookExportSink posts NDJSON and rejects on a non-2xx (driving retry)", async () => {
@@ -359,6 +364,148 @@ describe("export-tap — empty shard discovery and page-size accounting", () => 
         });
 
         expect(result.hasMore).toBe(false);
+    });
+});
+
+describe("export-tap — CDC epoch", () => {
+    const drain = async (
+        coordinator: QueryCoordinator,
+        cursorStore: ExportCursorStore,
+        deliver: (batch: ExportBatch) => Promise<void> = async () => undefined,
+    ) =>
+        runExportTap({
+            coordinator,
+            cursorStore,
+            defaultShardKey: null,
+            shardDO: noopShardDO,
+            sink: defineExportSink({ deliver, name: "warehouse" }),
+            tables: ["t"],
+        });
+
+    const memoryKv = (initial: Record<string, string>) => {
+        const values = new Map(Object.entries(initial));
+
+        return {
+            get: async (key: string): Promise<unknown> => JSON.parse(values.get(key) ?? "null"),
+            put: async (key: string, value: string) => {
+                values.set(key, value);
+            },
+            values,
+        };
+    };
+
+    it("stores each shard's epoch with its cursor and sends it on the next pass", async () => {
+        expect.assertions(4);
+
+        const store = createMemoryCursorStore();
+        const { coordinator, requests } = fakeCoordinator(() => {
+            return {
+                failed: 0,
+                ok: 3,
+                shards: [
+                    { changes: [change("t", "a1", 2)], cursor: 2, epoch: "epoch-a", shardKey: "acked" },
+                    { changes: [], cursor: 7, epoch: "epoch-b", shardKey: "empty" },
+                    // A shard without a changelog reports no epoch.
+                    { changes: [], cursor: 0, shardKey: "pre-cdc" },
+                ],
+            };
+        });
+
+        const result = await drain(coordinator, store);
+
+        expect(store.snapshot()["warehouse"]).toEqual({
+            acked: { cursor: 2, epoch: "epoch-a" },
+            empty: { cursor: 7, epoch: "epoch-b" },
+            "pre-cdc": { cursor: 0 },
+        });
+        expect(result.cursors).toEqual({ acked: 2, empty: 7, "pre-cdc": 0 });
+
+        await drain(coordinator, store);
+
+        expect(requests[0]?.epochs).toEqual({});
+        expect(requests[1]?.epochs).toEqual({ acked: "epoch-a", empty: "epoch-b" });
+    });
+
+    it("keeps the position of a KV entry stored as a bare number and adds the epoch on the next pass", async () => {
+        expect.assertions(4);
+
+        const storeKey = "__lunora_source_cursor:export:warehouse";
+        const kv = memoryKv({ [storeKey]: JSON.stringify({ broken: { epoch: "e" }, s1: 12 }) });
+        const store = createKvCursorStore(kv);
+        const { calls, coordinator, requests } = fakeCoordinator((cursors) => {
+            return { failed: 0, ok: 1, shards: [{ changes: [], cursor: cursors["s1"] ?? 0, epoch: "epoch-1", shardKey: "s1" }] };
+        });
+
+        await drain(coordinator, store);
+
+        expect(calls[0]).toEqual({ s1: 12 });
+        expect(requests[0]?.epochs).toEqual({});
+        expect(JSON.parse(kv.values.get(storeKey) ?? "null")).toEqual({ s1: { cursor: 12, epoch: "epoch-1" } });
+        await expect(store.read("warehouse")).resolves.toEqual({ s1: { cursor: 12, epoch: "epoch-1" } });
+    });
+
+    /** One shard's log, refusing a cursor the way `runShardCdcSync` does: by epoch, then by high-watermark. */
+    const shardPage = (log: { epoch: string; seq: number }, sinceSeq: number, sinceEpoch: string | undefined) => {
+        if ((sinceEpoch !== undefined && sinceEpoch !== log.epoch) || sinceSeq > log.seq) {
+            return { cursor: sinceSeq, epoch: sinceEpoch, error: { code: "CDC_TIMELINE_FORKED", message: "the changelog forked", timedOut: false } };
+        }
+
+        const changes = Array.from({ length: log.seq - sinceSeq }, (_value, index) => change("t", `r${String(sinceSeq + index + 1)}`, sinceSeq + index + 1));
+
+        return { changes, cursor: log.seq, epoch: log.epoch };
+    };
+
+    it("reports a forked shard as a failure with its entry unchanged while other shards advance", async () => {
+        expect.assertions(4);
+
+        const store = createMemoryCursorStore();
+
+        await store.write("warehouse", { forked: { cursor: 10, epoch: "old" }, healthy: { cursor: 1, epoch: "live" } });
+
+        const { coordinator } = fakeCoordinator((cursors, epochs) => {
+            return {
+                failed: 1,
+                ok: 1,
+                shards: [
+                    { ...shardPage({ epoch: "new", seq: 20 }, cursors["forked"] ?? 0, epochs["forked"]), shardKey: "forked" },
+                    { ...shardPage({ epoch: "live", seq: 3 }, cursors["healthy"] ?? 0, epochs["healthy"]), shardKey: "healthy" },
+                ],
+            };
+        });
+
+        const result = await drain(coordinator, store);
+
+        expect(result.failures).toEqual([{ error: "the changelog forked", shardKey: "forked" }]);
+        expect(result.delivered).toBe(2);
+        expect(result.cursors).toEqual({ forked: 10, healthy: 3 });
+        expect(store.snapshot()["warehouse"]).toEqual({ forked: { cursor: 10, epoch: "old" }, healthy: { cursor: 3, epoch: "live" } });
+    });
+
+    it("does not resume a rewound log that has climbed past the stored cursor", async () => {
+        expect.assertions(4);
+
+        const store = createMemoryCursorStore();
+        const deliveredSeqs: (number | undefined)[] = [];
+        let log = { epoch: "before-restore", seq: 10 };
+        const { coordinator } = fakeCoordinator((cursors, epochs) => {
+            return { failed: 0, ok: 1, shards: [{ ...shardPage(log, cursors["s1"] ?? 0, epochs["s1"]), shardKey: "s1" }] };
+        });
+        const deliver = async (batch: ExportBatch): Promise<void> => {
+            deliveredSeqs.push(...batch.changes.map((entry) => entry.seq));
+        };
+
+        await drain(coordinator, store, deliver);
+
+        expect(deliveredSeqs).toHaveLength(10);
+
+        // Restored to seq 4, then written up to 15: seqs 5 to 10 now name rows the sink never received.
+        log = { epoch: "after-restore", seq: 15 };
+
+        const result = await drain(coordinator, store, deliver);
+
+        expect(result.failures.map((failure) => failure.shardKey)).toEqual(["s1"]);
+        expect(deliveredSeqs).toHaveLength(10);
+        expect(store.snapshot()["warehouse"]).toEqual({ s1: { cursor: 10, epoch: "before-restore" } });
     });
 });
 
@@ -795,7 +942,7 @@ describe("webhookExportSink — signing, replay rejection and filters", () => {
 
         expect(fetchImpl).not.toHaveBeenCalled();
         expect(result.failures).toEqual([]);
-        expect(store.snapshot()["hook"]).toEqual({ s1: 5 });
+        expect(store.snapshot()["hook"]).toEqual({ s1: { cursor: 5 } });
         expect(result.cursors).toEqual({ s1: 5 });
     });
 });

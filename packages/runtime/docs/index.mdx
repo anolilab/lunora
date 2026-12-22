@@ -609,6 +609,43 @@ stalling the shard**: the tap is a reader, so writes proceed. `POST` body:
 Snowflake / BigQuery / Airbyte / Fivetran connectors are a Lunora Cloud concern;
 the framework ships the tap.
 
+### After a point-in-time restore
+
+The store keeps each shard's cursor together with the changelog **epoch** it
+belongs to. Once a shard has detected that a restore rewound its changelog, it
+refuses a cursor from the old epoch, even when new writes have already passed that
+`seq`. The shard then appears in `failures` with a message saying the changelog
+forked. Its stored entry does not move, and other shards keep draining.
+
+Retrying does not clear this. Every pass fails that shard, and `hasMore` stays
+`true`, so a loop that polls until `hasMore` is `false` must also stop when
+`failures` is not empty. To resume the shard:
+
+1. Stop the schedule that calls `export-tap/run`. Each pass rewrites the
+   positions of all shards and would overwrite your edit.
+2. Read the shard's current position from `POST /_lunora/admin/sync`. Send the
+   stored cursor **without** its epoch, for example
+   `{ "cursors": { "<shardKey>": 812 }, "tables": ["orders"] }`. Repeat with the
+   `cursor` it returns until `changes` is empty, then keep the last `cursor` and
+   `epoch`. If the shard still refuses, the error message names both: the
+   high-watermark is the cursor.
+3. Re-seed the shard's rows in the sink from a snapshot taken **after** step 2, and
+   delete the rows the restore removed. The tap never emits deletes for them.
+4. Replace only that shard's value in the store, and leave the others as they are.
+   With `createKvCursorStore` the key is `__lunora_source_cursor:export:<sink>`
+   and the value is one JSON object:
+
+    ```json
+    { "<shardKey>": { "cursor": 940, "epoch": "6c95…" } }
+    ```
+
+5. Start the schedule again.
+
+An app without sharded tables has one shard, `__root__`. An entry written by an
+older version is a bare number. It keeps its position and gains an epoch on the
+shard's next successful pass; until then the shard can refuse it only while the
+cursor is above the changelog's high-watermark.
+
 ## API reference
 
 Signatures below come from the public API snapshot. Entries that the sections
@@ -1099,12 +1136,13 @@ overwrites the same object instead of adding a second one.
 
 **Type:** `(kv: KvLike, options?: { keyPrefix?: string }) => ExportCursorStore`
 
-Stores the export cursors in a KV namespace. A missing or malformed value reads as
+Stores each shard's `{ cursor, epoch? }` in a KV namespace. A bare number, as older
+versions wrote, reads as a cursor without an epoch. A missing or malformed value reads as
 empty, so the tap starts from the beginning of the log.
 
 #### `createMemoryCursorStore()`
 
-**Type:** `() => ExportCursorStore & { snapshot: () => Record<string, Record<string, number>> }`
+**Type:** `() => ExportCursorStore & { snapshot: () => Record<string, Record<string, { cursor: number; epoch?: string }>> }`
 
 An in-memory cursor store for tests. `snapshot` returns the stored cursors so a
 test can assert on them.
