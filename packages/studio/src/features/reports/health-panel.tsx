@@ -12,7 +12,7 @@ import type { TFunction } from "../../i18n/i18n-context";
 import { useT } from "../../i18n/i18n-context";
 import type { AuthMetrics, FunctionCallStat, LogEntry, LogsResult, MetricsSnapshot, MigrationStatusRow } from "../../lib/admin";
 import { ADMIN_FUNCTIONS } from "../../lib/admin";
-import { adminRef, callOptions, errorMessage, fireAndForget } from "../../lib/internal";
+import { adminRef, callOptions, errorCode, errorMessage, fireAndForget } from "../../lib/internal";
 import { loadRecentShards, useShardScope } from "../../lib/shard-history";
 import { cn } from "../../lib/utils";
 import HealthDigest from "./health-digest";
@@ -48,6 +48,13 @@ const AUTH_FAIL_CRIT = 0.3;
 // Scheduler backlog is an absolute job count, not a rate.
 const BACKLOG_WARN = 1;
 const BACKLOG_CRIT = 50;
+
+/** The code a worker built without a `schedulerDO` namespace answers: there is no backlog, which is not a failed read. */
+const SCHEDULER_NOT_CONFIGURED = "SCHEDULER_NOT_CONFIGURED";
+
+/** An SLO's level, or `unknown` while a signal behind it is unread, which must never pass for healthy. */
+type HealthLevel = SloLevel | "unknown";
+
 /** Classify an absolute count (e.g. backlog) against warn/crit thresholds. `0` is always healthy. */
 const countLevel = (count: number, warn: number, crit: number): SloLevel => {
     if (count >= crit) {
@@ -121,22 +128,20 @@ const migrationTileValue = (summary: { failed: number; running: number }, t: TFu
 };
 
 /** Status-level → dot / value-text classes for the SLO cards and status banner. */
-const LEVEL_DOT: Record<SloLevel, string> = { crit: "bg-destructive", ok: "bg-success", warn: "bg-warning" };
-const LEVEL_TEXT: Record<SloLevel, string> = { crit: "text-destructive", ok: "text-foreground", warn: "text-warning" };
-const LEVEL_RING: Record<SloLevel, string> = {
+const LEVEL_DOT: Record<HealthLevel, string> = { crit: "bg-destructive", ok: "bg-success", unknown: "bg-muted-foreground", warn: "bg-warning" };
+const LEVEL_TEXT: Record<HealthLevel, string> = { crit: "text-destructive", ok: "text-foreground", unknown: "text-foreground", warn: "text-warning" };
+const LEVEL_RING: Record<HealthLevel, string> = {
     crit: "bg-destructive/10 text-destructive",
     ok: "bg-success/10 text-success",
+    unknown: "bg-muted text-muted-foreground",
     warn: "bg-warning/10 text-warning",
 };
 
 /** Rank levels so the worst one wins for the overall health verdict. */
-const worstLevel = (levels: ReadonlyArray<SloLevel>): SloLevel => {
-    if (levels.includes("crit")) {
-        return "crit";
-    }
+const worstLevel = (levels: ReadonlyArray<HealthLevel>): HealthLevel => (["crit", "warn", "unknown"] as const).find((level) => levels.includes(level)) ?? "ok";
 
-    return levels.includes("warn") ? "warn" : "ok";
-};
+/** A breach stands on what was read; a healthy reading only counts when nothing behind it is missing. */
+const unlessUnread = (level: SloLevel, unread: boolean): HealthLevel => (level === "ok" && unread ? "unknown" : level);
 
 /** One SLO as a KPI card: an uppercase label with a status dot, the status-coloured value, and an optional sparkline. */
 const SloCard = ({
@@ -148,7 +153,7 @@ const SloCard = ({
 }: {
     chart?: ReactNode;
     label: string;
-    level: SloLevel;
+    level: HealthLevel;
     testId: string;
     value: string;
 }): ReactElement => (
@@ -176,7 +181,11 @@ interface SloData {
     logsError: null | string;
     metricsError: null | string;
     migrations: MigrationStatusRow[];
+    /** Whether at least one shard did not return its migrations. */
+    migrationsUnread: boolean;
     scheduler: SchedulerStatus | null;
+    /** `false` when the worker has no scheduler at all, so there is no backlog to read. */
+    schedulerConfigured: boolean;
     totals: SloTotals;
 }
 
@@ -228,7 +237,9 @@ const loadSloData = async (client: ReturnType<typeof useStudioClient>, rootShard
         logsError: logs.status === "rejected" ? errorMessage(logs.reason) : null,
         metricsError: totals.reachable === 0 && rootMetrics?.status === "rejected" ? errorMessage(rootMetrics.reason) : null,
         migrations: dedupeMigrations(perShard.map((shardResult) => shardResult.migrations)),
+        migrationsUnread: perShardSettled.some((settled) => settled[2].status === "rejected"),
         scheduler: schedulerState.status === "fulfilled" ? schedulerState.value : null,
+        schedulerConfigured: schedulerState.status === "fulfilled" || errorCode(schedulerState.reason) !== SCHEDULER_NOT_CONFIGURED,
         totals,
     };
 };
@@ -243,14 +254,35 @@ const authSeries = (auth: AuthMetrics | null | undefined): { attempts: number[];
     };
 };
 
+/** Classify every service level of one pull; before the first pull lands (`null`) nothing is known. */
+const healthLevels = (data: null | SloData): { auth: HealthLevel; backlog: HealthLevel; errorRate: HealthLevel; migrations: HealthLevel } => {
+    if (data === null) {
+        return { auth: "unknown", backlog: "unknown", errorRate: "unknown", migrations: "unknown" };
+    }
+
+    const { auth, migrations, migrationsUnread, scheduler, schedulerConfigured, totals } = data;
+    const errorRate = totals.requests === 0 ? 0 : totals.errors / totals.requests;
+
+    return {
+        auth: auth === null ? "unknown" : rateLevel(auth.failureRate, AUTH_FAIL_WARN, AUTH_FAIL_CRIT),
+        backlog: unlessUnread(countLevel(scheduler?.backlog ?? 0, BACKLOG_WARN, BACKLOG_CRIT), scheduler === null && schedulerConfigured),
+        errorRate: unlessUnread(rateLevel(errorRate, REQUEST_ERROR_WARN, REQUEST_ERROR_CRIT), totals.failed > 0),
+        migrations: unlessUnread(migrationSummary(migrations).level, migrationsUnread),
+    };
+};
+
 /** The banner's verdict line and its explanation for each overall level. */
-const statusCopy = (overall: SloLevel, t: ReturnType<typeof useT>): { description: string; label: string } => {
+const statusCopy = (overall: HealthLevel, loading: boolean, t: ReturnType<typeof useT>): { description: string; label: string } => {
     if (overall === "crit") {
         return { description: t("One or more service levels are breached."), label: t("Critical") };
     }
 
     if (overall === "warn") {
         return { description: t("Some service levels need attention."), label: t("Degraded") };
+    }
+
+    if (overall === "unknown") {
+        return { description: loading ? t("Loading…") : t("Some health signals could not be read."), label: t("Status unknown") };
     }
 
     return { description: t("All service levels are within target."), label: t("All systems healthy") };
@@ -265,15 +297,15 @@ const HealthStatusBanner = ({
     requestSeries,
     totals,
 }: {
-    readonly errorLevel: SloLevel;
+    readonly errorLevel: HealthLevel;
     readonly liveError: string | undefined;
     readonly metricsError: null | string;
-    readonly overall: SloLevel;
+    readonly overall: HealthLevel;
     readonly requestSeries: ReadonlyArray<number>;
     readonly totals: SloTotals | null;
 }): ReactElement => {
     const t = useT();
-    const { description: statusDescription, label: statusLabel } = statusCopy(overall, t);
+    const { description: statusDescription, label: statusLabel } = statusCopy(overall, totals === null, t);
 
     return (
         <Card className="gap-0 py-0">
@@ -302,7 +334,7 @@ const HealthStatusBanner = ({
                                 />
                             )}
                             <span className="text-lg font-semibold tabular-nums text-foreground" data-testid="hl-requests">
-                                {(totals?.requests ?? 0).toString()}
+                                {totals === null || totals.reachable === 0 ? "—" : totals.requests.toString()}
                             </span>
                         </div>
                     </div>
@@ -323,6 +355,11 @@ const HealthStatusBanner = ({
             {metricsError !== null && (
                 <div className="border-t border-border bg-destructive/5 px-4 py-2 text-sm text-destructive" data-testid="hl-metrics-error" role="alert">
                     {metricsError}
+                </div>
+            )}
+            {metricsError === null && totals !== null && totals.failed > 0 && (
+                <div className="border-t border-border bg-warning/5 px-4 py-2 text-sm text-muted-foreground" data-testid="hl-shards-failed">
+                    {t("Shards that could not be read, and are missing from these totals: {count}", { count: totals.failed })}
                 </div>
             )}
             {metricsError === null && totals?.historyTruncated === true && (
@@ -375,20 +412,13 @@ const ShardsSeenCard = ({ shards }: { readonly shards: ReadonlyArray<string> }):
  * live: a root-shard `getMetrics` subscription drives a full cross-shard re-pull
  * on every write-flush (coalesced so a burst yields at most one in-flight pull).
  */
-// react-doctor-disable-next-line react-doctor/prefer-useReducer -- the eight values are independent reads that arrive from separate queries at separate times, so one reducer would serialise updates that genuinely are not one transition
 export const HealthPanel = ({ initialShardKey }: HealthPanelProps): ReactElement => {
     const client = useStudioClient();
     const shardScope = useShardScope();
     const t = useT();
 
-    const [entries, setEntries] = useState<LogEntry[]>([]);
-    const [logsError, setLogsError] = useState<null | string>(null);
-    const [totals, setTotals] = useState<SloTotals | null>(null);
-    const [metricsError, setMetricsError] = useState<null | string>(null);
-    const [functions, setFunctions] = useState<FunctionCallStat[]>([]);
-    const [auth, setAuth] = useState<AuthMetrics | null>(null);
-    const [scheduler, setScheduler] = useState<SchedulerStatus | null>(null);
-    const [migrations, setMigrations] = useState<MigrationStatusRow[]>([]);
+    // `null` until the first pull lands.
+    const [data, setData] = useState<null | SloData>(null);
 
     // Recently-visited shard keys the studio remembers — read once on mount.
     const [recentShards] = useState<string[]>(() => loadRecentShards(shardScope));
@@ -428,14 +458,7 @@ export const HealthPanel = ({ initialShardKey }: HealthPanelProps): ReactElement
             return;
         }
 
-        setTotals(result.totals);
-        setMetricsError(result.metricsError);
-        setFunctions(result.functions);
-        setMigrations(result.migrations);
-        setEntries(result.entries);
-        setLogsError(result.logsError);
-        setAuth(result.auth);
-        setScheduler(result.scheduler);
+        setData(result);
 
         inFlightRef.current = false;
         // react-doctor-disable-next-line react-doctor/exhaustive-deps -- `rootShard` is derived from the prop and listed in the deps
@@ -505,34 +528,31 @@ export const HealthPanel = ({ initialShardKey }: HealthPanelProps): ReactElement
     }, [liveMetrics]);
 
     // Entries arrive newest-first from the buffer.
-    const recentErrors = entries.filter((entry) => entry.level === "error");
+    const recentErrors = (data?.entries ?? []).filter((entry) => entry.level === "error");
     const topErrors = recentErrors.slice(0, RECENT_ERROR_LIMIT);
 
+    const auth = data?.auth ?? null;
+    const scheduler = data?.scheduler ?? null;
+    const totals = data?.totals ?? null;
     const trend = requestErrorSeries(totals?.history);
     const authTrend = authSeries(auth);
 
     // Functions that have run, worst error-rate first, then by call volume.
-    const worstFunctions = functions
+    const worstFunctions = (data?.functions ?? [])
         .filter((stat) => stat.calls > 0)
         .toSorted((a, b) => b.errors / b.calls - a.errors / a.calls || b.calls - a.calls)
         .slice(0, TOP_FUNCTION_LIMIT);
 
-    const migration = migrationSummary(migrations);
-
-    const appErrorRate = totals === null || totals.requests === 0 ? 0 : totals.errors / totals.requests;
-    const errorLevel = rateLevel(appErrorRate, REQUEST_ERROR_WARN, REQUEST_ERROR_CRIT);
-    const authLevel = auth === null ? "ok" : rateLevel(auth.failureRate, AUTH_FAIL_WARN, AUTH_FAIL_CRIT);
-    const backlogLevel: SloLevel = scheduler === null ? "ok" : countLevel(scheduler.backlog, BACKLOG_WARN, BACKLOG_CRIT);
-    const overall = worstLevel([errorLevel, authLevel, backlogLevel, migration.level]);
+    const levels = healthLevels(data);
 
     return (
         <div className="flex flex-col gap-6" data-testid="lunora-health">
             {/* Overall status banner — the at-a-glance verdict plus headline throughput. */}
             <HealthStatusBanner
-                errorLevel={errorLevel}
+                errorLevel={levels.errorRate}
                 liveError={liveError}
-                metricsError={metricsError}
-                overall={overall}
+                metricsError={data?.metricsError ?? null}
+                overall={worstLevel(Object.values(levels))}
                 requestSeries={trend.requests}
                 totals={totals}
             />
@@ -546,7 +566,7 @@ export const HealthPanel = ({ initialShardKey }: HealthPanelProps): ReactElement
                         ) : undefined
                     }
                     label={t("Error rate")}
-                    level={errorLevel}
+                    level={levels.errorRate}
                     testId="hl-slo-errorrate"
                     value={totals === null ? "—" : ratePercent(totals.errors, totals.requests)}
                 />
@@ -562,21 +582,26 @@ export const HealthPanel = ({ initialShardKey }: HealthPanelProps): ReactElement
                         ) : undefined
                     }
                     label={t("Auth failures")}
-                    level={authLevel}
+                    level={levels.auth}
                     testId="hl-slo-auth"
                     value={auth === null ? "—" : ratePercent(auth.failures, auth.attempts)}
                 />
                 <SloCard
                     label={t("Scheduler backlog")}
-                    level={backlogLevel}
+                    level={levels.backlog}
                     testId="hl-slo-backlog"
                     value={scheduler === null ? "—" : scheduler.backlog.toString()}
                 />
-                <SloCard label={t("Migrations")} level={migration.level} testId="hl-slo-migrations" value={migrationTileValue(migration, t)} />
+                <SloCard
+                    label={t("Migrations")}
+                    level={levels.migrations}
+                    testId="hl-slo-migrations"
+                    value={levels.migrations === "unknown" ? "—" : migrationTileValue(migrationSummary(data?.migrations ?? []), t)}
+                />
             </div>
 
             {/* Functions by error rate + recent errors, side by side. */}
-            <HealthDigest errorCount={recentErrors.length} logsError={logsError} topErrors={topErrors} worstFunctions={worstFunctions} />
+            <HealthDigest errorCount={recentErrors.length} logsError={data?.logsError ?? null} topErrors={topErrors} worstFunctions={worstFunctions} />
 
             <ShardsSeenCard shards={recentShards} />
         </div>

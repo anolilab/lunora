@@ -143,6 +143,9 @@ export const AdvisorView = ({ error = null, errorSource, rows, shardKey, testId,
     const counts = tallyByLevel(rows);
     const suppressedCount = (rows ?? []).filter((row) => row.suppressed !== undefined).length;
 
+    // Until every finding is in, an empty list is not a clean result.
+    const unread = rows === null || error !== null;
+
     const visible = (rows ?? []).filter((row) => row.level === active);
 
     const selectTab = (event: React.MouseEvent<HTMLButtonElement>): void => {
@@ -168,7 +171,7 @@ export const AdvisorView = ({ error = null, errorSource, rows, shardKey, testId,
                             <span aria-hidden="true" className={cn("size-2 rounded-sm", LEVEL_DOT[level])} />
                             {levelLabel(t, level)}
                         </span>
-                        <span className="ps-4 text-xs text-muted-foreground">{levelCount(t, level, counts[level])}</span>
+                        <span className="ps-4 text-xs text-muted-foreground">{unread && counts[level] === 0 ? "—" : levelCount(t, level, counts[level])}</span>
                     </button>
                 ))}
                 {suppressedCount > 0 && (
@@ -198,8 +201,14 @@ export const AdvisorView = ({ error = null, errorSource, rows, shardKey, testId,
                             {visible.length === 0 ? (
                                 <TableRow>
                                     <TableCell className="h-40 text-center align-middle text-muted-foreground" colSpan={3} data-testid={`${testId}-empty`}>
-                                        <span className="block text-sm font-medium text-foreground">{emptyTitle(t, active)}</span>
-                                        <span className="block text-sm">{t("Nothing to report for this deployment.")}</span>
+                                        {unread ? (
+                                            <span className="block text-sm">{error === null ? t("Loading…") : t("The findings could not be read.")}</span>
+                                        ) : (
+                                            <>
+                                                <span className="block text-sm font-medium text-foreground">{emptyTitle(t, active)}</span>
+                                                <span className="block text-sm">{t("Nothing to report for this deployment.")}</span>
+                                            </>
+                                        )}
                                     </TableCell>
                                 </TableRow>
                             ) : (

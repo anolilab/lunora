@@ -445,9 +445,7 @@ describe("insightsPanel", () => {
 
         render(renderPanel(createClient(HEALTHY, EMPTY_STATS)));
 
-        const empty = await screen.findByTestId("lunora-insights-empty");
-
-        expect(empty.textContent).toContain("No errors detected");
+        await expect(screen.findByText("No errors detected")).resolves.toBeDefined();
     });
 
     it("still surfaces insights when one snapshot fails (best-effort)", async () => {
