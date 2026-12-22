@@ -128,6 +128,48 @@ it("lists the newest posts of a status once it holds more than one page", async 
     expect(rows.map((row) => row.title)).toStrictEqual(Array.from({ length: 200 }, (_, index) => `post-${String(204 - index)}`));
 });
 
+it("ranks a status by votes across the whole status, not only its newest page", async () => {
+    expect.assertions(3);
+
+    // The two top-voted open posts are the oldest, outside the newest 200 of that status.
+    const votes = new Map([
+        [0, 50],
+        [3, 10],
+    ]);
+
+    await t.run(async (ctx) => {
+        await ctx.db.insert("feedback", { authorName: "ada", commentCount: 0, description: "why", status: "planned", title: "planned", upvoteCount: 99 });
+    });
+
+    // One millisecond per post: `by_status` orders by `_creationTime`, and rows sharing a tick have no stable order.
+    vi.useFakeTimers({ toFake: ["Date"] });
+
+    try {
+        for (let index = 0; index < 205; index += 1) {
+            vi.advanceTimersByTime(1);
+            // eslint-disable-next-line no-await-in-loop -- each row needs its own millisecond, so they are written one at a time
+            await t.run(async (ctx) => {
+                await ctx.db.insert("feedback", {
+                    authorName: "ada",
+                    commentCount: 0,
+                    description: "why",
+                    status: "open",
+                    title: `post-${String(index)}`,
+                    upvoteCount: votes.get(index) ?? 0,
+                });
+            });
+        }
+    } finally {
+        vi.useRealTimers();
+    }
+
+    const rows = await t.query(list, { sortBy: "votes", status: "open" });
+
+    expect(rows).toHaveLength(200);
+    expect(rows.slice(0, 2).map((row) => row.title)).toStrictEqual(["post-0", "post-3"]);
+    expect(rows.every((row) => row.status === "open")).toBe(true);
+});
+
 it("filters by status once a post is triaged, and deletes cleanly", async () => {
     expect.assertions(3);
     const id = await post("dark mode");

@@ -57,6 +57,10 @@ pnpm --filter @lunora-example/team-chat run deploy
 - **Search inside a shard.** `.searchIndex()` lives in the channel's own SQLite,
   so search is scoped to a channel — searching everywhere would fan out across
   every channel DO.
+- **History on demand.** `messages.list` is paginated, newest first. The channel
+  opens on its newest 50 messages and "Load older messages" fetches the 50 before
+  them. Every loaded page stays live, and each read is capped, so its cost does
+  not grow with the channel.
 
 ## Setup
 
@@ -143,7 +147,7 @@ const app = defineApp<Env>()
 ### Pinning the shard (`src/client/Channel.tsx`)
 
 ```ts
-const messages = useQuery(api.messages.list, { channelId }, { shardKey: channelId });
+const { loadMore, results } = usePaginatedQuery(api.messages.list, { channelId }, { initialNumItems: 50, shardKey: channelId });
 
 await send({ channelId, content }, { shardKey: channelId });
 ```
@@ -161,7 +165,3 @@ an unknown name grants access to nothing, and `messages.send` already accepts an
 channel id a signed-in caller names. For write limits, add `.use(rateLimit(...))`
 from `@lunora/ratelimit` to `messages.send`.
 
-No scrollback past the newest 200 messages. `messages.list` returns a channel's
-latest 200, oldest first, and there is no "load older" control yet; older
-messages stay in the shard and `messages.search` still finds them. Paging them in
-needs `.paginate()` on `messages.list` and a control in `Channel.tsx`.

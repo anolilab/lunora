@@ -11,8 +11,11 @@
  * the sharded tables, so the `.global()` `profiles` row cannot be read here;
  * `avatarUrl` is pinned at its argument boundary instead.
  */
+// eslint-disable-next-line n/no-unsupported-features/node-builtins -- `@lunora/testing` already runs on node:sqlite; this only observes it
+import { StatementSync } from "node:sqlite";
+
 import { lunoraTest } from "@lunora/testing";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import type { Id } from "../lunora/_generated/dataModel";
 import { create, join, leave as leaveChannel, list as listChannels, members, membership } from "../lunora/channels";
@@ -30,6 +33,36 @@ const ANOTHER_MEMBER_RE = /belongs to another member/i;
 const FORBIDDEN_RE = /join #\S+ first/i;
 const BAD_KEY_RE = /does not belong to this caller and channel/i;
 const MISSING_USER_ID_RE = /args\.userId: Expected string/;
+const NUM_ITEMS_RE = /numItems/;
+
+/** The newest page of a channel, the way the client opens it. */
+const firstPage = { cursor: null, numItems: 50 };
+
+/** How many `messages` rows the SQL statements `run` issues return in total. */
+const messageRowsRead = async <T>(run: () => Promise<T>): Promise<{ rows: number; value: T }> => {
+    // The harness runs on node:sqlite and executes every statement through `all`.
+    const all = vi.spyOn(StatementSync.prototype, "all");
+
+    onTestFinished(() => {
+        all.mockRestore();
+    });
+
+    const value = await run();
+    let rows = 0;
+
+    // `all` declares no `this`, so the spy cannot type the statement it was called on.
+    for (const [call, statement] of (all.mock.contexts as StatementSync[]).entries()) {
+        const result = all.mock.results[call];
+
+        if (statement.sourceSQL.includes('"messages"') && result?.type === "return") {
+            rows += result.value.length;
+        }
+    }
+
+    all.mockRestore();
+
+    return { rows, value };
+};
 
 /** Join `view`'s identity to `channelId`, as the client does right after create or on Join. */
 const joined = async (view: ReturnType<typeof lunoraTest>, channelId: string): Promise<void> => {
@@ -112,7 +145,7 @@ describe("team chat membership", () => {
 
         const grace = t.withIdentity({ userId: "u-grace" });
 
-        await expect(grace.query(listMessages, { channelId: "general" })).rejects.toThrow(FORBIDDEN_RE);
+        await expect(grace.query(listMessages, { channelId: "general", paginationOpts: firstPage })).rejects.toThrow(FORBIDDEN_RE);
         await expect(grace.query(search, { channelId: "general", text: "members" })).rejects.toThrow(FORBIDDEN_RE);
         await expect(grace.query(listPresence, { channelId: "general" })).rejects.toThrow(FORBIDDEN_RE);
         await expect(grace.mutation(send, { channelId: "general", content: "let me in" })).rejects.toThrow(FORBIDDEN_RE);
@@ -159,7 +192,7 @@ describe("team chat membership", () => {
 
         await ada.mutation(leaveChannel, { channelId: "general" });
 
-        await expect(ada.query(listMessages, { channelId: "general" })).rejects.toThrow(FORBIDDEN_RE);
+        await expect(ada.query(listMessages, { channelId: "general", paginationOpts: firstPage })).rejects.toThrow(FORBIDDEN_RE);
         await expect(ada.mutation(send, { channelId: "general", content: "after leaving" })).rejects.toThrow(FORBIDDEN_RE);
         await expect(ada.query(membership, { channelId: "general" })).resolves.toStrictEqual({ isMember: false, memberCount: 0 });
         // Removing the last member is allowed; the channel itself stays.
@@ -172,10 +205,10 @@ describe("team chat membership", () => {
         await joined(ada, "general");
         await ada.mutation(send, { channelId: "general", content: "visible" });
 
-        const subscription = ada.subscribe(listMessages, { channelId: "general" });
+        const subscription = ada.subscribe(listMessages, { channelId: "general", paginationOpts: firstPage });
         const first = await subscription.next();
 
-        expect((first.value as { content: string }[]).map((message) => message.content)).toStrictEqual(["visible"]);
+        expect((first.value as { page: { content: string }[] }).page.map((message) => message.content)).toStrictEqual(["visible"]);
 
         // The harness re-evaluates every subscription on every mutation, so the next
         // emission is the re-run after the leave. It must be a refusal, not data.
@@ -194,10 +227,10 @@ describe("team chat membership", () => {
         await joined(grace, "general");
         await grace.mutation(send, { channelId: "general", content: "hi back" });
 
-        const messages = await ada.query(listMessages, { channelId: "general" });
+        const { page: messages } = await ada.query(listMessages, { channelId: "general", paginationOpts: firstPage });
 
         // Asserted as a set, not a sequence. `messages` is not `.commitOrdered()`,
-        // and `list` reads it `.withIndex("by_channel").order("asc")` — so rows
+        // and `list` reads it newest first — so rows
         // sharing a channel are ordered by `_creationTime`, which has millisecond
         // resolution. Two sends inside one tick have no discriminator left, and the
         // relative order of these two is genuinely undefined.
@@ -218,29 +251,116 @@ describe("team chat membership", () => {
         expect(new Set(messages.map((message) => `${message.authorId}:${message.content}`))).toStrictEqual(new Set(["u-ada:hello", "u-grace:hi back"]));
     });
 
-    it("returns the newest 200 messages of a long channel, oldest first", async () => {
-        expect.assertions(1);
-
-        await joined(ada, "general");
-
-        // One millisecond per message: `by_channel` orders by `_creationTime`, and rows sharing a tick have no stable order.
-        vi.useFakeTimers({ toFake: ["Date"] });
-
-        try {
-            for (let index = 0; index < 205; index += 1) {
+    describe("history paging", () => {
+        /** `count` messages in #general, one millisecond apart: rows sharing a tick have no stable order. */
+        const seed = async (count: number): Promise<void> => {
+            for (let index = 0; index < count; index += 1) {
                 vi.advanceTimersByTime(1);
                 // eslint-disable-next-line no-await-in-loop -- each row needs its own millisecond, so they are written one at a time
                 await t.run(async (ctx) => {
                     await ctx.db.insert("messages", { authorId: "u-ada", channelId: "general", content: `m${String(index)}` });
                 });
             }
-        } finally {
+        };
+
+        const contents = (page: { content: string }[]): string[] => page.map((message) => message.content);
+
+        /** `m${from}` down to `m${to}`, newest first. */
+        const range = (from: number, to: number): string[] => Array.from({ length: from - to + 1 }, (_, index) => `m${String(from - index)}`);
+
+        beforeEach(async () => {
+            vi.useFakeTimers({ toFake: ["Date"] });
+            await joined(ada, "general");
+        });
+
+        afterEach(() => {
             vi.useRealTimers();
-        }
+        });
 
-        const messages = await ada.query(listMessages, { channelId: "general" });
+        it("reads only the newest page of a long channel", async () => {
+            expect.assertions(3);
 
-        expect(messages.map((message) => message.content)).toStrictEqual(Array.from({ length: 200 }, (_, index) => `m${String(index + 5)}`));
+            await seed(500);
+
+            const { rows, value } = await messageRowsRead(async () => ada.query(listMessages, { channelId: "general", paginationOpts: firstPage }));
+
+            expect(contents(value.page)).toStrictEqual(range(499, 450));
+            expect(value.isDone).toBe(false);
+            // One row past the page tells `findMany` there is more.
+            expect(rows).toBe(51);
+        });
+
+        it("reaches the oldest message page by page, with no gap or repeat at a page boundary", async () => {
+            expect.assertions(2);
+
+            await seed(205);
+
+            const seen: string[] = [];
+            let cursor: null | string = null;
+            let isDone = false;
+
+            while (!isDone) {
+                // eslint-disable-next-line no-await-in-loop -- each page starts at the previous page's cursor
+                const result: { continueCursor: null | string; isDone: boolean; page: { content: string }[] } = await ada.query(listMessages, {
+                    channelId: "general",
+                    paginationOpts: { cursor, numItems: 50 },
+                });
+
+                seen.push(...contents(result.page));
+                ({ continueCursor: cursor, isDone } = result);
+            }
+
+            expect(seen).toStrictEqual(range(204, 0));
+            expect(cursor).toBeNull();
+        });
+
+        it("grows a loaded newest page with a new message and leaves the older page as it was", async () => {
+            expect.assertions(3);
+
+            await seed(120);
+
+            const newest = await ada.query(listMessages, { channelId: "general", paginationOpts: firstPage });
+            const older = await ada.query(listMessages, { channelId: "general", paginationOpts: { cursor: newest.continueCursor, numItems: 50 } });
+
+            vi.advanceTimersByTime(1);
+            await ada.mutation(send, { channelId: "general", content: "new" });
+
+            // Once "Load older" has run, the client re-reads each page as a fixed range between two cursors.
+            const pinnedNewest = await ada.query(listMessages, {
+                channelId: "general",
+                paginationOpts: { cursor: null, endCursor: newest.continueCursor, numItems: 50 },
+            });
+            const pinnedOlder = await ada.query(listMessages, {
+                channelId: "general",
+                paginationOpts: { cursor: newest.continueCursor, endCursor: older.continueCursor, numItems: 50 },
+            });
+
+            expect(contents(pinnedNewest.page)).toStrictEqual(["new", ...range(119, 70)]);
+            expect(contents(pinnedOlder.page)).toStrictEqual(range(69, 20));
+            expect(contents(pinnedOlder.page)).toStrictEqual(contents(older.page));
+        });
+
+        it("refuses a page larger than it serves", async () => {
+            expect.assertions(1);
+
+            await expect(ada.query(listMessages, { channelId: "general", paginationOpts: { cursor: null, numItems: 101 } })).rejects.toThrow(NUM_ITEMS_RE);
+        });
+
+        it("caps one evaluation of a loaded page that has grown past its size", async () => {
+            expect.assertions(2);
+
+            await seed(500);
+
+            const { continueCursor } = await ada.query(listMessages, { channelId: "general", paginationOpts: { cursor: null, numItems: 100 } });
+
+            // A loaded 10-row page whose range has grown to 100 rows is read up to four pages' worth and handed back to be split.
+            const grown = await messageRowsRead(async () =>
+                ada.query(listMessages, { channelId: "general", paginationOpts: { cursor: null, endCursor: continueCursor, numItems: 10 } }),
+            );
+
+            expect(grown.value).toMatchObject({ page: { length: 40 }, splitRequired: true });
+            expect(grown.rows).toBe(41);
+        });
     });
 
     it("keeps channels apart", async () => {
@@ -251,9 +371,9 @@ describe("team chat membership", () => {
         await ada.mutation(send, { channelId: "general", content: "in general" });
         await ada.mutation(send, { channelId: "random", content: "in random" });
 
-        const awaited2 = await ada.query(listMessages, { channelId: "random" });
+        const awaited2 = await ada.query(listMessages, { channelId: "random", paginationOpts: firstPage });
 
-        expect(awaited2.map((message) => message.content)).toStrictEqual(["in random"]);
+        expect(awaited2.page.map((message) => message.content)).toStrictEqual(["in random"]);
     });
 
     it("refuses an attachment key that belongs to someone else", async () => {

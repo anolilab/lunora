@@ -3,7 +3,6 @@ import type { ReactElement } from "react";
 import { useState } from "react";
 
 import { api } from "../../lunora/_generated/api";
-import type { Doc as Document_ } from "../../lunora/_generated/dataModel";
 
 /**
  * Author dashboard. Lets a signed-in user write a markdown post, attach a
@@ -16,7 +15,7 @@ export const Dashboard = (): ReactElement => {
     const [imageKey, setImageKey] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
 
-    const posts = useQuery(api.posts.list, {}) as Document_<"posts">[] | undefined;
+    const posts = useQuery(api.posts.list, {});
 
     const { mutate: requestUpload } = useMutation(api.posts.requestImageUpload);
     const { mutate: publish, pending: publishing } = useMutation(api.posts.publish);
@@ -110,7 +109,7 @@ export const Dashboard = (): ReactElement => {
                         <li key={post._id} style={{ padding: "12px 0" }}>
                             <h3>{post.title}</h3>
                             <small style={{ opacity: 0.6 }}>{new Date(post.publishedAt).toLocaleString()}</small>
-                            <p>{post.body.slice(0, 200)}</p>
+                            <p>{post.excerpt}</p>
                         </li>
                     ))}
                 </ul>

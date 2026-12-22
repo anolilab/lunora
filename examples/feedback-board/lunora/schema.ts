@@ -31,7 +31,9 @@ export default defineSchema({
         commentCount: v.number(),
         tags: v.optional(v.array(v.string())),
     })
+        // lunora-advisor-exempt duplicate_index -- orders a status by creation time for the newest-first board
         .index("by_status", ["status"])
+        .index("by_status_upvotes", ["status", "upvoteCount"])
         .index("by_upvotes", ["upvoteCount"]),
 
     votes: defineTable({
