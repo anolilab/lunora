@@ -307,9 +307,9 @@ interface ImpersonationResult {
  * surfaces the underlying adapter error.
  */
 interface AuthAdmin {
-    /** Directly add an existing user as an org member (server-side, no invitation/acceptance). */
+    /** Directly add an existing user as an org member (server-side, no invitation/acceptance). Refuses a user who is already one. */
     addMember: (input: { organizationId: string; role?: string; userId: string }) => Promise<AuthMember>;
-    /** Add a user to a team. */
+    /** Add a user to a team. Returns the existing row when the user is already on it. */
     addTeamMember: (input: { teamId: string; userId: string }) => Promise<AuthTeamMember>;
     banUser: (input: { expiresInSeconds?: number; reason?: string; userId: string }) => Promise<AuthAdminUser>;
     cancelInvitation: (input: { invitationId: string }) => Promise<void>;
@@ -1055,6 +1055,18 @@ const createAuthAdmin = (auth: LunoraAuth, options: CreateAuthAdminOptions = {})
         // ── Directly add an existing user to an org (no invitation/acceptance). ──
         addMember: ({ organizationId, role, userId }) =>
             withContext(async (context_) => {
+                const existing = await context_.adapter.findOne({
+                    model: "member",
+                    where: [
+                        { field: "organizationId", value: organizationId },
+                        { field: "userId", value: userId },
+                    ],
+                });
+
+                if (existing) {
+                    throw new LunoraAuthAdminError("the user is already a member of this organization", "MEMBER_ALREADY_EXISTS");
+                }
+
                 const member = await context_.adapter.create({
                     data: { createdAt: new Date(), organizationId, role: role === undefined || role === "" ? "member" : role, userId },
                     model: "member",
@@ -1065,10 +1077,19 @@ const createAuthAdmin = (auth: LunoraAuth, options: CreateAuthAdminOptions = {})
 
         addTeamMember: ({ teamId, userId }) =>
             withContext(async (context_) => {
-                const teamMember = await context_.adapter.create({
-                    data: { createdAt: new Date(), teamId, userId },
+                const existing = await context_.adapter.findOne<Record<string, unknown>>({
                     model: "teamMember",
+                    where: [
+                        { field: "teamId", value: teamId },
+                        { field: "userId", value: userId },
+                    ],
                 });
+                const teamMember =
+                    existing ??
+                    (await context_.adapter.create<Record<string, unknown>>({
+                        data: { createdAt: new Date(), teamId, userId },
+                        model: "teamMember",
+                    }));
 
                 return normalizeRow(teamMember) as AuthTeamMember;
             }),
