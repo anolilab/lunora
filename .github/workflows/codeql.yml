@@ -4,22 +4,9 @@
         "branches": ["main", "alpha", "next", "beta"]
     "pull_request":
         "branches": ["main", "alpha", "next", "beta", "fix/**"]
-        # Only scan PRs that touch analyzable JS/TS source (or this workflow).
-        # Docs/plans-only PRs skip; push + weekly schedule stay ungated so
-        # branch heads always carry a complete code-scanning baseline.
-        "paths":
-            - "**/*.ts"
-            - "**/*.tsx"
-            - "**/*.mts"
-            - "**/*.cts"
-            - "**/*.js"
-            - "**/*.jsx"
-            - "**/*.mjs"
-            - "**/*.cjs"
-            - "**/*.vue"
-            - "**/*.svelte"
-            - "**/*.astro"
-            - ".github/workflows/codeql.yml"
+        # Ungated on purpose: Scorecard's SAST check counts a merged PR as scanned only
+        # if a CodeQL run reported on its head commit, so a path filter that skips
+        # docs- or CI-only PRs counts each of those as an unscanned commit.
     "schedule":
         - "cron": "0 0 * * 1"
 "concurrency":
