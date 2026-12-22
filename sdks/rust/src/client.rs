@@ -688,9 +688,11 @@ pub struct Client {
     /// The generation whose refusal last notified the token-expired listeners.
     refused_generation: Option<u64>,
     token_expired_listeners: Vec<(ListenerId, TokenExpiredHandler)>,
-    /// Joined whisper topics, ordered so every reconnect rejoins them in the same order.
-    /// Each listener carries the `on_error` it was registered with.
+    /// Joined whisper topics. Each listener carries the `on_error` it was registered with.
     whispers: BTreeMap<String, Vec<(ListenerId, WhisperHandler, ErrorHandler)>>,
+    /// The joined topics in the order they were first joined: a reconnect rejoins them in that order,
+    /// as the reference does, so a shard over its topic cap refuses the newest and not an arbitrary set.
+    whisper_order: Vec<String>,
     /// The refusal each joined topic got, with the attach generation of the socket that gave
     /// it. A later listener on the topic sends no join of its own, so it would never hear the
     /// verdict without it.
@@ -742,6 +744,7 @@ impl Client {
             refused_generation: None,
             token_expired_listeners: Vec::new(),
             whispers: BTreeMap::new(),
+            whisper_order: Vec::new(),
             whisper_refusals: HashMap::new(),
             attach_generation: 0,
             next_listener_id: 0,
@@ -782,7 +785,7 @@ impl Client {
 
         send(&build_connect_frame(Some(self.client_id.as_str()), context, self.session_token.as_deref()));
 
-        for topic in self.whispers.keys() {
+        for topic in &self.whisper_order {
             send(&build_whisper_subscribe_frame(topic));
         }
 
@@ -911,6 +914,10 @@ impl Client {
             }
         }
 
+        if !self.whispers.contains_key(topic) {
+            self.whisper_order.push(topic.to_string());
+        }
+
         self.whispers.entry(topic.to_string()).or_default().push((id, listener, on_error));
 
         if joining {
@@ -942,6 +949,7 @@ impl Client {
         }
 
         self.whispers.remove(&topic);
+        self.whisper_order.retain(|joined| *joined != topic);
         self.whisper_refusals.remove(&topic);
 
         if let Some(send) = &self.send {
@@ -1037,6 +1045,7 @@ impl Client {
         self.pokes.clear();
         self.poke_order.clear();
         self.whispers.clear();
+        self.whisper_order.clear();
         self.whisper_refusals.clear();
     }
 
@@ -1126,6 +1135,13 @@ impl Client {
             // A cached base belongs to the previous identity; a row change must not merge into it.
             entry.has_base = false;
             entry.pending_run = None;
+            // What the subscriber displays is that identity's rows: blank it until the new identity's
+            // snapshot arrives. Its pending layers go too: a constant override built from its rows would
+            // otherwise fold onto the blank and keep displaying them. A handle whose layer is gone settles
+            // as a no-op.
+            entry.state.server_base = WireValue::Null;
+            entry.state.layers.clear();
+            entry.state.last_value = WireValue::Null;
         }
 
         // A poke half-received under the previous session must not land on the
@@ -1138,7 +1154,16 @@ impl Client {
             shape.order.clear();
             shape.checkpoint = None;
             shape.epoch = None;
+        }
 
+        // Every piece of state is evicted before any subscriber runs.
+        for entry in self.subscriptions.values() {
+            if let Some(handler) = &entry.on_data {
+                handler(&entry.state.last_value);
+            }
+        }
+
+        for shape in self.shapes.values() {
             if let Some(handler) = &shape.on_rows {
                 handler(&[]);
             }
@@ -1883,7 +1908,10 @@ impl Client {
                 // decode, is dropped: it has no listener to reach.
                 let topic = frame.get("topic").and_then(Value::as_str).filter(|topic| !topic.is_empty());
 
-                if let (Some(topic), Some(payload)) = (topic, frame.get("data")) {
+                // A frame with no `data` key is a whisper carrying `undefined` (JSON drops the key): delivered as null, as the reference does.
+                if let Some(topic) = topic {
+                    let payload = frame.get("data").unwrap_or(&Value::Null);
+
                     if let (Ok(value), Some(listeners)) = (decode_wire(payload), self.whispers.get(topic)) {
                         for (_, listener, _) in listeners {
                             listener(&value);

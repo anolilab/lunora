@@ -34,6 +34,7 @@ import time
 import urllib.error
 import urllib.request
 import weakref
+from collections import OrderedDict
 from collections.abc import AsyncIterator, Awaitable
 from functools import partial
 from typing import Any, Callable, Optional, Union
@@ -67,6 +68,12 @@ WS_PATH = "/_lunora/ws"
 # generous enough for a slow `action` while still being finite; override via
 # `LunoraClient(..., timeout=...)` for a longer-running one.
 DEFAULT_HTTP_TIMEOUT = 30.0
+
+# How long a socket must stay open before its reconnect backoff is reset. An accepted upgrade proves
+# nothing, and neither does a first frame: a shard that answers and then drops the socket (overload,
+# a rejected credential, a deploy) must keep backing off rather than be retried at the initial delay
+# forever. The reference client's `SOCKET_STABLE_MS`.
+SOCKET_STABLE_SECONDS = 5.0
 
 # How many un-applied poke buffers to retain before evicting the oldest. A poke
 # is only removed at its ``pokeEnd``; a socket that drops mid-poke leaves its
@@ -696,14 +703,15 @@ class LunoraClient:
         # One socket run at a time: the sender is client-wide, so a second run
         # would replace it and the first run's cleanup would clear the second's.
         self._socket_running = False
-        self._frames_received = 0
+        #: Runs whose socket stayed open for ``SOCKET_STABLE_SECONDS``; what resets the reconnect backoff.
+        self._stable_runs = 0
         self._subs: dict[str, _Subscription] = {}
         #: The re-subscribes a retry hint asked for, per query or shape id. See :meth:`retry_due_subscriptions`.
         self._retries = _RetryBook()
         #: Query subscription ids a reconnect has yet to re-send, in order, and the ones it
         #: has sent and not yet heard back about, each with the ``time.monotonic()`` deadline
         #: after which it stops holding a slot. See :meth:`resend_subscriptions`.
-        self._resubscribe_queue: list[str] = []
+        self._resubscribe_queue: OrderedDict[str, None] = OrderedDict()
         self._resubscribe_slots: dict[str, float] = {}
         #: Per query, its last paced re-subscribe frame and whether building it lifted a freeze, so a
         #: frame queued behind an owed whisper leave keeps the freeze until it goes out; see
@@ -1320,7 +1328,8 @@ class LunoraClient:
                 if paced[1]:
                     self._refreeze(paced[0], frame)
                 self._resubscribe_slots[frame["id"]] = time.monotonic() + RESUBSCRIBE_ACK_TIMEOUT
-                self._resubscribe_queue.insert(0, frame["id"])
+                self._resubscribe_queue[frame["id"]] = None
+                self._resubscribe_queue.move_to_end(frame["id"], last=False)
                 return
             if kind not in ("whisper_subscribe", "whisper_unsubscribe"):
                 return
@@ -1631,7 +1640,10 @@ class LunoraClient:
             sub.server_cursor = None
             sub.server_epoch = None
             sub.acked = False
-            sub.last_value = fold_optimistic(None, sub.optimistic_layers)
+            # The previous identity's pending layers go too: a constant override built from its rows would
+            # otherwise fold onto the blank and keep displaying them. A handle whose layer is gone settles as a no-op.
+            sub.optimistic_layers.clear()
+            sub.last_value = None
             deferred.extend(partial(cb, sub.last_value) for cb in sub.callbacks)
         for shape in self._shapes.values():
             shape.rows.clear()
@@ -2024,7 +2036,7 @@ class LunoraClient:
             for sub in self._subs.values():
                 build_subscribe_frame(sub.id, sub.function_path, sub.args, since_seq=sub.server_cursor, since_epoch=sub.server_epoch)
             self._clear_resubscribes()
-            self._resubscribe_queue = list(self._subs)
+            self._resubscribe_queue = OrderedDict.fromkeys(self._subs)
             batch = self._take_resubscribes(time.monotonic())
             shapes = [shape.resubscribe_frame() for shape in self._shapes.values()]
 
@@ -2036,7 +2048,7 @@ class LunoraClient:
     def _clear_resubscribes(self) -> None:
         """Forget the paced re-subscribe. Runs with the lock held."""
 
-        self._resubscribe_queue = []
+        self._resubscribe_queue = OrderedDict()
         self._resubscribe_slots.clear()
         self._paced_resends.clear()
         self._unsent_replays.clear()
@@ -2049,7 +2061,7 @@ class LunoraClient:
 
         batch = []
         while len(self._resubscribe_slots) < RESUBSCRIBE_CONCURRENCY and self._resubscribe_queue:
-            sub = self._subs.get(self._resubscribe_queue.pop(0))
+            sub = self._subs.get(self._resubscribe_queue.popitem(last=False)[0])
             # Unsubscribed while it waited its turn: nothing to re-send.
             if sub is None:
                 continue
@@ -2108,7 +2120,10 @@ class LunoraClient:
                         # Set by a write that raised behind an owed unsubscribe: left set, it would
                         # drop the answers to this replay once a later retry writes it.
                         self._unsent_replays.discard(sub_id)
-                    self._resubscribe_queue[:0] = [sub_id for sub_id in unsent_ids if sub_id in self._subs]
+                    for sub_id in reversed(unsent_ids):
+                        if sub_id in self._subs:
+                            self._resubscribe_queue[sub_id] = None
+                            self._resubscribe_queue.move_to_end(sub_id, last=False)
             if raise_errors or not isinstance(error, Exception):
                 raise
             _log.exception("lunora: resubscribe send failed")
@@ -2722,8 +2737,8 @@ class LunoraClient:
         """Run :meth:`connect_and_run` again whenever the socket drops, until :meth:`close` or cancellation.
 
         Waits :func:`replay_backoff_ms` between runs (exponential, capped at 60 s,
-        jittered). The backoff resets once a run received a frame from the server,
-        so a healthy connection that later drops reconnects promptly. Connection
+        jittered). The backoff resets once a socket has stayed open for
+        ``SOCKET_STABLE_SECONDS``, so a healthy connection that later drops reconnects promptly. Connection
         errors are logged and retried; a missing ``websockets`` package raises
         :class:`WebsocketsMissingError`.
         """
@@ -2735,7 +2750,7 @@ class LunoraClient:
         attempts = 0
 
         while not self._closed:
-            received = self._frames_received
+            stable = self._stable_runs
 
             try:
                 await self.connect_and_run(shard_key, context)
@@ -2747,7 +2762,7 @@ class LunoraClient:
             if self._closed:
                 return
 
-            attempts = 1 if self._frames_received > received else attempts + 1
+            attempts = 1 if self._stable_runs > stable else attempts + 1
             await self._sleep_unless_closed(sleep(replay_backoff_ms(attempts, rand) / 1000))
 
     async def _sleep_unless_closed(self, sleeping: Awaitable[Any]) -> None:
@@ -2837,6 +2852,7 @@ class LunoraClient:
         session = await self.resolve_ws_token()
         ticket = await self.resolve_ws_ticket()
         async with websockets.connect(self.ws_url_for(shard_key, ticket), max_size=MAX_WS_FRAME_BYTES) as socket:  # pragma: no cover - live I/O
+            opened_at = time.monotonic()
             outbox: asyncio.Queue = asyncio.Queue()
 
             # One FIFO drained by one writer, so frames reach the socket in the
@@ -2928,13 +2944,6 @@ class LunoraClient:
                         # Kept with the watchdogs so it dies with this socket: left running, it would
                         # free the next socket's pacing slots early.
                         arm(delay, partial(retry_hint_due, armed))
-                    # Only a frame the client recognised proves a live server;
-                    # `null` or an unknown `type` must not reset the backoff. An
-                    # `error` frame does not either: a TOKEN_EXPIRED arrives just before
-                    # a 4001 close, and counting it would reset the backoff on every
-                    # reconnect, so a lapsed token would retry at the initial delay forever.
-                    if descriptor.get("kind") not in ("ignored", "error"):
-                        self._frames_received += 1
 
             # A new token re-flushes this shard (see `auth_token`). Scheduled on
             # the loop, since the setter may run on any thread.
@@ -3055,6 +3064,8 @@ class LunoraClient:
                 # Writes submitted after this point queue instead of failing, and
                 # the writer never outlives the socket it writes to.
                 self.detach_socket(code, reason)
+                if time.monotonic() - opened_at >= SOCKET_STABLE_SECONDS:
+                    self._stable_runs += 1
                 for task in (reader, writer, closer):
                     task.cancel()
                 await asyncio.gather(reader, writer, closer, return_exceptions=True)

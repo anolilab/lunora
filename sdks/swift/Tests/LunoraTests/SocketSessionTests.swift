@@ -250,14 +250,15 @@ extension ConformanceTests {
         XCTAssertEqual(notified, 1, "nil and an empty token are one credential, so the refusal is reported once")
     }
 
-    func testAWhisperWithoutDataIsDropped() throws {
+    func testAWhisperWithoutDataIsDeliveredAsNull() throws {
         let client = LunoraClient(url: "https://app.example")
         var delivered: [Any] = []
 
         _ = client.whisperSubscribe("room:general") { delivered.append($0) }
         client.handleFrame(#"{"type":"whisper","topic":"room:general"}"#)
 
-        XCTAssertTrue(delivered.isEmpty, "a whisper with no data key must not reach a listener as null")
+        XCTAssertEqual(delivered.count, 1, "a whisper with no data key is `undefined` on the wire, and listeners hear it")
+        XCTAssertTrue(delivered[0] is NSNull)
     }
 
     func testATopicRefusalReachesOnlyThatTopicsOnError() throws {

@@ -566,6 +566,96 @@ void caseShapeDeletesKeepSurvivorOrder() {
   equals(canonical(ids()), canonical(<Object?>['c', 'a', 'e']), 'a key deleted and set again in one poke moves to the end');
 }
 
+/// An identity switch blanks what a query's subscriber displays: the previous identity's rows must not stay on
+/// screen until the new identity's snapshot arrives.
+void caseIdentitySwitchBlanksTheDisplayedQueryValue() {
+  final client = LunoraClient(url: 'https://app.example');
+  final seen = <Object?>[];
+  final handle = client.attachSocket((_) {});
+
+  client.subscribe('f:q', args: <String, Object?>{}, onData: seen.add);
+  handle(jsonEncode({
+    'id': 'sub_1',
+    'type': 'data',
+    'data': {'n': 1},
+    'cursor': 3,
+    'epoch': 'e'
+  }));
+
+  client.authSubject = 'u1';
+  client.authSubject = 'u1';
+  equals(seen.length, 1, 'a first sign-in and a same identity publish nothing');
+
+  client.authSubject = 'u2';
+  equals(seen.length, 2, 'a switch publishes once');
+  equals(seen[1], null, 'a switch blanks the displayed value');
+}
+
+/// A shape subscriber that throws while an identity switch is evicting must not leave a query holding the
+/// previous identity's rows.
+void caseIdentitySwitchEvictsEverythingEvenWhenAShapeCallbackThrows() {
+  final client = LunoraClient(url: 'https://app.example');
+  final seen = <Object?>[];
+  final handle = client.attachSocket((_) {});
+
+  client.authSubject = 'u1';
+  client.subscribe('f:q', args: <String, Object?>{}, onData: seen.add);
+  client.subscribeShape('s', onRows: (rows) {
+    if (rows.isEmpty) {
+      throw StateError('shape subscriber failed');
+    }
+  });
+  handle(jsonEncode({
+    'id': 'sub_1',
+    'type': 'data',
+    'data': {'n': 1},
+    'cursor': 3,
+    'epoch': 'e'
+  }));
+
+  client.authSubject = 'u2';
+
+  equals(seen.length, 2, 'the query subscriber is still told');
+  equals(seen[1], null, 'with the blank value');
+}
+
+/// A switch drops the previous identity's pending optimistic layers with its rows.
+void caseIdentitySwitchDropsThePendingLayers() {
+  final client = LunoraClient(url: 'https://app.example', offlineQueue: OfflineQueue(queueBeforeFirstConnect: true));
+  final seen = <Object?>[];
+  final handle = client.attachSocket((_) {});
+
+  client.authSubject = 'u1';
+  client.subscribe('f:q', args: <String, Object?>{}, onData: seen.add);
+  handle(jsonEncode({
+    'id': 'sub_1',
+    'type': 'data',
+    'data': [
+      {'_id': 'x'}
+    ],
+    'cursor': 3,
+    'epoch': 'e'
+  }));
+  client.detachSocket(1006, '');
+
+  // A transform that ignores the current value and carries rows read under the first identity.
+  unawaited(
+    client
+        .mutation('f:q',
+            args: <String, Object?>{},
+            optimistic: (_) => [
+                  {'_id': 'x'},
+                  {'_id': 'opt'}
+                ])
+        .then<void>((_) {}, onError: (Object _) {}),
+  );
+
+  client.authSubject = 'u2';
+
+  equals(seen.last, null, 'a switch drops the pending layers');
+  client.close();
+}
+
 void casePokePartsDoNotApplyBeforePokeEnd() {
   covers('poke_parts_do_not_apply_before_poke_end');
 

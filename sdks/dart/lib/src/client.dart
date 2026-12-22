@@ -31,6 +31,7 @@
 library;
 
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 
 import 'delta_merge.dart';
@@ -264,7 +265,9 @@ class LunoraClient {
     // A replay of the previous identity that fails resumes from nothing: its query is rebuilt cold.
     _pacedResends.updateAll((_, paced) => (frame: paced.frame, wasPoisoned: false));
 
-    for (final entry in _subscriptions.values) {
+    final entries = List<_Subscription>.of(_subscriptions.values);
+
+    for (final entry in entries) {
       // A cached base belongs to the previous identity; a row change must not merge into it.
       entry
         ..cursor = null
@@ -272,10 +275,30 @@ class LunoraClient {
         ..poisoned = false
         ..pendingRun = null
         ..hasServerBase = false
-        ..serverBase = null;
+        ..serverBase = null
+        // What a subscriber displays is that identity's rows: blank it until the new identity's snapshot
+        // arrives. Its pending layers go too: a constant override built from its rows would otherwise fold
+        // onto the blank and keep displaying them, and a handle whose layer is gone settles as a no-op.
+        // Set before any callback runs, so a callback that reads a query's value never sees the previous
+        // identity's; `delivered` is cleared so the blank is delivered even where it equals the value held.
+        ..layers.clear()
+        ..lastValue = null
+        ..delivered = false;
     }
 
     _shapeRegistry.evictSession();
+
+    // Every piece of state is evicted before any subscriber runs, and one subscriber that throws does not
+    // stop the others being told.
+    for (final entry in entries) {
+      try {
+        entry
+          ..delivered = true
+          ..deliver(entry.lastValue);
+      } on Object {
+        continue;
+      }
+    }
   }
 
   /// Identifies this client to the server's idempotency bookkeeping — see
@@ -356,7 +379,11 @@ class LunoraClient {
   /// Query subscription ids a reconnect has yet to re-send, in subscribe order, and the ones it has
   /// sent and not yet heard back about, each with the deadline on [_retryClock] after which it stops
   /// holding a slot. See [resendSubscriptions].
-  final List<String> _resubscribeQueue = <String>[];
+  final ListQueue<String> _resubscribeQueue = ListQueue<String>();
+
+  /// The ids in [_resubscribeQueue], because every inbound frame asks whether its id is still queued and a
+  /// scan of the queue made a large reconnect quadratic.
+  final Set<String> _resubscribeQueued = <String>{};
   final Map<String, int> _resubscribeSlots = <String, int>{};
 
   /// Per query, its last paced re-subscribe frame and whether claiming it lifted a freeze, so a frame
@@ -1023,7 +1050,10 @@ class LunoraClient {
     final shapeFrames = _shapeRegistry.resendFrames();
 
     _clearResubscribes();
-    _resubscribeQueue.addAll(_subscriptions.keys);
+    for (final id in _subscriptions.keys) {
+      _resubscribeQueue.add(id);
+      _resubscribeQueued.add(id);
+    }
 
     final generation = _attachGeneration;
 
@@ -1039,8 +1069,18 @@ class LunoraClient {
     }
   }
 
+  /// Puts [id] at the head of the queue, once. A failed write is the only caller, so removing a stale entry is fine.
+  void _requeueFirst(String id) {
+    if (!_resubscribeQueued.add(id)) {
+      _resubscribeQueue.remove(id);
+    }
+
+    _resubscribeQueue.addFirst(id);
+  }
+
   void _clearResubscribes() {
     _resubscribeQueue.clear();
+    _resubscribeQueued.clear();
     _resubscribeSlots.clear();
     _pacedResends.clear();
     _unsentReplays.clear();
@@ -1057,7 +1097,8 @@ class LunoraClient {
   /// subscription waits its turn.
   _Resubscribe? _claimResubscribe(int nowMs) {
     while (_resubscribeSlots.length < resubscribeConcurrency && _resubscribeQueue.isNotEmpty) {
-      final id = _resubscribeQueue.removeAt(0);
+      final id = _resubscribeQueue.removeFirst();
+      _resubscribeQueued.remove(id);
       final entry = _subscriptions[id];
 
       // Unsubscribed while it waited its turn: nothing to re-send.
@@ -1149,7 +1190,7 @@ class LunoraClient {
             _resubscribeSlots[item.id] = _retryClock.elapsedMilliseconds + resubscribeAckTimeoutMs;
 
             if (identical(_subscriptions[item.id], item.entry)) {
-              _resubscribeQueue.insert(0, item.id);
+              _requeueFirst(item.id);
             }
           }
 
@@ -1815,7 +1856,7 @@ class LunoraClient {
       // Its slot is held one more ack window rather than freed: nothing else pumps the line on a
       // socket that stays open, and the slot's deadline is the retry [nextSubscriptionRetryAt] reports.
       _resubscribeSlots[id] = _retryClock.elapsedMilliseconds + resubscribeAckTimeoutMs;
-      _resubscribeQueue.insert(0, id);
+      _requeueFirst(id);
 
       return;
     }
@@ -2116,7 +2157,7 @@ class LunoraClient {
     final pacedGeneration = _attachGeneration;
     // Except a slot held by a replay not yet on the socket, waiting its turn after its write threw or
     // queued behind an owed whisper leave: the frame answers the stream the replay never reached.
-    final released = id is String && !_resubscribeQueue.contains(id) && !_unsentReplays.contains(id) && _releaseResubscribeSlot(id);
+    final released = id is String && !_resubscribeQueued.contains(id) && !_unsentReplays.contains(id) && _releaseResubscribeSlot(id);
 
     try {
       return _dispatch(parsed);

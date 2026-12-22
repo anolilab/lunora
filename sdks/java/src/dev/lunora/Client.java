@@ -558,6 +558,7 @@ public final class Client {
      */
     public void identity(String next) {
         List<Delivery> deliveries = new ArrayList<>();
+        List<Runnable> blanked = new ArrayList<>();
 
         synchronized (lock) {
             if (next == null && authToken != null) {
@@ -574,8 +575,10 @@ public final class Client {
                 return;
             }
 
-            evictSession(deliveries);
+            evictSession(deliveries, blanked);
         }
+
+        blanked.forEach(Runnable::run);
 
         for (Delivery delivery : deliveries) {
             delivery.onRows().accept(delivery.rows());
@@ -650,7 +653,7 @@ public final class Client {
     }
 
     /** Drops every resume cursor and shape row; call with {@link #lock} held. */
-    private void evictSession(List<Delivery> deliveries) {
+    private void evictSession(List<Delivery> deliveries, List<Runnable> blanked) {
         for (Subscription subscription : subscriptions.values()) {
             discardRun(subscription);
             subscription.cursor = null;
@@ -659,6 +662,13 @@ public final class Client {
             subscription.poisoned = false;
             // A cached base belongs to the previous identity; a row change must not merge into it.
             subscription.state.serverBase = null;
+            // What the subscriber displays is that identity's rows: blank it until the new
+            // identity's snapshot arrives. Its pending layers go too: a constant override built
+            // from
+            // its rows would otherwise fold onto the blank and keep displaying them. A handle whose
+            // layer is gone settles as a no-op.
+            subscription.state.layers.clear();
+            Optimistic.notifySubscription(subscription.state, null, blanked);
         }
 
         for (Shape shape : shapes.values()) {

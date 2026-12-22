@@ -221,7 +221,7 @@ class Client(
                 evictPreviousIdentitySession()
             }
 
-            for (onRows in cleared) onRows(emptyList())
+            for (run in cleared) run()
         }
 
     /**
@@ -2170,7 +2170,9 @@ class Client(
      * Drops the resume state the previous identity left, under the lock; returns
      * the shape callbacks to tell (outside it) that their view is now empty.
      */
-    private fun evictPreviousIdentitySession(): List<(List<WireValue>) -> Unit> {
+    private fun evictPreviousIdentitySession(): List<() -> Unit> {
+        val deferred = mutableListOf<() -> Unit>()
+
         for (entry in subscriptions.values) {
             entry.cursor = null
             entry.epoch = null
@@ -2178,14 +2180,24 @@ class Client(
             entry.heldRun = null
             // A cached base belongs to the previous identity; a row change must not merge into it.
             entry.state.hasBase = false
+            // What the subscriber displays is that identity's rows: blank it until the new identity's
+            // snapshot arrives. The base goes too, or a layer rolled back later would re-fold onto it
+            // and republish the previous identity's rows, and so do its pending layers: a constant
+            // override built from its rows would otherwise fold onto the blank and keep displaying
+            // them. A handle whose layer is gone settles as a no-op.
+            entry.state.serverBase = WireValue.Null
+            entry.state.layers.clear()
+            Optimistic.notifySubscription(entry.state, WireValue.Null, deferred)
         }
 
-        return shapes.values.mapNotNull { shape ->
+        for (shape in shapes.values) {
             shape.rows.clear()
             shape.checkpoint = null
             shape.epoch = null
-            shape.onRows
+            shape.onRows?.let { onRows -> deferred.add { onRows(emptyList()) } }
         }
+
+        return deferred
     }
 
     /** Cursors compare only within one epoch, and only against a value the subscription holds. */

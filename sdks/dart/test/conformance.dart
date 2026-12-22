@@ -75,6 +75,9 @@ Future<void> main() async {
   await run(casePokeSequenceMaterialisesRows);
   await run(casePokePartsDoNotApplyBeforePokeEnd);
   await run(caseResetPokeReplacesTheView);
+  await run(caseIdentitySwitchBlanksTheDisplayedQueryValue);
+  await run(caseIdentitySwitchDropsThePendingLayers);
+  await run(caseIdentitySwitchEvictsEverythingEvenWhenAShapeCallbackThrows);
   await run(caseShapeDeletesKeepSurvivorOrder);
   await run(casePendingPokeBuffersAreBounded);
   await run(caseWireValuePassesModelJsonThrough);

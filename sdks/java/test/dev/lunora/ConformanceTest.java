@@ -91,6 +91,9 @@ public final class ConformanceTest {
         // The paced re-subscribe after a reconnect, in its own file for the same reason.
         ResubscribePacingTest.run();
 
+        // An identity switch blanks the displayed query value, in its own file for the same reason.
+        IdentityBlankTest.run();
+
         assertManifestCovered();
 
         System.out.println("OK — " + checks + " assertions");

@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -224,6 +225,9 @@ type Client struct {
 	// whispers holds each joined topic's listeners, oldest first. A topic is present
 	// exactly while it has a listener, and is joined with the server exactly then.
 	whispers map[string][]whisperListener
+	// whisperOrder numbers each topic by when it was first joined, so a reconnect rejoins them in registration order.
+	whisperOrder map[string]int
+	whisperJoins int
 	// unjoined holds the topics whose last join write failed, so the next listener sends the join again.
 	unjoined map[string]bool
 	// whisperRefusals holds the refusal each joined topic got, with the attach generation of the
@@ -532,7 +536,10 @@ func (c *Client) evictSessionLocked(deferred *[]func()) {
 		entry.state.ServerBase = nil
 		entry.state.ServerCursor = nil
 		entry.hasValue = false
-		NotifySubscription(&entry.state, FoldOptimistic(nil, entry.state.Layers), deferred)
+		// The previous identity's pending layers go too: a constant override built from its rows would otherwise
+		// fold onto the blank and keep displaying them. A handle whose layer is gone settles as a no-op.
+		entry.state.Layers = nil
+		NotifySubscription(&entry.state, nil, deferred)
 	}
 
 	for _, shape := range c.shapes {
@@ -597,7 +604,7 @@ func (c *Client) AttachSocket(send FrameSender, context map[string]any) FrameHan
 		topics = append(topics, topic)
 	}
 
-	sort.Strings(topics)
+	sort.Slice(topics, func(left, right int) bool { return c.whisperOrder[topics[left]] < c.whisperOrder[topics[right]] })
 
 	for _, topic := range topics {
 		if send(BuildWhisperSubscribeFrame(topic)) != nil {
@@ -727,6 +734,16 @@ func (c *Client) WhisperSubscribe(topic string, listener WhisperHandler, onError
 
 		c.nextWhisperID++
 		id := c.nextWhisperID
+
+		if _, present := c.whispers[topic]; !present {
+			if c.whisperOrder == nil {
+				c.whisperOrder = map[string]int{}
+			}
+
+			c.whisperJoins++
+			c.whisperOrder[topic] = c.whisperJoins
+		}
+
 		joining := len(c.whispers[topic]) == 0 || c.unjoined[topic]
 		c.whispers[topic] = append(c.whispers[topic], whisperListener{id: id, handle: listener, onError: onError})
 		c.liveWhisperIDs[id] = struct{}{}
@@ -799,6 +816,7 @@ func (c *Client) leaveWhisper(topic string, id int) chan struct{} {
 	}
 
 	delete(c.whispers, topic)
+	delete(c.whisperOrder, topic)
 	delete(c.unjoined, topic)
 	delete(c.whisperRefusals, topic)
 
@@ -845,6 +863,7 @@ type Room struct {
 	client *Client
 	topic  string
 	leave  Unsubscribe
+	closed atomic.Bool
 }
 
 // ConnectRoom joins the room topic "room:" + name and delivers its messages to
@@ -856,13 +875,19 @@ func (c *Client) ConnectRoom(name string, listener WhisperHandler, onError Error
 	return &Room{client: c, topic: topic, leave: c.WhisperSubscribe(topic, listener, onError)}
 }
 
-// Send relays message to the room's other members. See Whisper.
+// Send relays message to the room's other members. See Whisper. It reports false, and writes
+// nothing, once the room is closed, even while another listener keeps the topic joined.
 func (r *Room) Send(message any) bool {
+	if r.closed.Load() {
+		return false
+	}
+
 	return r.client.Whisper(r.topic, message)
 }
 
 // Close leaves the room. It is idempotent.
 func (r *Room) Close() {
+	r.closed.Store(true)
 	r.leave()
 }
 
