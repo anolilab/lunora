@@ -954,7 +954,7 @@ export default crons;
 
             // The message names the run, not only the hook: a codegen step after the write can be what failed.
             await expect(startWorker({ generation: overlappingGeneration(false).generation })).rejects.toThrow(
-                /the last codegen run did not finish \(a step after writing _generated\/\*, or its postcodegen hook, failed/u,
+                /the last codegen run did not finish \(a step after writing _generated\/\*, an error-level platform diagnostic, or its postcodegen hook failed/u,
             );
         });
 
