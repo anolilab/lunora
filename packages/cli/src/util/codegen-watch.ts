@@ -248,8 +248,14 @@ const runOnce = (
         logger.success(`codegen: wrote ${lunoraDirectory}/_generated (${reason})`);
 
         // The watcher is a codegen path like any other: without this the dev
-        // loop emits a gated surface and says nothing about it.
-        reportPlatformDiagnostics(result.platformDiagnostics, logger);
+        // loop emits a gated surface and says nothing about it. An error-level
+        // diagnostic fails the run as it fails `codegen` and `verify`: the output
+        // is written but drops a surface the target cannot serve, so it is not
+        // finished, `postcodegen` does not run over it, and a Node host refuses
+        // to load it. The loop itself keeps running; the next edit retries.
+        if (reportPlatformDiagnostics(result.platformDiagnostics, logger).errors.length > 0) {
+            return "failed-after-write";
+        }
     } catch (error: unknown) {
         project.drop();
         logger.error(renderCodegenFailure(error, reason));
@@ -765,8 +771,8 @@ export interface CodegenGeneration {
     sequence: number;
 
     /**
-     * `false` after a run that wrote output and then failed (a step after codegen, or its `postcodegen` hook), until a later run
-     * succeeds: that output may be unfinished.
+     * `false` after a run that wrote output and then failed (a step after codegen, an error-level platform diagnostic, or its
+     * `postcodegen` hook), until a later run succeeds: that output may be unfinished.
      */
     usable: boolean;
 }

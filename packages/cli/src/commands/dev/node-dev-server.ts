@@ -621,7 +621,7 @@ const startNodeDevWorker = async (inputs: NodeDevWorkerInputs): Promise<NodeDevW
 
         if (generation?.usable === false) {
             throw new Error(
-                `the last codegen run did not finish (a step after writing _generated/*, or its postcodegen hook, failed; the error is logged above), so _generated/* may be half-written — fix it and ${kind === "reload" ? "save to reload" : "start lunora dev again"}`,
+                `the last codegen run did not finish (a step after writing _generated/*, an error-level platform diagnostic, or its postcodegen hook failed; the error is logged above), so _generated/* may be half-written or missing a surface the target cannot serve — fix it and ${kind === "reload" ? "save to reload" : "start lunora dev again"}`,
             );
         }
 

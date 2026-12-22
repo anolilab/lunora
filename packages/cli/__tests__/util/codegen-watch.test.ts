@@ -707,6 +707,58 @@ describe("startCodegenWatch", () => {
             rmSync(workdir, { force: true, recursive: true });
         });
 
+        it("fails a run on an error-level platform diagnostic, but not on a warning", async () => {
+            expect.assertions(6);
+
+            const workdir = projectWithPostCodegen();
+            const { logger } = silentLogger();
+            const diagnostic = (level: "error" | "warn"): unknown => {
+                return { level, message: "a used feature was dropped", name: "platform_unsupported_feature", remediation: "pick another target" };
+            };
+            const withDiagnostic = (level: "error" | "warn"): void => {
+                vi.mocked(runCodegen).mockReturnValue({ platformDiagnostics: [diagnostic(level)] } as unknown as ReturnType<typeof runCodegen>);
+            };
+
+            withDiagnostic("error");
+
+            const onSettledAfterError = vi.fn<(run: object) => void>();
+            const failing = createRecordingSpawner();
+            const afterError = startCodegenWatch({
+                logger,
+                lunoraDirectory: ".",
+                onSettled: onSettledAfterError,
+                projectRoot: workdir,
+                spawner: failing.spawner,
+            });
+
+            await afterError.close();
+
+            // The output is written but drops a surface, so it is unusable and `postcodegen` never ran over it.
+            expect(afterError.generation().usable).toBe(false);
+            expect(failing.calls).toHaveLength(0);
+            expect(onSettledAfterError).not.toHaveBeenCalled();
+
+            withDiagnostic("warn");
+
+            const onSettledAfterWarning = vi.fn<(run: object) => void>();
+            const passing = createRecordingSpawner();
+            const afterWarning = startCodegenWatch({
+                logger,
+                lunoraDirectory: ".",
+                onSettled: onSettledAfterWarning,
+                projectRoot: workdir,
+                spawner: passing.spawner,
+            });
+
+            await afterWarning.close();
+
+            expect(afterWarning.generation().usable).toBe(true);
+            expect(passing.calls).toHaveLength(1);
+            expect(onSettledAfterWarning).toHaveBeenCalledTimes(1);
+
+            rmSync(workdir, { force: true, recursive: true });
+        });
+
         it("reports a failing hook and still regenerates on the next change", async () => {
             // `hasAssertions`, not a count: both assertions run inside
             // `vi.waitFor`, which retries them an indeterminate number of times.
