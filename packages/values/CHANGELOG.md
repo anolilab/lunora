@@ -341,7 +341,6 @@ fails on a container config key it cannot read statically instead of
 omitting it, and on two containers whose names map to one binding.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * docs(values): say what $type<T>() does and does not override
 
@@ -353,7 +352,6 @@ Id<"users">, the one case with a checked alternative (v.id), so it now
 points there instead.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * style(codegen): format the imports the key-name codemod touched
 
@@ -370,7 +368,6 @@ is `number | null`). Code that reads such a column without a null check,
 e.g. `doc.note.length`, no longer typechecks.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * fix(codegen): refuse container settings codegen would misread
 
@@ -392,7 +389,6 @@ read with a value the app does not run with:
   are unwrapped before reading.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * fix(codegen): read quoted destructuring keys without their quotes
 
@@ -408,7 +404,6 @@ functions/internal/resolve-call and http-action-guards (two). A
 feature-usage test covers both spellings and fails without the fix.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * fix(server): hold extension tables to the table-mode rules
 
@@ -430,7 +425,6 @@ table combining `.global()` with `.ttl()`, `.commitOrdered()`,
 companion index, as `defineSchema` already did for app tables.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * fix(codegen): resolve a shorthand container setting through const aliases
 
@@ -447,7 +441,6 @@ passes. A test covers a shorthand `maxInstances` and a two-hop,
 `as const` `rollout.gracePeriodSeconds`; it fails without the change.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * test(codegen): pin numeric object keys to their runtime spelling
 
@@ -459,7 +452,6 @@ zero and >2^53 literals against `Object.keys` of the same object), so no
 code change is needed. This test keeps it that way.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 ### Bug Fixes
 
@@ -509,8 +501,6 @@ relied on the rejection (to detect a view before converting it) now receives a
 normalised `ArrayBuffer` instead of a `ValidationError`.
 
 
-Claude-Session: https://claude.ai/code/session_012fk2r14izBDQteWpxDZ2jz
-
 Co-authored-by: Claude Opus 5 <noreply@anthropic.com>
 
 ### Bug Fixes
@@ -556,7 +546,6 @@ Co-authored-by: Claude Opus 5 <noreply@anthropic.com>
 message is now redacted to "Internal error" on the wire.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(shared): stop refusing SQLite's read-only `replace()` scalar
 
@@ -585,7 +574,6 @@ the keyword scan exists — is still refused; and the assistant logs the rejecti
 attempt.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(values): make the emitted JSON Schema agree with the runtime parser
 
@@ -620,7 +608,6 @@ OpenRPC documents change shape (no `additionalProperties: false` on argument obj
 `required`, `propertyNames` on records, bigint as an int64 string).
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * docs: correct two APIs the snippets taught with a shape they never had
 
@@ -648,7 +635,6 @@ The round also reported `ctx.db.from("invoices").all()` in the cloudflare-access
 appears nowhere in the repo, tracked or otherwise, so nothing was changed for it.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * security(playground): make the inbound-email sink internal, and stop claiming a DO reset
 
@@ -681,7 +667,6 @@ Tests: the generated `api` keeps `onEmail` out of `ApiTypes` and in `InternalApi
 worker entry no longer calls the phantom route.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * test(docs): make the doc-snippet deny-table falsifiable on its own
 
@@ -706,7 +691,6 @@ as a docblock it attached itself to nothing, sitting between the previous entry
 and `CONFIG_INVALID`'s own docblock.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(docs): stop the useMutation gate rejecting a correct snippet
 
@@ -728,7 +712,6 @@ reports at the right line; both correct forms pass; the `ctx.db.findMany` entry
 still fires, so the fence-scoped scan did not weaken the line-local pattern.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(payment): mint the arg-shape guard as VALIDATION_ERROR, not CONFIG_INVALID
 
@@ -750,7 +733,6 @@ is not added to this code, which would quietly re-widen what the flag redacts.
 252 payment tests and 669 errors tests pass.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * docs(values,errors): correct two claims the code does not support
 
@@ -773,17 +755,14 @@ wrong, so it now says which site differs and what keeps it safe.
 187 values tests and 669 errors tests pass.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * style(docs): format check-doc-imports
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * style(errors): add the blank line jsdoc/lines-before-block requires
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 ### Bug Fixes
 
@@ -834,7 +813,6 @@ URL now require `--yes`, as does `lunora seed --reset` off a TTY.
 use `--update-schema-baseline` for that.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(protocol): close the wire-codec divergences the fixture never asserted
 
@@ -887,7 +865,6 @@ every port already rejected them — so the reference now agrees with the ports
 instead of eight languages reproducing the accident.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(sql-store): store a global bigint in an order-preserving key
 
@@ -940,7 +917,6 @@ need `ALTER TABLE <t> CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin`
 to pick up the collation fix.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(agent): bound what a delegated run, a voice session and a retry can spend
 
@@ -1000,7 +976,6 @@ get two registrations rather than the first unsubscribe silently killing the
 second.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(auth): key the rate limiter on a header the client cannot write
 
@@ -1055,7 +1030,6 @@ subscribe with `SHAPE_MEMORY_TABLE`, and a read of a memory table marks its
 subscription un-resumable. Both were previously silent wrong answers.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(cli): keep the provisioned config in scope for the artifacts built from it
 
@@ -1112,7 +1086,6 @@ documented as making the studio "read-only" now say they hide controls, which is
 all they ever did.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * ci: auto-review pull requests stacked on the audit branch
 
@@ -1124,7 +1097,6 @@ audit fixes ship as one pull request per subsystem stacked on
 branch has to be on the list.
 
 Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix: close the review findings on rounds 5-6
 
@@ -1193,7 +1165,6 @@ bounded anything at runtime and now reads as unbounded to the
 schema fragment and enforces the length.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_019dhrsvdiJJuDAMjmiKVrae
 
 * test(client): type the dead-jobs fetch mock's request input
 
@@ -1202,7 +1173,6 @@ case and called `.includes` on the rest, which fails `tsc` on the `Request`
 member. Only a URL string can be substring-matched for the cursor.
 
 Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * ci: list every audit chain branch as a CodeRabbit base
 
@@ -1211,7 +1181,6 @@ reviewer sees one bounded diff; CodeRabbit auto-reviews only the bases on
 this list.
 
 Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * ci: run the lint, test and scan workflows for PRs based on fix branches
 
@@ -1222,7 +1191,6 @@ release branches, so every PR in the chain was green with nothing but the
 metadata checks. A `fix/**` base pattern runs the real gates for them.
 
 Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * ci: run an app's codegen before its tests
 
@@ -1233,12 +1201,10 @@ its tests failed on a missing module while passing locally, where the directory
 already existed.
 
 Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * ci: match any audit-chain branch as a CodeRabbit base
 
 Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 ### Bug Fixes
 
@@ -1272,8 +1238,6 @@ them, or call `.strip()` to keep dropping them. `.output()` followed by
 `.stream()` no longer type-checks.
 
 
-Claude-Session: https://claude.ai/code/session_019dhrsvdiJJuDAMjmiKVrae
-
 Co-authored-by: Claude Opus 5 <noreply@anthropic.com>
 
 ### Bug Fixes
@@ -1293,7 +1257,6 @@ its types rather than importing them — the published `@lunora/runtime` carries
 `@lunora/workflow` dependency, as its source comments already promised.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01AWDgSnuBJaeQHfEitB2zeL
 
 * fix: satisfy eslint and the template matrix after the packem gate
 
@@ -1319,7 +1282,6 @@ A required peer matches the other seven packages here and keeps the type
 resolvable for consumers.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01AWDgSnuBJaeQHfEitB2zeL
 
 ### Build System
 

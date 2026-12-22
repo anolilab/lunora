@@ -575,7 +575,6 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 `ack`.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * fix(workflow): end a decline wait before the step's timeout
 
@@ -595,7 +594,6 @@ On the real Workflows engine, with a 6s step timeout and eight declines, the
 unfixed wait dispatched from attempt 1 after attempt 2 had begun.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * security(queue,scheduler): authenticate a re-enqueued copy's claimed id
 
@@ -638,7 +636,6 @@ delivered as-is under the broker's id.
 `requeue: { queue, secret }`, and QueueJob drops `requeuedFrom`.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * fix(workflow): bound a rollback's decline wait by its own timeout
 
@@ -666,7 +663,6 @@ workflow docs now say the bound charges an attempt there that the host would
 not have ended.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * fix(workflow): give a decline back when a late pause overran its bound
 
@@ -679,7 +675,6 @@ The Node workflow note said rollbackConfig is ignored; the adapter ignores its r
 @lunora/workflow reads rollbackConfig.timeout to end a rollback's decline wait.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * fix(workflow): end a decline wait only on a real overrun, not timer jitter
 
@@ -690,7 +685,6 @@ early. It now gives the decline back only when the pause actually ran past the c
 or the deadline.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 ### Bug Fixes
 
@@ -712,7 +706,6 @@ children re-spawns them under the new child ids (the old children still run
 and finish, but the parent now joins the new ones).
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * fix(queue,workflow): stop dispatch declines spending retry budgets
 
@@ -750,7 +743,6 @@ from @lunora/dispatch as DISPATCH_CLAIM_CEILING_MS (pinned equal to
 The guarantee stays at-least-once in both: a decline is never treated as done.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * docs(platform): state the dispatch gap in the Node queues rating
 
@@ -762,7 +754,6 @@ same gap for ctx.run; the two now agree. The platform-node docs table is
 updated in step (lint:node-capabilities-docs).
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * docs(queue,workflow): document dispatch declines and the dedup window
 
@@ -781,7 +772,6 @@ page documents the workflow-scoped id format, and the queue page notes that
 reconcile now keeps an existing consumer's tuning in step with defineQueue.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * chore(api): accept the dispatch and workflow surface changes
 
@@ -789,7 +779,6 @@ Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 createRunStep's deps take dedupNamespace in place of instanceId.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * fix(config): retune queue consumers in place and report them apart
 
@@ -810,7 +799,6 @@ The five tuning `if` blocks become a CONSUMER_TUNING_KEYS table, which also
 lets QueueConsumerEntry declare its keys instead of an index signature.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * fix(dispatch): recognise claim declines by a shard-set header
 
@@ -848,7 +836,6 @@ makes no dispatch), and the workflow one installs its origin routing once at
 module scope.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * docs(queue): state what reconcile leaves alone and what a decline costs
 
@@ -859,7 +846,6 @@ minutes even when the action behind it finishes seconds later, since the
 consumer cannot see it finish.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * chore(api): accept the decline policy and reconcile surface changes
 
@@ -869,7 +855,6 @@ ReconcileBindingsResult gains `updated`; QueueConsumerOptions gains
 `maxRetries`.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 ### Bug Fixes
 
@@ -921,8 +906,6 @@ hatch for a non-deterministic body, and for a bare `ctx.run` inside a raw
 retried. The docs state that gap rather than implying exactly-once, along with
 the 24-hour dedup retention window and the weaker guarantee actions get.
 
-
-Claude-Session: https://claude.ai/code/session_012fk2r14izBDQteWpxDZ2jz
 
 Co-authored-by: Claude Opus 5 <noreply@anthropic.com>
 
@@ -1022,7 +1005,6 @@ now answer a realistic `{ result: encodeWire(value) }` envelope, plus a bigint/b
 round-trip in both directions.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(runtime): decode a scheduled workflow's args before create({ params })
 
@@ -1046,7 +1028,6 @@ float range and asserts what `create()` receives; it fails against the un-decode
 version and passes with it.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(runtime): bracket the httpAction scheduler on the same wire as the shard
 
@@ -1097,7 +1078,6 @@ docblock came to be wrong without anyone noticing. One canonical note now lives
 at the dispatch runner's encode; the rest point at it.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(workflow): decode a scheduled workflow's params where the handler reads them
 
@@ -1117,7 +1097,6 @@ wire form — decoding there is what breaks creation — and the workflow test
 asserts the handler receives the decoded values; it fails against the raw payload.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 ### Bug Fixes
 
@@ -1152,7 +1131,6 @@ instead of `INTERNAL`, and it now fires from the admin `putValue` path as well a
 `createKv`.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(vite): materialize the remote wrangler config after bindings are provisioned
 
@@ -1182,7 +1160,6 @@ replaced by a single `remoteBindingsPlugin(options, planOptions)`, which takes t
 inputs rather than an already-materialized plan.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(notify): close the register-side takeover and the dead-device blackout
 
@@ -1241,7 +1218,6 @@ refusal and each of the three `DELETE` owner predicates instead of overwriting a
 unconditionally.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(workflow): spawn compensations under an id the engine accepts
 
@@ -1289,7 +1265,6 @@ The `lunora:spawn:*` durable step now memoizes a branch outcome rather than the
 child id; a parent already in flight replays the old string and joins as before.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(container): key the readiness gate on the run, not on onStop
 
@@ -1336,7 +1311,6 @@ Also in this change:
   The hook docblock names the escalation an app can add.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * build: regenerate the lockfile against the released manifest versions
 
@@ -1351,7 +1325,6 @@ Regenerated rather than hand-edited — a text-merged lockfile passes locally an
 fails on the merge ref CI actually builds.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * test(flags): reword a comment that tripped the secret-entropy rule
 
@@ -1360,7 +1333,6 @@ string to `no-secrets`, which fails `lint:eslint` at --max-warnings=0. The
 comment says the same thing without spelling the identifier.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix: close the id, run-identity and provisioning gaps left open
 
@@ -1422,7 +1394,6 @@ unauthenticated endpoint, or pass a thunk. A sub-agent child run's instance id i
 starts a second child instead of re-attaching.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * chore(deps): regenerate the lockfile after merging alpha
 
@@ -1430,7 +1401,6 @@ The merge took the branch's lockfile, which still carried the released-version
 specifiers the new root overrides replace.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 ### Bug Fixes
 
@@ -1526,7 +1496,6 @@ its types rather than importing them — the published `@lunora/runtime` carries
 `@lunora/workflow` dependency, as its source comments already promised.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01AWDgSnuBJaeQHfEitB2zeL
 
 * fix: satisfy eslint and the template matrix after the packem gate
 
@@ -1552,7 +1521,6 @@ A required peer matches the other seven packages here and keeps the type
 resolvable for consumers.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01AWDgSnuBJaeQHfEitB2zeL
 
 ### Build System
 

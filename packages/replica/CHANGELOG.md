@@ -1205,7 +1205,6 @@
 reason argument. A zero-argument callback is unaffected.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(replica): let a replay reach the log's own readers
 
@@ -1232,7 +1231,6 @@ derivation `apply-diff.ts` deliberately no longer does (hashing the diff id into
 a row key is what grew the mirror by a row a second).
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(shard-engine): page and rank past a NULL sort column
 
@@ -1261,7 +1259,6 @@ It now states the placement for the sort columns the way `compileOrderBySql`
 already does for every other read.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(sql-store): round-trip a scalar in an untyped column
 
@@ -1296,7 +1293,6 @@ The regression test writes and reads through a real column; asserting on
 snapshot lands with that commit rather than being written twice.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(hyperdrive): index a .unique() column whole on mysql
 
@@ -1324,7 +1320,6 @@ EXISTS` does not reshape one. Converting is
 satisfies it.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * security(hyperdrive): reject a vector filter shape json cannot represent
 
@@ -1347,7 +1342,6 @@ that is present rather than on one with countable keys.
 `Set` and class instances. Pre-compute it into an equality-shaped metadata field.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * security(d1): decode a studio table as global only when it is
 
@@ -1380,7 +1374,6 @@ as a decimal string" where the shared encoder writes the order-preserving
 what the `lunora migrate generate` emitter reads for the physical column form.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * test(shard-engine): give the wide-where case more than one condition
 
@@ -1399,7 +1392,6 @@ un-nested implementation; a flat 90-term AND is well under stock SQLite's
 expression-depth limit, so this case cannot.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(d1): teach the migration lexer sqlite's other identifier quotings
 
@@ -1423,7 +1415,6 @@ Two adjacent inconsistencies in the same class:
   module doc was the over-broad one and now names which is which.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(sql-store,d1,replica): close the review gaps in the round-26 data fixes
 
@@ -1463,7 +1454,6 @@ calls `advanceClientMutationWatermark({ strict: true })`. Also dropped an
 edit-history sentence that described a previous wording rather than the contract.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 ### Bug Fixes
 
@@ -1484,7 +1474,6 @@ return `UNHANDLED`; returning the state now means "handled, nothing to do". `Eve
 `GET /state` (and `EventLogDOClient.getState`) answers 413 past 1000 entries.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(codegen): withhold the vector wiring from the shard on a host with no vector store
 
@@ -1529,7 +1518,6 @@ without a `cronTicks` observer instead of skipping the leg; a host with no dynam
 the method, as the contract already required. `createReferenceHost` no longer implements `cron`.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(shard-engine): stop silent data loss on CDC replay, relay pokes and durable streams
 
@@ -1572,7 +1560,6 @@ host whose SQL cannot carry the memos fails the suite instead of silently
 freezing its subscribers after the first wake.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(shard-engine)!: report an undelivered relay poke instead of pinning the memo
 
@@ -1616,7 +1603,6 @@ delete are one `deleteStreamChunks`.
 take the poke.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(sql-store)!: decode untyped bigint keys and key mirror rows by content
 
@@ -1653,7 +1639,6 @@ docblock now says it reacts only to a reducer explicitly returning `UNHANDLED`, 
 returns `state` for an unrecognised type makes `"fail"`/`"warn"` inert.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(codegen): gate the studio's vector page on the platform verdict
 
@@ -1707,7 +1692,6 @@ and `requiredPackagesFor` take the verdict as a positional `hasVectors` argument
 and the `RequiredPackageOptions` type is gone.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(payment): stop losing refunds, retried captures and chargeback amounts
 
@@ -1760,7 +1744,6 @@ accepts `capture`, `authorize` and `fail` out of `failed`. A caller sweeping non
 will now include failed payments, which is the point: they may have succeeded on a retry.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * test(codegen): stop pinning the heaviest suite below the shared timeout
 
@@ -1795,7 +1778,6 @@ cap from the shared config; only the timeout half of that fix was missing. No
 assertion changed.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(advisor): stop the KV IDOR lint failing builds on internal procedures
 
@@ -1844,7 +1826,6 @@ Four gates asserted nothing for the shape production emits, all now covered:
   the rotation compares by codepoint, and they disagree on mixed-case names.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * security(do)!: close the socket-plane gaps in the stream cap, expiry drop and admin gate
 
@@ -1888,7 +1869,6 @@ Also corrects two comments that asserted properties the adjacent code does not p
 path never sends it.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(studio): stop reporting verdicts for checks that never ran
 
@@ -1934,7 +1914,6 @@ The count is accumulated at the transport, where a batch is on disk the moment i
 resolves.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(client): hold, never destroy, an offline write of unknown identity
 
@@ -1979,7 +1958,6 @@ titled "a different identity"; both are rewritten to hold, with separate cases
 for a genuinely different identity that still drops.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * security(server): close the policy gates that failed open on the request edge
 
@@ -2057,7 +2035,6 @@ forgets its gate was caught by no test. Verified by ungating one route and watch
 it go red.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * chore(shard-engine): record adminBinding on the socket attachment snapshot
 
@@ -2067,7 +2044,6 @@ the change landed in `@lunora/do`, so the per-package `api:check` that ran there
 never saw this snapshot.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(advisor,platform-node): validate baseline check entries and unwind a failed compose
 
@@ -2093,7 +2069,6 @@ on the way out, swallowing a teardown error so the construction error still reac
 global-store order. Scheduler timers still come before the connection they would fire against.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * security(runtime)!: refuse to build an x402 paywall that cannot see its paid functions
 
@@ -2125,7 +2100,6 @@ bound while reporting `truncated: false` — a complete verdict over work it did
 only what fits and mark the walk truncated when a page's keys were dropped.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(replica): key rows on the wire form and bound the /state body
 
@@ -2163,7 +2137,6 @@ characters, and one with no `payload` at all (which previously reached the NOT N
 surfaced as a 500).
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 ### Bug Fixes
 
@@ -2818,7 +2791,6 @@ its types rather than importing them — the published `@lunora/runtime` carries
 `@lunora/workflow` dependency, as its source comments already promised.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01AWDgSnuBJaeQHfEitB2zeL
 
 * fix: satisfy eslint and the template matrix after the packem gate
 
@@ -2844,7 +2816,6 @@ A required peer matches the other seven packages here and keeps the type
 resolvable for consumers.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01AWDgSnuBJaeQHfEitB2zeL
 
 ### Build System
 

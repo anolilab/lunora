@@ -1586,7 +1586,6 @@ override them, and the bindings reconciler already prints the top-level-only
 advisory on the same run. D7 is inert until a second toolchain driver exists.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(agent,mcp): close the traversal, retry-storm and prototype-lookup gaps
 
@@ -1634,7 +1633,6 @@ A tool call that fails with a deterministic dispatch error is persisted as a too
 the run continues, where it previously failed the run.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(templates): make every scaffold deployable, and gate on it
 
@@ -1681,7 +1679,6 @@ loader files that do not exist, and the init picker called both single-worker te
 standalone Lunora worker".
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(sdks): pin the codec behaviours the fixtures never asserted
 
@@ -1741,7 +1738,6 @@ The counters that did not move report suites, not fixture rows; the fixtures gre
 from 62 to 108 wire cases and from 12 to 24 stable-key cases in every leg.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(protocol): guard __proto__ in the error branch of encodeWire
 
@@ -1767,7 +1763,6 @@ JSON round trip cannot see: the encoded props object must still have
 `Object.prototype`.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(cli,config,astro,d1): close nine scaffold, dev and parsing defects
 
@@ -1824,7 +1819,6 @@ key "is not inherited by environments" — so resolving it to `undefined` for an
 omits it is exactly what wrangler does.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix: stop replays, transports and gates from dropping work silently
 
@@ -1871,7 +1865,6 @@ is unsafe for Astro (`lunora deploy` passes it to wrangler positionally, and the
 redirect's `no_bundle` then uploads it untranspiled), and the option that keeps the old name.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 ### Bug Fixes
 
@@ -1893,7 +1886,6 @@ Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 dropped on the next drain instead of replayed.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(db): report the reserved outbox handler's drop instead of swallowing it
 
@@ -1917,7 +1909,6 @@ registry, but a switch rewinds each registry in place precisely so captures stay
 valid. The real replacement case is a client teardown.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * docs(container): cite the platform ceiling the readiness budget sits on
 
@@ -1933,7 +1924,6 @@ Records the source at the constant so the number is not re-derived by assumption
 and the wait is not moved back inside the gate.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(db): hold a replayed write when no identity is established yet
 
@@ -1970,7 +1960,6 @@ metadata. A write queued by an older build carries no stamp and is held rather
 than replayed under an unverified identity.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(container): clear the readiness gate when a run stops
 
@@ -1986,7 +1975,6 @@ each build a gate and each arm a schedule stamped with the same generation,
 which is the race the single-flight was added to close.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 ### Bug Fixes
 
@@ -2094,7 +2082,6 @@ its types rather than importing them — the published `@lunora/runtime` carries
 `@lunora/workflow` dependency, as its source comments already promised.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01AWDgSnuBJaeQHfEitB2zeL
 
 * fix: satisfy eslint and the template matrix after the packem gate
 
@@ -2120,7 +2107,6 @@ A required peer matches the other seven packages here and keeps the type
 resolvable for consumers.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01AWDgSnuBJaeQHfEitB2zeL
 
 ### Build System
 

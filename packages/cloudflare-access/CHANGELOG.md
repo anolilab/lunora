@@ -818,8 +818,6 @@ createAccessResolver returns an expired-but-genuine Access JWT's identity
 (with its past exp) instead of null; mapClaims now also sees those claims.
 
 
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
-
 Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
 
 ### Bug Fixes
@@ -1192,7 +1190,6 @@ when neither path does. That trigger was reasoned from the code rather than obse
 Cloudflare ever returns such an identity is unverified — so the fix is deliberately defensive.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(ratelimit): stop a reserve stranding a key and misreporting retry
 
@@ -1221,7 +1218,6 @@ derived from the count the call actually stores. The old assertion pinned 1200 u
 the reported time to prove it is honoured.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(auth): trust cf-connecting-ip only behind Cloudflare
 
@@ -1245,7 +1241,6 @@ under Node's `navigator.userAgent`; they now stub the Cloudflare one explicitly,
 cases for the off-Cloudflare behaviour.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(runtime): key IP-less REST callers and 403 a deny-list hit
 
@@ -1262,7 +1257,6 @@ answers 403 FORBIDDEN with no Retry-After, matching what both `@lunora/ratelimit
 produce. `RateLimiterLike` gains the optional `reason` the limiter already returns.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 ### Bug Fixes
 
@@ -1926,7 +1920,6 @@ its types rather than importing them — the published `@lunora/runtime` carries
 `@lunora/workflow` dependency, as its source comments already promised.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01AWDgSnuBJaeQHfEitB2zeL
 
 * fix: satisfy eslint and the template matrix after the packem gate
 
@@ -1952,7 +1945,6 @@ A required peer matches the other seven packages here and keeps the type
 resolvable for consumers.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01AWDgSnuBJaeQHfEitB2zeL
 
 ### Build System
 

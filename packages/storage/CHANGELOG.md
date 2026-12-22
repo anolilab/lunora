@@ -111,7 +111,6 @@
 (text, analyzer).
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01TzYLd1V9AaVcVwmJaonqgh
 
 ### Performance Improvements
 
@@ -718,8 +717,6 @@ clamped up to a one-row page, a fractional limit floored), and `upload()`/`store
 `ArrayBufferView` and `string` bodies.
 
 
-Claude-Session: https://claude.ai/code/session_012fk2r14izBDQteWpxDZ2jz
-
 Co-authored-by: Claude Opus 5 <noreply@anthropic.com>
 
 ### Bug Fixes
@@ -810,7 +807,6 @@ describe caller input, same as the `assertOneExpirationForm` sibling that
 already used `BAD_REQUEST`.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(storage): resolve buckets by own property, not prototype lookup
 
@@ -831,7 +827,6 @@ Guard both with `Object.hasOwn`, matching the three places that already do
 Regenerates the two example `_generated` trees and the golden fixture.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 ### Bug Fixes
 
@@ -874,7 +869,6 @@ returns whatever it stored, so only the workerd suite can see either. It now upl
 asserts list metadata.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(storage): bound the buffered upload path and validate the cap that bounds it
 
@@ -905,7 +899,6 @@ Also documents that a `list()` page may hold fewer objects than `limit`, since R
 shrinks a page to fit the metadata `include` asks for — paginate on truncated/cursor.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(server): evaluate rls predicates under sql's three-valued logic
 
@@ -949,7 +942,6 @@ memory. Eight of the sixteen cases fail against the pre-change evaluator, all in
 direction.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * refactor(server): move the rls where evaluator into its own module
 
@@ -967,7 +959,6 @@ No behaviour change — the only edit to a moved line is a JSDoc `{@link}` that 
 across the file boundary.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * test(server): pin that a malformed NOT operand cannot admit a write
 
@@ -984,12 +975,10 @@ No behaviour change — these are guard rails, and the comment says so rather th
 implying they repair something.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * test(server): type the malformed-NOT operands the evaluator is asked to refuse
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 ### Bug Fixes
 
@@ -1643,7 +1632,6 @@ its types rather than importing them — the published `@lunora/runtime` carries
 `@lunora/workflow` dependency, as its source comments already promised.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01AWDgSnuBJaeQHfEitB2zeL
 
 * fix: satisfy eslint and the template matrix after the packem gate
 
@@ -1669,7 +1657,6 @@ A required peer matches the other seven packages here and keeps the type
 resolvable for consumers.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01AWDgSnuBJaeQHfEitB2zeL
 
 ### Build System
 
@@ -1745,7 +1732,6 @@ its own fallback to a 0-length ranged `get()` on a binding with no HEAD);
 a hand-rolled double must add it.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01EjmVJXmP8D1Amh6t49vS4T
 
 * refactor(shared): extract memoizePromise, stop poisoning the HMAC key cache
 
@@ -1769,7 +1755,6 @@ helper compares identity before deleting, so an entry can only ever evict
 itself.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01EjmVJXmP8D1Amh6t49vS4T
 
 * feat(runtime): store the declared REST cache policy at the edge
 
@@ -1803,7 +1788,6 @@ in both matrices: `native` on Cloudflare, `unsupported` on Node, where the
 surface degrades to emitting `Cache-Control` alone.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01EjmVJXmP8D1Amh6t49vS4T
 
 * fix(runtime): let createWorker reach the REST edge cache, and test the wiring
 
@@ -1837,7 +1821,6 @@ lookup ahead of the limiter, and swapping the 206 header source each fail
 exactly the test that claims to cover them.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01EjmVJXmP8D1Amh6t49vS4T
 
 * fix(runtime): keep paid and per-caller responses out of the edge cache
 
@@ -1887,7 +1870,6 @@ construction time in workerd. The seven exports with no consumers are gone
 from the package surface rather than frozen in two snapshots.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_017M3tmDNVKV9Dq3GSVTcvYL
 
 * fix(storage): make head serializable, declared, and stubbed
 
@@ -1922,7 +1904,6 @@ turn a 200 into a 404. The full-object answer is decidable from the header
 alone.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_017M3tmDNVKV9Dq3GSVTcvYL
 
 * refactor(shared): bound memoizePromise by size, not by callback
 
@@ -1934,7 +1915,6 @@ entry immediately after calling". A `maxEntries` bound makes that structural
 instead of a promise each caller keeps, with no closure per call.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_017M3tmDNVKV9Dq3GSVTcvYL
 
 ### Features
 
@@ -1967,8 +1947,6 @@ that relied on the clamp must clamp before calling, or catch
 VALIDATION_ERROR. Already-minted URLs are unaffected — verification
 is unchanged.
 
-
-Claude-Session: https://claude.ai/code/session_01P2mHUwAGcpzDrv4ZNd8MLG
 
 Co-authored-by: Claude Fable 5 <noreply@anthropic.com>
 

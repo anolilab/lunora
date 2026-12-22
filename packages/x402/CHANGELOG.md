@@ -259,7 +259,6 @@ X402PayDeps declares getSecret itself. Network and recipient misconfiguration
 throws LunoraError ENV_INVALID instead of Error.
 
 Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_019eqAUAYWECEXnGUUr8A1Fr
 
 * feat(browser): verify on workerd and settle the surface
 
@@ -280,7 +279,6 @@ platform-support table and the error reference. The workerd CI matrices gain
 browser (15 packages).
 
 Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_019eqAUAYWECEXnGUUr8A1Fr
 
 * chore(api): graduate x402 and browser to stable adapter
 
@@ -293,7 +291,6 @@ Bar item 5 (used in anger outside this repo) is not something this change can
 show; it is left to maintainer sign-off.
 
 Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_019eqAUAYWECEXnGUUr8A1Fr
 
 * fix(notify): refuse a host whose DoH answer has no address
 
@@ -308,7 +305,6 @@ cache the verdict, since a SERVFAIL can be transient. A broadcast test that had
 been resolving push.example over the real network now stubs DoH.
 
 Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_019eqAUAYWECEXnGUUr8A1Fr
 
 * fix(browser): check redirect hops and guard every handed-out browser
 
@@ -341,7 +337,6 @@ over the response type. Test doubles passed as launch/connect need a context
 with route; the real @cloudflare/playwright exports are unaffected.
 
 Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_019eqAUAYWECEXnGUUr8A1Fr
 
 * fix(x402): map facilitator failures to 502 and stop a pre-paid leak
 
@@ -368,7 +363,6 @@ a workerd case for the pre-paid request. The workerd suites share one facilitato
 double (_facilitator.ts) and the Solana challenge moved to the smoke suite.
 
 Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_019eqAUAYWECEXnGUUr8A1Fr
 
 * fix(codegen): gate ctx.x402 on the secrets capability
 
@@ -380,7 +374,6 @@ targets withhold ctx.x402 with platform_unsupported_feature. Signer custody
 still works there through createX402Pay called directly.
 
 Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_019eqAUAYWECEXnGUUr8A1Fr
 
 * docs(x402,browser): correct the guard, error and platform claims
 
@@ -401,7 +394,6 @@ experimental-heavy example no longer names browser, and plan 463 marks B3 done
 for code, pending maintainer sign-off on bar item 5.
 
 Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_019eqAUAYWECEXnGUUr8A1Fr
 
 * fix(notify): refuse a send when the DoH re-check cannot complete
 
@@ -419,7 +411,6 @@ outage stops web-push sends to hosts without allowedPushOrigins; the
 allowlist, which skips the re-check, remains the way to avoid it.
 
 Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_019eqAUAYWECEXnGUUr8A1Fr
 
 * fix(browser): check sub-resource redirects and lock the handed-out guard
 
@@ -456,7 +447,6 @@ Playwright API, not code reaching its private channels; allowedHosts is the
 hard guarantee, as the docs say.
 
 Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_019eqAUAYWECEXnGUUr8A1Fr
 
 * fix(browser): follow redirect hops like a browser and block workers
 
@@ -486,7 +476,6 @@ about:blank frames, meta refresh, cache keying, allowPrivateTargets with
 allowedHosts) checked out as covered.
 
 Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_019eqAUAYWECEXnGUUr8A1Fr
 
 * chore(api): keep browser experimental pending a live Browser Run check
 
@@ -502,7 +491,6 @@ its workerd CI leg. The ROADMAP row marks bar item 2 as partial, and plan 463
 lists browser as pending live Browser Run verification.
 
 Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_019eqAUAYWECEXnGUUr8A1Fr
 
 * feat(browser): warn once when a factory runs without allowedHosts
 
@@ -519,7 +507,6 @@ the same way @lunora/notify warns about a missing allowedPushOrigins. The docs
 and README gain a "Production posture" section listing those limits.
 
 Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_019eqAUAYWECEXnGUUr8A1Fr
 
 * fix(advisor): only allowedHosts contains an arg-derived browser URL
 
@@ -531,7 +518,6 @@ lint should keep visible. Only allowedHosts, which Browser Run enforces on the
 session, suppresses it now.
 
 Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_019eqAUAYWECEXnGUUr8A1Fr
 
 * test(browser): add a live Browser Run smoke Worker, ready to run
 
@@ -554,7 +540,6 @@ published (files: dist) or built (packem bundles src/index.ts only). Teardown:
 wrangler delete --config smoke/wrangler.jsonc.
 
 Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_019eqAUAYWECEXnGUUr8A1Fr
 
 * fix(errors): register the x402 facilitator and browser redirect codes
 
@@ -563,7 +548,6 @@ without catalog entries, which the catalog-registration test rejects. Also drops
 marker from the rebase in the upgrade guide.
 
 Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_019eqAUAYWECEXnGUUr8A1Fr
 
 ### Features
 
@@ -806,7 +790,6 @@ its types rather than importing them — the published `@lunora/runtime` carries
 `@lunora/workflow` dependency, as its source comments already promised.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01AWDgSnuBJaeQHfEitB2zeL
 
 * fix: satisfy eslint and the template matrix after the packem gate
 
@@ -832,7 +815,6 @@ A required peer matches the other seven packages here and keeps the type
 resolvable for consumers.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01AWDgSnuBJaeQHfEitB2zeL
 
 ### Build System
 
@@ -874,7 +856,6 @@ its own fallback to a 0-length ranged `get()` on a binding with no HEAD);
 a hand-rolled double must add it.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01EjmVJXmP8D1Amh6t49vS4T
 
 * refactor(shared): extract memoizePromise, stop poisoning the HMAC key cache
 
@@ -898,7 +879,6 @@ helper compares identity before deleting, so an entry can only ever evict
 itself.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01EjmVJXmP8D1Amh6t49vS4T
 
 * feat(runtime): store the declared REST cache policy at the edge
 
@@ -932,7 +912,6 @@ in both matrices: `native` on Cloudflare, `unsupported` on Node, where the
 surface degrades to emitting `Cache-Control` alone.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01EjmVJXmP8D1Amh6t49vS4T
 
 * fix(runtime): let createWorker reach the REST edge cache, and test the wiring
 
@@ -966,7 +945,6 @@ lookup ahead of the limiter, and swapping the 206 header source each fail
 exactly the test that claims to cover them.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01EjmVJXmP8D1Amh6t49vS4T
 
 * fix(runtime): keep paid and per-caller responses out of the edge cache
 
@@ -1016,7 +994,6 @@ construction time in workerd. The seven exports with no consumers are gone
 from the package surface rather than frozen in two snapshots.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_017M3tmDNVKV9Dq3GSVTcvYL
 
 * fix(storage): make head serializable, declared, and stubbed
 
@@ -1051,7 +1028,6 @@ turn a 200 into a 404. The full-object answer is decidable from the header
 alone.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_017M3tmDNVKV9Dq3GSVTcvYL
 
 * refactor(shared): bound memoizePromise by size, not by callback
 
@@ -1063,7 +1039,6 @@ entry immediately after calling". A `maxEntries` bound makes that structural
 instead of a promise each caller keeps, with no closure per call.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_017M3tmDNVKV9Dq3GSVTcvYL
 
 ### Features
 
@@ -1078,7 +1053,6 @@ chain family — @x402/evm + viem for EVM networks, @x402/svm +
 @solana/kit for Solana (pre-1.0 alpha install-shape change).
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01P2mHUwAGcpzDrv4ZNd8MLG
 
 * fix(x402): only blame the peer when it is missing
 
@@ -1097,7 +1071,6 @@ declarations so consumers without the peer can still type-check.
 README documents which peers each network family needs.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01P2mHUwAGcpzDrv4ZNd8MLG
 
 ### Bug Fixes
 

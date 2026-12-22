@@ -1692,7 +1692,6 @@
 dropped on the next drain instead of replayed.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(db): report the reserved outbox handler's drop instead of swallowing it
 
@@ -1716,7 +1715,6 @@ registry, but a switch rewinds each registry in place precisely so captures stay
 valid. The real replacement case is a client teardown.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * docs(container): cite the platform ceiling the readiness budget sits on
 
@@ -1732,7 +1730,6 @@ Records the source at the constant so the number is not re-derived by assumption
 and the wait is not moved back inside the gate.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(db): hold a replayed write when no identity is established yet
 
@@ -1769,7 +1766,6 @@ metadata. A write queued by an older build carries no stamp and is held rather
 than replayed under an unverified identity.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(container): clear the readiness gate when a run stops
 
@@ -1785,7 +1781,6 @@ each build a gate and each arm a schedule stamped with the same generation,
 which is the race the single-flight was added to close.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 ### Bug Fixes
 
@@ -1894,7 +1889,6 @@ its types rather than importing them — the published `@lunora/runtime` carries
 `@lunora/workflow` dependency, as its source comments already promised.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01AWDgSnuBJaeQHfEitB2zeL
 
 * fix: satisfy eslint and the template matrix after the packem gate
 
@@ -1920,7 +1914,6 @@ A required peer matches the other seven packages here and keeps the type
 resolvable for consumers.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01AWDgSnuBJaeQHfEitB2zeL
 
 ### Build System
 
