@@ -7,10 +7,9 @@ import { TransactionHeadroomTracker } from "../src/transaction-headroom";
 
 /**
  * Every `/rpc` dispatch and every subscription re-run reads through a `TransactionHeadroomTracker`, which sizes
- * each returned document in UTF-8 bytes. Counting those bytes code point by code point cost more than decoding
- * the row (a metered `collect()` ran 3-6x slower than an unmetered one), so this times a metered `collect()` at
- * the two document sizes where that showed. A sizing pass that walks the string again shows up here as a
- * multiple of the read, not a few percent.
+ * each returned document in UTF-8 bytes. This times a metered `collect()` at two document sizes. Sizing must not
+ * cost more than the read itself; counting the bytes code point by code point, or building an encoded copy of
+ * each document, shows up here as a multiple of the read rather than a few percent.
  *
  * Limits are set high so the tracker only counts and never refuses the read.
  */
