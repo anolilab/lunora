@@ -3,6 +3,10 @@
   "recentlyNotified": [],
   "recentlyWalked": [
     {
+      "at": "2026-12-22T01:36:00.186Z",
+      "key": "@lunora/client@1.0.0-alpha.340"
+    },
+    {
       "at": "2026-12-21T23:34:01.710Z",
       "key": "@lunora/notify@1.0.0-alpha.125"
     },
@@ -397,12 +401,8 @@
     {
       "at": "2026-12-20T19:24:04.111Z",
       "key": "@lunora/react-native@1.0.0-alpha.266"
-    },
-    {
-      "at": "2026-12-20T19:24:04.111Z",
-      "key": "@lunora/solid@1.0.0-alpha.304"
     }
   ],
-  "updatedAt": "2026-12-21T23:34:01.710Z",
+  "updatedAt": "2026-12-22T01:36:00.187Z",
   "version": 1
 }
