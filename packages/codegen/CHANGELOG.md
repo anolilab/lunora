@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.498](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.497...@lunora/codegen@1.0.0-alpha.498) (2026-12-22)
+
+- fix(advisor): keep a prefix index that findMany or a relation load walks in order (#2116)
+
 ## @lunora/codegen [1.0.0-alpha.497](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.496...@lunora/codegen@1.0.0-alpha.497) (2026-12-22)
 
 - fix(agent)!: release threads held by cancelled, timed-out and voice runs (#2077)
