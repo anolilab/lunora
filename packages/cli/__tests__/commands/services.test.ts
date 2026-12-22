@@ -114,15 +114,16 @@ describe("lunora services keygen", () => {
         });
     });
 
-    it("prints the callers line so a .dev.vars reader gets the JSON back whole, whatever the app id holds", async () => {
+    it.each(["front#end", "a'`#b"])("prints the callers line so a .dev.vars reader gets the JSON back whole for the app id %s", async (app) => {
         expect.assertions(1);
 
         const { lines, logger } = capturingLogger();
-        const result = await runServicesCommand({ app: "front#end", logger, subcommand: "keygen" });
+        const result = await runServicesCommand({ app, logger, subcommand: "keygen" });
         const printed = lines.find((line) => line.includes("LUNORA_SERVICE_CALLER_KEYS="));
         const [entry] = parseDevVariableEntries((printed ?? "").replace(/^info\s+/u, "").trim());
 
-        expect(entry?.value).toBe(result.result?.callerKeys);
+        // An apostrophe is written as its JSON escape, so the text can differ while the document is the same.
+        expect(JSON.parse(entry?.value ?? "null")).toStrictEqual(JSON.parse(result.result?.callerKeys ?? "undefined"));
     });
 
     describe("--output inside a git repository", () => {

@@ -2659,10 +2659,17 @@ const clientOrderHeadersOf = (request: Request): Record<string, string> => {
  * the body to the new request (the original is not read again); `"copy"` leaves the original readable, and a body already
  * read is not carried over.
  */
-const withoutCallToken = (request: Request, body: "consume" | "copy" = "consume"): Request => {
+const withoutCallToken = (request: Request, body: "consume" | "copy" = "consume", credentials: "drop" | "keep" = "keep"): Request => {
     const headers = new Headers(request.headers);
 
     headers.delete(CALL_TOKEN_HEADER);
+
+    // A verified service request is the caller app's alone: its user's cookie or bearer, forwarded with it, must not let a
+    // handler that hands this request to `serverQuery` resolve a user the context itself does not have.
+    if (credentials === "drop") {
+        headers.delete("authorization");
+        headers.delete("cookie");
+    }
 
     let stripped: Request;
 
@@ -5761,8 +5768,9 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         // binding; the router's middleware lifts it into the handler's context.
         // hono then matches/dispatches and returns its own response (incl. 404).
         const httpContext = await buildHttpActionContext(request, env, context);
-        // The token is a credential: a route handler that logs or forwards its request must not be handed it.
-        const routedRequest = httpContext.caller === null ? request : withoutCallToken(request);
+        // The token is a credential: a route handler that logs or forwards its request must not be handed it. A verified
+        // request is app-only, so it also carries none of the user credentials the context ignored.
+        const routedRequest = httpContext.caller === null ? request : withoutCallToken(request, "consume", "drop");
 
         // In-process serverQuery fast-path (PLAN4 §2.2 / §5.3): an SSR loader
         // running inside this worker can call `worker.serverQuery(request, env,

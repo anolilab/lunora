@@ -115,6 +115,29 @@ describe("service call identity", () => {
             expect(generated("shard.ts")).toContain(`app: "dash"`);
         });
 
+        it("reads a parenthesised audience and a forwarded header written with `as const` as the plain strings they are", () => {
+            expect.assertions(1);
+
+            writeParser();
+            config(`    services: { parser: { dir: "./services/parser", identity: { audience: ("parsing"), forwardHeaders: ["x-tenant" as const] } } },`);
+            codegen();
+
+            expect(generated("shard.ts")).toContain(`identity: { audience: "parsing", forwardHeaders: ["x-tenant"] }`);
+        });
+
+        it("reads a computed option name as unreadable, since it could be `identity` and an unsigned call would follow", () => {
+            expect.assertions(2);
+
+            writeParser();
+            config(`    services: { parser: { dir: "./services/parser", [option]: true } },`);
+
+            expect(readProjectConfigLiterals(workdir).services).toStrictEqual({ unreadable: true });
+
+            config(`    services: { parser: { dir: "./services/parser", identity: { [audienceKey]: "x" } } },`);
+
+            expect(readProjectConfigLiterals(workdir).services).toStrictEqual({ unreadable: true });
+        });
+
         it("refuses a serviceApp it cannot read, rather than naming the app by its wrangler name", () => {
             expect.assertions(1);
 

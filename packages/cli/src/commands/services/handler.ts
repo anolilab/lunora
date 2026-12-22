@@ -100,9 +100,10 @@ const reserveOutput = async (output: string): Promise<{ error?: string; handle?:
 
 /**
  * A value as a `.dev.vars` line carries it. The value is JSON, so it is always quoted: an unquoted `#` (an app id may hold one)
- * starts a comment there, and the single quotes take the rest literally. A value with a single quote in it uses backticks.
+ * starts a comment there, and the single quotes take the rest literally. A single quote inside the JSON is written as its
+ * `\u0027` escape, which JSON reads back as the same character, so no app id needs a second kind of delimiter.
  */
-const dotenvQuoted = (value: string): string => (value.includes("'") ? `\`${value}\`` : `'${value}'`);
+const dotenvQuoted = (value: string): string => `'${value.replaceAll("'", String.raw`\u0027`)}'`;
 
 /** Where the private key is, for the prose: on the line, in `--output`'s file, or only in the result document. */
 const signingKeyLine = (output: string | undefined, showKey: boolean, privateKey: string): string => {

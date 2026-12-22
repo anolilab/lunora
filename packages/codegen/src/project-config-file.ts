@@ -599,7 +599,9 @@ const stringMember = (object: ObjectLiteralExpression, name: string): string | f
         return undefined;
     }
 
-    return value !== "unreadable" && (TsNode.isStringLiteral(value) || TsNode.isNoSubstitutionTemplateLiteral(value)) ? value.getLiteralValue() : false;
+    const literal = value === "unreadable" ? undefined : unwrapLiteral(value);
+
+    return literal !== undefined && (TsNode.isStringLiteral(literal) || TsNode.isNoSubstitutionTemplateLiteral(literal)) ? literal.getLiteralValue() : false;
 };
 
 /**
@@ -624,9 +626,13 @@ const stringArrayOf = (value: TsNode | undefined): string[] | undefined => {
         return undefined;
     }
 
-    const items = array
-        .getElements()
-        .map((element) => (TsNode.isStringLiteral(element) || TsNode.isNoSubstitutionTemplateLiteral(element) ? element.getLiteralValue() : undefined));
+    const items = array.getElements().map((element) => {
+        const literal = unwrapLiteral(element);
+
+        return literal !== undefined && (TsNode.isStringLiteral(literal) || TsNode.isNoSubstitutionTemplateLiteral(literal))
+            ? literal.getLiteralValue()
+            : undefined;
+    });
 
     return items.every((item): item is string => item !== undefined) ? items : undefined;
 };
@@ -668,7 +674,12 @@ const identityMember = (object: ObjectLiteralExpression): IdentityRead => {
         return { identity: {} };
     }
 
-    if (literal === undefined || !TsNode.isObjectLiteralExpression(literal) || literal.getProperties().some((member) => !TsNode.isPropertyAssignment(member))) {
+    // A computed name (`[option]: true`) is a key the reader cannot resolve, which could be any option.
+    if (
+        literal === undefined ||
+        !TsNode.isObjectLiteralExpression(literal) ||
+        literal.getProperties().some((member) => !TsNode.isPropertyAssignment(member) || TsNode.isComputedPropertyName(member.getNameNode()))
+    ) {
         return UNREADABLE_IDENTITY;
     }
 
@@ -704,7 +715,7 @@ const readServices = (wrapped: TsNode | undefined): ProjectConfigLiterals => {
         if (
             initializer === undefined ||
             !TsNode.isObjectLiteralExpression(initializer) ||
-            initializer.getProperties().some((member) => !TsNode.isPropertyAssignment(member))
+            initializer.getProperties().some((member) => !TsNode.isPropertyAssignment(member) || TsNode.isComputedPropertyName(member.getNameNode()))
         ) {
             return { services: { unreadable: true } };
         }

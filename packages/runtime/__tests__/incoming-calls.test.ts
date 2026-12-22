@@ -584,13 +584,16 @@ describe("incoming service calls", () => {
         };
 
         it("sees the caller and no user, and is never handed the token", async () => {
-            expect.assertions(5);
+            expect.assertions(7);
 
-            const result = await hook(await tokenFor({ pth: "/hook" }), { cookie: "session=victim" });
+            const result = await hook(await tokenFor({ pth: "/hook" }), { authorization: "Bearer victim", cookie: "session=victim" });
 
             expect(result.caller).toStrictEqual({ app: "dashboard", depth: 1 });
             expect(result.userId).toBeNull();
             expect(result.seenRequest.headers.has(CALL_TOKEN_HEADER)).toBe(false);
+            // Nor the user's credentials: a handler passing this request on to `serverQuery` would otherwise resolve a user.
+            expect(result.seenRequest.headers.has("cookie")).toBe(false);
+            expect(result.seenRequest.headers.has("authorization")).toBe(false);
             // A composed run keeps the caller, and the token spent on this route gets no replay key of its own.
             expect(result.shardHeaders?.has("x-lunora-mutation-id")).toBe(false);
             expect(decodeCallerHeader(result.shardHeaders?.get(CALLER_HEADER))?.app).toBe("dashboard");

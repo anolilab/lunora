@@ -214,7 +214,7 @@ const CLOUDFLARE_CAPABILITIES: PlatformCapabilities = {
         },
         serviceIdentity: {
             level: "native",
-            note: "A service binding carries request headers, so the signed call token reaches the callee unchanged. The token is Ed25519 over WebCrypto, available in every Worker; a callee that is not a Lunora app checks it with any JWT library. No token store: a single RPC or REST mutation or action dispatch re-delivered to the same shard inside the token's 30 seconds is answered from the shard's replay row. An HTTP action, a batch, a query, and a dispatch to a shard the token has not reached are not guarded",
+            note: "A service binding carries request headers, so the signed call token reaches the callee unchanged. The token is Ed25519 over WebCrypto, available in every Worker; a callee that is not a Lunora app checks it with any JWT library. No token store: a single RPC or REST mutation or action dispatch re-delivered to the same shard inside the token's 30 seconds is answered from the shard's replay row. The row is written when the call finishes: an action that stops after an external effect but before it returns leaves none and can run again, and a concurrent re-delivery is declined while the first still runs. An HTTP action, a batch, a query, and a dispatch to a shard the token has not reached are not guarded",
         },
         services: {
             level: "native",
