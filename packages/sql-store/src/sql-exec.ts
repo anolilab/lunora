@@ -521,7 +521,8 @@ const CATALOG_RACE_ATTEMPTS = 5;
 
 /**
  * Whether Postgres refused a create on a unique index of the catalog itself (`pg_type`, `pg_class`), never on a table's
- * rows. It does so only while another session creates the same object, so the next lap finds that object there.
+ * rows. It checks `IF NOT EXISTS` before it takes the name, so two sessions creating one table or index both pass the
+ * check and the slower one fails here. The next lap finds the object there.
  */
 const isLostCreate = (dialect: SqlDialect, error: unknown): boolean => {
     const { code, message } = error as { code?: unknown; message?: unknown };
@@ -530,9 +531,8 @@ const isLostCreate = (dialect: SqlDialect, error: unknown): boolean => {
 };
 
 /**
- * Whether a statement failed only because another session changed the catalog under it. Postgres checks `IF NOT EXISTS`
- * before it takes the name, so two sessions creating one table or index both pass the check and the slower one loses the
- * create ({@link isLostCreate}), or finds the name taken or the renamed table gone.
+ * Whether a statement failed only because another session changed the catalog under it, other than by {@link isLostCreate}:
+ * the slower session finds the name taken or the renamed table gone.
  */
 const isCatalogRace = (dialect: SqlDialect, error: unknown): boolean => {
     const { code, errno } = error as { code?: unknown; errno?: unknown };
@@ -547,7 +547,7 @@ const isCatalogRace = (dialect: SqlDialect, error: unknown): boolean => {
     }
 
     // 42P07 duplicate_table (indexes too), 42710 duplicate_object (the table's row type), 42P01 undefined_table.
-    return code === "42P07" || code === "42710" || code === "42P01" || isLostCreate(dialect, error);
+    return code === "42P07" || code === "42710" || code === "42P01";
 };
 
 /**
