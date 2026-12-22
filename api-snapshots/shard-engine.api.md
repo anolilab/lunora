@@ -4019,6 +4019,15 @@ type TriggerOpLike = "delete" | "insert" | "update";
 type TriggerTimingLike = "after" | "before";
 ```
 
+### `TtlSweepCursor` (interface)
+
+```ts
+interface TtlSweepCursor {
+    expiry: number;
+    rowid: number;
+}
+```
+
 ### `TtlSweepSpec` (interface)
 
 ```ts
@@ -5988,7 +5997,8 @@ const runTriggers: (options: RunTriggersOptions) => Promise<void>;
 ### `selectExpiredIds` (const)
 
 ```ts
-const selectExpiredIds: (sql: SqlExec, spec: TtlSweepSpec, now: number, limit: number) => {
+const selectExpiredIds: (sql: SqlExec, spec: TtlSweepSpec, now: number, limit: number, from?: TtlSweepCursor) => {
+    cursors: TtlSweepCursor[];
     hasMore: boolean;
     ids: string[];
 };

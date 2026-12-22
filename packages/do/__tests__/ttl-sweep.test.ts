@@ -264,6 +264,144 @@ describe("ttl sweep", () => {
         });
     });
 
+    describe("rows that cannot be deleted", () => {
+        const ADMIN_TOKEN = "s3cret-admin";
+
+        const schema: SchemaLike = {
+            tables: {
+                accounts: { indexes: [], shape: { expiresAt: { kind: "number" } }, ttlPolicy: { field: "expiresAt" } },
+                // Holds an expired account in place: deleting that account throws a ConflictError.
+                invoices: {
+                    indexes: [{ fields: ["accountId"], name: "by_account" }],
+                    relationMap: { account: { field: "accountId", kind: "one", onDelete: "restrict", references: "_id", table: "accounts" } },
+                    shape: { accountId: { kind: "string" } },
+                },
+                sessions: { indexes: [], shape: { expiresAt: { kind: "number" } }, ttlPolicy: { field: "expiresAt" } },
+            },
+        };
+
+        class BlockedShard extends ShardDO {
+            public readonly attempts: string[] = [];
+
+            // eslint-disable-next-line class-methods-use-this -- override stub; RPCs never dispatch in this test
+            public override handleRpc(): Promise<unknown> {
+                return Promise.reject(new Error("handleRpc must not run"));
+            }
+
+            public runPollTtlSweeps(): Promise<number | undefined> {
+                return this.pollTtlSweeps();
+            }
+
+            protected override async runShardWrite(args: RunShardWriteArgs): Promise<RunShardWriteResult> {
+                const id = args.id ?? "";
+
+                this.attempts.push(id);
+                await createShardContextDatabase({ schema, sql: this.sql as never }).delete(args.table, id);
+
+                return { id, op: args.op };
+            }
+
+            // eslint-disable-next-line class-methods-use-this -- resolved TTL policies for this schema
+            protected override ttlSweeps(): ReadonlyArray<TtlSweepSpec> {
+                return [
+                    { field: "expiresAt", table: "accounts" },
+                    { field: "expiresAt", table: "sessions" },
+                ];
+            }
+        }
+
+        const setup = (): { shard: BlockedShard; writer: DatabaseWriterLike } => {
+            runShardMigrations(harness.sql, schema);
+
+            const state: ShardDOState = {
+                acceptWebSocket() {},
+                getWebSockets() {
+                    return [];
+                },
+                storage: { sql: harness.sql as unknown as ShardDOState["storage"]["sql"] },
+            };
+
+            return {
+                shard: new BlockedShard(state, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN }),
+                writer: createShardContextDatabase({ clock: () => NOW, schema, sql: harness.sql }),
+            };
+        };
+
+        const insertBlocked = async (writer: DatabaseWriterLike, id: string, expiresAt: number): Promise<void> => {
+            await writer.insert("accounts", { _id: id, expiresAt }, { allowExplicitId: true });
+            await writer.insert("invoices", { _id: `i_${id}`, accountId: id }, { allowExplicitId: true });
+        };
+
+        const remainingIds = async (writer: DatabaseWriterLike, table: string): Promise<unknown[]> => {
+            const rows = await writer.query(table).collect();
+
+            return rows.map((row) => row["_id"]);
+        };
+
+        it("expires the later rows and the next table, reports the failures once, and wakes at the interval", async () => {
+            expect.assertions(5);
+
+            const { shard, writer } = setup();
+
+            await insertBlocked(writer, "blocked_1", NOW - 3000);
+            await insertBlocked(writer, "blocked_2", NOW - 2000);
+            await writer.insert("accounts", { _id: "free", expiresAt: NOW - 1000 }, { allowExplicitId: true });
+            await writer.insert("sessions", { _id: "s1", expiresAt: NOW - 1000 }, { allowExplicitId: true });
+
+            const before = Date.now();
+            const nextDueAt = await shard.runPollTtlSweeps();
+
+            await expect(remainingIds(writer, "accounts")).resolves.toStrictEqual(["blocked_1", "blocked_2"]);
+            await expect(remainingIds(writer, "sessions")).resolves.toStrictEqual([]);
+            expect(nextDueAt).toBeGreaterThanOrEqual(before + TTL_SWEEP_INTERVAL_MS);
+
+            const response = await shard.fetch(
+                new Request("https://shard.internal/rpc", {
+                    body: JSON.stringify({ args: {}, functionPath: ADMIN_FUNCTIONS.getLogs }),
+                    headers: { authorization: `Bearer ${ADMIN_TOKEN}`, "content-type": "application/json" },
+                    method: "POST",
+                }),
+            );
+            const body = await response.json<{ result: { entries: { functionPath?: string; level: string; message: string }[] } }>();
+            const reported = body.result.entries.filter((entry) => entry.functionPath === "ttl:sweep");
+
+            expect(reported).toHaveLength(1);
+            expect(reported[0]).toMatchObject({
+                level: "error",
+                message: expect.stringMatching(/could not delete 2 expired row\(s\) of "accounts", first "blocked_1": /u) as string,
+            });
+        });
+
+        it("reaches a deletable row behind more blocked rows than one pass may touch, then retries the blocked ones", async () => {
+            expect.assertions(5);
+
+            // TTL_SWEEP_BATCH x TTL_SWEEP_MAX_BATCHES
+            const budget = 4000;
+            const { shard, writer } = setup();
+
+            for (let index = 0; index < budget; index += 1) {
+                // eslint-disable-next-line no-await-in-loop -- deterministic seed order
+                await insertBlocked(writer, `blocked_${String(index)}`, NOW - 2000);
+            }
+
+            await writer.insert("accounts", { _id: "free", expiresAt: NOW - 1000 }, { allowExplicitId: true });
+
+            await shard.runPollTtlSweeps();
+
+            expect(shard.attempts).toHaveLength(budget);
+            await expect(writer.get("accounts", "free")).resolves.not.toBeNull();
+
+            await shard.runPollTtlSweeps();
+
+            expect(shard.attempts.slice(budget)).toStrictEqual(["free"]);
+            await expect(writer.get("accounts", "free")).resolves.toBeNull();
+
+            await shard.runPollTtlSweeps();
+
+            expect(shard.attempts[budget + 1]).toBe("blocked_0");
+        });
+    });
+
     describe("a row refreshed while the sweep awaits an earlier delete", () => {
         /**
          * Two expired rows on a table whose delete trigger awaits a gate the test
