@@ -1595,7 +1595,7 @@ impl Client {
         }
 
         // Non-JSON frames are ignored by the client parser, not fatal.
-        let Ok(frame) = serde_json::from_str::<Value>(raw) else {
+        let Ok(mut frame) = serde_json::from_str::<Value>(raw) else {
             return Ok(None);
         };
 
@@ -1876,7 +1876,7 @@ impl Client {
                     }
                 }
             }
-            "pokePart" => self.buffer_poke_part(&frame),
+            "pokePart" => self.buffer_poke_part(&mut frame),
             "pokeEnd" => self.apply_poke(&frame),
             "whisper" => {
                 // A frame whose topic is not a non-empty string, or whose data will not
@@ -1901,12 +1901,16 @@ impl Client {
     /// Parts buffer until `pokeEnd`: a poke is an atomic batch, so applying them
     /// as they arrive would expose a torn view, and a socket dropping mid-poke
     /// would leave it permanently half-applied.
-    fn buffer_poke_part(&mut self, frame: &Value) {
+    fn buffer_poke_part(&mut self, frame: &mut Value) {
+        // Moved out, not cloned: the frame is dropped once this returns, and a seed part carries
+        // every row of the view.
+        let operations = match frame.get_mut("rowsPatch").map(Value::take) {
+            Some(Value::Array(operations)) => operations,
+            _ => Vec::new(),
+        };
         let (Some(poke_id), Some(shape_id)) = (frame.get("pokeId").and_then(Value::as_str), frame.get("shapeId").and_then(Value::as_str)) else {
             return;
         };
-
-        let operations = frame.get("rowsPatch").and_then(Value::as_array).cloned().unwrap_or_default();
 
         // A part for an unknown poke is dropped: without its pokeStart there is
         // no batch to join, and guessing would apply a fragment of one.
