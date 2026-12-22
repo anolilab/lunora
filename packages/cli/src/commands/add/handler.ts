@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 
-import { applyLintIgnores, detectLintTools, readProjectDependencies } from "@lunora/config";
+import { applyLintIgnores, detectLintTools, readProjectDependencies, resolveSchemaDirectory } from "@lunora/config";
 import { findWranglerFile } from "@lunora/config/cloudflare";
 import { basename, join } from "@visulima/path";
 
@@ -285,9 +285,10 @@ const runAddFeature = async (options: AddFeatureOptions): Promise<AddFeatureResu
         return { code: EXIT_CODE.USAGE, items: [] };
     }
 
-    // Must be inside a Lunora project: a `lunora/` source dir + a wrangler config.
-    if (!existsSync(join(cwd, "lunora")) || findWranglerFile(cwd) === undefined) {
-        options.logger.error("add: not a Lunora project here (need a lunora/ directory and a wrangler.jsonc). Run `lunora init` first.");
+    const schemaDirectory = resolveSchemaDirectory(cwd);
+
+    if (!existsSync(join(cwd, schemaDirectory)) || findWranglerFile(cwd) === undefined) {
+        options.logger.error(`add: not a Lunora project here (need a ${schemaDirectory}/ directory and a wrangler.jsonc). Run \`lunora init\` first.`);
 
         return { code: EXIT_CODE.USAGE, items: [] };
     }

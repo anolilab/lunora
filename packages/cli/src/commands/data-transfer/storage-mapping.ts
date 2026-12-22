@@ -4,7 +4,7 @@
  * that proposes one.
  */
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { LunoraError } from "@lunora/errors";
 
@@ -12,6 +12,7 @@ import type { Logger } from "../../util/logger";
 import type { ConvexSnapshot, ConvexSnapshotTable } from "../convex-snapshot";
 import { CONVEX_STORAGE_TABLE, isConvexSystemTable, readSnapshotLines } from "../convex-snapshot";
 import { assertMappingObject, assertOptionalString, assertOptionalStringArray, isPlainObject } from "./mapping-shapes";
+import resolveImportFile from "./schema-directory-file";
 import { readStorageMetadata } from "./storage-blobs";
 import { remapStorageReferences } from "./storage-remap";
 
@@ -21,8 +22,8 @@ interface ImportConvexMapping {
     storageColumns?: Record<string, string[]>;
 }
 
-/** Relative location of the mapping file inside a project. */
-const IMPORT_CONVEX_MAPPING_FILE = join("lunora", "import-convex.json");
+/** The mapping file's name, inside the project's schema directory. */
+const IMPORT_CONVEX_MAPPING_FILE = "import-convex.json";
 
 /**
  * Narrow a parsed mapping file, or throw naming the offending key.
@@ -57,14 +58,15 @@ const parseImportConvexMapping = (raw: unknown, mappingPath: string): ImportConv
  * mapping throws.
  */
 const readImportConvexMapping = async (cwd: string, logger: Logger): Promise<ImportConvexMapping | undefined> => {
-    const mappingPath = join(cwd, IMPORT_CONVEX_MAPPING_FILE);
+    const relativePath = await resolveImportFile(cwd, IMPORT_CONVEX_MAPPING_FILE, logger);
+    const mappingPath = join(cwd, relativePath);
     let content: string;
 
     try {
         content = await readFile(mappingPath, "utf8");
     } catch (error: unknown) {
         if ((error as { code?: string }).code === "ENOENT") {
-            logger.info(`no ${IMPORT_CONVEX_MAPPING_FILE} found — rewriting only self-describing { $storage } refs (run with --scan to generate one)`);
+            logger.info(`no ${relativePath} found — rewriting only self-describing { $storage } refs (run with --scan to generate one)`);
 
             return undefined;
         }
@@ -166,10 +168,10 @@ const collectStorageColumns = async (
  * already reviewed must not silently replace their edits with fresh guesses.
  */
 const writeCandidateMapping = async (mapping: ImportConvexMapping, cwd: string, logger: Logger): Promise<void> => {
-    const mappingPath = join(cwd, IMPORT_CONVEX_MAPPING_FILE);
+    const mappingPath = join(cwd, await resolveImportFile(cwd, IMPORT_CONVEX_MAPPING_FILE, logger));
     const serialized = `${JSON.stringify(mapping, undefined, 4)}\n`;
 
-    await mkdir(join(cwd, "lunora"), { recursive: true });
+    await mkdir(dirname(mappingPath), { recursive: true });
 
     try {
         await writeFile(mappingPath, serialized, { encoding: "utf8", flag: "wx" });

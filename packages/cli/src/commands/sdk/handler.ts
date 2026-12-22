@@ -3,6 +3,7 @@ import { dirname, join, resolve } from "node:path";
 
 import type { OpenRpcDocument } from "@lunora/codegen";
 import { generateSdk, isTypedSchema, SDK_LANGUAGES, SDK_TARGETS } from "@lunora/codegen";
+import { resolveSchemaDirectory } from "@lunora/config";
 import { LunoraError } from "@lunora/errors";
 
 import type { CommandHandler } from "../../util/command";
@@ -13,9 +14,6 @@ import type { SdkOptions } from "./index";
 import type { PruneResult } from "./stamp";
 import { pruneStale, readStamp, STAMP_FILE, writeStamp } from "./stamp";
 import { vendorTransport } from "./vendor";
-
-/** Where `lunora codegen --api-spec openrpc` writes the document by default. */
-const DEFAULT_SPEC_PATH = join("lunora", "_generated", "openrpc.json");
 
 /**
  * Say what regeneration removed, and why it kept what it refused to remove.
@@ -93,7 +91,7 @@ const execute: CommandHandler<SdkOptions> = defineHandler<SdkOptions>(async ({ a
         throw new LunoraError("BAD_REQUEST", blocked);
     }
 
-    const specPath = resolve(cwd, options.spec ?? DEFAULT_SPEC_PATH);
+    const specPath = resolve(cwd, options.spec ?? join(resolveSchemaDirectory(cwd), "_generated", "openrpc.json"));
     const outputDirectory = resolve(cwd, options.out ?? join("sdk", language));
 
     const document = readOpenRpcDocument(specPath);

@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { readServiceBindings, SCHEMA_SNAPSHOT_FILENAME } from "@lunora/codegen";
-import { readAppSecretDeclarations } from "@lunora/config";
+import { readAppSecretDeclarations, resolveSchemaDirectory } from "@lunora/config";
 import { generateSecretValue } from "@lunora/config/cli";
 import { applyModify, findWranglerFile, readWranglerJsonc } from "@lunora/config/cloudflare";
 
@@ -1007,7 +1007,7 @@ const deployPreview = async (context: PreviewContext, options: PreviewCommandOpt
     let restore: () => void = () => undefined;
     // The deploy pipeline does not re-bless the baseline for a preview, but codegen writes a first one when there is none,
     // and the file is production's: it is put back to the exact bytes it had, or removed if it did not exist.
-    const baselinePath = join(cwd, "lunora", SCHEMA_SNAPSHOT_FILENAME);
+    const baselinePath = join(cwd, resolveSchemaDirectory(cwd), SCHEMA_SNAPSHOT_FILENAME);
     let baselineBefore: Buffer | undefined;
 
     try {

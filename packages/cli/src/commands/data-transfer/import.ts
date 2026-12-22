@@ -931,6 +931,8 @@ const refuseFile = (options: ImportCommandOptions, check: ImportPass, refusal: s
         ? `import: ${options.file} was refused, and rows may already be written: ${refusal}`
         : `import: ${options.file} was not written: ${refusal}`;
 
+    options.logger.error(error);
+
     return { body, code: 1, data: { file: options.file, inserted: written, summary: body }, error, inserted: written };
 };
 
@@ -1299,7 +1301,11 @@ const runImportCommand = async (options: ImportCommandOptions): Promise<ImportCo
     const unsupported = await probeDryRunSupport(target, mode);
 
     if (unsupported !== undefined) {
-        return { body: undefined, code: 1, error: `import: ${options.file} was not written: ${unsupported}`, inserted: 0 };
+        const error = `import: ${options.file} was not written: ${unsupported}`;
+
+        options.logger.error(error);
+
+        return { body: undefined, code: 1, error, inserted: 0 };
     }
 
     // Phase 1: check the whole file, writing nothing, before any blob moves. A

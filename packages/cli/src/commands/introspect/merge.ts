@@ -153,7 +153,7 @@ const mergeIntoSchema = (source: string, database: IntrospectedDatabase, dialect
     const parsed = parseSchema(source);
 
     if (!parsed.ok) {
-        return { applied: 0, warnings: [`lunora/schema.ts could not be parsed (${parsed.reason}) — leave it alone and merge by hand, or pass --force.`] };
+        return { applied: 0, warnings: [`schema.ts could not be parsed (${parsed.reason}) — leave it alone and merge by hand, or pass --force.`] };
     }
 
     const plan = planMerge(database, parsed.tables, dialect);

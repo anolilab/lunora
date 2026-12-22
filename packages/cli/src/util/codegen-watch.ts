@@ -343,7 +343,7 @@ const watchConfigFolders = (
  * recursive watch, it logs once and falls back to startup-only codegen.
  */
 export const startCodegenWatch = (options: CodegenWatcherOptions): CodegenWatcherHandle => {
-    const lunoraDirectory = options.lunoraDirectory ?? "lunora";
+    const { lunoraDirectory } = options;
     const watchDirectory = join(options.projectRoot, lunoraDirectory);
     const debounceMs = options.debounceMs ?? DEFAULT_DEBOUNCE_MS;
 
@@ -743,8 +743,8 @@ export interface CodegenWatcherOptions {
     /** Opt into per-module lazy function loading; omitted keeps the eager registry. */
     lazyFunctions?: CodegenOptions["lazyFunctions"];
     logger: Logger;
-    /** Override the lunora subdirectory name. Defaults to `"lunora"`. */
-    lunoraDirectory?: string;
+    /** The project's `schemaDir`, relative to `projectRoot`. */
+    lunoraDirectory: string;
 
     /**
      * Called after each run whose codegen and `postcodegen` both succeeded. `startup` marks the run the watcher starts with (an

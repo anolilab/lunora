@@ -13,6 +13,7 @@ import { basename, dirname, join } from "node:path";
 import { parse } from "csv-parse";
 
 import type { Logger } from "../../../util/logger";
+import resolveImportFile from "../schema-directory-file";
 import type { DumpFile } from "./dump-directory";
 import { mappingFileFor } from "./mapping";
 import type { ReshapeKind } from "./reshape";
@@ -128,8 +129,7 @@ const scanCsvTable = async (file: string): Promise<Record<string, ReshapeKind>> 
  * reviewed must not replace their edits with fresh guesses.
  */
 const writeCandidateMapping = async (mapping: unknown, cwd: string, source: "firebase" | "supabase", logger: Logger): Promise<void> => {
-    const relative = mappingFileFor(source);
-    const mappingPath = join(cwd, relative);
+    const mappingPath = join(cwd, await resolveImportFile(cwd, mappingFileFor(source), logger));
     const serialized = `${JSON.stringify(mapping, undefined, 4)}\n`;
 
     await mkdir(dirname(mappingPath), { recursive: true });

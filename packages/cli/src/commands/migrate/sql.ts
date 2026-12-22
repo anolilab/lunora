@@ -6,12 +6,14 @@
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 
+import { resolveSchemaDirectory } from "@lunora/config";
 import { join } from "@visulima/path";
 
 import { resolveAdminBearer, targetsRemoteWorker } from "../../util/admin-token";
 import { adminFetch, resolveAdminBaseUrl } from "../../util/admin-url";
 import { EXIT_CODE, exitCodeForStatus } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
+import resolveSchemaDirectoryFile from "../../util/schema-directory-file";
 import type { FetchLike } from "../run/handler";
 
 /** The Worker route `migrate apply` posts the generated SQL files to; mirrors `SQL_MIGRATIONS_PATH` in `@lunora/runtime`. */
@@ -68,8 +70,8 @@ interface MigrateSqlCommandResult {
  * The SQL files under `lunora/migrations/`, in name order, which is timestamp order for generated files. The order is by code
  * unit, not `localeCompare`, so every machine sends the files, and resolves `--baseline-through`, the same way.
  */
-const readSqlMigrationFiles = (cwd: string): { name: string; sql: string }[] => {
-    const directory = join(cwd, "lunora", "migrations");
+const readSqlMigrationFiles = (cwd: string, logger: Logger): { name: string; sql: string }[] => {
+    const directory = join(cwd, resolveSchemaDirectoryFile(cwd, resolveSchemaDirectory(cwd), "migrations", logger));
 
     if (!existsSync(directory)) {
         return [];
@@ -238,7 +240,7 @@ const argumentRefusal = (options: MigrateSqlCommandOptions, files: ReadonlyArray
     }
 
     if (baselineThrough !== undefined && !files.some((file) => file.name === baselineThrough)) {
-        return refuse(options.logger, `--baseline-through ${baselineThrough} names no file under lunora/migrations/`, EXIT_CODE.USAGE);
+        return refuse(options.logger, `--baseline-through ${baselineThrough} names no file in the migrations directory`, EXIT_CODE.USAGE);
     }
 
     return undefined;
@@ -265,13 +267,13 @@ const replyRefusal = (
     if (response.status === 413) {
         return refuse(
             logger,
-            `${target.baseUrl} refused the request: the SQL files in lunora/migrations/ together exceed the 8 MiB one request can carry. Split the files across deploys.`,
+            `${target.baseUrl} refused the request: the generated SQL migration files together exceed the 8 MiB one request can carry. Split the files across deploys.`,
             exitCodeForStatus(response.status),
         );
     }
 
     if (response.status === 400 && replyErrorCode(body) === "SQL_MIGRATIONS_NOT_CONFIGURED") {
-        logger.warn(`${target.baseUrl} has no D1 global plane, so the SQL files in lunora/migrations/ do not run there. Skipping them.`);
+        logger.warn(`${target.baseUrl} has no D1 global plane, so the generated SQL migration files do not run there. Skipping them.`);
 
         return { code: 0, files: [] };
     }
@@ -280,7 +282,7 @@ const replyRefusal = (
     if (replyErrorCode(body) === "MISCONFIGURED") {
         return refuse(
             logger,
-            `${target.baseUrl} has a D1 binding but its worker options have no applySqlMigrations, so the SQL files in lunora/migrations/ cannot run. Pass applySqlMigrations built from applySqlMigrationFiles in @lunora/d1, then redeploy.`,
+            `${target.baseUrl} has a D1 binding but its worker options have no applySqlMigrations, so the generated SQL migration files cannot run. Pass applySqlMigrations built from applySqlMigrationFiles in @lunora/d1, then redeploy.`,
             exitCodeForStatus(response.status),
         );
     }
@@ -377,7 +379,7 @@ const runMigrateSqlCommand = async (options: MigrateSqlCommandOptions): Promise<
         );
     }
 
-    const files = readSqlMigrationFiles(cwd);
+    const files = readSqlMigrationFiles(cwd, options.logger);
     // The argument checks come first, so a bad `--baseline-through` is refused even when there is nothing to apply.
     const refusal = argumentRefusal(options, files);
 
@@ -386,7 +388,7 @@ const runMigrateSqlCommand = async (options: MigrateSqlCommandOptions): Promise<
     }
 
     if (files.length === 0) {
-        options.logger.info("no SQL migration files under lunora/migrations/ — nothing to apply");
+        options.logger.info("no generated SQL migration files — nothing to apply");
 
         return { code: 0, files: [] };
     }

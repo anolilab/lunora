@@ -8,6 +8,7 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 
+import { resolveSchemaDirectory } from "@lunora/config";
 import { findWranglerFile } from "@lunora/config/cloudflare";
 import { join } from "@visulima/path";
 
@@ -83,7 +84,7 @@ interface McpInstallResult {
 }
 
 /** True when `cwd` looks like a Lunora project — the same check `lunora add` makes. */
-const isLunoraProject = (cwd: string): boolean => existsSync(join(cwd, "lunora")) && findWranglerFile(cwd) !== undefined;
+const isLunoraProject = (cwd: string): boolean => existsSync(join(cwd, resolveSchemaDirectory(cwd))) && findWranglerFile(cwd) !== undefined;
 
 /**
  * How a client should spawn the local server.

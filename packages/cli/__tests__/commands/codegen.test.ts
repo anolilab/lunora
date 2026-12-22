@@ -1,4 +1,4 @@
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -534,28 +534,24 @@ describe("lunora codegen", () => {
             expect(vi.mocked(inferExportedClasses).mock.calls[0]?.[0].declared?.workflows.map(({ exportName }) => exportName)).toStrictEqual(["orderPipeline"]);
         });
 
-        // An absolute `schemaDir` is joined onto the project root by discovery, so it names another directory even when it
-        // resolves to `lunora/`.
-        it.each([
-            ["another directory", (): string => "backend"],
-            ["an absolute path", (): string => join(workdir, "lunora")],
-        ])("discovers the classes itself when the plugin's schemaDir is %s", async (_label, schemaDirectory) => {
-            expect.assertions(2);
+        it("reads the plugin's schemaDir for codegen and for the export check alike", async () => {
+            expect.assertions(3);
 
-            seedWorkflow('import { createShardDO } from "../lunora/_generated/shard.js";\nexport const ShardDO = createShardDO();\n');
+            seedWorkflow('import { createShardDO } from "../backend/_generated/shard.js";\nexport const ShardDO = createShardDO();\n');
+            renameSync(join(workdir, "lunora"), join(workdir, "backend"));
             writeFileSync(
                 join(workdir, "vite.config.ts"),
-                `import { lunora } from "@lunora/vite";\n\nexport default { plugins: [lunora({ schemaDir: ${JSON.stringify(schemaDirectory())} })] };\n`,
+                'import { lunora } from "@lunora/vite";\n\nexport default { plugins: [lunora({ schemaDir: "backend" })] };\n',
                 "utf8",
             );
             vi.mocked(inferExportedClasses).mockClear();
 
-            await captureExecuteStderr();
-
+            const stderr = await captureExecuteStderr();
             const [options] = vi.mocked(inferExportedClasses).mock.calls[0] ?? [];
 
-            expect(options?.schemaDir).toBe(schemaDirectory());
-            expect(options?.declared).toBeUndefined();
+            expect(options?.schemaDir).toBe("backend");
+            expect(options?.declared?.workflows.map(({ exportName }) => exportName)).toStrictEqual(["orderPipeline"]);
+            expect(stderr).toContain("./backend/_generated/workflows");
         });
 
         it("teaches the project's linter to skip the generated output", async () => {

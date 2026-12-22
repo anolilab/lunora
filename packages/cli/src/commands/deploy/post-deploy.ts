@@ -4,7 +4,7 @@
  * check, and `--migrate`.
  */
 import { discoverMigrations } from "@lunora/codegen";
-import { discoverSchemaInfo } from "@lunora/config";
+import { discoverSchemaInfo, resolveSchemaDirectory } from "@lunora/config";
 import { findWranglerFile } from "@lunora/config/cloudflare";
 import { join } from "@visulima/path";
 import { Project } from "ts-morph";
@@ -72,11 +72,11 @@ const runPostDeployMigrations = async (options: DeployCommandOptions, cwd: strin
     }
 
     const project = new Project({ skipAddingFilesFromTsConfig: true });
-    const lunoraDirectory = join(cwd, "lunora");
+    const schemaDirectory = resolveSchemaDirectory(cwd);
     let migrations: ReadonlyArray<{ id: string; table: string }>;
 
     try {
-        migrations = discoverMigrations(project, lunoraDirectory);
+        migrations = discoverMigrations(project, join(cwd, schemaDirectory));
     } catch (error: unknown) {
         const message = error instanceof Error ? error.message : String(error);
 
@@ -91,7 +91,7 @@ const runPostDeployMigrations = async (options: DeployCommandOptions, cwd: strin
     }
 
     if (migrations.length === 0) {
-        options.logger.info("--migrate: no data migrations declared in lunora/");
+        options.logger.info(`--migrate: no data migrations declared in ${schemaDirectory}/`);
 
         return { code: 0 };
     }
@@ -142,7 +142,7 @@ const runPostDeployMigrations = async (options: DeployCommandOptions, cwd: strin
  * a failure here is reported with the command to run, not a failed deploy.
  */
 const provisionVectorMetadataIndexes = async (options: DeployCommandOptions, cwd: string): Promise<void> => {
-    const { info } = discoverSchemaInfo(cwd, "lunora", options.discoveryCache);
+    const { info } = discoverSchemaInfo(cwd, resolveSchemaDirectory(cwd), options.discoveryCache);
     const declared = info?.vectorMetadata ?? [];
 
     if (declared.length === 0) {

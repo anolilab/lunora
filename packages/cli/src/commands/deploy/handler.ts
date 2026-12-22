@@ -112,7 +112,7 @@ const buildContainerImages = async (cwd: string, options: DeployCommandOptions):
         return undefined;
     }
 
-    const targets = discoverContainerInfo(cwd, "lunora", options.discoveryCache).containers.flatMap((container) =>
+    const targets = discoverContainerInfo(cwd, resolveSchemaDirectory(cwd), options.discoveryCache).containers.flatMap((container) =>
         container.schedulingPolicy === undefined && container.image.kind === "build"
             ? [{ buildDir: container.image.buildDir, exportName: container.exportName }]
             : [],
@@ -260,7 +260,7 @@ const runCodegenStep = async (
     jsonOutput: boolean,
     strictAdvisories: boolean,
     writeOutputs: boolean,
-    lunoraDirectory?: string,
+    lunoraDirectory: string,
 ): Promise<{ error?: string; result?: CodegenResult }> => {
     let codegenSpinner: Spinner | undefined;
 
@@ -906,6 +906,7 @@ const runPreDeployPipeline = async (options: DeployCommandOptions, command: PreD
         return { code: EXIT_CODE.MISSING_DEPENDENCY, error: toolchainError, target, validation: empty };
     }
 
+    const schemaDirectory = resolveSchemaDirectory(cwd);
     let codegen: CodegenResult | undefined;
 
     if (!options.skipCodegen) {
@@ -920,6 +921,7 @@ const runPreDeployPipeline = async (options: DeployCommandOptions, command: PreD
             options.format === "json",
             strictAdvisories,
             options.clientBuildRan !== true,
+            schemaDirectory,
         );
 
         if (codegenStep.error !== undefined) {
@@ -1001,7 +1003,7 @@ const runPreDeployPipeline = async (options: DeployCommandOptions, command: PreD
     // `--env <name>` validates the env-scoped view — a binding present only at
     // the top level is a real gap for that environment (non-inheritable; see
     // wrangler-validator.ts's NON_INHERITABLE_KEYS).
-    const validation = validateWrangler({ environment: options.env, projectRoot: cwd });
+    const validation = validateWrangler({ environment: options.env, projectRoot: cwd, schemaDir: schemaDirectory });
 
     if (reportWranglerProblems(validation, options.logger)) {
         return { error: "wrangler validation failed", target, validation };

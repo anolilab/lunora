@@ -5,6 +5,7 @@
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
+import { resolveSchemaDirectory } from "@lunora/config";
 import { join } from "@visulima/path";
 
 import { detectPackageManager, installArgsFor } from "../../util/detect-package-manager";
@@ -302,6 +303,15 @@ const runAddCommand = async (options: AddCommandOptions): Promise<AddCommandResu
             return confirmation.reason === "declined"
                 ? { ...empty, code: EXIT_CODE.CANCELLED, data, error: "registry add: the package.json change was declined" }
                 : { ...empty, code: EXIT_CODE.USAGE, data, error: "registry add: stdin is not a TTY — re-run with --yes to confirm" };
+        }
+
+        // Items name their files, and the lock and schema merge follow, as `lunora/…`, which codegen does not read here.
+        const schemaDirectory = resolveSchemaDirectory(cwd);
+
+        if (join(schemaDirectory) !== "lunora") {
+            logger.warn(
+                `registry items install under lunora/, but this project's schemaDir is "${schemaDirectory}": move the new files there, and copy what is merged into lunora/schema.ts to ${schemaDirectory}/schema.ts`,
+            );
         }
 
         // --- Reconcile ---

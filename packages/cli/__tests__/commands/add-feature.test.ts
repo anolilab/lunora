@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -57,6 +57,25 @@ describe("runAddFeature", () => {
         expect(result).toStrictEqual({ code: 0, items: ["mail"] });
         expect(existsSync(join(workdir, "lunora", "mail", "index.ts"))).toBe(true);
         expect(readDeps(workdir)["@lunora/mail"]).toBeDefined();
+    });
+
+    it("says where the item's files belong when the project's schemaDir is not lunora/", async () => {
+        expect.assertions(2);
+
+        renameSync(join(workdir, "lunora"), join(workdir, "backend"));
+        writeFileSync(
+            join(workdir, "vite.config.ts"),
+            'import { lunora } from "@lunora/vite";\n\nexport default { plugins: [lunora({ schemaDir: "backend" })] };\n',
+            "utf8",
+        );
+
+        const { lines, logger } = makeLogger();
+        const result = await runAddFeature({ cwd: workdir, feature: "email", from: registryRoot, logger, yes: true });
+
+        expect(result.code).toBe(0);
+        expect(lines.filter((line) => line.startsWith("warn: registry items install under lunora/") && line.includes('schemaDir is "backend"'))).toHaveLength(
+            1,
+        );
     });
 
     it("`add auth --yes` applies the default email-and-password item", async () => {

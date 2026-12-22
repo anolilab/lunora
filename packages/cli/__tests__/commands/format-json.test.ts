@@ -12,6 +12,8 @@ import { runExportCommand } from "../../src/commands/data-transfer";
 import type { EnvCommandData } from "../../src/commands/env/handler";
 import { execute as envExecute } from "../../src/commands/env/handler";
 import type { EnvOptions } from "../../src/commands/env/index";
+import { execute as importExecute } from "../../src/commands/import/handler";
+import type { ImportOptions } from "../../src/commands/import/index";
 import type { RunCommandResult } from "../../src/commands/run/handler";
 import { runRpcCommand } from "../../src/commands/run/handler";
 import type { SeedCommandResult } from "../../src/commands/seed/handler";
@@ -140,6 +142,34 @@ describe("--format pretty|json is the one machine-readable flag", () => {
         expect(data?.subcommand).toBe("list");
         // Names, never values — `list` redacts in pretty mode too.
         expect(data?.keys).toStrictEqual(["A", "B"]);
+    });
+
+    it("import says why it was refused on stderr, and in the one document on stdout", async () => {
+        expect.assertions(3);
+
+        const file = join(workdir, "rows.ndjson");
+        const stderr: string[] = [];
+        const spy = vi.spyOn(process.stderr, "write").mockImplementation((chunk: string | Uint8Array): boolean => {
+            stderr.push(String(chunk));
+
+            return true;
+        });
+
+        writeFileSync(file, "", "utf8");
+
+        // `fetch` refuses port 9 itself, so no server is needed to fail.
+        const { code, document } = await runExecute<ImportOptions>(importExecute, {
+            argument: [file],
+            commandName: "import",
+            cwd: workdir,
+            options: { format: "json", token: "t", url: "http://localhost:9" },
+        });
+
+        spy.mockRestore();
+
+        expect(code).toBe(1);
+        expect(document?.error).toContain("was not written");
+        expect(stderr.join("").split("was not written")).toHaveLength(2);
     });
 
     it("seed --dry-run carries the generated rows as an array instead of an NDJSON stream", async () => {

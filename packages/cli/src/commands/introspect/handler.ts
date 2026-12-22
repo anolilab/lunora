@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 
-import { projectUsesUmbrella } from "@lunora/config";
+import { projectUsesUmbrella, resolveSchemaDirectory } from "@lunora/config";
 import { join } from "@visulima/path";
 
 import type { CommandHandler } from "../../util/command";
@@ -67,24 +67,25 @@ interface IntrospectCommandResult {
 const resolveServerImport = (cwd: string): string => (projectUsesUmbrella(cwd) ? "lunorash/server" : "@lunora/server");
 
 /** Write one emitted file, honoring `--force` and `--dry-run`. Returns `true` when it was written. */
-const writeEmittedFile = async (file: EmittedFile, directory: string, options: IntrospectCommandOptions): Promise<boolean> => {
+const writeEmittedFile = async (file: EmittedFile, cwd: string, schemaDirectory: string, options: IntrospectCommandOptions): Promise<boolean> => {
+    const directory = join(cwd, schemaDirectory);
     const target = join(directory, file.path);
 
     if (existsSync(target) && options.force !== true) {
-        options.logger.warn(`skipped lunora/${file.path} — it already exists (pass --force to overwrite)`);
+        options.logger.warn(`skipped ${schemaDirectory}/${file.path} — it already exists (pass --force to overwrite)`);
 
         return false;
     }
 
     if (options.dryRun === true) {
-        options.logger.info(`would write lunora/${file.path} (${String(file.contents.split("\n").length)} lines)`);
+        options.logger.info(`would write ${schemaDirectory}/${file.path} (${String(file.contents.split("\n").length)} lines)`);
 
         return false;
     }
 
     await mkdir(directory, { recursive: true });
     await writeFile(target, file.contents, "utf8");
-    options.logger.info(`wrote lunora/${file.path}`);
+    options.logger.info(`wrote ${schemaDirectory}/${file.path}`);
 
     return true;
 };
@@ -115,11 +116,13 @@ const selectTables = (database: IntrospectedDatabase, options: IntrospectCommand
  * than overwriting it. Returns `true` when the file was rewritten.
  */
 const mergeExistingSchema = async (
-    schemaPath: string,
+    cwd: string,
+    schemaDirectory: string,
     database: IntrospectedDatabase,
     dialect: SqlDialect,
     options: IntrospectCommandOptions,
 ): Promise<boolean> => {
+    const schemaPath = join(cwd, schemaDirectory, "schema.ts");
     const merged = mergeIntoSchema(readFileSync(schemaPath, "utf8"), database, dialect);
 
     for (const warning of merged.warnings) {
@@ -127,19 +130,19 @@ const mergeExistingSchema = async (
     }
 
     if (merged.text === undefined) {
-        options.logger.info("lunora/schema.ts is already up to date with the database.");
+        options.logger.info(`${schemaDirectory}/schema.ts is already up to date with the database.`);
 
         return false;
     }
 
     if (options.dryRun === true) {
-        options.logger.info(`would merge ${String(merged.applied)} addition(s) into lunora/schema.ts`);
+        options.logger.info(`would merge ${String(merged.applied)} addition(s) into ${schemaDirectory}/schema.ts`);
 
         return false;
     }
 
     await writeFile(schemaPath, merged.text, "utf8");
-    options.logger.info(`merged ${String(merged.applied)} addition(s) into lunora/schema.ts`);
+    options.logger.info(`merged ${String(merged.applied)} addition(s) into ${schemaDirectory}/schema.ts`);
 
     return true;
 };
@@ -194,18 +197,17 @@ const runIntrospectCommand = async (options: IntrospectCommandOptions): Promise<
         { procedures: options.procedures !== false, serverImport: resolveServerImport(cwd) },
     );
 
-    const directory = join(cwd, "lunora");
+    const schemaDirectory = resolveSchemaDirectory(cwd);
     const written: string[] = [];
-    const schemaPath = join(directory, "schema.ts");
 
     // A schema already on disk is the developer's file, not ours. Rather than
     // refusing (or clobbering under --force), fold newly-discovered tables,
     // columns, and indexes into it as additive edits, preserving their formatting
     // and everything they've changed since the first run.
-    const merging = existsSync(schemaPath) && options.force !== true;
+    const merging = existsSync(join(cwd, schemaDirectory, "schema.ts")) && options.force !== true;
     const remaining = merging ? files.filter((file) => file.path !== "schema.ts") : files;
 
-    if (merging && (await mergeExistingSchema(schemaPath, { ...database, tables: selected }, dialect, options))) {
+    if (merging && (await mergeExistingSchema(cwd, schemaDirectory, { ...database, tables: selected }, dialect, options))) {
         written.push("schema.ts");
     }
 
@@ -213,7 +215,7 @@ const runIntrospectCommand = async (options: IntrospectCommandOptions): Promise<
         // Sequential on purpose: the log lines are the command's progress output
         // and interleaving them would make the report unreadable.
         // eslint-disable-next-line no-await-in-loop -- ordered console output
-        if (await writeEmittedFile(file, directory, options)) {
+        if (await writeEmittedFile(file, cwd, schemaDirectory, options)) {
             written.push(file.path);
         }
     }

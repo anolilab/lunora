@@ -66,6 +66,14 @@ describe("lunora CLI entry", () => {
         }
     });
 
+    it("advertises every registered command but the four left out on purpose", () => {
+        expect.assertions(1);
+
+        expect([...COMMANDS, "advisor", "introspect", "version", "completion"].toSorted((a, b) => a.localeCompare(b))).toStrictEqual(
+            [...REGISTERED_COMMAND_NAMES].toSorted((a, b) => a.localeCompare(b)),
+        );
+    });
+
     it.each(REGISTERED_COMMAND_NAMES)("`lunora %s --help` renders and exits 0", async (command) => {
         expect.assertions(2);
 

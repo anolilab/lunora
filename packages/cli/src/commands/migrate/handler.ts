@@ -35,6 +35,7 @@ import { tmpdir } from "node:os";
 
 import type { SchemaIR } from "@lunora/codegen";
 import { discoverMigrations, discoverSchema, globalDatabaseOf, namedGlobalDatabases, readPackageDependencies } from "@lunora/codegen";
+import { resolveSchemaDirectory } from "@lunora/config";
 import { isInteractive, promptSelect, promptText } from "@lunora/config/cli";
 import { LunoraError } from "@lunora/errors";
 import { join } from "@visulima/path";
@@ -50,6 +51,7 @@ import { EXIT_CODE, exitCodeForStatus, isRefusal } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
 import type { SchemaSnapshot } from "../../util/migration-diff";
 import { diffSnapshots, renderMigrationFile } from "../../util/migration-diff";
+import resolveSchemaDirectoryFile from "../../util/schema-directory-file";
 import schemaIrToSnapshot from "../../util/schema-snapshot";
 import { runExportCommand } from "../data-transfer/export";
 import { runImportCommand } from "../data-transfer/import";
@@ -166,14 +168,14 @@ const assertNoTableMovedBetweenDatabases = (schemaIr: SchemaIR, previous: Schema
 };
 
 /** The diff, the migration file and the snapshot update; runs holding the generate lock. */
-const generateMigration = (options: MigrateGenerateCommandOptions, cwd: string, schemaPath: string): MigrateGenerateCommandResult => {
+const generateMigration = (options: MigrateGenerateCommandOptions, cwd: string, schemaDirectory: string): MigrateGenerateCommandResult => {
     // Parse the current schema with ts-morph (reusing the codegen discoverer).
     const project = new Project({ skipAddingFilesFromTsConfig: true });
-    const schemaIr = discoverSchema(project, schemaPath);
+    const schemaIr = discoverSchema(project, join(cwd, schemaDirectory, "schema.ts"));
     const nextSnapshot = schemaIrToSnapshot(schemaIr);
     warnSkippedDatabases(options.logger, schemaIr);
 
-    const migrationsDirectory = join(cwd, "lunora", "migrations");
+    const migrationsDirectory = join(cwd, resolveSchemaDirectoryFile(cwd, schemaDirectory, "migrations", options.logger));
     const snapshotPath = join(migrationsDirectory, SNAPSHOT_FILENAME);
 
     let previousSnapshot: SchemaSnapshot | undefined;
@@ -277,7 +279,8 @@ const generateMigration = (options: MigrateGenerateCommandOptions, cwd: string, 
 
 const runMigrateGenerateCommand = (options: MigrateGenerateCommandOptions): MigrateGenerateCommandResult => {
     const cwd = options.cwd ?? process.cwd();
-    const schemaPath = join(cwd, "lunora", "schema.ts");
+    const schemaDirectory = resolveSchemaDirectory(cwd);
+    const schemaPath = join(cwd, schemaDirectory, "schema.ts");
 
     if (!existsSync(schemaPath)) {
         const error = `schema not found: ${schemaPath} — run \`vis generate lunora-table --name=<name>\` to create one`;
@@ -300,7 +303,7 @@ const runMigrateGenerateCommand = (options: MigrateGenerateCommandOptions): Migr
     }
 
     try {
-        return generateMigration(options, cwd, schemaPath);
+        return generateMigration(options, cwd, schemaDirectory);
     } finally {
         lock.release();
     }
@@ -428,8 +431,8 @@ interface MigrateCreateCommandResult {
 }
 
 /** Table names declared in `lunora/schema.ts`, or `[]` when the schema is missing or unparsable. */
-const discoverKnownTables = (cwd: string): string[] => {
-    const schemaPath = join(cwd, "lunora", "schema.ts");
+const discoverKnownTables = (cwd: string, schemaDirectory: string): string[] => {
+    const schemaPath = join(cwd, schemaDirectory, "schema.ts");
 
     if (!existsSync(schemaPath)) {
         return [];
@@ -449,8 +452,8 @@ const discoverKnownTables = (cwd: string): string[] => {
  * The `.global()` tables declared in `lunora/schema.ts` (either backend), or `undefined` when the schema
  * is missing or unparsable. Distinct from an empty list: "no schema" must not read as "nothing to move".
  */
-const discoverGlobalTables = (cwd: string): string[] | undefined => {
-    const schemaPath = join(cwd, "lunora", "schema.ts");
+const discoverGlobalTables = (cwd: string, schemaDirectory: string): string[] | undefined => {
+    const schemaPath = join(cwd, schemaDirectory, "schema.ts");
 
     if (!existsSync(schemaPath)) {
         return undefined;
@@ -490,7 +493,7 @@ const promptForTable = async (tables: ReadonlyArray<string>): Promise<string | u
  * `undefined` after logging when the table cannot be resolved — omitted in a
  * non-interactive context, or the prompt was aborted.
  */
-const resolveCreateTable = async (cwd: string, options: MigrateCreateCommandOptions): Promise<string | undefined> => {
+const resolveCreateTable = async (cwd: string, schemaDirectory: string, options: MigrateCreateCommandOptions): Promise<string | undefined> => {
     if (options.table !== undefined) {
         return options.table;
     }
@@ -503,7 +506,7 @@ const resolveCreateTable = async (cwd: string, options: MigrateCreateCommandOpti
         return undefined;
     }
 
-    const answer = await prompt(discoverKnownTables(cwd));
+    const answer = await prompt(discoverKnownTables(cwd, schemaDirectory));
     const table = answer?.trim();
 
     if (table === undefined || table === "") {
@@ -547,7 +550,8 @@ const runMigrateCreateCommand = async (options: MigrateCreateCommandOptions): Pr
         return { code: EXIT_CODE.USAGE, file: "" };
     }
 
-    const table = await resolveCreateTable(cwd, options);
+    const schemaDirectory = resolveSchemaDirectory(cwd);
+    const table = await resolveCreateTable(cwd, schemaDirectory, options);
 
     if (table === undefined) {
         return { code: EXIT_CODE.USAGE, file: "" };
@@ -555,14 +559,14 @@ const runMigrateCreateCommand = async (options: MigrateCreateCommandOptions): Pr
 
     // `table` is written verbatim into generated TypeScript (`table: "..."`),
     // so it must be a bare identifier — otherwise a crafted `--table` (or
-    // prompted) value can inject arbitrary source into lunora/migrations.ts.
+    // prompted) value can inject arbitrary source into the migrations file.
     if (!IDENTIFIER_PATTERN.test(table)) {
         options.logger.error(`invalid table: "${table}" — must be a valid identifier ([A-Za-z_][A-Za-z0-9_]*)`);
 
         return { code: EXIT_CODE.USAGE, file: "" };
     }
 
-    const lunoraDirectory = join(cwd, "lunora");
+    const lunoraDirectory = join(cwd, schemaDirectory);
     const file = join(lunoraDirectory, DATA_MIGRATIONS_FILENAME);
 
     let content = existsSync(file) ? readFileSync(file, "utf8") : "";
@@ -632,9 +636,9 @@ interface MigrateDataCommandResult {
 }
 
 /** Resolve a migration id to its declared table by scanning `lunora/`. */
-const resolveMigrationTable = (cwd: string, id: string): string | undefined => {
+const resolveMigrationTable = (lunoraDirectory: string, id: string): string | undefined => {
     const project = new Project({ skipAddingFilesFromTsConfig: true });
-    const migrations = discoverMigrations(project, join(cwd, "lunora"));
+    const migrations = discoverMigrations(project, lunoraDirectory);
 
     return migrations.find((migration) => migration.id === id)?.table;
 };
@@ -665,10 +669,11 @@ const resolveValidatedTable = (cwd: string, options: MigrateDataCommandOptions):
         return undefined;
     }
 
+    const schemaDirectory = resolveSchemaDirectory(cwd);
     let table: string | undefined;
 
     try {
-        table = resolveMigrationTable(cwd, options.id);
+        table = resolveMigrationTable(join(cwd, schemaDirectory), options.id);
     } catch (error: unknown) {
         options.logger.error(error instanceof Error ? error.message : String(error));
 
@@ -676,7 +681,7 @@ const resolveValidatedTable = (cwd: string, options: MigrateDataCommandOptions):
     }
 
     if (table === undefined) {
-        options.logger.error(`migration "${options.id}" not found under lunora/ — declare it with defineMigration({ id: "${options.id}", ... })`);
+        options.logger.error(`migration "${options.id}" not found under ${schemaDirectory}/ — declare it with defineMigration({ id: "${options.id}", ... })`);
 
         return undefined;
     }
@@ -936,11 +941,13 @@ const resolveBackendTables = (options: MigrateBackendOptions): { tables: string 
         };
     }
 
-    const discovered = discoverGlobalTables(options.cwd ?? process.cwd());
+    const cwd = options.cwd ?? process.cwd();
+    const schemaDirectory = resolveSchemaDirectory(cwd);
+    const discovered = discoverGlobalTables(cwd, schemaDirectory);
     const suggestion =
         discovered === undefined || discovered.length === 0
             ? ""
-            : ` lunora/schema.ts declares ${discovered.join(", ")}; add any .global() table it builds through a function or a package extension.`;
+            : ` ${schemaDirectory}/schema.ts declares ${discovered.join(", ")}; add any .global() table it builds through a function or a package extension.`;
 
     return {
         error: `pass --tables naming every .global() table to move: without it the export also carries shard-local rows.${suggestion}`,

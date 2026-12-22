@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { SchemaIR } from "@lunora/codegen";
 import { discoverSchema } from "@lunora/codegen";
 import type { LinkedProject } from "@lunora/config";
+import { resolveSchemaDirectory } from "@lunora/config";
 import { readLinkedProject, readProjectManifest } from "@lunora/config/cli";
 import { findWranglerFile } from "@lunora/config/cloudflare";
 import { parse as parseJsonc } from "jsonc-parser";
@@ -172,7 +173,7 @@ const collectInfo = (projectRoot: string): InfoSnapshot => {
         }
     }
 
-    const schemaPath = join(projectRoot, "lunora", "schema.ts");
+    const schemaPath = join(projectRoot, resolveSchemaDirectory(projectRoot), "schema.ts");
     let schema: SchemaSummary | undefined;
     let schemaError: string | undefined;
 
@@ -247,7 +248,7 @@ const renderText = (snapshot: InfoSnapshot, logger: Logger): void => {
             logger.info(`  ${table.name}  [${table.shard}, ${String(table.indexes)} index(es)]`);
         }
     } else {
-        logger.info("schema: (no lunora/schema.ts)");
+        logger.info("schema: (no schema.ts)");
     }
 };
 
