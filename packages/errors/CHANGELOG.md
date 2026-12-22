@@ -1,3 +1,7 @@
+## @lunora/errors [1.0.0-alpha.115](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.114...@lunora/errors@1.0.0-alpha.115) (2026-12-22)
+
+- feat(server): let a service call prove which app is calling (#2063)
+
 ## @lunora/errors [1.0.0-alpha.114](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.113...@lunora/errors@1.0.0-alpha.114) (2026-12-21)
 
 - fix(do)!: give a refused socket frame its own TOO_MANY_FRAMES code (#2044)

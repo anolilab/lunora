@@ -1,3 +1,7 @@
+## @lunora/testing [1.0.0-alpha.350](https://github.com/anolilab/lunora/compare/@lunora/testing@1.0.0-alpha.349...@lunora/testing@1.0.0-alpha.350) (2026-12-22)
+
+- feat(server): let a service call prove which app is calling (#2063)
+
 ## @lunora/testing [1.0.0-alpha.349](https://github.com/anolilab/lunora/compare/@lunora/testing@1.0.0-alpha.348...@lunora/testing@1.0.0-alpha.349) (2026-12-20)
 
 - feat(shard-engine)!: derive mask index fields from the writer's schema (#1980)

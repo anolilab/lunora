@@ -1,6 +1,6 @@
 {
     "name": "@lunora/testing",
-    "version": "1.0.0-alpha.349",
+    "version": "1.0.0-alpha.350",
     "description": "Testing toolkit for Lunora: an in-memory harness for queries, mutations, and actions",
     "keywords": [
         "cloudflare",
@@ -67,10 +67,10 @@
         "@lunora/errors": ">=1.0.0-alpha.51 <2.0.0-0",
         "@lunora/mail": "^1.0.0-alpha.144",
         "@lunora/notify": "^1.0.0-alpha.114",
-        "@lunora/platform": "^1.0.0-alpha.88",
+        "@lunora/platform": "^1.0.0-alpha.94",
         "@lunora/queue": "^1.0.0-alpha.151",
         "@lunora/scheduler": "^1.0.0-alpha.181",
-        "@lunora/server": "^1.0.0-alpha.309",
+        "@lunora/server": "^1.0.0-alpha.319",
         "@lunora/wire": "^1.0.0-alpha.9",
         "@visulima/notification": "catalog:notify",
         "ai": "catalog:ai"
@@ -78,7 +78,7 @@
     "devDependencies": {
         "@lunora/observability": "^1.0.0-alpha.211",
         "@lunora/ratelimit": "^1.0.0-alpha.199",
-        "@lunora/shard-engine": "^1.0.0-alpha.235",
+        "@lunora/shard-engine": "^1.0.0-alpha.246",
         "@types/node": "catalog:types",
         "@visulima/packem": "catalog:build",
         "@vitest/coverage-v8": "catalog:test",

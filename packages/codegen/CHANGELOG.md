@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.493](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.492...@lunora/codegen@1.0.0-alpha.493) (2026-12-22)
+
+- feat(server): let a service call prove which app is calling (#2063)
+
 ## @lunora/codegen [1.0.0-alpha.492](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.491...@lunora/codegen@1.0.0-alpha.492) (2026-12-21)
 
 - fix(codegen, server)!: refuse an rls policy for an undeclared table (#2036)

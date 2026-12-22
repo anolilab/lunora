@@ -1,3 +1,7 @@
+## @lunora/server [1.0.0-alpha.319](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.318...@lunora/server@1.0.0-alpha.319) (2026-12-22)
+
+- feat(server): let a service call prove which app is calling (#2063)
+
 ## @lunora/server [1.0.0-alpha.318](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.317...@lunora/server@1.0.0-alpha.318) (2026-12-22)
 
 - perf(shard-engine,server): overlap with-relation reads and check connect targets first (#2069)

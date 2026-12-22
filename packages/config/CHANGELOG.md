@@ -1,3 +1,7 @@
+## @lunora/config [1.0.0-alpha.504](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.503...@lunora/config@1.0.0-alpha.504) (2026-12-22)
+
+- feat(server): let a service call prove which app is calling (#2063)
+
 ## @lunora/config [1.0.0-alpha.503](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.502...@lunora/config@1.0.0-alpha.503) (2026-12-21)
 
 - perf(cli,config): stop rediscovering project facts in doctor and codegen (#2061)

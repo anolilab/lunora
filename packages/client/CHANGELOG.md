@@ -1,3 +1,7 @@
+## @lunora/client [1.0.0-alpha.341](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.340...@lunora/client@1.0.0-alpha.341) (2026-12-22)
+
+- feat(server): let a service call prove which app is calling (#2063)
+
 ## @lunora/client [1.0.0-alpha.340](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.339...@lunora/client@1.0.0-alpha.340) (2026-12-22)
 
 - perf(client): share snapshot structure in place and rebase the size budget (#2064)

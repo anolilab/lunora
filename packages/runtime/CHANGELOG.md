@@ -1,3 +1,7 @@
+## @lunora/runtime [1.0.0-alpha.327](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.326...@lunora/runtime@1.0.0-alpha.327) (2026-12-22)
+
+- feat(server): let a service call prove which app is calling (#2063)
+
 ## @lunora/runtime [1.0.0-alpha.326](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.325...@lunora/runtime@1.0.0-alpha.326) (2026-12-21)
 
 - security: stop masks, export signatures and approval prompts silently not applying (#2011)

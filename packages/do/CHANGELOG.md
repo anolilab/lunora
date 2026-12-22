@@ -1,3 +1,7 @@
+## @lunora/do [1.0.0-alpha.340](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.339...@lunora/do@1.0.0-alpha.340) (2026-12-22)
+
+- feat(server): let a service call prove which app is calling (#2063)
+
 ## @lunora/do [1.0.0-alpha.339](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.338...@lunora/do@1.0.0-alpha.339) (2026-12-21)
 
 - perf(platform): index sockets by tag on node, list only expired secrets in the sweep (#2056)
