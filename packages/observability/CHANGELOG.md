@@ -1312,7 +1312,6 @@ New exports from @lunora/shard-engine: isInternalTableName and
 isVacuousFilterClause.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * fix(shard-engine): refuse unfiltered bulk scans, speed up search
 
@@ -1340,7 +1339,6 @@ Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 unknown column, or when every filter is dropped as empty.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * fix(codegen): reserve framework table names
 
@@ -1352,7 +1350,6 @@ isInternalTableName predicate as the runtime.
 * **shard-engine:** schemas declaring such a table name now fail codegen.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 ### Bug Fixes
 
@@ -1476,7 +1473,6 @@ Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 enumerates the shape must accept it.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_012fk2r14izBDQteWpxDZ2jz
 
 * fix(do): fold the ctx.db summary tally onto the dispatch root span
 
@@ -1501,7 +1497,6 @@ No new export traffic: `exportWideEvent` still requires a `ctx.span` collector,
 so this adds no `lunora.dispatch` log record.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_012fk2r14izBDQteWpxDZ2jz
 
 * fix(container): keep an errored span when the head decision dropped its trace
 
@@ -1523,7 +1518,6 @@ before a sibling failed is not retro-exported. That matches what the worker does
 with its own dispatch events.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_012fk2r14izBDQteWpxDZ2jz
 
 * feat(platform): rate the telemetry surfaces that need a host primitive
 
@@ -1557,7 +1551,6 @@ metadata bag is absent from the request warns once, naming the signal, instead
 of being silenced along with the deliberate `true`/`false` answers.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_012fk2r14izBDQteWpxDZ2jz
 
 * docs(observability): state what sampling covers on the batch and container paths
 
@@ -1568,7 +1561,6 @@ a batch rides one verdict, and a container applies the tail bias with the one
 honest limit its lack of a dispatch boundary imposes.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_012fk2r14izBDQteWpxDZ2jz
 
 * feat(container): propagate the dispatch's tail-bias toggle to the container tier
 
@@ -1611,7 +1603,6 @@ parameter. Generated code passes it; a hand-written caller that omits it keeps
 the previous behaviour.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_012fk2r14izBDQteWpxDZ2jz
 
 * fix(runtime): mint a span id per shard in a batched dispatch
 
@@ -1641,7 +1632,6 @@ comparing ids pairwise, across a three-shard fixture — a pairwise check writte
 against two shards passes while a third collides.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_012fk2r14izBDQteWpxDZ2jz
 
 * docs(platform): qualify when the Node log archive fails closed
 
@@ -1656,7 +1646,6 @@ The rating is unchanged and still honest; what was wrong was the reason given
 for it.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_012fk2r14izBDQteWpxDZ2jz
 
 ### Bug Fixes
 
@@ -1759,7 +1748,6 @@ Claude-Session: https://claude.ai/code/session_012fk2r14izBDQteWpxDZ2jz
 single call. Callers must perform the two-step handshake; the one-shot path is gone.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_014h2dcDevwJvCuZfPsc7eRa
 
 * docs(errors): generate the reference from the catalog
 
@@ -1788,7 +1776,6 @@ CI and fails on a stale committed page. errors.mdx joins the generated_files
 path filter so a hand edit to the output cannot skip that job.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_014h2dcDevwJvCuZfPsc7eRa
 
 * feat(mcp): add the lunora_explain_error tool
 
@@ -1814,7 +1801,6 @@ getCatalogEntry, the guarded Object.hasOwn seam for reading the catalog by an
 arbitrary string, so the tool does not reach into ERROR_CATALOG by bracket.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_014h2dcDevwJvCuZfPsc7eRa
 
 * feat(cli): add a stable exit-code taxonomy
 
@@ -1848,7 +1834,6 @@ module's only export). An unknown command exits 2 rather than 1, and any command
 throwing a LunoraError exits with its mapped code rather than 1.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_014h2dcDevwJvCuZfPsc7eRa
 
 * feat(cli): normalize machine-readable output on --format
 
@@ -1894,7 +1879,6 @@ registry and deployments — pass `--format json`. The `json` option on their
 `run*Command` library entry points is likewise replaced by `format`.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_014h2dcDevwJvCuZfPsc7eRa
 
 * feat(shard-engine): add relation-graph traversal
 
@@ -1931,7 +1915,6 @@ The `sql-store` / `d1` edits are a consequence, not drive-by: declaring `_meta.i
 `ValidatorLike` made their hand-written casts around it unnecessary.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_014h2dcDevwJvCuZfPsc7eRa
 
 * chore(examples): regenerate the expo shard codegen
 
@@ -1941,7 +1924,6 @@ the merged codegen now emits. `lint:generated` caught it on the integration
 branch.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_014h2dcDevwJvCuZfPsc7eRa
 
 * fix(mcp): bind the whole proposal into the write digest
 
@@ -1964,7 +1946,6 @@ assertions go red.
 Found by a thermo-nuclear code-quality review of the integration branch.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_014h2dcDevwJvCuZfPsc7eRa
 
 * fix(shard-engine): derive the rebound gate set
 
@@ -1989,7 +1970,6 @@ method reaches the caller as the raw one.
 Found by a thermo-nuclear code-quality review of the integration branch.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_014h2dcDevwJvCuZfPsc7eRa
 
 * fix(cli): exit with the usage code on a bad --format
 
@@ -2017,7 +1997,6 @@ needs its own judgement about which bucket it belongs in.
 Found by a thermo-nuclear code-quality review of the integration branch.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_014h2dcDevwJvCuZfPsc7eRa
 
 * security(mcp): gate the relation traversal behind the observability tier
 
@@ -2044,7 +2023,6 @@ implied is handing it to a model.
 Found by a thermo-nuclear security review of the integration branch.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_014h2dcDevwJvCuZfPsc7eRa
 
 * security(shard-engine): bound the traversal cursor offset
 
@@ -2068,7 +2046,6 @@ Found by a thermo-nuclear security review of the integration branch, which
 demonstrated a hand-built cursor driving a single hop to limit 1000000051.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_014h2dcDevwJvCuZfPsc7eRa
 
 * fix(server): refuse ctx.db.related under a required-RLS schema
 
@@ -2101,7 +2078,6 @@ keeps an uncovered one denied.
 Found by a thermo-nuclear security review of the integration branch.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_014h2dcDevwJvCuZfPsc7eRa
 
 * security(mcp): give the relation traversal its own gate
 
@@ -2132,7 +2108,6 @@ tier, not the RPC.
 Found by a thermo-nuclear security review of the integration branch.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_014h2dcDevwJvCuZfPsc7eRa
 
 * refactor(cli): import data-transfer entry points directly
 
@@ -2154,7 +2129,6 @@ alone because nothing flagged them and widening this commit would bury the two
 that were.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_014h2dcDevwJvCuZfPsc7eRa
 
 * test(cli): cover migrate --format json, and exit USAGE on a bad subcommand
 
@@ -2177,7 +2151,6 @@ subcommand missing a required argument, which belongs with the wider
 reclassification of the remaining `code: 1` returns rather than here.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_014h2dcDevwJvCuZfPsc7eRa
 
 * security(mcp): bound the write-confirmation digest
 
@@ -2395,7 +2368,6 @@ list, refused at dispatch naming its env var without touching the deployment, an
 truthy non-booleans.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_014h2dcDevwJvCuZfPsc7eRa
 
 * fix(mcp): match findRelated args to the shard's rules
 
@@ -2422,7 +2394,6 @@ module-private export. The rules the two share are pinned as a table in the test
 next divergence fails here.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_014h2dcDevwJvCuZfPsc7eRa
 
 * refactor(ai): take fusion legs as a list in hybridRank
 
@@ -2452,7 +2423,6 @@ This is an API break on an alpha package: the old positional form is deleted, no
 call sites and tests move with it.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_014h2dcDevwJvCuZfPsc7eRa
 
 * fix(ai): fuse the retrieval legs once, not one at a time
 
@@ -2484,7 +2454,6 @@ Two tests pin it: a unit case showing a fused list re-fused is weighted twice, a
 sequential shape.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_014h2dcDevwJvCuZfPsc7eRa
 
 * chore(ai): accept the hybridRank api snapshot
 
@@ -2496,7 +2465,6 @@ with `pnpm run api:update` against a fresh full build.
 not the signature change that introduced them.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_014h2dcDevwJvCuZfPsc7eRa
 
 * docs(docs): teach agent-setup the new agent surfaces
 
@@ -2507,7 +2475,6 @@ rather than off `related`. `@lunora/server` now depends on
 `@lunora/shard-engine`.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_014h2dcDevwJvCuZfPsc7eRa
 
 * refactor(shard-engine): fold the two edge expansions into one
 
@@ -2539,7 +2506,6 @@ No behaviour change; the 21 relation-graph tests cover both directions, array
 edges, cycles and budget exhaustion.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_014h2dcDevwJvCuZfPsc7eRa
 
 * refactor(codegen): keep the relation-graph question, drop the copy
 
@@ -2574,7 +2540,6 @@ added `v.union` unwrap on the codegen side fails the cross-pin.
 `relationGraph` platform signal is unchanged.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_014h2dcDevwJvCuZfPsc7eRa
 
 * fix(shard-engine): make RelatedStart actually discriminate
 
@@ -2598,7 +2563,6 @@ handing `ctx.db.related` a value typed only as `Record<string, unknown>` must
 narrow it — the runtime already rejected such a value.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_014h2dcDevwJvCuZfPsc7eRa
 
 * docs: drop the related-under-rls limitation, it is fixed
 
@@ -2617,7 +2581,6 @@ The concept page already carried the correct behaviour a few lines above, from
 the relation-graph lane, so it was contradicting itself after the merge.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_014h2dcDevwJvCuZfPsc7eRa
 
 * refactor(cli): parse --format once in defineHandler
 
@@ -2644,7 +2607,6 @@ seven boundaries; they are replaced by the gate's own test in
 `__tests__/util/command.test.ts` plus one end-to-end proof through `lunora add`.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_014h2dcDevwJvCuZfPsc7eRa
 
 * feat(cli): give --format json one envelope, failures included
 
@@ -2679,7 +2641,6 @@ consumer reads `.data.<field>` where it read `.<field>`. `dev --json` is
 unchanged — it is a log-line stream, not a result document.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_014h2dcDevwJvCuZfPsc7eRa
 
 * fix(cli): map the generic failures onto the taxonomy
 
@@ -2722,7 +2683,6 @@ transient).
 matching `=== 1` must be updated.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_014h2dcDevwJvCuZfPsc7eRa
 
 * refactor(cli): split migrate, unwind the complexity band-aids
 
@@ -2755,7 +2715,6 @@ return value — and the shape `import` has always used for the same job.
 both reach the published surface.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_014h2dcDevwJvCuZfPsc7eRa
 
 * fix(cli): carry the failure reason into the json envelope
 
@@ -2788,7 +2747,6 @@ code.
 Found by CodeRabbit on the follow-up push.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_014h2dcDevwJvCuZfPsc7eRa
 
 * fix(cli): carry the containers delegated and error markers into the envelope
 
@@ -2935,7 +2893,6 @@ their host span must wrap `execute()` to establish the parent context; both
 docblocks now state it and point at the OTLP bridge.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * chore(api): accept the span-identity and trigger-trace surface
 
@@ -2944,7 +2901,6 @@ reports the propagated sampled bit (SpanContextIds), and a queue consumer accept
 the trigger's trace (TriggerTrace).
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(agent): close every telemetry bridge at the real end of a call
 
@@ -2996,7 +2952,6 @@ called directly, `execute()` resolves with a finished result and the span looks
 perfect. Each new assertion was confirmed to fail against the pre-fix behaviour.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(agent): release swept calls and stop the wrapper deciding tool outcomes
 
@@ -3044,7 +2999,6 @@ reports clean.
 all green.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * test(agent): floor the streamed-span assertions on the stream, not wall clock
 
@@ -3069,7 +3023,6 @@ expect group rather than splitting it, which `vitest/padding-around-expect-group
 flags).
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 ### Bug Fixes
 
@@ -3145,7 +3098,6 @@ studio, workflow, agent, codegen, cli and the shard runtime. The full list is in
 `roles` claim.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(codegen): compare validator interiors in the schema drift gate
 
@@ -3192,7 +3144,6 @@ both that and the deeper snapshot, so splitting them would leave a commit whose
 fixture tests fail.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * perf(shard-engine): index the default sort and bound keyset seeks
 
@@ -3259,7 +3210,6 @@ it and the old payload would page against a `_creationTime` pivot holding a
 channel id, silently and shaped like a correct page.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(shard-engine): stop search answering from a half-built index
 
@@ -3302,7 +3252,6 @@ Three existing tests asserted the partial behaviour, all on a `staged` index.
 answer correct, and a staged index stopped mid-`maxPages` is the identical hole.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(shard-engine): keep data migrations and export round-trips truthful
 
@@ -3341,7 +3290,6 @@ the import additionally normalising `null` so snapshots taken before this
 restore.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(do): tear down socket state on error and bound what grows per shard
 
@@ -3392,7 +3340,6 @@ keeps a comment saying it is a backstop and a test pinning that nothing is
 dropped, rather than a counter that can only ever read zero.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * ci: cover shared/ in the generated-files filter
 
@@ -3409,7 +3356,6 @@ exists in a checkout where the docs have been built, and then `lint:prettier`
 fails on a bundle nobody wrote.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * chore(codegen): regenerate example generated files
 
@@ -3418,7 +3364,6 @@ Deepening `FieldSnapshot` changes every schema's hash, so all 13 committed
 One line each, from `pnpm run lint:generated`.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(server): restore middleware-contributed roles and read the singular claim
 
@@ -3453,7 +3398,6 @@ comment there claimed "same single source as the request path", which the union
 makes false.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(server): guard every table's facade, not only the masked and policy ones
 
@@ -3493,7 +3437,6 @@ hop to walk), so the narrower scalar guard reads as a choice rather than an
 omission.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * refactor: give the shared invariants one home each
 
@@ -3534,7 +3477,6 @@ subscription, and an incarnation field would have to reach every SDK's wire
 format to buy a conforming client nothing.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(shard-engine): make the fan-out budget a total, not a per-level cap
 
@@ -3564,7 +3506,6 @@ tiebreak direction from the stage while `normalizeOrderKeys` derives it from
 uniform direction.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(shard-engine): serve a rebuilding search index instead of refusing it
 
@@ -3601,7 +3542,6 @@ finds documents written after the deploy". Both were false; they now state the
 real contract and how an operator makes the index usable.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(client): stop a throwing handler, a raw error and a close from losing state
 
@@ -3640,7 +3580,6 @@ one truncated to a ring of zero that evicted everything handed to it, and
 `Infinity` removed the memory bound on a buffer that lives as long as the DO.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(shard-engine): never drop a unique index it cannot re-create
 
@@ -3665,7 +3604,6 @@ Also removes a docblock that was committed twice in `schema-drift.ts`, the first
 copy orphaned above the second.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(shard-engine): keep the fan-out budget internal and unspent by empty reads
 
@@ -3697,7 +3635,6 @@ scoped `AND covered = 0` so it is a matchless no-op after the first pass rather
 than a write on every migration call.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 ### Bug Fixes
 
@@ -3748,7 +3685,6 @@ its types rather than importing them — the published `@lunora/runtime` carries
 `@lunora/workflow` dependency, as its source comments already promised.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01AWDgSnuBJaeQHfEitB2zeL
 
 * fix: satisfy eslint and the template matrix after the packem gate
 
@@ -3774,7 +3710,6 @@ A required peer matches the other seven packages here and keeps the type
 resolvable for consumers.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01AWDgSnuBJaeQHfEitB2zeL
 
 ### Build System
 
@@ -3864,7 +3799,6 @@ optional argument would have documented the trap while leaving every
 un-updated gate silently breaking cron dispatch.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_013fJuLhuqLNnWwP1F9zqmPc
 
 * fix(examples): update authorizeShard call sites
 
@@ -3873,7 +3807,6 @@ The remaining changes are code samples and comments that would otherwise
 teach the positional shape that no longer exists.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_013fJuLhuqLNnWwP1F9zqmPc
 
 * fix(studio): mask the global data browser
 
@@ -3892,7 +3825,6 @@ facet a covered column with the preview off, click a value, toggle back
 on, and the chip still held the secret.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_013fJuLhuqLNnWwP1F9zqmPc
 
 * build(api): pin re-exports to one printed signature
 
@@ -3918,7 +3850,6 @@ real signature change could summarise as no change. The gate always
 compared whole files, so this affected the message, not the verdict.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_013fJuLhuqLNnWwP1F9zqmPc
 
 * test(runtime): format and annotate the fixture bearer
 
@@ -3931,7 +3862,6 @@ Both files also went in unformatted -- they predate the pre-commit hooks
 being wired up, which is what would otherwise have caught this.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_013fJuLhuqLNnWwP1F9zqmPc
 
 * fix(examples): regenerate every stale _generated tree
 
@@ -3944,7 +3874,6 @@ Output is deterministic (two consecutive sweeps produced byte-identical
 diffs) and every regenerated tree typechecks clean.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_013fJuLhuqLNnWwP1F9zqmPc
 
 * build: gate lunora codegen output
 
@@ -3975,7 +3904,6 @@ it means a local run mid-change cannot detect drift in files you have
 already modified.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_013fJuLhuqLNnWwP1F9zqmPc
 
 * docs(studio): record why filter rows stay unmasked
 
@@ -3998,7 +3926,6 @@ Two tests now pin the halves the rationale rests on, so it fails loudly
 rather than rotting into a stale comment.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_013fJuLhuqLNnWwP1F9zqmPc
 
 * fix(sdk): chain the dart generated-check analysis
 
@@ -4013,7 +3940,6 @@ note saying why it cannot live inside the chain. No other shell file in
 the repo has the pattern.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_013fJuLhuqLNnWwP1F9zqmPc
 
 * refactor(shared): one fnv1a, not four
 
@@ -4033,7 +3959,6 @@ here picks which row gets deleted. The offset is now a parameter so
 `charCodeAt` and combines FNV with djb2, so it is a different digest.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_013fJuLhuqLNnWwP1F9zqmPc
 
 * refactor(studio): share the toolbar button classes
 
@@ -4047,7 +3972,6 @@ without the attribute so a single constant would render identically --
 but which buttons are toggles is the thing a reader needs.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_013fJuLhuqLNnWwP1F9zqmPc
 
 * refactor(codegen): let tsc classify the capabilities
 
@@ -4063,7 +3987,6 @@ would still leave a real capability out of the map. That is the fail-open
 `notify` had.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_013fJuLhuqLNnWwP1F9zqmPc
 
 * fix(runtime): throw the typed error on a denied voice shard
 
@@ -4078,7 +4001,6 @@ caller who names the default shard as their threadKey. The difference now
 says so in a comment.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_013fJuLhuqLNnWwP1F9zqmPc
 
 * fix(studio): mask the foreign-key hover preview
 
@@ -4093,7 +4015,6 @@ version used `apiKey`, which the heuristic masks whichever table is
 looked up, so it passed against the unfixed code and proved nothing.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_013fJuLhuqLNnWwP1F9zqmPc
 
 * docs: fix an authorizeShard that 403s the default shard
 
@@ -4109,7 +4030,6 @@ the safe form -- the two contradicted each other on lines this branch had
 just touched.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_013fJuLhuqLNnWwP1F9zqmPc
 
 * ci: self-list lint.yml in the generated_files filter
 
@@ -4121,7 +4041,6 @@ the guard it protects was removed. The file's own header states this
 self-listing rule; four other filters already follow it.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_013fJuLhuqLNnWwP1F9zqmPc
 
 * test: pin the AI filter grounding and drop two tautologies
 
@@ -4137,7 +4056,6 @@ the same argument, and an admin-function count pinned at 50 that would
 fail the day someone legitimately adds one.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_013fJuLhuqLNnWwP1F9zqmPc
 
 * style(studio): format useMaskView
 
@@ -4151,7 +4069,6 @@ BEFORE eslint --fix, and anything restored from a backup afterwards needs
 the check re-run against it.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_013fJuLhuqLNnWwP1F9zqmPc
 
 ### Bug Fixes
 

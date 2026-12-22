@@ -1505,7 +1505,6 @@ instead of `INTERNAL`, and it now fires from the admin `putValue` path as well a
 `createKv`.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(vite): materialize the remote wrangler config after bindings are provisioned
 
@@ -1535,7 +1534,6 @@ replaced by a single `remoteBindingsPlugin(options, planOptions)`, which takes t
 inputs rather than an already-materialized plan.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(notify): close the register-side takeover and the dead-device blackout
 
@@ -1594,7 +1592,6 @@ refusal and each of the three `DELETE` owner predicates instead of overwriting a
 unconditionally.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(workflow): spawn compensations under an id the engine accepts
 
@@ -1642,7 +1639,6 @@ The `lunora:spawn:*` durable step now memoizes a branch outcome rather than the
 child id; a parent already in flight replays the old string and joins as before.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(container): key the readiness gate on the run, not on onStop
 
@@ -1689,7 +1685,6 @@ Also in this change:
   The hook docblock names the escalation an app can add.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * build: regenerate the lockfile against the released manifest versions
 
@@ -1704,7 +1699,6 @@ Regenerated rather than hand-edited — a text-merged lockfile passes locally an
 fails on the merge ref CI actually builds.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * test(flags): reword a comment that tripped the secret-entropy rule
 
@@ -1713,7 +1707,6 @@ string to `no-secrets`, which fails `lint:eslint` at --max-warnings=0. The
 comment says the same thing without spelling the identifier.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix: close the id, run-identity and provisioning gaps left open
 
@@ -1775,7 +1768,6 @@ unauthenticated endpoint, or pass a thunk. A sub-agent child run's instance id i
 starts a second child instead of re-attaching.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * chore(deps): regenerate the lockfile after merging alpha
 
@@ -1783,7 +1775,6 @@ The merge took the branch's lockfile, which still carried the released-version
 specifiers the new root overrides replace.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 ### Bug Fixes
 
@@ -1821,7 +1812,6 @@ removal atomic rather than reintroduce the read-then-write race. Seeding a
 `.unique()` self-referencing column into a non-empty table is now refused.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 ### Bug Fixes
 
@@ -1940,7 +1930,6 @@ its types rather than importing them — the published `@lunora/runtime` carries
 `@lunora/workflow` dependency, as its source comments already promised.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01AWDgSnuBJaeQHfEitB2zeL
 
 * fix: satisfy eslint and the template matrix after the packem gate
 
@@ -1966,7 +1955,6 @@ A required peer matches the other seven packages here and keeps the type
 resolvable for consumers.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01AWDgSnuBJaeQHfEitB2zeL
 
 ### Build System
 

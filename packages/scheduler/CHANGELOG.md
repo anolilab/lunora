@@ -117,7 +117,6 @@ jobs instead of null. The Node scheduler host keeps succeeded and canceled
 rows instead of deleting them.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01TzYLd1V9AaVcVwmJaonqgh
 
 * feat(scheduler): record cron runs and skip overlapping ticks
 
@@ -145,7 +144,6 @@ the lease; Node rates cronTriggers unsupported, so there is no runtime
 path to guard there.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01TzYLd1V9AaVcVwmJaonqgh
 
 * feat(runtime): pause and resume a deployment
 
@@ -177,12 +175,10 @@ Platform: new advisory deploymentPause capability, emulated on Cloudflare
 and celld (SchedulerDO-held), unsupported on Node (no SchedulerDO).
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01TzYLd1V9AaVcVwmJaonqgh
 
 * chore(api): record job lifecycle, cron runs and deployment pause
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01TzYLd1V9AaVcVwmJaonqgh
 
 * test(scheduler): expect the cancel outcome row after a mid-dispatch cancel
 
@@ -190,7 +186,6 @@ The job now keeps a done: record when cancelled; the test still fails if the
 failed attempt re-arms the job.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01TzYLd1V9AaVcVwmJaonqgh
 
 * refactor(runtime): tidy pause and cron-run edits
 
@@ -200,7 +195,6 @@ completedAt guard in the Studio job history (formatTimestamp already falls
 back), and undo stray blank-line churn in PlatformCapabilities.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01TzYLd1V9AaVcVwmJaonqgh
 
 * fix(playground): read job-status from the scheduler's lifecycle state
 
@@ -208,7 +202,6 @@ get() now keeps succeeded, failed and canceled jobs for the retention window, so
 record no longer means the job is still pending. Branch on state instead.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01TzYLd1V9AaVcVwmJaonqgh
 
 * fix(runtime): let adminGate operators through a deployment pause
 
@@ -217,7 +210,6 @@ operator (no bearer) was locked out of RPC while paused. Read the flag first and
 gate only when paused, so ordinary traffic still never pays for it.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01TzYLd1V9AaVcVwmJaonqgh
 
 * fix(runtime): hold raw crons and tenant queue batches while paused
 
@@ -227,7 +219,6 @@ consumed. Skip the raw handler and answer a forwarded batch with every id in ret
 backup keeps running: it executes no app code.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01TzYLd1V9AaVcVwmJaonqgh
 
 * fix(scheduler): stop a running drain from dispatching after a pause
 
@@ -236,7 +227,6 @@ after a pause landed. Re-check the flag before each claim and leave the due-time
 and keep rescheduleAlarm() from arming a past alarm while paused.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01TzYLd1V9AaVcVwmJaonqgh
 
 * fix(scheduler): keep a job that ran from reading as canceled
 
@@ -246,7 +236,6 @@ the outcome to succeeded when the raced kick succeeds (only while the row is sti
 and the id is not reused), and treat a header beside an outcome row as residue to clean up.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01TzYLd1V9AaVcVwmJaonqgh
 
 * fix(scheduler): clear a stale failed outcome when a dead job is retried
 
@@ -255,7 +244,6 @@ and the job was then retried, /get read the leftover failed row ahead of the new
 /dead/retry now deletes the outcome row first.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01TzYLd1V9AaVcVwmJaonqgh
 
 * fix(scheduler): keep real cron runs in history through skipped ticks
 
@@ -266,7 +254,6 @@ end time and fold consecutive same-reason skips into one row whose skipped count
 until another tick arrives.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01TzYLd1V9AaVcVwmJaonqgh
 
 * fix(scheduler): let the outcome sweep keep up with load and cancels
 
@@ -275,7 +262,6 @@ cancel-only workload never swept at all. Sweep up to four batches, on every alar
 each cancel and dead-letter purge.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01TzYLd1V9AaVcVwmJaonqgh
 
 * fix(client): page scheduled-job history by cursor
 
@@ -286,7 +272,6 @@ within the retention window were unreachable. It now takes { cursor } and return
 of an array.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01TzYLd1V9AaVcVwmJaonqgh
 
 * fix(studio): keep the pause banner through a failed status poll
 
@@ -295,14 +280,12 @@ hid the banner until the next good poll. Only an older worker's 404 means unsupp
 other errors rethrow and the query keeps its last state.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01TzYLd1V9AaVcVwmJaonqgh
 
 * chore(api): record the paged scheduled-history client surface
 
 listScheduledHistory now takes a cursor and returns ScheduledHistoryPage.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01TzYLd1V9AaVcVwmJaonqgh
 
 * docs(cli): note what else a pause holds and lets through
 
@@ -310,7 +293,6 @@ Raw crons handlers and forwarded tenant queue batches are now held; the schedule
 adminGate-authorized operators are not.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01TzYLd1V9AaVcVwmJaonqgh
 
 * test(scheduler): await the dispatch-entered milestone, not a timer turn
 
@@ -320,7 +302,6 @@ separate a run's end from the last skipped tick in the cron-history test, whose 
 time made the row order depend on the random run id.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01TzYLd1V9AaVcVwmJaonqgh
 
 * fix(scheduler): keep the pause flag until resume has re-armed the clock
 
@@ -328,7 +309,6 @@ Resume deleted the flag before re-arming the alarm, so a failed arm returned an 
 the deployment unpaused and held jobs left without a clock. Arm first, then clear the flag.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01TzYLd1V9AaVcVwmJaonqgh
 
 * perf(runtime): share one in-flight pause read per isolate
 
@@ -336,7 +316,6 @@ Calls that found the pause cache stale each started their own SchedulerDO read. 
 callers now await the read already in flight.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01TzYLd1V9AaVcVwmJaonqgh
 
 * refactor(studio): drop the finally from the history pager
 
@@ -344,7 +323,6 @@ React Compiler cannot memoize a component holding a try/finally, so the Load mor
 catches inline instead.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01TzYLd1V9AaVcVwmJaonqgh
 
 * fix(platform-node): record a job cancelled mid-dispatch as succeeded when it ran
 
@@ -353,7 +331,6 @@ attempt still settles the row as succeeded. Retry re-arm and dead-letter parking
 pending row, so a failed attempt leaves the job canceled rather than parking or re-arming it.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01TzYLd1V9AaVcVwmJaonqgh
 
 * docs(platform): say a parked job reads failed until requeued or purged
 
@@ -361,7 +338,6 @@ Both hosts keep a dead-lettered job until an operator requeues or purges it, so 
 contract no longer implies it ages out. Scheduler get() fixtures now carry a lifecycle state.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01TzYLd1V9AaVcVwmJaonqgh
 
 * fix(cli): refuse stray arguments to pause and resume
 
@@ -369,7 +345,6 @@ lunora resume ignored its positional arguments and lunora pause checked only the
 typo could still flip a deployment. Both now exit with a usage error.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01TzYLd1V9AaVcVwmJaonqgh
 
 * fix(scheduler): never lose a cron run or a skip decision to a write error
 
@@ -379,7 +354,6 @@ nothing left to reconcile. Record first, then release. A failed skip-history wri
 unguarded.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01TzYLd1V9AaVcVwmJaonqgh
 
 * fix(runtime): keep the operator's pause reason out of the public 503
 
@@ -387,7 +361,6 @@ The DEPLOYMENT_PAUSED body echoed the free-text --reason to every caller, which 
 incident notes. Callers now get a fixed message; the reason stays on the admin pause route.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01TzYLd1V9AaVcVwmJaonqgh
 
 * fix(scheduler): list dead-lettered jobs in history when they are parked
 
@@ -396,7 +369,6 @@ Studio until purged, and get() gave no failure time. Parking now records complet
 indexes it; a purge keeps that time, and a requeue drops it.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01TzYLd1V9AaVcVwmJaonqgh
 
 * refactor(studio): clear the history pager's loading flag on both paths
 
@@ -404,7 +376,6 @@ The reset sat after the await, which reads as success-only. The try and the catc
 clear it, still without a finally.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01TzYLd1V9AaVcVwmJaonqgh
 
 * fix(scheduler): record a lapsed cron lease before releasing it
 
@@ -412,7 +383,6 @@ Claude-Session: https://claude.ai/code/session_01TzYLd1V9AaVcVwmJaonqgh
 the run. Record first, as /cron/end does.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01TzYLd1V9AaVcVwmJaonqgh
 
 * style(studio): mark the deliberate react-doctor findings in the scheduler views
 
@@ -420,7 +390,6 @@ The table scaffolding repeats by design and the pager's loading flag is cleared 
 line-scoped disables with reasons stop the PR scan from re-posting them.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01TzYLd1V9AaVcVwmJaonqgh
 
 * fix(scheduler): reject cron names the overlap lease cannot hold
 
@@ -428,7 +397,6 @@ cronJobs() accepted names of any length while /cron/begin refuses names over 256
 which the worker reads as an outage and runs the job unguarded. Reject them at definition.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01TzYLd1V9AaVcVwmJaonqgh
 
 * fix(scheduler): report a cancel as done once the job is removed
 
@@ -436,7 +404,6 @@ A failed outcome write after the rows were removed errored the request, so a ret
 cancelled: false for a job that was gone. The outcome row is now best-effort.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01TzYLd1V9AaVcVwmJaonqgh
 
 * docs(runtime): note what a pause leaves serving and what a skip means
 
@@ -444,7 +411,6 @@ Custom routes handlers are not gated by a pause, like httpRouter. CronRunStatus 
 covers a paused deployment.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01TzYLd1V9AaVcVwmJaonqgh
 
 * fix(scheduler): keep cron history whole across partial write failures
 
@@ -453,7 +419,6 @@ folding a skip deleted the old row before writing its replacement. Skip a lost r
 record, and write the folded row before dropping the old one. Also fix a misplaced doc comment.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01TzYLd1V9AaVcVwmJaonqgh
 
 * perf(platform-node): index scheduler rows by state and completion
 
@@ -461,7 +426,6 @@ Finished rows now stay for seven days, and the sweep after each delivery plus th
 read the whole table. A (state, completed_at) index keeps them bounded.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01TzYLd1V9AaVcVwmJaonqgh
 
 * fix(studio): keep the job history contiguous after Load more
 
@@ -469,7 +433,6 @@ Polling refreshed only the first page, so new outcomes pushed rows into the gap 
 loaded older pages, where they were never shown. Polling stops once older pages are loaded.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01TzYLd1V9AaVcVwmJaonqgh
 
 * docs(errors): regenerate error reference after rebase
 
@@ -1054,7 +1017,6 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 `@lunora/client`; build a reference by hand as `{ __lunoraRef: "<namespace>:<fn>" }`.
 
 Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_019eqAUAYWECEXnGUUr8A1Fr
 
 * fix(advisor): match privileged dispatches by dispatch namespace
 
@@ -1064,7 +1026,6 @@ never matched and an RLS bypass through it went unflagged. Both sides now compar
 namespaces.
 
 Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_019eqAUAYWECEXnGUUr8A1Fr
 
 * docs(roadmap): list nested api and the deploy architecture diff
 
@@ -1072,7 +1033,6 @@ Also sorts namespace members inside the codegen tree, so every emitter gets the 
 alphabetical order without pre-sorting (no generated output changes).
 
 Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_019eqAUAYWECEXnGUUr8A1Fr
 
 * fix(playground): sort split imports and read internal from internal.ts
 
@@ -1080,7 +1040,6 @@ The codemod that moved `internal` to `_generated/internal` left two import block
 the playground smoke test still looked for `InternalApiTypes` inside `api.ts`.
 
 Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_019eqAUAYWECEXnGUUr8A1Fr
 
 * fix(cli): keep a skipped codegen run from clearing the architecture baseline
 
@@ -1089,7 +1048,6 @@ module removed" and recorded an empty baseline. The diff now runs only when code
 update the scheduler skill's `fnRef` rule for nested paths and correct an advisor comment.
 
 Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_019eqAUAYWECEXnGUUr8A1Fr
 
 ### Features
 
@@ -1289,7 +1247,6 @@ Claude-Session: https://claude.ai/code/session_019eqAUAYWECEXnGUUr8A1Fr
 `ack`.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * fix(workflow): end a decline wait before the step's timeout
 
@@ -1309,7 +1266,6 @@ On the real Workflows engine, with a 6s step timeout and eight declines, the
 unfixed wait dispatched from attempt 1 after attempt 2 had begun.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * security(queue,scheduler): authenticate a re-enqueued copy's claimed id
 
@@ -1352,7 +1308,6 @@ delivered as-is under the broker's id.
 `requeue: { queue, secret }`, and QueueJob drops `requeuedFrom`.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * fix(workflow): bound a rollback's decline wait by its own timeout
 
@@ -1380,7 +1335,6 @@ workflow docs now say the bound charges an attempt there that the host would
 not have ended.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * fix(workflow): give a decline back when a late pause overran its bound
 
@@ -1393,7 +1347,6 @@ The Node workflow note said rollbackConfig is ignored; the adapter ignores its r
 @lunora/workflow reads rollbackConfig.timeout to end a rollback's decline wait.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * fix(workflow): end a decline wait only on a real overrun, not timer jitter
 
@@ -1404,7 +1357,6 @@ early. It now gives the decline back only when the pause actually ran past the c
 or the deadline.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 ### Bug Fixes
 
@@ -1447,7 +1399,6 @@ children re-spawns them under the new child ids (the old children still run
 and finish, but the parent now joins the new ones).
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * fix(queue,workflow): stop dispatch declines spending retry budgets
 
@@ -1485,7 +1436,6 @@ from @lunora/dispatch as DISPATCH_CLAIM_CEILING_MS (pinned equal to
 The guarantee stays at-least-once in both: a decline is never treated as done.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * docs(platform): state the dispatch gap in the Node queues rating
 
@@ -1497,7 +1447,6 @@ same gap for ctx.run; the two now agree. The platform-node docs table is
 updated in step (lint:node-capabilities-docs).
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * docs(queue,workflow): document dispatch declines and the dedup window
 
@@ -1516,7 +1465,6 @@ page documents the workflow-scoped id format, and the queue page notes that
 reconcile now keeps an existing consumer's tuning in step with defineQueue.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * chore(api): accept the dispatch and workflow surface changes
 
@@ -1524,7 +1472,6 @@ Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 createRunStep's deps take dedupNamespace in place of instanceId.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * fix(config): retune queue consumers in place and report them apart
 
@@ -1545,7 +1492,6 @@ The five tuning `if` blocks become a CONSUMER_TUNING_KEYS table, which also
 lets QueueConsumerEntry declare its keys instead of an index signature.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * fix(dispatch): recognise claim declines by a shard-set header
 
@@ -1583,7 +1529,6 @@ makes no dispatch), and the workflow one installs its origin routing once at
 module scope.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * docs(queue): state what reconcile leaves alone and what a decline costs
 
@@ -1594,7 +1539,6 @@ minutes even when the action behind it finishes seconds later, since the
 consumer cannot see it finish.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * chore(api): accept the decline policy and reconcile surface changes
 
@@ -1604,7 +1548,6 @@ ReconcileBindingsResult gains `updated`; QueueConsumerOptions gains
 `maxRetries`.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 ### Bug Fixes
 
@@ -1773,7 +1716,6 @@ longer removed, and the first reconcile of an existing config rewrites the file
 to add the ownership marker.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(runtime): test the cron surface for emptiness, not presence
 
@@ -1790,7 +1732,6 @@ generated shape (`cronJobs: {}`); the existing coverage passed only because
 hand-built option objects omit the key entirely.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(scheduler): name the env var the DO really dispatches from
 
@@ -1810,7 +1751,6 @@ place: it is live for the Queues-backed `httpDispatcher`, and removing it from
 the shared options type reaches codegen's emitter and committed generated output.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(config): record cron ownership in the manifest
 
@@ -1843,7 +1783,6 @@ Each file's own indentation and line endings are matched, so a CRLF config no lo
 and two suites over one implementation only diverge.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(scheduler): refuse an invalid schedule id
 
@@ -1861,7 +1800,6 @@ instant guards. Id resolution and the duplicate check move behind one `resolveId
 a branch cheaper in `handleSchedule` than the pair it replaces.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(config): clear only the crons key, not the whole lunora manifest
 
@@ -1881,7 +1819,6 @@ sibling key survives, `crons` is still cleared, and the user's hand-written
 trigger is still left alone. 13 config cron tests pass.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(config): never let a manifest problem cost the cron write
 
@@ -1912,7 +1849,6 @@ crons; with the fix the generated cron lands, the hand-written one is preserved,
 and the foreign `lunora` value is untouched. 666 config tests pass.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(config): say so when the cron ownership record is unusable
 
@@ -1935,7 +1871,6 @@ Also moves the `kept N hand-written cron trigger(s)` line here as
 byte-identical copies of it.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(vite): print the kept-cron line only when it is news
 
@@ -1955,7 +1890,6 @@ becomes a default one.
 warnings.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * chore(blog): commit the cron ownership record
 
@@ -1966,7 +1900,6 @@ dirty working tree for anyone who runs the example. Committed the same way
 no-op. It is the only workspace project with a hand-written `lunora/crons.ts`.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(scheduler): drop the originUrl nobody reads
 
@@ -1993,7 +1926,6 @@ longer accept `originUrl`, and `.scheduler(...)` no longer accepts `origin`. Set
 thing that worked.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(vite,errors): unbreak the postinstall gate and catalog the new code
 
@@ -2035,7 +1967,6 @@ now answer a realistic `{ result: encodeWire(value) }` envelope, plus a bigint/b
 round-trip in both directions.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(runtime): decode a scheduled workflow's args before create({ params })
 
@@ -2059,7 +1990,6 @@ float range and asserts what `create()` receives; it fails against the un-decode
 version and passes with it.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(runtime): bracket the httpAction scheduler on the same wire as the shard
 
@@ -2110,7 +2040,6 @@ docblock came to be wrong without anyone noticing. One canonical note now lives
 at the dispatch runner's encode; the rest point at it.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(workflow): decode a scheduled workflow's params where the handler reads them
 
@@ -2130,7 +2059,6 @@ wire form — decoding there is what breaks creation — and the workflow test
 asserts the handler receives the decoded values; it fails against the raw payload.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 ### Bug Fixes
 
@@ -2194,7 +2122,6 @@ URL now require `--yes`, as does `lunora seed --reset` off a TTY.
 use `--update-schema-baseline` for that.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(protocol): close the wire-codec divergences the fixture never asserted
 
@@ -2247,7 +2174,6 @@ every port already rejected them — so the reference now agrees with the ports
 instead of eight languages reproducing the accident.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(sql-store): store a global bigint in an order-preserving key
 
@@ -2300,7 +2226,6 @@ need `ALTER TABLE <t> CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin`
 to pick up the collation fix.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(agent): bound what a delegated run, a voice session and a retry can spend
 
@@ -2360,7 +2285,6 @@ get two registrations rather than the first unsubscribe silently killing the
 second.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(auth): key the rate limiter on a header the client cannot write
 
@@ -2415,7 +2339,6 @@ subscribe with `SHAPE_MEMORY_TABLE`, and a read of a memory table marks its
 subscription un-resumable. Both were previously silent wrong answers.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(cli): keep the provisioned config in scope for the artifacts built from it
 
@@ -2472,7 +2395,6 @@ documented as making the studio "read-only" now say they hide controls, which is
 all they ever did.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * ci: auto-review pull requests stacked on the audit branch
 
@@ -2484,7 +2406,6 @@ audit fixes ship as one pull request per subsystem stacked on
 branch has to be on the list.
 
 Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix: close the review findings on rounds 5-6
 
@@ -2553,7 +2474,6 @@ bounded anything at runtime and now reads as unbounded to the
 schema fragment and enforces the length.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_019dhrsvdiJJuDAMjmiKVrae
 
 * test(client): type the dead-jobs fetch mock's request input
 
@@ -2562,7 +2482,6 @@ case and called `.includes` on the rest, which fails `tsc` on the `Request`
 member. Only a URL string can be substring-matched for the cursor.
 
 Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * ci: list every audit chain branch as a CodeRabbit base
 
@@ -2571,7 +2490,6 @@ reviewer sees one bounded diff; CodeRabbit auto-reviews only the bases on
 this list.
 
 Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * ci: run the lint, test and scan workflows for PRs based on fix branches
 
@@ -2582,7 +2500,6 @@ release branches, so every PR in the chain was green with nothing but the
 metadata checks. A `fix/**` base pattern runs the real gates for them.
 
 Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * ci: run an app's codegen before its tests
 
@@ -2593,12 +2510,10 @@ its tests failed on a missing module while passing locally, where the directory
 already existed.
 
 Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * ci: match any audit-chain branch as a CodeRabbit base
 
 Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 ### Bug Fixes
 
@@ -3217,7 +3132,6 @@ its types rather than importing them — the published `@lunora/runtime` carries
 `@lunora/workflow` dependency, as its source comments already promised.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01AWDgSnuBJaeQHfEitB2zeL
 
 * fix: satisfy eslint and the template matrix after the packem gate
 
@@ -3243,7 +3157,6 @@ A required peer matches the other seven packages here and keeps the type
 resolvable for consumers.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01AWDgSnuBJaeQHfEitB2zeL
 
 ### Build System
 
@@ -3320,7 +3233,6 @@ passes the queue message's native id as the second argument.
 by packem, matching @lunora/queue; it is not a published runtime dep.
 
 Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01P2mHUwAGcpzDrv4ZNd8MLG
 
 * fix(scheduler): make the queue job deadline configurable
 
@@ -3340,7 +3252,6 @@ whole queue() invocation, which is what this dispatcher did before
 with no deadline at all.
 
 Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01P2mHUwAGcpzDrv4ZNd8MLG
 
 * test(scheduler): assert the job deadline, not its mechanism
 
@@ -3357,7 +3268,6 @@ clock. The 5-minute default is a constant, and proving it fires would
 mean driving the runner's clock from here again.
 
 Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01P2mHUwAGcpzDrv4ZNd8MLG
 
 ### Bug Fixes
 

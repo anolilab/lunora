@@ -1409,7 +1409,6 @@ shard's registry (read through a getter), and a shape subscription falls
 back to the top-level `shardKey` when the shape carries none.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * test(e2e): assert sharded rows live in their channel's shard
 
@@ -1427,7 +1426,6 @@ With `resolveShard` rewritten to always return `__root__`, the three
 shard-isolation tests now fail; the previous spec passed in full.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * fix(client): close a shard socket once nothing uses it
 
@@ -1458,7 +1456,6 @@ a `close` event delivered synchronously trips the identity guard instead of
 arming a reconnect for a connection being retired.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * fix(db): let custom mutators follow a collection's scope
 
@@ -1504,7 +1501,6 @@ write to the scoped value's shard instead of `__root__`.
   collection requires it.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * fix(db): settle writes on a shard a scoped collection leaves
 
@@ -1521,7 +1517,6 @@ through the same in-place rewind an identity switch uses. A re-scope to the
 same shard keeps it attached, and so does any other collection on the shard.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * fix(client): keep a durable cancel when its resend fails
 
@@ -1532,7 +1527,6 @@ producing on the server. A failed durable cancel now goes back on the queue
 for the next reconnect; a plain unsubscribe still needs no retry.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * fix(db): detach checkpoints when a collection's sync stops
 
@@ -1550,7 +1544,6 @@ Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
   replay to its row's shard.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * test(e2e): read and write chat messages in the channel's shard
 
@@ -1562,7 +1555,6 @@ rows never rendered and the replayed rows were never found. Both specs now
 pass `shardKey: channelId`.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 ### Bug Fixes
 
@@ -1598,7 +1590,6 @@ instead of a bare string, and `MutationCallOptions.replayIdentity` is replaced
 by `replayCredential`, which takes the credential from that verdict.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * fix(db): park a credential-refused outbox write until the token changes
 
@@ -1637,7 +1628,6 @@ refusal there is final: it now reaches `onWriteRejected` as a coded
 the raw client error.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 ### Bug Fixes
 
@@ -1714,7 +1704,6 @@ cookie session now signs the client out (`onIdentityChange` fires if a user was
 known), and `ServerMessage` gains `ServerIdentityMessage`.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * fix(client): adopt a 401 sign-out and keep the auth gate recoverable
 
@@ -1730,7 +1719,6 @@ Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
   keeps a disagreeing resolver from looping.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * fix(runtime): add custom CORS headers to the client's own, not replace them
 
@@ -1746,7 +1734,6 @@ client sends unprompted.
 header from the preflight allowlist.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * security(client): name the queuing user on every cookie-session replay
 
@@ -1773,7 +1760,6 @@ Also:
   (`shared/session-change.ts`) and re-resolves the session when it fires.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * feat(auth): tell the Lunora client about every cookie sign-in and sign-out
 
@@ -1800,7 +1786,6 @@ The authentication docs describe the automatic path and the id-equality
 requirement between `resolveIdentity` and better-auth's `user.id`.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * fix(errors): register IDENTITY_MISMATCH in the error catalog
 
@@ -1813,7 +1798,6 @@ message carries no backend detail, so the code is not `internal`. The errors
 reference is regenerated.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * test(solid): give the Solid 2 auth fake an onIdentityChange
 
@@ -1824,7 +1808,6 @@ died in the store's constructor, which halted Solid 2's reactive system. The
 double gets the method, as the other adapters' fakes already have.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * fix(auth-ui): run onSessionChange once the Lunora clients know the new session
 
@@ -1844,7 +1827,6 @@ re-resolve the session, asynchronously, rather than synchronously inside the flo
 `notifyLunoraSessionChange()` returns `Promise<void>`.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * test(auth): await notifyLunoraSessionChange in its listener test
 
@@ -1854,7 +1836,6 @@ client to re-resolve the session. The listener test left it floating, which
 assertion wait for the listeners rather than rely on them being synchronous.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 ### security
 
@@ -2154,8 +2135,6 @@ ignores it behaves exactly as before; one that owns replay should invoke it on a
 permanent rejection or optimistic values outlive rejected writes.
 
 
-Claude-Session: https://claude.ai/code/session_012fk2r14izBDQteWpxDZ2jz
-
 Co-authored-by: Claude Opus 5 <noreply@anthropic.com>
 
 ### Bug Fixes
@@ -2359,7 +2338,6 @@ Co-authored-by: Claude Opus 5 <noreply@anthropic.com>
 dropped on the next drain instead of replayed.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(db): report the reserved outbox handler's drop instead of swallowing it
 
@@ -2383,7 +2361,6 @@ registry, but a switch rewinds each registry in place precisely so captures stay
 valid. The real replacement case is a client teardown.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * docs(container): cite the platform ceiling the readiness budget sits on
 
@@ -2399,7 +2376,6 @@ Records the source at the constant so the number is not re-derived by assumption
 and the wait is not moved back inside the gate.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(db): hold a replayed write when no identity is established yet
 
@@ -2436,7 +2412,6 @@ metadata. A write queued by an older build carries no stamp and is held rather
 than replayed under an unverified identity.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(container): clear the readiness gate when a run stops
 
@@ -2452,7 +2427,6 @@ each build a gate and each arm a schedule stamped with the same generation,
 which is the race the single-flight was added to close.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 ### Bug Fixes
 
@@ -3112,7 +3086,6 @@ its types rather than importing them — the published `@lunora/runtime` carries
 `@lunora/workflow` dependency, as its source comments already promised.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01AWDgSnuBJaeQHfEitB2zeL
 
 * fix: satisfy eslint and the template matrix after the packem gate
 
@@ -3138,7 +3111,6 @@ A required peer matches the other seven packages here and keeps the type
 resolvable for consumers.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01AWDgSnuBJaeQHfEitB2zeL
 
 ### Build System
 

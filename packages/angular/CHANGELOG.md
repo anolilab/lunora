@@ -230,12 +230,10 @@
 not reactive proxies; mutating them in place no longer triggers updates.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01TzYLd1V9AaVcVwmJaonqgh
 
 * docs: describe the page key cache without its history
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01TzYLd1V9AaVcVwmJaonqgh
 
 * fix(solid): skip stream args tracking during SSR
 
@@ -1220,7 +1218,6 @@ type the preloaded value as possibly `undefined`. Guard before reading a field
 (`if (!data) return <Loading />`, `data?.field`, `$store ?? []`).
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * test(react): drop casts that widened a preloaded value by hand
 
@@ -1229,7 +1226,6 @@ value to `T | undefined` to get around the old `T` return type. The adapters ret
 now, so the casts are redundant and trip `no-unnecessary-type-assertion`.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 ### Bug Fixes
 
@@ -1317,7 +1313,6 @@ cookie session now signs the client out (`onIdentityChange` fires if a user was
 known), and `ServerMessage` gains `ServerIdentityMessage`.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * fix(client): adopt a 401 sign-out and keep the auth gate recoverable
 
@@ -1333,7 +1328,6 @@ Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
   keeps a disagreeing resolver from looping.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * fix(runtime): add custom CORS headers to the client's own, not replace them
 
@@ -1349,7 +1343,6 @@ client sends unprompted.
 header from the preflight allowlist.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * security(client): name the queuing user on every cookie-session replay
 
@@ -1376,7 +1369,6 @@ Also:
   (`shared/session-change.ts`) and re-resolves the session when it fires.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * feat(auth): tell the Lunora client about every cookie sign-in and sign-out
 
@@ -1403,7 +1395,6 @@ The authentication docs describe the automatic path and the id-equality
 requirement between `resolveIdentity` and better-auth's `user.id`.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * fix(errors): register IDENTITY_MISMATCH in the error catalog
 
@@ -1416,7 +1407,6 @@ message carries no backend detail, so the code is not `internal`. The errors
 reference is regenerated.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * test(solid): give the Solid 2 auth fake an onIdentityChange
 
@@ -1427,7 +1417,6 @@ died in the store's constructor, which halted Solid 2's reactive system. The
 double gets the method, as the other adapters' fakes already have.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * fix(auth-ui): run onSessionChange once the Lunora clients know the new session
 
@@ -1447,7 +1436,6 @@ re-resolve the session, asynchronously, rather than synchronously inside the flo
 `notifyLunoraSessionChange()` returns `Promise<void>`.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 * test(auth): await notifyLunoraSessionChange in its listener test
 
@@ -1457,7 +1445,6 @@ client to re-resolve the session. The listener test left it floating, which
 assertion wait for the listeners rather than rely on them being synchronous.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01SSVXdbku6XCtuRVMMEDqrE
 
 ### security
 
@@ -1603,8 +1590,6 @@ that resolves an identity caches no reads and replays no queued writes until a
 `/get-session` actually answers — previously only while one was in flight.
 
 
-Claude-Session: https://claude.ai/code/session_012fk2r14izBDQteWpxDZ2jz
-
 Co-authored-by: Claude Opus 5 <noreply@anthropic.com>
 
 ### security
@@ -1670,7 +1655,6 @@ actually holding the thread: two writers on one `seq` counter. Threads now recor
 thread's real holder, bounded by its own DEQUEUE_TIMEOUT.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_012fk2r14izBDQteWpxDZ2jz
 
 * test(agent): pin that the thread error column admits null
 
@@ -1683,7 +1667,6 @@ and no assertion read it.
 Asserting the column's own parser closes that: `null` in, `null` out.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_012fk2r14izBDQteWpxDZ2jz
 
 ### Bug Fixes
 
@@ -1706,7 +1689,6 @@ round trip; a client with no identity resolved caches no reads while that
 request is outstanding.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_012fk2r14izBDQteWpxDZ2jz
 
 * fix(client): break the probe-drain re-flush loop
 
@@ -1739,7 +1721,6 @@ reconnect, and the cross-user replay, read-cache and socket gates still refuse a
 `null` fingerprint while a resolve is in flight.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_012fk2r14izBDQteWpxDZ2jz
 
 * test(react): pin the auth gates to the resolved contract
 
@@ -1765,7 +1746,6 @@ Each of the first two fails if the store's first resolve short-circuits on a nul
 token again, which is the regression they exist to catch.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_012fk2r14izBDQteWpxDZ2jz
 
 * test(client): pin the remaining adapter gates to the resolved contract
 
@@ -1784,7 +1764,6 @@ together when its first resolve stopped short-circuiting on a null token.
 Vue needed no change; its equivalent case already awaited the resolve.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_012fk2r14izBDQteWpxDZ2jz
 
 ### security
 
@@ -2061,7 +2040,6 @@ Claude-Session: https://claude.ai/code/session_012fk2r14izBDQteWpxDZ2jz
 Angular, Solid and Vue, gained a required `error` member.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * chore(api): accept the onError and error members on the adapter primitives
 
@@ -2069,7 +2047,6 @@ Presence, agent and agent-chat in the Solid, Svelte and Vue ports gain the error
 channel React already exposed. Additive only.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(config,runtime): repair alpha's typecheck, lint and tests after the audit merges
 
@@ -2101,7 +2078,6 @@ condition containing `OR` cannot bind looser than the `AND` joining them, and
 `@lunora/runtime` is a cross-package consumer whose suite the change never ran.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * fix(angular,vue,solid): keep a reactive skip skipped on SSR, and correct the error docs
 
@@ -2127,12 +2103,10 @@ The new SSR test was proved to discriminate: reverting the one-line fallback mak
 it fail, restoring it makes it pass.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * style(angular): flatten the SSR skip-test call to satisfy consistent-list-newline
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 * chore(api,do): accept the two InferredBindings members and defuse the fixture token
 
@@ -2145,7 +2119,6 @@ fixture, with the scanner's own trailing allow marker — it has to sit ON the
 flagged line, not above it.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 ### Bug Fixes
 
@@ -2198,8 +2171,6 @@ wiring, the `error`/`interrupted` frames, `onclose`/`onerror`, teardown-while-mi
 `startCall`, `sendText` on a closed socket and `toggleMute` before a call are asserted in all five
 ports — 31 voice tests to 91.
 
-
-Claude-Session: https://claude.ai/code/session_01VUuYamsU1YLmAQhtut9PLZ
 
 Co-authored-by: Claude Opus 5 (1M context) <noreply@anthropic.com>
 
@@ -2876,7 +2847,6 @@ its types rather than importing them — the published `@lunora/runtime` carries
 `@lunora/workflow` dependency, as its source comments already promised.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01AWDgSnuBJaeQHfEitB2zeL
 
 * fix: satisfy eslint and the template matrix after the packem gate
 
@@ -2902,7 +2872,6 @@ A required peer matches the other seven packages here and keeps the type
 resolvable for consumers.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01AWDgSnuBJaeQHfEitB2zeL
 
 ### Build System
 
