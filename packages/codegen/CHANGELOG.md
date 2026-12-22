@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.501](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.500...@lunora/codegen@1.0.0-alpha.501) (2026-12-22)
+
+- fix(codegen): stop dropping declarations and settings without a word (#2106)
+
 ## @lunora/codegen [1.0.0-alpha.500](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.499...@lunora/codegen@1.0.0-alpha.500) (2026-12-22)
 
 - fix(codegen): expand tuple return types over module-local types (#2119)
