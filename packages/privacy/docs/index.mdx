@@ -182,7 +182,7 @@ ports.
 **Type:** `(id: string, spec: DatasetSpec) => Dataset`
 
 Declares the personal data of one module. `spec` takes `legalBasis`, `origin`,
-`purpose`, `tables` and the optional `files`, `phase`, `placement` and `recipients`.
+`purpose`, `tables` and the optional `files`, `phase` and `recipients`.
 
 ### `DatasetSpec`
 
@@ -190,6 +190,9 @@ Declares the personal data of one module. `spec` takes `legalBasis`, `origin`,
 
 The options for `defineDataset`. Each entry in `tables` is a `TableSpec`. An entry
 with `omit` leaves those columns out of the export.
+
+`origin` applies to the whole dataset, and the export manifest reads it to decide which
+articles the data falls under. Put data of a different origin in its own dataset.
 
 ### `retain`
 

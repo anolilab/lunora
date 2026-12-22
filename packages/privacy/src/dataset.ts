@@ -12,9 +12,6 @@ import type { RetainDirective } from "./rules";
 /** When a dataset is handled. Erasure runs `quiesce` first, so nothing writes behind it. */
 type DatasetPhase = "quiesce" | "erase" | "tombstone";
 
-/** Which shard holds the subject's rows. */
-type DatasetPlacement = "subject" | "root" | "global";
-
 /** What erasure does to one table. */
 type TableErasure = "delete" | "anonymise" | RetainDirective;
 
@@ -24,8 +21,6 @@ interface TableSpec {
     readonly erase?: TableErasure;
     /** Columns left out of the export, such as internal bookkeeping. */
     readonly omit?: ReadonlyArray<string>;
-    /** Overrides the dataset's origin for this table. */
-    readonly origin?: DataOrigin;
 }
 
 /** The description a module writes for its dataset. */
@@ -38,7 +33,6 @@ interface DatasetSpec {
     readonly legalBasis: LegalBasis;
     readonly origin: DataOrigin;
     readonly phase?: DatasetPhase;
-    readonly placement?: DatasetPlacement;
     readonly purpose: string;
     readonly recipients?: ReadonlyArray<string>;
     readonly tables: Readonly<Record<string, TableSpec>>;
@@ -48,7 +42,6 @@ interface DatasetSpec {
 interface Dataset extends DatasetSpec {
     readonly id: string;
     readonly phase: DatasetPhase;
-    readonly placement: DatasetPlacement;
     readonly recipients: ReadonlyArray<string>;
     /** The tables this dataset covers, by bare name. */
     readonly tableNames: ReadonlyArray<string>;
@@ -81,7 +74,6 @@ const defineDataset = (id: string, spec: DatasetSpec): Dataset => {
         ...spec,
         id,
         phase: spec.phase ?? "erase",
-        placement: spec.placement ?? "subject",
         recipients: spec.recipients ?? [],
         tableNames,
     };
@@ -142,7 +134,6 @@ const retainedTables = (dataset: Dataset): ReadonlyArray<RetainedTable> =>
 export {
     type Dataset,
     type DatasetPhase,
-    type DatasetPlacement,
     type DatasetSpec,
     defineDataset,
     erasureOrder,

@@ -12,7 +12,7 @@ export type { DataOrigin, LegalBasis } from "./articles";
  */
 export type { AuthTableNames } from "./builtins";
 export { actionCacheDataset, authDataset, documentHistoryDataset, storageObjectsDataset } from "./builtins";
-export type { Dataset, DatasetPhase, DatasetPlacement, DatasetSpec, TableErasure, TableSpec } from "./dataset";
+export type { Dataset, DatasetPhase, DatasetSpec, TableErasure, TableSpec } from "./dataset";
 export { defineDataset } from "./dataset";
 export type {
     ErasureOptions,

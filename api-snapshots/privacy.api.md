@@ -63,7 +63,6 @@ interface DataPort {
 interface Dataset extends DatasetSpec {
     readonly id: string;
     readonly phase: DatasetPhase;
-    readonly placement: DatasetPlacement;
     readonly recipients: ReadonlyArray<string>;
     readonly tableNames: ReadonlyArray<string>;
 }
@@ -73,12 +72,6 @@ interface Dataset extends DatasetSpec {
 
 ```ts
 type DatasetPhase = "quiesce" | "erase" | "tombstone";
-```
-
-### `DatasetPlacement` (type)
-
-```ts
-type DatasetPlacement = "subject" | "root" | "global";
 ```
 
 ### `DatasetSpec` (interface)
@@ -91,7 +84,6 @@ interface DatasetSpec {
     readonly legalBasis: LegalBasis;
     readonly origin: DataOrigin;
     readonly phase?: DatasetPhase;
-    readonly placement?: DatasetPlacement;
     readonly purpose: string;
     readonly recipients?: ReadonlyArray<string>;
     readonly tables: Readonly<Record<string, TableSpec>>;
@@ -412,7 +404,6 @@ type TableErasure = "delete" | "anonymise" | RetainDirective;
 interface TableSpec {
     readonly erase?: TableErasure;
     readonly omit?: ReadonlyArray<string>;
-    readonly origin?: DataOrigin;
 }
 ```
 

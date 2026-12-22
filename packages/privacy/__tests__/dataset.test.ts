@@ -22,10 +22,10 @@ const codeOf = (run: () => unknown): string => {
 };
 
 describe(defineDataset, () => {
-    it("fills the defaults: erase phase, subject placement, no recipients", () => {
+    it("fills the defaults: erase phase, no recipients", () => {
         const dataset = defineDataset("tasks", base);
 
-        expect(dataset).toMatchObject({ id: "tasks", phase: "erase", placement: "subject", recipients: [] });
+        expect(dataset).toMatchObject({ id: "tasks", phase: "erase", recipients: [] });
         expect(dataset.tableNames).toStrictEqual(["goals", "tasks"]);
     });
 
