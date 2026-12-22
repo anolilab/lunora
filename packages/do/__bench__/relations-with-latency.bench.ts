@@ -1,4 +1,4 @@
-import type { DatabaseWriterLike, SchemaLike } from "@lunora/shard-engine";
+import type { DatabaseWriterLike, SchemaLike, TableDefinitionLike } from "@lunora/shard-engine";
 import { createShardCtxDb as createShardContextDatabase, runShardMigrations } from "@lunora/shard-engine";
 import { beforeAll, describe, test } from "vitest";
 
@@ -23,25 +23,38 @@ const PEOPLE = 10;
 /** Virtual latency of one global read. Sized so the round trips, not the SQLite work, dominate the iteration. */
 const ROUND_TRIP_TICKS = 1000;
 
-const targets = ["authors", "editors", "reviewers", "owners"] as const;
-const relationOf = { authors: "author", editors: "editor", owners: "owner", reviewers: "reviewer" } as const;
-const fieldOf = { authors: "authorId", editors: "editorId", owners: "ownerId", reviewers: "reviewerId" } as const;
+const targets = ["authors", "editors", "owners", "reviewers"] as const;
 
-const person = { indexes: [], shape: { name: { kind: "string" } } };
+const person: TableDefinitionLike = { indexes: [], shape: { name: { kind: "string" } } };
+const globalPerson: TableDefinitionLike = { ...person, shardMode: { kind: "global" } };
 
 const localSchema: SchemaLike = {
     tables: {
+        authors: globalPerson,
+        editors: globalPerson,
         messages: {
             indexes: [],
-            relationMap: Object.fromEntries(targets.map((table) => [relationOf[table], { field: fieldOf[table], kind: "one", references: "_id", table }])),
-            shape: { body: { kind: "string" }, ...Object.fromEntries(targets.map((table) => [fieldOf[table], { kind: "string" }])) },
+            relationMap: {
+                author: { field: "authorId", kind: "one", references: "_id", table: "authors" },
+                editor: { field: "editorId", kind: "one", references: "_id", table: "editors" },
+                owner: { field: "ownerId", kind: "one", references: "_id", table: "owners" },
+                reviewer: { field: "reviewerId", kind: "one", references: "_id", table: "reviewers" },
+            },
+            shape: {
+                authorId: { kind: "string" },
+                body: { kind: "string" },
+                editorId: { kind: "string" },
+                ownerId: { kind: "string" },
+                reviewerId: { kind: "string" },
+            },
         },
-        ...Object.fromEntries(targets.map((table) => [table, { ...person, shardMode: { kind: "global" } }])),
+        owners: globalPerson,
+        reviewers: globalPerson,
     },
-} as never;
+};
 
 /** The same people tables, as the backing store of the global writer sees them. */
-const remoteSchema: SchemaLike = { tables: Object.fromEntries(targets.map((table) => [table, person])) };
+const remoteSchema: SchemaLike = { tables: { authors: person, editors: person, owners: person, reviewers: person } };
 
 const clock = createLatencyClock();
 
@@ -81,10 +94,16 @@ beforeAll(async () => {
     }
 
     for (let message = 0; message < MESSAGE_COUNT; message += 1) {
-        const ids = Object.fromEntries(targets.map((table) => [fieldOf[table], `${table}-${String(message % PEOPLE)}`]));
+        const who = String(message % PEOPLE);
 
         // eslint-disable-next-line no-await-in-loop -- sequential seed writes into the same DB
-        await writer.insert("messages", { body: `msg ${String(message)}`, ...ids });
+        await writer.insert("messages", {
+            authorId: `authors-${who}`,
+            body: `msg ${String(message)}`,
+            editorId: `editors-${who}`,
+            ownerId: `owners-${who}`,
+            reviewerId: `reviewers-${who}`,
+        });
     }
 });
 
