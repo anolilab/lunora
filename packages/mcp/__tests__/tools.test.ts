@@ -1119,6 +1119,120 @@ describe("write confirmation handshake", () => {
     });
 });
 
+describe("wire-tagged run-tool arguments", () => {
+    const bigintTag = (digits: string): string[] => ["$lunora.wire$", "bigint", digits];
+    const BYTES_TAG = ["$lunora.wire$", "bytes", "AQID"];
+
+    it("decodes a bigint at the top level of args", async () => {
+        expect.assertions(1);
+
+        const mock = mockClient();
+
+        await callTool(mock.asClient, "lunora_run_query", { args: { limit: bigintTag("9007199254740993") }, functionPath: "messages:list" });
+
+        expect(mock.query).toHaveBeenCalledWith({ __lunoraRef: "messages:list" }, { limit: 9_007_199_254_740_993n }, { shardKey: undefined });
+    });
+
+    it("decodes a bigint nested in objects and arrays, and in a JSON-stringified args", async () => {
+        expect.assertions(2);
+
+        const mock = mockClient();
+        const args = { filter: { amounts: [bigintTag("1"), bigintTag("-2")] } };
+        const decoded = { filter: { amounts: [1n, -2n] } };
+
+        await callTool(mock.asClient, "lunora_run_query", { args, functionPath: "messages:list" });
+        await callTool(mock.asClient, "lunora_run_query", { args: JSON.stringify(args), functionPath: "messages:list" });
+
+        expect(mock.query).toHaveBeenNthCalledWith(1, { __lunoraRef: "messages:list" }, decoded, { shardKey: undefined });
+        expect(mock.query).toHaveBeenNthCalledWith(2, { __lunoraRef: "messages:list" }, decoded, { shardKey: undefined });
+    });
+
+    it("decodes bytes", async () => {
+        expect.assertions(1);
+
+        const mock = mockClient();
+
+        await callTool(mock.asClient, "lunora_run_query", { args: { cursor: BYTES_TAG }, functionPath: "messages:list" });
+
+        expect(mock.query).toHaveBeenCalledWith({ __lunoraRef: "messages:list" }, { cursor: new Uint8Array([1, 2, 3]) }, { shardKey: undefined });
+    });
+
+    it("refuses a malformed tag, naming args, before a proposal exists or the person is asked", async () => {
+        expect.assertions(5);
+
+        const mock = mockClient();
+        const approve = vi.fn<() => Promise<"accept">>(async () => "accept");
+        const args = { text: bigintTag("not-a-number") };
+        const results = await Promise.all([
+            callTool(mock.asClient, "lunora_run_query", { args, functionPath: "messages:list" }),
+            callTool(mock.asClient, "lunora_run_mutation", { args, functionPath: "messages:send" }, { allowWrites: true }),
+            callTool(mock.asClient, "lunora_run_action", { args, functionPath: "sync:stripe" }, { allowWrites: true }),
+            callTool(mock.asClient, "lunora_run_mutation", { args, functionPath: "messages:send" }, { allowWrites: true, approve }),
+        ]);
+
+        expect(results.map((result) => result.isError)).toStrictEqual([true, true, true, true]);
+        expect(results.every((result) => result.content[0]!.text.includes("BAD_REQUEST") && result.content[0]!.text.includes("args"))).toBe(true);
+        expect(results.some((result) => result.content[0]!.text.includes("actionDigest"))).toBe(false);
+        expect(approve).not.toHaveBeenCalled();
+        expect([mock.query, mock.mutation, mock.action].every((call) => call.mock.calls.length === 0)).toBe(true);
+    });
+
+    it("forwards plain JSON arguments unchanged, including strings that only look like a carrier", async () => {
+        expect.assertions(1);
+
+        const mock = mockClient();
+        const args = {
+            base64: "AQID",
+            digits: "42",
+            list: [1, "bigint", null, ["x", "$lunora.wire$"]],
+            nested: { empty: {}, flag: false, none: null },
+            tag: "$lunora.wire$",
+        };
+
+        await callTool(mock.asClient, "lunora_run_query", { args, functionPath: "messages:list" });
+
+        expect(mock.query.mock.calls[0]?.[1]).toStrictEqual(args);
+    });
+
+    it("proposes the args as sent, then runs their decoded form under that digest", async () => {
+        expect.assertions(4);
+
+        const mock = mockClient();
+        const input = { args: { roomId: bigintTag("42"), text: BYTES_TAG }, functionPath: "messages:send" };
+        const { actionDigest, proposedAction } = await propose(mock.asClient, "lunora_run_mutation", input);
+
+        expect(proposedAction.args).toStrictEqual(input.args);
+
+        const edited = await callTool(
+            mock.asClient,
+            "lunora_run_mutation",
+            { ...input, actionDigest, args: { ...input.args, roomId: bigintTag("43") }, confirmed: true },
+            { allowWrites: true },
+        );
+
+        expect(edited.isError).toBe(true);
+
+        await callTool(mock.asClient, "lunora_run_mutation", { ...input, actionDigest, confirmed: true }, { allowWrites: true });
+
+        expect(mock.mutation).toHaveBeenCalledTimes(1);
+        expect(mock.mutation).toHaveBeenCalledWith(
+            { __lunoraRef: "messages:send" },
+            { roomId: 42n, text: new Uint8Array([1, 2, 3]) },
+            { onlineOnly: true, shardKey: undefined },
+        );
+    });
+
+    it("runs a confirmed action with the decoded args", async () => {
+        expect.assertions(1);
+
+        const mock = mockClient();
+
+        await proposeAndConfirm(mock.asClient, "lunora_run_action", { args: { amount: bigintTag("5") }, functionPath: "sync:stripe" });
+
+        expect(mock.action).toHaveBeenCalledWith({ __lunoraRef: "sync:stripe" }, { amount: 5n }, { shardKey: undefined });
+    });
+});
+
 describe("write confirmation with a v.sensitive argument", () => {
     /** A mutation whose `value` argument is secret; the name is innocuous on purpose. */
     const VAULT_FUNCTION: FunctionDescriptor = {
@@ -1161,6 +1275,29 @@ describe("write confirmation with a v.sensitive argument", () => {
 
         expect(mock.mutation).toHaveBeenCalledWith({ __lunoraRef: "vault:store", sensitive: true }, input.args, { onlineOnly: true, shardKey: undefined });
         expect(mock.mutation.mock.calls[0]?.[1]).toStrictEqual({ label: "primary", value: SECRET });
+    });
+
+    it("masks a wire-tagged sensitive value in the proposal and sends it decoded", async () => {
+        expect.assertions(3);
+
+        const mock = mockClient();
+
+        mock.listFunctions.mockResolvedValue([...MOCK_FUNCTIONS, VAULT_FUNCTION]);
+
+        const tagged = { args: { label: "primary", value: ["$lunora.wire$", "bigint", "8675309"] }, functionPath: "vault:store" };
+        const proposal = await callTool(mock.asClient, "lunora_run_mutation", tagged, { allowWrites: true });
+        const { actionDigest, proposedAction } = parseResult(proposal) as ActionRequired;
+
+        expect(proposedAction.args).toStrictEqual({ label: "primary", value: "«sensitive»" });
+        expect(proposal.content[0]!.text).not.toContain("8675309");
+
+        await callTool(mock.asClient, "lunora_run_mutation", { ...tagged, actionDigest, confirmed: true }, { allowWrites: true });
+
+        expect(mock.mutation).toHaveBeenCalledWith(
+            { __lunoraRef: "vault:store", sensitive: true },
+            { label: "primary", value: 8_675_309n },
+            { onlineOnly: true, shardKey: undefined },
+        );
     });
 
     it("masks an argument that a redeploy marked sensitive after the function list was cached", async () => {
