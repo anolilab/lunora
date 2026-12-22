@@ -389,8 +389,7 @@ describe("expandUnreachableType", () => {
 const LOCAL_POST_AND_TAG = "interface Post { id: string }\ninterface Tag { name: string }";
 
 describe("expandUnreachableType over tuples", () => {
-    const expandTuple = (subject: string, siblings: Record<string, string> = {}): string | undefined =>
-        expand(`${LOCAL_POST_AND_TAG}\ndeclare const subject: ${subject};`, siblings);
+    const expandTuple = (subject: string): string | undefined => expand(`${LOCAL_POST_AND_TAG}\ndeclare const subject: ${subject};`);
 
     it("expands each element of a tuple over a local type", () => {
         expect.assertions(2);
@@ -405,7 +404,6 @@ describe("expandUnreachableType over tuples", () => {
         expect.assertions(3);
 
         expect(expandTuple("readonly [Post, ...Tag[]]")).toBe("readonly [{ id: string }, ...{ name: string }[]]");
-        // A rest element in the middle stays in the middle.
         expect(expandTuple("[Post, ...Tag[], number]")).toBe("[{ id: string }, ...{ name: string }[], number]");
         expect(expandTuple("[Post, ...(Tag | null)[]]")).toBe("[{ id: string }, ...(null | { name: string })[]]");
     });
