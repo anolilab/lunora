@@ -96,6 +96,12 @@ export const redeliverHeldValue = (state: SubscriptionState): void => {
 export const settledOwesValue = (state: SubscriptionState): boolean => state.redeliverValue === true && state.refusal !== undefined;
 
 /**
+ * Whether the base lacks a value the server counts as delivered, because its frame could not be decoded.
+ * The resume cursor then stays put: moved past that value, a reconnect would confirm the older base as current.
+ */
+export const missedValue = (state: SubscriptionState): boolean => state.redeliverValue === true && state.refusal === undefined;
+
+/**
  * The value to replay to a subscriber that joins `state`: its last value, unless a
  * `resnapshot` marked that stale and the snapshot replacing it has not landed yet.
  */

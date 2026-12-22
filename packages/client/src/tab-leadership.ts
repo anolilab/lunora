@@ -9,6 +9,7 @@ import {
     fanCheckpoints,
     isForeignStamp,
     isLiveTransition,
+    missedValue,
     redeliverHeldValue,
     settledOwesValue,
 } from "./subscription-frames";
@@ -395,8 +396,9 @@ export const onFollowerSubscriptionSettled = (
     }
 
     const owed = settledOwesValue(state);
+    const missed = missedValue(state);
 
-    host.ackAndAdvanceCursor(state, cursor, epoch);
+    host.ackAndAdvanceCursor(state, missed ? undefined : cursor, missed ? undefined : epoch);
 
     if (owed) {
         redeliverHeldValue(state);

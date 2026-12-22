@@ -504,7 +504,7 @@ describe("lunoraClient — retry hint on a failing subscription", () => {
     });
 
     it("does not pass off the held value as current when a settled frame follows one it could not decode", () => {
-        expect.assertions(1);
+        expect.assertions(2);
 
         const { client, id, log, socket } = openLogged();
 
@@ -512,6 +512,8 @@ describe("lunoraClient — retry hint on a failing subscription", () => {
         socket.receive({ cursor: 12, epoch: "e1", id, type: "settled" });
 
         expect(log).toStrictEqual([5, "WIRE_DECODE_FAILED"]);
+        // Resuming from 12 would skip the value the client never got.
+        expect(firstSub(reopen(socket)).query.sinceSeq).toBe(10);
 
         client.close();
     });

@@ -120,6 +120,7 @@ import {
     fanCheckpoints,
     isNonFinalRunFrame,
     isStaleDataFrame,
+    missedValue,
     redeliverHeldValue,
     replayableValue,
     settledOwesValue,
@@ -9643,8 +9644,9 @@ class LunoraClient {
         }
 
         const owed = settledOwesValue(state);
+        const missed = missedValue(state);
 
-        this.ackAndAdvanceCursor(state, message.cursor, message.epoch);
+        this.ackAndAdvanceCursor(state, missed ? undefined : message.cursor, missed ? undefined : message.epoch);
 
         if (owed) {
             redeliverHeldValue(state);
