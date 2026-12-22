@@ -7,9 +7,13 @@
  * a column dropped by codegen, an index that does not match its query, a
  * middleware whose table was never created.
  */
-import { lunoraTest } from "@lunora/testing";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+// eslint-disable-next-line n/no-unsupported-features/node-builtins -- `@lunora/testing` already runs on node:sqlite; this only observes it
+import { StatementSync } from "node:sqlite";
 
+import { lunoraTest } from "@lunora/testing";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+
+import { midpoint } from "../lunora/ordering";
 import schema from "../lunora/schema";
 import { create, list, move, remove, rename } from "../lunora/tasks";
 
@@ -39,6 +43,43 @@ describe("board", () => {
 
         await expect(titles("todo")).resolves.toStrictEqual(["first", "second"]);
         await expect(titles("done")).resolves.toStrictEqual(["shipped"]);
+    });
+
+    it("appends to a long column by reading only its tail", async () => {
+        expect.assertions(2);
+
+        const orders: string[] = [];
+
+        for (let index = 0; index < 100; index += 1) {
+            orders.push(midpoint(orders.at(-1) ?? null, null));
+        }
+
+        await t.run(async (ctx) => {
+            await Promise.all(orders.map(async (order, index) => ctx.db.insert("tasks", { order, status: "todo", title: `card ${String(index)}` })));
+        });
+
+        // The harness runs on node:sqlite and executes every statement through `all`, so this counts every `tasks` row read.
+        const all = vi.spyOn(StatementSync.prototype, "all");
+
+        onTestFinished(() => {
+            all.mockRestore();
+        });
+
+        await t.mutation(create, { title: "last" });
+
+        let tasksRowsRead = 0;
+
+        // `all` declares no `this`, so the spy cannot type the statement it was called on.
+        for (const [call, statement] of (all.mock.contexts as StatementSync[]).entries()) {
+            const result = all.mock.results[call];
+
+            if (statement.sourceSQL.includes('"tasks"') && result?.type === "return") {
+                tasksRowsRead += result.value.length;
+            }
+        }
+
+        expect(tasksRowsRead).toBe(1);
+        await expect(titles("todo")).resolves.toStrictEqual([...Array.from({ length: 100 }, (_, index) => `card ${String(index)}`), "last"]);
     });
 
     it("moves a card across columns and lands it at the requested index", async () => {
