@@ -24,8 +24,8 @@ pnpm --filter @lunora-example/feedback-board run deploy
   "have you voted already" lookup is a fast path; the index is what actually
   makes a double-submit fail instead of double-counting.
 - **Denormalised counters read through an index.** `upvoteCount` lives on the
-  post, so "top requests" is an ordered index scan (`by_upvotes`) rather than
-  counting vote rows per card.
+  post, so "top requests" is an ordered index scan (`by_upvotes`, or
+  `by_status_upvotes` within one status) rather than counting vote rows per card.
 - **Multi-query optimistic updates.** A vote changes two subscriptions — the
   board and "which posts have I voted on". `withOptimisticUpdate` patches both
   in one callback, and `getAllQueries` reaches every filter/sort variant of the
