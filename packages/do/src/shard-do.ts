@@ -16415,6 +16415,9 @@ abstract class ShardDO {
                         return;
                     }
 
+                    // A re-run can be the first to read a `.global()` table, on a shard whose seeds armed no poll.
+                    await this.watchGlobalReads(functionPath, outcome.tables);
+
                     // Backpressure: a write storm fanning out to a slow consumer
                     // would otherwise grow this socket's outbound buffer without
                     // bound (the runtime queues every `ws.send`). Pause this

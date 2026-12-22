@@ -41,13 +41,16 @@ interface ChangelogAnswer {
 
 /**
  * `boards:list` reads the global table `boards`; `notes:list` reads only the local table `notes`;
- * `none:list` resolves to nothing to deliver, so it never records what it read.
+ * `none:list` resolves to nothing to deliver, so it never records what it read; `gated:list` reads `notes`,
+ * and `boards` as well once `showBoards` is set.
  * `changelog` is the next answers the global changelog gives, one per tick.
  */
 class PollingShard extends ShardDO {
     public changelog: ChangelogAnswer[] = [];
 
     public changelogReads = 0;
+
+    public showBoards = false;
 
     public readonly refreshes: { functionPath: string; readBookmark: string | undefined }[] = [];
 
@@ -63,8 +66,10 @@ class PollingShard extends ShardDO {
         this.seeding = false;
     }
 
-    // eslint-disable-next-line class-methods-use-this -- test double: no function writes
+    /** Every function writes the local table `notes`. */
     public override handleRpc(): Promise<unknown> {
+        this.recordChangedTable("notes");
+
         return Promise.resolve(undefined);
     }
 
@@ -80,6 +85,10 @@ class PollingShard extends ShardDO {
 
         if (functionPath === "none:list") {
             return Promise.resolve(null);
+        }
+
+        if (functionPath === "gated:list") {
+            return Promise.resolve({ result: this.refreshes.length, tables: new Set(this.showBoards ? ["notes", "boards"] : ["notes"]) });
         }
 
         return Promise.resolve({ result: this.refreshes.length, tables: new Set([functionPath.split(":")[0] as string]) });
@@ -149,6 +158,19 @@ describe("the global poll tick and live queries", () => {
         expect.assertions(1);
 
         const { alarms } = await setup(["boards:list"]);
+
+        expect(alarms).toHaveLength(1);
+    });
+
+    it("arms the poll when a refresh makes a live query start reading a polled global table", async () => {
+        expect.assertions(2);
+
+        const { alarms, shard } = await setup(["gated:list"]);
+
+        expect(alarms).toStrictEqual([]);
+
+        shard.showBoards = true;
+        await shard.fetch(new Request("https://shard.internal/rpc", { body: JSON.stringify({ args: {}, functionPath: "notes:write" }), method: "POST" }));
 
         expect(alarms).toHaveLength(1);
     });
