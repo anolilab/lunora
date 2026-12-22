@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { LocalEndpointHandler } from "../../src/studio-host/serve-json-handler";
 import { serveJsonHandler } from "../../src/studio-host/serve-json-handler";
@@ -136,5 +136,40 @@ describe("serveJsonHandler CSRF defense", () => {
         expect(seen?.schemaDirectory).toBe("custom-schema-dir");
         expect(seen?.apiSpec).toBe("openrpc");
         expect(seen?.lazyFunctions).toBe(true);
+    });
+});
+
+describe("serveJsonHandler failures", () => {
+    const sameOriginPost = { "content-type": "application/json", "sec-fetch-site": "same-origin" };
+
+    it("answers an unexpected throw with a fixed 500 and keeps the detail out of the response", async () => {
+        expect.assertions(4);
+
+        const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+        const failure = new Error("ENOENT /Users/someone/project/lunora/schema.ts");
+        const throwingHandler: LocalEndpointHandler = () => {
+            throw failure;
+        };
+        const { done, response } = makeResponse();
+
+        serveJsonHandler(makeRequest("POST", sameOriginPost, "{}"), response, throwingHandler, "/project");
+
+        const result = await done;
+        const serialised = JSON.stringify(result.body);
+
+        expect(result.status).toBe(500);
+        expect(serialised).not.toContain("/Users/someone");
+        expect(serialised).not.toContain("ENOENT");
+        expect(consoleError).toHaveBeenCalledWith(expect.any(String), failure);
+
+        consoleError.mockRestore();
+    });
+
+    it("answers an oversized body with 413", async () => {
+        expect.assertions(1);
+
+        const result = await run(makeRequest("POST", sameOriginPost, "x".repeat(1_000_001)));
+
+        expect(result.status).toBe(413);
     });
 });

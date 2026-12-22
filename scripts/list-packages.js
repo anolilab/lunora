@@ -8,7 +8,7 @@
 
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
 const rootDir = join(__dirname, "..");
@@ -23,7 +23,7 @@ const readmePath = join(rootDir, "README.md");
 const readCategory = async (packageDir) => {
     try {
         const projectJson = JSON.parse(await readFile(join(packageDir, "project.json"), "utf-8"));
-        const categoryTag = (projectJson.tags || []).find((tag) => tag.startsWith("category:"));
+        const categoryTag = (projectJson.tags || []).find((/** @type {string} */ tag) => tag.startsWith("category:"));
 
         return categoryTag ? categoryTag.slice("category:".length) : "other";
     } catch {
@@ -72,15 +72,18 @@ const findPackages = async () => {
 };
 
 /**
- * Escapes markdown table special characters.
+ * Escapes markdown table special characters. Backslashes are escaped along with
+ * pipes: a bare `\` before a `|` would escape the inserted backslash instead and
+ * leave the pipe as a cell break.
  * @param {string} text - Text to escape
  * @returns {string}
  */
-const escapeMarkdown = (text) => text.replace(/\|/g, "\\|").replace(/\n/g, " ");
+const escapeMarkdown = (text) => text.replace(/[\\|]/g, "\\$&").replace(/\n/g, " ");
 
 /**
  * Human-readable display names for category slugs. Anything not listed is title-cased.
  */
+/** @type {Record<string, string>} */
 const CATEGORY_NAMES = {
     "add-on": "Add-ons",
     advisor: "Advisor",
@@ -135,7 +138,7 @@ const generateTableContent = (packagesByCategory) => {
     });
 
     for (const category of sortedCategories) {
-        const packages = packagesByCategory[category];
+        const packages = packagesByCategory[category] ?? [];
 
         content += `\n### ${formatCategoryName(category)}\n\n`;
         content += "| Package | Version | Description |\n";
@@ -189,6 +192,7 @@ const replaceTableContent = (readmeContent, newContent) => {
 const listPackages = async () => {
     const packages = await findPackages();
 
+    /** @type {Record<string, Array<{name: string, version: string, description: string, path: string, category: string}>>} */
     const packagesByCategory = {};
     for (const pkg of packages) {
         (packagesByCategory[pkg.category] ||= []).push(pkg);
@@ -204,7 +208,11 @@ const listPackages = async () => {
     console.log(`✅ Successfully updated README.md with ${packages.length} packages across ${categoryCount} categories\n`);
 };
 
-listPackages().catch((error) => {
-    console.error("Error listing packages:", error);
-    process.exit(1);
-});
+if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+    listPackages().catch((error) => {
+        console.error("Error listing packages:", error);
+        process.exit(1);
+    });
+}
+
+export { escapeMarkdown };
