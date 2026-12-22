@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 import { LunoraProvider } from "../src/lunora-provider";
 import type { UseAgentToolEventsApi, UseAgentToolEventsOptions, UseAgentToolEventsResult } from "../src/use-agent-tool-events";
 import { useAgentToolEvents } from "../src/use-agent-tool-events";
+import type { MockClientHooks } from "./mock-client";
 import { createMockClient } from "./mock-client";
 
 /** A callback that ignores the result: the harness renders no output that depends on it. */
@@ -24,7 +25,12 @@ interface StreamEntry {
 }
 
 /** A client satisfying both the subscription surface (shared mock) and a scripted `client.stream`. */
-const buildClient = (): { client: LunoraClient; emit: (reference: string, value: unknown) => void; openStream: () => StreamEntry } => {
+const buildClient = (): {
+    client: LunoraClient;
+    emit: (reference: string, value: unknown) => void;
+    emitError: MockClientHooks["emitError"];
+    openStream: () => StreamEntry;
+} => {
     const mock = createMockClient();
     const streams: StreamEntry[] = [];
     const streamFunction = vi.fn<(function__: FunctionReference, args: unknown) => StreamIterable<unknown>>(() => {
@@ -43,6 +49,7 @@ const buildClient = (): { client: LunoraClient; emit: (reference: string, value:
     return {
         client,
         emit: mock.emit,
+        emitError: mock.emitError,
         openStream: () => {
             const entry = streams.at(-1);
 
@@ -119,6 +126,25 @@ describe("useAgentToolEvents", () => {
             { output: "sunny", seq: 2, toolCallId: "c1", toolName: "getWeather", type: "result" },
             { approvalSlot: "1:c2", seq: 3, toolCallId: "c2", toolName: "charge", type: "awaiting-approval" },
         ]);
+    });
+
+    it("returns the history subscription error beside the events", async () => {
+        expect.hasAssertions();
+
+        const { client, emitError } = buildClient();
+        const onReady = vi.fn<(result: UseAgentToolEventsResult) => void>();
+
+        render(
+            <LunoraProvider client={client}>
+                <Harness onReady={onReady} options={buildOptions()} />
+            </LunoraProvider>,
+        );
+
+        await act(async () => {
+            emitError(MESSAGES_REF, { code: "FORBIDDEN", message: "access denied" });
+        });
+
+        expect(onReady.mock.lastCall?.[0].error?.message).toBe("access denied");
     });
 
     it("lists a pending secret request (awaiting-secret) until the server retires its marker", async () => {

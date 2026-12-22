@@ -516,7 +516,8 @@ on a human approval, and any in-flight `ctx.reportProgress(...)` updates.
 
 `options`: `{ api, threadKey, stream?, limit? }` — `api` is the generated `api`
 (it reads `api.agents.agentMessages`), and `stream` is the same app stream
-reference `useAgentChat` takes. Returns `{ events }`.
+reference `useAgentChat` takes. Returns `{ error, events }`, where `error` is the
+history subscription error (an access denial, say), as `useAgentState` returns it.
 
 Each event discriminates on `type`:
 
@@ -886,7 +887,7 @@ Lists the caller's pending human-in-the-loop approvals. Each entry carries what 
 
 **Type:** `(options: UseAgentToolEventsOptions) => UseAgentToolEventsResult`
 
-Returns one thread's tool timeline as `{ events }`, with durable `call`, `result`, `awaiting-approval` and `awaiting-secret` events followed by live `progress` events. See [details](#agent-tool-events--useagenttooleventsoptions).
+Returns one thread's tool timeline as `{ error, events }`, with durable `call`, `result`, `awaiting-approval` and `awaiting-secret` events followed by live `progress` events. See [details](#agent-tool-events--useagenttooleventsoptions).
 
 #### `useVoiceAgent`
 

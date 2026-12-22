@@ -308,6 +308,7 @@ interface CreateAgentToolEventsOptions {
 
 ```ts
 interface CreateAgentToolEventsResult {
+    error: Accessor<Error | undefined>;
     events: Accessor<ReadonlyArray<AgentToolEvent>>;
 }
 ```

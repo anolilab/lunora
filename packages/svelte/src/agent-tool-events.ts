@@ -60,6 +60,9 @@ type AgentToolEvent =
     | { seq: number; toolCallId?: string; toolName?: string; type: "awaiting-secret" };
 
 interface AgentToolEventsHandle {
+    /** Svelte readable store of the history subscription error (an access denial, say). Read with `$error`; opens with `events`. */
+    error: Readable<Error | undefined>;
+
     /**
      * The thread's tool events: the durable lifecycle (oldest first, by `seq`)
      * followed by any in-flight ephemeral progress events, recomputed from the live
@@ -164,7 +167,7 @@ export function agentToolEvents(clientOrOptions: AgentToolEventsOptions | Lunora
     const { api, limit, stream: streamReference, threadKey } = options;
 
     const historyArgs = limit === undefined ? { key: threadKey } : { key: threadKey, limit };
-    const { data } = subscription(client, api.agents.agentMessages, historyArgs);
+    const { data, error } = subscription(client, api.agents.agentMessages, historyArgs);
 
     // The event stream is optional: with no reference we pass the sentinel + "skip"
     // so `stream` never opens a stream (and no progress events are surfaced). The
@@ -189,7 +192,7 @@ export function agentToolEvents(clientOrOptions: AgentToolEventsOptions | Lunora
         return collected;
     });
 
-    return { events };
+    return { error, events };
 }
 
 export type { AgentToolEvent, AgentToolEventsApi, AgentToolEventsHandle, AgentToolEventsOptions };

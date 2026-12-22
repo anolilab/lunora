@@ -60,6 +60,9 @@ type AgentToolEvent =
     | { seq: number; toolCallId?: string; toolName?: string; type: "awaiting-secret" };
 
 interface CreateAgentToolEventsResult {
+    /** The history subscription error (an access denial, say), if the live channel reported one. */
+    error: Accessor<Error | undefined>;
+
     /**
      * The thread's tool events: the durable lifecycle (oldest first, by `seq`)
      * followed by any in-flight ephemeral progress events, recomputed from the live
@@ -156,7 +159,7 @@ const createAgentToolEvents = (options: CreateAgentToolEventsOptions): CreateAge
 
         return limit === undefined ? { key } : { key, limit };
     };
-    const { data: history } = createSubscription(api.agents.agentMessages, messagesArguments);
+    const { data: history, error } = createSubscription(api.agents.agentMessages, messagesArguments);
 
     // The event stream is optional: with no reference we pass the sentinel + "skip"
     // so `createStream` never opens a stream (and no progress events are surfaced).
@@ -185,7 +188,7 @@ const createAgentToolEvents = (options: CreateAgentToolEventsOptions): CreateAge
         return derived;
     });
 
-    return { events };
+    return { error, events };
 };
 
 export type { AgentToolEvent, CreateAgentToolEventsApi, CreateAgentToolEventsOptions, CreateAgentToolEventsResult };

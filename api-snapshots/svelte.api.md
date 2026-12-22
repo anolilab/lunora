@@ -273,6 +273,7 @@ interface AgentToolEventsApi {
 
 ```ts
 interface AgentToolEventsHandle {
+    error: Readable<Error | undefined>;
     events: Readable<ReadonlyArray<AgentToolEvent>>;
 }
 ```
@@ -804,9 +805,9 @@ const hydratePreloaded: <T>(preloaded: Preloaded<T>, client?: LunoraClient, opti
 ### `infiniteQuery` (function)
 
 ```ts
-function infiniteQuery<F extends FunctionReference>(function_: F, args: "skip" | PaginatedArgs<F>, options: InfiniteQueryOptions): InfiniteQueryHandle<PageItemOf<F>>;
+function infiniteQuery<F extends FunctionReference>(function_: F, args: ReactivePaginatedArgs<F>, options: InfiniteQueryOptions): InfiniteQueryHandle<PageItemOf<F>>;
 
-function infiniteQuery<F extends FunctionReference>(client: LunoraClient, function_: F, args: "skip" | PaginatedArgs<F>, options: InfiniteQueryOptions): InfiniteQueryHandle<PageItemOf<F>>;
+function infiniteQuery<F extends FunctionReference>(client: LunoraClient, function_: F, args: ReactivePaginatedArgs<F>, options: InfiniteQueryOptions): InfiniteQueryHandle<PageItemOf<F>>;
 ```
 
 ### `liveTopic` (const)

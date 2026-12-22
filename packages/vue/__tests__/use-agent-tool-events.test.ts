@@ -70,6 +70,20 @@ describe(useAgentToolEvents, () => {
         scope.stop();
     });
 
+    it("returns the history subscription error beside the events", () => {
+        expect.hasAssertions();
+
+        const fake = createFakeClient();
+        const scope = effectScope();
+        const tool = scope.run(() => fake.provide((): UseAgentToolEventsResult => useAgentToolEvents({ api: buildApi(), threadKey: "t1" })))!;
+
+        fake.subscribeCalls[0]?.options.onError?.({ code: "FORBIDDEN", message: "access denied" });
+
+        expect(tool.error.value?.message).toBe("access denied");
+
+        scope.stop();
+    });
+
     it("lists a pending secret request (awaiting-secret) until the server retires its marker", () => {
         expect.hasAssertions();
 

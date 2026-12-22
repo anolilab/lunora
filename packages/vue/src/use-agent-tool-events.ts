@@ -1,5 +1,5 @@
 import type { FunctionReference } from "@lunora/client";
-import type { ComputedRef, MaybeRefOrGetter } from "vue";
+import type { ComputedRef, MaybeRefOrGetter, Ref } from "vue";
 import { computed, toValue } from "vue";
 
 import type { AgentChatMessage, AgentLiveEvent } from "./use-agent-chat";
@@ -58,6 +58,9 @@ type AgentToolEvent =
     | { seq: number; toolCallId?: string; toolName?: string; type: "awaiting-secret" };
 
 interface UseAgentToolEventsResult {
+    /** The history subscription error (an access denial, say), if the live channel reported one. */
+    error: Ref<Error | undefined>;
+
     /**
      * The thread's tool events: the durable lifecycle (oldest first, by `seq`)
      * followed by any in-flight ephemeral progress events, recomputed from the live
@@ -154,7 +157,7 @@ const useAgentToolEvents = (options: UseAgentToolEventsOptions): UseAgentToolEve
 
         return limit === undefined ? { key } : { key, limit };
     };
-    const { data: history } = useSubscription(api.agents.agentMessages, messagesArguments);
+    const { data: history, error } = useSubscription(api.agents.agentMessages, messagesArguments);
 
     // The event stream is optional: with no reference we pass the sentinel + "skip"
     // so `useStream` never opens a stream (and no progress events are surfaced).
@@ -183,7 +186,7 @@ const useAgentToolEvents = (options: UseAgentToolEventsOptions): UseAgentToolEve
         return derived;
     });
 
-    return { events };
+    return { error, events };
 };
 
 export type { AgentToolEvent, UseAgentToolEventsApi, UseAgentToolEventsOptions, UseAgentToolEventsResult };
