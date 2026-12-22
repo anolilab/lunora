@@ -36,19 +36,104 @@ const read = (over: Partial<AdvisorQueryRead> = {}): AdvisorQueryRead => {
 };
 
 describe("duplicate_index", () => {
-    it("flags a single-column index covered by a composite's leading prefix", () => {
+    const prefixSchema = () =>
+        fromServerSchema(
+            defineSchema({
+                feedback: defineTable({ status: v.string(), upvoteCount: v.number() })
+                    .index("by_status", ["status"])
+                    .index("by_status_upvotes", ["status", "upvoteCount"]),
+            }),
+        );
+    const throughIndex = (name: string | undefined, terminal: string | undefined, table = "feedback"): AdvisorQueryRead =>
+        read({ hasFilter: false, hasIndex: true, index: { bounds: ["eq"], name }, table, terminal });
+
+    it("keeps a prefix index that a read takes in its own order", () => {
+        expect.assertions(1);
+
+        // `by_status` returns one status by creation time, `by_status_upvotes` by votes: not interchangeable.
+        expect(duplicateIndex.run({ queries: [throughIndex("by_status", "take")], schema: prefixSchema() })).toHaveLength(0);
+    });
+
+    it.each(["collect", "first", "paginate", undefined])("treats a %s read through a prefix index as order-dependent", (terminal) => {
+        expect.assertions(1);
+
+        expect(duplicateIndex.run({ queries: [throughIndex("by_status", terminal)], schema: prefixSchema() })).toHaveLength(0);
+    });
+
+    it("flags a prefix index whose every read is a .unique()", () => {
         expect.assertions(2);
 
-        const schema = defineSchema({
-            posts: defineTable({ authorId: v.string(), createdAt: v.number() })
-                .index("byAuthor", ["authorId"])
-                .index("byAuthorCreated", ["authorId", "createdAt"]),
+        const findings = duplicateIndex.run({
+            queries: [throughIndex("by_status", "unique"), throughIndex("by_status_upvotes", "take")],
+            schema: prefixSchema(),
         });
 
-        const findings = duplicateIndex.run({ schema: fromServerSchema(schema) });
+        expect(findings).toHaveLength(1);
+        expect(findings[0]?.metadata).toMatchObject({ coveredBy: { name: "by_status_upvotes" }, index: "by_status" });
+    });
+
+    it("flags a prefix index nothing reads", () => {
+        expect.assertions(1);
+
+        expect(duplicateIndex.run({ queries: [], schema: prefixSchema() })).toHaveLength(1);
+    });
+
+    it("keeps a prefix index when the reads are unknown or an index name is not a literal", () => {
+        expect.assertions(3);
+
+        expect(duplicateIndex.run({ schema: prefixSchema() })).toHaveLength(0);
+        expect(duplicateIndex.run({ queries: [throughIndex(undefined, "take")], schema: prefixSchema() })).toHaveLength(0);
+        // A dynamic table could be this one.
+        expect(duplicateIndex.run({ queries: [throughIndex("by_status", "take", "")], schema: prefixSchema() })).toHaveLength(0);
+    });
+
+    it("keeps a prefix index when a bare query is handed on before its index is chosen", () => {
+        expect.assertions(1);
+
+        const handedOn = read({ hasFilter: false, table: "feedback", terminal: undefined });
+
+        expect(duplicateIndex.run({ queries: [handedOn], schema: prefixSchema() })).toHaveLength(0);
+    });
+
+    it("keeps an unread prefix index whose exact twin is read in order", () => {
+        expect.assertions(2);
+
+        const schema = fromServerSchema(
+            defineSchema({
+                feedback: defineTable({ status: v.string(), upvoteCount: v.number() })
+                    .index("by_status_upvotes", ["status", "upvoteCount"])
+                    .index("by_status", ["status"])
+                    .index("by_status_v2", ["status"]),
+            }),
+        );
+        const findings = duplicateIndex.run({ queries: [throughIndex("by_status_v2", "take")], schema });
+
+        // Only the twin is reported, and it points at `by_status`, which must therefore survive.
+        expect(findings).toHaveLength(1);
+        expect(findings[0]?.metadata).toMatchObject({ coveredBy: { name: "by_status" }, index: "by_status_v2" });
+    });
+
+    it("ignores ordered reads of a same-named index on another table", () => {
+        expect.assertions(1);
+
+        expect(duplicateIndex.run({ queries: [throughIndex("by_status", "take", "tickets")], schema: prefixSchema() })).toHaveLength(1);
+    });
+
+    it("flags an exact duplicate even when a longer index covers it and ordered reads use it", () => {
+        expect.assertions(2);
+
+        const schema = fromServerSchema(
+            defineSchema({
+                feedback: defineTable({ status: v.string(), upvoteCount: v.number() })
+                    .index("by_status_upvotes", ["status", "upvoteCount"])
+                    .index("by_status", ["status"])
+                    .index("by_status_copy", ["status"]),
+            }),
+        );
+        const findings = duplicateIndex.run({ queries: [throughIndex("by_status", "take"), throughIndex("by_status_copy", "take")], schema });
 
         expect(findings).toHaveLength(1);
-        expect(findings[0]?.metadata).toMatchObject({ index: "byAuthor", coveredBy: { name: "byAuthorCreated" } });
+        expect(findings[0]?.metadata).toMatchObject({ coveredBy: { name: "by_status" }, index: "by_status_copy" });
     });
 
     it("flags exactly one of two exact-duplicate indexes", () => {
@@ -88,7 +173,7 @@ describe("duplicate_index", () => {
                 .index("byEmailTenant", ["email", "tenant"]),
         });
 
-        expect(duplicateIndex.run({ schema: fromServerSchema(schema) })).toHaveLength(0);
+        expect(duplicateIndex.run({ queries: [], schema: fromServerSchema(schema) })).toHaveLength(0);
     });
 
     it("passes for disjoint indexes", () => {
@@ -398,10 +483,10 @@ describe("runAdvisor with the full static set", () => {
             ],
         };
 
-        const findings = runAdvisor({ schema }, { source: "static" });
+        const findings = runAdvisor({ queries: [], schema }, { source: "static" });
         const names = findings.map((finding) => finding.name);
 
-        // index_references_unknown_field (byGhost), duplicate_index (byAuthor),
+        // index_references_unknown_field (byGhost), duplicate_index (byAuthor, which no read uses),
         // and unindexed_foreign_key never fires here because byAuthor leads authorId.
         expect(names).toContain("index_references_unknown_field");
         expect(names).toContain("duplicate_index");

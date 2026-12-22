@@ -601,7 +601,9 @@ export interface LintContext {
     /**
      * Query reads discovered in function bodies (the `filter_without_index`
      * input). Supplied by the codegen feeder; absent for runtime callers, where
-     * the query-shaped lints simply find nothing.
+     * the query-shaped lints simply find nothing. Absent is not the same as empty
+     * for `duplicate_index`: no reads at all means every prefix index is unread,
+     * while absent reads rule nothing out.
      */
     queries?: ReadonlyArray<AdvisorQueryRead>;
 
