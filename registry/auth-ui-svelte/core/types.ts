@@ -42,6 +42,8 @@ interface AuthUser {
 interface AuthSession {
     createdAt?: string;
     id?: string;
+    /** From the `admin` plugin: the admin acting as this session's user. */
+    impersonatedBy?: string | null;
     ipAddress?: string;
     token?: string;
     userAgent?: string;

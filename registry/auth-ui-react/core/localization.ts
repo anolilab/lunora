@@ -18,6 +18,8 @@ interface Localization {
     activeBadge: string;
     adminBan: string;
     adminImpersonate: string;
+    /** `{user}` is replaced with the name, or the email, of the impersonated user. */
+    adminImpersonating: string;
     adminSearch: string;
     adminStopImpersonating: string;
     adminTitle: string;
@@ -204,6 +206,7 @@ const DEFAULT_LOCALIZATION: Localization = {
     activeBadge: "Active",
     adminBan: "Ban",
     adminImpersonate: "Impersonate",
+    adminImpersonating: "You are signed in as {user}.",
     adminSearch: "Search users by email",
     adminStopImpersonating: "Stop impersonating",
     adminTitle: "Users",

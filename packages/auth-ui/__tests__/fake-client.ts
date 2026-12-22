@@ -67,6 +67,18 @@ const accountClient = (user: AuthUser, providerIds: ReadonlyArray<string> = ["cr
     return client;
 };
 
+/** The session of a user an admin may be impersonating, with the `admin` plugin. */
+const impersonationClient = (impersonatedBy: string | null): AuthClient => {
+    const client = {
+        admin: { stopImpersonating: vi.fn(() => ok({})) },
+        getSession: vi.fn(() => ok({ session: { impersonatedBy }, user: { email: "ada@x.dev", name: "Ada" } })),
+    } as unknown as AuthClient;
+
+    registerAuthClientPlugins(client, { admin: true });
+
+    return client;
+};
+
 /** The router bridge every provider requires. */
 const fakeNav = (): { navigate: (to: string) => void; replace: (to: string) => void } => {
     return {
@@ -76,4 +88,4 @@ const fakeNav = (): { navigate: (to: string) => void; replace: (to: string) => v
 };
 
 export type { FakeClient };
-export { accountClient, bareClient, fakeNav, ok, pluginClient };
+export { accountClient, bareClient, fakeNav, impersonationClient, ok, pluginClient };

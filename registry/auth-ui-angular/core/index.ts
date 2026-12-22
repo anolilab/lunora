@@ -40,6 +40,8 @@ export type { FlowName } from "./flow-gate";
 export { derivePluginFlags, FLOW_NAMES, isFlowEnabled, registerAuthClientPlugins, resetFlowWarnings } from "./flow-gate";
 export type { ForgotPasswordField, ForgotPasswordOptions } from "./forgot-password";
 export { createForgotPasswordController } from "./forgot-password";
+export type { ImpersonationActions, ImpersonationController, ImpersonationOptions, ImpersonationState } from "./impersonation";
+export { createImpersonationController, impersonationLabel } from "./impersonation";
 export type {
     AcceptInvitationActions,
     AcceptInvitationController,

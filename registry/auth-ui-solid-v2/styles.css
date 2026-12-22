@@ -566,6 +566,39 @@
     border: 0;
 }
 
+/* ── Impersonation banner (mounted in the app shell, outside any card) ──── */
+
+.lunora-auth-impersonation {
+    box-sizing: border-box;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+    width: 100%;
+    padding: 0.625rem 1rem;
+    border-bottom: 1px solid var(--border, hsl(228 16% 88%));
+    background: var(--muted, hsl(228 16% 93%));
+    color: var(--foreground, hsl(240 14% 10%));
+    font-family: var(--font-sans, ui-sans-serif, system-ui, sans-serif);
+    font-size: 0.8125rem;
+}
+
+.lunora-auth-impersonation__label {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.lunora-auth-impersonation > .lunora-auth-button {
+    width: auto;
+}
+
+/* A refusal takes its own line below the sentence and the button. */
+.lunora-auth-impersonation > .lunora-auth-banner {
+    flex-basis: 100%;
+}
+
 /* ── Toaster (errors with no card to land in) ───────────────────────────── */
 
 .lunora-auth-toaster {

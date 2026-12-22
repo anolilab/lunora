@@ -15,6 +15,7 @@ import { derivePluginFlags, FLOW_NAMES } from "./flow-gate";
 import type { Localization } from "./localization";
 import { resolveLocalization } from "./localization";
 import type { PasswordPolicy } from "./password-policy";
+import { announceSessionChange } from "./session-change";
 import type { ThemeTokens } from "./theme";
 import { resolveThemeVariables } from "./theme";
 import type { AnyAuthClient, AuthClient } from "./types";
@@ -473,6 +474,8 @@ const resolveContext = (config: AuthUIConfig, discovered?: DiscoveredConfig): Co
             // its own session refresh) back forever.
             const resolved = notifyLunoraSessionChange();
             const { onSessionChange } = config;
+
+            announceSessionChange();
 
             if (onSessionChange !== undefined) {
                 Promise.race([resolved, delay(SESSION_RESOLVE_WAIT_MS)])

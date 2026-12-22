@@ -32,6 +32,7 @@ export type { AuthViewProps } from "./auth-view";
 export { AuthView, PhoneSignInCard, UsernameSignInCard } from "./auth-view";
 export type { CaptchaProps, OrganizationLogoCardProps } from "./extras";
 export { Captcha, ErrorToaster, OneTap, OrganizationLogoCard } from "./extras";
+export { ImpersonationBanner } from "./impersonation-banner";
 export type { ConsentCardProps } from "./oauth-provider";
 export { AuthorizedAppsCard, ConsentCard } from "./oauth-provider";
 export type { OrganizationSettingsCardProps } from "./organization";

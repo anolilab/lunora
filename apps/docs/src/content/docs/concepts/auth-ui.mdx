@@ -170,6 +170,12 @@ Plugin-backed, each rendering only when its plugin is enabled:
 Email verification: `VerifyEmailCard` (the page the link lands on) and
 `ResendVerificationCard`.
 
+`ImpersonationBanner` is the way back out of `AdminUsersCard`'s impersonate: it
+names the user the admin is signed in as and hands the session back. If you mount
+`AdminUsersCard`, mount the banner in your app shell, on every page. The admin
+screen refuses the impersonated user, so a button there would be out of reach. It
+renders nothing while nobody is being impersonated.
+
 `ErrorToaster` is optional and mounts once in your app shell. It shows only the
 errors that have no card to land in (a social sign-in that failed to redirect, a
 failed unlink), because everything else already renders on its own card's banner.

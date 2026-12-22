@@ -59,6 +59,7 @@ export { default as ErrorToaster } from "./ErrorToaster.svelte";
 export { default as Field } from "./Field.svelte";
 export { default as ForgotPasswordCard } from "./ForgotPasswordCard.svelte";
 export { default as FormBanner } from "./FormBanner.svelte";
+export { default as ImpersonationBanner } from "./ImpersonationBanner.svelte";
 export { default as LinkedAccountsCard } from "./LinkedAccountsCard.svelte";
 export { default as MagicLinkCard } from "./MagicLinkCard.svelte";
 
