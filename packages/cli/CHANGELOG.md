@@ -1,3 +1,7 @@
+## @lunora/cli [1.0.0-alpha.557](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.556...@lunora/cli@1.0.0-alpha.557) (2026-12-22)
+
+- fix(cli): fail a dev watcher run on an error-level platform diagnostic (#2068)
+
 ## @lunora/cli [1.0.0-alpha.556](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.555...@lunora/cli@1.0.0-alpha.556) (2026-12-21)
 
 - fix(cli): match the export-gap reuse path to how discovery builds it (#2062)

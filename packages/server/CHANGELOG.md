@@ -1,3 +1,7 @@
+## @lunora/server [1.0.0-alpha.318](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.317...@lunora/server@1.0.0-alpha.318) (2026-12-22)
+
+- perf(shard-engine,server): overlap with-relation reads and check connect targets first (#2069)
+
 ## @lunora/server [1.0.0-alpha.317](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.316...@lunora/server@1.0.0-alpha.317) (2026-12-21)
 
 - perf: cut read-meter, erase, cdc-insert and masking overhead (#2054)
