@@ -2,6 +2,7 @@ import type { SchemaLike, TriggerDefinitionLike } from "@lunora/shard-engine";
 import { createShardCtxDb as createShardContextDatabase, runShardMigrations } from "@lunora/shard-engine";
 import { describe, test } from "vitest";
 
+import { batchedAsync } from "../../../tools/bench-batch";
 import createSqliteExec from "../__tests__/_helpers/node-sqlite";
 
 /**
@@ -18,6 +19,9 @@ import createSqliteExec from "../__tests__/_helpers/node-sqlite";
  * Handlers are intentionally empty so the bench measures the runner +
  * trigger-payload construction, not user code.
  */
+
+/** Calls per sample; `tools/bench-batch.ts` says why a sample is a batch. */
+const CALLS = 100;
 
 const noopHandler = async (): Promise<void> => {
     // No-op: we measure the dispatch path, not the handler body.
@@ -63,24 +67,33 @@ let counter1 = 0;
 let counter4 = 0;
 
 describe("trigger runner — per-write fan-out cost", () => {
-    test("0 triggers (baseline insert)", async ({ bench }) => {
-        await bench("0 triggers (baseline insert)", async () => {
-            counter0 += 1;
-            await writer0.insert("todos", { _id: `t0-${String(counter0)}`, projectId: "p1" });
-        }).run();
+    test(`0 triggers (baseline insert) ×${String(CALLS)}`, async ({ bench }) => {
+        await bench(
+            `0 triggers (baseline insert) ×${String(CALLS)}`,
+            batchedAsync(CALLS, async () => {
+                counter0 += 1;
+                await writer0.insert("todos", { _id: `t0-${String(counter0)}`, projectId: "p1" });
+            }),
+        ).run();
     });
 
-    test("1 after-insert no-op trigger", async ({ bench }) => {
-        await bench("1 after-insert no-op trigger", async () => {
-            counter1 += 1;
-            await writer1.insert("todos", { _id: `t1-${String(counter1)}`, projectId: "p1" });
-        }).run();
+    test(`1 after-insert no-op trigger ×${String(CALLS)}`, async ({ bench }) => {
+        await bench(
+            `1 after-insert no-op trigger ×${String(CALLS)}`,
+            batchedAsync(CALLS, async () => {
+                counter1 += 1;
+                await writer1.insert("todos", { _id: `t1-${String(counter1)}`, projectId: "p1" });
+            }),
+        ).run();
     });
 
-    test("4 after-insert no-op triggers", async ({ bench }) => {
-        await bench("4 after-insert no-op triggers", async () => {
-            counter4 += 1;
-            await writer4.insert("todos", { _id: `t4-${String(counter4)}`, projectId: "p1" });
-        }).run();
+    test(`4 after-insert no-op triggers ×${String(CALLS)}`, async ({ bench }) => {
+        await bench(
+            `4 after-insert no-op triggers ×${String(CALLS)}`,
+            batchedAsync(CALLS, async () => {
+                counter4 += 1;
+                await writer4.insert("todos", { _id: `t4-${String(counter4)}`, projectId: "p1" });
+            }),
+        ).run();
     });
 });

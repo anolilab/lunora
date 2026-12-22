@@ -1,5 +1,6 @@
 import type { DatabaseWriterLike, SchemaLike } from "@lunora/shard-engine";
 import { createShardCtxDb as createShardContextDatabase, runShardMigrations } from "@lunora/shard-engine";
+import { afterAll, vi } from "vitest";
 
 import createSqliteExec from "../__tests__/_helpers/node-sqlite";
 import type { ShardDOState } from "../src/shard-do";
@@ -63,5 +64,26 @@ const makeCdcShardFixture = (schema: SchemaLike, sockets: unknown[] = []): { sql
     return { sql: harness.sql, state, writer };
 };
 
-export { makeCdcShardFixture, makeWriter };
+/**
+ * Dispatches per sample for a bench that goes through `ShardDO.fetch`. A shard writes its
+ * function metrics and request-log rows once every 8 dispatches (`DEFAULT_METRICS_FLUSH_EVERY`),
+ * so a one-dispatch sample measures that write or skips it depending on where in the cycle it
+ * lands; a whole cycle per sample holds exactly one of each.
+ */
+const FLUSH_CYCLE = 8;
+
+/**
+ * Freezes `Date` for the calling bench file. A minute boundary also triggers the metrics write,
+ * and under CodSpeed's instrumentation a minute passes during a file, which would move the flush
+ * cycle by a runner-dependent amount. Timers stay real.
+ */
+const freezeDate = (): void => {
+    vi.useFakeTimers({ now: new Date("2026-01-01T00:00:00Z"), toFake: ["Date"] });
+
+    afterAll(() => {
+        vi.useRealTimers();
+    });
+};
+
+export { FLUSH_CYCLE, freezeDate, makeCdcShardFixture, makeWriter };
 export type { BenchSql };

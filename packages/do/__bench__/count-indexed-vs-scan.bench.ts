@@ -2,6 +2,7 @@ import type { AggregateIndexDefinitionLike, DatabaseWriterLike, SchemaLike } fro
 import { createShardCtxDb as createShardContextDatabase, runShardMigrations } from "@lunora/shard-engine";
 import { beforeAll, describe, test } from "vitest";
 
+import { batchedAsync } from "../../../tools/bench-batch";
 import createSqliteExec from "../__tests__/_helpers/node-sqlite";
 
 /**
@@ -20,6 +21,9 @@ import createSqliteExec from "../__tests__/_helpers/node-sqlite";
  * Row count is 10 000 spread across 10 projects. SQLite is `:memory:` so
  * the bench measures the query path, not disk IO.
  */
+
+/** Calls per sample; `tools/bench-batch.ts` says why a sample is a batch. */
+const CALLS = 100;
 
 const ROW_COUNT = 10_000;
 const PROJECTS = 10;
@@ -88,27 +92,39 @@ beforeAll(async () => {
 });
 
 describe("count() — indexed vs scan", () => {
-    test("indexed: count by projectId (companion lookup)", async ({ bench }) => {
-        await bench("indexed: count by projectId (companion lookup)", async () => {
-            await indexedWriter.count("todos", { where: { projectId: "p5" } });
-        }).run();
+    test(`indexed: count by projectId (companion lookup) ×${String(CALLS)}`, async ({ bench }) => {
+        await bench(
+            `indexed: count by projectId (companion lookup) ×${String(CALLS)}`,
+            batchedAsync(CALLS, async () => {
+                await indexedWriter.count("todos", { where: { projectId: "p5" } });
+            }),
+        ).run();
     });
 
-    test("scan: count by projectId (SELECT COUNT(*) … WHERE)", async ({ bench }) => {
-        await bench("scan: count by projectId (SELECT COUNT(*) … WHERE)", async () => {
-            await scanWriter.count("todos", { where: { projectId: "p5" } });
-        }).run();
+    test(`scan: count by projectId (SELECT COUNT(*) … WHERE) ×${String(CALLS)}`, async ({ bench }) => {
+        await bench(
+            `scan: count by projectId (SELECT COUNT(*) … WHERE) ×${String(CALLS)}`,
+            batchedAsync(CALLS, async () => {
+                await scanWriter.count("todos", { where: { projectId: "p5" } });
+            }),
+        ).run();
     });
 
-    test("indexed: count whole table (empty-by counter)", async ({ bench }) => {
-        await bench("indexed: count whole table (empty-by counter)", async () => {
-            await indexedWriter.count("todos");
-        }).run();
+    test(`indexed: count whole table (empty-by counter) ×${String(CALLS)}`, async ({ bench }) => {
+        await bench(
+            `indexed: count whole table (empty-by counter) ×${String(CALLS)}`,
+            batchedAsync(CALLS, async () => {
+                await indexedWriter.count("todos");
+            }),
+        ).run();
     });
 
-    test("scan: count whole table (SELECT COUNT(*))", async ({ bench }) => {
-        await bench("scan: count whole table (SELECT COUNT(*))", async () => {
-            await scanWriter.count("todos");
-        }).run();
+    test(`scan: count whole table (SELECT COUNT(*)) ×${String(CALLS)}`, async ({ bench }) => {
+        await bench(
+            `scan: count whole table (SELECT COUNT(*)) ×${String(CALLS)}`,
+            batchedAsync(CALLS, async () => {
+                await scanWriter.count("todos");
+            }),
+        ).run();
     });
 });

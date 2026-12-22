@@ -2,8 +2,9 @@ import type { DatabaseWriterLike, SchemaLike, SocketAttachment } from "@lunora/s
 import { createShardCtxDb as createShardContextDatabase } from "@lunora/shard-engine";
 import { describe, test } from "vitest";
 
+import { batchedAsync } from "../../../tools/bench-batch";
 import { ShardDO } from "../src/shard-do";
-import { makeCdcShardFixture } from "./shared";
+import { FLUSH_CYCLE, freezeDate, makeCdcShardFixture } from "./shared";
 
 /**
  * One write's shape-poke fan-out across N subscribed sockets.
@@ -29,7 +30,11 @@ import { makeCdcShardFixture } from "./shared";
  * delivery-inclusive one attributes the sends to the probe. If you want the
  * marginal cost of sharing, read the shared suite's own slope across 10 → 500
  * sockets; if you want the probe, read the second suite directly.
+ *
+ * Each sample is one shard flush cycle ({@link FLUSH_CYCLE} dispatches) with `Date`
+ * frozen; `shared.ts` says why.
  */
+freezeDate();
 
 interface FakeWebSocket {
     attachment: SocketAttachment | undefined;
@@ -138,22 +143,31 @@ describe("shape poke fan-out — one write, N subscribers on the SAME predicate 
     const many = buildShard(100, true);
     const crowd = buildShard(500, true);
 
-    test("10 sockets", async ({ bench }) => {
-        await bench("10 sockets", async () => {
-            await few.shard.fetch(few.next());
-        }).run();
+    test(`10 sockets ×${String(FLUSH_CYCLE)}`, async ({ bench }) => {
+        await bench(
+            `10 sockets ×${String(FLUSH_CYCLE)}`,
+            batchedAsync(FLUSH_CYCLE, async () => {
+                await few.shard.fetch(few.next());
+            }),
+        ).run();
     });
 
-    test("100 sockets", async ({ bench }) => {
-        await bench("100 sockets", async () => {
-            await many.shard.fetch(many.next());
-        }).run();
+    test(`100 sockets ×${String(FLUSH_CYCLE)}`, async ({ bench }) => {
+        await bench(
+            `100 sockets ×${String(FLUSH_CYCLE)}`,
+            batchedAsync(FLUSH_CYCLE, async () => {
+                await many.shard.fetch(many.next());
+            }),
+        ).run();
     });
 
-    test("500 sockets", async ({ bench }) => {
-        await bench("500 sockets", async () => {
-            await crowd.shard.fetch(crowd.next());
-        }).run();
+    test(`500 sockets ×${String(FLUSH_CYCLE)}`, async ({ bench }) => {
+        await bench(
+            `500 sockets ×${String(FLUSH_CYCLE)}`,
+            batchedAsync(FLUSH_CYCLE, async () => {
+                await crowd.shard.fetch(crowd.next());
+            }),
+        ).run();
     });
 });
 
@@ -161,15 +175,21 @@ describe("membership probe alone — one write, N subscribers on DISTINCT predic
     const few = buildShard(10, false);
     const many = buildShard(100, false);
 
-    test("10 sockets", async ({ bench }) => {
-        await bench("10 sockets", async () => {
-            await few.shard.fetch(few.next());
-        }).run();
+    test(`10 sockets ×${String(FLUSH_CYCLE)}`, async ({ bench }) => {
+        await bench(
+            `10 sockets ×${String(FLUSH_CYCLE)}`,
+            batchedAsync(FLUSH_CYCLE, async () => {
+                await few.shard.fetch(few.next());
+            }),
+        ).run();
     });
 
-    test("100 sockets", async ({ bench }) => {
-        await bench("100 sockets", async () => {
-            await many.shard.fetch(many.next());
-        }).run();
+    test(`100 sockets ×${String(FLUSH_CYCLE)}`, async ({ bench }) => {
+        await bench(
+            `100 sockets ×${String(FLUSH_CYCLE)}`,
+            batchedAsync(FLUSH_CYCLE, async () => {
+                await many.shard.fetch(many.next());
+            }),
+        ).run();
     });
 });

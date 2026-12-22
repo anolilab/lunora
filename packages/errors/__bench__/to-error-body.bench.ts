@@ -1,5 +1,6 @@
 import { describe, test } from "vitest";
 
+import { batched } from "../../../tools/bench-batch";
 import { LunoraError } from "../src/base";
 import { findSolutionByMessage, flattenHint, resolveHint } from "../src/hints";
 import { toErrorBody } from "../src/to-error-body";
@@ -18,11 +19,8 @@ import { toErrorBody } from "../src/to-error-body";
  * "unmatched message" bench (a full scan that finds nothing) is the worst case
  * and the number to watch as the rule list grows.
  *
- * Every bench runs its call {@link CALLS} times per sample, and the value is for
- * the whole batch. CodSpeed's Simulation mode measures ONE sample, straight after
- * a forced full GC; a call this small then costs 10-20x its warm price, and that
- * recovery cost depends on heap layout rather than on the code here. Batched,
- * the per-call work outweighs the one-off recovery.
+ * Every bench runs its call {@link CALLS} times per sample (`tools/bench-batch.ts`
+ * says why); the value is for the whole batch.
  *
  * `getCatalogEntry`, `isInternalCode` and `isLunoraError` are deliberately NOT
  * benched on their own. Each is a property read plus a guard — a handful of
@@ -32,14 +30,6 @@ import { toErrorBody } from "../src/to-error-body";
  */
 
 const CALLS = 1000;
-
-const batched =
-    (call: () => unknown): (() => void) =>
-    () => {
-        for (let index = 0; index < CALLS; index += 1) {
-            call();
-        }
-    };
 
 // ---- Fixtures ------------------------------------------------------------
 
@@ -68,35 +58,35 @@ describe("toErrorBody — per failed request", () => {
     test(`public LunoraError (echoed) ×${String(CALLS)}`, async ({ bench }) => {
         await bench(
             `public LunoraError (echoed) ×${String(CALLS)}`,
-            batched(() => toErrorBody(publicError)),
+            batched(CALLS, () => toErrorBody(publicError)),
         ).run();
     });
 
     test(`internal-coded LunoraError (redacted) ×${String(CALLS)}`, async ({ bench }) => {
         await bench(
             `internal-coded LunoraError (redacted) ×${String(CALLS)}`,
-            batched(() => toErrorBody(internalError)),
+            batched(CALLS, () => toErrorBody(internalError)),
         ).run();
     });
 
     test(`LunoraError with encoded data ×${String(CALLS)}`, async ({ bench }) => {
         await bench(
             `LunoraError with encoded data ×${String(CALLS)}`,
-            batched(() => toErrorBody(errorWithData, { encodeData })),
+            batched(CALLS, () => toErrorBody(errorWithData, { encodeData })),
         ).run();
     });
 
     test(`LunoraError carrying its own hint ×${String(CALLS)}`, async ({ bench }) => {
         await bench(
             `LunoraError carrying its own hint ×${String(CALLS)}`,
-            batched(() => toErrorBody(errorWithHint)),
+            batched(CALLS, () => toErrorBody(errorWithHint)),
         ).run();
     });
 
     test(`foreign error (generic 500) ×${String(CALLS)}`, async ({ bench }) => {
         await bench(
             `foreign error (generic 500) ×${String(CALLS)}`,
-            batched(() => toErrorBody(foreignError)),
+            batched(CALLS, () => toErrorBody(foreignError)),
         ).run();
     });
 });
@@ -105,21 +95,21 @@ describe("resolveHint — hint resolution order", () => {
     test(`carried hint (short-circuits) ×${String(CALLS)}`, async ({ bench }) => {
         await bench(
             `carried hint (short-circuits) ×${String(CALLS)}`,
-            batched(() => resolveHint({ code: "TOO_MANY_REQUESTS", hint: ["retry"], message: "x" })),
+            batched(CALLS, () => resolveHint({ code: "TOO_MANY_REQUESTS", hint: ["retry"], message: "x" })),
         ).run();
     });
 
     test(`catalog hint by code ×${String(CALLS)}`, async ({ bench }) => {
         await bench(
             `catalog hint by code ×${String(CALLS)}`,
-            batched(() => resolveHint({ code: "NOT_FOUND", message: "x" })),
+            batched(CALLS, () => resolveHint({ code: "NOT_FOUND", message: "x" })),
         ).run();
     });
 
     test(`message fallback — unmatched (full rule scan) ×${String(CALLS)}`, async ({ bench }) => {
         await bench(
             `message fallback — unmatched (full rule scan) ×${String(CALLS)}`,
-            batched(() => resolveHint({ message: unmatchedMessage })),
+            batched(CALLS, () => resolveHint({ message: unmatchedMessage })),
         ).run();
     });
 });
@@ -128,7 +118,7 @@ describe("findSolutionByMessage — linear rule scan", () => {
     test(`unmatched message (worst case) ×${String(CALLS)}`, async ({ bench }) => {
         await bench(
             `unmatched message (worst case) ×${String(CALLS)}`,
-            batched(() => findSolutionByMessage(unmatchedMessage)),
+            batched(CALLS, () => findSolutionByMessage(unmatchedMessage)),
         ).run();
     });
 });
@@ -137,7 +127,7 @@ describe("flattenHint — terminal rendering", () => {
     test(`multi-line hint with code fences and emphasis ×${String(CALLS)}`, async ({ bench }) => {
         await bench(
             `multi-line hint with code fences and emphasis ×${String(CALLS)}`,
-            batched(() => flattenHint(["Run **`lunora dev`** first.", "```ts", "const x = 1;", "```", "Then retry the `query`."])),
+            batched(CALLS, () => flattenHint(["Run **`lunora dev`** first.", "```ts", "const x = 1;", "```", "Then retry the `query`."])),
         ).run();
     });
 });
