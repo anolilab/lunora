@@ -160,3 +160,8 @@ enough. Joining also does not check that the channel exists in the root
 an unknown name grants access to nothing, and `messages.send` already accepts any
 channel id a signed-in caller names. For write limits, add `.use(rateLimit(...))`
 from `@lunora/ratelimit` to `messages.send`.
+
+No scrollback past the newest 200 messages. `messages.list` returns a channel's
+latest 200, oldest first, and there is no "load older" control yet; older
+messages stay in the shard and `messages.search` still finds them. Paging them in
+needs `.paginate()` on `messages.list` and a control in `Channel.tsx`.

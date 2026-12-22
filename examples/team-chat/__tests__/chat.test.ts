@@ -12,7 +12,7 @@
  * `avatarUrl` is pinned at its argument boundary instead.
  */
 import { lunoraTest } from "@lunora/testing";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Id } from "../lunora/_generated/dataModel";
 import { create, join, leave as leaveChannel, list as listChannels, members, membership } from "../lunora/channels";
@@ -216,6 +216,31 @@ describe("team chat membership", () => {
         // assertion depend on the runner's ICU build, which is exactly the locale
         // sensitivity the shared key encoder documents avoiding.
         expect(new Set(messages.map((message) => `${message.authorId}:${message.content}`))).toStrictEqual(new Set(["u-ada:hello", "u-grace:hi back"]));
+    });
+
+    it("returns the newest 200 messages of a long channel, oldest first", async () => {
+        expect.assertions(1);
+
+        await joined(ada, "general");
+
+        // One millisecond per message: `by_channel` orders by `_creationTime`, and rows sharing a tick have no stable order.
+        vi.useFakeTimers({ toFake: ["Date"] });
+
+        try {
+            for (let index = 0; index < 205; index += 1) {
+                vi.advanceTimersByTime(1);
+                // eslint-disable-next-line no-await-in-loop -- each row needs its own millisecond, so they are written one at a time
+                await t.run(async (ctx) => {
+                    await ctx.db.insert("messages", { authorId: "u-ada", channelId: "general", content: `m${String(index)}` });
+                });
+            }
+        } finally {
+            vi.useRealTimers();
+        }
+
+        const messages = await ada.query(listMessages, { channelId: "general" });
+
+        expect(messages.map((message) => message.content)).toStrictEqual(Array.from({ length: 200 }, (_, index) => `m${String(index + 5)}`));
     });
 
     it("keeps channels apart", async () => {

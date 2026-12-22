@@ -17,6 +17,8 @@ const byUser = { key: (ctx: { auth: { userId?: string | null }; ip?: string }): 
 
 const ATTACHMENT_TTL_SECONDS = 3600;
 
+const HISTORY_LIMIT = 200;
+
 /** Uploads are limited to formats the chat renders or offers as a download, so nobody can stage active content in the bucket. */
 const ALLOWED_ATTACHMENT_TYPES = new Set(["application/pdf", "image/avif", "image/gif", "image/jpeg", "image/png", "image/webp", "text/plain"]);
 
@@ -31,7 +33,7 @@ const ALLOWED_ATTACHMENT_TYPES = new Set(["application/pdf", "image/avif", "imag
 const attachmentKeyFor = (channelId: string, userId: string): string => `files/channels/${channelId}/${userId}/`;
 
 /**
- * The channel's history, oldest first.
+ * The channel's newest messages (up to {@link HISTORY_LIMIT}), oldest first.
  *
  * The client passes `channelId` as the shard key, so this runs inside that
  * channel's Durable Object against its own SQLite — no fan-out, no cross-shard
@@ -52,11 +54,14 @@ export const list = query.input({ channelId: v.string().max(128) }).query(async 
 
     await requireMember(ctx, channelId);
 
-    return ctx.db
+    // The newest page, re-ordered oldest first, so the read stays bounded as the channel grows.
+    const newest = await ctx.db
         .query("messages")
         .withIndex("by_channel", (q) => q.eq("channelId", channelId))
-        .order("asc")
-        .collect();
+        .order("desc")
+        .take(HISTORY_LIMIT);
+
+    return newest.toReversed();
 });
 
 /**
