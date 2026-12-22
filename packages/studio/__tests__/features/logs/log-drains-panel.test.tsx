@@ -60,6 +60,22 @@ describe("logDrainsPanel", () => {
         expect(body).toMatchObject({ source: "lunora", type: "request" });
     });
 
+    it("reports a collector that answers with an error status as failed", async () => {
+        expect.assertions(2);
+
+        vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValue({ ok: false, status: 500 } as Response));
+
+        render(<LogDrainsPanel />);
+
+        fireEvent.change(screen.getByTestId("drain-webhook-url"), { target: { value: "https://collector.test/logs" } });
+        fireEvent.click(screen.getByTestId("drain-webhook-test"));
+
+        const result = await screen.findByTestId("drain-webhook-result");
+
+        expect(result.getAttribute("role")).toBe("alert");
+        expect(result.textContent).toBe("Failed: the collector answered with status 500");
+    });
+
     it("surfaces a fetch failure in the result area", async () => {
         expect.assertions(1);
 

@@ -70,6 +70,24 @@ describe("authSessionsPanel", () => {
         expect(mock.listAuthSessions.mock.calls.length).toBeGreaterThan(callsBefore);
     });
 
+    it("says so when a session could not be revoked", async () => {
+        expect.assertions(2);
+
+        const mock = createSessionsClient();
+
+        mock.revokeAuthSession.mockRejectedValueOnce(new Error("revoke refused"));
+
+        render(renderPanel(mock));
+
+        fireEvent.click(await screen.findByTestId("auth-session-revoke-s1"));
+
+        const alert = await screen.findByRole("alert");
+
+        expect(alert.textContent).toBe("revoke refused");
+        // The session is still live, so its row stays.
+        expect(screen.getByTestId("auth-session-s1")).toBeDefined();
+    });
+
     it("shows an empty state when there are no sessions", async () => {
         expect.assertions(1);
 

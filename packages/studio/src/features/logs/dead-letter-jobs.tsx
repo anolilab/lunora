@@ -67,11 +67,17 @@ export const DeadLetterJobs = ({ loadJobs, removeJob, retryJob }: DeadLetterJobs
 
     useAutoRefresh(() => jobsQuery.poll(), true);
 
-    const act = async (operation: Promise<unknown>): Promise<void> => {
+    const act = async (operation: Promise<{ removed?: boolean; retried?: boolean }>): Promise<void> => {
         setActionError(undefined);
 
         try {
-            await operation;
+            const reply = await operation;
+
+            // A drop of a job that is already gone is what was asked for; a retry is not.
+            if (reply.retried === false) {
+                setActionError(t("That job is no longer in the dead-letter queue."));
+            }
+
             jobsQuery.refetch();
         } catch (error_) {
             setActionError(errorMessage(error_));

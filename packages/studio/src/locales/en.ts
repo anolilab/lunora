@@ -439,6 +439,7 @@ const MESSAGE_IDS = [
     "No objects.",
     "No recent errors.",
     "No scheduled jobs.",
+    "That job was not cancelled: it is no longer in the queue.",
     "No tables to graph.",
     "No tables match your filter.",
     "No text body.",
@@ -608,6 +609,7 @@ const MESSAGE_IDS = [
     "last lag (ms)",
     "Start lag per job on this shard since it last woke; the series reset when the shard hibernates.",
     "No dead-letter jobs.",
+    "That job is no longer in the dead-letter queue.",
     "No finished jobs.",
     "Jobs that succeed, fail or are cancelled stay here for seven days.",
     "state",
@@ -1173,6 +1175,7 @@ const MESSAGE_IDS = [
     "Send test event",
     "Delivered — status {status} in {latency}ms",
     "Failed: {message}",
+    "the collector answered with status {status}",
     "fetch is unavailable in this environment.",
     // Realtime subscriptions panel.
     "Realtime",

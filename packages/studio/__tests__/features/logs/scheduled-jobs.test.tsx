@@ -1,6 +1,6 @@
 import type { ScheduleRecord } from "@lunora/client";
 import { LunoraProvider } from "@lunora/react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement, ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 
@@ -107,6 +107,33 @@ describe("scheduledJobs", () => {
         });
 
         expect(mock.cancelScheduledJob).toHaveBeenCalledWith("a");
+    });
+
+    it("says so when the job to cancel had already run", async () => {
+        expect.assertions(2);
+
+        const mock = createMockClient({
+            cancelScheduledJob: () => {
+                return { cancelled: false };
+            },
+            listScheduledJobs: () => RECORDS,
+        });
+
+        render(withProvider(mock, <ScheduledJobs />));
+
+        fireEvent.click(await screen.findByTestId("sj-cancel-a"));
+        fireEvent.click(screen.getByTestId("sj-cancel-a-confirm"));
+
+        const banner = await screen.findByTestId("sj-error");
+
+        expect(banner.textContent).toBe("That job was not cancelled: it is no longer in the queue.");
+
+        // The push that drops the finished job must not take the notice with it.
+        act(() => {
+            mock.emitJobs(RECORDS.filter((record) => record.id !== "a"));
+        });
+
+        expect(screen.getByTestId("sj-error")).toBeDefined();
     });
 
     it("polls a custom loader on an interval (always on, no toggle)", async () => {
