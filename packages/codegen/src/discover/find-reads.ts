@@ -2,7 +2,7 @@ import type { CallExpression, Node as TsNode, ObjectLiteralExpression, Project }
 import { Node } from "ts-morph";
 
 import type { FindReadIR } from "../ir";
-import { collectCallRows, findObjectProperty, propertyInitializer, propertyKeyName, unwrapExpression } from "./ast";
+import { collectCallRows, findObjectProperty, isConstDeclaration, propertyInitializer, propertyKeyName, unwrapExpression } from "./ast";
 import { isDatabaseAccessor, readTargetOf } from "./database-calls";
 
 /**
@@ -24,7 +24,11 @@ const isLiteralKeyedObject = (node: TsNode | undefined): node is ObjectLiteralEx
     Node.isObjectLiteralExpression(node) &&
     node.getProperties().every((property) => Node.isPropertyAssignment(property) && !Node.isComputedPropertyName(property.getNameNode()));
 
-/** Whether a `where` value pins its field: anything but an operator object other than a lone `{ eq }`. */
+/**
+ * Whether a `where` value pins its field: anything but an operator object other
+ * than a lone `{ eq }` (long or shorthand). An operator object the feeder cannot
+ * read member by member, such as a spread, could hold that `eq`, so it counts as pinned.
+ */
 const pinsField = (value: TsNode | undefined): boolean => {
     const unwrapped = unwrapExpression(value);
 
@@ -32,9 +36,15 @@ const pinsField = (value: TsNode | undefined): boolean => {
         return true;
     }
 
-    const operators = unwrapped.getProperties();
+    const operators = unwrapped.getProperties().map((operator) => {
+        if (Node.isShorthandPropertyAssignment(operator)) {
+            return operator.getName();
+        }
 
-    return operators.length === 1 && Node.isPropertyAssignment(operators[0]) && propertyKeyName(operators[0]) === "eq";
+        return Node.isPropertyAssignment(operator) && !Node.isComputedPropertyName(operator.getNameNode()) ? propertyKeyName(operator) : undefined;
+    });
+
+    return operators.includes(undefined) || (operators.length === 1 && operators[0] === "eq");
 };
 
 /** The fields a `where` object pins by equality, or `undefined` when it cannot be read field by field. */
@@ -146,6 +156,25 @@ const upsertTargetOf = (value: TsNode | undefined): string[] | undefined => {
     return fields.every((field) => Node.isStringLiteral(field)) ? fields.map((field) => field.getLiteralText()) : undefined;
 };
 
+/**
+ * The table a facade receiver names: `ctx.db.<table>` itself, or a `const` bound
+ * to it (`const t = ctx.db.feedback; t.findMany(…)`). Followed by symbol, one hop,
+ * and only through `const`, which cannot be repointed after its initializer ran.
+ */
+const facadeTableOf = (receiver: TsNode): string | undefined => {
+    const accessor = Node.isIdentifier(receiver)
+        ? unwrapExpression(
+              receiver
+                  .getSymbol()
+                  ?.getDeclarations()
+                  .find((declaration) => isConstDeclaration(declaration))
+                  ?.getInitializer(),
+          )
+        : receiver;
+
+    return Node.isPropertyAccessExpression(accessor) && isDatabaseAccessor(accessor.getExpression()) ? accessor.getName() : undefined;
+};
+
 /** The fields an `exists(where?)` pins; with no `where` it reads the whole table, pinning nothing. */
 const existsPinsOf = (where: TsNode | undefined): string[] | undefined => (where === undefined ? [] : pinnedFieldsOf(where));
 
@@ -164,20 +193,28 @@ const findReadOf = (call: CallExpression, file: string): FindReadIR | undefined 
     const method = callee.getName();
     const line = call.getStartLineNumber();
 
-    if (ORDERED_METHODS.has(method)) {
-        const target = readTargetOf(call);
+    const target = ORDERED_METHODS.has(method) ? readTargetOf(call) : undefined;
 
-        return target === undefined ? undefined : listReadOf({ file, line, table: target.table }, target.options);
+    if (target !== undefined) {
+        return listReadOf({ file, line, table: target.table }, target.options);
     }
 
-    const receiver = callee.getExpression();
+    const table = facadeTableOf(callee.getExpression());
+    const [argument] = call.getArguments();
 
-    if ((method !== "exists" && method !== "upsert") || !Node.isPropertyAccessExpression(receiver) || !isDatabaseAccessor(receiver.getExpression())) {
+    if (table === undefined) {
         return undefined;
     }
 
-    const read = { file, line, table: receiver.getName() };
-    const [argument] = call.getArguments();
+    if (ORDERED_METHODS.has(method)) {
+        return listReadOf({ file, line, table }, argument);
+    }
+
+    if (method !== "exists" && method !== "upsert") {
+        return undefined;
+    }
+
+    const read = { file, line, table };
     const pinned = method === "upsert" ? upsertTargetOf(argument) : existsPinsOf(argument);
 
     return pinned === undefined ? read : { ...read, creationOrdered: true, pinned };
@@ -189,8 +226,8 @@ const findReadOf = (call: CallExpression, file: string): FindReadIR | undefined 
  * lunora source directory: the `duplicate_index` input that keeps a prefix index
  * a creation-ordered read walks in order. Every call site counts, helpers
  * included, because which index a read can use does not depend on who calls it.
- * A table accessor held in a variable (`const t = ctx.db.feedback`) is not
- * followed, as in every other `ctx.db` feeder.
+ * A table accessor held in a `const` (`const t = ctx.db.feedback`) is followed
+ * one hop; one passed in as a parameter is not.
  */
 const discoverFindReads = (project: Project, lunoraDirectory: string): FindReadIR[] => collectCallRows(project, lunoraDirectory, findReadOf);
 

@@ -92,6 +92,23 @@ describe("discoverFindReads", () => {
         expect(readOf(`ctx.db.sessions.upsert({ target: "slug", ...args.lookup })`)?.pinned).toBeUndefined();
     });
 
+    it("pins a field whose operator object is a shorthand eq or cannot be read", () => {
+        expect.assertions(4);
+
+        expect(readOf(`ctx.db.feedback.findMany({ where: { status: { eq } } })`)?.pinned).toStrictEqual(["status"]);
+        expect(readOf(`ctx.db.feedback.findMany({ where: { status: { ...args.filter } } })`)?.pinned).toStrictEqual(["status"]);
+    });
+
+    it("follows a const table accessor", () => {
+        expect.assertions(4);
+
+        expect(readOf(`{ const t = ctx.db.feedback; return t.findMany({ where: { authorId: "a" }, limit: 1 }); }`)).toMatchObject({
+            pinned: ["authorId"],
+            table: "feedback",
+        });
+        expect(readOf(`{ const t = ctx.db.sessions; return t.exists({ userId: args.userId }); }`)?.table).toBe("sessions");
+    });
+
     it("sees through type wrappers", () => {
         expect.assertions(4);
 
