@@ -905,6 +905,12 @@ public final class LunoraClient {
     static func intValue(_ value: Any?) -> Int? {
         guard let number = value as? NSNumber, NumberKind.of(number) != .boolean else { return nil }
 
+        // `intValue` truncates 9.5 to 9, which would resume a subscription from a position the
+        // server never sent; every other port keeps a fractional or out-of-range number off the cursor.
+        let double = number.doubleValue
+
+        guard double.isFinite, double == double.rounded(.towardZero), double >= Double(Int.min), double < 9_223_372_036_854_775_808 else { return nil }
+
         return number.intValue
     }
 

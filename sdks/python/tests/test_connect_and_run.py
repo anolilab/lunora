@@ -559,6 +559,51 @@ class TestConnectAndRun(unittest.IsolatedAsyncioTestCase):
         client.close()
         await asyncio.wait_for(run, TIMEOUT)
 
+    async def _backoff_after_answered_drops(self, stable_seconds=None):
+        """Delays between three runs whose server sent a real frame and then dropped the socket."""
+
+        from unittest.mock import patch
+
+        sockets = [_FakeSocket(), _FakeSocket(), _FakeSocket()]
+        fake = self._install(sockets[0])
+        opened = []
+        third_open = asyncio.Event()
+
+        def connect(url, **_options):
+            opened.append(url)
+            fake._socket = sockets[len(opened) - 1]
+            if len(opened) == 3:
+                third_open.set()
+            return fake
+
+        fake.connect = connect
+        for socket in sockets[:2]:
+            socket.inbound.put_nowait(json.dumps({"id": "sub_1", "type": "data", "data": {"n": 1}, "cursor": 1}))
+            socket.close(1011, "")
+
+        delays = []
+
+        async def sleep(seconds):
+            delays.append(seconds)
+
+        client = LunoraClient("http://example.invalid")
+        with patch("lunora.client.SOCKET_STABLE_SECONDS", stable_seconds) if stable_seconds is not None else contextlib.nullcontext():
+            run = asyncio.ensure_future(client.reconnect_forever(sleep=sleep, rand=lambda: 1.0))
+            await asyncio.wait_for(third_open.wait(), TIMEOUT)
+
+        client.close()
+        await asyncio.wait_for(run, TIMEOUT)
+
+        return delays
+
+    async def test_reconnect_forever_keeps_backing_off_when_the_server_answers_then_drops(self):
+        """A frame is not proof of a healthy connection: only staying open is (the reference's stable window)."""
+
+        self.assertEqual(await self._backoff_after_answered_drops(), [1.0, 2.0])
+
+    async def test_reconnect_forever_resets_the_backoff_after_a_stable_socket(self):
+        self.assertEqual(await self._backoff_after_answered_drops(stable_seconds=0.0), [1.0, 1.0])
+
     async def test_a_token_expired_frame_does_not_reset_the_backoff(self):
         """TOKEN_EXPIRED arrives just before a 4001 close: counting it as liveness retries at the initial delay forever."""
 
