@@ -261,9 +261,16 @@ const mapEvent = (eventId: string, eventType: string, object: Record<string, unk
     const currency = readAny(object, "currency") ?? "usd";
 
     switch (eventType) {
-        // Auto-topup settles a real invoice — surface it as a captured payment.
+        // The event reports granted credits, not money: an invoice-mode top-up arrives with its invoice still
+        // `open`. Only `paid` books a payment. The schema makes `status` optional and nullable, so a payload
+        // without one is not evidence of payment either.
         case "billing.auto_topup_succeeded": {
             const invoice = asRecord(object.invoice);
+
+            if (readAny(invoice, "status") !== "paid") {
+                return { ...base, type: "unhandled" };
+            }
+
             const amount = readAnyNumber(invoice, "total", "amount") ?? readAnyNumber(object, "total", "amount");
             const invoiceCurrency = readAny(invoice, "currency") ?? currency;
 
