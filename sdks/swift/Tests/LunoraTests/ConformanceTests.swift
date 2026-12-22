@@ -138,6 +138,8 @@ final class ConformanceTests: XCTestCase {
             case "close_codes_drive_token_expiry": try testCloseCodesDriveTokenExpiry()
             case "whisper_frames_join_send_and_deliver": try testWhisperFramesJoinSendAndDeliver()
             case "whisper_topics_rejoin_after_reconnect": try testWhisperTopicsRejoinAfterReconnect()
+            case "frame_replay_matches_reference": try caseFrameReplayMatchesReference()
+            case "subscription_retry_hint_resubscribes_once": try caseSubscriptionRetryGoldens()
             default:
                 XCTFail("protocol/conformance-cases.json requires case \(name), which this suite does not implement")
             }

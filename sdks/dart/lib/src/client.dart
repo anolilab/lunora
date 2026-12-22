@@ -2167,6 +2167,19 @@ class LunoraClient {
           return kind;
         }
 
+        // The older of two seeds of one subscription (a re-sent subscribe), landing last: applied, it rolls
+        // the value and the resume cursor back. It answers nothing, so a pending retry stays armed. Cursors
+        // compare only within one epoch, and only against a value the subscription holds.
+        if (kind == 'data' && entry != null && entry.hasServerBase) {
+          final seedCursor = frame['cursor'];
+          final heldCursor = entry.serverCursor;
+          final seedEpoch = frame['epoch'];
+
+          if (seedCursor is int && heldCursor != null && seedEpoch is String && seedEpoch == entry.epoch && seedCursor < heldCursor) {
+            return kind;
+          }
+        }
+
         Object? value;
 
         try {

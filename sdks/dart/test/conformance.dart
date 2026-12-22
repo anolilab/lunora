@@ -18,6 +18,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'frame_cases.dart';
+import 'frame_replay_cases.dart';
 import 'harness.dart';
 import 'key_cases.dart';
 import 'model_cases.dart';
@@ -122,6 +123,8 @@ Future<void> main() async {
   await run(casePacingAReplacedSocketsLateFrameIsIgnored);
   await run(casePacingAFrameIsAppliedBeforeThePumpItFreedCanReplaceTheSocket);
   await run(casePacingShapesDoNotFollowAQueryWriteThatReplacedTheSocket);
+
+  await run(caseFrameReplayMatchesReference);
 
   // The shared golden scenarios in protocol/fixtures/offline-optimistic.json,
   // which every port asserts the same values from — the manifest names below

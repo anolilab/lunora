@@ -463,6 +463,10 @@ public final class LunoraClient {
     private struct PokeBuffer {
         var parts: [String: [[String: Any]]] = [:]
 
+        /// The shapes of `parts` in the order their first part arrived, which is the order the
+        /// callbacks fire in: a dictionary walks them in an arbitrary one.
+        var partOrder: [String] = []
+
         /// Shapes whose `rowsPatch` is the shape's COMPLETE membership rather than a
         /// diff, so the view has to be dropped before it is applied. A seed carries
         /// inserts only, so merging one leaves every row that left the shape while
@@ -1764,6 +1768,23 @@ public final class LunoraClient {
         switch kind {
         case "ack": return kind
         case "data", "delta":
+            // The older of two seeds of one subscription (a re-sent subscribe), landing last: applied, it
+            // rolls the value and the resume cursor back. It answers nothing, so a pending retry stays
+            // armed. Cursors compare only within one epoch, and only against a value the subscription holds.
+            if kind == "data", let id, let seedCursor = LunoraClient.intValue(frame["cursor"]),
+                let seedEpoch = frame["epoch"] as? String
+            {
+                let stale = withLock { () -> Bool in
+                    guard let entry = subscriptions[id], entry.state.hasServerBase,
+                        let held = entry.cursor as? Int, entry.epoch as? String == seedEpoch
+                    else { return false }
+
+                    return seedCursor < held
+                }
+
+                if stale { return kind }
+            }
+
             let payload = (frame["data"] is NSNull ? nil : frame["data"]) ?? frame["delta"]
             let value: Any
 
@@ -2052,6 +2073,7 @@ public final class LunoraClient {
             else { return }
 
             let operations = (frame["rowsPatch"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }
+            if pokes[pokeID]?.parts[shapeID] == nil { pokes[pokeID]?.partOrder.append(shapeID) }
             pokes[pokeID]?.parts[shapeID, default: []].append(contentsOf: operations)
 
             // Recorded sticky (never cleared) so a server that splits one seed across
@@ -2111,8 +2133,8 @@ public final class LunoraClient {
             var refusals: [Refusal] = []
             var reseeds: [[String: Any]] = []
 
-            for (shapeID, operations) in buffer.parts {
-                guard let shape = shapes[shapeID] else { continue }
+            for shapeID in buffer.partOrder {
+                guard let operations = buffer.parts[shapeID], let shape = shapes[shapeID] else { continue }
 
                 // Decoded up front: (key, nil) is a delete, (key, value) an upsert.
                 var decoded: [(String, Any?)] = []
