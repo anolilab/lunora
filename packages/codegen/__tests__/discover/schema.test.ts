@@ -1340,16 +1340,93 @@ describe("discoverSchema", () => {
         expect(discoverSchema(project, schemaPath).vectorIndexes).toMatchObject([{ name: "byTitle", table: "todos" }]);
     });
 
+    it("keeps the member a later spread entry replaces in extension tables and in vector indexes", () => {
+        expect.assertions(3);
+
+        const { project, schemaPath } = projectWith(`
+            import { defineSchema, defineSchemaExtension, defineTable, defineVectorIndex, v } from "@lunora/server";
+            import { embed } from "../app/embed";
+
+            const defaults = { docs: defineTable({ old: v.string() }), tags: defineTable({ name: v.string() }) };
+            const defaultIndexes = { byText: defineVectorIndex({ source: { table: "docs", select: (row) => row.old }, dimensions: 768, embed }) };
+            const rootIndexes = { byTitle: defineVectorIndex({ source: { table: "voting_docs", select: (row) => row.text }, dimensions: 768, embed }) };
+
+            export const schema = defineSchema(
+                { todos: defineTable({ title: v.string() }) },
+                { ...rootIndexes, byTitle: defineVectorIndex({ source: { table: "todos", select: (row) => row.title }, dimensions: 384, embed }) },
+            ).extend(
+                defineSchemaExtension("voting", {
+                    tables: { ...defaults, docs: defineTable({ text: v.string() }) },
+                    vectorIndexes: { ...defaultIndexes, byText: defineVectorIndex({ source: { table: "tags", select: (row) => row.name }, dimensions: 768, embed }) },
+                }),
+            );
+        `);
+
+        const schema = discoverSchema(project, schemaPath);
+
+        expect(schema.tables.map((table) => [table.name, Object.keys(table.shape)])).toStrictEqual([
+            ["todos", ["title"]],
+            ["voting_docs", ["text"]],
+            ["voting_tags", ["name"]],
+        ]);
+        expect(schema.vectorIndexes.map((index) => [index.name, index.table, index.dimensions])).toStrictEqual([
+            ["byTitle", "todos", 384],
+            ["voting_byText", "voting_tags", 768],
+        ]);
+        expect(schema.unresolvedExtensions).toBeUndefined();
+    });
+
+    it("reads extension `tables` that a spread before it cannot replace", () => {
+        expect.assertions(1);
+
+        const { project, schemaPath } = projectWith(`
+            import { defineSchema, defineSchemaExtension, defineTable, v } from "@lunora/server";
+
+            const overrides = { tables: { polls: defineTable({ title: v.number() }) } };
+            const tables = { polls: defineTable({ title: v.string() }) };
+
+            export const schema = defineSchema({
+                todos: defineTable({ title: v.string() }),
+            }).extend(defineSchemaExtension("voting", { ...overrides, tables }));
+        `);
+
+        expect(discoverSchema(project, schemaPath).tables[1]?.shape["title"]).toMatchObject({ kind: "string" });
+    });
+
+    it("warns about an unreadable `vectorIndexes` without marking the tables incomplete", () => {
+        expect.assertions(2);
+
+        const { project, schemaPath } = projectWith(`
+            import { defineSchema, defineSchemaExtension, defineTable, v } from "@lunora/server";
+            import { makeIndexes } from "../app/voting";
+
+            export const schema = defineSchema({
+                todos: defineTable({ title: v.string() }),
+            }).extend(defineSchemaExtension("voting", { tables: {}, vectorIndexes: makeIndexes() }));
+        `);
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+        try {
+            expect(discoverSchema(project, schemaPath).unresolvedExtensions).toBeUndefined();
+            expect(warn.mock.calls.flat().join("\n")).toContain('cannot read the `vectorIndexes` of defineSchemaExtension("voting"');
+        } finally {
+            warn.mockRestore();
+        }
+    });
+
     it.each([
         ["a `tables` built by a call", "{ tables: makeTables() }", "tables"],
         ["an options spread that can hide `tables`", "{ ...makeOptions() }", "tables"],
-        ["a `vectorIndexes` built by a call", "{ tables: {}, vectorIndexes: makeIndexes() }", "vectorIndexes"],
+        ["a later options spread that can replace `tables`", "{ tables: shared, ...overrides }", "tables"],
     ])("warns about %s and marks the schema incomplete", (_label, options, member) => {
         expect.assertions(2);
 
         const { project, schemaPath } = projectWith(`
             import { defineSchema, defineSchemaExtension, defineTable, v } from "@lunora/server";
-            import { makeIndexes, makeOptions, makeTables } from "../app/voting";
+            import { makeOptions, makeTables } from "../app/voting";
+
+            const shared = { polls: defineTable({ title: v.string() }) };
+            const overrides = { tables: { polls: defineTable({ title: v.number() }) } };
 
             export const schema = defineSchema({
                 todos: defineTable({ title: v.string() }),

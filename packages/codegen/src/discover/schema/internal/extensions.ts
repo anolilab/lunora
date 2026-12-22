@@ -1,15 +1,15 @@
-import type { CallExpression, Expression, Node as TsNode, ObjectLiteralExpression } from "ts-morph";
+import type { CallExpression, Expression, Node as TsNode, ObjectLiteralElementLike, ObjectLiteralExpression } from "ts-morph";
 import { Node } from "ts-morph";
 
 import { diagnosticAt } from "../../../diagnostics";
 import type { TableIR, ValidatorIR, VectorIndexIR } from "../../../ir";
 import { resolveObjectLiteral } from "../../../parse-validator";
 import { resolvePackageExtension } from "../../../resolve-package-extension";
-import { findObjectProperty, memberValueOf } from "../../ast";
+import { findObjectProperty, memberValueOf, propertyKeyName } from "../../ast";
 import { settingsInSpread } from "../../static-settings";
 import { asMetric, exportedSchemaChain, getNumberProperty, getStringProperty, objectPropertyInitializer } from "./properties";
 import type { SiteLocator } from "./sites";
-import { assertTableNameAllowed, parseBaseTables, TABLE_NAME_IDENTIFIER_RE } from "./table-builder";
+import { assertTableNameAllowed, parseTableBuilder, TABLE_NAME_IDENTIFIER_RE } from "./table-builder";
 
 /** Read the `source.table` literal off a `defineVectorIndex({ source: { table } })` options object. */
 const sourceTableOf = (optionsExpression: ObjectLiteralExpression): string => {
@@ -64,37 +64,60 @@ const standaloneVectorIndexFromProperty = (property: Node, locate: SiteLocator):
 };
 
 /**
- * Parse the optional second argument to `defineSchema(...)` — a map of index
- * name -> `defineVectorIndex({...})` call (DSL Shape B). The embedded text
- * source is a `select` function, so `field`/`metadata` stay undefined here. A
- * spread is followed when it names a readable map; `visited` guards one that
- * refers back to itself.
+ * The members of a map as the runtime object holds them: a spread is followed when it names a readable map, and a
+ * later member replaces an earlier one with the same key in that key's first position, as object spread does.
+ * `visited` guards a spread that refers back to itself.
  */
-const parseStandaloneVectorIndexes = (object: ObjectLiteralExpression, locate: SiteLocator, visited = new Set<Node>()): VectorIndexIR[] => {
-    const result: VectorIndexIR[] = [];
-
+const effectiveMembers = (
+    object: ObjectLiteralExpression,
+    members = new Map<string, ObjectLiteralElementLike>(),
+    visited = new Set<Node>(),
+): Map<string, ObjectLiteralElementLike> => {
     visited.add(object);
 
     for (const property of object.getProperties()) {
-        if (Node.isSpreadAssignment(property)) {
-            const spread = resolveObjectLiteral(property.getExpression());
-
-            if (spread !== undefined && !visited.has(spread)) {
-                result.push(...parseStandaloneVectorIndexes(spread, locate, visited));
-            }
+        if (!Node.isSpreadAssignment(property)) {
+            members.set(propertyKeyName(property), property);
 
             continue;
         }
 
-        const index = standaloneVectorIndexFromProperty(property, locate);
+        const spread = resolveObjectLiteral(property.getExpression());
 
-        if (index) {
-            result.push(index);
+        if (spread !== undefined && !visited.has(spread)) {
+            effectiveMembers(spread, members, visited);
         }
     }
 
-    return result;
+    return members;
 };
+
+/**
+ * Parse the optional second argument to `defineSchema(...)` — a map of index
+ * name -> `defineVectorIndex({...})` call (DSL Shape B). The embedded text
+ * source is a `select` function, so `field`/`metadata` stay undefined here.
+ */
+const parseStandaloneVectorIndexes = (object: ObjectLiteralExpression, locate: SiteLocator): VectorIndexIR[] =>
+    [...effectiveMembers(object).values()].flatMap((property) => standaloneVectorIndexFromProperty(property, locate) ?? []);
+
+/** Parse an extension's `tables` map into bare-named {@link TableIR}s, each name checked where the user wrote it. */
+const parseExtensionTables = (object: ObjectLiteralExpression, locate: SiteLocator): TableIR[] =>
+    [...effectiveMembers(object)].flatMap(([name, property]) => {
+        if (!Node.isPropertyAssignment(property) && !Node.isShorthandPropertyAssignment(property)) {
+            return [];
+        }
+
+        const initializer = memberValueOf(property);
+
+        if (initializer === undefined) {
+            return [];
+        }
+
+        // The BARE name: the `${key}_` prefix is codegen's own, so an error about it would name something never typed.
+        assertTableNameAllowed(name, property.getNameNode());
+
+        return [parseTableBuilder(initializer, name, locate)];
+    });
 
 /**
  * Apply the extension `key` prefix to a bare table name. Mirrors the runtime
@@ -387,13 +410,17 @@ interface ExtensionMember {
 /** Read the `tables` or `vectorIndexes` map off a `defineSchemaExtension` options object, warning about one that cannot be read. */
 const extensionMember = (key: string, options: ObjectLiteralExpression, name: "tables" | "vectorIndexes"): ExtensionMember => {
     const property = findObjectProperty(options, name);
-    const isHidden = options.getProperties().some((member) => Node.isSpreadAssignment(member) && settingsInSpread(member, [name]).length > 0);
+    const members = options.getProperties();
+    // A spread after the member replaces it at runtime; one before it is replaced.
+    const isHidden = members
+        .slice(property === undefined ? 0 : members.indexOf(property) + 1)
+        .some((member) => Node.isSpreadAssignment(member) && settingsInSpread(member, [name]).length > 0);
 
     if (property === undefined && !isHidden) {
         return { unreadable: false };
     }
 
-    const value = memberValueOf(property);
+    const value = isHidden ? undefined : memberValueOf(property);
     const literal = value === undefined ? undefined : resolveObjectLiteral(value);
 
     if (literal !== undefined) {
@@ -411,7 +438,7 @@ const extensionMember = (key: string, options: ObjectLiteralExpression, name: "t
 /** Result of merging one `.extend(...)` extension: prefixed tables + prefixed standalone vector indexes. */
 interface MergedExtension {
     tables: TableIR[];
-    /** Part of the extension could not be read, so what is here is incomplete. */
+    /** Its `tables` could not be read, so a table it declares may be missing here. */
     unresolved?: true;
     vectorIndexes: VectorIndexIR[];
 }
@@ -432,7 +459,7 @@ const namespaceExtension = (
     // here and NEITHER checked it — an unchecked key ends up spliced into a
     // generated identifier the same way an unchecked table name does. The bare
     // TABLE names are not: the AST path validates each one at its own name node
-    // in `parseBaseTables` (a `file:line:column` the user can act on), so a
+    // in `parseExtensionTables` (a `file:line:column` the user can act on), so a
     // second, coarser check here would only ever fire for the package-runtime
     // path — which is where it now lives, in `mergeExtendCall`.
     assertExtensionKeyAllowed(key, node);
@@ -455,13 +482,14 @@ const mergeExtension = (key: string, keyNode: TsNode, options: ObjectLiteralExpr
     const vectorIndexes = extensionMember(key, options, "vectorIndexes");
     const merged = namespaceExtension(
         key,
-        tables.literal === undefined ? [] : parseBaseTables(tables.literal, locate),
+        tables.literal === undefined ? [] : parseExtensionTables(tables.literal, locate),
         vectorIndexes.literal === undefined ? [] : parseStandaloneVectorIndexes(vectorIndexes.literal, locate),
         keyNode,
         keyNode.getSourceFile().getFilePath().includes("/node_modules/"),
     );
 
-    return tables.unreadable || vectorIndexes.unreadable ? { ...merged, unresolved: true } : merged;
+    // Only missing tables leave a table name in doubt; a missing vector index adds none.
+    return tables.unreadable ? { ...merged, unresolved: true } : merged;
 };
 
 /**
@@ -501,7 +529,7 @@ const mergeExtendCall = (extendCall: CallExpression, projectRoot: string | undef
                 //
                 // This path builds its bare tables from `Object.entries` with no
                 // name check at all — the AST path gets one per name node inside
-                // `parseBaseTables`, which is why the check is here and not
+                // `parseExtensionTables`, which is why the check is here and not
                 // in `namespaceExtension`: there it sat behind the path that had
                 // already thrown, and never ran for the path that had nothing.
                 for (const table of fromPackage.bareTables) {
