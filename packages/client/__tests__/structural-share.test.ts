@@ -1,8 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { decodeWire, encodeWire, WIRE_TAG } from "@lunora/wire";
+import { describe, expect, it, vi } from "vitest";
 
+import { resolveDataPayload } from "../src/delta-merge";
 import { LunoraClient } from "../src/lunora-client";
-import shareStructure from "../src/structural-share";
+import decodeShared from "../src/structural-share";
 import { createSocketHarness, fnRef, jsonResponse } from "./lib/harness";
+
+vi.mock(import("@lunora/wire"), async (importOriginal) => {
+    const actual = await importOriginal();
+
+    return { ...actual, decodeWire: vi.fn<typeof actual.decodeWire>(actual.decodeWire) };
+});
 
 const row = (index: number, version = 0): Record<string, unknown> => {
     return { _id: `row_${index.toString()}`, nested: { tags: ["a", "b"], version }, text: `todo ${index.toString()}` };
@@ -10,12 +18,12 @@ const row = (index: number, version = 0): Record<string, unknown> => {
 const rows = (count: number, changed?: number): Record<string, unknown>[] =>
     Array.from({ length: count }, (_v, index) => row(index, index === changed ? 1 : 0));
 
-describe(shareStructure, () => {
+describe(decodeShared, () => {
     it("keeps the previous reference for every subtree that did not change", () => {
         expect.hasAssertions();
 
         const previous = rows(50);
-        const next = shareStructure(previous, rows(50, 10)) as Record<string, unknown>[];
+        const next = decodeShared(previous, rows(50, 10)) as Record<string, unknown>[];
 
         expect(next).not.toBe(previous);
         expect(next.filter((entry, index) => entry !== previous[index])).toHaveLength(1);
@@ -30,27 +38,50 @@ describe(shareStructure, () => {
 
         const previous = rows(20);
 
-        expect(shareStructure(previous, rows(20))).toBe(previous);
+        expect(decodeShared(previous, rows(20))).toBe(previous);
     });
 
-    it("returns the decoded tree itself for a changed snapshot instead of copying it", () => {
+    it("returns the wire tree itself for a changed snapshot instead of copying it", () => {
         expect.hasAssertions();
 
         const previous = rows(20);
-        const decoded = rows(20, 5);
-        const changedRow = decoded[5]!;
-        const next = shareStructure(previous, decoded) as Record<string, unknown>[];
+        const wire = rows(20, 5);
+        const changedRow = wire[5]!;
+        const next = decodeShared(previous, wire) as Record<string, unknown>[];
 
-        expect(next).toBe(decoded);
+        expect(next).toBe(wire);
         expect(next[5]).toBe(changedRow);
         expect(next[4]).toBe(previous[4]);
+    });
+
+    it("decodes tagged values and the wire tag escape, and shares around them", () => {
+        expect.hasAssertions();
+
+        const previous = { list: ["$escaped"], plain: { a: 1 }, when: new Date(0) };
+        const wire = encodeWire({ list: [WIRE_TAG, "x"], plain: { a: 1 }, when: new Date(0) }) as Record<string, unknown>;
+        const next = decodeShared(previous, wire) as Record<string, unknown>;
+
+        expect(next["when"]).toStrictEqual(new Date(0));
+        expect(next["when"]).not.toBe(previous.when);
+        expect(next["list"]).toStrictEqual([WIRE_TAG, "x"]);
+        expect(next["plain"]).toBe(previous.plain);
+    });
+
+    it("refuses what decodeWire refuses below the part it compares", () => {
+        expect.hasAssertions();
+
+        const nest = (levels: number): unknown => (levels === 0 ? 1 : { next: nest(levels - 1) });
+
+        expect(() => decodeWire(nest(70))).toThrow(RangeError);
+        expect(() => decodeShared(nest(10), nest(70))).toThrow(RangeError);
+        expect(() => decodeShared({ a: [] }, { a: [WIRE_TAG, "bytes", null] })).toThrow(TypeError);
     });
 
     it("matches id-bearing rows by `_id`, so a row that moved keeps its identity", () => {
         expect.hasAssertions();
 
         const previous = rows(20);
-        const next = shareStructure(previous, [row(99), ...rows(20)]) as Record<string, unknown>[];
+        const next = decodeShared(previous, [row(99), ...rows(20)]) as Record<string, unknown>[];
 
         expect(next).toHaveLength(21);
         expect(next.slice(1).every((entry, index) => entry === previous[index])).toBe(true);
@@ -59,10 +90,10 @@ describe(shareStructure, () => {
     it("reflects removed and added keys and a shorter list", () => {
         expect.hasAssertions();
 
-        expect(shareStructure({ a: 1, b: 2 }, { a: 1 })).toStrictEqual({ a: 1 });
-        expect(shareStructure({ a: 1 }, { a: 1, b: 2 })).toStrictEqual({ a: 1, b: 2 });
-        expect(shareStructure([1, 2, 3], [1, 2])).toStrictEqual([1, 2]);
-        expect(shareStructure([1, 2], [1, 2, 3])).toStrictEqual([1, 2, 3]);
+        expect(decodeShared({ a: 1, b: 2 }, { a: 1 })).toStrictEqual({ a: 1 });
+        expect(decodeShared({ a: 1 }, { a: 1, b: 2 })).toStrictEqual({ a: 1, b: 2 });
+        expect(decodeShared([1, 2, 3], [1, 2])).toStrictEqual([1, 2]);
+        expect(decodeShared([1, 2], [1, 2, 3])).toStrictEqual([1, 2, 3]);
     });
 
     it("delivers a record whose keys only changed order in the new order, keeping each value", () => {
@@ -70,23 +101,19 @@ describe(shareStructure, () => {
 
         const tags = ["x"];
         const previous = { a: { tags }, b: 2 };
-        const next = shareStructure(previous, { b: 2, a: { tags: ["x"] } }) as Record<string, unknown>;
+        const next = decodeShared(previous, { b: 2, a: { tags: ["x"] } }) as Record<string, unknown>;
 
         expect(next).not.toBe(previous);
         expect(Object.keys(next)).toStrictEqual(["b", "a"]);
         expect(next["a"]).toBe(previous.a);
     });
 
-    it("takes anything that is not a plain object or array as it is", () => {
+    it("takes a leaf or a change of shape as it is", () => {
         expect.hasAssertions();
 
-        const date = new Date(0);
-        const next = { when: new Date(0) };
-
-        expect((shareStructure({ when: date }, next) as { when: Date }).when).toBe(next.when);
-        expect(shareStructure({ a: 1 }, null)).toBeNull();
-        expect(shareStructure(undefined, 1)).toBe(1);
-        expect(shareStructure([1], { 0: 1 })).toStrictEqual({ 0: 1 });
+        expect(decodeShared({ a: 1 }, null)).toBeNull();
+        expect(decodeShared(undefined, 1)).toBe(1);
+        expect(decodeShared([1], { 0: 1 })).toStrictEqual({ 0: 1 });
     });
 
     it("keeps a `__proto__` field an own field and never reads an inherited key as a previous value", () => {
@@ -94,14 +121,14 @@ describe(shareStructure, () => {
 
         // `decodeWire` installs a wire `__proto__` key as an own property, like `JSON.parse`.
         const previous = JSON.parse('{"__proto__":{"x":1},"a":1}') as Record<string, unknown>;
-        const changed = shareStructure(previous, JSON.parse('{"__proto__":{"x":1},"a":2}')) as Record<string, unknown>;
+        const changed = decodeShared(previous, JSON.parse('{"__proto__":{"x":1},"a":2}')) as Record<string, unknown>;
 
         expect(Object.getPrototypeOf(changed)).toBe(Object.prototype);
         // The shared `__proto__` value lands in the own field, not on the prototype chain.
         expect(Object.getOwnPropertyDescriptor(changed, "__proto__")?.value).toBe(Object.getOwnPropertyDescriptor(previous, "__proto__")?.value);
         expect(changed["a"]).toBe(2);
 
-        const added = shareStructure({ a: 1 }, JSON.parse('{"__proto__":{"x":1},"a":1,"constructor":{"y":1}}')) as Record<string, unknown>;
+        const added = decodeShared({ a: 1 }, JSON.parse('{"__proto__":{"x":1},"a":1,"constructor":{"y":1}}')) as Record<string, unknown>;
 
         expect(Object.getPrototypeOf(added)).toBe(Object.prototype);
         expect(Object.getOwnPropertyDescriptor(added, "__proto__")?.value).toStrictEqual({ x: 1 });
@@ -110,6 +137,18 @@ describe(shareStructure, () => {
 });
 
 describe("a full data frame on a live subscription", () => {
+    it("compares the rows of a snapshot it already holds instead of decoding them again", () => {
+        expect.hasAssertions();
+
+        const previous = rows(50);
+
+        vi.mocked(decodeWire).mockClear();
+
+        expect(resolveDataPayload({ data: rows(50), id: "s", type: "data" }, previous)).toBe(previous);
+        expect((resolveDataPayload({ data: rows(50, 7), id: "s", type: "data" }, previous) as unknown[])[8]).toBe(previous[8]);
+        expect(decodeWire).not.toHaveBeenCalled();
+    });
+
     it("hands subscribers the same row objects for the rows the snapshot did not change", () => {
         expect.hasAssertions();
 
