@@ -84,4 +84,62 @@ export const latest = query.query(async (): Promise<(Omit<Post, "body"> & { auth
             rmSync(workdir, { force: true, recursive: true });
         }
     });
+
+    /**
+     * A tuple prints with each element written as declared, so a local name in any
+     * element reaches `api.ts` bare unless the tuple is rebuilt element by element.
+     * Labels are lowercase so the bare-name check below stays meaningful.
+     */
+    it("compiles tuple return types over module-local names and erases none of them", () => {
+        expect.assertions(7);
+
+        const workdir = mkdtempSync(join(here, "fixtures", ".workdir-"));
+        const app = join(workdir, "lunora");
+
+        try {
+            mkdirSync(app, { recursive: true });
+            writeFileSync(
+                join(app, "schema.ts"),
+                `import { defineSchema, defineTable, v } from "@lunora/server";
+export default defineSchema({ posts: defineTable({ title: v.string() }) });
+`,
+            );
+            writeFileSync(
+                join(app, "posts.ts"),
+                `import { query, v } from "./_generated/server.js";
+
+interface Post { id: string; title: string }
+interface Tag { name: string }
+
+export const pair = query.query(async (): Promise<[Post, number]> => [{ id: "", title: "" }, 0]);
+export const tagged = query.query(async (): Promise<readonly [Post, ...Tag[]]> => [{ id: "", title: "" }]);
+export const labelled = query.query(async (): Promise<[post: Post, count?: number]> => [{ id: "", title: "" }]);
+export const pairs = query.query(async (): Promise<[Post, number][]> => []);
+export const byKey = query.query(async (): Promise<Record<string, [Post, number]>> => ({}));
+export const byId = query.query(async (): Promise<Map<string, [Post, Tag]>> => new Map());
+export const trimmed = query.query(async (): Promise<Omit<{ pair: [Post, Tag]; x: string }, "x">> => ({ pair: [{ id: "", title: "" }, { name: "" }] }));
+export const declared = query
+    .output(v.object({ title: v.string() }))
+    .query(async (): Promise<{ title: string; pair: [Post, number] }> => ({ pair: [{ id: "", title: "" }, 0], title: "" }));
+export const ticks = query.stream(async function* (): AsyncGenerator<[Post, number]> {
+    yield [{ id: "", title: "" }, 0];
+});
+`,
+            );
+
+            const { advisories, generated } = runCodegen({ projectRoot: workdir, wranglerQueueProducers: [] });
+
+            expect(compile(app, ["api.ts", "functions.ts"])).toBe("");
+            expect(advisories.filter((finding) => finding.name === "procedure_return_type_erased")).toStrictEqual([]);
+            expect(generated.api).not.toMatch(/FunctionReference<"(?:query|stream)", [^>]*, unknown>/u);
+            expect(generated.api).not.toMatch(/(?<![$.\w])(?:Post|Tag)\b/u);
+            // A stream's chunk type goes through the same rendering as a query's result.
+            expect(generated.functions).toContain("ticks: (args?: {}) => Promise<AsyncIterable<[{ id: string; title: string }, number]>>;");
+            expect(generated.api).toContain("readonly [{ id: string; title: string }, ...{ name: string }[]]");
+            // `.output()` still names the result, so the handler's extra tuple field stays out.
+            expect(generated.functions).toMatch(/declared: \([^)]*\) => Promise<\{ title: string;? \}>/u);
+        } finally {
+            rmSync(workdir, { force: true, recursive: true });
+        }
+    }, 300_000);
 });
