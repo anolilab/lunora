@@ -122,6 +122,8 @@ final class SubscriptionRetryTest {
     @SuppressWarnings("unchecked")
     private static void hintSchedulesOneColdResubscribeAtTheHint(Map<String, Object> retry)
             throws IOException {
+        covers("subscription_retry_hint_resubscribes_once");
+
         List<Map<String, Object>> sent = new ArrayList<>();
         Client client = openSubscribed(retry, sent, new ArrayList<>());
 
