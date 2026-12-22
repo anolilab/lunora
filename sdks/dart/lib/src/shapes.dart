@@ -38,7 +38,6 @@ class _ShapeSubscription {
   final LunoraRowsCallback? onRows;
   final LunoraErrorCallback? onError;
   final Map<String, Object?> rows = <String, Object?>{};
-  final List<String> order = <String>[];
   Object? checkpoint;
   Object? epoch;
 }
@@ -255,7 +254,6 @@ class ShapeRegistry {
 
       if (!buffer.resets.contains(shapeEntry.key) && (epochForked || baseDiverged)) {
         shape.rows.clear();
-        shape.order.clear();
         shape.checkpoint = null;
         shape.epoch = null;
 
@@ -302,7 +300,6 @@ class ShapeRegistry {
       // re-seed keeps the epoch, and most pokes carry no `baseCheckpoint` either.
       if (buffer.resets.contains(shapeEntry.key)) {
         shape.rows.clear();
-        shape.order.clear();
       }
 
       for (final operation in operations) {
@@ -319,7 +316,9 @@ class ShapeRegistry {
       final onRows = shape.onRows;
 
       if (onRows != null) {
-        deliveries.add(MapEntry(onRows, <Object?>[for (final key in shape.order) shape.rows[key]]));
+        // A Map iterates in insertion order, which is the view's order; a parallel key list would
+        // make every delete a linear scan.
+        deliveries.add(MapEntry(onRows, shape.rows.values.toList()));
       }
     }
 
@@ -355,15 +354,9 @@ class ShapeRegistry {
     final key = operation.key;
 
     if (operation.delete) {
-      if (shape.rows.remove(key) != null) {
-        shape.order.remove(key);
-      }
+      shape.rows.remove(key);
 
       return;
-    }
-
-    if (!shape.rows.containsKey(key)) {
-      shape.order.add(key);
     }
 
     shape.rows[key] = operation.value;
@@ -380,7 +373,6 @@ class ShapeRegistry {
 
     for (final shape in views) {
       shape.rows.clear();
-      shape.order.clear();
       shape.checkpoint = null;
       shape.epoch = null;
     }

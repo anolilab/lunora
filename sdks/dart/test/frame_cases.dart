@@ -528,6 +528,44 @@ void caseResetPokeReplacesTheView() {
   equals(canonical(delivered.last), canonical(shape['resetExpectedRows']), 'a reset poke replaces the view');
 }
 
+/// A view keeps insertion order across deletes: survivors stay put, an absent
+/// key's delete is a no-op, and a key deleted then set again in one poke moves
+/// to the end.
+void caseShapeDeletesKeepSurvivorOrder() {
+  final client = LunoraClient(url: 'https://app.example')..attachSocket((_) {});
+  final delivered = <List<Object?>>[];
+
+  client.subscribeShape('s', onRows: delivered.add);
+
+  void poke(String pokeId, int checkpoint, List<String> operations) {
+    final patch = <Object?>[
+      for (final operation in operations)
+        if (operation.split(':') case [final op, final key])
+          <String, Object?>{
+            'op': op,
+            'key': key,
+            if (op == 'upsert') 'value': <String, Object?>{'_id': key}
+          },
+    ];
+
+    client
+      ..handleFrame(jsonEncode(<String, Object?>{'type': 'pokeStart', 'pokeId': pokeId}))
+      ..handleFrame(jsonEncode(<String, Object?>{'type': 'pokePart', 'pokeId': pokeId, 'shapeId': 'shape_1', 'rowsPatch': patch}))
+      ..handleFrame(jsonEncode(<String, Object?>{'type': 'pokeEnd', 'pokeId': pokeId, 'checkpoint': checkpoint}));
+  }
+
+  List<Object?> ids() => <Object?>[for (final row in delivered.last) (row! as Map<String, Object?>)['_id']];
+
+  poke('p1', 1, <String>['upsert:a', 'upsert:b', 'upsert:c', 'upsert:d']);
+  equals(canonical(ids()), canonical(<Object?>['a', 'b', 'c', 'd']), 'seed order');
+
+  poke('p2', 2, <String>['delete:b', 'delete:zzz', 'delete:d']);
+  equals(canonical(ids()), canonical(<Object?>['a', 'c']), 'survivors keep their order after deletes');
+
+  poke('p3', 3, <String>['delete:a', 'upsert:c', 'upsert:a', 'upsert:e']);
+  equals(canonical(ids()), canonical(<Object?>['c', 'a', 'e']), 'a key deleted and set again in one poke moves to the end');
+}
+
 void casePokePartsDoNotApplyBeforePokeEnd() {
   covers('poke_parts_do_not_apply_before_poke_end');
 
