@@ -1,12 +1,13 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
-import type { CallExpression, Identifier, Node as TsNode, Project, SourceFile } from "ts-morph";
+import type { Identifier, Node as TsNode, Project, SourceFile } from "ts-morph";
 import { Node, SyntaxKind } from "ts-morph";
 
 import { diagnosticAt } from "../diagnostics";
 import type { EnvIR } from "../ir";
 import { isServerPackageModule } from "../module-specifiers";
+import { descendantsOfKind, unwrapToCallExpression } from "./ast";
 import { addressableExportNameOf } from "./attribution";
 
 /** The only file a `defineEnv` contract may be declared in — mirrors `lunora/identity.ts`. */
@@ -90,13 +91,11 @@ const environmentsFromSource = (source: SourceFile): EnvIR[] => {
     const environments: EnvIR[] = [];
 
     for (const declaration of source.getVariableDeclarations()) {
-        const initializer = declaration.getInitializer();
+        const callExpression = unwrapToCallExpression(declaration.getInitializer());
 
-        if (initializer?.getKind() !== SyntaxKind.CallExpression) {
+        if (!callExpression) {
             continue;
         }
-
-        const callExpression = initializer as CallExpression;
 
         if (!isDefineEnvCallee(callExpression.getExpression())) {
             continue;
@@ -128,7 +127,9 @@ const environmentsFromSource = (source: SourceFile): EnvIR[] => {
 /**
  * Discover the single env contract the project declares: the exported
  * `defineEnv()` call in `lunora/env.ts`. Returns `undefined` when the file
- * doesn't exist — so a project without one emits byte-identical generated code.
+ * doesn't exist or calls no `defineEnv()` — so a project without a contract emits
+ * byte-identical generated code. A call that yields no readable contract is a
+ * diagnostic.
  * Only the export binding is lifted; the emitted server type recovers the
  * validated shape from the declaration itself (`ReturnType` over the accessor's
  * `typeof`), and the generated ShardDO applies the same accessor to the worker
@@ -148,6 +149,15 @@ const discoverEnv = (project: Project, lunoraDirectory: string): EnvIR | undefin
     const environments = environmentsFromSource(source);
 
     if (environments.length === 0) {
+        const unread = descendantsOfKind(source, SyntaxKind.CallExpression).find((call) => isDefineEnvCallee(call.getExpression()));
+
+        if (unread !== undefined) {
+            throw diagnosticAt(
+                unread,
+                "lunora/env.ts calls defineEnv() but codegen cannot read the contract, so `ctx.env` would never be validated: export it as one named const, `export const env = defineEnv({ … })`",
+            );
+        }
+
         return undefined;
     }
 

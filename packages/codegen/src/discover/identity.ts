@@ -1,12 +1,13 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
-import type { CallExpression, Identifier, Node as TsNode, Project, SourceFile } from "ts-morph";
+import type { Identifier, Node as TsNode, Project, SourceFile } from "ts-morph";
 import { Node, SyntaxKind } from "ts-morph";
 
 import { diagnosticAt } from "../diagnostics";
 import type { IdentityIR } from "../ir";
 import { isServerPackageModule } from "../module-specifiers";
+import { descendantsOfKind, unwrapToCallExpression } from "./ast";
 import { addressableExportNameOf } from "./attribution";
 
 /** The only file a `defineIdentity` contract may be declared in — mirrors `lunora/shapes.ts`. */
@@ -91,13 +92,11 @@ const identitiesFromSource = (source: SourceFile): IdentityIR[] => {
     const identities: IdentityIR[] = [];
 
     for (const declaration of source.getVariableDeclarations()) {
-        const initializer = declaration.getInitializer();
+        const callExpression = unwrapToCallExpression(declaration.getInitializer());
 
-        if (initializer?.getKind() !== SyntaxKind.CallExpression) {
+        if (!callExpression) {
             continue;
         }
-
-        const callExpression = initializer as CallExpression;
 
         if (!isDefineIdentityCallee(callExpression.getExpression())) {
             continue;
@@ -129,8 +128,9 @@ const identitiesFromSource = (source: SourceFile): IdentityIR[] => {
 /**
  * Discover the single identity claim contract the project declares: the
  * exported `defineIdentity()` call in `lunora/identity.ts`. Returns `undefined`
- * when the file doesn't exist — so a project without one emits byte-identical
- * generated code. Only the export binding is lifted; the emitted server type
+ * when the file doesn't exist or calls no `defineIdentity()` — so a project
+ * without a contract emits byte-identical generated code. A call that yields no
+ * readable contract is a diagnostic: skipping it would leave the claims unchecked. Only the export binding is lifted; the emitted server type
  * recovers the claim shape from the declaration itself (`InferIdentity` over the
  * contract's `typeof`), and the runtime object carries the authoritative
  * `validate`/`onInvalid` at the trust boundary.
@@ -149,6 +149,15 @@ const discoverIdentity = (project: Project, lunoraDirectory: string): IdentityIR
     const identities = identitiesFromSource(source);
 
     if (identities.length === 0) {
+        const unread = descendantsOfKind(source, SyntaxKind.CallExpression).find((call) => isDefineIdentityCallee(call.getExpression()));
+
+        if (unread !== undefined) {
+            throw diagnosticAt(
+                unread,
+                "lunora/identity.ts calls defineIdentity() but codegen cannot read the contract, so the worker would accept claims without checking them: export it as one named const, `export const identity = defineIdentity({ … })`",
+            );
+        }
+
         return undefined;
     }
 
