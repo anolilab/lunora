@@ -432,7 +432,7 @@ const objectResultsOnly = (namespaces: ReadonlyArray<SdkNamespace>, models: stri
         // name reaching here was found in the models. A missing decoder means
         // its naming changed, and the test below would then quietly untype every
         // result — so fail generation instead.
-        if (!new RegExp(String.raw`^\S+ ${decoder}\(String str\) =>`, "mu").test(models)) {
+        if (!new RegExp(String.raw`^\S.* ${decoder}\(String str\) =>`, "mu").test(models)) {
             throw new Error(
                 `sdk: the dart models declare "${name}" but no top-level decoder "${decoder}" — quicktype's Dart naming has changed; update objectResultsOnly in targets/dart.ts.`,
             );
