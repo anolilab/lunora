@@ -60,15 +60,16 @@ const isOpen = (subscription: SubscriptionLike | undefined): subscription is Sub
 const currentSubscription = <T extends SubscriptionLike>(subscriptions: ReadonlyArray<T> | undefined): T | undefined =>
     subscriptions?.find((subscription) => isEntitling(subscription)) ?? subscriptions?.find((subscription) => isOpen(subscription)) ?? subscriptions?.[0];
 
+/** Every price the subscription bills, like the server's `priceIdsOf`: a multi-item subscription carries its add-ons in `priceIds`. */
+const billedPrices = (subscription: SubscriptionLike): ReadonlySet<string> => new Set(subscription.priceIds ?? [subscription.priceId]);
+
 /**
  * The catalog plan a subscription bills, whatever its state. The primary price
  * first: matched against the billed set alone, the catalog's order would decide,
  * and an add-on listed before its base plan would win.
  */
 const billedPlan = (plans: ReadonlyArray<Plan>, subscription: SubscriptionLike): Plan | undefined => {
-    // Every price the subscription bills, like the server's `priceIdsOf`: a
-    // multi-item subscription carries its add-ons in `priceIds`.
-    const billed = new Set(subscription.priceIds ?? [subscription.priceId]);
+    const billed = billedPrices(subscription);
 
     return plans.find((plan) => plan.priceId === subscription.priceId) ?? plans.find((plan) => plan.priceId !== undefined && billed.has(plan.priceId));
 };
@@ -98,7 +99,7 @@ const isEntitled = (plans: ReadonlyArray<Plan>, subscription: SubscriptionLike |
         // Every plan the subscription bills a price of, not just the one
         // \`currentPlan\` shows: an add-on is a plan of its own, and grants its
         // features beside the base plan's, as the server's entitlements do.
-        const billed = new Set(subscription.priceIds ?? [subscription.priceId]);
+        const billed = billedPrices(subscription);
 
         if (plans.some((plan) => plan.priceId !== undefined && billed.has(plan.priceId) && plan.features.includes(feature))) {
             return true;

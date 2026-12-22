@@ -34,15 +34,22 @@ const stripLeadingSlash = (value: string): string => (value.startsWith("/") ? va
 /**
  * Serialize transform options into the comma-joined `key=value` option string
  * the `/cdn-cgi/image/...` endpoint expects (e.g. `width=256,height=256,fit=cover`).
- * Only string/number scalars are emitted; non-scalar keys are dropped because the
- * `/cdn-cgi/image/` URL form can't express them — today that is `gravity: {x,y}`
+ * Only string/number scalars can be; a non-scalar throws because the
+ * `/cdn-cgi/image/` URL form can't express it — today that is `gravity: {x,y}`
  * coordinates. Overlays are Workers-only and have no transform key at all: pass
  * them as `ctx.images.transform`'s `overlays` argument.
  */
 const serializeTransform = (transform: TransformOptions): string =>
     Object.entries(transform)
-        .filter(([, value]) => value !== undefined && (typeof value === "string" || typeof value === "number"))
+        .filter(([, value]) => value !== undefined)
         .map(([key, value]) => {
+            if (typeof value !== "string" && typeof value !== "number") {
+                throw new LunoraError(
+                    "INTERNAL",
+                    `@lunora/bindings/images: transform option \`${key}\` cannot be expressed in a /cdn-cgi/image/ URL. Use \`ctx.images.transform\` instead.`,
+                );
+            }
+
             const serialized = String(value);
 
             // The `/cdn-cgi/image/<opts>/<source>` form splices option values
@@ -100,7 +107,7 @@ export interface ImageDeliveryUrlOptions {
  * Build a Cloudflare Images delivery / transform URL.
  *
  * - With `imageId`: `<baseUrl>/<imageId>/<variant>` (hosted delivery variant).
- * - With `key` and `transform`: `<baseUrl>/cdn-cgi/image/<options>/<source>`, or a throw when no option fits in a URL.
+ * - With `key` and `transform`: `<baseUrl>/cdn-cgi/image/<options>/<source>`, or a throw when an option does not fit in a URL.
  * - With `key` alone: the source itself, `<baseUrl>/<key>` or the absolute URL.
  *
  * Pure and deterministic — usable from any handler.
@@ -122,23 +129,11 @@ export const buildImageDeliveryUrl = (options: ImageDeliveryUrlOptions): string 
     // a relative key is origin-rooted and percent-encoded per segment.
     const source = ABSOLUTE_URL_RE.test(options.key) ? options.key : encodeKey(stripLeadingSlash(options.key));
 
-    const transform = options.transform ?? {};
-    const optionString = serializeTransform(transform);
+    const optionString = serializeTransform(options.transform ?? {});
 
     // Cloudflare rejects a `/cdn-cgi/image/` URL that specifies no parameter.
     if (optionString !== "") {
         return `${base}/cdn-cgi/image/${optionString}/${source}`;
-    }
-
-    const dropped = Object.entries(transform)
-        .filter(([, value]) => value !== undefined)
-        .map(([key]) => `\`${key}\``);
-
-    if (dropped.length > 0) {
-        throw new LunoraError(
-            "INTERNAL",
-            `@lunora/bindings/images: transform option ${dropped.join(", ")} cannot be expressed in a /cdn-cgi/image/ URL, which leaves no option to apply. Add a scalar option, or use \`ctx.images.transform\`.`,
-        );
     }
 
     return ABSOLUTE_URL_RE.test(options.key) ? source : `${base}/${source}`;

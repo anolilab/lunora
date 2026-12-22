@@ -48,11 +48,11 @@ describe("buildImageDeliveryUrl", () => {
         expect(buildImageDeliveryUrl({ baseUrl: "https://cdn.acme.test", key: "https://origin.test/a.png", transform })).toBe("https://origin.test/a.png");
     });
 
-    it("throws, naming the option, when every transform option is dropped", () => {
+    it.each([{}, { width: 128 }])("throws, naming the option, when one cannot be expressed in a URL (beside %o)", (rest) => {
         expect.assertions(1);
 
         expect(() =>
-            buildImageDeliveryUrl({ baseUrl: "https://cdn.acme.test", key: "a.png", transform: { gravity: { mode: "box-center", x: 0.5, y: 0.5 } } }),
+            buildImageDeliveryUrl({ baseUrl: "https://cdn.acme.test", key: "a.png", transform: { gravity: { mode: "box-center", x: 0.5, y: 0.5 }, ...rest } }),
         ).toThrow(/`gravity` cannot be expressed/);
     });
 
@@ -62,19 +62,6 @@ describe("buildImageDeliveryUrl", () => {
         const url = buildImageDeliveryUrl({ baseUrl: "https://cdn.acme.test", imageId: "abc-123", key: "ignored.png", transform: { width: 999 } });
 
         expect(url).toBe("https://cdn.acme.test/abc-123/public");
-    });
-
-    it("drops non-scalar transform values (object-valued gravity) from the option string", () => {
-        expect.assertions(2);
-
-        const url = buildImageDeliveryUrl({
-            baseUrl: "https://cdn.acme.test",
-            key: "a.png",
-            transform: { gravity: { mode: "box-center", x: 0.5, y: 0.5 }, width: 128 },
-        });
-
-        expect(url).not.toContain("gravity");
-        expect(url).toBe("https://cdn.acme.test/cdn-cgi/image/width=128/a.png");
     });
 
     it("throws a clear error when an option value contains a comma (e.g. rgb() color)", () => {
