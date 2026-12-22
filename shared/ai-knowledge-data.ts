@@ -799,7 +799,7 @@ export const DOC_TOPICS: ReadonlyArray<{
         title: "Scheduling",
     },
     {
-        headings: ["Table names", "Validators", "Tier modifiers", "Indexes"],
+        headings: ["Table names", "Validators", "Tier modifiers", "Several databases", "Indexes"],
         id: "concepts/schema",
         summary: "Declarative tables, validators, indexes and sharding.",
         title: "Schema",
