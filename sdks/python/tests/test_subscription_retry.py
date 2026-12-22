@@ -50,6 +50,7 @@ def _subscribes(sent: list) -> list:
 
 class TestSubscriptionRetry(unittest.TestCase):
     def test_re_subscribes_once_cold_at_the_hint(self):
+        covers("subscription_retry_hint_resubscribes_once")
         client, sent, _errors, _unsubscribe = _open()
 
         t0 = time.monotonic()
