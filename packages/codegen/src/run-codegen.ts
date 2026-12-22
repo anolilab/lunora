@@ -82,7 +82,7 @@ import {
 } from "./emit";
 import emitCompanion from "./emit/companion";
 import { emitServiceDeclarations } from "./emit/service-declarations";
-import { isSensitiveFunction } from "./emit/shared";
+import { declaresSensitiveArguments } from "./emit/shared";
 import { emitApp, emitAuthModule } from "./emit-app";
 import { isD1GlobalTable, isHyperdriveGlobalTable, namedGlobalDatabases } from "./global-backend";
 import type { AgentIR, FunctionIR, HttpRouteIR, MaskMetadataIR, MigrationIR, MutatorIR, ShapeIR, WorkflowIR } from "./ir";
@@ -788,7 +788,7 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
         hasNotify,
         hasIpReaders: functions.some((definition) => definition.readsIp === true) || shapes.some((shape) => shape.readsIp === true),
         hasRooms: roomsSupported && functions.some((definition) => definition.channel?.kind === "room"),
-        hasSensitiveArgs: agents.length > 0 || functions.some((definition) => isSensitiveFunction(definition)),
+        hasSensitiveArgs: declaresSensitiveArguments({ agents, functions, mutators, shapes }),
         // The gate's verdict on the app-declared `requestSecretTool` import. `true` only
         // when the import exists AND the target rates `secretValues` supported.
         hasSecretValues: platformGate.signals.secretValues === true,

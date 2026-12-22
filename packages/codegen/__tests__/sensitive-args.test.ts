@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import discoverFunctions from "../src/discover/functions";
 import { emitApi, emitFunctions, emitShard } from "../src/emit";
+import { runCodegen } from "../src/index";
 import type { FunctionIR, ValidatorIR } from "../src/ir";
 import { parseValidator, validatorContainsSensitive } from "../src/parse-validator";
 import { validatorIrToJsonSchema } from "../src/schema-ir";
@@ -252,5 +253,40 @@ describe("emitted artifacts for a sensitive function", () => {
         // Every composed call admits its callee's marked arguments, and the untracked
         // sub-query's fresh context inherits the scope the way it inherits the caller.
         expect(shard.split("this.admitSensitiveArgs(options.sensitive, reference.__lunoraRef, fnArgs);")).toHaveLength(4);
+    });
+
+    it.each([
+        [
+            "mutator",
+            "mutators.ts",
+            'import { defineMutator, v } from "@lunora/server";\nexport const rotate = defineMutator({ args: { token: v.sensitive(v.string()) }, server: async () => {} });',
+        ],
+        [
+            "shape",
+            "shapes.ts",
+            'import { defineShape, v } from "@lunora/server";\nexport const vault = defineShape({ args: { token: v.sensitive(v.string()) }, table: "vault", where: () => ({}) });',
+        ],
+    ])("masks a project whose only sensitive argument is a %s's", (_kind, fileName, source) => {
+        expect.assertions(3);
+
+        const projectRoot = mkdtempSync(join(tmpdir(), "lunora-sensitive-project-"));
+
+        try {
+            mkdirSync(join(projectRoot, "lunora"));
+            writeFileSync(
+                join(projectRoot, "lunora", "schema.ts"),
+                'import { defineSchema, defineTable, v } from "@lunora/server";\nexport default defineSchema({ vault: defineTable({ label: v.string() }) });\n',
+            );
+            writeFileSync(join(projectRoot, "lunora", fileName), source);
+
+            const { generated } = runCodegen({ lint: false, projectRoot, wranglerQueueProducers: [] });
+
+            expect(generated.shard).toContain("protected override sensitiveArgNames(functionPath: string): ReadonlySet<string>");
+            expect(generated.shard).toContain("lunora.admitSensitiveArgs");
+            // The override reads this field off the registry entry, so the type has to declare it.
+            expect(generated.functions).toContain("sensitiveArgs?: readonly string[];");
+        } finally {
+            rmSync(projectRoot, { force: true, recursive: true });
+        }
     });
 });

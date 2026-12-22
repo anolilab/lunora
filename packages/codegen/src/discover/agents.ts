@@ -12,6 +12,7 @@ import { diagnosticAt } from "../diagnostics";
 import type { AgentIR } from "../ir";
 import { findObjectProperty, stringPropertyFor, unwrapToCallExpression } from "./ast";
 import { addressableExportNameOf } from "./attribution";
+import { assertInlineSettings, assertNoSettingInSpread } from "./static-settings";
 
 /** The entries that export `defineAgent`: the barrel and the startup-light `/core`. */
 const DEFINE_AGENT_MODULES = new Set(["@lunora/agent", "@lunora/agent/core"]);
@@ -73,6 +74,10 @@ const agentFromCall = (call: CallExpression, exportName: string): AgentIR => {
     if (!argument || !Node.isObjectLiteralExpression(argument)) {
         throw diagnosticAt(call, `agent "${exportName}": defineAgent must be passed an inline object literal`);
     }
+
+    assertInlineSettings(argument, ["name", "publicRun", "voice"], `agent "${exportName}"`);
+    // `onEmail` counts in any written form, so only a spread can hide it.
+    assertNoSettingInSpread(argument, ["onEmail"], `agent "${exportName}"`);
 
     const ir: AgentIR = {
         className: agentClassName(exportName),

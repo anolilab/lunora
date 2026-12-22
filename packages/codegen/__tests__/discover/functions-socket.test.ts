@@ -98,6 +98,20 @@ describe("discoverFunctions — defineWebSocket", () => {
         expect(emitFunctions({ functions: discover(true), lazyFunctions: true })).toContain('"/chat": { auth: true, functionPath: "sockets:chat" }');
     });
 
+    it.each(['path: "/chat"', '"path": "/chat"'])("reads a quoted `auth` key beside %s", (path) => {
+        expect.assertions(1);
+
+        writeFunction(
+            "sockets.ts",
+            `
+            import { defineWebSocket, v } from "@lunora/server";
+            export const chat = defineWebSocket({ "auth": true, message: v.object({}), onMessage: () => undefined, ${path} });
+        `,
+        );
+
+        expect(discover(true)[0]?.socket).toMatchObject({ auth: true, path: "/chat" });
+    });
+
     it("refuses a route path the worker could never match, as defineWebSocket does at load", () => {
         expect.assertions(2);
 

@@ -1,6 +1,6 @@
 import { LunoraError } from "@lunora/errors";
 
-import type { FunctionIR, JurisdictionIR, TableIR, ValidatorIR } from "../ir";
+import type { AgentIR, FunctionIR, JurisdictionIR, MutatorIR, ShapeIR, TableIR, ValidatorIR } from "../ir";
 import LITERAL_VALUE_RE from "../literal-value";
 import { validatorContainsSensitive } from "../parse-validator";
 import { namespaceSegments } from "../paths";
@@ -21,6 +21,19 @@ const sensitiveArgumentNamesOf = (args: Readonly<Record<string, ValidatorIR>>): 
  */
 const isSensitiveFunction = (definition: Pick<FunctionIR, "args" | "typeDerivedArgs">): boolean =>
     (definition.typeDerivedArgs === true && Object.keys(definition.args).length > 0) || sensitiveArgumentNamesOf(definition.args).length > 0;
+
+/**
+ * Whether anything the shard dispatches takes a sensitive argument, which turns on its masking and the registry
+ * field that masking reads. Agents always count: their runtime mutations (`agentSupplySecret`) are sensitive
+ * and are not in `functions`.
+ */
+const declaresSensitiveArguments = (declared: {
+    agents: ReadonlyArray<AgentIR>;
+    functions: ReadonlyArray<FunctionIR>;
+    mutators: ReadonlyArray<MutatorIR>;
+    shapes: ReadonlyArray<ShapeIR>;
+}): boolean =>
+    declared.agents.length > 0 || [...declared.functions, ...declared.mutators, ...declared.shapes].some((definition) => isSensitiveFunction(definition));
 
 /**
  * The `jurisdiction` value a generated call site passes: the schema's, or `false` when it declares none.
@@ -455,6 +468,7 @@ export {
     assertIdentifier,
     assertPropertyIdentifier,
     baseSpecifiers,
+    declaresSensitiveArguments,
     GENERATED_HEADER,
     IMPORT_PATH_RE,
     isOptionalOnInsert,

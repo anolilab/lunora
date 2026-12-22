@@ -106,6 +106,20 @@ describe("discover/containers", () => {
         expect(discoverContainers(newProject(), workdir).map((container) => container.className)).toEqual(["WorkerContainer"]);
     });
 
+    it("discovers a defineContainer initializer wrapped in satisfies/as/parens", () => {
+        expect.assertions(1);
+
+        writeContainers(`
+            import { defineContainer, type ContainerDefinition } from "@lunora/container";
+
+            export const viaSatisfies = defineContainer({ image: "./w" }) satisfies ContainerDefinition;
+            export const viaAs = defineContainer({ image: "./w" }) as ContainerDefinition;
+            export const viaParens = (defineContainer({ image: "./w" }));
+        `);
+
+        expect(discoverContainers(newProject(), workdir).map((entry) => entry.exportName)).toStrictEqual(["viaAs", "viaParens", "viaSatisfies"]);
+    });
+
     it("rejects a non-literal image with a located diagnostic", () => {
         expect.assertions(1);
 

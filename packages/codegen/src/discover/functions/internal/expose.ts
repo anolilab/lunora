@@ -3,7 +3,7 @@ import { Node } from "ts-morph";
 
 import type { ExposeCacheIR, ValidatorIR } from "../../../ir";
 import { parseObjectShape, resolveObjectLiteral } from "../../../parse-validator";
-import { findObjectProperty } from "../../ast";
+import { findObjectProperty, memberValueOf } from "../../ast";
 import { builderChainSteps } from "../../builder-chain";
 
 /** Read a property off an object literal as a string literal, or `undefined` when absent / not statically readable. */
@@ -143,7 +143,10 @@ const x402FromBuilderChain = (receiver: Node): { price?: number | string } | und
     return {};
 };
 
-/** Inspect a `query({ args, handler })` call and pull out the args validator map. */
+/**
+ * The `args` validator map of a registration that takes an options object: `query({ args, handler })`,
+ * `defineMutator({ args, server })` or `defineShape({ args, table, where })`.
+ */
 const argsFromCall = (call: CallExpression): Record<string, ValidatorIR> => {
     const first = call.getArguments()[0];
 
@@ -151,13 +154,7 @@ const argsFromCall = (call: CallExpression): Record<string, ValidatorIR> => {
         return {};
     }
 
-    const argsProperty = findObjectProperty(first, "args");
-
-    if (!argsProperty || !Node.isPropertyAssignment(argsProperty)) {
-        return {};
-    }
-
-    const initializer = argsProperty.getInitializer();
+    const initializer = memberValueOf(findObjectProperty(first, "args"));
     // `args: sharedArgs` resolves the same as an inline literal — one argument
     // record shared by two procedures is ordinary, and it used to contribute
     // nothing while the runtime still enforced every field. Anything that does

@@ -90,6 +90,41 @@ describe("discover/shapes", () => {
         ]);
     });
 
+    it("discovers a defineShape initializer wrapped in satisfies/as/parens", () => {
+        expect.assertions(1);
+
+        writeShapes(`
+            import { defineShape, type RegisteredShape } from "@lunora/server";
+
+            export const viaSatisfies = defineShape({ table: "messages", where: () => ({}) }) satisfies RegisteredShape;
+            export const viaAs = defineShape({ table: "messages", where: () => ({}) }) as RegisteredShape;
+            export const viaParens = (defineShape({ table: "messages", where: () => ({}) }));
+        `);
+
+        expect(discoverShapes(newProject(), workdir).map((entry) => entry.exportName)).toStrictEqual(["viaAs", "viaParens", "viaSatisfies"]);
+    });
+
+    it.each([
+        ["a named const", "args: channelArgs"],
+        ["the shorthand", "args"],
+    ])("lifts an `args` map held in %s", (_label, member) => {
+        expect.assertions(1);
+
+        writeShapes(`
+            import { defineShape, v } from "@lunora/server";
+
+            const channelArgs = { channelId: v.id("channels"), token: v.sensitive(v.string()) };
+            const args = channelArgs;
+
+            export const channel = defineShape({ ${member}, table: "messages", where: () => ({}) });
+        `);
+
+        expect(discoverShapes(newProject(), workdir)[0]?.args).toStrictEqual({
+            channelId: { kind: "id", tableName: "channels" },
+            token: { kind: "string", sensitive: true },
+        });
+    });
+
     it("resolves an aliased defineShape import from the umbrella subpath", () => {
         expect.assertions(1);
 

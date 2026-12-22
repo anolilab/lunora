@@ -2,7 +2,7 @@ import type { Node as TsNode, Project, SourceFile, VariableDeclaration } from "t
 import { Node, SyntaxKind } from "ts-morph";
 
 import type { AdminRouteIR } from "../ir";
-import { declarationLineOf, listLunoraSourceFiles, lunoraRelativePath } from "./ast";
+import { declarationLineOf, listLunoraSourceFiles, lunoraRelativePath, unwrapToCallExpression } from "./ast";
 import { exportedNameOf, exportedVariableDeclarationsOf } from "./attribution";
 import { httpRouteChainOf } from "./http-route-grammar";
 
@@ -59,13 +59,8 @@ const handlerReferencesGuard = (handlerBody: TsNode): boolean => {
 
 /** Build the {@link AdminRouteIR} for one exported `httpRoute` declaration on an admin path, or `undefined`. */
 const adminRouteFromDeclaration = (declaration: VariableDeclaration, relativePath: string): AdminRouteIR | undefined => {
-    const initializer = declaration.getInitializer();
-
-    if (!initializer || !Node.isCallExpression(initializer)) {
-        return undefined;
-    }
-
-    const chain = httpRouteChainOf(initializer);
+    const call = unwrapToCallExpression(declaration.getInitializer());
+    const chain = call && httpRouteChainOf(call);
 
     if (chain?.path === undefined || !ADMIN_PATH_RE.test(chain.path)) {
         return undefined;
@@ -76,7 +71,7 @@ const adminRouteFromDeclaration = (declaration: VariableDeclaration, relativePat
     // declaration. A non-callback (or absent) handler argument is treated as
     // unguarded so the security lint fails closed rather than auto-clearing on a
     // token in the path or a comment.
-    const handlerArgument = initializer.getArguments()[0];
+    const handlerArgument = call?.getArguments()[0];
     const usesGuard =
         handlerArgument !== undefined &&
         (Node.isArrowFunction(handlerArgument) || Node.isFunctionExpression(handlerArgument)) &&

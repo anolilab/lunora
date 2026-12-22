@@ -19,7 +19,6 @@ import type {
     SourceFile,
     SpreadAssignment,
     Symbol as TsSymbol,
-    Type,
 } from "ts-morph";
 import { Node, SyntaxKind } from "ts-morph";
 
@@ -34,8 +33,10 @@ import {
     propertyKeyName,
     stringPropertyFor,
     symbolConstInitializer,
+    unwrapToCallExpression,
 } from "./ast";
 import { addressableExportNameOf } from "./attribution";
+import { typePropertyNames } from "./static-settings";
 
 /** The only file containers may be declared in — mirrors `lunora/crons.ts`. */
 const CONTAINERS_FILENAME = "containers.ts";
@@ -219,19 +220,6 @@ const resolveConstant = (expression: Expression, what: string): Expression => {
     const bare = unwrapTypeOnly(expression);
 
     return Node.isIdentifier(bare) ? (resolveBinding(bare.getSymbol(), bare, bare.getText(), what) ?? bare) : bare;
-};
-
-/** Every property a type can carry: `T | undefined` reads as `T`, a union as all of its members' keys. */
-const typePropertyNames = (type: Type): string[] => {
-    const nonNullable = type.getNonNullableType();
-    const members = nonNullable.isUnion() ? nonNullable.getUnionTypes() : [nonNullable];
-
-    return members.flatMap((member) =>
-        member
-            .getApparentType()
-            .getProperties()
-            .map((symbol) => symbol.getName()),
-    );
 };
 
 /**
@@ -665,13 +653,12 @@ const containersFromSource = (source: SourceFile): ContainerIR[] => {
     const exportByBinding = new Map<string, string>();
 
     for (const declaration of source.getVariableDeclarations()) {
-        const initializer = declaration.getInitializer();
+        const call = unwrapToCallExpression(declaration.getInitializer());
 
-        if (initializer?.getKind() !== SyntaxKind.CallExpression) {
+        if (!call) {
             continue;
         }
 
-        const call = initializer as CallExpression;
         const callee = call.getExpression();
 
         if (!Node.isIdentifier(callee) || !isDefineContainer(callee)) {

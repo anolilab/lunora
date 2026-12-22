@@ -865,6 +865,19 @@ export const viaFactory = makeQuery();
         }
     });
 
+    it("reports a dropped registration wrapped in satisfies", () => {
+        expect.assertions(1);
+
+        write("srv.d.ts", SERVER);
+        write(
+            "queues.ts",
+            `import { defineQueue, type QueueDefinition } from "./srv";\n\nconst make = () => defineQueue({ handler: async () => {} });\n\nexport const jobs = make() satisfies QueueDefinition;\n`,
+        );
+        load("srv.d.ts", "queues.ts");
+
+        expect(run([]).map((finding) => finding.metadata["exportName"])).toContain("jobs");
+    });
+
     it("blocks the build for a factory-produced whisper authorizer", () => {
         expect.assertions(1);
 

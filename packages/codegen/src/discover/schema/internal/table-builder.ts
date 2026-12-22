@@ -1,4 +1,4 @@
-import type { Expression, Identifier, Node as TsNode, ObjectLiteralExpression, PropertyAssignment, ShorthandPropertyAssignment } from "ts-morph";
+import type { Expression, Identifier, Node as TsNode, ObjectLiteralExpression } from "ts-morph";
 import { Node, SyntaxKind } from "ts-morph";
 
 import { globalTtlMessage } from "../../../../../../shared/global-ttl";
@@ -22,7 +22,7 @@ import type {
 } from "../../../ir";
 import { parseObjectShape, resolveObjectLiteral } from "../../../parse-validator";
 import { RESERVED_JS_WORDS } from "../../../reserved-words";
-import { findObjectProperty, propertyKeyName, symbolConstInitializer, unwrapExpression } from "../../ast";
+import { findObjectProperty, memberValueOf, propertyKeyName, symbolConstInitializer, unwrapExpression } from "../../ast";
 import { staticPropertyName } from "../../property-name";
 import { asMetric, getBooleanProperty, getNumberProperty, getStringArrayProperty, getStringProperty, indexNameOf, stringArrayPropertyOf } from "./properties";
 import type { SiteLocator } from "./sites";
@@ -488,7 +488,10 @@ const parseVectorizeCall = (args: ReadonlyArray<Node>, table: string): VectorInd
     };
 };
 
-/** Read the optional `{ backend }` argument of a `.global({ backend })` call; defaults to `"d1"`. */
+/**
+ * Read the optional `{ backend }` argument of a `.global({ backend })` call; defaults to `"d1"`.
+ * A `backend` codegen cannot read is refused: taken for D1, it would wire a Hyperdrive table to the wrong store.
+ */
 const parseGlobalBackend = (args: ReadonlyArray<Node>): TableIR["globalBackend"] => {
     const optionsExpression = args[0];
 
@@ -497,6 +500,13 @@ const parseGlobalBackend = (args: ReadonlyArray<Node>): TableIR["globalBackend"]
 
         if (backend === "hyperdrive") {
             return "hyperdrive";
+        }
+
+        if (backend === undefined && findObjectProperty(optionsExpression, "backend") !== undefined) {
+            throw diagnosticAt(
+                optionsExpression,
+                '`.global({ backend })` takes the string literal "d1" or "hyperdrive", which codegen reads without running the schema',
+            );
         }
     }
 
@@ -1145,15 +1155,8 @@ const parseTableBuilder = (expression: Expression, name: string, locate: SiteLoc
 };
 
 /**
- * The expression a `defineSchema` member reads its table from: a property's
- * initializer, or a shorthand `{ users }`'s name, which is the const holding it.
- */
-const tableMemberSource = (member: PropertyAssignment | ShorthandPropertyAssignment): Expression | undefined =>
-    Node.isPropertyAssignment(member) ? member.getInitializer() : member.getNameNode();
-
-/**
- * Parse the base `defineSchema({ table: defineTable(...) })` object literal into
- * {@link TableIR}s.
+ * Parse a table map, `defineSchema({ table: defineTable(...) })` or a schema
+ * extension's `tables`, into {@link TableIR}s.
  *
  * A spread is followed when it names a readable table map (a local
  * `const sharedTables = { ... }`), so those tables reach the data model
@@ -1190,7 +1193,7 @@ const parseBaseTables = (
             continue;
         }
 
-        const initializer = tableMemberSource(property);
+        const initializer = memberValueOf(property);
 
         if (initializer) {
             const name = propertyKeyName(property);
@@ -1200,7 +1203,7 @@ const parseBaseTables = (
             if (seenNames.has(name)) {
                 throw diagnosticAt(
                     property.getNameNode(),
-                    `defineSchema({...}): table "${name}" is declared more than once — the earlier declaration would be silently discarded. Remove the duplicate.`,
+                    `table "${name}" is declared more than once — the earlier declaration would be silently discarded. Remove the duplicate.`,
                 );
             }
 
@@ -1212,4 +1215,4 @@ const parseBaseTables = (
     return tables;
 };
 
-export { assertTableNameAllowed, parseBaseTables, parseTableBuilder, RESERVED_TABLE_NAMES, TABLE_NAME_IDENTIFIER_RE, tableMemberSource };
+export { assertTableNameAllowed, parseBaseTables, parseTableBuilder, RESERVED_TABLE_NAMES, TABLE_NAME_IDENTIFIER_RE };

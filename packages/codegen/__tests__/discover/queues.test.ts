@@ -95,6 +95,78 @@ describe("discover/queues", () => {
         expect(topics.map((topic) => [topic.exportName, topic.hasSchema])).toEqual([["indirect", true]]);
     });
 
+    it("discovers a defineQueue initializer wrapped in satisfies/as/parens", () => {
+        expect.assertions(1);
+
+        writeQueues(`
+            import { defineQueue, type QueueDefinition } from "@lunora/queue";
+
+            export const viaSatisfies = defineQueue({ handler: async () => {} }) satisfies QueueDefinition;
+            export const viaAs = defineQueue({ handler: async () => {} }) as QueueDefinition;
+            export const viaParens = (defineQueue({ handler: async () => {} }));
+        `);
+
+        expect(discoverQueues(newProject(), workdir).map((entry) => entry.exportName)).toStrictEqual(["viaAs", "viaParens", "viaSatisfies"]);
+    });
+
+    it.each([
+        ["deadLetterQueue", 'const deadLetterQueue = "dlq";'],
+        ["maxRetries", "const maxRetries = 3;"],
+        ["mode", 'const mode = "pull";'],
+        ["name", 'const name = "outbound";'],
+    ])("refuses a shorthand `%s` instead of dropping it", (setting, declaration) => {
+        expect.assertions(1);
+
+        writeQueues(`
+            import { defineQueue } from "@lunora/queue";
+
+            ${declaration}
+
+            export const jobs = defineQueue({ handler: async () => {}, ${setting} });
+        `);
+
+        expect(() => discoverQueues(newProject(), workdir)).toThrow(`queue "jobs": write \`${setting}\` inline`);
+    });
+
+    it("refuses a spread that can carry a setting, on a queue and on a subscription", () => {
+        expect.assertions(2);
+
+        writeQueues(`
+            import { defineQueue } from "@lunora/queue";
+
+            const shared = { deadLetterQueue: "dlq", maxRetries: 3 };
+
+            export const jobs = defineQueue({ ...shared, handler: async () => {} });
+        `);
+
+        expect(() => discoverQueues(newProject(), workdir)).toThrow("this spread can set `deadLetterQueue`, `maxRetries`");
+
+        writeQueues(`
+            import { defineSubscription, defineTopic } from "@lunora/queue";
+
+            const shared: any = {};
+
+            export const signups = defineTopic();
+            export const welcome = defineSubscription(signups, { ...shared, handler: async () => {} });
+        `);
+
+        expect(() => discoverQueues(newProject(), workdir)).toThrow(/subscription "welcome": this spread can set/u);
+    });
+
+    it("accepts a spread whose only settings are written inline after it", () => {
+        expect.assertions(1);
+
+        writeQueues(`
+            import { defineQueue } from "@lunora/queue";
+
+            const shared = { handler: async () => {}, maxRetries: 3 };
+
+            export const jobs = defineQueue({ ...shared, maxRetries: 5 });
+        `);
+
+        expect(discoverQueues(newProject(), workdir)[0]?.tuning).toStrictEqual({ maxRetries: 5 });
+    });
+
     it("honors an explicit non-empty name override", () => {
         expect.assertions(1);
 

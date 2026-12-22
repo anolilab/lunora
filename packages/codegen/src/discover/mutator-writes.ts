@@ -5,7 +5,7 @@ import type { CallExpression, Project, SourceFile, VariableDeclaration } from "t
 import { Node, SyntaxKind } from "ts-morph";
 
 import type { MutatorWriteIR } from "../ir";
-import { findObjectProperty } from "./ast";
+import { findObjectProperty, unwrapToCallExpression } from "./ast";
 import { exportedNameOf } from "./attribution";
 import { isDatabaseAccessor } from "./database-calls";
 import { isDefineMutatorCallee, MUTATORS_FILENAME } from "./mutators";
@@ -64,15 +64,9 @@ const exportedDefineMutatorCall = (declaration: VariableDeclaration): CallExpres
         return undefined;
     }
 
-    const initializer = declaration.getInitializer();
+    const call = unwrapToCallExpression(declaration.getInitializer());
 
-    if (initializer?.getKind() !== SyntaxKind.CallExpression) {
-        return undefined;
-    }
-
-    const call = initializer as CallExpression;
-
-    return isDefineMutatorCallee(call.getExpression()) ? call : undefined;
+    return call && isDefineMutatorCallee(call.getExpression()) ? call : undefined;
 };
 
 /** Collect the whole-row `replace` writes inside one exported mutator's `server` impl. */

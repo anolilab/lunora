@@ -51,6 +51,22 @@ describe("discover/migrations", () => {
             expect(result).toEqual([{ exportName: "backfill", filePath: "migrations", id: "backfill-read-by", table: "messages" }]);
         });
 
+        it("lifts a migration wrapped in satisfies/as/parens", () => {
+            expect.assertions(1);
+
+            writeSource(
+                "migrations.ts",
+                `
+            import { defineMigration, type RegisteredMigration } from "@lunora/server";
+            export const viaSatisfies = defineMigration({ id: "a", table: "t", up: (d) => ({ ...d, x: 1 }) }) satisfies RegisteredMigration;
+            export const viaAs = defineMigration({ id: "b", table: "t", up: (d) => ({ ...d, x: 1 }) }) as RegisteredMigration;
+            export const viaParens = (defineMigration({ id: "c", table: "t", up: (d) => ({ ...d, x: 1 }) }));
+        `,
+            );
+
+            expect(discoverMigrations(newProject(), workdir).map((migration) => migration.id)).toStrictEqual(["a", "b", "c"]);
+        });
+
         it("marks an `up` that returns its document unchanged as an identity, in each spelling", () => {
             expect.assertions(1);
 

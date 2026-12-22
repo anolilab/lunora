@@ -190,6 +190,38 @@ describe("discover/mutators", () => {
         ]);
     });
 
+    it("discovers a defineMutator initializer wrapped in satisfies/as/parens", () => {
+        expect.assertions(1);
+
+        writeMutators(`
+            import { defineMutator, type RegisteredMutator } from "@lunora/server";
+
+            export const viaSatisfies = defineMutator({ server: async () => {} }) satisfies RegisteredMutator;
+            export const viaAs = defineMutator({ server: async () => {} }) as RegisteredMutator;
+            export const viaParens = (defineMutator({ server: async () => {} }));
+        `);
+
+        expect(discoverMutators(newProject(), workdir).map((entry) => entry.exportName)).toStrictEqual(["viaAs", "viaParens", "viaSatisfies"]);
+    });
+
+    it.each([
+        ["a named const", "args: sendArgs"],
+        ["the shorthand", "args"],
+    ])("lifts an `args` map held in %s", (_label, member) => {
+        expect.assertions(1);
+
+        writeMutators(`
+            import { defineMutator, v } from "@lunora/server";
+
+            const sendArgs = { text: v.string(), token: v.sensitive(v.string()) };
+            const args = sendArgs;
+
+            export const send = defineMutator({ ${member}, server: async () => {} });
+        `);
+
+        expect(discoverMutators(newProject(), workdir)[0]?.args).toStrictEqual({ text: { kind: "string" }, token: { kind: "string", sensitive: true } });
+    });
+
     it("ignores a namespace-imported defineMutator from a foreign module", () => {
         expect.assertions(1);
 

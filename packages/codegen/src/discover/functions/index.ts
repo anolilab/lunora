@@ -20,7 +20,15 @@ import declaredOutputWins from "../../declared-output";
 import type { ExposeCacheIR, FunctionIR, ValidatorIR } from "../../ir";
 import { parseFrom, parseValidatorReadingShapes, resolveObjectLiteral } from "../../parse-validator";
 import { sanitizeNamespace } from "../../paths";
-import { declaredCallOf, defaultExportDeclaration, isSameNode, listLunoraSourceFiles, lunoraRelativePath, outermostValueWrapper } from "../ast";
+import {
+    declaredCallOf,
+    defaultExportDeclaration,
+    findObjectProperty,
+    isSameNode,
+    listLunoraSourceFiles,
+    lunoraRelativePath,
+    outermostValueWrapper,
+} from "../ast";
 import { exportNamesByLocalOf, isAddressableExportName } from "../attribution";
 import { collectErasures, reportErasures } from "../erased-returns";
 import mayReadIp from "../ip-reads";
@@ -663,7 +671,7 @@ const socketRouteOf = (call: CallExpression): { auth: boolean; path: string } =>
         throw new LunoraError("SOCKET_PATH_NOT_LITERAL", "defineWebSocket needs an object-literal options argument so codegen can read its `path` and `auth`.");
     }
 
-    const path = options.getProperty("path");
+    const path = findObjectProperty(options, "path");
     const pathValue = Node.isPropertyAssignment(path) ? path.getInitializer() : undefined;
 
     if (!pathValue || !Node.isStringLiteral(pathValue)) {
@@ -695,7 +703,7 @@ const socketRouteOf = (call: CallExpression): { auth: boolean; path: string } =>
         );
     }
 
-    const authProperty = options.getProperty("auth");
+    const authProperty = findObjectProperty(options, "auth");
 
     if (authProperty === undefined) {
         return { auth: false, path: routePath };

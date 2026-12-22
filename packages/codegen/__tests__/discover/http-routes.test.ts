@@ -281,6 +281,24 @@ describe("discover/http-routes", () => {
         ]);
     });
 
+    it("reads an input map held in a const, and a route wrapped in satisfies", () => {
+        expect.assertions(1);
+
+        writeSource(
+            "http.ts",
+            `
+            import { httpRoute, type HttpRoute } from "@lunora/server";
+            import { v } from "./_generated/server.js";
+
+            const body = { title: v.string() };
+
+            export const createTodo = httpRoute.post("/api/todos").body(body).handler(async () => []) satisfies HttpRoute;
+        `,
+        );
+
+        expect(discoverHttpRoutes(newProject(), workdir)).toMatchObject([{ body: { title: { kind: "string" } }, exportName: "createTodo" }]);
+    });
+
     it("skips chains that don't bottom out in an `httpRoute` verb factory", () => {
         expect.assertions(1);
 

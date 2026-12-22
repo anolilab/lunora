@@ -548,6 +548,15 @@ const bindingKeyName = (element: BindingElement): string => propertyNameText(ele
 const findObjectProperty = (object: ObjectLiteralExpression | undefined, name: string): ObjectLiteralElementLike | undefined =>
     object?.getProperties().find((property) => !Node.isSpreadAssignment(property) && propertyKeyName(property) === name);
 
+/** The expression an object-literal member takes its value from: `key: value`'s initializer, or a shorthand `{ key }`'s own name. */
+const memberValueOf = (member: Node | undefined): Expression | undefined => {
+    if (Node.isPropertyAssignment(member)) {
+        return member.getInitializer();
+    }
+
+    return Node.isShorthandPropertyAssignment(member) ? member.getNameNode() : undefined;
+};
+
 /**
  * The handler function of a query/mutation registration — its terminal-builder
  * argument or the `handler:` property of the bare-factory object literal.
@@ -1156,6 +1165,7 @@ export {
     listSecurityScanFiles,
     lunoraRelativePath,
     memberAccessOf,
+    memberValueOf,
     objectLiteralFromCallbackBody,
     optionsObjectLiteral,
     outermostValueWrapper,
