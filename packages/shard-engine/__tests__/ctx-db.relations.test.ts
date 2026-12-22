@@ -831,7 +831,7 @@ describe("ctx-db relations", () => {
             ]);
             const writer = createShardContextDatabase({
                 clock: () => 1_700_000_000_000,
-                globalDb: fake as unknown as DatabaseWriterLike,
+                globalDb: { writerFor: () => fake as unknown as DatabaseWriterLike },
                 schema,
                 sql: harness.sql,
             });
@@ -857,7 +857,7 @@ describe("ctx-db relations", () => {
             };
             const writer = createShardContextDatabase({
                 clock: () => 1_700_000_000_000,
-                globalDb: fake as unknown as DatabaseWriterLike,
+                globalDb: { writerFor: () => fake as unknown as DatabaseWriterLike },
                 schema,
                 sql: harness.sql,
             });
@@ -975,7 +975,7 @@ describe("ctx-db relations", () => {
             const fake = buildRecordingGlobalDatabase();
             const writer = createShardContextDatabase({
                 clock: () => 1_700_000_000_000,
-                globalDb: fake as unknown as DatabaseWriterLike,
+                globalDb: { writerFor: () => fake as unknown as DatabaseWriterLike },
                 schema,
                 sql: harness.sql,
             });
@@ -1001,7 +1001,7 @@ describe("ctx-db relations", () => {
             fake.rows.set("g1", { _id: "g1", value: "alpha" });
             const writer = createShardContextDatabase({
                 clock: () => 1_700_000_000_000,
-                globalDb: fake as unknown as DatabaseWriterLike,
+                globalDb: { writerFor: () => fake as unknown as DatabaseWriterLike },
                 schema,
                 sql: harness.sql,
             });
@@ -1020,7 +1020,7 @@ describe("ctx-db relations", () => {
             const fake = buildRecordingGlobalDatabase();
             const writer = createShardContextDatabase({
                 clock: () => 1_700_000_000_000,
-                globalDb: fake as unknown as DatabaseWriterLike,
+                globalDb: { writerFor: () => fake as unknown as DatabaseWriterLike },
                 schema,
                 sql: harness.sql,
             });
@@ -1119,7 +1119,7 @@ describe("ctx-db relations", () => {
             const { rows, writer: fake } = buildFakeGlobalDatabase();
             const writer = createShardContextDatabase({
                 clock: () => 1_700_000_000_000,
-                globalDb: fake as unknown as DatabaseWriterLike,
+                globalDb: { writerFor: () => fake as unknown as DatabaseWriterLike },
                 schema,
                 sql: harness.sql,
             });

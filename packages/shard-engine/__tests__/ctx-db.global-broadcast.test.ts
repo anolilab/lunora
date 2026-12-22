@@ -51,7 +51,7 @@ const setup = (
         broadcast: (delta) => deltas.push(delta),
         cache: options.cache,
         clock: () => FIXED_CLOCK,
-        globalDb,
+        globalDb: { writerFor: () => globalDb },
         onRead: options.onRead,
         schema,
         sql,

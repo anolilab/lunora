@@ -18,7 +18,7 @@
 
 import { LunoraError } from "@lunora/errors";
 import type { SchemaLike } from "@lunora/shard-engine";
-import { CDC_LOG_TABLE, declaredColumnRenames } from "@lunora/shard-engine";
+import { CDC_LOG_TABLE, declaredColumnRenames, DEFAULT_GLOBAL_DATABASE, holdsGlobalRows } from "@lunora/shard-engine";
 import type { SQL } from "drizzle-orm";
 import { sql } from "drizzle-orm";
 
@@ -633,9 +633,9 @@ const renameColumn = async (
  * Apply every declared rename of a `.global()` table, table first so its columns are looked up under the new name. Costs
  * nothing, not one query, for a schema that declares none.
  */
-const applyGlobalRenames = async (exec: SqlCtxExec, schema: SchemaLike, dialect: SqlDialect): Promise<void> => {
+const applyGlobalRenames = async (exec: SqlCtxExec, schema: SchemaLike, dialect: SqlDialect, database: string = DEFAULT_GLOBAL_DATABASE): Promise<void> => {
     for (const [tableName, definition] of Object.entries(schema.tables)) {
-        if (definition.shardMode?.kind !== "global") {
+        if (!holdsGlobalRows(definition, database)) {
             continue;
         }
 

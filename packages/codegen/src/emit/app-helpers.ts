@@ -280,13 +280,20 @@ const buildSchedulerHelper = (options: ResolvedAppOptions): string => {
 const buildD1Helpers = (options: ResolvedAppOptions): string => {
     const global = options.hasGlobal
         ? `
-    /** The \`.global()\` D1 binding for this env, resolved once. */
-    private resolveGlobalD1(env: Env): D1DatabaseLike | undefined {
-        if (!this.globalD1Memo.has(env)) {
-            this.globalD1Memo.set(env, this.globalDeclaration?.d1(env));
+    /** The D1 binding of one \`.global()\` database for this env, resolved once per name. \`"default"\` is the database every \`.global()\` table lives in unless it names another. */
+    private resolveGlobalD1(env: Env, database = "default"): D1DatabaseLike | undefined {
+        let bindings = this.globalD1Memo.get(env);
+
+        if (bindings === undefined) {
+            bindings = new Map();
+            this.globalD1Memo.set(env, bindings);
         }
 
-        return this.globalD1Memo.get(env);
+        if (!bindings.has(database)) {
+            bindings.set(database, this.globalD1Selectors.get(database)?.(env));
+        }
+
+        return bindings.get(database);
     }
 `
         : "";

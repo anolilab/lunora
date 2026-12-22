@@ -30,6 +30,7 @@ import {
     tokenizeSearch,
 } from "@lunora/search-core";
 import type { SchemaLike, SearchIndexDefinitionLike, TableDefinitionLike } from "@lunora/shard-engine";
+import { DEFAULT_GLOBAL_DATABASE, holdsGlobalRows } from "@lunora/shard-engine";
 import { ftsCompanionDdl, ftsPurgeDocument, ftsWriteDocument, unionAll } from "@lunora/shard-engine/sql";
 import type { SQL } from "drizzle-orm";
 import { sql } from "drizzle-orm";
@@ -474,11 +475,14 @@ const companionProfile = (index: SearchIndexDefinitionLike, dialect: SqlDialect)
  * strict filter silently stops indexing tables that do want a companion, which
  * is a far worse failure than an empty table.
  */
-const globalSearchIndexes = function* (schema: SchemaLike): Generator<[string, TableDefinitionLike, SearchIndexDefinitionLike]> {
+const globalSearchIndexes = function* (
+    schema: SchemaLike,
+    database: string = DEFAULT_GLOBAL_DATABASE,
+): Generator<[string, TableDefinitionLike, SearchIndexDefinitionLike]> {
     for (const [tableName, definition] of Object.entries(schema.tables)) {
         const indexes = definition.searchIndexes;
 
-        if ((definition.shardMode !== undefined && definition.shardMode.kind !== "global") || !indexes) {
+        if (!holdsGlobalRows(definition, database, true) || !indexes) {
             continue;
         }
 

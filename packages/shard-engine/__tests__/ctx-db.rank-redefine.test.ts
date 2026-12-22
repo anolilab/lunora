@@ -140,7 +140,7 @@ describe("rank index use on a .global() table", () => {
         };
         const writer = createShardContextDatabase({
             clock: () => 1_700_000_000_000,
-            globalDb: globalDb as unknown as DatabaseWriterLike,
+            globalDb: { writerFor: () => globalDb as unknown as DatabaseWriterLike },
             onIndexUse,
             schema: globalSchema,
             sql: harness.sql,

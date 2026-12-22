@@ -237,7 +237,7 @@ describe("facade over a .global() table — by-id surface", () => {
         const globalDb = buildGlobalWriter();
         const writer = createShardCtxDb({
             clock: () => 1_700_000_000_000,
-            globalDb: globalDb as never,
+            globalDb: { writerFor: () => globalDb as never },
             schema: globalSchema,
             sql: harness.sql,
         });

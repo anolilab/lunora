@@ -503,7 +503,7 @@ const app = defineApp<Env>()
 </Tabs>
 
 Outside the app builder (tests, a custom host), `createPostgresGlobalCtxDb` and
-`createMysqlGlobalCtxDb` build the same writer directly, to inject as `globalDb`:
+`createMysqlGlobalCtxDb` build the same writer directly, to hand to `createShardCtxDb` as the `"default"` writer of a `createGlobalDatabaseRouter(schema, { default: globalDb })`:
 
 <Tabs items={["Postgres","MySQL"]}>
 

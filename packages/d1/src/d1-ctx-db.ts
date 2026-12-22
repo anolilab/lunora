@@ -10,6 +10,7 @@
  */
 // eslint-disable-next-line unicorn/prevent-abbreviations -- the filename: `ctx-db` names this module family across d1, sql-store and shard-engine, and 70 imports use it
 import type { SchemaLike } from "@lunora/shard-engine";
+import { DEFAULT_GLOBAL_DATABASE } from "@lunora/shard-engine";
 import type { SqlCtxDbOptions, SqlCtxExec, SqlSearchBackfillResult } from "@lunora/sql-store";
 import {
     backfillSqlSearchIndexes,
@@ -34,27 +35,31 @@ const createD1ContextDatabase = (options: D1ContextDatabaseOptions): ReturnType<
     createSqlCtxDb({ ...options, dialect: sqliteDialect });
 
 /** Auto-provision the schema's `.global()` tables in D1 (idempotent `CREATE TABLE IF NOT EXISTS`). */
-const runD1GlobalTableMigrations = (exec: SqlCtxExec, schema: SchemaLike): Promise<void> => runSqlGlobalTableMigrations(exec, schema, sqliteDialect);
+const runD1GlobalTableMigrations = (exec: SqlCtxExec, schema: SchemaLike, database: string = DEFAULT_GLOBAL_DATABASE): Promise<void> =>
+    runSqlGlobalTableMigrations(exec, schema, sqliteDialect, database);
 
 /**
  * Run {@link runD1GlobalTableMigrations} once per `scope` (the D1 binding) and schema, shared with the ctx-db's own sweep over
  * the same binding, so the catalog is read once per isolate whichever runs first.
  */
-const runD1GlobalTableMigrationsOnce = (scope: object, exec: SqlCtxExec, schema: SchemaLike): Promise<void> =>
-    runSqlGlobalTableMigrationsOnce(scope, exec, schema, sqliteDialect);
+const runD1GlobalTableMigrationsOnce = (scope: object, exec: SqlCtxExec, schema: SchemaLike, database: string = DEFAULT_GLOBAL_DATABASE): Promise<void> =>
+    runSqlGlobalTableMigrationsOnce(scope, exec, schema, sqliteDialect, database);
 
 /** Materialize the `__agg_<index>` companion tables for the schema's aggregate indexes. */
-const runD1AggregateMigrations = (exec: SqlCtxExec, schema: SchemaLike): Promise<void> => runSqlAggregateMigrations(exec, schema, sqliteDialect);
+const runD1AggregateMigrations = (exec: SqlCtxExec, schema: SchemaLike, database: string = DEFAULT_GLOBAL_DATABASE): Promise<void> =>
+    runSqlAggregateMigrations(exec, schema, sqliteDialect, database);
 
 /** Materialize the `__rank_<index>` companion tables for the schema's rank indexes. */
-const runD1RankMigrations = (exec: SqlCtxExec, schema: SchemaLike): Promise<void> => runSqlRankMigrations(exec, schema, sqliteDialect);
+const runD1RankMigrations = (exec: SqlCtxExec, schema: SchemaLike, database: string = DEFAULT_GLOBAL_DATABASE): Promise<void> =>
+    runSqlRankMigrations(exec, schema, sqliteDialect, database);
 
 /** Materialize (and backfill) the `__fts_<index>` fts5 shadow tables for the schema's search indexes. */
-const runD1SearchMigrations = (exec: SqlCtxExec, schema: SchemaLike): Promise<void> => runSqlSearchMigrations(exec, schema, sqliteDialect);
+const runD1SearchMigrations = (exec: SqlCtxExec, schema: SchemaLike, database: string = DEFAULT_GLOBAL_DATABASE): Promise<void> =>
+    runSqlSearchMigrations(exec, schema, sqliteDialect, database);
 
 /** Index existing rows into every search companion, including the `staged: true` ones migrations leave empty. */
-const backfillD1SearchIndexes = (exec: SqlCtxExec, schema: SchemaLike): Promise<SqlSearchBackfillResult> =>
-    backfillSqlSearchIndexes(exec, schema, sqliteDialect);
+const backfillD1SearchIndexes = (exec: SqlCtxExec, schema: SchemaLike, database: string = DEFAULT_GLOBAL_DATABASE): Promise<SqlSearchBackfillResult> =>
+    backfillSqlSearchIndexes(exec, schema, sqliteDialect, database);
 
 /** Create the `__cdc_log` table in D1 (idempotent; only run when CDC is enabled). */
 const runD1CdcMigration = (exec: SqlCtxExec): Promise<void> => runSqlCdcMigration(exec, sqliteDialect);

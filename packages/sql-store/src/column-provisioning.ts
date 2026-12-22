@@ -8,6 +8,7 @@
  */
 
 import type { SchemaLike, ValidatorLike } from "@lunora/shard-engine";
+import { DEFAULT_GLOBAL_DATABASE, holdsGlobalRows } from "@lunora/shard-engine";
 import type { SQL } from "drizzle-orm";
 import { sql } from "drizzle-orm";
 
@@ -176,11 +177,11 @@ const runBackfill = async (exec: SqlCtxExec, dialect: SqlDialect, tableName: str
  * provisioning would have filled. Undefined when the schema has no such `.global()` field, or its declaration gives no
  * value. Names match without case, as they do in SQL.
  */
-const globalColumnBackfill = (schema: SchemaLike, tableName: string, column: string): SqlFragment | undefined => {
+const globalColumnBackfill = (schema: SchemaLike, tableName: string, column: string, database: string = DEFAULT_GLOBAL_DATABASE): SqlFragment | undefined => {
     const table = Object.keys(schema.tables).find((name) => name.toLowerCase() === tableName.toLowerCase());
     const definition = table === undefined ? undefined : schema.tables[table];
 
-    if (table === undefined || definition?.shardMode?.kind !== "global") {
+    if (table === undefined || !holdsGlobalRows(definition, database)) {
         return undefined;
     }
 

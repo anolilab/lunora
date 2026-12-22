@@ -329,7 +329,7 @@ describe("mask — a masked column's raw value cannot leave through a cursor or 
 
             runShardMigrations(sql, globalSchema as never);
 
-            const writer = createShardCtxDb({ globalDb: { query: () => globalReader } as never, schema: globalSchema as never, sql });
+            const writer = createShardCtxDb({ globalDb: { writerFor: () => ({ query: () => globalReader }) as never }, schema: globalSchema as never, sql });
 
             return lunora.query
                 .use(maskForTest({ profiles: { ssn: "redact" } }))

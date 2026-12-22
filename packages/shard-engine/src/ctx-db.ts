@@ -84,6 +84,7 @@ import { AGG_COUNT, AGG_KEY, AGG_VALUE, doWhereSqlStrategy, jsonPathSql, qualifi
 import { renderSql, unionAll } from "./drizzle";
 import { estimateUtf8Bytes, utf8ByteLength } from "./estimate-bytes";
 import { boundingBoxGeohashes, coveringGeohashes, haversineMeters, pointInBoundingBox } from "./geo";
+import type { GlobalDatabaseRouter } from "./global-database";
 import type { IndexFieldsByTable, SchemaColumns } from "./index-fields";
 import { describeIndexFields, describeSchemaColumns } from "./index-fields";
 import { NotFoundError } from "./not-found-error";
@@ -366,9 +367,9 @@ interface CtxDbOptions {
     enforceRls?: boolean;
 
     /**
-     * Optional writer for tables flagged `.global()`. When provided, an
+     * Optional router for tables flagged `.global()`: one writer per global database. When provided, an
      * `onDelete` cascade declared on a shard-local table whose holder lives
-     * on a global table routes through this writer (DO → D1 cascade). Without
+     * on a global table routes through the writer of that table's database (DO → D1 cascade). Without
      * it, cross-backend cascades throw — same behaviour as v1.
      *
      * Generated `shard.ts` passes the same D1-backed writer it uses for
@@ -377,7 +378,7 @@ interface CtxDbOptions {
      * delete commits before the global cascade fires, so a failure on the
      * global side leaves the local row gone — document at the call site.
      */
-    globalDb?: DatabaseWriterLike;
+    globalDb?: GlobalDatabaseRouter;
 
     /**
      * Per-transaction resource meter. When supplied, reads and writes are
@@ -2928,7 +2929,26 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
     const clock = options.clock ?? (() => Date.now());
     const generateId = options.idGenerator ?? (() => crypto.randomUUID());
     const scheduler = options.scheduler ?? throwingScheduler;
-    const globalDb = meterGlobalDatabase(options.globalDb, headroom);
+    // One metered proxy per writer, so the 25-odd routed call sites share it and a writer keeps one identity.
+    const meteredWriters = new Map<DatabaseWriterLike, DatabaseWriterLike>();
+    const globalWriters = options.globalDb && {
+        writerFor: (table: string): DatabaseWriterLike | undefined => {
+            const raw = options.globalDb?.writerFor(table);
+
+            if (raw === undefined) {
+                return undefined;
+            }
+
+            let metered = meteredWriters.get(raw);
+
+            if (metered === undefined) {
+                metered = meterGlobalDatabase(raw, headroom) ?? raw;
+                meteredWriters.set(raw, metered);
+            }
+
+            return metered;
+        },
+    };
     // Resolved request auth for `.serverDefault(fn)` column factories; defaults
     // to the anonymous slice so server-trusted columns stamp `null` when the
     // generated writer is built without a caller identity.
@@ -3069,14 +3089,16 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
      */
     const routeBackend = (table: string, op: "cascade" | "relation load"): DatabaseWriterLike => {
         if (isGlobalTable(table)) {
-            if (!globalDb) {
+            const global = globalWriters?.writerFor(table);
+
+            if (!global) {
                 throw new LunoraError(
                     "INTERNAL",
-                    `cross-backend ${op} for global table '${table}' requires a globalDb writer — pass one to createShardCtxDb({ globalDb })`,
+                    `cross-backend ${op} for global table '${table}' requires a globalDb writer — pass a router with one for its database to createShardCtxDb({ globalDb })`,
                 );
             }
 
-            return globalDb;
+            return global;
         }
 
         // eslint-disable-next-line @typescript-eslint/no-use-before-define -- lazy closure read of post-construction `writer`
@@ -3105,11 +3127,16 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             return undefined;
         }
 
-        if (!globalDb) {
-            throw new LunoraError("INTERNAL", `${op} on global table '${tableName}' requires a globalDb writer — pass one to createShardCtxDb({ globalDb })`);
+        const global = globalWriters?.writerFor(tableName);
+
+        if (!global) {
+            throw new LunoraError(
+                "INTERNAL",
+                `${op} on global table '${tableName}' requires a globalDb writer — pass a router with one for its database to createShardCtxDb({ globalDb })`,
+            );
         }
 
-        return globalDb;
+        return global;
     };
 
     /**
@@ -3683,17 +3710,17 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
      * The D1-backed writer a by-id op falls through to when the shard-local
      * probe found nothing — or `undefined` when it must not fall through.
      *
-     * A `.global()` row's id never lives in this DO, so an unpinned lookup
-     * always falls through. A facade-pinned one falls through only when the
-     * pinned table is itself `.global()`: pinning a shard-local table and then
+     * Every by-id op names its table, and a lookup falls through only when
+     * that table is itself `.global()`: pinning a shard-local table and then
      * reaching a global row would be exactly the cross-table read/mutate the
-     * pin exists to stop (IDOR). Every caller forwards `expectedTable` on to
+     * pin exists to stop (IDOR). The table also names the database, so a row
+     * is only ever looked up in the one database that holds its table. Every caller forwards `expectedTable` on to
      * the global writer as well, so the pin is re-applied over there — its
      * `resolveTableName` treats an id owned by another table as absent, which
      * is what keeps one `.global()` facade out of another `.global()` table.
      */
-    const globalFallbackFor = (expectedTable?: string): DatabaseWriterLike | undefined =>
-        expectedTable === undefined || isGlobalTable(expectedTable) ? globalDb : undefined;
+    const globalFallbackFor = (expectedTable: string): DatabaseWriterLike | undefined =>
+        isGlobalTable(expectedTable) ? globalWriterFor(expectedTable, "by-id op") : undefined;
 
     /**
      * The rows a `.global()` delete cascades to or nulls out. The D1 writer applies `onDelete` inside

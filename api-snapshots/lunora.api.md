@@ -3451,6 +3451,10 @@ Re-exported from `@lunora/shard-engine` — signature tracked at its source.
 
 Re-exported from `@lunora/shard-engine` — signature tracked at its source.
 
+### `createGlobalDatabaseRouter` (const)
+
+Re-exported from `@lunora/shard-engine` — signature tracked at its source.
+
 ### `createReadFootprint` (const)
 
 Re-exported from `@lunora/shard-engine` — signature tracked at its source.

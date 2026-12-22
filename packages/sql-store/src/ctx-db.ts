@@ -78,13 +78,16 @@ import {
     CountRlsUnsupportedError,
     CURSOR_PREFIX,
     cursorBelowRetainedFloor,
+    DEFAULT_GLOBAL_DATABASE,
     describeRelationWrites,
     encodeAggregateKey,
     encodePartitionKey,
     fanOutScalarCounts,
     findManyPage,
     foldAggregateTally,
+    globalDatabaseOf,
     hasTrigger,
+    holdsGlobalRows,
     isPushableWhere,
     matchesRankStaticWhere,
     matchesStaticWhere,
@@ -259,6 +262,12 @@ const compileOrderBySql = (keys: ReadonlyArray<OrderTermKey>, dialect: SqlDialec
     return sql.join(parts, sql`, `);
 };
 
+/**
+ * What a sibling-database relation read carries: the cross-shard envelope plus the page bounds. A through predicate reads
+ * its join rows in capped pages and treats a reader that ignores `limit` as broken, so the bounds must reach the reader.
+ */
+type CrossDatabaseReadArgs = CrossShardReadArgs & { cursor?: null | string; limit?: number };
+
 interface SqlCtxDbOptions {
     /**
      * Resolved request auth handed to `.serverDefault(fn)` column factories so
@@ -306,6 +315,13 @@ interface SqlCtxDbOptions {
     clock?: () => number;
 
     /**
+     * Reader for a relation target that lives in a sibling `.global()` database, the way
+     * `crossShardReader` is for a shard-local one. The hop is one routed read, so it takes the
+     * same JSON-shaped args (RLS filters as data). Absent it, loading such a relation throws a "not supported" error.
+     */
+    crossDatabaseReader?: (table: string, args: CrossDatabaseReadArgs) => Promise<QueryPage>;
+
+    /**
      * Cross-shard counter for **reverse cross-backend relations** — the `_count`
      * mirror of the `crossShardReader` option below, and like it takes the RLS filters as data.
      */
@@ -326,6 +342,12 @@ interface SqlCtxDbOptions {
      * RLS filters are handed over as data (see that type's docblock).
      */
     crossShardReader?: (table: string, args: CrossShardReadArgs) => Promise<QueryPage>;
+
+    /**
+     * The `.global()` database this writer holds, by name. It provisions, lists and serves only the tables whose
+     * `shardMode.database` is this one; the default database when omitted.
+     */
+    database?: string;
 
     /**
      * The SQL dialect that shapes every statement (identifier quoting, value
@@ -462,9 +484,6 @@ const applyOnUpdate = (
         }
     }
 };
-
-/** Whether rows of this table live in the `.global()` store (a schema authored before the `.global()` flag leaves `shardMode` unset and counts). */
-const holdsGlobalRows = (definition: TableDefinitionLike): boolean => definition.shardMode === undefined || definition.shardMode.kind === "global";
 
 /** Coerce a SQL aggregate scalar into `GroupByEntry.value` (`number | null`). */
 // eslint-disable-next-line unicorn/no-null -- GroupByEntry.value / AggregateResult are `number | null`; an empty reduction is null.
@@ -1866,8 +1885,15 @@ const pathAwareInList = (engine: "mysql" | "postgres") => {
     };
 };
 
+/** The database each writer holds, so an import takes it from the writer it writes through rather than a second argument. */
+const writerDatabases = new WeakMap<object, string>();
+
+/** The `.global()` database `writer` holds: what its `database` option named, or the default database. */
+const databaseOfWriter = (writer: DatabaseWriterLike): string => writerDatabases.get(writer) ?? DEFAULT_GLOBAL_DATABASE;
+
 const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
-    const { crossShardCounter, crossShardReader, maxRelationKeys, schema } = options;
+    const { crossDatabaseReader, crossShardCounter, crossShardReader, maxRelationKeys, schema } = options;
+    const database = options.database ?? DEFAULT_GLOBAL_DATABASE;
     const exec = withQueryTimeout(options.exec, options.queryTimeoutMs ?? DEFAULT_QUERY_TIMEOUT_MS, options.queryTimer);
     // The row a write is about to change is read from the primary: `exec` is a D1 session that may
     // be served by a replica that has not seen a recent insert, and a write seeded from it treats a
@@ -2106,13 +2132,13 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             // migration below also indexes a page of existing rows, so it keeps the deadline.
             const ddl = options.exec;
 
-            await runSqlGlobalTableMigrationsOnce(provisionScope, ddl, schema, dialect);
-            await runSqlAggregateMigrations(ddl, schema, dialect);
-            await runSqlRankMigrations(ddl, schema, dialect);
+            await runSqlGlobalTableMigrationsOnce(provisionScope, ddl, schema, dialect, database);
+            await runSqlAggregateMigrations(ddl, schema, dialect, database);
+            await runSqlRankMigrations(ddl, schema, dialect, database);
             // The search companions record their backfill progress, so the state
             // table has to exist before the first page runs.
             await migrateSearchState(ddl, dialect);
-            await runSqlSearchMigrations(exec, schema, dialect);
+            await runSqlSearchMigrations(exec, schema, dialect, database);
 
             if (cdcEnabled) {
                 await runSqlCdcMigration(ddl, dialect);
@@ -2155,7 +2181,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
 
         const pinned = schema.tables[table];
 
-        return pinned !== undefined && holdsGlobalRows(pinned) ? table : undefined;
+        return pinned !== undefined && holdsGlobalRows(pinned, database, true) ? table : undefined;
     };
 
     // Per-companion backfill state, shared across the ctx-dbs of one
@@ -3619,13 +3645,64 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
     /**
      * Is `childTable` an explicitly shard-local relation target (`.shardBy()` or
      * root)? Such children live across every shard DO, so a `.global()` parent
-     * can only load them via the injected cross-shard reader. `global`/undefined
-     * children stay on the local D1 writer (same-backend / forward direction).
+     * can only load them via the injected cross-shard reader. A `global`/undefined child of this writer's own
+     * database stays on the local D1 writer; one of a sibling database goes through `crossDatabaseReader`.
      */
     const isShardLocalTarget = (childTable: string): boolean => {
         const kind = schema.tables[childTable]?.shardMode?.kind;
 
         return kind === "shardBy" || kind === "root";
+    };
+
+    /**
+     * Is `childTable` a table of a sibling `.global()` database, one this writer's own connection cannot serve? A table
+     * that never named a `shardMode` counts as the default database's, the way {@link holdsGlobalRows} reads it; an
+     * unknown table and a shard-local one are nobody's sibling.
+     */
+    const isSiblingDatabaseTarget = (childTable: string): boolean => {
+        const definition = schema.tables[childTable];
+
+        return (
+            definition !== undefined &&
+            (definition.shardMode === undefined || definition.shardMode.kind === "global") &&
+            !holdsGlobalRows(definition, database, true)
+        );
+    };
+
+    /**
+     * The definition of a table this writer serves. An unknown name and a table of a sibling database are refused: a
+     * trigger is handed this raw writer, outside the engine's routing, so without the check its write would run on this
+     * writer's connection, failing on a missing table or landing in a stale copy of it.
+     */
+    const ownTable = (tableName: string): TableDefinitionLike => {
+        const definition = schema.tables[tableName];
+
+        if (!definition) {
+            throw new LunoraError("INTERNAL", `unknown table: ${tableName}`);
+        }
+
+        if (isSiblingDatabaseTarget(tableName)) {
+            throw new LunoraError(
+                "BAD_REQUEST",
+                `table '${tableName}' lives in the global database '${globalDatabaseOf(definition)}', not '${database}'; address it through the writer of its database`,
+            );
+        }
+
+        return definition;
+    };
+
+    const crossDatabaseUnsupported = (childTable: string): never => {
+        throw new LunoraError(
+            "INTERNAL",
+            `cross-database relation: the global database '${database}' cannot load '${childTable}' from another database — wire a cross-database reader to support it`,
+        );
+    };
+
+    const crossDatabaseCountUnsupported = (childTable: string): never => {
+        throw new LunoraError(
+            "INTERNAL",
+            `cross-database relation count: the global database '${database}' cannot count '${childTable}' in another database in one statement`,
+        );
     };
 
     const crossBackendUnsupported = (childTable: string): never => {
@@ -3684,6 +3761,12 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
     // nested `with` load). Mutually recursive with `writer`, so it reads
     // `writer` at call time.
     const relationPredicateFetcher: DatabaseWriterLike["findMany"] = (childTable, childArgs) => {
+        if (isSiblingDatabaseTarget(childTable)) {
+            return crossDatabaseReader
+                ? crossDatabaseReader(childTable, { ...toCrossShardArgs(childTable, childArgs), cursor: childArgs?.cursor, limit: childArgs?.limit })
+                : crossDatabaseUnsupported(childTable);
+        }
+
         if (!isShardLocalTarget(childTable)) {
             // eslint-disable-next-line @typescript-eslint/no-use-before-define -- lazy closure read of post-construction `writer`
             return writer.findMany(childTable, childArgs);
@@ -3781,11 +3864,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
         id: string;
         withDefaults: Record<string, unknown>;
     }> => {
-        const definition = schema.tables[tableName];
-
-        if (!definition) {
-            throw new LunoraError("INTERNAL", `unknown table: ${tableName}`);
-        }
+        const definition = ownTable(tableName);
 
         // Companion DDL must exist before the sync hooks below run an
         // INSERT against the fts/agg/rank tables.
@@ -4243,13 +4322,8 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             }
         },
 
-        // eslint-disable-next-line sonarjs/cognitive-complexity -- routes count/sum/avg/min/max through the indexed companion vs scan fallback; the branching reads clearer inline than split across per-op helpers
         async aggregate(tableName, aggOptions: AggregateOptions): Promise<AggregateResult> {
-            const definition = schema.tables[tableName];
-
-            if (!definition) {
-                throw new LunoraError("INTERNAL", `unknown table: ${tableName}`);
-            }
+            const definition = ownTable(tableName);
 
             // Ensure the companion tables exist so the indexed fast-path can
             // find (and backfill) the `__agg_` companion instead of falling
@@ -4325,11 +4399,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
         },
 
         async count(tableName, whereOrOptions) {
-            const definition = schema.tables[tableName];
-
-            if (!definition) {
-                throw new LunoraError("INTERNAL", `unknown table: ${tableName}`);
-            }
+            const definition = ownTable(tableName);
 
             // Ensure the `__agg_` companion exists so the indexed count path
             // can find (and backfill) it rather than scanning.
@@ -4389,6 +4459,10 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             const tableName = await resolveGlobalTable(table);
 
             if (!tableName) {
+                // A shard-local table, or one this database holds no row of, is a no-op; a table of a sibling database is
+                // refused, because reporting success would leave the row in place.
+                ownTable(table);
+
                 return;
             }
 
@@ -4631,10 +4705,15 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
                 }
             }
 
-            const definition = schema.tables[tableName];
+            const definition = ownTable(tableName);
 
-            if (!definition) {
-                throw new LunoraError("INTERNAL", `unknown table: ${tableName}`);
+            // Refused before the page is read, so an empty page does not slip past a count the same request refuses on a full one.
+            for (const countName of Object.keys(args.with?.["_count"] ?? {})) {
+                const countRelation = definition.relationMap?.[countName];
+
+                if (countRelation !== undefined && countRelation.through === undefined && isSiblingDatabaseTarget(countRelation.table)) {
+                    crossDatabaseCountUnsupported(countRelation.table);
+                }
             }
 
             // The primary list read — provision the global tables first so a
@@ -4664,6 +4743,12 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
                 policyWhere?: WhereInput,
                 relationBaseWhere?: (table: string) => undefined | WhereInput,
             ): Promise<Map<unknown, number>> => {
+                // One grouped statement cannot read a table of another database: refuse it rather than count against a table
+                // this connection does not hold, or against a stale copy of it.
+                if (isSiblingDatabaseTarget(childTable)) {
+                    return crossDatabaseCountUnsupported(childTable);
+                }
+
                 if (isShardLocalTarget(childTable)) {
                     // Cross-shard reverse direction: parallel scalar counts per FK value.
                     if (!crossShardCounter) {
@@ -4750,11 +4835,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
         },
 
         async explain(tableName, args = {}) {
-            const definition = schema.tables[tableName];
-
-            if (!definition) {
-                throw new LunoraError("INTERNAL", `unknown table: ${tableName}`);
-            }
+            const definition = ownTable(tableName);
 
             await ensureMigrated();
 
@@ -4775,8 +4856,8 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
                 throw new LunoraError("BAD_REQUEST", `ctx.db.get(table, id): "${table}" is not a table in this schema`);
             }
 
-            // Only `.global()` tables are provisioned in D1; a shard-local row never lives here.
-            if (definition.shardMode !== undefined && definition.shardMode.kind !== "global") {
+            // Only this database's `.global()` tables are provisioned here; a shard-local row, or one of a sibling database, never lives here.
+            if (!holdsGlobalRows(definition, database, true)) {
                 // eslint-disable-next-line unicorn/no-null -- writer.get's public return is `doc | null`; an absent row returns null.
                 return null;
             }
@@ -4791,11 +4872,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
         },
 
         async groupBy(tableName, groupOptions: GroupByOptions): Promise<ReadonlyArray<GroupByEntry>> {
-            const definition = schema.tables[tableName];
-
-            if (!definition) {
-                throw new LunoraError("INTERNAL", `unknown table: ${tableName}`);
-            }
+            const definition = ownTable(tableName);
 
             // Ensure the `__agg_` companion exists so the indexed groupBy path
             // can find (and backfill) it rather than scanning.
@@ -5159,11 +5236,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
         },
 
         query(tableName) {
-            const definition = schema.tables[tableName];
-
-            if (!definition) {
-                throw new LunoraError("INTERNAL", `unknown table: ${tableName}`);
-            }
+            const definition = ownTable(tableName);
 
             const LEGACY_READER_ERROR = "the legacy query()/withIndex() reader is not available on the D1 (global) backend; use findMany";
 
@@ -5432,11 +5505,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
         },
 
         async rank(tableName, indexName, rankOptions): Promise<null | RankResult> {
-            const definition = schema.tables[tableName];
-
-            if (!definition) {
-                throw new LunoraError("INTERNAL", `unknown table: ${tableName}`);
-            }
+            const definition = ownTable(tableName);
 
             const index = definition.rankIndexes?.find((i) => i.name === indexName);
 
@@ -5531,11 +5600,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             // guards before the rankIndex lookup.
             assertFlatPredicate(mergeWhere(rankPageOptions.baseWhere, rankPageOptions.where), schema, tableName, "rankPage");
 
-            const definition = schema.tables[tableName];
-
-            if (!definition) {
-                throw new LunoraError("INTERNAL", `unknown table: ${tableName}`);
-            }
+            const definition = ownTable(tableName);
 
             const index = definition.rankIndexes?.find((i) => i.name === indexName);
 
@@ -5743,10 +5808,12 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
 
     triggerContext = { db: writer, scheduler };
 
+    writerDatabases.set(writer, database);
+
     return writer;
 };
 
-export { createSqlCtxDb, readSqlCdcChangedTables, readSqlCdcChanges, readSqlCdcFloor, runSqlCdcMigration, sweepSqlCdcRetention };
+export { createSqlCtxDb, databaseOfWriter, readSqlCdcChangedTables, readSqlCdcChanges, readSqlCdcFloor, runSqlCdcMigration, sweepSqlCdcRetention };
 export type { SqlCtxDbOptions };
 
 export { decodeGlobalRow, type SqlCtxExec } from "./sql-exec";

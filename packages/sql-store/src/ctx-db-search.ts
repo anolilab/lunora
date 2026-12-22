@@ -18,7 +18,7 @@ import { LunoraError } from "@lunora/errors";
 // eslint-disable-next-line import/no-extraneous-dependencies -- @lunora/search-core is a devDependency on purpose: packem inlines it into this bundle, so it is not a published runtime dep
 import { planBackfillPass, searchTextUnchanged } from "@lunora/search-core";
 import type { SchemaLike, SearchIndexDefinitionLike, TableDefinitionLike } from "@lunora/shard-engine";
-import { ftsRowidMapName } from "@lunora/shard-engine";
+import { DEFAULT_GLOBAL_DATABASE, ftsRowidMapName } from "@lunora/shard-engine";
 import { sql } from "drizzle-orm";
 
 import asSql from "./as-sql";
@@ -328,10 +328,10 @@ const backfillSearchIndexPage = async (
  * need it: the migration pass, and the out-of-band runner a host may call
  * before any ctx-db has migrated this binding.
  */
-const ensureSearchCompanions = async (exec: SqlCtxExec, schema: SchemaLike, dialect: SqlDialect): Promise<void> => {
+const ensureSearchCompanions = async (exec: SqlCtxExec, schema: SchemaLike, dialect: SqlDialect, database: string = DEFAULT_GLOBAL_DATABASE): Promise<void> => {
     await migrateSearchState(exec, dialect);
 
-    for (const [tableName, , index] of globalSearchIndexes(schema)) {
+    for (const [tableName, , index] of globalSearchIndexes(schema, database)) {
         const companion = companionFor(tableName, index);
         const profile = companionProfile(index, dialect);
         // eslint-disable-next-line no-await-in-loop -- one indexed probe per index, on the shared connection.
@@ -460,10 +460,10 @@ const migrateCompanion = async (
  * Idempotent (`CREATE … IF NOT EXISTS` throughout, and the backfill resumes
  * from recorded progress).
  */
-const runSqlSearchMigrations = async (exec: SqlCtxExec, schema: SchemaLike, dialect: SqlDialect): Promise<void> => {
-    await ensureSearchCompanions(exec, schema, dialect);
+const runSqlSearchMigrations = async (exec: SqlCtxExec, schema: SchemaLike, dialect: SqlDialect, database: string = DEFAULT_GLOBAL_DATABASE): Promise<void> => {
+    await ensureSearchCompanions(exec, schema, dialect, database);
 
-    for (const [tableName, definition, index] of globalSearchIndexes(schema)) {
+    for (const [tableName, definition, index] of globalSearchIndexes(schema, database)) {
         // The layout's bounded per-cold-start share of migrating an older companion.
         // eslint-disable-next-line no-await-in-loop -- sequential on the shared connection.
         await migrateCompanion(exec, dialect, definition, tableName, index, "step");
@@ -489,15 +489,20 @@ const runSqlSearchMigrations = async (exec: SqlCtxExec, schema: SchemaLike, dial
  * Idempotent and resumable: an index recorded as complete is skipped, and an
  * interrupted run picks up from its cursor.
  */
-const backfillSqlSearchIndexes = async (exec: SqlCtxExec, schema: SchemaLike, dialect: SqlDialect): Promise<SqlSearchBackfillResult> => {
+const backfillSqlSearchIndexes = async (
+    exec: SqlCtxExec,
+    schema: SchemaLike,
+    dialect: SqlDialect,
+    database: string = DEFAULT_GLOBAL_DATABASE,
+): Promise<SqlSearchBackfillResult> => {
     const result: SqlSearchBackfillResult = { uniqueKeyMissing: [], unmappedSkipped: 0 };
 
     // Self-sufficient: a host may run this before any ctx-db has migrated this
     // binding, and "the documented remedy throws unless you happened to migrate
     // first" is not a remedy.
-    await ensureSearchCompanions(exec, schema, dialect);
+    await ensureSearchCompanions(exec, schema, dialect, database);
 
-    for (const [tableName, definition, index] of globalSearchIndexes(schema)) {
+    for (const [tableName, definition, index] of globalSearchIndexes(schema, database)) {
         // eslint-disable-next-line no-await-in-loop -- one companion at a time on the shared connection.
         const report = await migrateCompanion(exec, dialect, definition, tableName, index, "drain");
 

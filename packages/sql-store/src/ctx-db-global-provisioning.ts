@@ -26,6 +26,7 @@
  */
 
 import type { SchemaLike } from "@lunora/shard-engine";
+import { DEFAULT_GLOBAL_DATABASE, holdsGlobalRows } from "@lunora/shard-engine";
 import type { SQL } from "drizzle-orm";
 import { sql } from "drizzle-orm";
 
@@ -352,9 +353,9 @@ const packBatches = (units: ReadonlyArray<Unit>): Unit[][] => {
 };
 
 /** Does the database hold some of this schema's `.global()` tables but no index ledger yet? */
-const predatesLedger = (schema: SchemaLike, catalog: Catalog): boolean =>
+const predatesLedger = (schema: SchemaLike, catalog: Catalog, database: string): boolean =>
     !catalog.hasLedger &&
-    Object.entries(schema.tables).some(([tableName, definition]) => definition.shardMode?.kind === "global" && catalog.tables.has(foldIdentifier(tableName)));
+    Object.entries(schema.tables).some(([tableName, definition]) => holdsGlobalRows(definition, database) && catalog.tables.has(foldIdentifier(tableName)));
 
 /**
  * Auto-provision every `.global()` table from the schema, in as few round trips as the engine allows.
@@ -367,13 +368,18 @@ const predatesLedger = (schema: SchemaLike, catalog: Catalog): boolean =>
  * With an exec that exposes `batch` on SQLite this reads the catalog once and writes the missing DDL in a handful of
  * atomic batches; otherwise, and for any table that needs more than additive DDL, it runs the original sequence.
  */
-const runSqlGlobalTableMigrations = async (exec: SqlCtxExec, schema: SchemaLike, dialect: SqlDialect): Promise<void> => {
+const runSqlGlobalTableMigrations = async (
+    exec: SqlCtxExec,
+    schema: SchemaLike,
+    dialect: SqlDialect,
+    database: string = DEFAULT_GLOBAL_DATABASE,
+): Promise<void> => {
     // Before anything reads the catalog or creates a table: a declared rename has to move the old name first, or the
     // new one is created empty beside it.
-    await applyGlobalRenames(exec, schema, dialect);
+    await applyGlobalRenames(exec, schema, dialect, database);
 
     if (!exec.batch || dialect.name !== "sqlite") {
-        await provisionGlobalTablesSequentially(exec, schema, dialect);
+        await provisionGlobalTablesSequentially(exec, schema, dialect, database);
 
         return;
     }
@@ -381,15 +387,15 @@ const runSqlGlobalTableMigrations = async (exec: SqlCtxExec, schema: SchemaLike,
     const catalog = await readCatalog(exec, dialect);
 
     if (catalog === undefined) {
-        await provisionGlobalTablesSequentially(exec, schema, dialect);
+        await provisionGlobalTablesSequentially(exec, schema, dialect, database);
 
         return;
     }
 
     // The sequential route adopts the indexes a pre-ledger database already holds before it sweeps for stale ones; a batch
     // that created the ledger first would make it skip that.
-    if (predatesLedger(schema, catalog)) {
-        await provisionGlobalTablesSequentially(exec, schema, dialect);
+    if (predatesLedger(schema, catalog, database)) {
+        await provisionGlobalTablesSequentially(exec, schema, dialect, database);
 
         return;
     }
@@ -398,7 +404,7 @@ const runSqlGlobalTableMigrations = async (exec: SqlCtxExec, schema: SchemaLike,
     const deferred = new Set<string>();
 
     for (const [tableName, definition] of Object.entries(schema.tables)) {
-        if (definition.shardMode?.kind !== "global") {
+        if (!holdsGlobalRows(definition, database)) {
             continue;
         }
 
@@ -427,7 +433,7 @@ const runSqlGlobalTableMigrations = async (exec: SqlCtxExec, schema: SchemaLike,
         }
     }
 
-    await provisionGlobalTablesSequentially(exec, schema, dialect, deferred);
+    await provisionGlobalTablesSequentially(exec, schema, dialect, database, deferred);
 };
 
 /** The base sweep per scope and schema: in flight or done. A rejected run is evicted so the next caller retries. */
@@ -438,7 +444,13 @@ const sweepsByScope = new WeakMap<object, WeakMap<object, Promise<void>>>();
  * with concurrent callers. The ctx-db's own provisioning and an auth path that provisions before it
  * (`createSchemaOwnedAuth`) go through this, so a database's catalog is swept once per isolate between them.
  */
-const runSqlGlobalTableMigrationsOnce = (scope: object, exec: SqlCtxExec, schema: SchemaLike, dialect: SqlDialect): Promise<void> => {
+const runSqlGlobalTableMigrationsOnce = (
+    scope: object,
+    exec: SqlCtxExec,
+    schema: SchemaLike,
+    dialect: SqlDialect,
+    database: string = DEFAULT_GLOBAL_DATABASE,
+): Promise<void> => {
     let bySchema = sweepsByScope.get(scope);
 
     if (bySchema === undefined) {
@@ -446,7 +458,7 @@ const runSqlGlobalTableMigrationsOnce = (scope: object, exec: SqlCtxExec, schema
         sweepsByScope.set(scope, bySchema);
     }
 
-    return memoizePromise(bySchema, schema, async () => runSqlGlobalTableMigrations(exec, schema, dialect));
+    return memoizePromise(bySchema, schema, async () => runSqlGlobalTableMigrations(exec, schema, dialect, database));
 };
 
 export { columnNamesOfCreateTable, runSqlGlobalTableMigrations, runSqlGlobalTableMigrationsOnce };

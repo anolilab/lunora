@@ -201,6 +201,8 @@ export { isSoftDeleted, isSourceDue, pullExternalSourceIncrementalTick, pullExte
 export { ftsRowidMapName, groupUnmappedRows } from "./fts-rowid-map";
 export type { GeoBoundingBox, GeoPoint } from "./geo";
 export { boundingBoxCenter, boundingBoxGeohashes, coveringGeohashes, encodeGeohash, GEO_DEFAULT_PRECISION, haversineMeters, pointInBoundingBox } from "./geo";
+export type { GlobalDatabaseRouter } from "./global-database";
+export { createGlobalDatabaseRouter, DEFAULT_GLOBAL_DATABASE, globalDatabaseOf, holdsGlobalRows } from "./global-database";
 export { default as GlobalPollTick } from "./global-poll-tick";
 export type { ImportManifest, ImportStepResult, ManifestChange, ManifestTouch, StagedImportRow } from "./import-staging";
 export {
