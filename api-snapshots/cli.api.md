@@ -59,6 +59,7 @@ const COMMANDS: readonly [
     "link",
     "cloudflare",
     "alchemy",
+    "cloud",
     "logs",
     "run",
     "insights",
@@ -75,6 +76,7 @@ const COMMANDS: readonly [
     "shards",
     "pause",
     "resume",
+    "admin-token",
     "backup",
     "eval",
     "verify",
@@ -87,6 +89,7 @@ const COMMANDS: readonly [
     "registry",
     "rules",
     "mcp",
+    "sdk",
     "workflow"
 ];
 ```

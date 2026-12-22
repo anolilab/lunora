@@ -57,7 +57,7 @@ import { createLogger, setCommandLogger } from "./util/logger";
 import { renderLunoraError } from "./util/render-lunora-error";
 import { maybeNotifyUpdate } from "./util/update-notifier";
 
-/** Every command name the CLI registers (drives the `CommandName` type + tests). */
+/** Every command name the CLI advertises (drives the `CommandName` type + tests). */
 const COMMANDS = [
     "init",
     "add",
@@ -70,6 +70,7 @@ const COMMANDS = [
     "link",
     "cloudflare",
     "alchemy",
+    "cloud",
     "logs",
     "run",
     "insights",
@@ -86,6 +87,7 @@ const COMMANDS = [
     "shards",
     "pause",
     "resume",
+    "admin-token",
     "backup",
     "eval",
     "verify",
@@ -98,6 +100,7 @@ const COMMANDS = [
     "registry",
     "rules",
     "mcp",
+    "sdk",
     "workflow",
 ] as const;
 
