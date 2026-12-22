@@ -80,4 +80,55 @@ describe(readSchemaDirectory, () => {
 
         expect(readSchemaDirectory(root)).toBeUndefined();
     });
+
+    it.each([
+        [
+            "rsbuild.config.ts",
+            'import { lunoraRsbuild } from "@lunora/rspack/rsbuild";\n\nexport default { plugins: [lunoraRsbuild({ schemaDir: "backend" })] };\n',
+        ],
+        [
+            "rsbuild.config.mjs",
+            'import { lunoraRspack } from "@lunora/rspack";\n\nexport default { tools: { rspack: { plugins: [lunoraRspack({ schemaDir: "backend" })] } } };\n',
+        ],
+        ["rspack.config.mjs", 'import { lunoraRspack as lunora } from "@lunora/rspack";\n\nexport default { plugins: [lunora({ schemaDir: "backend" })] };\n'],
+        [
+            "rspack.config.ts",
+            'import { LunoraRspackPlugin } from "@lunora/rspack";\n\nexport default { plugins: [new LunoraRspackPlugin({ schemaDir: "backend" })] };\n',
+        ],
+    ])("reads the plugin's schemaDir from %s", (name, config) => {
+        expect.assertions(1);
+
+        writeFileSync(join(root, name), config);
+
+        expect(readSchemaDirectory(root)).toBe("backend");
+    });
+
+    it.each([
+        ["rsbuild.config.ts", 'import { lunoraRsbuild } from "@lunora/rspack/rsbuild";\n\nexport default { plugins: [lunoraRsbuild(options)] };\n'],
+        [
+            "rspack.config.cjs",
+            'const { lunoraRspack } = require("@lunora/rspack");\n\nmodule.exports = { plugins: [lunoraRspack({ schemaDir: "backend" })] };\n',
+        ],
+    ])("cannot tell the directory from %s when its options or import are out of the parser's sight", (name, config) => {
+        expect.assertions(1);
+
+        writeFileSync(join(root, name), config);
+
+        expect(readSchemaDirectory(root)).toBeUndefined();
+    });
+
+    it.each([
+        ["wins when it calls the plugin", viteConfig('lunora({ schemaDir: "from-vite" })'), "from-vite"],
+        ["is passed over when it does not", "export default { test: {} };\n", "from-rsbuild"],
+    ])("a vite config beside an rsbuild one %s", (_name, vite, expected) => {
+        expect.assertions(1);
+
+        writeFileSync(join(root, "vite.config.ts"), vite);
+        writeFileSync(
+            join(root, "rsbuild.config.ts"),
+            'import { lunoraRsbuild } from "@lunora/rspack/rsbuild";\n\nexport default { plugins: [lunoraRsbuild({ schemaDir: "from-rsbuild" })] };\n',
+        );
+
+        expect(readSchemaDirectory(root)).toBe(expected);
+    });
 });

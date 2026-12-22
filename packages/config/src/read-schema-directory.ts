@@ -9,15 +9,37 @@ import join from "./path";
 /** The directory every Lunora tool assumes when the project names none. */
 const DEFAULT_SCHEMA_DIRECTORY = "lunora";
 
-/** The config files Vite itself probes, in its order. */
-const VITE_CONFIG_FILES = ["vite.config.js", "vite.config.mjs", "vite.config.ts", "vite.config.cjs", "vite.config.mts", "vite.config.cts"] as const;
+interface BundlerConfig {
+    /** The config files the bundler itself probes, in its order. */
+    files: ReadonlyArray<string>;
+    /** Import specifier → the plugin exports that take `schemaDir`. */
+    plugins: Readonly<Record<string, ReadonlyArray<string>>>;
+}
 
-/** The package the `lunora()` Vite plugin is imported from, and its export name. */
-const PLUGIN_SPECIFIER = "@lunora/vite";
-const PLUGIN_EXPORT = "lunora";
+/** Rsbuild also takes the Rspack plugin, under `tools.rspack.plugins`. */
+const RSPACK_PLUGINS: BundlerConfig["plugins"] = {
+    "@lunora/rspack": ["lunoraRspack", "LunoraRspackPlugin"],
+    "@lunora/rspack/rsbuild": ["lunoraRsbuild"],
+};
+
+/** The bundlers with a Lunora plugin, in precedence order: the first config that calls the plugin names the directory. */
+const BUNDLER_CONFIGS: ReadonlyArray<BundlerConfig> = [
+    {
+        files: ["vite.config.js", "vite.config.mjs", "vite.config.ts", "vite.config.cjs", "vite.config.mts", "vite.config.cts"],
+        plugins: { "@lunora/vite": ["lunora"] },
+    },
+    {
+        files: ["rsbuild.config.mjs", "rsbuild.config.ts", "rsbuild.config.js", "rsbuild.config.cjs", "rsbuild.config.mts", "rsbuild.config.cts"],
+        plugins: RSPACK_PLUGINS,
+    },
+    {
+        files: ["rspack.config.ts", "rspack.config.js", "rspack.config.mts", "rspack.config.mjs", "rspack.config.cts", "rspack.config.cjs"],
+        plugins: RSPACK_PLUGINS,
+    },
+];
 
 /**
- * The `schemaDir` one `lunora()` call passes, read the way an object literal resolves it (a later property or spread
+ * The `schemaDir` one plugin call passes, read the way an object literal resolves it (a later property or spread
  * overrides an earlier one); `undefined` when the parser cannot see the value that wins.
  */
 const pluginSchemaDirectory = (options: Node | undefined): string | undefined => {
@@ -58,71 +80,64 @@ const pluginSchemaDirectory = (options: Node | undefined): string | undefined =>
 
 /**
  * The callee texts that name the plugin: its named import (also through a relative module that re-exports it) and
- * `<namespace>.lunora`; `undefined` when the config imports the package in a form the parser cannot follow.
+ * `<namespace>.<export>`; `undefined` when the config imports the package in a form the parser cannot follow.
  */
-const pluginCallNames = (sourceFile: SourceFile): Set<string> | undefined => {
+const pluginCallNames = (sourceFile: SourceFile, plugins: BundlerConfig["plugins"]): Set<string> | undefined => {
+    const allExports = Object.values(plugins).flat();
     const pluginNames = new Set<string>();
 
     for (const declaration of sourceFile.getImportDeclarations()) {
         const specifier = declaration.getModuleSpecifierValue();
 
         // A relative module may re-export the plugin; one imported under its own name is read as the plugin.
-        if (specifier !== PLUGIN_SPECIFIER && !specifier.startsWith(".")) {
-            continue;
-        }
+        const exportNames = specifier.startsWith(".") ? allExports : (plugins[specifier] ?? []);
 
         for (const named of declaration.getNamedImports()) {
-            if (named.getName() === PLUGIN_EXPORT) {
-                pluginNames.add(named.getAliasNode()?.getText() ?? PLUGIN_EXPORT);
+            if (exportNames.includes(named.getName())) {
+                pluginNames.add(named.getAliasNode()?.getText() ?? named.getName());
             }
         }
 
         const namespace = declaration.getNamespaceImport();
 
-        if (specifier === PLUGIN_SPECIFIER && namespace !== undefined) {
-            pluginNames.add(`${namespace.getText()}.${PLUGIN_EXPORT}`);
+        if (!specifier.startsWith(".") && namespace !== undefined) {
+            for (const name of exportNames) {
+                pluginNames.add(`${namespace.getText()}.${name}`);
+            }
         }
     }
 
-    // A default import, `require("@lunora/vite")` or `import("@lunora/vite")` reaches the plugin through a value the
+    // A default import, `require()` or `import()` of the package reaches the plugin through a value the
     // parser cannot follow.
     const defaultImported = sourceFile
         .getImportDeclarations()
-        .some((declaration) => declaration.getModuleSpecifierValue() === PLUGIN_SPECIFIER && declaration.getDefaultImport() !== undefined);
+        .some((declaration) => declaration.getModuleSpecifierValue() in plugins && declaration.getDefaultImport() !== undefined);
     const loaded = sourceFile.getDescendantsOfKind(SyntaxKind.CallExpression).some((call) => {
         const [specifier] = call.getArguments();
 
-        return (Node.isStringLiteral(specifier) || Node.isNoSubstitutionTemplateLiteral(specifier)) && specifier.getLiteralValue() === PLUGIN_SPECIFIER;
+        return (Node.isStringLiteral(specifier) || Node.isNoSubstitutionTemplateLiteral(specifier)) && specifier.getLiteralValue() in plugins;
     });
 
     return defaultImported || loaded ? undefined : pluginNames;
 };
 
-/**
- * The project's Lunora source directory (the plugin's `schemaDir`), read the way
- * `@lunora/vite` sees it: the `schemaDir` string literal passed to the `lunora()`
- * call in `vite.config.*`, else `"lunora"`. Parsed, never evaluated: a CLI command
- * must not run the project's build config.
- *
- * `undefined` when the config cannot be read, its `lunora()` call takes options
- * the parser cannot see into (a computed `schemaDir`, a spread, an options
- * variable), it reaches the plugin through `require`, `import()` or a default
- * import, or two calls name different directories: the plugin may then use
- * another directory than the one read.
- */
-const readSchemaDirectory = (projectRoot: string): string | undefined => {
-    const configPath = VITE_CONFIG_FILES.map((file) => join(projectRoot, file)).find((path) => existsSync(path));
+/** What one bundler config says. */
+interface ConfigReading {
+    /** The plugin's `schemaDir`, or `undefined` when the parser cannot tell. */
+    directory?: string;
+    /** `false` when the config never calls the plugin. */
+    usesPlugin: boolean;
+}
 
-    if (configPath === undefined) {
-        return DEFAULT_SCHEMA_DIRECTORY;
-    }
+const UNREADABLE: ConfigReading = { usesPlugin: true };
 
+const readConfig = (configPath: string, plugins: BundlerConfig["plugins"]): ConfigReading => {
     let source: string;
 
     try {
         source = readFileSync(configPath, "utf8");
     } catch {
-        return undefined;
+        return UNREADABLE;
     }
 
     const sourceFile = new Project({
@@ -131,15 +146,16 @@ const readSchemaDirectory = (projectRoot: string): string | undefined => {
         skipLoadingLibFiles: true,
         useInMemoryFileSystem: true,
     }).createSourceFile(basename(configPath), source);
-    const pluginNames = pluginCallNames(sourceFile);
+    const pluginNames = pluginCallNames(sourceFile, plugins);
 
     if (pluginNames === undefined) {
-        return undefined;
+        return UNREADABLE;
     }
 
     const directories = new Set<string>();
 
-    for (const call of sourceFile.getDescendantsOfKind(SyntaxKind.CallExpression)) {
+    // `new` too: `LunoraRspackPlugin` is a class.
+    for (const call of [...sourceFile.getDescendantsOfKind(SyntaxKind.CallExpression), ...sourceFile.getDescendantsOfKind(SyntaxKind.NewExpression)]) {
         if (!pluginNames.has(call.getExpression().getText())) {
             continue;
         }
@@ -147,18 +163,40 @@ const readSchemaDirectory = (projectRoot: string): string | undefined => {
         const directory = pluginSchemaDirectory(call.getArguments()[0]);
 
         if (directory === undefined) {
-            return undefined;
+            return UNREADABLE;
         }
 
         directories.add(directory);
     }
 
     // Two calls with different directories sit in branches the parser cannot tell apart.
-    if (directories.size > 1) {
-        return undefined;
+    return directories.size > 1 ? UNREADABLE : { directory: [...directories][0], usesPlugin: directories.size > 0 };
+};
+
+/**
+ * The project's Lunora source directory (the plugin's `schemaDir`), read the way the bundler plugins see it: the
+ * `schemaDir` string literal passed to `lunora()` in `vite.config.*`, `lunoraRsbuild()` in `rsbuild.config.*` or
+ * `lunoraRspack()` in `rspack.config.*`, else `"lunora"`. Parsed, never evaluated: a CLI command
+ * must not run the project's build config.
+ *
+ * `undefined` when the config cannot be read, its plugin call takes options
+ * the parser cannot see into (a computed `schemaDir`, a spread, an options
+ * variable), it reaches the plugin through `require`, `import()` or a default
+ * import, or two calls name different directories: the plugin may then use
+ * another directory than the one read.
+ */
+const readSchemaDirectory = (projectRoot: string): string | undefined => {
+    for (const { files, plugins } of BUNDLER_CONFIGS) {
+        const configPath = files.map((name) => join(projectRoot, name)).find((path) => existsSync(path));
+        const reading = configPath === undefined ? undefined : readConfig(configPath, plugins);
+
+        // A config without the plugin (a `vite.config.ts` kept for Vitest, say) leaves the answer to the next bundler's.
+        if (reading?.usesPlugin === true) {
+            return reading.directory;
+        }
     }
 
-    return [...directories][0] ?? DEFAULT_SCHEMA_DIRECTORY;
+    return DEFAULT_SCHEMA_DIRECTORY;
 };
 
 export default readSchemaDirectory;
