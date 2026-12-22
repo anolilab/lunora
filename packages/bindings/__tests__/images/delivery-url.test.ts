@@ -34,9 +34,26 @@ describe("buildImageDeliveryUrl", () => {
     it("strips a trailing slash on baseUrl and a leading slash on a relative key", () => {
         expect.assertions(1);
 
-        const url = buildImageDeliveryUrl({ baseUrl: "https://cdn.acme.test/", key: "/uploads/a.png" });
+        const url = buildImageDeliveryUrl({ baseUrl: "https://cdn.acme.test/", key: "/uploads/a.png", transform: { width: 64 } });
 
-        expect(url).toBe("https://cdn.acme.test/cdn-cgi/image/uploads/a.png");
+        expect(url).toBe("https://cdn.acme.test/cdn-cgi/image/width=64/uploads/a.png");
+    });
+
+    it.each([undefined, {}, { width: undefined }])("returns the plain source URL when no transform is asked for (%o)", (transform) => {
+        expect.assertions(2);
+
+        expect(buildImageDeliveryUrl({ baseUrl: "https://cdn.acme.test/", key: "/uploads/my photo.png", transform })).toBe(
+            "https://cdn.acme.test/uploads/my%20photo.png",
+        );
+        expect(buildImageDeliveryUrl({ baseUrl: "https://cdn.acme.test", key: "https://origin.test/a.png", transform })).toBe("https://origin.test/a.png");
+    });
+
+    it("throws, naming the option, when every transform option is dropped", () => {
+        expect.assertions(1);
+
+        expect(() =>
+            buildImageDeliveryUrl({ baseUrl: "https://cdn.acme.test", key: "a.png", transform: { gravity: { mode: "box-center", x: 0.5, y: 0.5 } } }),
+        ).toThrow(/`gravity` cannot be expressed/);
     });
 
     it("ignores key/transform when imageId is set", () => {

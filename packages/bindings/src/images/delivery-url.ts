@@ -4,7 +4,8 @@
  * crypto): deterministic, so it's safe to call from any handler (query, mutation,
  * action) without tripping the determinism advisor.
  *
- * Two forms are produced:
+ * Two forms are produced, plus the plain source URL when no transform is asked
+ * for:
  *
  * - **Cloudflare URL-based transform** — `/cdn-cgi/image/<options>/<source>`,
  * where `<source>` is an absolute URL or an origin-relative key. This is the
@@ -99,7 +100,8 @@ export interface ImageDeliveryUrlOptions {
  * Build a Cloudflare Images delivery / transform URL.
  *
  * - With `imageId`: `<baseUrl>/<imageId>/<variant>` (hosted delivery variant).
- * - With `key`: `<baseUrl>/cdn-cgi/image/<options>/<source>` (URL-based transform).
+ * - With `key` and `transform`: `<baseUrl>/cdn-cgi/image/<options>/<source>`, or a throw when no option fits in a URL.
+ * - With `key` alone: the source itself, `<baseUrl>/<key>` or the absolute URL.
  *
  * Pure and deterministic — usable from any handler.
  */
@@ -116,13 +118,28 @@ export const buildImageDeliveryUrl = (options: ImageDeliveryUrlOptions): string 
         throw new LunoraError("INTERNAL", "@lunora/bindings/images: buildImageDeliveryUrl requires either `imageId` or `key`");
     }
 
-    const optionString = options.transform === undefined ? "" : serializeTransform(options.transform);
-
     // An absolute source URL is left verbatim (it's already a valid CDN source);
     // a relative key is origin-rooted and percent-encoded per segment.
     const source = ABSOLUTE_URL_RE.test(options.key) ? options.key : encodeKey(stripLeadingSlash(options.key));
 
-    const prefix = optionString === "" ? "/cdn-cgi/image" : `/cdn-cgi/image/${optionString}`;
+    const transform = options.transform ?? {};
+    const optionString = serializeTransform(transform);
 
-    return `${base}${prefix}/${source}`;
+    // Cloudflare rejects a `/cdn-cgi/image/` URL that specifies no parameter.
+    if (optionString !== "") {
+        return `${base}/cdn-cgi/image/${optionString}/${source}`;
+    }
+
+    const dropped = Object.entries(transform)
+        .filter(([, value]) => value !== undefined)
+        .map(([key]) => `\`${key}\``);
+
+    if (dropped.length > 0) {
+        throw new LunoraError(
+            "INTERNAL",
+            `@lunora/bindings/images: transform option ${dropped.join(", ")} cannot be expressed in a /cdn-cgi/image/ URL, which leaves no option to apply. Add a scalar option, or use \`ctx.images.transform\`.`,
+        );
+    }
+
+    return ABSOLUTE_URL_RE.test(options.key) ? source : `${base}/${source}`;
 };
