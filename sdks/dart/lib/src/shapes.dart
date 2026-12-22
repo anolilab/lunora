@@ -240,6 +240,31 @@ class ShapeRegistry {
         continue;
       }
 
+      // Every row is decoded BEFORE the view is touched, so a poke applies to a
+      // shape whole or not at all. Decoding row by row as it applied cleared the
+      // view for a reset and then threw on the bad row — the view left empty or
+      // half-applied, nothing reported, and the exception out through the read
+      // loop. Refused, the view, its checkpoint and its epoch stay exactly where
+      // they were, so the next resume asks for these rows again; other shapes in
+      // the same poke still apply. This runs before the divergence check, so an undecodable row on a
+      // diverged base is reported and keeps the view, rather than dropping the view for a re-seed.
+      final List<_RowOp> operations;
+
+      try {
+        operations = <_RowOp>[
+          for (final operation in shapeEntry.value)
+            if (_decodeRowOp(operation) case final decoded?) decoded,
+        ];
+      } on WireFormatException catch (error) {
+        final onError = shape.onError;
+
+        if (onError != null) {
+          refusals.add(MapEntry(onError, LunoraSubscriptionError(wireDecodeFailed, error.message)));
+        }
+
+        continue;
+      }
+
       // A forked epoch means the changelog timeline changed under the view (a
       // reset or recycled Durable Object); a base that is not the view's
       // checkpoint means this diff was computed against a state the view is not
@@ -266,30 +291,6 @@ class ShapeRegistry {
         }
 
         sender?.call(buildSubscribeFrame(shapeEntry.key, shape.name, args: shape.args));
-
-        continue;
-      }
-
-      // Every row is decoded BEFORE the view is touched, so a poke applies to a
-      // shape whole or not at all. Decoding row by row as it applied cleared the
-      // view for a reset and then threw on the bad row — the view left empty or
-      // half-applied, nothing reported, and the exception out through the read
-      // loop. Refused, the view, its checkpoint and its epoch stay exactly where
-      // they were, so the next resume asks for these rows again; other shapes in
-      // the same poke still apply.
-      final List<_RowOp> operations;
-
-      try {
-        operations = <_RowOp>[
-          for (final operation in shapeEntry.value)
-            if (_decodeRowOp(operation) case final decoded?) decoded,
-        ];
-      } on WireFormatException catch (error) {
-        final onError = shape.onError;
-
-        if (onError != null) {
-          refusals.add(MapEntry(onError, LunoraSubscriptionError(wireDecodeFailed, error.message)));
-        }
 
         continue;
       }

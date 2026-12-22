@@ -298,6 +298,9 @@ func (s *shapeSubscription) resubscribeFrame(id string) (map[string]any, error) 
 // half-applied.
 type pokeBuffer struct {
 	parts map[string][]map[string]any
+	// partOrder is the shapes in the order their first part arrived: a poke's shapes
+	// publish in that order, and a Go map would visit them in a random one.
+	partOrder []string
 	// resets holds the shapes whose part carried `reset: true` — the shape's
 	// COMPLETE membership rather than a diff off what we hold. Kept per shape
 	// because the flag is per part, and sticky (never cleared) so a server that
@@ -332,6 +335,10 @@ type subscription struct {
 	onError  ErrorHandler
 	cursor   any
 	epoch    any
+	// hasValue is set once a data or delta frame has committed a base, null included, and
+	// cleared when the base is dropped. A stale seed is only recognisable against a value
+	// the server actually sent, not against the empty starting state.
+	hasValue bool
 	// poisoned is set when a row change could not be merged into the held base.
 	// The change is dropped, and a later frame of the same run carries the resume
 	// cursor, so honouring it would move the resume point past the dropped change
@@ -524,6 +531,7 @@ func (c *Client) evictSessionLocked(deferred *[]func()) {
 		entry.discardRun()
 		entry.state.ServerBase = nil
 		entry.state.ServerCursor = nil
+		entry.hasValue = false
 		NotifySubscription(&entry.state, FoldOptimistic(nil, entry.state.Layers), deferred)
 	}
 
@@ -2127,6 +2135,19 @@ func (c *Client) handleFrame(raw []byte, generation int, scoped bool) (string, e
 	case "ack":
 		return kind, nil
 	case "data", "delta":
+		// A re-sent subscribe can leave two seeds of one subscription in flight, and the
+		// older may land last: applied, it would roll the value and the resume cursor back.
+		// It answers nothing, so it also leaves a pending retry-hint re-subscribe armed.
+		if kind == "data" && entry != nil {
+			c.mu.Lock()
+			stale := isStaleSeed(entry, frame)
+			c.mu.Unlock()
+
+			if stale {
+				return kind, nil
+			}
+		}
+
 		payload, present := frame["data"]
 		if !present || payload == nil {
 			payload = frame["delta"]
@@ -2220,6 +2241,7 @@ func (c *Client) handleFrame(raw []byte, generation int, scoped bool) (string, e
 			c.retries.cancel(id)
 			c.advanceLocked(entry, frame)
 			entry.state.ServerBase = merged
+			entry.hasValue = true
 
 			// `cursor` is OPTIONAL on a data/delta frame, and one that omits it
 			// must LEAVE the tracked cursor where it was. Nulling it strands every
@@ -2610,6 +2632,10 @@ func (c *Client) bufferPokePart(frame map[string]any) {
 	// A part for an unknown poke is dropped: without its pokeStart there is no
 	// atomic batch to join, and guessing would apply a fragment of one.
 	if buffer := c.pokes[pokeID]; buffer != nil {
+		if _, seen := buffer.parts[shapeID]; !seen {
+			buffer.partOrder = append(buffer.partOrder, shapeID)
+		}
+
 		buffer.parts[shapeID] = append(buffer.parts[shapeID], operations...)
 
 		base := frame["baseCheckpoint"]
@@ -2675,7 +2701,8 @@ func (c *Client) applyPoke(frame map[string]any) {
 
 	var reseeds []*shapeSubscription
 
-	for shapeID, operations := range buffer.parts {
+	for _, shapeID := range buffer.partOrder {
+		operations := buffer.parts[shapeID]
 		shape := c.shapes[shapeID]
 		if shape == nil {
 			continue
@@ -2852,6 +2879,26 @@ func (c *Client) discardRunsLocked() {
 	for _, entry := range c.subscriptions {
 		entry.discardRun()
 	}
+}
+
+// isStaleSeed reports whether a data frame is an older seed of a subscription that already
+// holds a newer one: same epoch, lower cursor. Different or missing epochs are a timeline
+// change and apply. The caller holds the mutex.
+func isStaleSeed(entry *subscription, frame map[string]any) bool {
+	cursor, isNumber := frame["cursor"].(float64)
+	if !isNumber || cursor != math.Trunc(cursor) || !entry.hasValue {
+		return false
+	}
+
+	held, hasHeld := entry.cursor.(float64)
+	if !hasHeld {
+		return false
+	}
+
+	epoch, isString := frame["epoch"].(string)
+	heldEpoch, heldIsString := entry.epoch.(string)
+
+	return isString && heldIsString && epoch == heldEpoch && cursor < held
 }
 
 // advanceLocked moves the resume point. The caller holds the mutex: every frame

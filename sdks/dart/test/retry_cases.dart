@@ -3,8 +3,8 @@
 /// `retryDueSubscriptions` at `nextSubscriptionRetryAt`.
 ///
 /// Asserted against the `subscriptionRetry` and `rateLimitRetry` goldens in `protocol/fixtures/ws-frames.json`.
-/// `subscriptionRetry` is deliberately outside `conformance-cases.json`, so its cases do not call `covers`;
-/// the refused-subscribe case is required there and does.
+/// `subscriptionRetry` is not in `conformance-cases.json` yet, so only the case that replays its golden
+/// re-subscribe calls `covers`; the refused-subscribe case is required there and does too.
 ///
 /// Part of the conformance suite; `conformance.dart` owns `main()`.
 library;
@@ -48,6 +48,8 @@ Map<String, Object?> _hintWithDelay(Object? retryAfterMs) => <String, Object?>{
 /// The golden hint schedules exactly one cold re-subscribe at its deadline. Nothing is sent before it,
 /// the frame sent at it is the cold subscribe golden, and it does not fire again.
 void caseSubscriptionRetryFiresOneColdResubscribeAtTheHint() {
+  covers('subscription_retry_hint_resubscribes_once');
+
   final retry = _retryGoldens();
   final sent = <Map<String, Object?>>[];
   final client = _hinted(retry, sent);
