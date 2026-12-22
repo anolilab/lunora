@@ -31,13 +31,13 @@
  *
  * `agents`, `ai`, `aiSearch`, `analytics`, `analyticsSql`, `artifacts`, `browser`, `cloudflareModules`, `commitOrderedTables`,
  * `containerEgressPolicy`, `containerRuntimeScheduling`, `containerSandboxTools`, `containers`,
- * `cronTriggers`, `cronWorkflowTriggers`, `crossShardFanout`,
+ * `cronTriggers`, `cronWorkflowTriggers`, `crossShardFanout`, `deliveryAuthorization`,
  * `durableStreams`, `events`, `globalDatabases`, `globalTables`, `hyperdrive`, `images`, `keyValueStore`,
  * `mail`, `objectStorage`, `pipelines`, `queues`, `relationGraph`,
  * `scheduler`, `secretValues`, `secrets`, `serviceIdentity`, `services`, `topics`, `vectorStore`, `workerLoaders`, `workflowRollback`,
  * `workflowSchedules`, `workflows`.
  *
- * Every other key here — `adminTokenRevocation`, `authJurisdictionMove`, `conditionalWrites`, `dataExportSections`, `deliveryAuthorization`, `edgeRequestMetadata`, `hostTraceFusion`, `httpCache`,
+ * Every other key here — `adminTokenRevocation`, `authJurisdictionMove`, `conditionalWrites`, `dataExportSections`, `edgeRequestMetadata`, `hostTraceFusion`, `httpCache`,
  * `identityProxy`, `localSql`, `logArchive`, `memoryTables`,
  * `objectColumnPaths`, `objectStorageBackups`, `objectStorageCdcArchive`, `pointInTimeRecovery`, `queryExplain`,
  * `serverReactors`,
@@ -97,7 +97,7 @@
  * pass that diagnoses app-declared features with no `ctx.*` capability row
  * (`agents`, `commitOrderedTables`, `containerEgressPolicy`,
  * `containerRuntimeScheduling`, `containerSandboxTools`, `cronTriggers`,
- * `cronWorkflowTriggers`, `crossShardFanout`, `durableStreams`, `events`, `globalDatabases`, `globalTables`, `queues`,
+ * `cronWorkflowTriggers`, `crossShardFanout`, `deliveryAuthorization`, `durableStreams`, `events`, `globalDatabases`, `globalTables`, `queues`,
  * `relationGraph`, `secretValues`, `secrets`, `serviceIdentity`, `services`, `topics`, `vectorStore`, `workflowRollback`,
  * `workflowSchedules`).
  * Promoting one is three lines there: a `PlatformSignals` field, plus its entry
@@ -400,11 +400,10 @@ export interface PlatformCapabilities {
          * authority before an RPC result or subscription frame is delivered, and
          * fences replayed receipts behind a durable scope/epoch. Rides hibernated
          * socket attachments, signed sibling fetch and shard SQLite, so a host rates
-         * it no higher than its `websocketHibernation`. Advisory for now, not by
-         * nature: an app opts in by declaring it, so a host rating it `unsupported`
-         * should get a `platform_unsupported_feature` diagnostic rather than the
-         * emitted builder method. No `PlatformSignals` entry exists yet, so until one
-         * does that host emits the surface silently.
+         * it no higher than its `websocketHibernation`. Gate-bearing: codegen sets the
+         * `deliveryAuthorization` `PlatformSignals` flag when the app builder calls
+         * `.deliveryAuthorization(...)`, and withholds the builder method on a host
+         * that rates it `unsupported`.
          */
         deliveryAuthorization?: Capability;
 
