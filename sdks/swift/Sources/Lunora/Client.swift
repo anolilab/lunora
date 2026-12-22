@@ -268,6 +268,9 @@ public final class LunoraClient {
     /// Topic to its listeners, oldest first. A topic is present exactly while it
     /// has a listener, and is joined with the server exactly then.
     private var whispers: [String: [WhisperListener]] = [:]
+    /// The joined topics in the order they were first joined: a reconnect rejoins them in that order, as the
+    /// reference does, so a shard over its topic cap refuses the newest and not an arbitrary set.
+    private var whisperOrder: [String] = []
     /// The refusal each joined topic got, with the attachment of the socket that gave it.
     /// A later listener on the topic sends no join of its own, so it would never hear the
     /// verdict without it.
@@ -560,7 +563,7 @@ public final class LunoraClient {
     public var identity: String? {
         get { withLock { storedIdentity } }
         set {
-            let emptied = withLock { () -> [([Any]) -> Void] in
+            let pending = withLock { () -> [() -> Void] in
                 precondition(
                     !LunoraClient.refusesCredentials(identity: newValue, token: storedAuthToken),
                     "the identity cannot be cleared while a token is set: set `authToken` to nil first"
@@ -575,9 +578,7 @@ public final class LunoraClient {
                 return evictSessionLocked()
             }
 
-            for onRows in emptied {
-                onRows([])
-            }
+            for run in pending { run() }
         }
     }
 
@@ -585,9 +586,11 @@ public final class LunoraClient {
         for entry in subscriptions.values { entry.discardRun() }
     }
 
-    /// Drops every resume cursor and shape row; call with the lock held. Returns
-    /// the shape callbacks for the caller to tell `[]` once it has released it.
-    private func evictSessionLocked() -> [([Any]) -> Void] {
+    /// Drops every resume cursor and shape row, and blanks every query's displayed value; call with the
+    /// lock held. Returns the callbacks for the caller to run once it has released it.
+    private func evictSessionLocked() -> [() -> Void] {
+        var deferred: LunoraOptimistic.Deferred = []
+
         for entry in subscriptions.values {
             entry.cursor = nil
             entry.epoch = nil
@@ -595,6 +598,10 @@ public final class LunoraClient {
             entry.discardRun()
             // A cached base belongs to the previous identity; a row change must not merge into it.
             entry.state.hasServerBase = false
+            // What the subscriber displays is that identity's rows: blank it until the new identity's
+            // snapshot arrives (still-pending optimistic layers fold onto nothing).
+            entry.state.serverBase = NSNull()
+            LunoraOptimistic.notify(entry.state, LunoraOptimistic.fold(entry.state.serverBase, entry.state.layers), &deferred)
         }
 
         for shape in shapes.values {
@@ -604,7 +611,7 @@ public final class LunoraClient {
             shape.epoch = nil
         }
 
-        return shapes.values.compactMap(\.onRows)
+        return deferred + shapes.values.compactMap(\.onRows).map { onRows in { onRows([]) } }
     }
 
     /// The durable write queue backing ``submit(_:)``.
@@ -654,7 +661,7 @@ public final class LunoraClient {
                 )
             )
 
-            for topic in whispers.keys.sorted() {
+            for topic in whisperOrder {
                 sender(LunoraClient.buildWhisperSubscribeFrame(topic: topic))
             }
 
@@ -1570,6 +1577,8 @@ public final class LunoraClient {
             let id = nextListenerID
             let joining = whispers[topic] == nil
 
+            if joining { whisperOrder.append(topic) }
+
             whispers[topic, default: []].append((id, listener, onError, refusals))
             liveWhisperIDs.insert(id)
 
@@ -1594,6 +1603,7 @@ public final class LunoraClient {
                 guard self.whispers[topic]?.isEmpty == true else { return }
 
                 self.whispers.removeValue(forKey: topic)
+                self.whisperOrder.removeAll { $0 == topic }
                 self.whisperRefusals.removeValue(forKey: topic)
                 self.send?(LunoraClient.buildWhisperUnsubscribeFrame(topic: topic))
             }
@@ -2021,9 +2031,9 @@ public final class LunoraClient {
 
             let listeners = withLock { whispers[topic]?.map { $0.listener } ?? [] }
 
-            // A frame with no data key is refused. An explicit null is a value, because the wire decoder reads
-            // a missing key as null, so the key itself is what is tested.
-            guard !listeners.isEmpty, frame["data"] != nil, let value = try? Wire.decode(frame["data"]) else { return kind }
+            // A frame with no `data` key is a whisper carrying `undefined` (JSON drops the key): delivered as
+            // null, as the reference does, because the wire decoder reads a missing key as null.
+            guard !listeners.isEmpty, let value = try? Wire.decode(frame["data"]) else { return kind }
 
             for listener in listeners {
                 listener(value)
