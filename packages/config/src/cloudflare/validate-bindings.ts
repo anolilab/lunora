@@ -6,6 +6,7 @@
 import { CUSTOM_INSTANCE_MIN_MEMORY_MIB_PER_VCPU, CUSTOM_INSTANCE_TYPE_LIMITS } from "@lunora/container";
 
 import type { SchemaInfo } from "../schema-info";
+import { globalDatabaseBinding } from "../schema-info";
 import { isNonEmptyString, isPlainObject } from "./guards";
 import { settingLeaf, WORKFLOW_SETTINGS } from "./workflow-settings";
 import type { WranglerConfig, WranglerContainerEntry } from "./wrangler-config";
@@ -830,6 +831,16 @@ const validateGlobalBackendBindings = (wrangler: WranglerConfig, schema: SchemaI
         errors.push(
             'schema declares .global() tables; d1_databases must include a binding named "DB" — your dev server auto-reconciles this on startup, or add the binding manually',
         );
+    }
+
+    for (const database of schema?.namedD1Databases ?? []) {
+        const binding = globalDatabaseBinding(database);
+
+        if (!objectBindingEntries(wrangler.d1_databases).some((entry) => entry.binding === binding)) {
+            errors.push(
+                `schema declares .global({ database: "${database}" }) tables; d1_databases must include a binding named "${binding}" — your dev server auto-reconciles this on startup, or add the binding manually`,
+            );
+        }
     }
 
     if (schema?.hasHyperdriveGlobalTable && objectBindingEntries(wrangler.hyperdrive).length === 0) {

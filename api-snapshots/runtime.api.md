@@ -960,6 +960,7 @@ interface GlobalImportStaging {
         generation: string;
         session: string;
     }) => Promise<void>;
+    assertScope?: (tables: ReadonlyArray<string>) => void;
     commit: (request: {
         generation: string;
         session: string;
@@ -1021,6 +1022,7 @@ interface GlobalIntrospector {
 
 ```ts
 interface GlobalTableInfo {
+    database?: string;
     name: string;
     rowCount: number;
 }

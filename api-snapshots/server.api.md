@@ -2890,6 +2890,7 @@ type ShardInitHandler = (context: MutationCtx, event: ShardInitEvent) => Promise
 ```ts
 type ShardMode = {
     backend?: GlobalBackend;
+    database?: string;
     kind: "global";
 } | {
     field: string;
@@ -3236,6 +3237,7 @@ interface TableBuilder<Shape extends Record<string, Validator> = Record<string, 
     }) => TableBuilder<Shape>;
     global: (options?: {
         backend?: GlobalBackend;
+        database?: string;
     }) => TableBuilder<Shape>;
     index: (name: string, fields: ReadonlyArray<(keyof Shape & string) | (typeof SYSTEM_INDEX_FIELDS)[number]>, options?: {
         unique?: boolean;

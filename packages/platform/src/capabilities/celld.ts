@@ -110,6 +110,10 @@ const CELLD_CAPABILITIES: PlatformCapabilities = {
             level: "unsupported",
             note: 'celld hands the isolate a request.cf object with none of Cloudflare\'s edge fields — it states it cannot prove geolocation, colo or TLS metadata, and it does not terminate TLS, so no verified client certificate ever reaches it. trustInboundTraceContext: "mtls" therefore collapses to never-trust (the runtime warns once), and spans ship without placement attributes',
         },
+        globalDatabases: {
+            level: "unsupported",
+            note: "The fleet's D1 bindings are not yet exercised with two bindings in one app, so named databases are not offered; `.global()` tables all live in the one database",
+        },
         globalTables: {
             level: "native",
             note: "D1 bindings, backed by the fleet's own SQLite rather than Cloudflare's. Two differences that matter: a result is capped at 100,000 rows or 32 MiB, and there are no read replicas — so the Sessions API's bookmark pinning is satisfied trivially rather than by catching a replica up. Bytes still belong in a BLOB: a TEXT value that is not valid UTF-8 decodes with U+FFFD, as on workerd (Lunora already puts bytes in BLOBs)",

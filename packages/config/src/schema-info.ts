@@ -8,7 +8,7 @@
 import { existsSync } from "node:fs";
 
 import type { SchemaIR, ValidatorIR } from "@lunora/codegen";
-import { discoverSchema, isD1GlobalTable, isHyperdriveGlobalTable } from "@lunora/codegen";
+import { discoverSchema, isD1GlobalTable, isHyperdriveGlobalTable, namedGlobalDatabases } from "@lunora/codegen";
 import { Project } from "ts-morph";
 
 import type { DiscoveryCache } from "./discovery-cache";
@@ -30,6 +30,13 @@ interface VectorMetadataDeclaration {
     property: string;
 }
 
+/**
+ * The wrangler binding a named `.global({ database })` database is bound as: `DB_` plus the upper-cased name. A
+ * convention rather than a setting so static tooling (this package, `lunora doctor`, deploy) can derive it from the
+ * schema alone, without evaluating the app's builder.
+ */
+const globalDatabaseBinding = (database: string): string => `DB_${database.toUpperCase()}`;
+
 interface SchemaInfo {
     /**
      * Whether the schema declares a **D1-backed** `.global()` table — the only
@@ -38,6 +45,7 @@ interface SchemaInfo {
      * here demanded a D1 database of a project that has none.
      */
     hasD1GlobalTable: boolean;
+
     /** Whether the schema declares a `.global({ backend: "hyperdrive" })` table — needs the app's `.hyperdriveGlobal(...)` chain instead. Required, not optional: the only producer always knows the answer, and `?` made every consumer read a two-valued fact as three-valued. */
     hasHyperdriveGlobalTable: boolean;
 
@@ -47,6 +55,12 @@ interface SchemaInfo {
      * their own jurisdiction, set when they are created.
      */
     jurisdiction?: SchemaIR["jurisdiction"];
+
+    /**
+     * The named D1 databases the schema's tables use (`.global({ database })`), sorted. Each needs its own D1 binding,
+     * named by {@link globalDatabaseBinding}; the default database keeps the `DB` binding `hasD1GlobalTable` asks for.
+     */
+    namedD1Databases?: ReadonlyArray<string>;
     /** Names of vector indexes declared via `.vectorize()` / `defineVectorIndex()`. */
     vectorIndexNames?: ReadonlyArray<string>;
 
@@ -113,6 +127,7 @@ const parseSchemaInfo = (projectRoot: string, schemaDirectory: string): Discover
             info: {
                 hasD1GlobalTable: schema.tables.some((table) => isD1GlobalTable(table)),
                 hasHyperdriveGlobalTable: schema.tables.some((table) => isHyperdriveGlobalTable(table)),
+                namedD1Databases: namedGlobalDatabases(schema.tables),
                 ...(schema.jurisdiction === undefined ? {} : { jurisdiction: schema.jurisdiction }),
                 vectorIndexNames: schema.vectorIndexes.map((index) => index.name),
                 vectorMetadata: schema.vectorIndexes.flatMap((index) =>
@@ -134,4 +149,4 @@ const discoverSchemaInfo = (projectRoot: string, schemaDirectory: string, cache?
         : cache.memo(`schema:${projectRoot}:${schemaDirectory}`, () => parseSchemaInfo(projectRoot, schemaDirectory));
 
 export type { DiscoverSchemaInfoResult, SchemaInfo, VectorMetadataDeclaration };
-export { discoverSchemaInfo };
+export { discoverSchemaInfo, globalDatabaseBinding };

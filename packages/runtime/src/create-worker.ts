@@ -389,6 +389,13 @@ type GlobalImportFunction = (request: {
 interface GlobalImportStaging {
     /** Forget a session's staged rows (of that generation only). */
     abort: (request: { generation: string; session: string }) => Promise<void>;
+
+    /**
+     * Refuse a replace whose `.global()` tables this staging cannot commit as one unit (tables of more than one database),
+     * by throwing a coded error. Called with the session's whole global scope before anything is written, whether or not
+     * the stream carries a global row: a refusal at commit would leave the shards already replaced.
+     */
+    assertScope?: (tables: ReadonlyArray<string>) => void;
     /** Swap the staged rows in for `tables` (writes, then prune); `staged` says whether the session staged any row here. */
     commit: (request: { generation: string; session: string; staged: boolean; tables: ReadonlyArray<string> }) => Promise<{
         conflicts: number;
@@ -624,6 +631,8 @@ type StorageSignedUrlFunction = (
 
 /** One `.global()` table plus its row count. Mirrors `@lunora/d1`'s `GlobalTableInfo`. */
 interface GlobalTableInfo {
+    /** The database the table is in, set when the app names more than one with `.global({ database })`. */
+    database?: string;
     name: string;
     rowCount: number;
 }

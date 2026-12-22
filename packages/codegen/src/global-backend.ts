@@ -16,6 +16,7 @@
  * forms agree on discovered schemas and only the negative form is right for the
  * rest.
  */
+import { DEFAULT_GLOBAL_DATABASE } from "../../../shared/global-database";
 import type { TableIR } from "./ir";
 
 /** A `.global()` table backed by D1 — the default when no `backend` is named. */
@@ -24,4 +25,17 @@ const isD1GlobalTable = (table: TableIR): boolean => table.shardMode === "global
 /** A `.global({ backend: "hyperdrive" })` table — Postgres/MySQL via Cloudflare Hyperdrive. */
 const isHyperdriveGlobalTable = (table: TableIR): boolean => table.shardMode === "global" && table.globalBackend === "hyperdrive";
 
-export { isD1GlobalTable, isHyperdriveGlobalTable };
+/** The D1 database a `.global()` table lives in: its `database` option, or the default database. */
+const globalDatabaseOf = (table: TableIR): string => table.globalDatabase ?? DEFAULT_GLOBAL_DATABASE;
+
+/** Every named (non-default) database a schema's D1 `.global()` tables use, sorted so emitted unions and maps are stable. */
+const namedGlobalDatabases = (tables: ReadonlyArray<TableIR>): string[] =>
+    [
+        ...new Set(
+            tables.filter((table) => isD1GlobalTable(table) && globalDatabaseOf(table) !== DEFAULT_GLOBAL_DATABASE).map((table) => globalDatabaseOf(table)),
+        ),
+    ].toSorted((left, right) => left.localeCompare(right));
+
+export { globalDatabaseOf, isD1GlobalTable, isHyperdriveGlobalTable, namedGlobalDatabases };
+
+export { DEFAULT_GLOBAL_DATABASE } from "../../../shared/global-database";

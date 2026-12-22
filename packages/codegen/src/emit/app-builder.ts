@@ -8,6 +8,41 @@ const authD1Note = (hasGlobal: boolean): string =>
         ? ", or when `.global({ d1 })` is declared: auth then uses that binding, which is what lets the schema own the auth tables. An explicit `d1` must resolve to the same database object as `.global()`"
         : "";
 
+/** The union of the names a schema gives its \`.global({ database })\` databases; nothing when it names none. */
+const globalDatabaseNameType = (options: ResolvedAppOptions): string =>
+    options.hasNamedGlobalDatabases
+        ? `/** The names a schema gives its \`.global({ database })\` databases. */
+type GlobalDatabaseName = ${options.globalDatabases.map((name) => JSON.stringify(name)).join(" | ")};
+
+`
+        : "";
+
+/** The \`databases\` member of \`GlobalDeclaration\`, typed by the union above; nothing when the schema names none. */
+const globalDatabasesProperty = (options: ResolvedAppOptions): string =>
+    options.hasNamedGlobalDatabases
+        ? `
+    /** One D1 binding per database the schema names with \`.global({ database })\`. A name the schema does not use, or one it uses and this omits, is a compile error. Each needs its own binding. */
+    databases: Record<GlobalDatabaseName, { d1: Selector<Env, D1DatabaseLike> }>;`
+        : "";
+
+/**
+ * Register each named database's binding selector beside the default one when \`.global()\` is called. A name the schema
+ * uses but \`databases\` leaves out is refused here, with the name, rather than failing later on a missing binding.
+ */
+const globalDatabaseSelectors = (options: ResolvedAppOptions): string =>
+    options.hasNamedGlobalDatabases
+        ? `
+        for (const name of ${JSON.stringify(options.globalDatabases)} as const) {
+            const database = declaration.databases?.[name];
+
+            if (!database) {
+                throw new LunoraError("MISCONFIGURED", \`.global(): the schema names the database "\${name}", so databases must give it a D1 binding\`);
+            }
+
+            this.globalD1Selectors.set(name, database.d1);
+        }`
+        : "";
+
 const buildDeclarationBlocks = (options: ResolvedAppOptions): string[] => [
     ...(options.hasStorage
         ? [
@@ -37,10 +72,10 @@ interface SchedulerDeclaration<Env> {
         : []),
     ...(options.hasGlobal
         ? [
-              `/** \`.global(...)\` declaration — the D1 binding backing \`.global()\` tables. Backs cross-tenant \`ctx.db\` reads/writes AND the studio's global data browser. */
+              `${globalDatabaseNameType(options)}/** \`.global(...)\` declaration — the D1 binding backing \`.global()\` tables. Backs cross-tenant \`ctx.db\` reads/writes AND the studio's global data browser. */
 interface GlobalDeclaration<Env> {
-    /** The D1 binding (typically \`env.DB\`). */
-    d1: Selector<Env, D1DatabaseLike>;
+    /** The D1 binding of the default database (typically \`env.DB\`), where every \`.global()\` table that names no database lives. */
+    d1: Selector<Env, D1DatabaseLike>;${globalDatabasesProperty(options)}
     /** The worker origin used to fan reverse cross-backend relations across shards. Without it, such a relation throws a clear error. */
     origin?: Selector<Env, string>;
 }`,
@@ -134,6 +169,7 @@ const buildLongTailMethods = (options: ResolvedAppOptions): string[] =>
     );
 
 /** Fluent capability methods (always-on ones plus the feature-gated ones). */
+
 const buildMethodBlocks = (options: ResolvedAppOptions): string[] => [
     ...(options.hasAccess
         ? [
@@ -249,7 +285,7 @@ ${
               `    /** Back \`.global()\` (cross-tenant) tables with D1 — wires \`ctx.db\` routing, the studio global browser, and reverse cross-shard relations. */
     public global(declaration: GlobalDeclaration<Env>): this {
         this.globalDeclaration = declaration;
-        this.globalD1Selectors = new Map([["default", declaration.d1]]);
+        this.globalD1Selectors = new Map([["default", declaration.d1]]);${globalDatabaseSelectors(options)}
         // A new declaration starts over, and so does \`.auth()\`, which falls back to this binding.
         this.globalD1Memo = new WeakMap();${options.hasAuth ? "\n        this.authD1Memo = new WeakMap();" : ""}
 
@@ -344,61 +380,86 @@ ${
     ...buildLongTailMethods(options),
 ];
 
-/** The body of the `createShardDO({ ... })` call — the DO-side capability factories. */
-const buildShardFactoryBody = (options: ResolvedAppOptions): string => {
-    // A `.global()` table's `defineTrigger` handlers get their `ctx.scheduler`
-    // from the writer's own option — the shard-side factory below does nothing
-    // for them. Without this the store falls back to a stub that throws, so
-    // `ctx.scheduler.runAfter(...)` in a global trigger fails at runtime in an
-    // app that has a scheduler wired. Gated on the declaration exactly like the
-    // shard side, so an app with no scheduler emits nothing.
-    //
-    // The cast is the same widening `shard.ts` already applies: the store's
-    // `SchedulerLike` takes a target as a plain `<file>:<function>` string while
-    // `Scheduler.runAfter` types it as a `FunctionReference | WorkflowReference`
-    // — one object, one call, two compile-time projections of it.
-    const schedulerEntryFor = (optionsType: string): string =>
-        options.hasScheduler
-            ? `
+/**
+ * A \`.global()\` table's \`defineTrigger\` handlers get their \`ctx.scheduler\` from the writer's own option; absent a
+ * scheduler declaration there is nothing to add. Shared by the D1 and Hyperdrive writer factories.
+ */
+const schedulerEntryForOptions = (options: ResolvedAppOptions, optionsType: string): string =>
+    options.hasScheduler
+        ? `
                               ...(this.schedulerDeclaration ? { scheduler: this.resolveScheduler(env) as unknown as ${optionsType}["scheduler"] } : {}),`
-            : "";
+        : "";
 
-    const entries = [
-        // The ONE switch behind both changelogs — the shard forwards it to the
-        // global writer's `request.cdc`. Nothing else on the builder can set it,
-        // so without this line `config.cdc` is permanently `undefined` for every
-        // `defineApp()` project (which is every template), the global `__cdc_log`
-        // is never written, and the `.global()` shape poll's changed-tables fast
-        // path is unreachable while looking, from the shard, like CDC-off.
-        `            cdc: this.cdcEnabled,`,
-        // Same reason as `cdc` above: nothing else on the builder reaches
-        // `ShardDOConfig`, so without this line `.reactiveCache()` would set a
-        // field the generated shard never reads.
-        `            reactiveCache: this.reactiveCacheConfig,`,
-        // The three DO-side knobs that `ShardDOConfig` declares, the shard reads,
-        // and the docs tell you to pass — but that had no route here. `createShardDO`
-        // is called from this file and nowhere else in a `defineApp()` project, so
-        // `observability` in particular meant every in-handler `ctx.log` / span /
-        // metric stayed in the shard's local ring buffer whatever the app configured.
-        // Spread rather than assigned so an unset knob keeps the shard's own default.
-        `            ...(this.maxRelationKeysLimit === undefined ? {} : { maxRelationKeys: this.maxRelationKeysLimit }),`,
-        `            ...(this.observabilitySink === undefined ? {} : { observability: this.observabilitySink }),`,
-        ...(options.hasDeliveryAuthorization === false
-            ? []
-            : [`            ...(this.deliveryAuthorizationSelector === undefined ? {} : { deliveryAuthorization: this.deliveryAuthorizationSelector }),`]),
-        `            ...(this.relationExistsPushDownMode === undefined ? {} : { relationExistsPushDown: this.relationExistsPushDownMode }),`,
-        ...(options.hasGlobal
-            ? [
-                  `            ...(this.globalDeclaration
-                ? {
-                      d1: (rawEnv: Record<string, unknown>, request?: { bookmark?: string; cdc?: boolean; cdcRetentionMs?: number; identity?: Record<string, unknown> | undefined; onBookmark?: (bookmark: string | undefined) => void; onWrite?: (table: string, settledLate?: boolean) => void; userId?: string | null | undefined }) => {
+/**
+ * The private \`globalWriter(database)\` builder method: the writer thunk of one \`.global()\` database. The default
+ * database's is handed to the shard as \`d1\`; a named one's as \`d1Databases[name]\`. Each resolves its own binding
+ * (one provisioning scope per binding) and is told by the shard which bookmark, if any, it may read at.
+ */
+const buildGlobalWriterMethod = (options: ResolvedAppOptions): string => {
+    if (!options.hasGlobal) {
+        return "";
+    }
+
+    const hasNamedDatabases = options.hasNamedGlobalDatabases;
+    // Two names on one binding would share a provisioning scope and a bookmark domain, each database provisioning the other's
+    // tables into it. Resolving every database's binding compares every pair, and throws for one that has no binding.
+    const sameBindingGuard = hasNamedDatabases
+        ? `
+                          this.globalDatabaseBindings(env);
+`
+        : "";
+    // A relation into a sibling database is read through that database's own writer, at the primary (a bookmark names one
+    // database), and the hop carries the child's read policy as data exactly as the cross-shard hop does.
+    const crossDatabaseReaderEntry = hasNamedDatabases
+        ? `
+                              crossDatabaseReader: createCrossDatabaseReader(schema as unknown as D1CtxDbOptions["schema"], (name) =>
+                                  this.globalWriter(name)(rawEnv, {
+                                      bookmark: name === "default" && request?.bookmark !== undefined ? request.bookmark : "first-primary",
+                                      get identity() {
+                                          return request?.identity;
+                                      },
+                                      get userId() {
+                                          return request?.userId ?? undefined;
+                                      },
+                                  }),
+                              ),`
+        : "";
+    const schedulerEntry = schedulerEntryForOptions(options, "D1CtxDbOptions");
+
+    const bindingsMethod = hasNamedDatabases
+        ? `
+    /** Every \`.global()\` database's D1 binding for this env, the default database first. A database with no binding is a configuration error, not a skipped plane, and two databases on one binding are refused. */
+    private globalDatabaseBindings(env: Env): Record<string, D1DatabaseLike> {
+        const bindings: Record<string, D1DatabaseLike> = {};
+
+        for (const name of ["default", ...${JSON.stringify(options.globalDatabases)}]) {
+            const binding = this.resolveGlobalD1(env, name);
+
+            if (!binding) {
+                throw new LunoraError("MISCONFIGURED", \`.global(): no D1 binding resolves for the database "\${name}"\`);
+            }
+
+            bindings[name] = binding;
+        }
+
+        assertDistinctGlobalBindings(bindings);
+
+        return bindings;
+    }
+`
+        : "";
+
+    return `${bindingsMethod}
+    /** The writer thunk of one \`.global()\` database, resolved against its own D1 binding. */
+    private globalWriter(databaseName: string): NonNullable<ShardConfig["d1"]> {
+        return (rawEnv: Record<string, unknown>, request?: { bookmark?: string; cdc?: boolean; cdcRetentionMs?: number; identity?: Record<string, unknown> | undefined; onBookmark?: (bookmark: string | undefined) => void; onWrite?: (table: string, settledLate?: boolean) => void; userId?: string | null | undefined }) => {
                           const env = rawEnv as Env;
-                          const database = this.resolveGlobalD1(env);
+                          const database = this.resolveGlobalD1(env, databaseName);
 
                           if (!database) {
                               return undefined;
                           }
-
+${sameBindingGuard}
                           const origin = this.globalDeclaration?.origin?.(env);
                           const crossShard = origin
                               ? createCrossShardRelationCapabilities({
@@ -413,7 +474,8 @@ const buildShardFactoryBody = (options: ResolvedAppOptions): string => {
                               : undefined;
 
                           return createD1CtxDb({
-                              ...(crossShard ? { crossShardCounter: crossShard.crossShardCounter, crossShardReader: crossShard.crossShardReader } : {}),${schedulerEntryFor("D1CtxDbOptions")}
+                              database: databaseName,
+                              ...(crossShard ? { crossShardCounter: crossShard.crossShardCounter, crossShardReader: crossShard.crossShardReader } : {}),${crossDatabaseReaderEntry}${schedulerEntry}
                               ...(request?.cdcRetentionMs === undefined ? {} : { cdcRetentionMs: request.cdcRetentionMs }),
                               // Getters, like the cross-shard identity above: reading the
                               // request's caller marks the live query as caller-dependent, so
@@ -441,11 +503,53 @@ const buildShardFactoryBody = (options: ResolvedAppOptions): string => {
                               provisionScope: database,
                               schema: schema as unknown as D1CtxDbOptions["schema"],
                           });
-                      },
-                  }
-                : {}),`,
-              ]
-            : []),
+                      };
+    }
+`;
+};
+
+/** The body of the `createShardDO({ ... })` call — the DO-side capability factories. */
+const buildShardFactoryBody = (options: ResolvedAppOptions): string => {
+    // A `.global()` table's `defineTrigger` handlers get their `ctx.scheduler`
+    // from the writer's own option — the shard-side factory below does nothing
+    // for them. Without this the store falls back to a stub that throws, so
+    // `ctx.scheduler.runAfter(...)` in a global trigger fails at runtime in an
+    // app that has a scheduler wired. Gated on the declaration exactly like the
+    // shard side, so an app with no scheduler emits nothing.
+    //
+    // The cast is the same widening `shard.ts` already applies: the store's
+    // `SchedulerLike` takes a target as a plain `<file>:<function>` string while
+    // `Scheduler.runAfter` types it as a `FunctionReference | WorkflowReference`
+    // — one object, one call, two compile-time projections of it.
+    const databasesEntry = options.hasNamedGlobalDatabases
+        ? `, d1Databases: { ${options.globalDatabases.map((name) => `${JSON.stringify(name)}: this.globalWriter(${JSON.stringify(name)})`).join(", ")} }`
+        : "";
+
+    const entries = [
+        // The ONE switch behind both changelogs — the shard forwards it to the
+        // global writer's `request.cdc`. Nothing else on the builder can set it,
+        // so without this line `config.cdc` is permanently `undefined` for every
+        // `defineApp()` project (which is every template), the global `__cdc_log`
+        // is never written, and the `.global()` shape poll's changed-tables fast
+        // path is unreachable while looking, from the shard, like CDC-off.
+        `            cdc: this.cdcEnabled,`,
+        // Same reason as `cdc` above: nothing else on the builder reaches
+        // `ShardDOConfig`, so without this line `.reactiveCache()` would set a
+        // field the generated shard never reads.
+        `            reactiveCache: this.reactiveCacheConfig,`,
+        // The three DO-side knobs that `ShardDOConfig` declares, the shard reads,
+        // and the docs tell you to pass — but that had no route here. `createShardDO`
+        // is called from this file and nowhere else in a `defineApp()` project, so
+        // `observability` in particular meant every in-handler `ctx.log` / span /
+        // metric stayed in the shard's local ring buffer whatever the app configured.
+        // Spread rather than assigned so an unset knob keeps the shard's own default.
+        `            ...(this.maxRelationKeysLimit === undefined ? {} : { maxRelationKeys: this.maxRelationKeysLimit }),`,
+        `            ...(this.observabilitySink === undefined ? {} : { observability: this.observabilitySink }),`,
+        ...(options.hasDeliveryAuthorization === false
+            ? []
+            : [`            ...(this.deliveryAuthorizationSelector === undefined ? {} : { deliveryAuthorization: this.deliveryAuthorizationSelector }),`]),
+        `            ...(this.relationExistsPushDownMode === undefined ? {} : { relationExistsPushDown: this.relationExistsPushDownMode }),`,
+        ...(options.hasGlobal ? [`            ...(this.globalDeclaration ? { d1: this.globalWriter("default")${databasesEntry} } : {}),`] : []),
         ...(options.hasHyperdriveGlobal
             ? [
                   `            ...(this.hyperdriveGlobalDeclaration
@@ -473,7 +577,7 @@ const buildShardFactoryBody = (options: ResolvedAppOptions): string => {
                               : undefined;
 
                           return createHyperdriveGlobalCtxDb({
-                              ...(crossShard ? { crossShardCounter: crossShard.crossShardCounter, crossShardReader: crossShard.crossShardReader } : {}),${schedulerEntryFor("SqlCtxDbOptions")}
+                              ...(crossShard ? { crossShardCounter: crossShard.crossShardCounter, crossShardReader: crossShard.crossShardReader } : {}),${schedulerEntryForOptions(options, "SqlCtxDbOptions")}
                               ...(request?.cdcRetentionMs === undefined ? {} : { cdcRetentionMs: request.cdcRetentionMs }),
                               // Getters, like the cross-shard identity above: reading the
                               // request's caller marks the live query as caller-dependent, so
@@ -530,4 +634,4 @@ const buildShardFactoryBody = (options: ResolvedAppOptions): string => {
     return entries.length > 0 ? `\n${entries.join("\n")}\n        ` : "";
 };
 
-export { buildDeclarationBlocks, buildFieldLines, buildMethodBlocks, buildShardFactoryBody };
+export { buildDeclarationBlocks, buildFieldLines, buildGlobalWriterMethod, buildMethodBlocks, buildShardFactoryBody };

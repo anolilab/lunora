@@ -9,6 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import type { RunShardImportArgs, ShardDOState } from "@lunora/do";
 import { importShardRows, ShardDO } from "@lunora/do";
+import { LunoraError } from "@lunora/errors";
 import type { DatabaseWriterLike, SchemaLike } from "@lunora/shard-engine";
 import { createShardCtxDb, readAuditLog, runShardMigrations } from "@lunora/shard-engine";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -298,6 +299,27 @@ describe("admin import — single-request replace", () => {
         // c2 is not named by a single row, yet it is in scope, so it is emptied.
         await expect(texts("c2")).resolves.toStrictEqual({});
         expect([...globals.table.keys()]).toStrictEqual(["p1"]);
+    });
+
+    it("refuses a replace whose global scope the staging cannot commit as one unit, before any shard is written", async () => {
+        expect.assertions(4);
+
+        await seed();
+
+        const before = await texts("c1");
+        const globals = memoryGlobalStaging();
+        const assertScope = vi.fn<(tables: ReadonlyArray<string>) => void>((): void => {
+            throw new LunoraError("GLOBAL_DATABASE_PLANE_UNSUPPORTED", "the scope spans two global databases", { status: 400 });
+        });
+        // No row of the stream is a global row, so nothing in staging would have noticed the scope before the commit.
+        const response = await postImport(workerWith({ importGlobalsStaging: { ...globals.staging, assertScope } }), "?mode=replace&tables=messages,profiles", [
+            { doc: { _creationTime: 1, _id: "m1", channelId: "c1", text: "replacement" }, table: "messages" },
+        ]);
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toMatchObject({ error: { code: "GLOBAL_DATABASE_PLANE_UNSUPPORTED" } });
+        expect(assertScope).toHaveBeenCalledWith(["profiles"]);
+        await expect(texts("c1")).resolves.toStrictEqual(before);
     });
 
     it("audits the global half on the default shard with counts and table names, never row values", async () => {

@@ -343,6 +343,12 @@ export interface TableIR {
      */
     globalBackend?: "d1" | "hyperdrive";
 
+    /**
+     * The named D1 database a `.global({ database })` table lives in. Absent for a table in the default
+     * database, so a schema that names none is byte-for-byte what it was. Read it through `globalDatabaseOf`.
+     */
+    globalDatabase?: string;
+
     indexes: ReadonlyArray<IndexIR>;
 
     /**

@@ -277,6 +277,52 @@ export const schema = defineSchema({
             expect(result.migrationFile).toBe("");
         });
 
+        it("leaves a named global database's table out of the default database's migration, and says so on every run", () => {
+            expect.assertions(5);
+
+            // `.global({ database })` puts the table in another D1 database. The default database's snapshot, and the
+            // file generated from it, must hold only the tables that live there, or applying the file would create the
+            // table in the wrong database. The named one has no migration files yet, so each run names it as skipped.
+            writeSchema(
+                `import { defineSchema, defineTable, v } from "@lunora/server";
+
+export const schema = defineSchema({
+    audit_log: defineTable({ action: v.string() }).global({ database: "audit" }),
+    users: defineTable({ email: v.string() }).global().index("by_email", ["email"]),
+});
+`,
+            );
+
+            const warnings: string[] = [];
+            const logger: Logger = { ...silentLogger(), warn: (message: string) => warnings.push(message) };
+            const result = runMigrateGenerateCommand({ cwd: workdir, logger, name: "init", now: fixedNow });
+            const file = readFileSync(result.migrationFile, "utf8");
+
+            expect(result.code).toBe(0);
+            expect(file).toContain('CREATE TABLE IF NOT EXISTS "users"');
+            expect(file).not.toContain("audit_log");
+            expect(warnings).toHaveLength(1);
+            expect(warnings[0]).toContain('"audit"');
+        });
+
+        it("keeps a schema that names only a database's tables out of the default migration entirely", () => {
+            expect.assertions(2);
+
+            writeSchema(
+                `import { defineSchema, defineTable, v } from "@lunora/server";
+
+export const schema = defineSchema({
+    audit_log: defineTable({ action: v.string() }).global({ database: "audit" }),
+});
+`,
+            );
+
+            const result = runMigrateGenerateCommand({ cwd: workdir, logger: silentLogger(), name: "init", now: fixedNow });
+
+            expect(result.empty).toBe(true);
+            expect(result.migrationFile).toBe("");
+        });
+
         it("ignores sharded (non-global) tables", () => {
             expect.assertions(3);
 

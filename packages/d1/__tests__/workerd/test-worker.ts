@@ -17,6 +17,7 @@ import { MigrationRunner } from "../../src/migration-runner";
 
 interface Env {
     DB: D1Database;
+    DB_AUDIT: D1Database;
 }
 
 const json = (body: unknown, status = 200): Response => Response.json(body, { headers: { "content-type": "application/json" }, status });

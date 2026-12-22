@@ -369,6 +369,9 @@ interface InferredBindings {
      */
     jurisdiction?: SchemaInfo["jurisdiction"];
 
+    /** The named `.global({ database })` databases the schema uses → each needs its own `DB_<NAME>` D1 binding. */
+    namedD1Databases: ReadonlyArray<string>;
+
     /** Schema declares a `.global()` table → needs the `DB` D1 binding. */
     needsD1: boolean;
 
@@ -625,6 +628,8 @@ const readInferredServiceBindings = (projectRoot: string, schemaDirectory: strin
 interface SchemaFacts {
     /** The schema's `.jurisdiction("…")`, for the creation-time hints. */
     jurisdiction: SchemaInfo["jurisdiction"];
+    /** The named `.global({ database })` databases, each needing its own `DB_<NAME>` D1 binding. */
+    namedD1Databases: ReadonlyArray<string>;
     /** A `.global()` table needs the `DB` D1 binding. */
     needsD1: boolean;
 }
@@ -638,7 +643,7 @@ interface SchemaFacts {
 const schemaFacts = (projectRoot: string, schemaDirectory: string, cache?: DiscoveryCache): SchemaFacts => {
     const { info } = discoverSchemaInfo(projectRoot, schemaDirectory, cache);
 
-    return { jurisdiction: info?.jurisdiction, needsD1: info?.hasD1GlobalTable ?? false };
+    return { jurisdiction: info?.jurisdiction, namedD1Databases: info?.namedD1Databases ?? [], needsD1: info?.hasD1GlobalTable ?? false };
 };
 
 /**
@@ -1223,6 +1228,7 @@ const inferBindings = (options: InferOptions): InferredBindings => {
         durableObjects,
         flagshipBinding,
         ...(schema.jurisdiction === undefined ? {} : { jurisdiction: schema.jurisdiction }),
+        namedD1Databases: schema.namedD1Databases,
         needsD1: schema.needsD1,
         queues,
         services,

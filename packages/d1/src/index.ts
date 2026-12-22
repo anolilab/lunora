@@ -22,6 +22,16 @@ export {
     runD1SearchMigrations,
     sweepD1CdcRetention,
 } from "./d1-ctx-db";
+export type { GlobalDatabaseExecs, RoutedGlobalIntrospector, RoutedImportRequest, RoutedImportStaging } from "./global-databases";
+export {
+    assertDistinctGlobalBindings,
+    createCrossDatabaseReader,
+    createRoutedGlobalExporter,
+    createRoutedGlobalImporter,
+    createRoutedGlobalImportStaging,
+    createRoutedGlobalIntrospector,
+    refuseGlobalPlane,
+} from "./global-databases";
 export type { StagedCommitResult, StageGlobalArgs } from "./import-staging";
 export { abortStagedGlobalRows, commitStagedGlobalRows, GlobalImportStagingError, stageGlobalRows } from "./import-staging";
 export type {

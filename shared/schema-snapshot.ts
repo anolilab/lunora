@@ -1053,10 +1053,15 @@ const UNRESOLVED_SHARD_MODE = `${SHARD_BY_PREFIX}_unknown_`;
 /** Everything a `.global()` table recorded before {@link TableSnapshot.shardMode} encoded its backend. */
 const LEGACY_GLOBAL_SHARD_MODE = "global";
 
-/** True when one side is the pre-backend `"global"` and the other is a `"global:<backend>"` that it may or may not have been. */
+/** `"global:<backend>"` as a table in the default database encodes it; a named database adds a third part, `"global:<backend>:<database>"`. */
+const isBackendOnlyGlobal = (mode: string): boolean => mode.startsWith(`${LEGACY_GLOBAL_SHARD_MODE}:`) && mode.split(":").length === 2;
+
+/**
+ * True when one side is the pre-backend `"global"` and the other is a `"global:<backend>"` that it may or may not have been.
+ * A table in a named database is never in that pair: the baseline put it in the default one, so moving it is a change.
+ */
 const isLegacyGlobalPair = (a: string, b: string): boolean =>
-    (a === LEGACY_GLOBAL_SHARD_MODE && b.startsWith(`${LEGACY_GLOBAL_SHARD_MODE}:`)) ||
-    (b === LEGACY_GLOBAL_SHARD_MODE && a.startsWith(`${LEGACY_GLOBAL_SHARD_MODE}:`));
+    (a === LEGACY_GLOBAL_SHARD_MODE && isBackendOnlyGlobal(b)) || (b === LEGACY_GLOBAL_SHARD_MODE && isBackendOnlyGlobal(a));
 
 /**
  * Classify a table's shard mode against the baseline's.

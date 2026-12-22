@@ -7,6 +7,7 @@ import type { ColumnValidator, Validator } from "@lunora/values";
 import { v } from "@lunora/values";
 
 import { effectiveKind } from "../../../shared/effective-kind";
+import { GLOBAL_DATABASE_NAME_RULE, isGlobalDatabaseName } from "../../../shared/global-database";
 import { globalTtlMessage } from "../../../shared/global-ttl";
 import { globalVectorIndexMessage } from "../../../shared/global-vector-index";
 import type { PrefixedTables, SchemaExtension } from "./plugin";
@@ -47,12 +48,24 @@ import type {
     VectorMetric,
 } from "./types";
 
+/** Refuse a database name that breaks the naming rule, or a named database on a backend that has none. */
+const assertGlobalDatabaseName = (database: string, backend: GlobalBackend): void => {
+    if (!isGlobalDatabaseName(database)) {
+        throw new LunoraError("INTERNAL", `.global({ database: "${database}" }): a database name ${GLOBAL_DATABASE_NAME_RULE}.`);
+    }
+
+    if (backend !== "d1") {
+        throw new LunoraError("INTERNAL", `.global({ backend: "${backend}", database: "${database}" }): only the D1 backend has named databases.`);
+    }
+};
+
 /**
  * Most `filterFields` one `.searchIndex()` may declare. Mirrors Convex. Lives
  * here because this is where it is enforceable — the engines read the declared
  * list, they never re-validate its length — so there is one home rather than a
  * copy on each side of a package boundary.
  */
+
 const MAX_SEARCH_FILTER_FIELDS = 16;
 
 /** A bare identifier, the only form `.renamedFrom()` accepts: the name lands in generated SQL. */
@@ -243,8 +256,11 @@ interface TableBuilder<Shape extends Record<string, Validator> = Record<string, 
      * pass `{ backend: "hyperdrive" }` to store it in a Postgres/MySQL database
      * via Cloudflare Hyperdrive (PlanetScale, Neon, …) instead. Either way the
      * table stays reactive — live queries re-run on write.
+     *
+     * `database` names the D1 database the table lives in (see `defineApp().global({ databases })`);
+     * a table that names none lives in the default database. Only the D1 backend has named databases.
      */
-    global: (options?: { backend?: GlobalBackend }) => TableBuilder<Shape>;
+    global: (options?: { backend?: GlobalBackend; database?: string }) => TableBuilder<Shape>;
 
     /**
      * Add a secondary index. `fields` are top-level columns (plus the system
@@ -621,8 +637,15 @@ const defineTable = <Shape extends Record<string, Validator>>(inputShape: Shape)
         get geoIndexes() {
             return geoIndexes;
         },
-        global(options?: { backend?: GlobalBackend }) {
-            setShardMode({ backend: options?.backend ?? "d1", kind: "global" });
+        global(options?: { backend?: GlobalBackend; database?: string }) {
+            const backend = options?.backend ?? "d1";
+            const database = options?.database;
+
+            if (database !== undefined) {
+                assertGlobalDatabaseName(database, backend);
+            }
+
+            setShardMode({ backend, ...(database === undefined ? {} : { database }), kind: "global" });
 
             return builder;
         },

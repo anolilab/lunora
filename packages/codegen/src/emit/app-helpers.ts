@@ -39,8 +39,11 @@ interface EmitAppOptions {
      * ⇒ no wiring, byte-identical output for email-free (and agent-free) projects.
      */
     emailAgents?: ReadonlyArray<{ className: string; exportName: string }>;
+    /** The named D1 databases (`.global({ database })`) the schema's tables use, sorted; empty when every global table is in the default database. */
+    globalDatabases?: ReadonlyArray<string>;
     /** App depends on `@lunora/cloudflare-access` → emit `.access()` (wire the Cloudflare Access `resolveIdentity`, composed ahead of `@lunora/auth` when both are present). */
     hasAccess: boolean;
+
     /** The target backs named admin tokens' revocation store → emit `.adminRevocations()`. Absent counts as true. */
     hasAdminRevocations?: boolean;
     /** App depends on `@lunora/auth` → emit `.auth()` + the lazy build/migrate dance. */
@@ -56,6 +59,7 @@ interface EmitAppOptions {
 
     /** App depends on a worker-composition framework adapter (`@lunora/astro`/`@lunora/svelte`/`@lunora/vue`), or hand-composes one in `src/worker.ts` → emit `.buildFrameworkWorker(host)`. */
     hasFramework: boolean;
+
     /** Schema declares **D1-backed** `.global()` tables → emit `.global()` (D1 ctx-db + studio introspector + cross-shard relations). */
     hasGlobal: boolean;
     /** Schema declares **Hyperdrive-backed** `.global({ backend: "hyperdrive" })` tables → emit `.hyperdriveGlobal()` (reactive Postgres/MySQL ctx-db over Hyperdrive). */
@@ -209,7 +213,12 @@ interface EmitAppOptions {
  * gate's verdict AND the declared index count — once, so every builder reads a
  * plain boolean instead of re-deriving (or `=== true`-guarding) it.
  */
-type ResolvedAppOptions = Omit<EmitAppOptions, "hasVectors"> & { readonly hasVectors: boolean };
+type ResolvedAppOptions = Omit<EmitAppOptions, "globalDatabases" | "hasVectors"> & {
+    readonly globalDatabases: ReadonlyArray<string>;
+    /** The app has D1 `.global()` tables and a schema that names a database besides the default one: the one place that is decided. */
+    readonly hasNamedGlobalDatabases: boolean;
+    readonly hasVectors: boolean;
+};
 
 /**
  * The `.vectors()` builder method — `shardExtras`-backed like the long tail, but
@@ -438,7 +447,7 @@ const buildStorageHelpers = (hasStorage: boolean): string =>
         : "";
 
 /** The D1 `exec` adapter + global-table introspector (module-level helpers, DO/worker shared). */
-const buildGlobalHelpers = (hasGlobal: boolean): string =>
+const globalHelpersSource = (hasGlobal: boolean): string =>
     hasGlobal
         ? `
 /**
@@ -738,6 +747,20 @@ const buildGlobalCdcApplier =
     };
 `
         : "";
+
+/** The text of the first plane helper: everything before it is the \`D1Exec\` adapter every global app needs. */
+const PLANE_HELPERS_MARKER = "/** Introspect `.global()` (D1-backed) tables";
+
+/**
+ * The module-level D1 helpers. An app that names a second database routes its admin planes through \`@lunora/d1\`'s
+ * routed functions, so it gets the \`D1Exec\` adapter only: the single-database plane helpers would be unused.
+ */
+const buildGlobalHelpers = (hasGlobal: boolean, hasNamedGlobalDatabases: boolean): string => {
+    const source = globalHelpersSource(hasGlobal);
+    const cut = source.indexOf(PLANE_HELPERS_MARKER);
+
+    return hasNamedGlobalDatabases && cut !== -1 ? `${source.slice(0, cut).trimEnd()}\n` : source;
+};
 
 export {
     buildD1Helpers,

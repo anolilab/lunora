@@ -36,7 +36,7 @@ interface StorageDeclaration<Env> {
 
 /** `.global(...)` declaration — the D1 binding backing `.global()` tables. Backs cross-tenant `ctx.db` reads/writes AND the studio's global data browser. */
 interface GlobalDeclaration<Env> {
-    /** The D1 binding (typically `env.DB`). */
+    /** The D1 binding of the default database (typically `env.DB`), where every `.global()` table that names no database lives. */
     d1: Selector<Env, D1DatabaseLike>;
     /** The worker origin used to fan reverse cross-backend relations across shards. Without it, such a relation throws a clear error. */
     origin?: Selector<Env, string>;
@@ -220,61 +220,7 @@ class AppBuilder<Env extends object> {
             ...(this.observabilitySink === undefined ? {} : { observability: this.observabilitySink }),
             ...(this.deliveryAuthorizationSelector === undefined ? {} : { deliveryAuthorization: this.deliveryAuthorizationSelector }),
             ...(this.relationExistsPushDownMode === undefined ? {} : { relationExistsPushDown: this.relationExistsPushDownMode }),
-            ...(this.globalDeclaration
-                ? {
-                      d1: (rawEnv: Record<string, unknown>, request?: { bookmark?: string; cdc?: boolean; cdcRetentionMs?: number; identity?: Record<string, unknown> | undefined; onBookmark?: (bookmark: string | undefined) => void; onWrite?: (table: string, settledLate?: boolean) => void; userId?: string | null | undefined }) => {
-                          const env = rawEnv as Env;
-                          const database = this.resolveGlobalD1(env);
-
-                          if (!database) {
-                              return undefined;
-                          }
-
-                          const origin = this.globalDeclaration?.origin?.(env);
-                          const crossShard = origin
-                              ? createCrossShardRelationCapabilities({
-                                    get identity() {
-                                        return request?.identity;
-                                    },
-                                    origin,
-                                    get userId() {
-                                        return request?.userId ?? undefined;
-                                    },
-                                })
-                              : undefined;
-
-                          return createD1CtxDb({
-                              ...(crossShard ? { crossShardCounter: crossShard.crossShardCounter, crossShardReader: crossShard.crossShardReader } : {}),
-                              ...(request?.cdcRetentionMs === undefined ? {} : { cdcRetentionMs: request.cdcRetentionMs }),
-                              // Getters, like the cross-shard identity above: reading the
-                              // request's caller marks the live query as caller-dependent, so
-                              // it may happen only when a `.serverDefault` column is stamped.
-                              auth: {
-                                  get identity() {
-                                      return request?.identity ?? null;
-                                  },
-                                  get userId() {
-                                      return request?.userId ?? null;
-                                  },
-                              },
-                              // Forwarded from the shard's own `cdc` config, so ONE
-                              // switch governs both changelogs. Built without it, the
-                              // global `__cdc_log` is never written and the shape
-                              // poll's changed-tables fast path is unreachable.
-                              cdc: request?.cdc ?? false,
-                              exec: buildExec(database, request?.bookmark, request?.onBookmark),
-                              // Announces a trigger's write to another global table, which the shard's
-                              // own broadcast cannot see. See `SqlCtxDbOptions.onWrite`.
-                              ...(request?.onWrite === undefined ? {} : { onWrite: request.onWrite }),
-                              // The binding outlives this per-request writer, so the
-                              // provisioning sweep runs once per isolate rather than
-                              // once per request. See `SqlCtxDbOptions.provisionScope`.
-                              provisionScope: database,
-                              schema: schema as unknown as D1CtxDbOptions["schema"],
-                          });
-                      },
-                  }
-                : {}),
+            ...(this.globalDeclaration ? { d1: this.globalWriter("default") } : {}),
             ...(this.shardRegistrySelector ? { shardRegistry: (rawEnv: Record<string, unknown>) => this.shardRegistrySelector?.(rawEnv as Env) } : {}),
             ...(this.storageDeclaration ? { storage: (rawEnv: Record<string, unknown>, origin?: string) => this.resolveStorage(rawEnv as Env, origin) } : {}),
         });
@@ -329,6 +275,62 @@ class AppBuilder<Env extends object> {
         }
 
         return bindings.get(database);
+    }
+
+    /** The writer thunk of one `.global()` database, resolved against its own D1 binding. */
+    private globalWriter(databaseName: string): NonNullable<ShardConfig["d1"]> {
+        return (rawEnv: Record<string, unknown>, request?: { bookmark?: string; cdc?: boolean; cdcRetentionMs?: number; identity?: Record<string, unknown> | undefined; onBookmark?: (bookmark: string | undefined) => void; onWrite?: (table: string, settledLate?: boolean) => void; userId?: string | null | undefined }) => {
+                          const env = rawEnv as Env;
+                          const database = this.resolveGlobalD1(env, databaseName);
+
+                          if (!database) {
+                              return undefined;
+                          }
+
+                          const origin = this.globalDeclaration?.origin?.(env);
+                          const crossShard = origin
+                              ? createCrossShardRelationCapabilities({
+                                    get identity() {
+                                        return request?.identity;
+                                    },
+                                    origin,
+                                    get userId() {
+                                        return request?.userId ?? undefined;
+                                    },
+                                })
+                              : undefined;
+
+                          return createD1CtxDb({
+                              database: databaseName,
+                              ...(crossShard ? { crossShardCounter: crossShard.crossShardCounter, crossShardReader: crossShard.crossShardReader } : {}),
+                              ...(request?.cdcRetentionMs === undefined ? {} : { cdcRetentionMs: request.cdcRetentionMs }),
+                              // Getters, like the cross-shard identity above: reading the
+                              // request's caller marks the live query as caller-dependent, so
+                              // it may happen only when a `.serverDefault` column is stamped.
+                              auth: {
+                                  get identity() {
+                                      return request?.identity ?? null;
+                                  },
+                                  get userId() {
+                                      return request?.userId ?? null;
+                                  },
+                              },
+                              // Forwarded from the shard's own `cdc` config, so ONE
+                              // switch governs both changelogs. Built without it, the
+                              // global `__cdc_log` is never written and the shape
+                              // poll's changed-tables fast path is unreachable.
+                              cdc: request?.cdc ?? false,
+                              exec: buildExec(database, request?.bookmark, request?.onBookmark),
+                              // Announces a trigger's write to another global table, which the shard's
+                              // own broadcast cannot see. See `SqlCtxDbOptions.onWrite`.
+                              ...(request?.onWrite === undefined ? {} : { onWrite: request.onWrite }),
+                              // The binding outlives this per-request writer, so the
+                              // provisioning sweep runs once per isolate rather than
+                              // once per request. See `SqlCtxDbOptions.provisionScope`.
+                              provisionScope: database,
+                              schema: schema as unknown as D1CtxDbOptions["schema"],
+                          });
+                      };
     }
 
     /**

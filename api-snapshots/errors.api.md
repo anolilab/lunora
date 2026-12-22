@@ -815,6 +815,14 @@ const ERROR_CATALOG: {
         readonly status: 400;
         readonly title: "Cross-shard rank() is unsupported";
     };
+    readonly CROSS_DATABASE_UNSUPPORTED: {
+        readonly status: 400;
+        readonly title: "Operation spans more than one global database";
+    };
+    readonly GLOBAL_DATABASE_PLANE_UNSUPPORTED: {
+        readonly status: 400;
+        readonly title: "Admin plane does not cover this global database";
+    };
     readonly DISPATCH_UNAUTHENTICATED: {
         readonly status: 403;
         readonly title: "Dispatch caller not authenticated";

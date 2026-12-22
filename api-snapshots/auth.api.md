@@ -622,6 +622,7 @@ interface AuthOwnershipSchema extends AuthDataSchema {
         readonly shape: Readonly<Record<string, unknown>>;
         readonly shardMode?: {
             readonly backend?: string;
+            readonly database?: string;
             readonly kind: string;
         };
     }>>;

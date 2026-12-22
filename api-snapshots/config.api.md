@@ -923,6 +923,7 @@ interface InferredBindings {
     hostsEventLog: boolean;
     hostsShardRegistry: boolean;
     jurisdiction?: SchemaInfo["jurisdiction"];
+    namedD1Databases: ReadonlyArray<string>;
     needsD1: boolean;
     queues: InferredQueue[];
     services: ServiceBindingIR[] | undefined;
@@ -1354,6 +1355,7 @@ interface SchemaInfo {
     hasD1GlobalTable: boolean;
     hasHyperdriveGlobalTable: boolean;
     jurisdiction?: SchemaIR["jurisdiction"];
+    namedD1Databases?: ReadonlyArray<string>;
     vectorIndexNames?: ReadonlyArray<string>;
     vectorMetadata?: ReadonlyArray<VectorMetadataDeclaration>;
 }
@@ -1612,6 +1614,12 @@ const createConfirm: (prefix?: string) => ((message: string) => Promise<boolean>
 const createDiscoveryCache: () => DiscoveryCache;
 ```
 
+### `d1PlaceholderId` (const)
+
+```ts
+const d1PlaceholderId: (binding: string) => string;
+```
+
 ### `deployTargetIds` (const)
 
 ```ts
@@ -1795,6 +1803,12 @@ const gitCheckIgnore: (path: string, options: {
 const gitSecretFileStatus: (path: string) => GitSecretFileStatus;
 ```
 
+### `globalDatabaseBinding` (const)
+
+```ts
+const globalDatabaseBinding: (database: string) => string;
+```
+
 ### `inferExportedClasses` (const)
 
 ```ts
@@ -1826,6 +1840,12 @@ const interpretRemote: (value: unknown) => RemotePreference;
 
 ```ts
 const isCodegenDisabled: (value: string | undefined) => boolean;
+```
+
+### `isD1ReconcilePlaceholderId` (const)
+
+```ts
+const isD1ReconcilePlaceholderId: (databaseId: string) => boolean;
 ```
 
 ### `isDevServerReady` (const)

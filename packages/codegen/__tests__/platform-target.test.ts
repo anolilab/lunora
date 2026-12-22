@@ -719,6 +719,28 @@ describe("app-declarable signals with no capability row", () => {
         expect(result.diagnostics[0]?.message).toContain("commit-ordered tables");
     });
 
+    it("diagnoses a named global database the target cannot host", async () => {
+        expect.assertions(4);
+
+        // A schema that names a second D1 database needs a target that can hand the shard a writer per binding. A host
+        // that rates `globalDatabases` unsupported must refuse the app rather than emit a surface it cannot serve, while
+        // an app whose `.global()` tables all live in the default database is not asked about it.
+        const { gateAgainstMatrix } = await import("../src/platform-target");
+        const matrix: PlatformCapabilities = {
+            features: { globalDatabases: { level: "unsupported" }, globalTables: { level: "native" } },
+            id: "some-host",
+            name: "Some Host",
+        };
+
+        const named = gateAgainstMatrix(ALL_OFF, matrix, "some-host", { globalDatabases: true, globalTables: true });
+        const unnamed = gateAgainstMatrix(ALL_OFF, matrix, "some-host", { globalTables: true });
+
+        expect(named.diagnostics).toHaveLength(1);
+        expect(named.diagnostics[0]?.name).toBe("platform_unsupported_feature");
+        expect(named.diagnostics[0]?.message).toContain("named global databases");
+        expect(unnamed.diagnostics).toHaveLength(0);
+    });
+
     it("diagnoses a relation graph the target cannot traverse", async () => {
         expect.assertions(4);
 

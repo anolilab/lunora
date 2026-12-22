@@ -153,8 +153,18 @@ assertShapesDeclareReadPolicies(LUNORA_SHAPES, ${JSON.stringify(shapeReadPolicyT
     return { customMutatorOverride, shapeGuardImport, shapeReadPolicyAssertion, shapeReadPolicyImport, shapeResolveOverride };
 };
 
+/**
+ * A replication shape polls the default database's changelog, which a table in a named database never writes, so a
+ * shape over one would seed once and then never see a change. Refused until the changelog is per database.
+ */
+const namedShapeRefusal = (tables: ReadonlyArray<string>): string => `            if (${JSON.stringify(tables)}.includes(resolved.table)) {
+                throw new LunoraError("GLOBAL_DATABASE_PLANE_UNSUPPORTED", \`a shape over "\${resolved.table}" reads a named global database, which replication shapes do not cover yet\`);
+            }
+
+`;
+
 /** The `readGlobalShapeRows` override, reading through `globalDatabaseThunk`; empty unless `enabled`. */
-const emitGlobalShapeReaderOverride = (enabled: boolean, globalDatabaseThunk: string): string => {
+const emitGlobalShapeReaderOverride = (enabled: boolean, globalDatabaseThunk: string, namedDatabaseTables: ReadonlyArray<string> = []): string => {
     // Local-first sync engine, global tier: when a project has shapes AND
     // `.global()` tables, the DO serves a `.global()`-table shape's seed/poll
     // rows by draining the global backend's `findMany` under the socket's
@@ -162,10 +172,11 @@ const emitGlobalShapeReaderOverride = (enabled: boolean, globalDatabaseThunk: st
     // just against D1/Hyperdrive instead of this DO's op-log. Emitted only when
     // both features are present so a shape-free or global-free `shard.ts` stays
     // byte-identical.
+    const shapeRefusal = namedDatabaseTables.length === 0 ? "" : namedShapeRefusal(namedDatabaseTables);
     const globalShapeReaderOverride = enabled
         ? `
         protected override async readGlobalShapeRows(resolved: { columns?: readonly string[]; effectiveWhere?: WhereInput; global?: boolean; table: string }, identity?: SubscriptionIdentity): Promise<Array<{ doc: Record<string, unknown>; id: string }>> {
-            const env = this.env as Record<string, unknown>;
+${shapeRefusal}            const env = this.env as Record<string, unknown>;
             // A shape read performs no writes, so the widened request only needs
             // the inbound bookmark (pin the membership drain to the caller's own
             // prior writes) — no \`onBookmark\` here.

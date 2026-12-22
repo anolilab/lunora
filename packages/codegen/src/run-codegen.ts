@@ -15,6 +15,7 @@ import { applySuppressions } from "./advisor-suppressions";
 import type { CallSites } from "./architecture";
 import { buildArchitecture, emitArchitectureModule } from "./architecture";
 import assertExportFilterTablesExist from "./assert-export-filter-tables-exist";
+import assertGlobalDatabases from "./assert-global-databases";
 import assertMaskPoliciesMatchSchema from "./assert-mask-policies-match-schema";
 import assertNoNamespaceCollisions from "./assert-namespace-collisions";
 import assertRlsPoliciesMatchSchema from "./assert-rls-policies-match-schema";
@@ -83,7 +84,7 @@ import emitCompanion from "./emit/companion";
 import { emitServiceDeclarations } from "./emit/service-declarations";
 import { isSensitiveFunction } from "./emit/shared";
 import { emitApp, emitAuthModule } from "./emit-app";
-import { isD1GlobalTable, isHyperdriveGlobalTable } from "./global-backend";
+import { isD1GlobalTable, isHyperdriveGlobalTable, namedGlobalDatabases } from "./global-backend";
 import type { AgentIR, FunctionIR, HttpRouteIR, MaskMetadataIR, MigrationIR, MutatorIR, ShapeIR, WorkflowIR } from "./ir";
 import { setStandardTypeResolver } from "./parse-validator";
 import { gateAdminTokenRevocation, platformFeatureAvailable, resolveCodegenTarget } from "./platform-target";
@@ -668,6 +669,9 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
     // An rls() policy keyed on a table the schema no longer holds covers nothing: the shape a rename leaves behind.
     assertRlsPoliciesMatchSchema(schema, rlsMetadata);
 
+    // A `.global({ database })` the runtime cannot honour: a bad name, the Hyperdrive backend, an `onDelete` across databases.
+    assertGlobalDatabases(schema);
+
     // A webhook export sink filtering on a table the schema lacks acknowledges every batch and moves its cursor past unsent rows.
     assertExportFilterTablesExist(schema, discoverWebhookFilterTables(project, lunoraDirectory));
 
@@ -897,6 +901,7 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
         // `hasGlobal` means **D1-backed** global tables (the `.global()` / D1
         // app-builder wiring); Hyperdrive-backed globals are gated separately by
         // `hasHyperdriveGlobal` so an app picks the right binding+package.
+        globalDatabases: namedGlobalDatabases(schema.tables),
         hasGlobal: hasD1Global,
         hasHyperdriveGlobal: schema.tables.some((table) => isHyperdriveGlobalTable(table)),
         // Auto-wire the studio's KV introspector on the SAME condition the nav

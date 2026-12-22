@@ -54,7 +54,9 @@ const encodeShardMode = (table: TableIR): string => {
     const mode = table.shardMode;
 
     if (mode === "global") {
-        return `global:${isHyperdriveGlobalTable(table) ? "hyperdrive" : "d1"}`;
+        // The default database encodes as it always did; a named one adds its name, so moving a table between
+        // databases reads as the data-moving change it is.
+        return `global:${isHyperdriveGlobalTable(table) ? "hyperdrive" : "d1"}${table.globalDatabase === undefined ? "" : `:${table.globalDatabase}`}`;
     }
 
     if (mode === "root") {

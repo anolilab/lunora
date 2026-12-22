@@ -303,6 +303,8 @@ const stageImport = async (request: Request, context: ImportSessionContext, sess
         });
     }
 
+    options.importGlobalsStaging?.assertScope?.(globalScope);
+
     const bucket = await bucketImportStream(request, options, defaultShard, new Set(tables));
 
     // Before the manifest is opened, so a refused batch stages nothing.
@@ -477,6 +479,8 @@ const assertCommittable = (options: WorkerOptions, manifest: ImportManifest, glo
             status: 400,
         });
     }
+
+    options.importGlobalsStaging?.assertScope?.(globalScope);
 
     for (const section of manifest.sections) {
         const reason = sectionUnsupported(options, section);

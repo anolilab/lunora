@@ -94,7 +94,7 @@ export {
 } from "./emit";
 export type { EmitAppOptions } from "./emit-app";
 export { emitApp } from "./emit-app";
-export { isD1GlobalTable, isHyperdriveGlobalTable } from "./global-backend";
+export { globalDatabaseOf, isD1GlobalTable, isHyperdriveGlobalTable, namedGlobalDatabases } from "./global-backend";
 export type {
     AgentIR,
     AuthApiCallIR,

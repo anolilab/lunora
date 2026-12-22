@@ -80,6 +80,28 @@ describe("authTableOwnership", () => {
         expect(authTableOwnership(options, defineSchema(asGlobal(fresh())))).toStrictEqual({ kind: "schema" });
     });
 
+    it("refuses an auth table declared in a named database, which would be split from the one the adapter uses", () => {
+        expect.assertions(2);
+
+        const named = Object.fromEntries(
+            Object.entries(fresh()).map(([name, table]) => [
+                name,
+                (table as unknown as { global: (settings: { database: string }) => TableDefinition }).global({ database: "audit" }),
+            ]),
+        );
+
+        expect(() => authTableOwnership(options, defineSchema(named))).toThrow(/global_database_auth_table/u);
+        expect(() => authTableOwnership(options, defineSchema(named))).toThrow(expect.objectContaining({ code: "MISCONFIGURED" }));
+    });
+
+    it("leaves a table of a named database alone when auth does not need it", () => {
+        expect.assertions(1);
+
+        const unrelated = defineSchema({ audit_log: defineTable({ note: v.string() }).global({ database: "audit" }) });
+
+        expect(() => authTableOwnership(options, unrelated)).not.toThrow();
+    });
+
     it("is `migrator` when the schema declares none of them", () => {
         expect.assertions(1);
 

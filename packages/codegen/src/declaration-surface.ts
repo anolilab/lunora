@@ -61,6 +61,7 @@ import discoverStorageRulesMetadata from "./discover/storage-rules";
 import discoverWorkerEntryCrons from "./discover/worker-entry-crons";
 import { discoverWorkflows } from "./discover/workflows";
 import { buildStorageColumns, emitDataModel, emitServer } from "./emit";
+import { namedGlobalDatabases } from "./global-backend";
 import type {
     AgentIR,
     ContainerIR,
@@ -369,6 +370,7 @@ const buildDeclarationSurface = (options: DeclarationSurfaceOptions): Declaratio
         deliveryAuthorization: codeSignals.deliveryAuthorization,
         durableStreams: codeSignals.durableStreams,
         events: declaresEvents,
+        globalDatabases: namedGlobalDatabases(schema.tables).length > 0,
         globalTables: schema.tables.some((table) => table.shardMode === "global"),
         liveContext: codeSignals.liveContext,
         liveStreams: codeSignals.liveStreams,

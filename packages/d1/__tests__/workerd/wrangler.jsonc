@@ -5,5 +5,9 @@
     "main": "test-worker.ts",
     "compatibility_date": "2026-04-07",
     "compatibility_flags": ["nodejs_compat"],
-    "d1_databases": [{ "binding": "DB", "database_name": "lunora-d1-test", "database_id": "00000000-0000-0000-0000-000000000000" }],
+    "d1_databases": [
+        { "binding": "DB", "database_name": "lunora-d1-test", "database_id": "00000000-0000-0000-0000-000000000000" },
+        // A second database with its own id, for the suites that hold two `.global()` databases: wrangler keys a local D1 by its id.
+        { "binding": "DB_AUDIT", "database_name": "lunora-d1-test-audit", "database_id": "00000000-0000-0000-0000-000000000001" },
+    ],
 }

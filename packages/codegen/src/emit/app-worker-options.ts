@@ -184,6 +184,44 @@ ${
         : [];
 
 /** The per-capability blocks of `buildWorkerOptions` (the worker-side fan-out). */
+
+/** The six admin planes' wiring: each routes by table when the schema names more than one database, or reads the one binding. */
+const GLOBAL_PLANE_CALLS = {
+    named: {
+        applyGlobals: 'refuseGlobalPlane("point-in-time apply")',
+        exportGlobals: "createRoutedGlobalExporter(globalSchema, execs)",
+        globalIntrospector: "createRoutedGlobalIntrospector(globalSchema, execs)",
+        importGlobals: "createRoutedGlobalImporter(globalSchema, execs, this.cdcEnabled)",
+        importGlobalsStaging: "createRoutedGlobalImportStaging(globalSchema, execs, this.cdcEnabled)",
+        syncGlobals: 'refuseGlobalPlane("changelog sync")',
+    },
+    single: {
+        applyGlobals: "buildGlobalCdcApplier(database, this.cdcEnabled)",
+        exportGlobals: "buildGlobalExporter(database)",
+        globalIntrospector: "buildGlobalIntrospector(database)",
+        importGlobals: "buildGlobalImporter(database, this.cdcEnabled)",
+        importGlobalsStaging: "buildGlobalImportStaging(database, this.cdcEnabled)",
+        syncGlobals: "buildGlobalCdcSync(database)",
+    },
+} as const;
+
+/**
+ * Every plane is assigned once, to the routed call or the single-binding one, never left unset: an unset plane fails
+ * silently (an export that quietly omits a database, a sync that never sees its writes). The planes with one changelog
+ * cursor answer \`GLOBAL_DATABASE_PLANE_UNSUPPORTED\` when the schema names more than one database.
+ */
+const globalPlane = (options: ResolvedAppOptions, plane: keyof typeof GLOBAL_PLANE_CALLS.single): string =>
+    (options.hasNamedGlobalDatabases ? GLOBAL_PLANE_CALLS.named : GLOBAL_PLANE_CALLS.single)[plane];
+
+/** The bindings the planes read: the one binding, or every database's with one \`D1Exec\` each (the metering and retry wrappers live in \`buildExec\`). */
+const globalBindingLines = (options: ResolvedAppOptions): string =>
+    options.hasNamedGlobalDatabases
+        ? `const bindings = this.globalDatabaseBindings(env);
+            const execs = Object.fromEntries(Object.entries(bindings).map(([name, binding]) => [name, buildExec(binding)]));
+            const globalSchema = schema as unknown as D1CtxDbOptions["schema"];
+            const database = bindings["default"];`
+        : "const database = this.resolveGlobalD1(env);";
+
 const buildWorkerOptionLines = (options: ResolvedAppOptions): string[] => [
     ...buildTableShardingLines(options),
     ...(options.hasAdminRevocations === false ? [] : ADMIN_REVOCATIONS_LINES),
@@ -217,15 +255,15 @@ const buildWorkerOptionLines = (options: ResolvedAppOptions): string[] => [
     ...(options.hasGlobal
         ? [
               `        if (this.globalDeclaration) {
-            const database = this.resolveGlobalD1(env);
+            ${globalBindingLines(options)}
 
             if (database) {
-                options.globalIntrospector = buildGlobalIntrospector(database);
+                options.globalIntrospector = ${globalPlane(options, "globalIntrospector")};
                 // \`importGlobals\` wires the admin bulk-import endpoint's global
                 // plane: the rows \`resolveTableSharding\` classifies as \`.global()\`
                 // land here, and without it they are reported, not written.
-                options.importGlobals = buildGlobalImporter(database, this.cdcEnabled);
-                options.importGlobalsStaging = buildGlobalImportStaging(database, this.cdcEnabled);
+                options.importGlobals = ${globalPlane(options, "importGlobals")};
+                options.importGlobalsStaging = ${globalPlane(options, "importGlobalsStaging")};
                 // The importer above skips the write for a dry run, overwrites an
                 // existing \`_id\` under \`onConflict: "replace"\`, and removes the row
                 // an \`op: "delete"\` row names.
@@ -240,9 +278,9 @@ const buildWorkerOptionLines = (options: ResolvedAppOptions): string[] => [
                 // cleanly minus every global row), CDC sync answers with only
                 // shard changes, and point-in-time apply reports
                 // \`globalApplied: 0\`. Nothing here is project-specific either.
-                options.exportGlobals = buildGlobalExporter(database);
-                options.syncGlobals = buildGlobalCdcSync(database);
-                options.applyGlobals = buildGlobalCdcApplier(database, this.cdcEnabled);
+                options.exportGlobals = ${globalPlane(options, "exportGlobals")};
+                options.syncGlobals = ${globalPlane(options, "syncGlobals")};
+                options.applyGlobals = ${globalPlane(options, "applyGlobals")};
                 // \`lunora migrate apply\` runs the generated SQL files against this binding, recording each in
                 // \`__lunora_sql_migrations\`. A file runs once per stage, and nothing else runs it. The schema lets a
                 // column a file adds be filled the way the runtime fills it, so its rows never read NULL.

@@ -23,7 +23,7 @@ export type { CelldToolchainProbe, CelldToolchainProbeOptions } from "./celld/ce
 export { probeCelldToolchain } from "./celld/celld-toolchain";
 export type { CelldDevSession, CelldDevSessionOptions, CelldLineOrigin } from "./celld/dev-session";
 export { startCelldDevSession, writeCelldDevProjection } from "./celld/dev-session";
-export { D1_PLACEHOLDER_ID } from "./cloudflare/placeholder-ids";
+export { D1_PLACEHOLDER_ID, d1PlaceholderId, isD1ReconcilePlaceholderId } from "./cloudflare/placeholder-ids";
 export {
     BUILD_ROOT_ENV,
     BUILD_TARGET_ENV,
@@ -216,7 +216,7 @@ export type {
 } from "./schema-edit/policy-scaffold";
 export { classifyPolicyEdit, resolveServerModule, scaffoldPolicyFile, wireRlsIntoProcedure } from "./schema-edit/policy-scaffold";
 export type { DiscoverSchemaInfoResult, SchemaInfo } from "./schema-info";
-export { discoverSchemaInfo } from "./schema-info";
+export { discoverSchemaInfo, globalDatabaseBinding } from "./schema-info";
 export type { BadgeName, BadgeSpec, LevelBadgeName, StepBadgeName } from "./tui-theme";
 export {
     ACCENT,

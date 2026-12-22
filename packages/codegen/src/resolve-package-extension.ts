@@ -73,7 +73,7 @@ interface RuntimeTableBuilder {
         strategy?: string;
     }>;
     shape?: Record<string, RuntimeValidator>;
-    shardMode?: { backend?: string; field?: string; kind: string };
+    shardMode?: { backend?: string; database?: string; field?: string; kind: string };
     softDeleteMode?: { field: string };
     ttlPolicy?: { after?: number; field: string };
     vectorIndexes?: ReadonlyArray<{ dimensions?: number; field: string; metadata?: ReadonlyArray<string>; metric?: VectorIndexIR["metric"]; name: string }>;
@@ -263,6 +263,14 @@ const externalSourceToIR = (source: RuntimeExternalSource): NonNullable<TableIR[
     };
 };
 
+/** Where a `.global()` table's rows live. Normalised like the AST path: a table without a backend is D1, and one without a database is in the default one. */
+const globalStorageToIR = (mode: { backend?: string; database?: string } | undefined): Pick<TableIR, "globalBackend" | "globalDatabase"> => {
+    return {
+        globalBackend: mode?.backend === "hyperdrive" ? "hyperdrive" : "d1",
+        ...(mode?.database === undefined ? {} : { globalDatabase: mode.database }),
+    };
+};
+
 /** Convert one runtime table builder to a BARE-named {@link TableIR} (the caller applies the extension-key prefix). */
 const runtimeTableToIR = (builder: RuntimeTableBuilder, bareName: string): TableIR => {
     const shape = builder.shape ?? {};
@@ -285,8 +293,7 @@ const runtimeTableToIR = (builder: RuntimeTableBuilder, bareName: string): Table
         geoIndexes: (builder.geoIndexes ?? []).map(({ field, name, precision }) => {
             return { field, name, ...(precision === undefined ? {} : { precision }) };
         }),
-        // Normalised like the AST path: a global table without a backend is D1.
-        ...(shardMode === "global" ? { globalBackend: builder.shardMode?.backend === "hyperdrive" ? ("hyperdrive" as const) : ("d1" as const) } : {}),
+        ...(shardMode === "global" ? globalStorageToIR(builder.shardMode) : {}),
         indexes,
         ...(builder.memoryMode === true ? { memory: true } : {}),
         name: bareName,

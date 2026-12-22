@@ -18,6 +18,10 @@ const CLOUDFLARE_CAPABILITIES: PlatformCapabilities = {
             note: "AdminRevocationDO (a small Durable Object, bound as ADMIN_REVOCATIONS and addressed through the ShardDirectory namespace seam like SchedulerDO) holds each named admin token's revocation, keyed by name and createdAt, outside the default shard's database. It is written before the token row is deleted and checked on every verify, so a pitrRestore of the default shard cannot revive a revoked token",
         },
         shardedState: { level: "native", note: "Durable Objects with SQLite" },
+        globalDatabases: {
+            level: "native",
+            note: "One D1 binding per named database, each its own Sessions API scope. Every database keeps an independent migration history, and a mutation that writes two of them commits twice with no rollback across them, as a shard plus D1 already does. A named database reads at the primary until it has its own bookmark, so read replication does not speed it up",
+        },
         globalTables: {
             level: "native",
             note: "D1 with Sessions API. D1 has a documented, expected baseline error rate — Cloudflare's own team calls a handful of transient errors every few hours 'not unexpected' on a healthy database — so read-only statements are retried automatically; writes are not, because every one of those errors is ambiguous about whether the statement applied and D1 has no interactive transactions to resolve it. A read with consistency: 'primary' runs on a first-primary Sessions session, so it sees every committed write; a plain read may come from any replica",
