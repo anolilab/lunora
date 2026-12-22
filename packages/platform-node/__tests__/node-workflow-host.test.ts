@@ -1,8 +1,9 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setImmediate as nextMacrotask } from "node:timers/promises";
 
-import { branch, createWorkflowContext, defineWorkflow } from "@lunora/workflow";
+import { branch, createWorkflowContext, defineWorkflow, NonRetryableError } from "@lunora/workflow";
 import type { WorkflowStore } from "@visulima/workflow";
 import { MemoryStore } from "@visulima/workflow";
 import Database from "better-sqlite3";
@@ -138,33 +139,84 @@ describe.each(STORES)("createNodeWorkflowHost — $name", ({ make: freshStore })
         await expect(instance.sendEvent({ payload: 1, type: "poke" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
     });
 
-    it("times out a waitForEvent via resume once the timeout elapses", async () => {
+    it("fails the run when a waitForEvent times out and the body does not catch it", async () => {
         expect.hasAssertions();
 
-        const timed = defineWorkflow<Record<string, unknown>, { payload: unknown; type: string }>({
+        const timed = defineWorkflow({
             handler: async (ctx) => ctx.step.waitForEvent("ping", { timeout: 5, type: "poke" }),
         });
 
         const host = createNodeWorkflowHost({ store: freshStore(), workflows: { timed } });
         const instance = await host.bindings.timed.create({});
 
-        const status1 = await instance.status();
-
-        expect(status1.status).toBe("waiting");
+        await expect(instance.status()).resolves.toMatchObject({ status: "waiting" });
 
         elapse(15);
         await instance.resume();
 
-        const status2 = await instance.status();
+        await expect(instance.status()).resolves.toMatchObject({ error: { name: "WorkflowTimeoutError" }, status: "errored" });
+    });
 
-        expect(status2.status).toBe("complete");
-        // Asserted on the observable, not on key presence: a timed-out wait
-        // resolves `payload` to `undefined`, and a JSON-backed store drops the
-        // key entirely where `structuredClone` keeps it. Both read the same to a
-        // consumer, and JSON is what the engine's contract (and Cloudflare's own
-        // Workflows) actually persist.
-        expect(status2.output).toMatchObject({ type: "poke" });
-        expect((status2.output as { payload?: unknown }).payload).toBeUndefined();
+    it("lets a body catch a waitForEvent timeout and continue", async () => {
+        expect.hasAssertions();
+
+        const timed = defineWorkflow<Record<string, unknown>, string>({
+            handler: async (ctx) => {
+                try {
+                    await ctx.step.waitForEvent("approval", { timeout: 5, type: "approved" });
+
+                    return "approved";
+                } catch (error) {
+                    return `not approved: ${(error as Error).name}`;
+                }
+            },
+        });
+
+        const host = createNodeWorkflowHost({ store: freshStore(), workflows: { timed } });
+        const instance = await host.bindings.timed.create({});
+
+        elapse(15);
+        await instance.resume();
+
+        await expect(instance.status()).resolves.toMatchObject({ output: "not approved: WorkflowTimeoutError", status: "complete" });
+    });
+
+    it("does not take an event sent without a payload for a timeout", async () => {
+        expect.hasAssertions();
+
+        const poked = defineWorkflow<Record<string, unknown>, string>({
+            handler: async (ctx) => {
+                const event = await ctx.step.waitForEvent("ping", { timeout: "1 hour", type: "poke" });
+
+                return `${event.type}: ${typeof event.payload}`;
+            },
+        });
+
+        const host = createNodeWorkflowHost({ store: freshStore(), workflows: { poked } });
+        const instance = await host.bindings.poked.create({});
+
+        await instance.sendEvent({ payload: undefined, type: "poke" });
+
+        await expect(instance.status()).resolves.toMatchObject({ output: "poke: undefined", status: "complete" });
+    });
+
+    it("returns the payload of an event signalled through the engine directly", async () => {
+        expect.hasAssertions();
+
+        const poked = defineWorkflow({
+            handler: async (ctx) => {
+                const event = await ctx.step.waitForEvent("ping", { type: "poke" });
+
+                return event.payload;
+            },
+        });
+
+        const host = createNodeWorkflowHost({ store: freshStore(), workflows: { poked } });
+        const instance = await host.bindings.poked.create({});
+
+        await host.runtime.signal(instance.id, "poke", { n: 1 });
+
+        await expect(instance.status()).resolves.toMatchObject({ output: { n: 1 }, status: "complete" });
     });
 
     it("maps a failed run to errored with the error message", async () => {
@@ -1067,5 +1119,493 @@ describe.each(STORES)("createNodeWorkflowHost — $name", ({ make: freshStore })
         expect(() => createNodeWorkflowHost({ store: freshStore(), workflows: { notAWorkflow: { handler: async () => 1 } as never } })).toThrow(
             /is not a defineWorkflow result/,
         );
+    });
+
+    it("does not retry a step that throws a NonRetryableError", async () => {
+        expect.hasAssertions();
+
+        let attempts = 0;
+        const refused = defineWorkflow<Record<string, never>, string>({
+            handler: async (ctx) =>
+                ctx.step.do("charge", { retries: { limit: 5 } }, async () => {
+                    attempts += 1;
+
+                    // The second argument renames it, as Cloudflare's class allows.
+                    throw new NonRetryableError("card declined", "CardDeclined");
+                }),
+        });
+
+        const host = createNodeWorkflowHost({ store: freshStore(), workflows: { refused } });
+        const instance = await host.bindings.refused.create({});
+
+        await expect(instance.status()).resolves.toMatchObject({ error: { message: "card declined" }, status: "errored" });
+        expect(attempts).toBe(1);
+    });
+
+    it("runs a step name reused in a loop once per use, across a replay", async () => {
+        expect.hasAssertions();
+
+        const counts: number[] = [];
+        const looped = defineWorkflow<Record<string, never>, string[]>({
+            handler: async (ctx) => {
+                const outputs: string[] = [];
+
+                for (const item of ["a", "b", "c"]) {
+                    outputs.push(
+                        // eslint-disable-next-line no-await-in-loop -- the loop is the case under test
+                        await ctx.step.do("item", async (stepContext) => {
+                            counts.push(stepContext.step.count);
+
+                            return item.toUpperCase();
+                        }),
+                    );
+                    // eslint-disable-next-line no-await-in-loop -- see above
+                    await ctx.step.sleep("pause", 5);
+                }
+
+                return outputs;
+            },
+        });
+
+        const host = createNodeWorkflowHost({ store: freshStore(), workflows: { looped } });
+        const instance = await host.bindings.looped.create({});
+
+        for (let wake = 1; wake <= 3; wake += 1) {
+            elapse(wake * 1000);
+            // eslint-disable-next-line no-await-in-loop -- each wake-up replays the ones before it
+            await instance.resume();
+        }
+
+        await expect(instance.status()).resolves.toMatchObject({ output: ["A", "B", "C"], status: "complete" });
+        expect(counts).toStrictEqual([1, 2, 3]);
+    });
+
+    it("keeps the bare name as the first use's engine id, so stored runs replay", async () => {
+        expect.hasAssertions();
+
+        const twice = defineWorkflow<Record<string, never>, string>({
+            handler: async (ctx) => {
+                await ctx.step.do("item", async () => 1);
+                await ctx.step.do("item", async () => 2);
+
+                return "done";
+            },
+        });
+
+        const host = createNodeWorkflowHost({ store: freshStore(), workflows: { twice } });
+        const instance = await host.bindings.twice.create({});
+        const run = await host.runtime.getRun(instance.id);
+
+        expect(run?.history).toHaveLength(2);
+        expect(run?.history[0]).toMatchObject({ id: "item", output: 1 });
+        expect(run?.history[1]).toMatchObject({ output: 2 });
+    });
+
+    it("does not let the body observe a suspension", async () => {
+        expect.hasAssertions();
+
+        const observed: string[] = [];
+        const guarded = defineWorkflow<Record<string, never>, string>({
+            handler: async (ctx) => {
+                try {
+                    await ctx.step.sleep("wait", 5);
+                    observed.push("woke");
+                } catch {
+                    observed.push("catch");
+                } finally {
+                    observed.push("finally");
+                }
+
+                return "done";
+            },
+        });
+
+        const host = createNodeWorkflowHost({ store: freshStore(), workflows: { guarded } });
+        const instance = await host.bindings.guarded.create({});
+
+        await expect(instance.status()).resolves.toMatchObject({ status: "waiting" });
+        expect(observed).toStrictEqual([]);
+
+        elapse(15);
+        await instance.resume();
+
+        await expect(instance.status()).resolves.toMatchObject({ output: "done", status: "complete" });
+        expect(observed).toStrictEqual(["woke", "finally"]);
+    });
+
+    it("records steps that finish, and steps they lead to, while a sibling suspends", async () => {
+        expect.hasAssertions();
+
+        const ran: string[] = [];
+        const suspended = Promise.withResolvers<undefined>();
+        const branches = defineWorkflow<Record<string, never>, string>({
+            handler: async (ctx) => {
+                const chain = async (): Promise<string> => {
+                    const first = await ctx.step.do("first", async () => {
+                        await suspended.promise;
+                        ran.push("first");
+
+                        return "1";
+                    });
+
+                    return ctx.step.do("second", async () => {
+                        ran.push("second");
+
+                        return `${first}2`;
+                    });
+                };
+                const [, output] = await Promise.all([ctx.step.sleep("wait", 5), chain()]);
+
+                return output;
+            },
+        });
+
+        const host = createNodeWorkflowHost({ store: freshStore(), workflows: { branches } });
+        const creating = host.bindings.branches.create({});
+
+        // Two macrotasks: the sleep has suspended the body well before "first" may finish.
+        await nextMacrotask();
+        await nextMacrotask();
+        suspended.resolve(undefined);
+
+        const instance = await creating;
+
+        await expect(instance.status()).resolves.toMatchObject({ status: "waiting" });
+        expect(ran).toStrictEqual(["first", "second"]);
+
+        elapse(15);
+        await instance.resume();
+
+        await expect(instance.status()).resolves.toMatchObject({ output: "12", status: "complete" });
+        expect(ran).toStrictEqual(["first", "second"]);
+    });
+
+    it("completes when the body finishes without the sleep it raced", async () => {
+        expect.hasAssertions();
+
+        const raced = defineWorkflow<Record<string, never>>({
+            handler: async (ctx) => Promise.race([ctx.step.sleep("deadline", "1 hour"), ctx.step.do("work", async () => "worked")]),
+        });
+
+        const host = createNodeWorkflowHost({ store: freshStore(), workflows: { raced } });
+        const instance = await host.bindings.raced.create({});
+
+        await expect(instance.status()).resolves.toMatchObject({ output: "worked", status: "complete" });
+    });
+
+    it("suspends on a sleep made inside a step's callback", async () => {
+        expect.hasAssertions();
+
+        const nested = defineWorkflow<Record<string, never>, string>({
+            handler: async (ctx) =>
+                ctx.step.do("outer", async () => {
+                    await ctx.step.do("inner", async () => {
+                        await ctx.step.sleep("wait", 5);
+
+                        return "inner";
+                    });
+
+                    return "outer";
+                }),
+        });
+
+        const host = createNodeWorkflowHost({ store: freshStore(), workflows: { nested } });
+        const instance = await host.bindings.nested.create({});
+
+        await expect(instance.status()).resolves.toMatchObject({ status: "waiting" });
+
+        elapse(15);
+        await instance.resume();
+
+        await expect(instance.status()).resolves.toMatchObject({ output: "outer", status: "complete" });
+    });
+
+    it("starts no step from a branch abandoned at a suspension", async () => {
+        expect.hasAssertions();
+
+        const outside = Promise.withResolvers<undefined>();
+        let charges = 0;
+        const abandoned = defineWorkflow<Record<string, never>, string>({
+            handler: async (ctx) => {
+                const [, charged] = await Promise.all([
+                    ctx.step.sleep("wait", 5),
+                    (async () => {
+                        // Not a step, so nothing waits for it before the run suspends.
+                        await outside.promise;
+
+                        return ctx.step.do("charge", async () => {
+                            charges += 1;
+
+                            return "charged";
+                        });
+                    })(),
+                ]);
+
+                return charged;
+            },
+        });
+
+        const host = createNodeWorkflowHost({ store: freshStore(), workflows: { abandoned } });
+        const instance = await host.bindings.abandoned.create({});
+
+        outside.resolve(undefined);
+        await nextMacrotask();
+
+        // The suspended run's history is already stored: a charge made now would be made again on resume.
+        expect(charges).toBe(0);
+
+        elapse(15);
+        await instance.resume();
+
+        await expect(instance.status()).resolves.toMatchObject({ output: "charged", status: "complete" });
+        expect(charges).toBe(1);
+    });
+
+    it("refuses a ctx.parallel branch that sleeps, with the reason", async () => {
+        expect.hasAssertions();
+
+        const sleepy = defineWorkflow<Record<string, never>, string>({
+            handler: async (ctx) => {
+                await ctx.step.sleep("wait", "1 hour");
+
+                return "late";
+            },
+        });
+        const parent = defineWorkflow<Record<string, never>, string[]>({
+            handler: async (ctx) => ctx.parallel([branch<string>("sleepy")]),
+        });
+
+        const host = createNodeWorkflowHost({ store: freshStore(), workflows: { parent, sleepy } });
+        const instance = await host.bindings.parent.create({});
+        const status = await instance.status();
+
+        expect(status.status).toBe("errored");
+        expect(status.error?.message).toContain("ctx.parallel branches which sleep or wait are not supported on the Node host");
+        expect(status.error?.message).not.toContain("workflow suspended");
+    });
+
+    it("does not compensate for a step failure the body handles", async () => {
+        expect.hasAssertions();
+
+        let refunds = 0;
+        const tolerant = defineWorkflow<Record<string, never>, string>({
+            handler: async (ctx) => {
+                await ctx.step.do("charge", async () => "charge-1", {
+                    rollback: async () => {
+                        refunds += 1;
+                    },
+                });
+
+                try {
+                    await ctx.step.do("notify", async () => {
+                        throw new Error("mail down");
+                    });
+                } catch {
+                    return "charged, not notified";
+                }
+
+                return "unreachable";
+            },
+        });
+
+        const host = createNodeWorkflowHost({ store: freshStore(), workflows: { tolerant } });
+        const instance = await host.bindings.tolerant.create({});
+
+        await expect(instance.status()).resolves.toMatchObject({ output: "charged, not notified", status: "complete" });
+        expect(refunds).toBe(0);
+    });
+
+    it("compensates once when the body itself throws, including steps replayed from history", async () => {
+        expect.hasAssertions();
+
+        const refunds: unknown[] = [];
+        const thrown = defineWorkflow<Record<string, never>, string>({
+            handler: async (ctx) => {
+                await ctx.step.do("charge", async () => "charge-1", {
+                    rollback: async ({ output }) => {
+                        refunds.push(output);
+                    },
+                });
+                await ctx.step.sleep("wait", 5);
+
+                throw new Error("out of stock");
+            },
+        });
+
+        const host = createNodeWorkflowHost({ store: freshStore(), workflows: { thrown } });
+        const instance = await host.bindings.thrown.create({});
+
+        await expect(instance.status()).resolves.toMatchObject({ status: "waiting" });
+        expect(refunds).toStrictEqual([]);
+
+        elapse(15);
+        await instance.resume();
+
+        await expect(instance.status()).resolves.toMatchObject({ error: { message: "out of stock" }, status: "errored" });
+        expect(refunds).toStrictEqual(["charge-1"]);
+    });
+
+    it("lets a rollback handler run a step", async () => {
+        expect.hasAssertions();
+
+        let refunds = 0;
+        const refunding = defineWorkflow<Record<string, never>, string>({
+            handler: async (ctx) => {
+                await ctx.step.do("charge", async () => "charge-1", {
+                    rollback: async () => {
+                        await ctx.step.do("refund", async () => {
+                            refunds += 1;
+                        });
+                    },
+                });
+
+                throw new Error("out of stock");
+            },
+        });
+
+        const host = createNodeWorkflowHost({ store: freshStore(), workflows: { refunding } });
+        const instance = await host.bindings.refunding.create({});
+
+        await expect(instance.status()).resolves.toMatchObject({ status: "errored" });
+        expect(refunds).toBe(1);
+    });
+
+    it("does not retry a step after the instance failed and was compensated", async () => {
+        expect.hasAssertions();
+
+        const backoff = Promise.withResolvers<number>();
+        const events: string[] = [];
+        const failing = defineWorkflow<Record<string, never>>({
+            handler: async (ctx) =>
+                Promise.all([
+                    ctx.step.do(
+                        "charge",
+                        { retries: { delay: async () => backoff.promise, limit: 2 } },
+                        async () => {
+                            events.push("charge");
+
+                            throw new Error("gateway timeout");
+                        },
+                        {
+                            rollback: async ({ output }) => {
+                                events.push(`refund ${String(output)}`);
+                            },
+                        },
+                    ),
+                    ctx.step.do("reserve", async () => {
+                        throw new Error("out of stock");
+                    }),
+                ]),
+        });
+
+        const host = createNodeWorkflowHost({ store: freshStore(), workflows: { failing } });
+        const instance = await host.bindings.failing.create({});
+
+        await expect(instance.status()).resolves.toMatchObject({ error: { message: "out of stock" }, status: "errored" });
+
+        backoff.resolve(0);
+        await nextMacrotask();
+
+        expect(events).toStrictEqual(["charge", "refund undefined"]);
+    });
+
+    it("concurrent creates with one id start one run", async () => {
+        expect.hasAssertions();
+
+        let runs = 0;
+        const counted = defineWorkflow<Record<string, never>, string>({
+            handler: async (ctx) =>
+                ctx.step.do("count", async () => {
+                    runs += 1;
+
+                    return "counted";
+                }),
+        });
+
+        const host = createNodeWorkflowHost({ store: freshStore(), workflows: { counted } });
+        const [first, second, batch] = await Promise.all([
+            host.bindings.counted.create({ id: "order-1" }),
+            host.bindings.counted.create({ id: "order-1" }),
+            host.bindings.counted.createBatch({ instances: [{ id: "order-1" }] }),
+        ]);
+
+        expect(second.id).toBe(first.id);
+        // A batch refuses an id that is taken, and one being created is.
+        expect(batch.errors).toStrictEqual([expect.objectContaining({ code: 409, id: "order-1" })]);
+        expect(runs).toBe(1);
+    });
+
+    it("a failed create does not hold its id", async () => {
+        expect.hasAssertions();
+
+        const trivial = defineWorkflow<Record<string, never>, string>({
+            handler: async () => "done",
+        });
+        const store = freshStore();
+
+        vi.spyOn(store, "save").mockRejectedValueOnce(new Error("disk full"));
+
+        const host = createNodeWorkflowHost({ store, workflows: { trivial } });
+
+        await expect(host.bindings.trivial.create({ id: "order-1" })).rejects.toThrow("disk full");
+
+        const retried = await host.bindings.trivial.create({ id: "order-1" });
+
+        await expect(retried.status()).resolves.toMatchObject({ status: "complete" });
+    });
+
+    it("poll() resumes every due sleep, past one page of the engine's sweep", async () => {
+        expect.hasAssertions();
+
+        const sleeper = defineWorkflow<Record<string, never>, string>({
+            handler: async (ctx) => {
+                await ctx.step.sleep("wait", "1 minute");
+
+                return "woke";
+            },
+        });
+
+        const host = createNodeWorkflowHost({ store: freshStore(), workflows: { sleeper } });
+        const batches = await Promise.all([host.bindings.sleeper.createBatch({ count: 100 }), host.bindings.sleeper.createBatch({ count: 50 })]);
+
+        await expect(host.poll()).resolves.toBe(0);
+
+        elapse(61_000);
+
+        await expect(host.poll()).resolves.toBe(150);
+
+        const statuses = await Promise.all(batches.flatMap((batch) => batch.created).map(async (instance) => instance.status()));
+
+        expect(new Set(statuses.map((status) => status.output))).toStrictEqual(new Set(["woke"]));
+    });
+
+    it("poll() logs a run it cannot resume once and leaves it due", async () => {
+        expect.hasAssertions();
+
+        const sleeper = defineWorkflow<Record<string, never>, string>({
+            handler: async (ctx) => {
+                await ctx.step.sleep("wait", 5);
+
+                return "woke";
+            },
+        });
+        const store = freshStore();
+        const before = createNodeWorkflowHost({ store, workflows: { sleeper } });
+        const instance = await before.bindings.sleeper.create({});
+        // The next deploy no longer declares the workflow.
+        const after = createNodeWorkflowHost({ store, workflows: {} });
+        const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+        elapse(15);
+
+        await expect(after.poll()).resolves.toBe(0);
+        await expect(after.poll()).resolves.toBe(0);
+
+        const calls = logged.mock.calls.map((call) => String(call[0]));
+
+        logged.mockRestore();
+
+        expect(calls).toStrictEqual([expect.stringContaining(instance.id)]);
+        await expect(instance.status()).resolves.toMatchObject({ status: "waiting" });
     });
 });

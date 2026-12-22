@@ -15,16 +15,17 @@
  * - `step.do(name, cb)` / `step.do(name, config, cb)` → `ctx.step(name, cb)` —
  * memoized + replay-safe in the visulima engine. The engine has neither
  * per-step retries nor compensation, so both are emulated inside the one
- * `ctx.step` call the adapter makes (see {@link createStepAdapter}):
+ * `ctx.step` call the adapter makes (see {@link runActivation}):
  * `config.retries` becomes an in-callback attempt loop, and `rollback` handlers
- * are collected per activation and run in reverse declaration order when a step
- * finally fails. `config.timeout` is NOT emulated — see the same place for why.
+ * are collected per activation and run in reverse declaration order when the
+ * instance fails. `config.timeout` is NOT emulated — see the same place for why.
  * - `step.sleep(name, duration)` / `step.sleepUntil(name, ts)` → `ctx.sleep(...)`
  * with a millisecond `Duration`. Cloudflare-style duration strings
  * ("1 minute", "2 hours", …) are parsed; `sleepUntil` in the past resolves
  * immediately.
  * - `step.waitForEvent(name, { type, timeout })` → `ctx.waitForEvent(name, type,
- * { timeout })`, resolving `{ payload, type }`.
+ * { timeout })`, resolving `{ payload, type }` and rejecting with a
+ * `WorkflowTimeoutError` once `timeout` has passed.
  *
  * The runtime executes a `trigger` synchronously to completion or suspension, so
  * `create` resolves with the run already advanced as far as it can go (any
@@ -32,6 +33,9 @@
  * visulima `RunStatus` → `WorkflowInstanceStatus` (`completed` → `complete`,
  * `failed` → `errored`, `suspended`/`waiting` → `waiting`); `sendEvent` maps to
  * `signal` and rejects unless the run is waiting for exactly that event name.
+ *
+ * Nothing here owns a timer: a due `sleep` or wait timeout resumes only when
+ * `poll()` is called.
  *
  * # Known gaps (documented in `plans/234-node-host-findings.md`)
  *
@@ -50,9 +54,13 @@
  * engine's.
  * - `ctx.run` still dispatches to `/_lunora/scheduler/dispatch`, which has no
  * Node HTTP server — a workflow body that calls `ctx.run` fails at runtime.
- * - `ctx.parallel`'s join cannot interleave inside one synchronous `trigger`
- * activation (the child's signal arrives before the parent's `waitForEvent` is
- * persisted); `spawn` + direct create/get/signal flows are sound.
+ * - `ctx.parallel` joins only branches that finish inside `create()`. Nothing
+ * here signals a parent when a child finishes later, and the engine holds one
+ * pending event per run, so a branch that sleeps or waits fails the group. That
+ * branch was already created by then and keeps running.
+ * - The engine holds one pending suspension per run. When concurrent branches of
+ * one body suspend, the first suspends the run and the others are reached again
+ * on its next activation, so their sleeps start counting then.
  *
  * `store` is required rather than defaulted, because the only default available
  * is the engine's in-process `MemoryStore` and a host that silently loses every
@@ -60,6 +68,9 @@
  * `createNodeWorkflowStore` (`./node-workflow-store`) is the durable choice;
  * `new MemoryStore()` stays available for tests, as an explicit one.
  */
+
+import { AsyncLocalStorage } from "node:async_hooks";
+import { setImmediate as nextMacrotask } from "node:timers/promises";
 
 import { LunoraError } from "@lunora/errors";
 import type {
@@ -77,7 +88,15 @@ import type {
     WorkflowStepLike,
     WorkflowStepRollbackOptionsLike,
 } from "@lunora/workflow";
-import { createWorkflowRunContext, isWorkflowDefinition, resolveWorkflowParams, workflowClassName, workflowDefaultName } from "@lunora/workflow";
+import {
+    createWorkflowRunContext,
+    isBranchJoinStep,
+    isNonRetryableError,
+    isWorkflowDefinition,
+    resolveWorkflowParams,
+    workflowClassName,
+    workflowDefaultName,
+} from "@lunora/workflow";
 import type { RunContext, RunStatus, WorkflowRuntime, WorkflowStore } from "@visulima/workflow";
 import { createRuntime, defineWorkflow as defineVisulimaWorkflow } from "@visulima/workflow";
 
@@ -112,6 +131,9 @@ const batchEntriesOf = (batchOptions: WorkflowCreateBatchOptions): ReadonlyArray
               return { params: batchOptions.params };
           });
 };
+
+/** The most due runs `poll` asks the engine for at once. It keeps asking until a page is short. */
+const SWEEP_PAGE_SIZE = 100;
 
 /** Millisecond multipliers for every duration unit the parser recognises. */
 const DURATION_MS: Record<string, number> = {
@@ -198,14 +220,68 @@ const ALIAS_DEFINITION_ID = "@lunora/platform-node:alias";
 /** The store key of the reverse alias pointer a run carries back to its caller-supplied id. */
 const aliasOfKey = (runId: string): string => `@lunora/platform-node:alias-of:${runId}`;
 
-/** The per-attempt info a `step.do` callback receives. `count` is 1 because the adapter makes exactly one `ctx.step` call per name. */
-const stepContext = (name: string, attempt: number, config: WorkflowStepConfigLike): WorkflowStepContextLike => {
+/** The per-attempt info a `step.do` callback receives. */
+const stepContext = (name: string, count: number, attempt: number, config: WorkflowStepConfigLike): WorkflowStepContextLike => {
     return {
         attempt,
         config,
-        step: { count: 1, name },
+        step: { count, name },
     };
 };
+
+/** Marks an event payload this host delivered — see {@link wrapEvent}. */
+const EVENT_ENVELOPE_KEY = "@lunora/platform-node:event";
+
+/**
+ * The engine resolves a timed-out wait to a bare `undefined`, which is also what
+ * an event sent without a payload would resolve to. Every event this host sends
+ * travels in an envelope, so a bare `undefined` can only be a timeout.
+ */
+const wrapEvent = (payload: unknown): Record<string, unknown> => {
+    return { [EVENT_ENVELOPE_KEY]: true, payload };
+};
+
+/** The payload of a delivered event. One without the envelope came from `runtime.signal` directly, or from a run persisted before it existed. */
+const unwrapEvent = (delivered: unknown): unknown => {
+    if (typeof delivered === "object" && delivered !== null && (delivered as Record<string, unknown>)[EVENT_ENVELOPE_KEY] === true) {
+        return (delivered as { payload?: unknown }).payload;
+    }
+
+    return delivered;
+};
+
+/** The error a timed-out wait rejects with, under the name Cloudflare's Workflows runtime gives it. */
+const eventTimeoutError = (name: string, type: string): Error => {
+    const error = new Error(`@lunora/platform-node: step.waitForEvent("${name}") timed out waiting for event "${type}"`);
+
+    error.name = "WorkflowTimeoutError";
+
+    return error;
+};
+
+/**
+ * Whether `error` is how the engine suspends a run. Matched by name because the
+ * engine's package entry exports neither the class nor its predicate.
+ */
+const isSuspendSignal = (error: unknown): boolean => error instanceof Error && error.name === "SuspendSignal";
+
+/** Separates a repeated step name from its occurrence in an engine step id. Cloudflare refuses control characters in a step name, and so does the adapter for this one. */
+const REPEAT_SEPARATOR = "\u001F";
+
+/** Count one more use of `name` and return its 1-based occurrence. */
+const nextOccurrence = (counts: Map<string, number>, name: string): number => {
+    const occurrence = (counts.get(name) ?? 0) + 1;
+
+    counts.set(name, occurrence);
+
+    return occurrence;
+};
+
+/** What a suspended or finished activation answers a call that must not continue: nothing. */
+const never = async <T>(): Promise<T> =>
+    new Promise<T>(() => {
+        /* deliberately left pending */
+    });
 
 /** Config a `step.do` with no `config` argument runs under — one attempt, no retry. */
 const DEFAULT_STEP_CONFIG: WorkflowStepConfigLike = { retries: { limit: 1 } };
@@ -269,44 +345,28 @@ const retryWaitMs = async (
     return backoffMs(baseDelay, config.retries?.backoff, attempt);
 };
 
-/** One registered `rollback`, captured when its step settled. */
+/** One registered `rollback`. Registered when its step starts, so it covers a step that failed or never finished. */
 interface Compensation {
+    /** The latest attempt's context. */
     context: WorkflowStepContextLike;
     handler: WorkflowRollbackHandlerLike;
     name: string;
-
-    /**
-     * The step's DECLARATION position — the order its `step.do` was called in,
-     * assigned before that call awaits anything. Steps that run concurrently
-     * (`ctx.parallel`, or a hand-rolled `Promise.all` of `ctx.runStep`) settle
-     * in an order their declaration order does not predict, so recording the
-     * position is the only way to unwind by it.
-     */
-    order: number;
+    /** What the step returned, or `undefined` when it failed or had not finished — as on Cloudflare. */
     output: unknown;
 }
 
 /**
- * Run every registered compensation in reverse declaration order — the saga
- * unwind Cloudflare performs natively when a step fails.
+ * Run every registered compensation, newest step first — the saga unwind
+ * Cloudflare performs natively when an instance fails.
  *
- * Entries arrive in the order their steps SETTLED, which for concurrent steps
- * is not the order they were declared in, so the list is sorted by the recorded
- * declaration position before it is reversed. Sequential bodies are unaffected:
- * there the two orders coincide, and the failing step — declared last — still
- * compensates first.
- *
- * The list is emptied first, so a second failure (two `step.do`s raced with
- * `Promise.all`, say) cannot compensate the same steps twice.
- *
- * A handler that throws is swallowed deliberately: the step error is what the
- * run reports and what the caller acts on, and one failed compensation must not
- * mask it nor strand the compensations still queued behind it.
+ * A handler that throws is swallowed deliberately: the instance's own error is
+ * what the run reports and what the caller acts on, and one failed compensation
+ * must not mask it nor strand the compensations still queued behind it.
  */
-const compensate = async (entries: Compensation[], cause: unknown): Promise<void> => {
+const compensate = async (entries: ReadonlyArray<Compensation>, cause: unknown): Promise<void> => {
     const error = cause instanceof Error ? cause : new Error(String(cause));
 
-    for (const entry of entries.splice(0).toSorted((a, b) => b.order - a.order)) {
+    for (const entry of entries.toReversed()) {
         try {
             // eslint-disable-next-line no-await-in-loop -- compensations must unwind in order, not concurrently
             await entry.handler({ ctx: entry.context, error, output: entry.output, stepName: entry.name });
@@ -332,35 +392,39 @@ const mapStatus = (status: RunStatus): WorkflowInstanceStatus => {
 };
 
 /**
- * Adapt a visulima `RunContext` into the native `WorkflowStepLike` surface.
+ * Run one activation of a workflow body against a visulima `RunContext`,
+ * adapted into the native `WorkflowStepLike` surface.
+ *
+ * # Suspension stays out of the body
+ *
+ * The engine suspends by throwing. Let through, that throw would run the body's
+ * own `catch` and `finally` blocks as if the sleep had failed. The adapter keeps
+ * it: the call the body made never settles, and the signal goes to the engine
+ * from here. Before it does, every step still running finishes, because the
+ * engine stores the history only when the activation ends and a step that settled
+ * later would run again. If the body itself finishes meanwhile (a `Promise.race`
+ * against a sleep), that outcome wins. Once the activation has ended, an
+ * abandoned branch of the body can start nothing more.
  *
  * # Retries and rollbacks are emulated here
  *
  * The engine offers one durable primitive — `ctx.step(id, fn)`, memoized by id —
- * and neither a per-step retry config nor compensation. Both are emulated
- * inside the single `ctx.step` call each `step.do` makes:
+ * and neither a per-step retry config nor compensation.
  *
  * - Retries: `config.retries` drives an attempt loop around the callback, so
  * only the attempt that finally succeeds is memoized and `ctx.attempt` counts
  * up the way Cloudflare's does. `limit` is read as the total number of
- * attempts, which is what this host's previous `{ retries: { limit: 1 } }`
- * default already meant by it. A non-finite `limit` is rejected outright —
- * `attempt >= limit` could never end the loop. The backoff wait is an
- * in-process `setTimeout` rather than a durable sleep, so a crash mid-backoff
- * restarts the step at attempt 1 instead of resuming the countdown
- * — at-least-once either way — and it is capped at {@link MAX_TIMER_MS}.
- * - Rollbacks: each settled step with a `rollback` handler is pushed onto a
- * per-activation list along with its declaration position, and a step that
- * fails after its last attempt unwinds that list in reverse declaration order
- * (its own handler carrying `output: undefined`, since it never produced one).
- * The position is recorded because concurrent steps — `ctx.parallel`, or a
- * `Promise.all` of `ctx.runStep` — settle in an order their declaration order
- * does not predict. Replay is what makes this whole across a suspension:
- * the engine re-executes the workflow body from the top on every activation,
- * so a `step.do` whose result is memoized still re-registers its rollback
- * before a later step can fail. Compensations are plain calls, not durable
- * steps — a crash *during* the unwind leaves it half-done, and `rollbackConfig`
- * is ignored.
+ * attempts, and a `NonRetryableError` ends the loop at once. A non-finite
+ * `limit` is rejected outright — `attempt >= limit` could never end the loop.
+ * The backoff wait is an in-process `setTimeout` rather than a durable sleep, so
+ * a crash mid-backoff restarts the step at attempt 1 instead of resuming the
+ * countdown — at-least-once either way — and it is capped at {@link MAX_TIMER_MS}.
+ * - Rollbacks: they run when the body fails, not when a step does, so a step
+ * failure the body handles compensates nothing. The list is per activation; the
+ * engine re-executes the body from the top on every activation, so a `step.do`
+ * whose result is memoized registers its rollback again. Compensations are plain
+ * calls, not durable steps — a crash *during* the unwind leaves it half-done, and
+ * `rollbackConfig` is ignored.
  *
  * `config.timeout` is deliberately NOT emulated. The contract hands the callback
  * no `AbortSignal`, so the best this seam could do is reject while the work it
@@ -368,31 +432,96 @@ const mapStatus = (status: RunStatus): WorkflowInstanceStatus => {
  * completes its side effect is worse than one that takes too long. Rated
  * `unsupported` in `NODE_CAPABILITIES`'s `workflows` note for that reason.
  */
-const createStepAdapter = (context: RunContext): WorkflowStepLike => {
-    /**
-     * Rollbacks registered by steps that completed in THIS activation. Rebuilt
-     * on every replay, which is exactly what makes it complete — see above.
-     */
+const runActivation = async (context: RunContext, body: (step: WorkflowStepLike) => Promise<unknown>): Promise<unknown> => {
+    /** A step whose callback is running. `release` ends the wait for it: it settled, or it cannot settle in this activation. */
+    interface RunningStep {
+        parent: RunningStep | undefined;
+        release: () => void;
+        released: Promise<unknown>;
+    }
+
     const compensations: Compensation[] = [];
+    const engineIds = new Map<string, number>();
+    const doCounts = new Map<string, number>();
+    const running = new Set<RunningStep>();
+    const suspension = Promise.withResolvers<unknown>();
 
     /**
-     * Counts `step.do` CALLS, so a compensation records where its step was
-     * declared rather than when it happened to settle. Rebuilt on every replay
-     * alongside `compensations`, and read before the call awaits anything, so
-     * concurrent steps still take their positions in source order.
+     * What a step call was made from: a step's callback, a rollback handler, or
+     * (`undefined`) the body. One per activation rather than per module, because a
+     * callback that creates a child runs the child's activation inside itself.
      */
-    let declared = 0;
+    const caller = new AsyncLocalStorage<RunningStep | "rollback">();
 
-    return {
+    let ended = false;
+
+    /** Whether an abandoned branch is calling after the activation ended. A rollback handler may still use steps. */
+    const isAbandoned = (): boolean => ended && caller.getStore() !== "rollback";
+
+    /**
+     * The engine id for this use of `name`. The engine refuses a repeated id, so
+     * repeats carry their occurrence; the first use stays bare, which is the id
+     * stored runs already have. One count across `do`, `sleep` and `waitForEvent`,
+     * because the engine keeps their ids in one namespace.
+     */
+    const engineIdOf = (name: string): string => {
+        if (name.includes(REPEAT_SEPARATOR)) {
+            throw new LunoraError("VALIDATION_ERROR", `@lunora/platform-node: step name ${JSON.stringify(name)} contains a control character`);
+        }
+
+        const occurrence = nextOccurrence(engineIds, name);
+
+        return occurrence === 1 ? name : `${name}${REPEAT_SEPARATOR}${String(occurrence)}`;
+    };
+
+    /** Make an engine call that may suspend the run, keeping the suspension away from the body. */
+    const suspendable = async <T>(call: () => Promise<T>): Promise<T> => {
+        if (isAbandoned()) {
+            return never();
+        }
+
+        try {
+            return await call();
+        } catch (error) {
+            const from = caller.getStore();
+
+            // Nothing resumes an unwind, so a rollback handler has to see this fail rather than wait forever.
+            if (!isSuspendSignal(error) || from === "rollback") {
+                throw error;
+            }
+
+            // A callback that sleeps cannot settle in this activation, nor can the steps around it.
+            for (let step = from; step !== undefined; step = step.parent) {
+                step.release();
+            }
+
+            suspension.resolve(error);
+
+            return never();
+        }
+    };
+
+    /** Resolves once no step is running and the body has started no further one. */
+    const stepsSettled = async (): Promise<void> => {
+        do {
+            // eslint-disable-next-line no-await-in-loop -- each pass waits for the steps the previous one let the body start
+            await Promise.all([...running].map(async (step) => step.released));
+            // The body continues from a settled step in microtasks; a macrotask runs after all of them.
+            // eslint-disable-next-line no-await-in-loop -- see above
+            await nextMacrotask();
+        } while (running.size > 0);
+    };
+
+    const step: WorkflowStepLike = {
         do: async (
             name: string,
             configOrCallback: WorkflowStepConfigLike | ((context: WorkflowStepContextLike) => Promise<unknown>),
             callbackOrRollback?: ((context: WorkflowStepContextLike) => Promise<unknown>) | WorkflowStepRollbackOptionsLike,
             maybeRollback?: WorkflowStepRollbackOptionsLike,
         ) => {
-            const order = declared;
-
-            declared += 1;
+            if (isAbandoned()) {
+                return never();
+            }
 
             const hasConfig = typeof configOrCallback !== "function";
             const callback = hasConfig ? (callbackOrRollback as (context: WorkflowStepContextLike) => Promise<unknown>) : configOrCallback;
@@ -422,64 +551,89 @@ const createStepAdapter = (context: RunContext): WorkflowStepLike => {
             const limit = Math.max(1, Math.trunc(declaredLimit));
             const configuredDelay = config.retries?.delay;
             const baseDelay = configuredDelay === undefined || typeof configuredDelay === "function" ? 0 : toMs(configuredDelay);
+            const engineId = engineIdOf(name);
+            const count = nextOccurrence(doCounts, name);
 
-            // The last attempt's context, so a rollback reports the attempt the
-            // step actually ran on rather than a freshly minted 1.
-            let lastContext = stepContext(name, 1, config);
+            // Pushed before anything is awaited, so concurrent steps keep their
+            // declaration order whatever order they settle in.
+            const compensation: Compensation | undefined =
+                rollback?.rollback === undefined
+                    ? undefined
+                    : { context: stepContext(name, count, 1, config), handler: rollback.rollback, name, output: undefined };
 
-            try {
-                const output = await context.step(name, async () => {
-                    for (let attempt = 1; ; attempt += 1) {
-                        lastContext = stepContext(name, attempt, config);
+            if (compensation !== undefined) {
+                compensations.push(compensation);
+            }
 
-                        try {
-                            // eslint-disable-next-line no-await-in-loop -- attempts are sequential by definition
-                            return await callback(lastContext);
-                        } catch (error) {
-                            if (attempt >= limit) {
-                                throw error;
-                            }
+            const from = caller.getStore();
+            const { promise: released, resolve } = Promise.withResolvers<undefined>();
+            const runningStep: RunningStep = {
+                parent: from === "rollback" ? undefined : from,
+                release: () => {
+                    running.delete(runningStep);
+                    resolve(undefined);
+                },
+                released,
+            };
 
+            const attemptUntilDone = async (): Promise<unknown> => {
+                for (let attempt = 1; ; attempt += 1) {
+                    const attemptContext = stepContext(name, count, attempt, config);
+
+                    if (compensation !== undefined) {
+                        compensation.context = attemptContext;
+                    }
+
+                    try {
+                        // eslint-disable-next-line no-await-in-loop -- attempts are sequential by definition
+                        return await callback(attemptContext);
+                    } catch (error) {
+                        if (attempt >= limit || isNonRetryableError(error)) {
+                            throw error;
+                        }
+
+                        // eslint-disable-next-line no-await-in-loop -- see above
+                        const wait = await retryWaitMs(config, baseDelay, attempt, attemptContext, error);
+
+                        if (wait > 0) {
                             // eslint-disable-next-line no-await-in-loop -- see above
-                            const wait = await retryWaitMs(config, baseDelay, attempt, lastContext, error);
+                            await delay(wait);
+                        }
 
-                            if (wait > 0) {
-                                // eslint-disable-next-line no-await-in-loop -- see above
-                                await delay(wait);
-                            }
+                        // The instance failed during the backoff and has been compensated; another attempt would redo what was undone.
+                        if (isAbandoned()) {
+                            throw error;
                         }
                     }
-                });
+                }
+            };
 
-                if (rollback?.rollback !== undefined) {
-                    compensations.push({ context: lastContext, handler: rollback.rollback, name, order, output });
+            running.add(runningStep);
+
+            try {
+                const output = await context.step(engineId, async () =>
+                    // Steps a rollback handler starts keep its marker: they too run after the activation ended.
+                    from === "rollback" ? attemptUntilDone() : caller.run(runningStep, attemptUntilDone),
+                );
+
+                if (compensation !== undefined) {
+                    compensation.output = output;
                 }
 
                 return output;
-            } catch (error) {
-                if (rollback?.rollback !== undefined) {
-                    compensations.push({
-                        context: lastContext,
-                        handler: rollback.rollback,
-                        name,
-                        order,
-                        output: undefined,
-                    });
-                }
-
-                await compensate(compensations, error);
-
-                throw error;
+            } finally {
+                runningStep.release();
             }
         },
         sleep: async (name, duration) => {
             const ms = toMs(duration);
+            const engineId = engineIdOf(name);
 
             if (ms === 0) {
                 return;
             }
 
-            await context.sleep(name, ms);
+            await suspendable(async () => context.sleep(engineId, ms));
         },
         sleepUntil: async (name, timestamp) => {
             const target = typeof timestamp === "number" ? timestamp : timestamp.getTime();
@@ -490,22 +644,61 @@ const createStepAdapter = (context: RunContext): WorkflowStepLike => {
                 throw new LunoraError("VALIDATION_ERROR", `@lunora/platform-node: step.sleepUntil("${name}") needs a valid timestamp`);
             }
 
+            const engineId = engineIdOf(name);
             const ms = Math.max(0, target - Date.now());
 
             if (ms === 0) {
                 return;
             }
 
-            await context.sleep(name, ms);
+            await suspendable(async () => context.sleep(engineId, ms));
         },
         waitForEvent: (async (name, options) => {
-            const payload = await context.waitForEvent(name, options.type, {
-                timeout: options.timeout === undefined ? undefined : toMs(options.timeout),
-            });
+            if (isBranchJoinStep(name)) {
+                throw new LunoraError(
+                    "NOT_IMPLEMENTED",
+                    "@lunora/platform-node: ctx.parallel branches which sleep or wait are not supported on the Node host — start the child with ctx.spawn instead",
+                );
+            }
 
-            return { payload, type: options.type };
+            const engineId = engineIdOf(name);
+            const timeout = options.timeout === undefined ? undefined : toMs(options.timeout);
+            const delivered = await suspendable(async () => context.waitForEvent(engineId, options.type, { timeout }));
+
+            if (delivered === undefined) {
+                throw eventTimeoutError(name, options.type);
+            }
+
+            return { payload: unwrapEvent(delivered), type: options.type };
         }) as WorkflowStepLike["waitForEvent"],
     };
+
+    // Settled into a value, so a body abandoned at a suspension cannot reject unhandled later.
+    const outcome = body(step).then(
+        (output) => {
+            return { ok: true as const, output };
+        },
+        (error: unknown) => {
+            return { error, ok: false as const };
+        },
+    );
+
+    const settled =
+        (await Promise.race([outcome, suspension.promise.then(() => undefined)])) ?? (await Promise.race([outcome, stepsSettled().then(() => undefined)]));
+
+    ended = true;
+
+    if (settled === undefined) {
+        throw await suspension.promise;
+    }
+
+    if (settled.ok) {
+        return settled.output;
+    }
+
+    await caller.run("rollback", async () => compensate(compensations, settled.error));
+
+    throw settled.error;
 };
 
 /** Options for {@link createNodeWorkflowHost}. */
@@ -532,7 +725,15 @@ interface NodeWorkflowHost<Workflows extends Record<string, { isLunoraWorkflow: 
      * children through the same runtime.
      */
     readonly env: Record<string, unknown>;
-    /** The underlying visulima runtime — `sweep`/`signal` for a dev loop or tests. */
+
+    /**
+     * Resume every run whose sleep or wait timeout is due, and return how many
+     * were resumed. Nothing here runs on a timer, so without a caller a run never
+     * wakes. A run that fails records that in its own status; one that could not be
+     * resumed at all stays due for the next poll and is logged once.
+     */
+    poll: (now?: number) => Promise<number>;
+    /** The underlying visulima runtime, for tests and direct inspection. */
     readonly runtime: WorkflowRuntime;
 }
 
@@ -562,24 +763,24 @@ const createNodeWorkflowHost = <Workflows extends Record<string, { isLunoraWorkf
         defineVisulimaWorkflow({
             id,
             tags: [exportName],
-            run: async (runContext: RunContext) => {
-                const step = createStepAdapter(runContext);
-                const params = await resolveWorkflowParams({ exportName, payload: runContext.payload, schema: definition.params });
-                const context = createWorkflowRunContext({
-                    env,
-                    event: {
-                        instanceId: runContext.runId,
-                        payload: runContext.payload as Record<string, unknown>,
-                        timestamp: new Date(),
-                        workflowName: id,
-                    },
-                    exportName,
-                    params,
-                    step,
-                });
+            run: async (runContext: RunContext) =>
+                runActivation(runContext, async (step) => {
+                    const params = await resolveWorkflowParams({ exportName, payload: runContext.payload, schema: definition.params });
+                    const context = createWorkflowRunContext({
+                        env,
+                        event: {
+                            instanceId: runContext.runId,
+                            payload: runContext.payload as Record<string, unknown>,
+                            timestamp: new Date(),
+                            workflowName: id,
+                        },
+                        exportName,
+                        params,
+                        step,
+                    });
 
-                return await definition.handler(context);
-            },
+                    return await definition.handler(context);
+                }),
         }),
     );
 
@@ -698,7 +899,7 @@ const createNodeWorkflowHost = <Workflows extends Record<string, { isLunoraWorkf
                     throw new LunoraError("BAD_REQUEST", `@lunora/platform-node: workflow instance "${id}" is not waiting for event "${event.type}"`);
                 }
 
-                await runtime.signal(id, event.type, event.payload);
+                await runtime.signal(id, event.type, wrapEvent(event.payload));
             },
             subscribe: () =>
                 Promise.reject(
@@ -773,14 +974,8 @@ const createNodeWorkflowHost = <Workflows extends Record<string, { isLunoraWorkf
         return row?.definitionId === ALIAS_DEFINITION_ID ? (row.snapshot as string) : instanceId;
     };
 
-    /** Start a run, honouring a caller-supplied id by aliasing it to the minted one. */
-    const startRun = async (definitionId: string, createOptions?: { id?: string; params?: unknown }): Promise<WorkflowInstanceLike> => {
-        if (createOptions?.id === undefined) {
-            const result = await runtime.trigger(definitionId, createOptions?.params);
-
-            return instanceFor(result.runId);
-        }
-
+    /** Start the run a caller-supplied id names, aliasing the id to the minted one, or find the run it already names. */
+    const startNamedRun = async (definitionId: string, createOptions: { id: string; params?: unknown }): Promise<WorkflowInstanceLike> => {
         const existing = await store.load(createOptions.id);
 
         // A retried create with the same id is the same run, not a second one.
@@ -829,6 +1024,77 @@ const createNodeWorkflowHost = <Workflows extends Record<string, { isLunoraWorkf
         return instanceFor(result.runId);
     };
 
+    /**
+     * Creates still running, by workflow and caller-supplied id. The alias row is
+     * written only after the first activation, so until then the store cannot tell
+     * a second create that the id is taken. In-process only.
+     */
+    const creating = new Map<string, Promise<WorkflowInstanceLike>>();
+
+    const creatingKey = (definitionId: string, instanceId: string): string => JSON.stringify([definitionId, instanceId]);
+
+    /** Start a run. Concurrent creates with one id share one run. */
+    const startRun = async (definitionId: string, createOptions?: { id?: string; params?: unknown }): Promise<WorkflowInstanceLike> => {
+        const instanceId = createOptions?.id;
+
+        if (instanceId === undefined) {
+            const result = await runtime.trigger(definitionId, createOptions?.params);
+
+            return instanceFor(result.runId);
+        }
+
+        const key = creatingKey(definitionId, instanceId);
+        const inFlight = creating.get(key);
+
+        if (inFlight !== undefined) {
+            return inFlight;
+        }
+
+        const started = startNamedRun(definitionId, { id: instanceId, params: createOptions?.params }).finally(() => {
+            creating.delete(key);
+        });
+
+        creating.set(key, started);
+
+        return started;
+    };
+
+    /** Runs whose failure to resume was already logged. */
+    const reportedStuck = new Set<string>();
+
+    const poll = async (now = Date.now()): Promise<number> => {
+        const swept = new Set<string>();
+        let resumed = 0;
+
+        for (;;) {
+            // Runs that could not be resumed stay due and come back first in every page, so each page has to have room beyond them.
+            const limit = SWEEP_PAGE_SIZE + swept.size;
+            // eslint-disable-next-line no-await-in-loop -- a page is taken once the previous one's runs are no longer due
+            const page = await runtime.sweep(now, limit);
+            const fresh = page.filter((result) => !swept.has(result.runId));
+
+            for (const result of fresh) {
+                swept.add(result.runId);
+
+                // The engine reports a run it could not resume as `failed` too, but leaves its stored state suspended.
+                // eslint-disable-next-line no-await-in-loop -- one read, and only for a failure
+                const stored = result.status === "failed" ? await store.load(result.runId) : undefined;
+
+                if (stored === undefined || stored.status === "failed") {
+                    resumed += 1;
+                } else if (!reportedStuck.has(result.runId)) {
+                    reportedStuck.add(result.runId);
+                    // eslint-disable-next-line no-console -- the run stays due and its status stays `waiting`, so the log is the only record of why
+                    console.error(`[@lunora/platform-node] workflow run "${result.runId}" is due but could not be resumed`, result.error);
+                }
+            }
+
+            if (page.length < limit || fresh.length === 0) {
+                return resumed;
+            }
+        }
+    };
+
     const bindings: Record<string, WorkflowBindingLike> = {};
 
     for (const { exportName, id } of compiled) {
@@ -849,8 +1115,10 @@ const createNodeWorkflowHost = <Workflows extends Record<string, { isLunoraWorkf
 
                     // Cloudflare refuses a repeated id and an id that already names an instance, and reports each one at its
                     // index. A single create's "same id is the same run" retry does not apply inside a batch.
-                    // eslint-disable-next-line no-await-in-loop -- the alias write of one entry must be visible to the next entry's check
-                    const taken = instanceId !== undefined && (claimed.has(instanceId) || (await store.load(instanceId)) !== undefined);
+                    const taken =
+                        instanceId !== undefined &&
+                        // eslint-disable-next-line no-await-in-loop -- the alias write of one entry must be visible to the next entry's check
+                        (claimed.has(instanceId) || creating.has(creatingKey(id, instanceId)) || (await store.load(instanceId)) !== undefined);
 
                     if (instanceId !== undefined && taken) {
                         errors.push({ code: 409, id: instanceId, index, message: `workflow instance "${instanceId}" already exists in this batch or store` });
@@ -915,7 +1183,7 @@ const createNodeWorkflowHost = <Workflows extends Record<string, { isLunoraWorkf
         env[workflowClassName(exportName)] = binding;
     }
 
-    return { bindings: bindings as NodeWorkflowHost<Workflows>["bindings"], env, runtime };
+    return { bindings: bindings as NodeWorkflowHost<Workflows>["bindings"], env, poll, runtime };
 };
 
 export { createNodeWorkflowHost };
