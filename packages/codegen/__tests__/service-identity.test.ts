@@ -139,16 +139,18 @@ describe("service call identity", () => {
         });
 
         it("gives up on the identity settings when a top-level key is computed, since it could be any of them", () => {
-            expect.assertions(3);
+            expect.assertions(4);
 
             writeParser();
-            config(`    [appKey]: "billing-api",\n    incomingCalls: { dashboard: true },`);
+            config(`    [appKey]: "billing-api",\n    target: "node",\n    incomingCalls: { dashboard: true },`);
 
             const literals = readProjectConfigLiterals(workdir);
 
             expect(literals.serviceAppUnreadable).toBe(true);
             expect(literals.incomingCalls).toStrictEqual({ unreadable: true });
             expect(literals.services).toStrictEqual({ unreadable: true });
+            // Settings that cannot be the computed key are still read as written.
+            expect(literals.target).toBe("node");
         });
 
         it("refuses a serviceApp it cannot read, rather than naming the app by its wrangler name", () => {

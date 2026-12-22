@@ -196,13 +196,18 @@ describe("discovering `.global({ database })`", () => {
     });
 
     it("reads a quoted database key, and takes the last of two chained .global() calls", () => {
-        expect.assertions(2);
+        expect.assertions(3);
 
         const quoted = discover('export default defineSchema({ audit_log: defineTable({ note: v.string() }).global({ "database": "audit" }) });');
         const chained = discover('export default defineSchema({ audit_log: defineTable({ note: v.string() }).global().global({ database: "audit" }) });');
 
         expect(quoted.tables.find((entry) => entry.name === "audit_log")?.globalDatabase).toBe("audit");
+
+        const reversed = discover('export default defineSchema({ audit_log: defineTable({ note: v.string() }).global({ database: "audit" }).global() });');
+
         expect(chained.tables.find((entry) => entry.name === "audit_log")?.globalDatabase).toBe("audit");
+        // The runtime replaces the whole mode on each call, so a later bare `.global()` puts the table back in the default database.
+        expect(reversed.tables.find((entry) => entry.name === "audit_log")?.globalDatabase).toBeUndefined();
     });
 
     it("refuses an onDelete it cannot read, which would pass the cross-database check as if there were no action", () => {

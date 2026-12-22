@@ -1004,17 +1004,19 @@ const readConfigObject = (object: ObjectLiteralExpression, sourceFile: SourceFil
         .getProperties()
         .some((property) => !TsNode.isSpreadAssignment(property) && staticPropertyName(property.getNameNode()) === undefined);
 
-    if (hasUnresolvedKey) {
-        return Object.fromEntries(["incomingCalls", "serviceApp", "services"].flatMap((key) => Object.entries(SECTIONS.get(key)?.unreadable ?? {})));
-    }
-
     let literals: ProjectConfigLiterals = {};
 
     for (const property of object.getProperties()) {
         literals = { ...literals, ...readProperty(property, sourceFile) };
     }
 
-    return literals;
+    // Everything else was read as written; only the settings that decide who may call whom are given up on.
+    return hasUnresolvedKey
+        ? {
+              ...literals,
+              ...Object.fromEntries(["incomingCalls", "serviceApp", "services"].flatMap((key) => Object.entries(SECTIONS.get(key)?.unreadable ?? {}))),
+          }
+        : literals;
 };
 
 /** Everything one parse of a config file tells: the literals the readers use, and every problem `runCodegen` refuses it for. */
