@@ -11276,9 +11276,9 @@ abstract class ShardDO {
         // (an alarm or subscription re-run mints its own anchor and never registers
         // one — those must export) or a LATE span whose dispatch already tore its
         // entry down in the `finally` (a streaming AI-SDK span, a detached hook).
-        // Decide from the verdict on the anchor rather than the deleted entry: a sampled-OUT late span is dropped (previously it fell through and
-        // exported unconditionally, leaking an orphan child of a sampled-out trace),
-        // a sampled-in one still exports.
+        // Decide from the verdict on the anchor rather than the deleted entry: a
+        // sampled-OUT late span is dropped, since exporting it would leak an orphan
+        // child of a sampled-out trace, and a sampled-in one still exports.
         if (anchor.sampled === false) {
             return;
         }
