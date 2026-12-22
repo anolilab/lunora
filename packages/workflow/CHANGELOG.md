@@ -1,3 +1,7 @@
+## @lunora/workflow [1.0.0-alpha.117](https://github.com/anolilab/lunora/compare/@lunora/workflow@1.0.0-alpha.116...@lunora/workflow@1.0.0-alpha.117) (2026-12-22)
+
+- release every package
+
 ## @lunora/workflow [1.0.0-alpha.116](https://github.com/anolilab/lunora/compare/@lunora/workflow@1.0.0-alpha.115...@lunora/workflow@1.0.0-alpha.116) (2026-12-06)
 
 - fix(values)!: type a write by what a v.from schema accepts (#1862)

@@ -1,3 +1,7 @@
+## @lunora/vite [1.0.0-alpha.445](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.444...@lunora/vite@1.0.0-alpha.445) (2026-12-22)
+
+- release every package
+
 ## @lunora/vite [1.0.0-alpha.444](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.443...@lunora/vite@1.0.0-alpha.444) (2026-12-18)
 
 - fix(vite): read codegen inputs from the named config, skip it under celld (#1913)

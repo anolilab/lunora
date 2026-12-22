@@ -1,6 +1,6 @@
 {
     "name": "@lunora/react",
-    "version": "1.0.0-alpha.323",
+    "version": "1.0.0-alpha.324",
     "description": "React hooks for Lunora: useQuery, useMutation, useSubscription, and useAuth",
     "keywords": [
         "cloudflare",
@@ -71,10 +71,10 @@
         "fallow:health": "fallow health --score"
     },
     "dependencies": {
-        "@lunora/client": "^1.0.0-alpha.339",
+        "@lunora/client": "^1.0.0-alpha.342",
         "@lunora/errors": ">=1.0.0-alpha.51 <2.0.0-0",
-        "@lunora/ratelimit": "^1.0.0-alpha.202",
-        "@lunora/wire": "^1.0.0-alpha.8",
+        "@lunora/ratelimit": "^1.0.0-alpha.203",
+        "@lunora/wire": "^1.0.0-alpha.10",
         "@visulima/storage-client": "catalog:storage"
     },
     "devDependencies": {

@@ -1,6 +1,6 @@
 {
     "name": "@lunora/queue",
-    "version": "1.0.0-alpha.153",
+    "version": "1.0.0-alpha.154",
     "description": "Cloudflare Queues for Lunora: defineQueue producers + consumers, the ctx.queues surface, and the generated queue() worker handler",
     "keywords": [
         "background-jobs",
@@ -58,8 +58,8 @@
     },
     "dependencies": {
         "@lunora/errors": ">=1.0.0-alpha.51 <2.0.0-0",
-        "@lunora/platform": "^1.0.0-alpha.91",
-        "@lunora/wire": "^1.0.0-alpha.8",
+        "@lunora/platform": "^1.0.0-alpha.96",
+        "@lunora/wire": "^1.0.0-alpha.10",
         "@standard-schema/spec": "catalog:types"
     },
     "devDependencies": {

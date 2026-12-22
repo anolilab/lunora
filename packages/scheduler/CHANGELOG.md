@@ -1,3 +1,7 @@
+## @lunora/scheduler [1.0.0-alpha.182](https://github.com/anolilab/lunora/compare/@lunora/scheduler@1.0.0-alpha.181...@lunora/scheduler@1.0.0-alpha.182) (2026-12-22)
+
+- release every package
+
 ## @lunora/scheduler [1.0.0-alpha.181](https://github.com/anolilab/lunora/compare/@lunora/scheduler@1.0.0-alpha.180...@lunora/scheduler@1.0.0-alpha.181) (2026-12-16)
 
 - feat(server): add typed application events (#1898)

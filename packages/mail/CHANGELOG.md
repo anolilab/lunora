@@ -1,3 +1,7 @@
+## @lunora/mail [1.0.0-alpha.146](https://github.com/anolilab/lunora/compare/@lunora/mail@1.0.0-alpha.145...@lunora/mail@1.0.0-alpha.146) (2026-12-22)
+
+- release every package
+
 ## @lunora/mail [1.0.0-alpha.145](https://github.com/anolilab/lunora/compare/@lunora/mail@1.0.0-alpha.144...@lunora/mail@1.0.0-alpha.145) (2026-12-16)
 
 - feat(mail)!: add localized email templates (#1900)

@@ -1,3 +1,7 @@
+## @lunora/nuxt [1.0.0-alpha.308](https://github.com/anolilab/lunora/compare/@lunora/nuxt@1.0.0-alpha.307...@lunora/nuxt@1.0.0-alpha.308) (2026-12-22)
+
+- release every package
+
 ## @lunora/nuxt [1.0.0-alpha.307](https://github.com/anolilab/lunora/compare/@lunora/nuxt@1.0.0-alpha.306...@lunora/nuxt@1.0.0-alpha.307) (2026-12-17)
 
 - fix(do): run a client's mutations on a shard in the order it sent them (#1923)

@@ -1,6 +1,6 @@
 {
     "name": "@lunora/rspack",
-    "version": "1.0.0-alpha.158",
+    "version": "1.0.0-alpha.159",
     "description": "The Lunora Rspack plugin: codegen, binding provisioning, and wrangler validation for Rspack projects",
     "keywords": [
         "cloudflare",
@@ -61,8 +61,8 @@
         "test:bench": "vitest bench --run --config vitest.bench.config.ts"
     },
     "dependencies": {
-        "@lunora/codegen": "^1.0.0-alpha.469",
-        "@lunora/config": "^1.0.0-alpha.495"
+        "@lunora/codegen": "^1.0.0-alpha.495",
+        "@lunora/config": "^1.0.0-alpha.506"
     },
     "devDependencies": {
         "@codspeed/vitest-plugin": "catalog:test",

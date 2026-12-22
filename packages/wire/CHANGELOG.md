@@ -1,3 +1,7 @@
+## @lunora/wire [1.0.0-alpha.10](https://github.com/anolilab/lunora/compare/@lunora/wire@1.0.0-alpha.9...@lunora/wire@1.0.0-alpha.10) (2026-12-22)
+
+- release every package
+
 ## @lunora/wire [1.0.0-alpha.9](https://github.com/anolilab/lunora/compare/@lunora/wire@1.0.0-alpha.8...@lunora/wire@1.0.0-alpha.9) (2026-12-16)
 
 - feat(server): add typed application events (#1898)

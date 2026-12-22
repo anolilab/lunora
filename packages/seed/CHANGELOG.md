@@ -1,3 +1,7 @@
+## @lunora/seed [1.0.0-alpha.286](https://github.com/anolilab/lunora/compare/@lunora/seed@1.0.0-alpha.285...@lunora/seed@1.0.0-alpha.286) (2026-12-22)
+
+- release every package
+
 ## @lunora/seed [1.0.0-alpha.285](https://github.com/anolilab/lunora/compare/@lunora/seed@1.0.0-alpha.284...@lunora/seed@1.0.0-alpha.285) (2026-12-21)
 
 - perf: load one faker locale in seed and parallelize the studio build (#2059)

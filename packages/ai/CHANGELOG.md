@@ -1,3 +1,7 @@
+## @lunora/ai [1.0.0-alpha.169](https://github.com/anolilab/lunora/compare/@lunora/ai@1.0.0-alpha.168...@lunora/ai@1.0.0-alpha.169) (2026-12-22)
+
+- release every package
+
 ## @lunora/ai [1.0.0-alpha.168](https://github.com/anolilab/lunora/compare/@lunora/ai@1.0.0-alpha.167...@lunora/ai@1.0.0-alpha.168) (2026-12-17)
 
 - fix(bindings): stop deletes leaving vectors behind for deleted rows (#1918)

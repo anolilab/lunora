@@ -1,3 +1,7 @@
+## @lunora/do [1.0.0-alpha.341](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.340...@lunora/do@1.0.0-alpha.341) (2026-12-22)
+
+- release every package
+
 ## @lunora/do [1.0.0-alpha.340](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.339...@lunora/do@1.0.0-alpha.340) (2026-12-22)
 
 - feat(server): let a service call prove which app is calling (#2063)

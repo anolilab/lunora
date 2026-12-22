@@ -1,3 +1,7 @@
+## @lunora/mcp [1.0.0-alpha.309](https://github.com/anolilab/lunora/compare/@lunora/mcp@1.0.0-alpha.308...@lunora/mcp@1.0.0-alpha.309) (2026-12-22)
+
+- release every package
+
 ## @lunora/mcp [1.0.0-alpha.308](https://github.com/anolilab/lunora/compare/@lunora/mcp@1.0.0-alpha.307...@lunora/mcp@1.0.0-alpha.308) (2026-12-21)
 
 - refactor(mcp)!: take the tool gates as one bag in toolDefinitions (#2050)

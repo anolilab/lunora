@@ -1,3 +1,7 @@
+## @lunora/payment [1.0.0-alpha.289](https://github.com/anolilab/lunora/compare/@lunora/payment@1.0.0-alpha.288...@lunora/payment@1.0.0-alpha.289) (2026-12-22)
+
+- release every package
+
 ## @lunora/payment [1.0.0-alpha.288](https://github.com/anolilab/lunora/compare/@lunora/payment@1.0.0-alpha.287...@lunora/payment@1.0.0-alpha.288) (2026-12-16)
 
 - feat(server): add forbid() policies and nudge towards rls("required") (#1901)

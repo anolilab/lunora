@@ -1,3 +1,7 @@
+## @lunora/studio [1.0.0-alpha.411](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.410...@lunora/studio@1.0.0-alpha.411) (2026-12-22)
+
+- release every package
+
 ## @lunora/studio [1.0.0-alpha.410](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.409...@lunora/studio@1.0.0-alpha.410) (2026-12-21)
 
 - fix(alerts): cancel a timed-out send and report a delivery as one state (#2016)

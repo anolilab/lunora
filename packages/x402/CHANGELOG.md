@@ -1,3 +1,7 @@
+## @lunora/x402 [1.0.0-alpha.119](https://github.com/anolilab/lunora/compare/@lunora/x402@1.0.0-alpha.118...@lunora/x402@1.0.0-alpha.119) (2026-12-22)
+
+- release every package
+
 ## @lunora/x402 [1.0.0-alpha.118](https://github.com/anolilab/lunora/compare/@lunora/x402@1.0.0-alpha.117...@lunora/x402@1.0.0-alpha.118) (2026-12-18)
 
 - fix(auth): stop in-flight provisioning, audit and sweep promises hanging a cancelled request's isolate (#1958)

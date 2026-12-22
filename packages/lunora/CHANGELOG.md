@@ -1,3 +1,7 @@
+## lunorash [1.0.0-alpha.486](https://github.com/anolilab/lunora/compare/lunorash@1.0.0-alpha.485...lunorash@1.0.0-alpha.486) (2026-12-22)
+
+- release every package
+
 ## lunorash [1.0.0-alpha.485](https://github.com/anolilab/lunora/compare/lunorash@1.0.0-alpha.484...lunorash@1.0.0-alpha.485) (2026-12-16)
 
 - feat(og): add @lunora/og for Open Graph images in Workers (#1894)

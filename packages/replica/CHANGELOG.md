@@ -1,3 +1,7 @@
+## @lunora/replica [1.0.0-alpha.254](https://github.com/anolilab/lunora/compare/@lunora/replica@1.0.0-alpha.253...@lunora/replica@1.0.0-alpha.254) (2026-12-22)
+
+- release every package
+
 ## @lunora/replica [1.0.0-alpha.253](https://github.com/anolilab/lunora/compare/@lunora/replica@1.0.0-alpha.252...@lunora/replica@1.0.0-alpha.253) (2026-12-21)
 
 - fix(replica): refuse an export that lands after its partition was retired (#2035)

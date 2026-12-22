@@ -1,3 +1,7 @@
+## @lunora/platform-celld [1.0.0-alpha.48](https://github.com/anolilab/lunora/compare/@lunora/platform-celld@1.0.0-alpha.47...@lunora/platform-celld@1.0.0-alpha.48) (2026-12-22)
+
+- release every package
+
 ## @lunora/platform-celld [1.0.0-alpha.47](https://github.com/anolilab/lunora/compare/@lunora/platform-celld@1.0.0-alpha.46...@lunora/platform-celld@1.0.0-alpha.47) (2026-12-19)
 
 - feat(live)!: add ctx.live.revoke to end a user's open subscriptions (#1968)

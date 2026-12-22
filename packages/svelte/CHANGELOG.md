@@ -1,3 +1,7 @@
+## @lunora/svelte [1.0.0-alpha.336](https://github.com/anolilab/lunora/compare/@lunora/svelte@1.0.0-alpha.335...@lunora/svelte@1.0.0-alpha.336) (2026-12-22)
+
+- release every package
+
 ## @lunora/svelte [1.0.0-alpha.335](https://github.com/anolilab/lunora/compare/@lunora/svelte@1.0.0-alpha.334...@lunora/svelte@1.0.0-alpha.335) (2026-12-21)
 
 - perf: keep snapshot row identity and fold streamed agent text in linear time (#2057)

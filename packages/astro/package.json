@@ -1,6 +1,6 @@
 {
     "name": "@lunora/astro",
-    "version": "1.0.0-alpha.313",
+    "version": "1.0.0-alpha.314",
     "description": "Astro integration for Lunora — single-worker composition plus reactive-loader server helpers",
     "keywords": [
         "astro",
@@ -62,9 +62,9 @@
         "fallow:health": "fallow health --score"
     },
     "dependencies": {
-        "@lunora/client": "^1.0.0-alpha.286",
-        "@lunora/config": "^1.0.0-alpha.470",
-        "@lunora/runtime": "^1.0.0-alpha.294"
+        "@lunora/client": "^1.0.0-alpha.342",
+        "@lunora/config": "^1.0.0-alpha.506",
+        "@lunora/runtime": "^1.0.0-alpha.329"
     },
     "devDependencies": {
         "@types/node": "catalog:types",

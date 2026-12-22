@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.495](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.494...@lunora/codegen@1.0.0-alpha.495) (2026-12-22)
+
+- release every package
+
 ## @lunora/codegen [1.0.0-alpha.494](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.493...@lunora/codegen@1.0.0-alpha.494) (2026-12-22)
 
 - feat(server): let a global table live in a named D1 database (#2066)

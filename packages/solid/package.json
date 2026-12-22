@@ -1,6 +1,6 @@
 {
     "name": "@lunora/solid",
-    "version": "1.0.0-alpha.306",
+    "version": "1.0.0-alpha.307",
     "description": "SolidJS adapter for Lunora — live queries, optimistic mutations, and reactive loaders",
     "keywords": [
         "cloudflare",
@@ -66,10 +66,10 @@
         "fallow:health": "fallow health --score"
     },
     "dependencies": {
-        "@lunora/client": "^1.0.0-alpha.339",
+        "@lunora/client": "^1.0.0-alpha.342",
         "@lunora/errors": ">=1.0.0-alpha.51 <2.0.0-0",
-        "@lunora/ratelimit": "^1.0.0-alpha.202",
-        "@lunora/wire": "^1.0.0-alpha.8",
+        "@lunora/ratelimit": "^1.0.0-alpha.203",
+        "@lunora/wire": "^1.0.0-alpha.10",
         "@visulima/storage-client": "catalog:storage"
     },
     "devDependencies": {

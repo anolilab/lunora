@@ -1,3 +1,7 @@
+## @lunora/fingerprint [1.0.0-alpha.13](https://github.com/anolilab/lunora/compare/@lunora/fingerprint@1.0.0-alpha.12...@lunora/fingerprint@1.0.0-alpha.13) (2026-12-22)
+
+- release every package
+
 ## @lunora/fingerprint [1.0.0-alpha.12](https://github.com/anolilab/lunora/compare/@lunora/fingerprint@1.0.0-alpha.11...@lunora/fingerprint@1.0.0-alpha.12) (2026-12-05)
 
 - fix(errors)!: use TOO_MANY_REQUESTS as the only 429 code (#1847)

@@ -1,3 +1,7 @@
+## @lunora/container [1.0.0-alpha.118](https://github.com/anolilab/lunora/compare/@lunora/container@1.0.0-alpha.117...@lunora/container@1.0.0-alpha.118) (2026-12-22)
+
+- release every package
+
 ## @lunora/container [1.0.0-alpha.117](https://github.com/anolilab/lunora/compare/@lunora/container@1.0.0-alpha.116...@lunora/container@1.0.0-alpha.117) (2026-12-18)
 
 - fix(container): carry the open upstream container-proxy fixes in the bundled base (#1963)

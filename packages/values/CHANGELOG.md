@@ -1,3 +1,7 @@
+## @lunora/values [1.0.0-alpha.102](https://github.com/anolilab/lunora/compare/@lunora/values@1.0.0-alpha.101...@lunora/values@1.0.0-alpha.102) (2026-12-22)
+
+- release every package
+
 ## @lunora/values [1.0.0-alpha.101](https://github.com/anolilab/lunora/compare/@lunora/values@1.0.0-alpha.100...@lunora/values@1.0.0-alpha.101) (2026-12-20)
 
 - feat(schema): rename a table or column in place with .renamedFrom() (#1986)

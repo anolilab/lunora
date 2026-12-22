@@ -1,3 +1,8 @@
+## @lunora/server [1.0.0-alpha.321](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.320...@lunora/server@1.0.0-alpha.321) (2026-12-22)
+
+- release every package
+- fix(sql-store): keep unique constraints and concurrent starts intact on a rename (#2076)
+
 ## @lunora/server [1.0.0-alpha.320](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.319...@lunora/server@1.0.0-alpha.320) (2026-12-22)
 
 - feat(server): let a global table live in a named D1 database (#2066)

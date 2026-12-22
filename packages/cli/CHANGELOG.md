@@ -1,3 +1,7 @@
+## @lunora/cli [1.0.0-alpha.560](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.559...@lunora/cli@1.0.0-alpha.560) (2026-12-22)
+
+- release every package
+
 ## @lunora/cli [1.0.0-alpha.559](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.558...@lunora/cli@1.0.0-alpha.559) (2026-12-22)
 
 - feat(server): let a global table live in a named D1 database (#2066)

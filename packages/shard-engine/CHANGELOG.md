@@ -1,3 +1,7 @@
+## @lunora/shard-engine [1.0.0-alpha.248](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.247...@lunora/shard-engine@1.0.0-alpha.248) (2026-12-22)
+
+- release every package
+
 ## @lunora/shard-engine [1.0.0-alpha.247](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.246...@lunora/shard-engine@1.0.0-alpha.247) (2026-12-22)
 
 - feat(server): let a global table live in a named D1 database (#2066)

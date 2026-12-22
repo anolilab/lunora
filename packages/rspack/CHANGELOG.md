@@ -1,3 +1,7 @@
+## @lunora/rspack [1.0.0-alpha.159](https://github.com/anolilab/lunora/compare/@lunora/rspack@1.0.0-alpha.158...@lunora/rspack@1.0.0-alpha.159) (2026-12-22)
+
+- release every package
+
 ## @lunora/rspack [1.0.0-alpha.158](https://github.com/anolilab/lunora/compare/@lunora/rspack@1.0.0-alpha.157...@lunora/rspack@1.0.0-alpha.158) (2026-12-17)
 
 - fix(config): check the config a configPath names (#1931)

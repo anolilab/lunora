@@ -1,3 +1,7 @@
+## @lunora/angular [1.0.0-alpha.286](https://github.com/anolilab/lunora/compare/@lunora/angular@1.0.0-alpha.285...@lunora/angular@1.0.0-alpha.286) (2026-12-22)
+
+- release every package
+
 ## @lunora/angular [1.0.0-alpha.285](https://github.com/anolilab/lunora/compare/@lunora/angular@1.0.0-alpha.284...@lunora/angular@1.0.0-alpha.285) (2026-12-21)
 
 - perf: keep snapshot row identity and fold streamed agent text in linear time (#2057)

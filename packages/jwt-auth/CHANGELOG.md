@@ -1,3 +1,7 @@
+## @lunora/jwt-auth [1.0.0-alpha.16](https://github.com/anolilab/lunora/compare/@lunora/jwt-auth@1.0.0-alpha.15...@lunora/jwt-auth@1.0.0-alpha.16) (2026-12-22)
+
+- release every package
+
 ## @lunora/jwt-auth [1.0.0-alpha.15](https://github.com/anolilab/lunora/compare/@lunora/jwt-auth@1.0.0-alpha.14...@lunora/jwt-auth@1.0.0-alpha.15) (2026-11-23)
 
 - security(jwt-auth): require an audience on the generic resolver (#1635)

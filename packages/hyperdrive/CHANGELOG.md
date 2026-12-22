@@ -1,3 +1,8 @@
+## @lunora/hyperdrive [1.0.0-alpha.239](https://github.com/anolilab/lunora/compare/@lunora/hyperdrive@1.0.0-alpha.238...@lunora/hyperdrive@1.0.0-alpha.239) (2026-12-22)
+
+- release every package
+- fix(sql-store): keep unique constraints and concurrent starts intact on a rename (#2076)
+
 ## @lunora/hyperdrive [1.0.0-alpha.238](https://github.com/anolilab/lunora/compare/@lunora/hyperdrive@1.0.0-alpha.237...@lunora/hyperdrive@1.0.0-alpha.238) (2026-12-21)
 
 - fix(sql-store): decide MySQL case-only renames by the engine and re-check emptiness at drop (#2049)

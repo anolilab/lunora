@@ -1,3 +1,7 @@
+## @lunora/bindings [1.0.0-alpha.157](https://github.com/anolilab/lunora/compare/@lunora/bindings@1.0.0-alpha.156...@lunora/bindings@1.0.0-alpha.157) (2026-12-22)
+
+- release every package
+
 ## @lunora/bindings [1.0.0-alpha.156](https://github.com/anolilab/lunora/compare/@lunora/bindings@1.0.0-alpha.155...@lunora/bindings@1.0.0-alpha.156) (2026-12-18)
 
 - feat(bindings): read many KV keys in one operation with ctx.kv.getMany (#1942)

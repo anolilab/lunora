@@ -1,3 +1,7 @@
+## @lunora/agent [1.0.0-alpha.294](https://github.com/anolilab/lunora/compare/@lunora/agent@1.0.0-alpha.293...@lunora/agent@1.0.0-alpha.294) (2026-12-22)
+
+- release every package
+
 ## @lunora/agent [1.0.0-alpha.293](https://github.com/anolilab/lunora/compare/@lunora/agent@1.0.0-alpha.292...@lunora/agent@1.0.0-alpha.293) (2026-12-16)
 
 - feat(cli)!: app secrets in the gate, `doctor --strict` replaces `env doctor`, `alchemy init` (#1881)

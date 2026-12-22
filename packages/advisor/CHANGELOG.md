@@ -1,3 +1,7 @@
+## @lunora/advisor [1.0.0-alpha.310](https://github.com/anolilab/lunora/compare/@lunora/advisor@1.0.0-alpha.309...@lunora/advisor@1.0.0-alpha.310) (2026-12-22)
+
+- release every package
+
 ## @lunora/advisor [1.0.0-alpha.309](https://github.com/anolilab/lunora/compare/@lunora/advisor@1.0.0-alpha.308...@lunora/advisor@1.0.0-alpha.309) (2026-12-21)
 
 - security: stop masks, export signatures and approval prompts silently not applying (#2011)

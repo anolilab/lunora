@@ -1,6 +1,6 @@
 {
     "name": "@lunora/privacy",
-    "version": "1.0.0-alpha.61",
+    "version": "1.0.0-alpha.62",
     "description": "Reusable data-subject rights for Lunora apps: export, erasure and retention holds (GDPR Art. 15, 17, 20).",
     "keywords": [
         "data-subject-rights",
@@ -73,8 +73,8 @@
         "@c15t/translations": "catalog:consent",
         "@cantoo/pdf-lib": "catalog:privacy",
         "@lunora/errors": ">=1.0.0-alpha.51 <2.0.0-0",
-        "@lunora/server": "^1.0.0-alpha.291",
-        "@lunora/wire": "^1.0.0-alpha.7",
+        "@lunora/server": "^1.0.0-alpha.321",
+        "@lunora/wire": "^1.0.0-alpha.10",
         "fflate": "catalog:privacy",
         "valibot": "catalog:consent"
     },

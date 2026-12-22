@@ -1,3 +1,7 @@
+## @lunora/flags [1.0.0-alpha.107](https://github.com/anolilab/lunora/compare/@lunora/flags@1.0.0-alpha.106...@lunora/flags@1.0.0-alpha.107) (2026-12-22)
+
+- release every package
+
 ## @lunora/flags [1.0.0-alpha.106](https://github.com/anolilab/lunora/compare/@lunora/flags@1.0.0-alpha.105...@lunora/flags@1.0.0-alpha.106) (2026-12-06)
 
 - feat(flags): validate object flags against a schema (#1861)

@@ -1,3 +1,7 @@
+## @lunora/privacy [1.0.0-alpha.62](https://github.com/anolilab/lunora/compare/@lunora/privacy@1.0.0-alpha.61...@lunora/privacy@1.0.0-alpha.62) (2026-12-22)
+
+- release every package
+
 ## @lunora/privacy [1.0.0-alpha.61](https://github.com/anolilab/lunora/compare/@lunora/privacy@1.0.0-alpha.60...@lunora/privacy@1.0.0-alpha.61) (2026-12-19)
 
 - feat(privacy): add a c15t-compatible consent API (#1768)

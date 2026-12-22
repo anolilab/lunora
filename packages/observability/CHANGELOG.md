@@ -1,3 +1,7 @@
+## @lunora/observability [1.0.0-alpha.218](https://github.com/anolilab/lunora/compare/@lunora/observability@1.0.0-alpha.217...@lunora/observability@1.0.0-alpha.218) (2026-12-22)
+
+- release every package
+
 ## @lunora/observability [1.0.0-alpha.217](https://github.com/anolilab/lunora/compare/@lunora/observability@1.0.0-alpha.216...@lunora/observability@1.0.0-alpha.217) (2026-12-21)
 
 - perf(notify,search-core,observability): bound push retries, lazy tokenizing, one issue read per tick (#2060)

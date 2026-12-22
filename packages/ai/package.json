@@ -1,6 +1,6 @@
 {
     "name": "@lunora/ai",
-    "version": "1.0.0-alpha.168",
+    "version": "1.0.0-alpha.169",
     "description": "Workers AI helper for Lunora: provider-agnostic AI SDK access from functions, Workers AI by default",
     "keywords": [
         "ai",
@@ -73,7 +73,7 @@
         "@ai-sdk/openai": "catalog:ai",
         "@ai-sdk/provider-utils": "catalog:ai",
         "@lunora/errors": ">=1.0.0-alpha.51 <2.0.0-0",
-        "@lunora/wire": "^1.0.0-alpha.7",
+        "@lunora/wire": "^1.0.0-alpha.10",
         "ai": "catalog:ai"
     },
     "devDependencies": {

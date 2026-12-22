@@ -1,3 +1,7 @@
+## @lunora/solid [1.0.0-alpha.307](https://github.com/anolilab/lunora/compare/@lunora/solid@1.0.0-alpha.306...@lunora/solid@1.0.0-alpha.307) (2026-12-22)
+
+- release every package
+
 ## @lunora/solid [1.0.0-alpha.306](https://github.com/anolilab/lunora/compare/@lunora/solid@1.0.0-alpha.305...@lunora/solid@1.0.0-alpha.306) (2026-12-21)
 
 - perf: keep snapshot row identity and fold streamed agent text in linear time (#2057)

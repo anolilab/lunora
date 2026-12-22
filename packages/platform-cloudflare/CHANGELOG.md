@@ -1,3 +1,7 @@
+## @lunora/platform-cloudflare [1.0.0-alpha.129](https://github.com/anolilab/lunora/compare/@lunora/platform-cloudflare@1.0.0-alpha.128...@lunora/platform-cloudflare@1.0.0-alpha.129) (2026-12-22)
+
+- release every package
+
 ## @lunora/platform-cloudflare [1.0.0-alpha.128](https://github.com/anolilab/lunora/compare/@lunora/platform-cloudflare@1.0.0-alpha.127...@lunora/platform-cloudflare@1.0.0-alpha.128) (2026-12-21)
 
 - perf(platform): index sockets by tag on node, list only expired secrets in the sweep (#2056)
