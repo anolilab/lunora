@@ -102,7 +102,7 @@ describe(createAgentContext, () => {
         expect(createCalls).toHaveLength(0);
     });
 
-    it("cancels a run: terminates the instance and marks its thread cancelled", async () => {
+    it("cancels a run: terminates the instance and releases what it held", async () => {
         const { binding, terminateCalls } = fakeBinding();
         const dispatches: { args: Record<string, unknown> | undefined; path: string }[] = [];
         const dispatch = async (reference: AgentFunctionReference, args?: Record<string, unknown>): Promise<unknown> => {
@@ -117,10 +117,10 @@ describe(createAgentContext, () => {
         await agents["support"]!.cancel("run-7");
 
         expect(terminateCalls).toStrictEqual(["run-7"]);
-        expect(dispatches).toStrictEqual([{ args: { instanceId: "run-7", status: "cancelled" }, path: "agents:agentPatchThread" }]);
+        expect(dispatches).toStrictEqual([{ args: { instanceId: "run-7" }, path: "agents:agentReleaseRun" }]);
     });
 
-    it("retries a failed thread-status patch so the cancelled run stops listing its approval", async () => {
+    it("retries a failed release so the cancelled run stops listing its approval", async () => {
         const { binding } = fakeBinding();
         let attempts = 0;
         const dispatch = async (): Promise<unknown> => {
@@ -140,9 +140,9 @@ describe(createAgentContext, () => {
         expect(attempts).toBe(3);
     });
 
-    it("still resolves cancel when the thread-status patch fails (the run is already terminated)", async () => {
+    it("still resolves cancel when the release keeps failing (the run is already terminated)", async () => {
         const { binding, terminateCalls } = fakeBinding();
-        // The status patch fails, but terminate() already succeeded — the run is
+        // The release fails, but terminate() already succeeded — the run is
         // gone, so cancel() must not surface the bookkeeping failure.
         const dispatch = async (): Promise<unknown> => {
             throw new Error("dispatch unavailable");

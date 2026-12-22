@@ -47,7 +47,7 @@ export const support = defineAgent({
 
 Declaring an agent is enough: codegen auto-registers the runtime functions the
 durable loop persists through (`agents:agentAppendMessage`, `agents:agentEnsureThread`,
-`agents:agentPatchThread`, `agents:agentResolveApproval`) plus the public thread
+`agents:agentPatchThread`, `agents:agentReleaseRun`, `agents:agentResolveApproval`) plus the public thread
 queries (`agents:agentMessages`, `agents:agentThread`, `agents:agentApprovalGrants`)
 and the approval-grant revoke (`agents:agentRevokeApprovalGrant`), and wires the typed
 `ctx.agents.<name>` producer.
@@ -102,7 +102,7 @@ persisted history each turn.
 | Method               | Does                                                                                                   |
 | -------------------- | ------------------------------------------------------------------------------------------------------ |
 | `run(params)`        | Start (or continue) a run; returns `{ id }` (the Workflow instance id).                                |
-| `cancel(id)`         | Terminate the in-flight instance and mark the thread `"cancelled"`.                                    |
+| `cancel(id)`         | Terminate the instance and mark the thread `"cancelled"`, or hand it to the next queued run.           |
 | `status(id)`         | Read the instance's current status.                                                                    |
 | `sendEvent(id, evt)` | Deliver an event to a hibernated run (the primitive that human-in-the-loop (HITL) approvals build on). |
 
@@ -243,7 +243,9 @@ a concurrent run.
 
 Cancel from the server with `ctx.agents.<name>.cancel(instanceId)`, or from the
 client through the framework hooks (below). `cancel()` terminates the in-flight
-instance and moves the thread to `"cancelled"`.
+instance and moves the thread to `"cancelled"`. When another run is queued, the
+thread goes to that run instead, and cancelling a run that is itself still queued
+only removes it from the queue.
 
 ## Human-in-the-loop approvals
 

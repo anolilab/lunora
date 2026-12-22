@@ -3,12 +3,14 @@ import type { SecretValueHost } from "@lunora/platform";
 import { SecretValueTooLargeError } from "@lunora/platform";
 import type { DatabaseWriter, SchemaExtension, TableDefinition } from "@lunora/server";
 import { defineSchemaExtension, defineTable, initLunora } from "@lunora/server";
+import type { Infer } from "@lunora/values";
 import { v } from "@lunora/values";
 
 import type { AgentRegisteredFunction } from "./component-shared";
 import { ABANDONED_APPROVAL_MS, AGENT_EXTENSION_KEY, AGENT_SECRET_TTL_MS, asInternal, definedColumns, SECRET_WAIT_GRACE_MS } from "./component-shared";
 import { episodeTables, episodicComponent } from "./episodic-component";
 import { graphComponent, graphTables } from "./graph-component";
+import type { RunRelease } from "./run-release";
 import type { EnsureThreadOutcome } from "./types";
 
 /** Bare table names — auto-prefixed with the extension key at merge time. */
@@ -274,9 +276,11 @@ const agentExtension: SchemaExtension<
             .externallyManaged()
             .index("byKey", ["key"], { unique: true })
             .index("byAgent", ["agent"])
-            // Targets a thread by the workflow instance that owns it — the
-            // lookup `cancel` uses to mark the right thread cancelled.
+            // Target a thread by the workflow instance that owns it, or by the
+            // one that last completed on it — how `agentReleaseRun` finds the
+            // thread of a run it knows only by id, before and after a handoff.
             .index("byInstance", ["instanceId"])
+            .index("byCompletedInstance", ["completedInstanceId"])
             // Drives the approvals inbox (`agentPendingApprovals`): the owner
             // leads so the owner gate applies BEFORE the limit cap, and
             // `updatedAt` gives newest-first order without a sort.
@@ -310,6 +314,8 @@ const agentExtension: SchemaExtension<
             // Idempotent enqueue: a replay of a still-parked run's bootstrap
             // finds its own row instead of taking a second slot.
             .index("byThreadInstance", ["threadKey", "instanceId"], { unique: true })
+            // The slot of a cancelled run, which is known only by its id.
+            .index("byInstance", ["instanceId"])
             // See the threads table for why the agent tables are `.public()`.
             .public(),
 
@@ -764,6 +770,122 @@ const liveOwnerContendedBy = (existing: Record<string, unknown>, instanceId: str
     return now - updatedAt > staleAfter ? undefined : priorInstanceId;
 };
 
+/** Pair a handoff's successor with the thread it now owns, for a caller that knows no thread key. */
+const releaseOf = (thread: Record<string, unknown>, dequeued: string | undefined): RunRelease => {
+    if (dequeued === undefined) {
+        return {};
+    }
+
+    return { dequeued, key: thread["key"] as string };
+};
+
+/**
+ * The run `instanceId` already handed this thread to, while that run has yet to
+ * start.
+ *
+ * The handoff moved `instanceId` to the successor and left the completion marker
+ * naming the finished run. The successor's wake is the one effect that could still
+ * be outstanding: the handoff and the wake are separate trips, and a caller whose
+ * reply was lost never made the second one. Re-reporting the successor lets a
+ * replay send it, and dequeues nobody, because the queue was already advanced
+ * atomically by the commit being re-applied.
+ *
+ * Reading the successor off the thread's CURRENT owner is exact while the marker
+ * stands: any writer that took ownership since retires it (see
+ * `completedInstanceId`).
+ */
+const unstartedSuccessorOf = (thread: Record<string, unknown>, instanceId: string): string | undefined => {
+    const owner = thread["instanceId"];
+
+    return thread["completedInstanceId"] === instanceId && owner !== instanceId && thread["status"] === "running" && typeof owner === "string"
+        ? owner
+        : undefined;
+};
+
+/**
+ * Hand the thread to the head of its queue and return that run's instance id, or
+ * change nothing and return `undefined` when nobody is parked.
+ *
+ * Ownership transfers here, before the waking event is sent: the dequeued run is
+ * already the owner when it resumes, so it can append on the shared seq counter
+ * the moment it wakes.
+ *
+ * The completion marker is written in the SAME mutation as the transfer, which is
+ * what makes the pair survive an activation boundary: the wake is a second trip,
+ * and a run whose first trip committed but whose reply was lost replays with every
+ * in-memory flag reset. The marker is how the mutations and `agentEnsureThread`
+ * recognise that replay for what it is.
+ */
+const handToNextRun = async (
+    database: QueueDatabase,
+    thread: Record<string, unknown>,
+    finished: { error?: string; instanceId?: string; usage?: Infer<typeof USAGE_VALIDATOR> },
+    now: number,
+): Promise<string | undefined> => {
+    // `byThread` is `(threadKey, position)`, so an index read is already
+    // position-ascending — its first row is the FIFO next.
+    const next = await database
+        .query(RUN_QUEUE_TABLE)
+        .withIndex("byThread", (q) => q.eq("threadKey", thread["key"]))
+        .first();
+
+    if (!next) {
+        return undefined;
+    }
+
+    const nextInstanceId = next["instanceId"] as string;
+
+    await database.delete(RUN_QUEUE_TABLE, next["_id"] as never);
+    // The finishing run's `error` is CARRIED, not cleared: a run that failed with
+    // another queued behind it would otherwise vanish without trace — the thread
+    // goes straight from one run to the next and nothing records that the first
+    // one failed. The incoming run clears it through its own bootstrap.
+    await database.patch(THREADS_TABLE, thread["_id"] as never, {
+        instanceId: nextInstanceId,
+        status: "running",
+        updatedAt: now,
+        ...definedColumns({ completedInstanceId: finished.instanceId, error: finished.error, usage: finished.usage }),
+    });
+
+    return nextInstanceId;
+};
+
+/**
+ * End the run that owns `thread`: hand it to the next parked run and return that
+ * run's instance id, or write the terminal status when nobody is waiting.
+ *
+ * Owning the thread is not the same as still running on it. The terminal write
+ * leaves `instanceId` naming this run, so a writer that marks the thread live
+ * again WITHOUT taking ownership — `agentEnsureThread` dispatched with no
+ * `instanceId`, which is what the voice turn and the inbound paths do — leaves a
+ * finished run reading as the owner of a thread someone else is holding. Anything
+ * parked since then is waiting for that holder, not for this run: waking it would
+ * put two writers on the shared `seq` counter, the one thing the queue exists to
+ * prevent. Re-applying the terminal status is still right (it is absolute, and the
+ * re-dispatch of a completion whose reply was lost has to converge), so only the
+ * DEQUEUE is withheld — the holder's own release hands the thread on.
+ */
+const endOwnedRun = async (
+    database: QueueDatabase,
+    thread: Record<string, unknown>,
+    run: { error?: string; instanceId: string; status: "cancelled" | "error" | "idle"; usage?: Infer<typeof USAGE_VALIDATOR> },
+    now: number,
+): Promise<string | undefined> => {
+    const alreadyCompleted = thread["completedInstanceId"] === run.instanceId;
+    const dequeued = alreadyCompleted ? undefined : await handToNextRun(database, thread, run, now);
+
+    if (dequeued === undefined) {
+        await database.patch(THREADS_TABLE, thread["_id"] as never, {
+            completedInstanceId: run.instanceId,
+            status: run.status,
+            updatedAt: now,
+            ...definedColumns({ error: run.error, usage: run.usage }),
+        });
+    }
+
+    return dequeued;
+};
+
 /**
  * `AgentComponent` is part of the experimental `@lunora/agent` API and may change without a major version bump.
  * @experimental
@@ -788,6 +910,7 @@ export interface AgentComponent {
         agentOpenSecretRequest: AgentRegisteredFunction;
         agentPatchThread: AgentRegisteredFunction;
         agentPendingApprovals: AgentRegisteredFunction;
+        agentReleaseRun: AgentRegisteredFunction;
         agentResolveApproval: AgentRegisteredFunction;
         agentRevokeApprovalGrant: AgentRegisteredFunction;
         agentRun: AgentRegisteredFunction;
@@ -1028,10 +1151,7 @@ export const agentComponent = (): AgentComponent => {
             // When set, the whole patch applies only while this run still owns the
             // thread (`instanceId`), so a replaced run's late write is a no-op.
             ifInstanceId: v.optional(v.string()),
-            // Target by thread key (the loop) OR by workflow instance id (cancel,
-            // which only knows the instance it terminated). Exactly one is set.
-            instanceId: v.optional(v.string()),
-            key: v.optional(v.string()),
+            key: v.string(),
             status: v.optional(v.union(v.literal("idle"), v.literal("running"), v.literal("error"), v.literal("cancelled"), v.literal("awaiting_input"))),
             summary: v.optional(v.string()),
             summaryConfig: v.optional(v.string()),
@@ -1041,20 +1161,10 @@ export const agentComponent = (): AgentComponent => {
             usage: v.optional(USAGE_VALIDATOR),
         })
         .mutation(async ({ args, ctx: context }): Promise<void> => {
-            const { instanceId, key } = args;
-            let thread: Record<string, unknown> | null | undefined;
-
-            if (key !== undefined) {
-                thread = await context.db
-                    .query(THREADS_TABLE)
-                    .withIndex("byKey", (q) => q.eq("key", key))
-                    .first();
-            } else if (instanceId !== undefined) {
-                thread = await context.db
-                    .query(THREADS_TABLE)
-                    .withIndex("byInstance", (q) => q.eq("instanceId", instanceId))
-                    .first();
-            }
+            const thread = await context.db
+                .query(THREADS_TABLE)
+                .withIndex("byKey", (q) => q.eq("key", args.key))
+                .first();
 
             if (!thread || (args.ifInstanceId !== undefined && thread["instanceId"] !== args.ifInstanceId)) {
                 return;
@@ -1153,113 +1263,82 @@ export const agentComponent = (): AgentComponent => {
             usage: v.optional(USAGE_VALIDATOR),
         })
         .mutation(async ({ args, ctx: context }): Promise<{ dequeued?: string }> => {
-            const now = Date.now();
             const thread = await context.db
                 .query(THREADS_TABLE)
                 .withIndex("byKey", (q) => q.eq("key", args.key))
                 .first();
 
-            if (thread?.["instanceId"] !== args.instanceId) {
-                // Not the owner because this run ALREADY handed the thread on:
-                // the handoff moved `instanceId` to the successor and left the
-                // marker naming this run. Its wake is the one effect that could
-                // still be outstanding — the handoff and the wake are separate
-                // trips, and a completion whose reply was lost never made the
-                // second one. Re-report the successor so the replay can, and
-                // dequeue nobody: the queue was already advanced, atomically,
-                // by the commit this call is re-applying.
-                //
-                // The successor is read as the thread's CURRENT owner, which is
-                // exact while the marker stands — any writer that took ownership
-                // since retires it (see `completedInstanceId`), so a stale
-                // pointer cannot be reported here.
-                if (thread?.["completedInstanceId"] === args.instanceId && thread["status"] === "running" && typeof thread["instanceId"] === "string") {
-                    return { dequeued: thread["instanceId"] };
-                }
+            if (thread?.["instanceId"] === args.instanceId) {
+                const dequeued = await endOwnedRun(context.db, thread, args, Date.now());
 
-                // Otherwise: a replay of a completion that ended the thread, or
-                // a run that ended while still PARKED — its wait timed out, or
-                // it threw before its turn came. The parked case must still
-                // release the slot it holds, or an abandoned run occupies a
-                // queue position forever and the depth cap eventually refuses
-                // every new start on this thread.
-                const parked = await context.db
-                    .query(RUN_QUEUE_TABLE)
-                    .withIndex("byThreadInstance", (q) => q.eq("threadKey", args.key).eq("instanceId", args.instanceId))
-                    .first();
-
-                if (parked) {
-                    await context.db.delete(RUN_QUEUE_TABLE, parked["_id"] as never);
-                }
-
-                return {};
+                return dequeued === undefined ? {} : { dequeued };
             }
 
-            // Owning the thread is not the same as still running on it. The
-            // no-queue branch below leaves `instanceId` naming this run, so a
-            // writer that marks the thread live again WITHOUT taking ownership —
-            // `agentEnsureThread` dispatched with no `instanceId`, which is what
-            // the voice turn and the inbound paths do — leaves a finished run
-            // reading as the owner of a thread someone else is holding. Anything
-            // parked since then is waiting for that holder, not for this run:
-            // waking it would put two writers on the shared `seq` counter, the one
-            // thing the queue exists to prevent. Re-applying the terminal status
-            // is still right (it is absolute, and the re-dispatch of a completion
-            // whose reply was lost has to converge), so only the DEQUEUE is
-            // withheld — the holder's own completion hands the thread on.
-            const alreadyCompleted = thread["completedInstanceId"] === args.instanceId;
-            // `byThread` is `(threadKey, position)`, so an index read is already
-            // position-ascending — the head of this list is the FIFO next.
-            const queued = alreadyCompleted
-                ? []
-                : await context.db
-                      .query(RUN_QUEUE_TABLE)
-                      .withIndex("byThread", (q) => q.eq("threadKey", args.key))
-                      .collect();
-            const next = queued[0];
+            const successor = thread ? unstartedSuccessorOf(thread, args.instanceId) : undefined;
 
-            if (!next) {
-                await context.db.patch(THREADS_TABLE, thread["_id"] as never, {
-                    completedInstanceId: args.instanceId,
-                    status: args.status,
-                    updatedAt: now,
-                    ...(args.error === undefined ? {} : { error: args.error }),
-                    ...(args.usage === undefined ? {} : { usage: args.usage }),
-                });
-
-                return {};
+            if (successor !== undefined) {
+                return { dequeued: successor };
             }
 
-            const nextInstanceId = next["instanceId"] as string;
+            // Otherwise: a replay of a completion that ended the thread, or
+            // a run that ended while still PARKED — its wait timed out, or
+            // it threw before its turn came. The parked case must still
+            // release the slot it holds, or an abandoned run occupies a
+            // queue position forever and the depth cap eventually refuses
+            // every new start on this thread.
+            const parked = await context.db
+                .query(RUN_QUEUE_TABLE)
+                .withIndex("byThreadInstance", (q) => q.eq("threadKey", args.key).eq("instanceId", args.instanceId))
+                .first();
 
-            await context.db.delete(RUN_QUEUE_TABLE, next["_id"] as never);
-            // Ownership transfers here, before the waking event is sent: the
-            // dequeued run is already the owner when it resumes, so it can append
-            // on the shared seq counter the moment it wakes.
-            //
-            // The completion marker is written in the SAME mutation as the
-            // transfer, which is what makes the pair survive an activation
-            // boundary: the wake is a second trip, and a run whose first trip
-            // committed but whose reply was lost replays with every in-memory
-            // flag reset. The marker is how both this mutation and
-            // `agentEnsureThread` recognise that replay for what it is.
-            //
-            // The finishing run's `error` is CARRIED, not cleared: a run that
-            // failed with another queued behind it would otherwise vanish without
-            // trace — the thread goes straight from one run to the next and
-            // nothing records that the first one failed. The incoming run clears
-            // it through its own bootstrap.
-            await context.db.patch(THREADS_TABLE, thread["_id"] as never, {
-                completedInstanceId: args.instanceId,
-                instanceId: nextInstanceId,
-                status: "running",
-                updatedAt: now,
-                ...(args.error === undefined ? {} : { error: args.error }),
-                ...(args.usage === undefined ? {} : { usage: args.usage }),
-            });
+            if (parked) {
+                await context.db.delete(RUN_QUEUE_TABLE, parked["_id"] as never);
+            }
 
-            return { dequeued: nextInstanceId };
+            return {};
         });
+
+    /**
+     * Release whatever a TERMINATED run still holds, addressed by instance id
+     * because the terminating caller (`cancel`, a sub-agent timeout) knows
+     * nothing else: the thread if it owned one, its queue slot if it was parked.
+     * A terminated workflow never runs its own completion, so nothing else would.
+     *
+     * Idempotent like `agentCompleteRun`, and a repeated call re-reports a
+     * successor that has not started, so a caller whose reply was lost can still
+     * send the wake by calling again.
+     */
+    const agentReleaseRun = mutation.input({ instanceId: v.string() }).mutation(async ({ args, ctx: context }): Promise<RunRelease> => {
+        const { instanceId } = args;
+        const owned = await context.db
+            .query(THREADS_TABLE)
+            .withIndex("byInstance", (q) => q.eq("instanceId", instanceId))
+            .first();
+
+        if (owned) {
+            return releaseOf(owned, await endOwnedRun(context.db, owned, { instanceId, status: "cancelled" }, Date.now()));
+        }
+
+        const handedOn = await context.db
+            .query(THREADS_TABLE)
+            .withIndex("byCompletedInstance", (q) => q.eq("completedInstanceId", instanceId))
+            .first();
+
+        if (handedOn) {
+            return releaseOf(handedOn, unstartedSuccessorOf(handedOn, instanceId));
+        }
+
+        const parked = await context.db
+            .query(RUN_QUEUE_TABLE)
+            .withIndex("byInstance", (q) => q.eq("instanceId", instanceId))
+            .first();
+
+        if (parked) {
+            await context.db.delete(RUN_QUEUE_TABLE, parked["_id"] as never);
+        }
+
+        return {};
+    });
 
     /**
      * Replace the thread's synced state (the `ctx.setState` target). INTERNAL —
@@ -2148,6 +2227,7 @@ export const agentComponent = (): AgentComponent => {
             agentDeleteMessage: asInternal(agentDeleteMessage),
             agentPatchThread: asInternal(agentPatchThread),
             agentPendingApprovals,
+            agentReleaseRun: asInternal(agentReleaseRun),
             agentResolveApproval,
             agentRevokeApprovalGrant,
             agentRun,

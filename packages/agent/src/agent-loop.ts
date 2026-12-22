@@ -15,6 +15,7 @@ import { buildModelMessages } from "./model-messages";
 import { agentClassName } from "./naming";
 import { toFunctionReference } from "./paths";
 import isPositiveInteger from "./positive-integer";
+import { dequeueEventType, sendDequeueWake } from "./run-release";
 import { secretLabelOf, SecretUnavailableError } from "./secret-request-tool";
 import { flushTelemetry, traceToolExecution } from "./telemetry/tool-execution";
 import { capToolOutputText } from "./tool-output";
@@ -1490,18 +1491,13 @@ const terminatePriorInstance = async (
 const DEQUEUE_TIMEOUT = "12 hours";
 
 /**
- * Hibernate until this run is handed the thread it queued for.
- *
- * The match `type` is scoped to `(threadKey, instanceId)` for the same reason
- * the HITL approval scopes to a tool-call id: native CF Workflows matches a
- * waiter by `type`, so a shared type would let one parked run's wake resolve a
- * different one. A workflow replay memoizes the resolved wait, so a resumed run
- * does not park twice.
+ * Hibernate until this run is handed the thread it queued for. A workflow replay
+ * memoizes the resolved wait, so a resumed run does not park twice.
  */
 const awaitDequeue = async (step: AgentStepLike, threadKey: string, instanceId: string): Promise<void> => {
     await step.waitForEvent<{ threadKey: string }>(`dequeue:${instanceId}`, {
         timeout: DEQUEUE_TIMEOUT,
-        type: `agent-dequeue:${threadKey}:${instanceId}`,
+        type: dequeueEventType(threadKey, instanceId),
     });
 };
 
@@ -1525,13 +1521,9 @@ const wakeDequeuedRun = async (
         return;
     }
 
-    const get = binding.get.bind(binding);
-
     try {
         await deps.step.do(`dequeue-wake:${dequeuedInstanceId}`, async (): Promise<string> => {
-            const instance = await get(dequeuedInstanceId);
-
-            await instance.sendEvent({ payload: { threadKey }, type: `agent-dequeue:${threadKey}:${dequeuedInstanceId}` });
+            await sendDequeueWake(binding, threadKey, dequeuedInstanceId);
 
             return dequeuedInstanceId;
         });
