@@ -61,11 +61,9 @@
               "env":
                   "LUNORA_MYSQL_TESTS": "1"
               "run": |
+                  # A process substitution drops the script's exit code; it has already annotated why.
                   mapfile -t suites < <(node scripts/check-mysql-suites.js list)
-                  if [ "${#suites[@]}" -eq 0 ]; then
-                    echo "::error::The MySQL suite list is empty."
-                    exit 1
-                  fi
+                  [ "${#suites[@]}" -gt 0 ] || exit 1
                   pnpm --filter "@lunora/hyperdrive" run test "${suites[@]}" \
                       --reporter=default --reporter=json --outputFile.json=test-results/mysql.json
 
