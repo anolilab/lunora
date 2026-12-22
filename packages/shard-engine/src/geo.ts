@@ -228,8 +228,11 @@ export const haversineMeters = (a: GeoPoint, b: GeoPoint): number => {
  * past the diagonal neighbour's east-west edge while still `width · cos(lat) ≥
  * radius`. Using `cos(φ) ≤ cos(lat)` only ever picks an equal-or-coarser precision
  * (a wider candidate set) — it never narrows the covering.
+ *
+ * `undefined` when even a one-character cell fails a constraint: no longer prefix
+ * can pass either, so no 3×3 covers the circle.
  */
-const precisionForRadius = (radiusMeters: number, lat: number): number => {
+const precisionForRadius = (radiusMeters: number, lat: number): number | undefined => {
     const cosLat = Math.max(Math.cos(polewardLatitude(lat, radiusMeters) * DEG_TO_RAD), MIN_LATITUDE_COSINE);
 
     for (let length = CELL_WIDTH_METERS.length - 1; length >= 1; length -= 1) {
@@ -241,7 +244,7 @@ const precisionForRadius = (radiusMeters: number, lat: number): number => {
         }
     }
 
-    return 1;
+    return undefined;
 };
 
 // Adjacency tables for geohash neighbour computation (Niemeyer's algorithm).
@@ -287,12 +290,13 @@ const adjacent = (hash: string, direction: Direction): string => {
 /**
  * A COMPLETE polar-band covering: every longitude sector of every latitude band the
  * query circle touches, at `min(precision, {@link POLE_CAP_MAX_PRECISION})`. Used
- * only inside the pole caps, where longitude convergence lets the circle wrap past a
- * 3×3 neighbourhood east-west. Because it enumerates ALL longitudes for the touched
- * latitude bands, and every in-radius point lies within `radiusDegrees` of the
- * centre latitude (great-circle arc ≥ latitude delta), the band is exhaustive — no
- * in-radius row can hash outside it. Cell count is bounded by the precision cap (≤ 32
- * prefixes over all legitimate near-pole queries).
+ * where a 3×3 neighbourhood cannot span the circle: inside the pole caps, and for a
+ * circle that outgrows a one-character cell, which longitude convergence brings on
+ * at ever smaller radii towards a pole. Because it enumerates ALL longitudes for the
+ * touched latitude bands, and every in-radius point lies within `radiusDegrees` of
+ * the centre latitude (great-circle arc ≥ latitude delta), the band is exhaustive —
+ * no in-radius row can hash outside it. Cell count is bounded by the precision cap (≤ 32
+ * prefixes: the whole globe at one character, or one band at two).
  */
 const poleCapCovering = (center: GeoPoint, radiusMeters: number, precision: number): string[] => {
     const bandPrecision = Math.min(precision, POLE_CAP_MAX_PRECISION);
@@ -331,23 +335,26 @@ const poleCapCovering = (center: GeoPoint, radiusMeters: number, precision: numb
  * east-west width, so the 3×3 neighbourhood covers the circle. When the query
  * circle's poleward extent reaches the {@link LAT_CAP_DEGREES pole-cap latitude} —
  * where the {@link MIN_LATITUDE_COSINE} clamp would let the circle out-reach the 3×3
- * east-west — the result is instead a complete {@link poleCapCovering polar band}.
- * These are the geohash prefixes to range-scan for a proximity query. Deduplicated
- * (near a pole neighbours can collapse).
+ * east-west — or no cell is large enough for the circle, the result is instead a
+ * complete {@link poleCapCovering polar band}. These are the geohash prefixes to
+ * range-scan for a proximity query. Deduplicated (near a pole neighbours can collapse).
  *
  * `maxPrecision` is the length of the stored hashes ({@link geoIndexPrecision}); no
- * returned prefix is longer. Capping only widens the cells, so the 3×3 still covers
- * the circle, and the polar band is complete at any precision.
+ * returned prefix is longer. Capping can only shorten the prefix, and both cell
+ * dimensions grow with every character dropped, so a cell that passed the covering
+ * constraints still passes them; the polar band is complete at any precision.
  */
 export const coveringGeohashes = (center: GeoPoint, radiusMeters: number, maxPrecision: number): string[] => {
     const radius = Math.max(radiusMeters, 1);
-    const precision = Math.min(precisionForRadius(radius, center.lat), clampPrecision(maxPrecision));
+    const covering = precisionForRadius(radius, center.lat);
+    const precision = Math.min(covering ?? 1, clampPrecision(maxPrecision));
     const latPoleward = polewardLatitude(center.lat, radius);
 
     // Once the circle's poleward extent reaches the cap latitude the clamped
     // east-west width test is unsafe for a 3×3 (this is exactly where cos(φ) would
-    // fall below MIN_LATITUDE_COSINE), so return a complete polar band instead.
-    if (latPoleward >= LAT_CAP_DEGREES) {
+    // fall below MIN_LATITUDE_COSINE), and where no cell passes there is no 3×3 to
+    // use, so return a complete polar band instead.
+    if (covering === undefined || latPoleward >= LAT_CAP_DEGREES) {
         return poleCapCovering(center, radius, precision);
     }
 

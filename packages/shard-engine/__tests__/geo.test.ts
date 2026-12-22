@@ -31,18 +31,24 @@ const seededRandom = (seed: number): (() => number) => {
     };
 };
 
-/** `count` points scattered by bearing and distance out to 1.5× `radiusMeters`, over a pole or the antimeridian where the circle reaches it. */
+/** The point `meters` from `center` on `bearing` (radians), over a pole or the antimeridian where the path reaches it. */
+const pointAt = (center: { lat: number; lng: number }, meters: number, bearing: number): { lat: number; lng: number } => {
+    const arc = meters / 6_371_008.8;
+    const lat1 = center.lat * DEG_TO_RAD;
+    const sinLat = Math.sin(lat1) * Math.cos(arc) + Math.cos(lat1) * Math.sin(arc) * Math.cos(bearing);
+    const lat2 = Math.asin(Math.max(-1, Math.min(1, sinLat)));
+    const deltaLng = Math.atan2(Math.sin(bearing) * Math.sin(arc) * Math.cos(lat1), Math.cos(arc) - Math.sin(lat1) * sinLat);
+    const rawLng = center.lng + deltaLng / DEG_TO_RAD;
+
+    return { lat: lat2 / DEG_TO_RAD, lng: ((((rawLng + 180) % 360) + 360) % 360) - 180 };
+};
+
+/** `count` points scattered by bearing and distance out to 1.5× `radiusMeters`. */
 const scatterAround = (center: { lat: number; lng: number }, radiusMeters: number, count: number, random: () => number): { lat: number; lng: number }[] =>
     Array.from({ length: count }, () => {
         const bearing = random() * 2 * Math.PI;
-        const arc = (random() * 1.5 * radiusMeters) / 6_371_008.8;
-        const lat1 = center.lat * DEG_TO_RAD;
-        const sinLat = Math.sin(lat1) * Math.cos(arc) + Math.cos(lat1) * Math.sin(arc) * Math.cos(bearing);
-        const lat2 = Math.asin(Math.max(-1, Math.min(1, sinLat)));
-        const deltaLng = Math.atan2(Math.sin(bearing) * Math.sin(arc) * Math.cos(lat1), Math.cos(arc) - Math.sin(lat1) * sinLat);
-        const rawLng = center.lng + deltaLng / DEG_TO_RAD;
 
-        return { lat: lat2 / DEG_TO_RAD, lng: ((((rawLng + 180) % 360) + 360) % 360) - 180 };
+        return pointAt(center, random() * 1.5 * radiusMeters, bearing);
     });
 
 /**
@@ -317,6 +323,7 @@ describe("geo helpers", () => {
             { lat: 40.758, lng: -73.9855 },
             { lat: 60, lng: 179.999 }, // antimeridian, from the west
             { lat: -18, lng: -179.999 }, // antimeridian, from the east
+            { lat: 87.62, lng: 0.01 }, // at 200 km, short of the pole cap yet wider than any 3×3 reaches
             { lat: 88, lng: 12 }, // the wider radii reach the pole cap, the narrow ones do not
             { lat: 89.5, lng: 0 },
             { lat: -89.99, lng: 179.6 },
@@ -325,13 +332,13 @@ describe("geo helpers", () => {
         const precisions = Array.from({ length: 12 }, (_, i) => i + 1);
 
         it.each(precisions)("finds every point a brute-force haversine finds, at stored precision %i", (precision) => {
-            expect.assertions(70);
+            expect.assertions(80);
 
             const random = seededRandom(precision);
 
             for (const center of centers) {
                 for (const radius of radii) {
-                    const inRadius = scatterAround(center, radius, 150, random).filter((point) => haversineMeters(center, point) <= radius);
+                    const inRadius = scatterAround(center, radius, 600, random).filter((point) => haversineMeters(center, point) <= radius);
                     const prefixes = coveringGeohashes(center, radius, precision);
                     const found = inRadius.filter((point) => {
                         const stored = encodeGeohash(point, precision);
@@ -343,6 +350,53 @@ describe("geo helpers", () => {
                     expect(found).toStrictEqual(inRadius);
                 }
             }
+        });
+
+        it.each(precisions)("misses nothing from latitude 80 to either pole and keeps the prefix count bounded, at stored precision %i", (precision) => {
+            expect.assertions(2);
+
+            const random = seededRandom(precision);
+            const missed: { center: { lat: number; lng: number }; radius: number }[] = [];
+            let mostPrefixes = 0;
+
+            const latitudes = Array.from({ length: 41 }, (_, i) => 80 + i / 4).flatMap((lat) => [lat, -lat]);
+
+            for (const lat of latitudes) {
+                // Just east of a precision-1 cell edge, where a 3×3 has the least reach to the west.
+                const center = { lat, lng: 0.01 };
+
+                // The last two span a sixth of the globe and all of it, for the prefix bound.
+                for (const radius of [...radii, 6_000_000, 20_100_000]) {
+                    const prefixes = new Set(coveringGeohashes(center, radius, precision));
+                    const length = [...prefixes][0]?.length ?? 0;
+
+                    mostPrefixes = Math.max(mostPrefixes, prefixes.size);
+
+                    // A 3×3 falls short at the circle's east-west extremes, so walk the rim as well.
+                    const rim = Array.from({ length: 180 }, (_, i) => pointAt(center, radius * 0.999, i * 2 * DEG_TO_RAD));
+
+                    for (const point of [...rim, ...scatterAround(center, radius, 60, random)]) {
+                        if (haversineMeters(center, point) <= radius && !prefixes.has(encodeGeohash(point, precision).slice(0, length))) {
+                            missed.push({ center, radius });
+                        }
+                    }
+                }
+            }
+
+            expect(missed).toStrictEqual([]);
+            expect(mostPrefixes).toBeLessThanOrEqual(32);
+        });
+
+        it("covers a circle wider than any 3×3 away from the poles, still within the prefix bound", () => {
+            expect.assertions(2);
+
+            const center = { lat: 0, lng: 0.01 };
+            const radius = 6_000_000;
+            const prefixes = coveringGeohashes(center, radius, 9);
+            const rim = Array.from({ length: 180 }, (_, i) => pointAt(center, radius * 0.999, i * 2 * DEG_TO_RAD));
+
+            expect(rim.filter((point) => !prefixes.includes(encodeGeohash(point, 1)))).toStrictEqual([]);
+            expect(prefixes.length).toBeLessThanOrEqual(32);
         });
 
         it.each(precisions)("finds every point of a small bounding box, at stored precision %i", (precision) => {
