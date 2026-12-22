@@ -2750,7 +2750,9 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
                     }),
                 );
             } else {
-                const op2 = op === "min" ? "MIN" : "MAX";
+                // The two-argument `MIN`/`MAX` is SQLite's own; Postgres and MySQL spell it `LEAST`/`GREATEST`.
+                const [least, greatest] = dialect.name === "sqlite" ? ["MIN", "MAX"] : ["LEAST", "GREATEST"];
+                const extremeFunction = op === "min" ? least : greatest;
 
                 adding.push(
                     upsertSql({
@@ -2759,7 +2761,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
                         set: (excluded, current) => {
                             return {
                                 __count__: sql`${current("__count__")} + 1`,
-                                __value__: sql`${sql.raw(op2)}(COALESCE(${current("__value__")}, ${excluded("__value__")}), ${excluded("__value__")})`,
+                                __value__: sql`${sql.raw(extremeFunction)}(COALESCE(${current("__value__")}, ${excluded("__value__")}), ${excluded("__value__")})`,
                             };
                         },
                         table: aggTable,

@@ -1195,6 +1195,41 @@ describe("createSqlCtxDb — cross-dialect SQL rendering", () => {
         expect(enumerated).toMatch(engine === "mysql" ? /as `key`/iu : /as "key"/iu);
     });
 
+    it.each([
+        ["postgres", "max", "GREATEST"],
+        ["postgres", "min", "LEAST"],
+        ["mysql", "max", "GREATEST"],
+        ["mysql", "min", "LEAST"],
+        ["sqlite", "max", "MAX"],
+        ["sqlite", "min", "MIN"],
+    ] as const)("merges a %s %s aggregate with the engine's own two-argument function", async (engine, op, expected) => {
+        expect.assertions(1);
+
+        const { exec, statements } = recordingExec([{ __key__: "[]", count: 1, value: 5 }]);
+        const writer = createSqlCtxDb({
+            clock: () => 1,
+            dialect: makeSqliteDialect(engine),
+            exec,
+            schema: {
+                tables: {
+                    scores: {
+                        aggregateIndexes: [{ field: "score", name: "extreme", on: "scores", op }],
+                        indexes: [],
+                        shape: { score: col("number") },
+                        shardMode: { kind: "global" },
+                    },
+                },
+            } as never,
+        });
+
+        await writer.insert("scores", { score: 9 });
+
+        const upsert = statements.find((statement) => /^insert into .*__agg_extreme.* on (?:conflict|duplicate key)/iu.test(statement));
+
+        // Only SQLite has a scalar MIN/MAX; Postgres and MySQL reject the statement.
+        expect(upsert).toContain(`= ${expected}(COALESCE(`);
+    });
+
     it("leaves a notNull ordered column's ORDER BY bare on Postgres", async () => {
         expect.assertions(2);
 
