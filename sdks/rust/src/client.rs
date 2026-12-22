@@ -1138,9 +1138,7 @@ impl Client {
             // What the subscriber displays is that identity's rows: blank it until the new identity's
             // snapshot arrives (still-pending optimistic layers fold onto nothing).
             entry.state.server_base = WireValue::Null;
-            let displayed = fold(&entry.state.server_base, &entry.state.layers);
-
-            entry.publish(displayed);
+            entry.state.last_value = fold(&entry.state.server_base, &entry.state.layers);
         }
 
         // A poke half-received under the previous session must not land on the
@@ -1153,7 +1151,16 @@ impl Client {
             shape.order.clear();
             shape.checkpoint = None;
             shape.epoch = None;
+        }
 
+        // Every piece of state is evicted before any subscriber runs.
+        for entry in self.subscriptions.values() {
+            if let Some(handler) = &entry.on_data {
+                handler(&entry.state.last_value);
+            }
+        }
+
+        for shape in self.shapes.values() {
             if let Some(handler) = &shape.on_rows {
                 handler(&[]);
             }

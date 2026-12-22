@@ -265,7 +265,9 @@ class LunoraClient {
     // A replay of the previous identity that fails resumes from nothing: its query is rebuilt cold.
     _pacedResends.updateAll((_, paced) => (frame: paced.frame, wasPoisoned: false));
 
-    for (final entry in _subscriptions.values) {
+    final entries = List<_Subscription>.of(_subscriptions.values);
+
+    for (final entry in entries) {
       // A cached base belongs to the previous identity; a row change must not merge into it.
       entry
         ..cursor = null
@@ -274,13 +276,20 @@ class LunoraClient {
         ..pendingRun = null
         ..hasServerBase = false
         ..serverBase = null;
-
-      // What the subscriber displays is that identity's rows: blank it until the new identity's snapshot
-      // arrives (still-pending optimistic layers fold onto nothing).
-      notifyTarget(entry, foldOptimistic(null, entry.layers));
     }
 
     _shapeRegistry.evictSession();
+
+    // Every piece of state is evicted before any subscriber runs, and one subscriber that throws does not
+    // stop the others being told. What a subscriber displays is that identity's rows: blank it until the
+    // new identity's snapshot arrives (still-pending optimistic layers fold onto nothing).
+    for (final entry in entries) {
+      try {
+        notifyTarget(entry, foldOptimistic(null, entry.layers));
+      } on Object {
+        continue;
+      }
+    }
   }
 
   /// Identifies this client to the server's idempotency bookkeeping — see
