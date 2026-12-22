@@ -15,6 +15,8 @@ const actionLimiter = (ctx: ActionCtx) => makeRateLimiter(ctx);
 const mutationLimiter = (ctx: MutationCtx) => makeRateLimiter(ctx);
 const byCaller = { key: (ctx: { ip?: string }): string => ctx.ip ?? "anon" };
 
+const LIST_LIMIT = 200;
+
 interface AnnouncementDocument {
     _id: Id<"announcements">;
     body: string;
@@ -67,11 +69,10 @@ export const announce = mutation
     .mutation(async ({ args: { body, title }, ctx }): Promise<Id<"announcements">> => ctx.db.insert("announcements", { body, sentAt: Date.now(), title }));
 
 /** List announcements, newest first. Subscribers receive deltas as `announce` writes. */
-export const listAnnouncements = query.query(async ({ ctx }): Promise<AnnouncementDocument[]> => {
-    const rows = await ctx.db.query("announcements").withIndex("by_sent").collect();
-
-    return rows.toSorted((a, b) => b.sentAt - a.sentAt);
-});
+export const listAnnouncements = query.query(async ({ ctx }): Promise<AnnouncementDocument[]> =>
+    // Capped: a live query re-reads its whole result on every write to the table.
+    ctx.db.query("announcements").withIndex("by_sent").order("desc").take(LIST_LIMIT),
+);
 
 /**
  * Fan a push out to every registered device. Sends are external I/O, so they
