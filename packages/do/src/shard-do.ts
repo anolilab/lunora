@@ -4327,8 +4327,8 @@ abstract class ShardDO {
             // eslint-disable-next-line no-await-in-loop -- sequential by design: hooks share the DO's single-threaded write snapshot deterministically, and a throwing hook must not skip the rest
             await this.withSensitiveScope(functionPath, hookArgs, async (sensitive) => {
                 try {
-                    await this.withRequestIdentity(info.userId, info.identity, info.ip, () =>
-                        this.withSystemDispatch(() => this.handleRpc(functionPath, hookArgs, undefined, undefined, undefined, sensitive)),
+                    await this.withGuestScope({ ...info, system: true }, () =>
+                        this.handleRpc(functionPath, hookArgs, undefined, undefined, undefined, sensitive),
                     );
                 } catch (error: unknown) {
                     // Written while the scope is still open: it holds the values the hook's validator admitted.
@@ -4451,9 +4451,8 @@ abstract class ShardDO {
      * the internal-visibility gate). There is genuinely no caller here — the
      * instance was constructed because the runtime needed it, not because a user
      * asked — so `ctx.auth` is anonymous and RLS does not apply (a cron tick, by
-     * contrast, runs RLS-guarded). `withRequestIdentity` is deliberately NOT used: inheriting
-     * whatever identity happens to be on the instance would run a rebuild as an
-     * arbitrary user.
+     * contrast, runs RLS-guarded). Inheriting whatever identity happens to be on
+     * the instance would run a rebuild as an arbitrary user.
      *
      * Sequential, and a throw is contained per hook: one hook that cannot rebuild
      * its slice must not skip the others, and none of them may fail the dispatch
@@ -4466,7 +4465,7 @@ abstract class ShardDO {
             try {
                 // eslint-disable-next-line no-await-in-loop -- sequential by design: a later hook may depend on state an earlier one rebuilt, and a throwing hook must not skip the rest
                 await this.withSensitiveScope(functionPath, event, (sensitive) =>
-                    this.withSystemDispatch(() => this.handleRpc(functionPath, event, undefined, undefined, undefined, sensitive)),
+                    this.withGuestScope({ system: true }, () => this.handleRpc(functionPath, event, undefined, undefined, undefined, sensitive)),
                 );
             } catch (error: unknown) {
                 this.recordShardInitError(functionPath, error);
@@ -11370,29 +11369,6 @@ abstract class ShardDO {
     }
 
     /**
-     * Run `fn` with the trusted-system flag set (restored afterwards), so an
-     * internal function dispatched through `handleRpc` is permitted. Mirrors the
-     * header-driven flag the worker's authorized path sets, without forging a
-     * header. The single toggle primitive for lifecycle-hook dispatch.
-     */
-    private async withSystemDispatch<R>(run: () => Promise<R> | R): Promise<R> {
-        const previous = this.currentRequestSystem;
-        // A lifecycle hook is not the service call a parked sibling dispatch may be serving, and `svc:<app>` would
-        // otherwise name its replay namespace in place of `system:`.
-        const previousCaller = this.currentRequestCaller;
-
-        this.currentRequestSystem = true;
-        this.currentRequestCaller = undefined;
-
-        try {
-            return await run();
-        } finally {
-            this.currentRequestSystem = previous;
-            this.currentRequestCaller = previousCaller;
-        }
-    }
-
-    /**
      * Emit a one-shot console warning when the `__root__` DO's SQLite file
      * crosses {@link ROOT_DO_SIZE_WARN_BYTES} (1 GiB = 10% of the per-DO
      * ceiling). We deliberately avoid throwing — apps should keep working;
@@ -13438,7 +13414,7 @@ abstract class ShardDO {
      * the forge can't leak into a later request. The target path is validated to
      * be a non-admin function, so it can't be used to re-enter the admin plane.
      * And the dispatch runs under the admin plane's own request scope
-     * ({@link ShardDO.withAdminRequestScope}) — the identity is the only thing
+     * ({@link ShardDO.withGuestScope}) — the identity is the only thing
      * forged here, never the system flag or the mutation-replay fields, which
      * would otherwise be whatever a concurrent `/rpc` happened to leave behind.
      *
@@ -13453,10 +13429,10 @@ abstract class ShardDO {
         // No IP, deliberately. The admin branch of `fetch` answers before
         // `beginDispatch`, so `x-lunora-client-ip` is never read on this path and
         // `currentRequestIp` holds either nothing or a concurrently-parked
-        // `/rpc`'s address — the admin request scope clears it for exactly that
+        // `/rpc`'s address — the guest scope clears it for exactly that
         // reason. The identity is forged here; an IP would be borrowed.
         const result = await this.withSensitiveScope(parsed.functionPath, parsed.args, (sensitive) =>
-            this.withRequestIdentity(parsed.userId, parsed.identity, undefined, () =>
+            this.withGuestScope({ identity: parsed.identity, userId: parsed.userId }, () =>
                 this.handleRpc(parsed.functionPath, parsed.args, undefined, undefined, undefined, sensitive),
             ),
         ).catch(async (error: unknown) => {
@@ -13787,60 +13763,55 @@ abstract class ShardDO {
     }
 
     /**
-     * Run the admin plane's `run()` under its OWN per-request scope, restoring
+     * Run a dispatch that did not arrive as its own `/rpc` (an admin call, a socket's hook, route or room handler, a
+     * whisper authorizer, a shard-init hook) under its OWN per-request scope: `caller` and nothing else, restoring
      * whatever was there on the way out.
      *
-     * The admin branch of `fetch` returns before `beginDispatch`, so every field
-     * that call would have stamped is left holding the last `/rpc`'s values. Two
-     * of them are load-bearing. `currentRequestSystem` is the flag the generated
-     * `handleRpc` gates `internal` functions on (`registered.visibility ===
-     * "internal" && !this.isSystemDispatch()`), and `runAs` dispatches straight
-     * through that gate — so an `x-lunora-system: 1` request that is parked on an
-     * await while an admin call arrives lends it the system bit. The replay fields
-     * (`currentRequestMutationId` / `currentRequestClientId` / `currentMutatorClass`)
-     * are the other: `commitMutationBookkeeping` reads them off `this`, so a
-     * mutation dispatched through `runAs` could commit a dedup row and advance a
-     * client watermark under the parked request's identity.
+     * None of these go through `beginDispatch`, so every field that call would have stamped still holds the values of
+     * whichever `/rpc` is parked on an await. Three groups are load-bearing. `currentRequestSystem` is the flag the
+     * generated `handleRpc` gates `internal` functions on, and a parked `x-lunora-system: 1` request would lend it to
+     * `runAs`. The replay fields (`currentRequestMutationId` / `currentRequestClientId` / `currentMutatorClass` and
+     * `mutationBookkeeping`) are read off `this` by `commitMutationBookkeeping`, so a mutation run here would store
+     * ITS result under the parked request's replay key: that request then skips its own row, and its retry either runs
+     * again or is answered with a hook's result. `currentRequestIdentity` is the claims object RLS grants roles from.
      *
-     * `currentRequestIdentity` is the third, and the sharpest: it is the claims
-     * object RLS grants roles from, so a `runAs` dispatch that inherited a parked
-     * `/rpc`'s claims would evaluate row policies as that caller's role and tenant.
+     * The rest (address, origin, D1 bookmark, `traceparent`) is cleared for the same reason: what the caller does not
+     * supply it genuinely does not have, and `undefined` is the honest answer.
      *
-     * `currentRequestIp` and `currentRequestTraceparent` are the remainder, and
-     * are cleared rather than carried for the same reason: the admin plane
-     * genuinely has neither to offer (nothing on this branch reads either header),
-     * so leaving them alone would let a `runAs` dispatch run — and log, and
-     * rate-limit — under a parked `/rpc`'s address, and file its container spans
-     * under that request's trace. `undefined` is the honest answer for both.
+     * The generated `buildCtx` reads the fields synchronously when it constructs the ctx, and a transaction re-pins
+     * the scope it was opened under, so the dispatched function observes `caller` even when a sibling interleaves
+     * later. A path that read a field back after its own await would observe the sibling's.
      *
-     * Restoring rather than clearing on exit is deliberate: an admin call is a
-     * guest on a thread another dispatch may own, and clearing would take that
-     * dispatch's scope with it. (The `/rpc` tail re-pins its own scope after every
-     * await regardless — see `captureRequestScope`'s call site.)
+     * Restoring rather than clearing on exit is deliberate: this is a guest on a thread another dispatch may own, and
+     * clearing would take that dispatch's scope with it. (The `/rpc` tail re-pins its own scope after every await
+     * regardless; see `captureRequestScope`'s call site. A concurrent `/rpc` whose ctx is built inside this window
+     * still reads `caller` as its own. Closing that means threading the whole caller context into `handleRpc`.)
      *
-     * The gate is the admin bearer token either way, which already permits
-     * `runSql`/`writeRow`/`clearTable`; this closes a gate that does not hold, not
-     * a path past the trust boundary.
+     * Subscriptions deliberately do NOT use this: they thread an explicit {@link SubscriptionIdentity} into
+     * `executeSubscription` by value, which is the pattern to reach for when a new deferred caller appears.
      */
-    private async withAdminRequestScope<R>(run: () => Promise<R>): Promise<R> {
+    private async withGuestScope<R>(
+        caller: { identity?: Record<string, unknown>; ip?: string; system?: boolean; userId?: string },
+        run: () => Promise<R> | R,
+    ): Promise<R> {
         const previousScope = this.captureRequestScope();
         const previousBookkeeping = this.mutationBookkeeping;
 
         this.currentRequestBookmark = undefined;
         this.currentResponseBookmark = undefined;
-        this.currentRequestUserId = undefined;
-        this.currentRequestIdentity = undefined;
+        this.currentRequestUserId = caller.userId;
+        this.currentRequestIdentity = caller.identity;
         this.currentRequestCaller = undefined;
         this.currentRequestClientId = undefined;
         this.currentRequestClientSeq = undefined;
         this.currentRequestBaselineSeq = undefined;
-        this.currentRequestIp = undefined;
+        this.currentRequestIp = caller.ip;
         this.currentRequestOrigin = undefined;
         this.currentRequestMutationId = undefined;
         this.currentMutatorClass = undefined;
         this.mutationBookkeeping = undefined;
         this.currentRequestSampleErrors = undefined;
-        this.currentRequestSystem = false;
+        this.currentRequestSystem = caller.system ?? false;
         this.currentRequestTraceparent = undefined;
 
         try {
@@ -13848,74 +13819,6 @@ abstract class ShardDO {
         } finally {
             this.restoreRequestScope(previousScope);
             this.mutationBookkeeping = previousBookkeeping;
-        }
-    }
-
-    /**
-     * Run `run()` with the per-request identity pinned to (`userId`, `identity`),
-     * then restore the prior values in a `finally` (even if `run()` throws), so the
-     * forced identity can never leak into a later dispatch on this DO instance. The
-     * generated `buildCtx` reads identity via `getCurrentUserId`/`getCurrentIdentity`,
-     * so pinning the fields around the call makes the dispatched function observe the
-     * chosen identity without threading it through the generated signature.
-     *
-     * Two callers, and they do NOT share a safety argument.
-     *
-     * {@link handleRunAs} (pins a forged user — the dev "Run as identity" tool)
-     * runs synchronously on the request thread with no intervening concurrent
-     * dispatch, so the shared field is uncontended for its whole window.
-     *
-     * {@link dispatchLifecycle} runs from `webSocketClose` (a hibernation close
-     * handler that carries no request of its own) and from the `connect`
-     * envelope — exactly the deferred/interleaved contexts where a concurrent
-     * `/rpc` CAN interleave. What keeps it correct today is downstream, not here:
-     * the generated `buildCtx` reads `getCurrentUserId`/`getCurrentIdentity`
-     * synchronously when it constructs the ctx, and the `/rpc` tail re-pins the
-     * request scope after its own await. A hook path that read the field back
-     * after an await would observe the other dispatch's identity, and the
-     * `finally` here would then restore values captured before that interleaving.
-     *
-     * `ip` is scoped here on the same terms as `userId`/`identity`, and inherits
-     * the same accepted limitation rather than a new one: for the width of a
-     * lifecycle hook the shared field holds the SOCKET's address, so a concurrent
-     * `/rpc` whose `buildCtx` runs inside that window reads it as its own. Stated
-     * rather than closed, because closing it is not an `ip` change — it means
-     * threading the whole caller context into `handleRpc` so the hook's ctx never
-     * touches the shared fields at all, which is a signature change across
-     * codegen and moves all three fields at once. The `/rpc` tail re-pins its own
-     * scope (`ip` and the claims included, since {@link RequestScope} carries
-     * both) after every await, so the exposure is bounded by that window and does
-     * not survive it.
-     *
-     * Subscriptions deliberately do NOT use this primitive at all: they thread an
-     * explicit {@link SubscriptionIdentity} into `executeSubscription` by value,
-     * which is the pattern to reach for when a new deferred caller appears — and
-     * the pattern to convert lifecycle dispatch to, when someone does.
-     */
-    private async withRequestIdentity<R>(
-        userId: string | undefined,
-        identity: Record<string, unknown> | undefined,
-        ip: string | undefined,
-        run: () => Promise<R> | R,
-    ): Promise<R> {
-        const previousUserId = this.currentRequestUserId;
-        const previousIdentity = this.currentRequestIdentity;
-        const previousIp = this.currentRequestIp;
-        // The hook runs for a socket's user, never for a service call a parked sibling dispatch may be serving.
-        const previousCaller = this.currentRequestCaller;
-
-        this.currentRequestUserId = userId;
-        this.currentRequestIdentity = identity;
-        this.currentRequestIp = ip;
-        this.currentRequestCaller = undefined;
-
-        try {
-            return await run();
-        } finally {
-            this.currentRequestUserId = previousUserId;
-            this.currentRequestIdentity = previousIdentity;
-            this.currentRequestIp = previousIp;
-            this.currentRequestCaller = previousCaller;
         }
     }
 
@@ -18227,9 +18130,9 @@ abstract class ShardDO {
         // registered function, and carry their own bearer-token gate. Run under
         // their own request scope: this branch returns before `beginDispatch`, so
         // without it the admin plane inherits whatever a concurrent `/rpc` left on
-        // `this`. See {@link ShardDO.withAdminRequestScope}.
+        // `this`. See {@link ShardDO.withGuestScope}.
         if (payload.functionPath.startsWith(ADMIN_FUNCTION_PREFIX)) {
-            return this.withAdminRequestScope(async () => await this.handleAdminRpc(request, payload.functionPath, payload.args ?? {}));
+            return this.withGuestScope({}, async () => await this.handleAdminRpc(request, payload.functionPath, payload.args ?? {}));
         }
 
         // Paid (`.x402`) backstop. The paywall itself lives at the origin worker,
@@ -20650,8 +20553,8 @@ abstract class ShardDO {
             // eslint-disable-next-line no-await-in-loop -- sequential AND: the first denial stops the rest, and one authorizer's read may depend on the shard's single-threaded snapshot
             const verdict = await this.withSensitiveScope(functionPath, authorizerArgs, async (sensitive) => {
                 try {
-                    return await this.withRequestIdentity(info.userId, info.identity, info.ip, () =>
-                        this.withSystemDispatch(() => this.handleRpc(functionPath, authorizerArgs, undefined, undefined, undefined, sensitive)),
+                    return await this.withGuestScope({ ...info, system: true }, () =>
+                        this.handleRpc(functionPath, authorizerArgs, undefined, undefined, undefined, sensitive),
                     );
                 } catch (error: unknown) {
                     // Unlike a lifecycle hook — whose failure is logged and otherwise
@@ -21134,9 +21037,7 @@ abstract class ShardDO {
 
             const scope = sensitive;
 
-            await this.withRequestIdentity(info.userId, info.identity, info.ip, () =>
-                this.withSystemDispatch(() => this.handleRpc(route.functionPath, args, undefined, undefined, undefined, scope)),
-            );
+            await this.withGuestScope({ ...info, system: true }, () => this.handleRpc(route.functionPath, args, undefined, undefined, undefined, scope));
         } catch (error: unknown) {
             // A failure after the handler's writes committed (a deferred step that would not run) leaves those
             // writes durable, so the frames announcing them are still owed, as for a room. Only a failure before
@@ -21493,9 +21394,7 @@ abstract class ShardDO {
         // handler threw is masked only by the scope the handler admitted it into.
         const admitted = await this.withSensitiveScope(functionPath, args, async (sensitive) => {
             try {
-                await this.withRequestIdentity(info.userId, info.identity, info.ip, () =>
-                    this.withSystemDispatch(() => this.handleRpc(functionPath, args, undefined, undefined, undefined, sensitive)),
-                );
+                await this.withGuestScope({ ...info, system: true }, () => this.handleRpc(functionPath, args, undefined, undefined, undefined, sensitive));
 
                 return true;
             } catch (error: unknown) {

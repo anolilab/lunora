@@ -50,10 +50,7 @@ class CallerShard extends ShardDO {
     /** What a hook dispatched right now would read as its caller, and what the in-flight request keeps afterwards. */
     public async callerInside(scope: "identity" | "system"): Promise<{ after: string | undefined; inside: string | undefined }> {
         const read = (): string | undefined => this.getCurrentCaller()?.app;
-        const inside =
-            scope === "system"
-                ? await this["withSystemDispatch"](async () => read())
-                : await this["withRequestIdentity"]("socket-user", undefined, undefined, async () => read());
+        const inside = await this["withGuestScope"](scope === "system" ? { system: true } : { userId: "socket-user" }, async () => read());
 
         return { after: read(), inside };
     }
