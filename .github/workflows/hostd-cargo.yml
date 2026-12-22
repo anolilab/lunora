@@ -63,12 +63,12 @@
                 "working-directory": "apps/hostd"
         "steps":
             - "name": "Harden Runner"
-              "uses": "step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43" # v2.22.3
+              "uses": "step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c" # v2.24.1
               "with":
                   "egress-policy": "audit"
 
             - "name": "Git checkout"
-              "uses": "anolilab/workflows/step/checkout-with-retry@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
+              "uses": "anolilab/workflows/step/checkout-with-retry@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
 
             # apps/hostd/rust-toolchain.toml pins the same channel and components.
             - "name": "Install Rust stable toolchain"
@@ -79,7 +79,7 @@
 
             - "name": "Restore Cargo cache"
               "id": "cargo-cache"
-              "uses": "actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae" # v5.0.5
+              "uses": "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9" # v6.1.0
               "with":
                   "path": |
                       ~/.cargo/registry
@@ -102,7 +102,7 @@
 
             - "name": "Save Cargo cache"
               "if": "github.event_name == 'push' && steps.cargo-cache.outputs.cache-hit != 'true'"
-              "uses": "actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae" # v5.0.5
+              "uses": "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9" # v6.1.0
               "with":
                   "path": |
                       ~/.cargo/registry
@@ -119,12 +119,12 @@
             "contents": "read" # for checkout
         "steps":
             - "name": "Harden Runner"
-              "uses": "step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43" # v2.22.3
+              "uses": "step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c" # v2.24.1
               "with":
                   "egress-policy": "audit"
 
             - "name": "Git checkout"
-              "uses": "anolilab/workflows/step/checkout-with-retry@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
+              "uses": "anolilab/workflows/step/checkout-with-retry@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
 
             # Not oxc-project/setup-rust (visulima's choice): it rewrites a rust-toolchain.toml at the
             # repository root, and this repository keeps the crate's in apps/hostd.
@@ -134,7 +134,7 @@
                   "toolchain": "stable"
 
             - "name": "Install cargo-deny"
-              "uses": "taiki-e/install-action@43aecc8d72668fbcfe75c31400bc4f890f1c5853" # v2.83.2
+              "uses": "taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39" # v2.91.6
               "with":
                   "tool": "cargo-deny"
 

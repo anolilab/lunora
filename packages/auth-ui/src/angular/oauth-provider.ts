@@ -37,9 +37,7 @@ import { injectAuthUIContext } from "./provider";
                 @if (state().loading) {
                     <lunora-auth-skeleton [rows]="3" />
                 } @else if (state().request !== undefined) {
-                    <p class="lunora-auth-note">
-                        <strong>{{ application() }}</strong> {{ t.consentWants }}
-                    </p>
+                    <p class="lunora-auth-note"><strong>{{ application() }}</strong> {{ t.consentWants }}</p>
                     <ul class="lunora-auth-list">
                         @for (scope of scopes(); track scope) {
                             <li class="lunora-auth-list__item">

@@ -1,4 +1,5 @@
-import fc from "fast-check";
+import type { Arbitrary } from "fast-check";
+import { array, assert as assertProperty, constantFrom, integer, property, record } from "fast-check";
 import { describe, expect, it } from "vitest";
 
 import createMailer from "../src/create-mailer";
@@ -33,14 +34,14 @@ interface Step {
     outcome: Outcome;
 }
 
-const stepArbitrary: fc.Arbitrary<Step> = fc.record({
+const stepArbitrary: Arbitrary<Step> = record({
     // Bounded so a whole history stays inside the TTL: past it, a resend is the documented behaviour.
-    advance: fc.integer({ max: 600, min: 0 }),
-    message: fc.integer({ max: KEYS.length - 1, min: 0 }),
-    outcome: fc.constantFrom<Outcome>("ok", "okAckLost", "permanent", "retryable", "unknown", "unknownDeduped"),
+    advance: integer({ max: 600, min: 0 }),
+    message: integer({ max: KEYS.length - 1, min: 0 }),
+    outcome: constantFrom<Outcome>("ok", "okAckLost", "permanent", "retryable", "unknown", "unknownDeduped"),
 });
 
-const historyArbitrary = fc.array(stepArbitrary, { maxLength: 60 });
+const historyArbitrary = array(stepArbitrary, { maxLength: 60 });
 
 /** A KV-shaped store whose entries expire on the history's clock. */
 const expiringStore = (now: () => number): SentMailStore => {
@@ -149,19 +150,19 @@ describe("consumeQueuedSend dedupe properties", () => {
     it("never sends one idempotency key twice across any redelivery history", async () => {
         expect.assertions(1);
 
-        const property = fc.asyncProperty(historyArbitrary, async (steps) => {
+        const invariant = property(historyArbitrary, async (steps) => {
             const { neverDoubled } = await replay(steps);
 
             return neverDoubled;
         });
 
-        await expect(fc.check(property)).resolves.toMatchObject({ failed: false });
+        await expect(assertProperty(invariant)).resolves.toBeUndefined();
     });
 
     it("lets no failed attempt block a later one: a message whose first settling answer is ok was sent exactly once", async () => {
         expect.assertions(1);
 
-        const property = fc.asyncProperty(historyArbitrary, async (steps) => {
+        const invariant = property(historyArbitrary, async (steps) => {
             const { delivered } = await replay(steps);
             const settled = new Set<string>();
 
@@ -187,6 +188,6 @@ describe("consumeQueuedSend dedupe properties", () => {
             return true;
         });
 
-        await expect(fc.check(property)).resolves.toMatchObject({ failed: false });
+        await expect(assertProperty(invariant)).resolves.toBeUndefined();
     });
 });

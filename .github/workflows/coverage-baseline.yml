@@ -36,19 +36,19 @@
         "timeout-minutes": 60
         "steps":
             - "name": "Harden Runner"
-              "uses": "step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43" # v2.22.3
+              "uses": "step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c" # v2.24.1
               "with":
                   "egress-policy": "audit"
 
             - "name": "Git checkout"
-              "uses": "anolilab/workflows/step/checkout-with-retry@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
+              "uses": "anolilab/workflows/step/checkout-with-retry@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
               "with":
                   "fetch-depth": "0"
 
             # 22.24.0 to match the leg that uploads from `test.yml`, so the base and the
             # PR reports are produced by the same runtime.
             - "name": "Setup resources and environment"
-              "uses": "anolilab/workflows/step/node@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
+              "uses": "anolilab/workflows/step/node@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
               "with":
                   "node-version": "22.24.0"
                   "cache-prefix": "coverage"

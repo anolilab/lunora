@@ -105,8 +105,10 @@
                                     onclick={() => {
                                         void controller.actions.impersonate(user.id);
                                     }}
-                                    type="button">Impersonate</button
+                                    type="button"
                                 >
+                                    Impersonate
+                                </button>
                             {/if}
                             {#if actions.suspend && confirming === user.id}
                                 <form
@@ -130,8 +132,10 @@
                                         onclick={() => {
                                             confirming = undefined;
                                         }}
-                                        type="button">Cancel</button
+                                        type="button"
                                     >
+                                        Cancel
+                                    </button>
                                 </form>
                             {:else if actions.suspend}
                                 <button
@@ -142,8 +146,10 @@
                                         confirming = user.id;
                                         reason = "";
                                     }}
-                                    type="button">Suspend</button
+                                    type="button"
                                 >
+                                    Suspend
+                                </button>
                             {/if}
                             {#if actions.unsuspend}
                                 <button
@@ -153,8 +159,10 @@
                                     onclick={() => {
                                         void controller.actions.unsuspend(user.id);
                                     }}
-                                    type="button">Unsuspend</button
+                                    type="button"
                                 >
+                                    Unsuspend
+                                </button>
                             {/if}
                         </td>
                     </tr>
@@ -171,8 +179,10 @@
                 onclick={() => {
                     void controller.actions.previousPage();
                 }}
-                type="button">Previous</button
+                type="button"
             >
+                Previous
+            </button>
             <span>{page.label}</span>
             <button
                 class="lu-saas-button lu-saas-button--quiet"
@@ -180,8 +190,10 @@
                 onclick={() => {
                     void controller.actions.nextPage();
                 }}
-                type="button">Next</button
+                type="button"
             >
+                Next
+            </button>
         </nav>
     {/if}
 </Card>

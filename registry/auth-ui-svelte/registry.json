@@ -9,9 +9,9 @@
         "@lunora/svelte": "workspace:*",
         "@lunora/auth": "workspace:*",
         "@lunora/errors": "workspace:*",
-        "@better-auth/oauth-provider": "1.7.29",
-        "@better-auth/passkey": "1.7.29",
-        "better-auth": "1.7.29"
+        "@better-auth/oauth-provider": "1.7.31",
+        "@better-auth/passkey": "1.7.31",
+        "better-auth": "1.7.31"
     },
     "files": [
         { "from": "client.ts", "merge": "create-or-skip", "to": "lunora/auth-ui/client.ts" },

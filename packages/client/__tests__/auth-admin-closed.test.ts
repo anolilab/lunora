@@ -62,7 +62,6 @@ describe("lunoraClient auth admin calls on a closed client", () => {
 
         client.close();
 
-        // eslint-disable-next-line vitest/unbound-method -- the cast only reads the name; the call below binds the client
         const method = client[name] as unknown as () => Promise<unknown>;
 
         await expect(method.call(client)).rejects.toThrow("LunoraClient is closed");

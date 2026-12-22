@@ -1,6 +1,6 @@
 import { extname } from "node:path";
 
-import type { MetaData, PageData, Source, VirtualFile } from "fumadocs-core/source";
+import type { MetaData, PageData, StaticSource, VirtualFile } from "fumadocs-core/source";
 import { loader } from "fumadocs-core/source";
 import matter from "gray-matter";
 
@@ -78,7 +78,7 @@ export const source = loader({
     baseUrl: "/blog",
     source: {
         files: virtualFiles,
-    } as Source<{
+    } as StaticSource<{
         metaData: MetaData;
         pageData: BlogFrontmatter & PageData;
     }>,

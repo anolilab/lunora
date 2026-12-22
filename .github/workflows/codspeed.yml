@@ -28,12 +28,12 @@
             "benchmarks": "${{ steps.changes.outputs.benchmarks }}"
         "steps":
             - "name": "Harden Runner"
-              "uses": "step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43" # v2.22.3
+              "uses": "step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c" # v2.24.1
               "with":
                   "egress-policy": "audit"
 
             - "name": "Git checkout"
-              "uses": "anolilab/workflows/step/checkout-with-retry@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
+              "uses": "anolilab/workflows/step/checkout-with-retry@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
 
             - "name": "Check for file changes"
               "id": "changes"
@@ -63,26 +63,26 @@
             "id-token": "write" # required for OIDC authentication with CodSpeed
         "steps":
             - "name": "Harden Runner"
-              "uses": "step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43" # v2.22.3
+              "uses": "step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c" # v2.24.1
               "with":
                   "egress-policy": "audit"
 
             - "name": "Git checkout"
               # Pulls all commits + branches so `vis affected` can resolve the PR
               # base ref (origin/<base>) for change detection.
-              "uses": "anolilab/workflows/step/checkout-with-retry@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
+              "uses": "anolilab/workflows/step/checkout-with-retry@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
               "with":
                   "fetch-depth": "0"
 
             - "name": "Setup pnpm"
-              "uses": "pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413" # v6.1.0
+              "uses": "pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115" # v6.1.1
               "with":
                   # No "version" — the action reads the pinned pnpm from package.json's
                   # `packageManager` field, so CI can't drift from the repo's version.
                   "run_install": false
 
             - "name": "Use Node.js 22.24.0"
-              "uses": "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1" # v7.1.0
+              "uses": "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce" # v7.2.0
               "with":
                   "node-version": "22.24.0"
 
@@ -154,7 +154,7 @@
                   fi
 
             - "name": "Run benchmarks"
-              "uses": "CodSpeedHQ/action@61efe07e57e55bedeab750c434504de272a56e8c" # v5.6.1
+              "uses": "CodSpeedHQ/action@01e9a8a1ba73bc29137fe35fcee980e6c565fe16" # v5.8.3
               "with":
                   "mode": "simulation"
                   # `vis affected test:bench` legitimately runs nothing when no affected package

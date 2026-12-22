@@ -30,15 +30,15 @@
                 "node_version": ["22.24.0", "24.24.0"]
         "steps":
             - "name": "Harden Runner"
-              "uses": "step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43" # v2.22.3
+              "uses": "step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c" # v2.24.1
               "with":
                   "egress-policy": "audit"
 
             - "name": "Git checkout"
-              "uses": "anolilab/workflows/step/checkout-with-retry@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
+              "uses": "anolilab/workflows/step/checkout-with-retry@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
 
             - "name": "Setup resources and environment"
-              "uses": "anolilab/workflows/step/node@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
+              "uses": "anolilab/workflows/step/node@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
               "with":
                   "node-version": "${{ matrix.node_version }}"
                   "cache-prefix": "nightly"
@@ -100,15 +100,15 @@
                     ]
         "steps":
             - "name": "Harden Runner"
-              "uses": "step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43" # v2.22.3
+              "uses": "step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c" # v2.24.1
               "with":
                   "egress-policy": "audit"
 
             - "name": "Git checkout"
-              "uses": "anolilab/workflows/step/checkout-with-retry@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
+              "uses": "anolilab/workflows/step/checkout-with-retry@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
 
             - "name": "Setup resources and environment"
-              "uses": "anolilab/workflows/step/node@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
+              "uses": "anolilab/workflows/step/node@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
               "with":
                   "node-version": "22.24.0"
                   "cache-prefix": "test-workerd"
@@ -197,15 +197,15 @@
                       "browser": "chromium"
         "steps":
             - "name": "Harden Runner"
-              "uses": "step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43" # v2.22.3
+              "uses": "step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c" # v2.24.1
               "with":
                   "egress-policy": "audit"
 
             - "name": "Git checkout"
-              "uses": "anolilab/workflows/step/checkout-with-retry@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
+              "uses": "anolilab/workflows/step/checkout-with-retry@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
 
             - "name": "Setup resources and environment"
-              "uses": "anolilab/workflows/step/node@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
+              "uses": "anolilab/workflows/step/node@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
               "with":
                   "node-version": "22.24.0"
                   "cache-prefix": "e2e"
@@ -298,15 +298,15 @@
         "timeout-minutes": 45
         "steps":
             - "name": "Harden Runner"
-              "uses": "step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43" # v2.22.3
+              "uses": "step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c" # v2.24.1
               "with":
                   "egress-policy": "audit"
 
             - "name": "Git checkout"
-              "uses": "anolilab/workflows/step/checkout-with-retry@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
+              "uses": "anolilab/workflows/step/checkout-with-retry@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
 
             - "name": "Setup resources and environment"
-              "uses": "anolilab/workflows/step/node@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
+              "uses": "anolilab/workflows/step/node@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
               "with":
                   "node-version": "22.24.0"
                   "cache-prefix": "e2e-cloud"
@@ -364,15 +364,15 @@
             "MOTO_VERSION": "5.2.3"
         "steps":
             - "name": "Harden Runner"
-              "uses": "step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43" # v2.22.3
+              "uses": "step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c" # v2.24.1
               "with":
                   "egress-policy": "audit"
 
             - "name": "Git checkout"
-              "uses": "anolilab/workflows/step/checkout-with-retry@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
+              "uses": "anolilab/workflows/step/checkout-with-retry@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
 
             - "name": "Setup resources and environment"
-              "uses": "anolilab/workflows/step/node@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
+              "uses": "anolilab/workflows/step/node@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
               "with":
                   "node-version": "22.24.0"
                   "cache-prefix": "test-celld"
@@ -434,16 +434,16 @@
             "MYSQL_SUITES": "__tests__/create-hyperdrive.test.ts __tests__/global-atomic-writes.integration.test.ts __tests__/global-collation-parity.test.ts __tests__/global-json-paths.test.ts __tests__/global-mysql.integration.test.ts __tests__/global-null-placement.test.ts __tests__/global-rename-case.mysql.integration.test.ts __tests__/global-rename-race.integration.test.ts __tests__/global-rename.integration.test.ts"
         "steps":
             - "name": "Harden Runner"
-              "uses": "step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43" # v2.22.3
+              "uses": "step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c" # v2.24.1
               "with":
                   # `mysql-memory-server` fetches mysqld from cdn.mysql.com on first use.
                   "egress-policy": "audit"
 
             - "name": "Git checkout"
-              "uses": "anolilab/workflows/step/checkout-with-retry@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
+              "uses": "anolilab/workflows/step/checkout-with-retry@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
 
             - "name": "Setup resources and environment"
-              "uses": "anolilab/workflows/step/node@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
+              "uses": "anolilab/workflows/step/node@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
               "with":
                   "node-version": "22.24.0"
                   "cache-prefix": "test-mysql"
@@ -481,7 +481,7 @@
                       --reporter=default --reporter=json --outputFile.json=test-results/mysql.json
 
             # The node -e script is JavaScript, its `${}` is not shell.
-            # jactionlint ignore=SC2016
+            # arbitre ignore=SC2016
             - "name": "Assert the suites executed their cases"
               "run": |
                   node -e '
@@ -628,12 +628,12 @@
                       "timeoutMinutes": 30
         "steps":
             - "name": "Harden Runner"
-              "uses": "step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43" # v2.22.3
+              "uses": "step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c" # v2.24.1
               "with":
                   "egress-policy": "audit"
 
             - "name": "Git checkout"
-              "uses": "anolilab/workflows/step/checkout-with-retry@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
+              "uses": "anolilab/workflows/step/checkout-with-retry@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
 
             # A fourth hardcoded copy of the language list — `sdks/lint-all.sh`,
             # `sdks/generated-check.sh` and `sdks/run-all.sh` hold the other three —
@@ -660,7 +660,7 @@
 
             - "name": "Setup go"
               "if": "matrix.sdk.language == 'go'"
-              "uses": "actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e" # v7.0.0
+              "uses": "actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5" # v7.1.0
               "with":
                   "go-version": "1.22"
 
@@ -669,7 +669,7 @@
             # the generated-code check alone needs the gems.
             - "name": "Setup java"
               "if": "matrix.sdk.language == 'java'"
-              "uses": "actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad" # v6.1.0
+              "uses": "actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880" # v6.3.0
               "with":
                   "distribution": "temurin"
                   "java-version": "21"
@@ -678,7 +678,7 @@
             # JetBrains release, keeping a third-party action SHA out of the chain.
             - "name": "Setup java for kotlin"
               "if": "matrix.sdk.language == 'kotlin'"
-              "uses": "actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad" # v6.1.0
+              "uses": "actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880" # v6.3.0
               "with":
                   "distribution": "temurin"
                   "java-version": "21"
@@ -700,13 +700,13 @@
             # ship with the SDK, so it has no linter step below.
             - "name": "Setup dart"
               "if": "matrix.sdk.language == 'dart'"
-              "uses": "dart-lang/setup-dart@6afc89df92d6eb3834022f73cd65adc8cdfcb92d" # v1.8.1
+              "uses": "dart-lang/setup-dart@cee4e449d4fea02e63936d7de06aebedcd436e91" # v1.9.0
               "with":
                   "sdk": "3.13.0"
 
             - "name": "Setup ruby"
               "if": "matrix.sdk.language == 'ruby'"
-              "uses": "ruby/setup-ruby@de492cf36cbab201753d720ce4f4e336cd688c94" # v1.336.0
+              "uses": "ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973" # v1.349.0
               "with":
                   "ruby-version": "3.3"
 
@@ -795,7 +795,7 @@
             # encode` on first invocation, Ruby one whose every method raised
             # NoMethodError — both with the compile gate green throughout.
             - "name": "Setup node"
-              "uses": "anolilab/workflows/step/node@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
+              "uses": "anolilab/workflows/step/node@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
               "with":
                   "node-version": "22.24.0"
                   "cache-prefix": "sdk-generate"
@@ -841,17 +841,17 @@
         "timeout-minutes": 90
         "steps":
             - "name": "Harden Runner"
-              "uses": "step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43" # v2.22.3
+              "uses": "step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c" # v2.24.1
               "with":
                   "egress-policy": "audit"
 
             - "name": "Git checkout"
-              "uses": "anolilab/workflows/step/checkout-with-retry@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
+              "uses": "anolilab/workflows/step/checkout-with-retry@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
 
             # Same pin as the PR template job: Astro refuses to run below Node 22.23.4 and its check exits
             # without a diagnostic on 22.22.
             - "name": "Setup resources and environment"
-              "uses": "anolilab/workflows/step/node@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
+              "uses": "anolilab/workflows/step/node@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
               "with":
                   "node-version": "22.24.0"
                   "cache-prefix": "nightly-templates"

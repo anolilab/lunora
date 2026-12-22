@@ -14,9 +14,9 @@
  * Bump it together with the `cloudflare` / `vite` catalogs in `pnpm-workspace.yaml`.
  */
 const CLOUDFLARE_TOOLCHAIN_VERSIONS: Readonly<Record<"@cloudflare/vite-plugin" | "@cloudflare/workers-types" | "wrangler", string>> = {
-    "@cloudflare/vite-plugin": "^1.70.2",
-    "@cloudflare/workers-types": "^5.20261129.1",
-    wrangler: "^4.169.1",
+    "@cloudflare/vite-plugin": "^1.72.3",
+    "@cloudflare/workers-types": "^5.20261217.1",
+    wrangler: "^4.176.0",
 };
 
 export default CLOUDFLARE_TOOLCHAIN_VERSIONS;

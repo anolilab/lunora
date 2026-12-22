@@ -38,7 +38,7 @@ describe("agents is an optional peer", () => {
 
         expect(isLunoraError(error) && error.code === "ENV_INVALID").toBe(true);
         expect((error as Error).message).toContain("pnpm add agents");
-        expect((error as Error).message).toContain(">=0.34.1 <0.35.0");
+        expect((error as Error).message).toContain(">=0.34.1 <0.38.0");
     });
 
     it("recognises a bundler's wording for the missing agents entry", async () => {

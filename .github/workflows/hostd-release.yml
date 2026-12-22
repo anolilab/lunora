@@ -52,7 +52,7 @@
             "tag": "${{ steps.version.outputs.tag }}"
         "steps":
             - "name": "Harden Runner"
-              "uses": "step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43" # v2.22.3
+              "uses": "step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c" # v2.24.1
               "with":
                   "egress-policy": "audit"
 
@@ -114,12 +114,12 @@
             "CARGO_TERM_COLOR": "always"
         "steps":
             - "name": "Harden Runner"
-              "uses": "step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43" # v2.22.3
+              "uses": "step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c" # v2.24.1
               "with":
                   "egress-policy": "audit"
 
             - "name": "Git checkout"
-              "uses": "anolilab/workflows/step/checkout-with-retry@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
+              "uses": "anolilab/workflows/step/checkout-with-retry@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
 
             # apps/hostd/rust-toolchain.toml pins the same channel.
             - "name": "Install Rust stable toolchain"
@@ -136,7 +136,7 @@
                   "use-cache": false
 
             - "name": "Install cargo-zigbuild"
-              "uses": "taiki-e/install-action@43aecc8d72668fbcfe75c31400bc4f890f1c5853" # v2.83.2
+              "uses": "taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39" # v2.91.6
               "with":
                   "tool": "cargo-zigbuild"
 
@@ -231,17 +231,17 @@
             "XCADDY_VERSION": "v0.4.7" # caddyserver/xcaddy release, 2026-08-17
         "steps":
             - "name": "Harden Runner"
-              "uses": "step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43" # v2.22.3
+              "uses": "step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c" # v2.24.1
               "with":
                   "egress-policy": "audit"
 
             - "name": "Git checkout"
-              "uses": "anolilab/workflows/step/checkout-with-retry@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
+              "uses": "anolilab/workflows/step/checkout-with-retry@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
 
             # No module cache: a release build starts from a clean module download,
             # verified against the Go checksum database.
             - "name": "Setup go"
-              "uses": "actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00" # v6.0.0
+              "uses": "actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5" # v7.1.0
               "with":
                   "go-version": "1.26.8" # Caddy v2.11.6 needs go >= 1.26.0
                   "cache": "false"
@@ -334,12 +334,12 @@
             "attestations": "write" # to store the provenance attestations
         "steps":
             - "name": "Harden Runner"
-              "uses": "step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43" # v2.22.3
+              "uses": "step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c" # v2.24.1
               "with":
                   "egress-policy": "audit"
 
             - "name": "Git checkout"
-              "uses": "anolilab/workflows/step/checkout-with-retry@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
+              "uses": "anolilab/workflows/step/checkout-with-retry@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
 
             # apps/hostd/rust-toolchain.toml pins the same channel.
             - "name": "Install Rust stable toolchain"
@@ -364,14 +364,14 @@
                   cargo build --release --locked --bin hostd-release
 
             - "name": "Download the binaries"
-              "uses": "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093" # v4.3.0
+              "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333" # v8.0.2
               "with":
                   "pattern": "lunora-hostd-*"
                   "path": "apps/hostd/dist/release"
                   "merge-multiple": true
 
             - "name": "Download the Caddy builds"
-              "uses": "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093" # v4.3.0
+              "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333" # v8.0.2
               "with":
                   "pattern": "caddy-*"
                   "path": "apps/hostd/dist/release"
@@ -511,12 +511,12 @@
             "contents": "write" # to create the hostd-latest release and replace its latest.json
         "steps":
             - "name": "Harden Runner"
-              "uses": "step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43" # v2.22.3
+              "uses": "step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c" # v2.24.1
               "with":
                   "egress-policy": "audit"
 
             - "name": "Git checkout"
-              "uses": "anolilab/workflows/step/checkout-with-retry@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
+              "uses": "anolilab/workflows/step/checkout-with-retry@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
 
             # apps/hostd/rust-toolchain.toml pins the same channel.
             - "name": "Install Rust stable toolchain"

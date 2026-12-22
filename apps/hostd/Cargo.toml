@@ -25,7 +25,7 @@ hex = "0.4.3"
 http-body-util = "0.1.5"
 hyper = { version = "1.11.1", features = ["server", "http1"] }
 hyper-util = { version = "0.1.21", features = ["tokio"] }
-if-addrs = "0.15.0"
+if-addrs = "0.16.0"
 indexmap = { version = "2.14.2", features = ["serde"] }
 lexopt = "0.3.2"
 libc = "0.2.190"
@@ -36,7 +36,7 @@ regex = "1.13.1"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "stream"] }
 rustls = { version = "0.23.45", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-platform-verifier = "0.7.1"
-rusty-s3 = "0.10.2"
+rusty-s3 = "0.12.0"
 serde = { version = "1.0.229", features = ["derive"] }
 # `preserve_order`: frames and configs keep their key order, so the bytes match
 # what the TypeScript reference writes. `float_roundtrip`: a number reads as

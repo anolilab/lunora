@@ -15,6 +15,6 @@
             "contents": "read"
             "issues": "write" # to label and close idle issues
             "pull-requests": "write" # same, for idle pull requests
-        "uses": "anolilab/workflows/.github/workflows/stale-issues.yml@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
+        "uses": "anolilab/workflows/.github/workflows/stale-issues.yml@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
         "with":
             "target-repo": "anolilab/lunora"

@@ -1,7 +1,7 @@
 import SiX from "@icons-pack/react-simple-icons/icons/SiX.mjs";
 import { Link } from "@tanstack/react-router";
 import type { TOCItemType } from "fumadocs-core/toc";
-import { DocsBody } from "fumadocs-ui/page";
+import { DocsBody } from "fumadocs-ui/layouts/docs/page";
 import { Check, Link2 } from "lucide-react";
 import type { FC, ReactNode } from "react";
 import { useEffect, useMemo, useState } from "react";

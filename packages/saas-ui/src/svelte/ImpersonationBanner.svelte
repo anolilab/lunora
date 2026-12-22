@@ -38,8 +38,10 @@
             onclick={() => {
                 void controller.stop();
             }}
-            type="button">Stop impersonating</button
+            type="button"
         >
+            Stop impersonating
+        </button>
         {#if bound.state.error}
             <p class="lu-saas-error" role="alert">{bound.state.error}</p>
         {/if}

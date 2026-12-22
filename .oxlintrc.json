@@ -278,6 +278,7 @@
                 // - typescript/restrict-plus-operands: reports code that eslint accepts
                 // - typescript/restrict-template-expressions: eslint relaxes it in replica, platform
                 // - unicorn/consistent-existence-index-check: reports code that eslint accepts
+                // - unicorn/explicit-length-check: reports code that eslint accepts (since oxlint 1.98)
                 // - unicorn/filename-case: eslint relaxes it in auth-ui, saas-ui, playground; elsewhere it reports code that eslint accepts
                 // - unicorn/no-abusive-eslint-disable: reports code that eslint accepts
                 // - unicorn/no-array-callback-reference: eslint relaxes it in platform, fingerprint; elsewhere it reports code that eslint accepts
@@ -286,6 +287,7 @@
                 // - unicorn/no-invalid-fetch-options: reports code that eslint accepts
                 // - unicorn/no-null: eslint relaxes it in studio, auth-ui, docs and 17 more
                 // - unicorn/no-useless-iterator-to-array: reports code that eslint accepts
+                // - unicorn/no-unreadable-array-destructuring: reports code that eslint accepts (since oxlint 1.98)
                 // - unicorn/no-useless-spread: reports code that eslint accepts
                 // - unicorn/numeric-separators-style: eslint relaxes it in fingerprint; elsewhere it reports code that eslint accepts
                 // - unicorn/prefer-code-point: eslint relaxes it in fingerprint
@@ -328,6 +330,8 @@
                 "react/jsx-no-constructed-context-values": "off",
                 "react/no-array-index-key": "off",
                 "react/no-unknown-property": "off",
+                "unicorn/explicit-length-check": "off",
+                "unicorn/no-unreadable-array-destructuring": "off",
                 "react/only-export-components": "off",
                 "react/set-state-in-effect": "off",
                 "react/style-prop-object": "off",
@@ -462,6 +466,13 @@
                 "sonarjs/no-empty-test-file": "off",
                 "typescript/no-empty-object-type": "off",
                 "typescript/no-non-null-assertion": "off"
+            }
+        },
+        {
+            // `node:test` returns a promise from `describe` / `it` that the runner itself awaits.
+            "files": ["**/*.test.mjs"],
+            "rules": {
+                "typescript/no-floating-promises": "off"
             }
         }
     ]

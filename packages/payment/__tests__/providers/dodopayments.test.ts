@@ -387,15 +387,13 @@ describe("dodopayments adapter", () => {
         expect(options?.idempotencyKey).not.toHaveLength(0);
     });
 
-    it("pins that the SDK drops that key rather than sending it (the fake above cannot see this)", async () => {
+    it("pins that the SDK sends that key as a header (the fake above cannot see this)", async () => {
         expect.assertions(2);
 
         let sent: Headers | undefined;
-        // The real client, not the structural fake: `buildHeaders` only emits an idempotency header
-        // when `this.idempotencyHeader` is truthy, and that field is declared `protected` and never
-        // assigned anywhere in the package — so the key we pass type-checks and goes nowhere. Flip
-        // this test to assert the header when a future SDK release starts setting it, and update the
-        // `@lunora/payment` idempotency docblock with it.
+        // The real client, not the structural fake: whether the key leaves the process is decided by
+        // `buildHeaders`, which releases before 2.64.0 skipped. Update the `@lunora/payment`
+        // idempotency docblock if this changes.
         const client = new DodoPayments({
             bearerToken: "test-key",
             environment: "test_mode",
@@ -410,7 +408,7 @@ describe("dodopayments adapter", () => {
         await client.customers.create({ email: "a@b.test", name: "user_1" }, { idempotencyKey: "customer:dodopayments:user_1" });
 
         expect(sent).toBeDefined();
-        expect([...(sent as Headers).keys()].filter((name) => name.includes("idempotency"))).toStrictEqual([]);
+        expect((sent as Headers).get("x-idempotency-key")).toBe("customer:dodopayments:user_1");
     });
 
     it("ingests usage as a Dodo usage-event keyed on the customer id", async () => {

@@ -107,12 +107,12 @@ const leadingMajor = (range: string): number | null => {
  * compatibility signal worth gating in CI.
  */
 const LATEST_MAJORS: Record<string, number> = {
-    // 14 is not cosmetic: 13 depends on `vite: ^7.3.2` while `astro@7` depends on
+    // 14 is held below 15, which needs `@cloudflare/vite-plugin` 2 (no `wrangler.jsonc`). 14 is not cosmetic: 13 depends on `vite: ^7.3.2` while `astro@7` depends on
     // `vite: ^8.0.13`, so `@cloudflare/vite-plugin` resolved against a second,
     // older Vite and the build died inside workerd with `Missing field
     // \`moduleType\``. 14 moved to `vite: ^8.0.13` and peers on `astro: ^7.0.0`.
     "@astrojs/cloudflare": 14,
-    "@astrojs/react": 5,
+    "@astrojs/react": 7,
     // 5: the v4 line ended at 4.20260702.1, so a `^4` template never got AI Search,
     // Artifacts, Analytics SQL or tracing `setStatus` types; v5's default entrypoint
     // is the latest runtime (v4's was the pre-2021-11-03 compatibility date).

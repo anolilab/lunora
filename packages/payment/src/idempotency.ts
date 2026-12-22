@@ -41,11 +41,10 @@
  * `subscriptions.update`; and the hosted-checkout creators on Polar and Dodo (a checkout is a URL
  * the customer must still act on, so a duplicate is an abandoned session, not a charge).
  *
- * **Dodo's `RequestOptions.idempotencyKey` is inert.** The field is typed on every method, but the
- * client only turns it into a header when `this.idempotencyHeader` is set, and that property is
- * declared and read and never once assigned in the package — so the key we pass on
- * `customers.create` type-checks and never leaves the process. Dodo's only working idempotency in
- * this SDK version is body-level (`event_id` on usage ingestion), which we do use.
+ * **Do not rely on Dodo's `RequestOptions.idempotencyKey`.** The client sends it as
+ * `X-Idempotency-Key` only from 2.64.0 (and invents one for a non-GET call without a key); older
+ * releases in the peer range drop it, and nothing here has verified that Dodo's API dedupes on the
+ * header. The idempotency we rely on is body-level (`event_id` on usage ingestion).
  *
  * **A key is stable for the logical OPERATION, not fresh per attempt**, and changes when the
  * operation does: captures and refunds key on their amount, a subscription cancel on its mode and the

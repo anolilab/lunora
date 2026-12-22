@@ -255,12 +255,10 @@ const outermostChainOf = (node: TsNode): TsNode => {
     for (;;) {
         const parent = outermost.getParent();
 
-        if (
-            !(
-                (Node.isPropertyAccessExpression(parent) || Node.isElementAccessExpression(parent) || Node.isNonNullExpression(parent)) &&
-                parent.getExpression() === outermost
-            )
-        ) {
+        if (!(
+            (Node.isPropertyAccessExpression(parent) || Node.isElementAccessExpression(parent) || Node.isNonNullExpression(parent)) &&
+            parent.getExpression() === outermost
+        )) {
             return outermost;
         }
 
@@ -364,15 +362,13 @@ const valueWrapperOf = (node: TsNode): TsNode => {
     let current = node;
 
     for (let parent = current.getParent(); ; parent = current.getParent()) {
-        if (
-            !(
-                Node.isParenthesizedExpression(parent) ||
-                Node.isNonNullExpression(parent) ||
-                Node.isAsExpression(parent) ||
-                Node.isSatisfiesExpression(parent) ||
-                Node.isTypeAssertion(parent)
-            )
-        ) {
+        if (!(
+            Node.isParenthesizedExpression(parent) ||
+            Node.isNonNullExpression(parent) ||
+            Node.isAsExpression(parent) ||
+            Node.isSatisfiesExpression(parent) ||
+            Node.isTypeAssertion(parent)
+        )) {
             return current;
         }
 

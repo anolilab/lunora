@@ -404,9 +404,8 @@ export const createDodoPaymentsAdapter = (options: DodoPaymentsAdapterOptions): 
 
             // Dodo's `customers.create` is NOT idempotent by email, so a retried/raced first checkout
             // for the same reference would mint duplicate customers. The store lookup the facade puts in
-            // front of this call is what actually prevents that: the key below is INERT on this SDK,
-            // which drops it rather than sending a header (see the `@lunora/payment` idempotency
-            // docblock). It is passed anyway so the call is covered the day the SDK starts honouring it.
+            // front of this call is what actually prevents that: the key below is not relied on (see the
+            // `@lunora/payment` idempotency docblock). It is passed so SDK releases that send it can.
             const customer = asRecord(
                 await client.customers.create(
                     { email: requireCustomerEmail("dodopayments", ref), name: ref.metadata?.name ?? ref.referenceId },
@@ -546,7 +545,7 @@ export const createDodoPaymentsAdapter = (options: DodoPaymentsAdapterOptions): 
                 );
 
                 // Un-deduped on purpose, for want of anywhere to put a key: `SubscriptionChangePlanParams`
-                // has no idempotency field and this SDK never sends the header one. A retry prorates twice.
+                // has no idempotency field and the header one is not relied on. A retry may prorate twice.
                 await client.subscriptions.changePlan(subscriptionId, {
                     product_id: patch.priceId ?? readString(current, "product_id") ?? "",
                     proration_billing_mode: "prorated_immediately",

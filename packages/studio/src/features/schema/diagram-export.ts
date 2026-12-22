@@ -24,8 +24,7 @@ const IMAGE_PADDING = 32;
 
 /**
  * Upper bound on a PNG rasterisation. html-to-image settles `toBlob` only through its
- * image's load, error and decode callbacks (a failed decode rejects through
- * patches/html-to-image@1.11.13.patch), so anything that never fires one of them leaves the
+ * image's load, error and decode callbacks, so anything that never fires one of them leaves the
  * export pending for ever; without a bound it never reports an error.
  */
 const PNG_EXPORT_TIMEOUT_MS = 30_000;

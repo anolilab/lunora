@@ -33,8 +33,10 @@
                     onclick={() => {
                         onSelect(row.priceId);
                     }}
-                    type="button">Choose {row.plan.name}</button
+                    type="button"
                 >
+                    Choose {row.plan.name}
+                </button>
             {/if}
         </div>
     {/each}

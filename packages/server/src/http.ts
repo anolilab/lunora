@@ -435,16 +435,18 @@ const httpRouter = (): LunoraHttpApp => {
         }
 
         // A handler or middleware that calls `c.notFound()` answers 404 on purpose (a denial, a hidden record). Hono
-        // reaches the app's not-found handler through this field only from such a call; when no route matched it
-        // calls the handler directly, so wrapping the field tells the two apart.
+        // reaches the app's not-found handler through this member only from such a call; when no route matched it
+        // calls the handler directly, so wrapping the member tells the two apart. It is a getter on `Context`'s
+        // prototype, so only an own property on this request's context can shadow it.
         const deliberate = c.notFound;
 
-        // eslint-disable-next-line no-param-reassign -- Hono reads `notFound` off this request's context; replacing it is the only hook on a deliberate call
-        c.notFound = () => {
-            deliberateNotFound.add(c);
+        Object.defineProperty(c, "notFound", {
+            value: () => {
+                deliberateNotFound.add(c);
 
-            return deliberate();
-        };
+                return deliberate();
+            },
+        });
 
         await next();
 

@@ -2,19 +2,19 @@ import { createFileRoute, Link, notFound } from "@tanstack/react-router";
 import { createServerFn } from "@tanstack/react-start";
 import { staticFunctionMiddleware } from "@tanstack/start-static-server-functions";
 import type * as PageTree from "fumadocs-core/page-tree";
-import browserCollections from "fumadocs-mdx:collections/browser";
 import { Step, Steps } from "fumadocs-ui/components/steps";
 import { Tab, Tabs } from "fumadocs-ui/components/tabs";
 import { TypeTable } from "fumadocs-ui/components/type-table";
 import { DocsLayout } from "fumadocs-ui/layouts/notebook";
+import { DocsBody, DocsPage, EditOnGitHub } from "fumadocs-ui/layouts/notebook/page";
 import defaultMdxComponents from "fumadocs-ui/mdx";
-import { DocsBody, DocsPage } from "fumadocs-ui/page";
 import { ChevronRight } from "lucide-react";
 import type { CSSProperties, FC } from "react";
-import { useMemo } from "react";
+import { use, useMemo } from "react";
 
 import JsonLd from "@/components/seo/json-ld";
 import { ArticleHeader } from "@/kit/page-header";
+import { docsClient } from "@/lib/docs-collections";
 import { relatedSlugs } from "@/lib/docs-related";
 import { source } from "@/lib/docs-source";
 import { createSeoHead } from "@/lib/seo";
@@ -59,7 +59,7 @@ export const Route = createFileRoute("/docs/$")({
             throw notFound();
         }
 
-        await clientLoader.preload(data.path);
+        await docsClient.getPage(data.path)?.preload();
 
         return { ...data, slugs: slugs.join("/") };
     },
@@ -165,55 +165,59 @@ const serverLoader = createServerFn({
         };
     });
 
-const clientLoader = browserCollections.docs.createClientLoader({
-    component({ toc, lastModified, default: MDX }: { default: any; lastModified?: string; toc: any }) {
-        return (
-            <DocsPage
-                breadcrumb={{ includePage: true, includeRoot: true }}
-                editOnGithub={{
-                    owner: "anolilab",
-                    repo: "lunora",
-                    sha: "alpha",
-                    path: `apps/docs/src/content/docs`,
-                }}
-                footer={{
-                    enabled: false,
-                }}
-                full
-                tableOfContent={{
-                    enabled: true,
-                    style: "clerk",
-                }}
-                toc={toc}
-            >
-                {lastModified ? (
-                    <p className="text-muted-foreground -mt-2 mb-6 text-sm">
-                        Last updated:{" "}
-                        <time dateTime={lastModified}>
-                            {new Date(lastModified).toLocaleDateString("en-US", { day: "numeric", month: "long", year: "numeric" })}
-                        </time>
-                    </p>
-                ) : null}
-                <DocsBody>
-                    <MDX
-                        components={{
-                            ...defaultMdxComponents,
-                            Step,
-                            Steps,
-                            Tab,
-                            Tabs,
-                            TypeTable,
-                        }}
-                    />
-                </DocsBody>
-            </DocsPage>
-        );
-    },
-});
+const DocsContent = ({ lastModified, path }: { lastModified: string | null; path: string }) => {
+    const page = docsClient.getPage(path);
+
+    if (!page) {
+        return null;
+    }
+
+    // The route loader preloaded this page, and the promise is cached.
+    const { toc } = use(page.load());
+    const MDX = page.body;
+
+    return (
+        <DocsPage
+            breadcrumb={{ includePage: true, includeRoot: true }}
+            footer={{
+                enabled: false,
+            }}
+            full
+            tableOfContent={{
+                enabled: true,
+                style: "clerk",
+            }}
+            toc={toc}
+        >
+            {lastModified ? (
+                <p className="text-muted-foreground -mt-2 mb-6 text-sm">
+                    Last updated:{" "}
+                    <time dateTime={lastModified}>
+                        {new Date(lastModified).toLocaleDateString("en-US", { day: "numeric", month: "long", year: "numeric" })}
+                    </time>
+                </p>
+            ) : null}
+            <DocsBody>
+                <MDX
+                    components={{
+                        ...defaultMdxComponents,
+                        Step,
+                        Steps,
+                        Tab,
+                        Tabs,
+                        TypeTable,
+                    }}
+                />
+            </DocsBody>
+            <div>
+                <EditOnGitHub href="https://github.com/anolilab/lunora/blob/alpha/apps/docs/src/content/docs" />
+            </div>
+        </DocsPage>
+    );
+};
 
 const Page = () => {
     const data = Route.useLoaderData();
-    const Content = clientLoader.getComponent(data.path);
     const tree = useMemo(() => transformPageTree(data.tree), [data.tree]);
 
     const articleJsonLd = useMemo(() => {
@@ -304,7 +308,7 @@ const Page = () => {
                 }}
                 tree={tree}
             >
-                <Content />
+                <DocsContent lastModified={data.lastModified} path={data.path} />
             </DocsLayout>
 
             {/* Outside `DocsLayout`, not inside it. That layout places its

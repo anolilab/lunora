@@ -4,7 +4,7 @@
     "image": "mcr.microsoft.com/devcontainers/typescript-node:22",
     "features": {
         "ghcr.io/devcontainers-contrib/features/pnpm:2": {
-            "version": "10.32.1"
+            "version": "12.30.1"
         },
         "ghcr.io/devcontainers/features/github-cli:1": {},
         "ghcr.io/devcontainers/features/git:1": {}

@@ -26,8 +26,10 @@
         onclick={() => {
             onManage?.();
         }}
-        type="button">Manage billing</button
+        type="button"
     >
+        Manage billing
+    </button>
 {/snippet}
 
 <Card actions={onManage ? manage : undefined} subtitle={plan?.name} title="Billing">

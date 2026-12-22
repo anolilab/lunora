@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import { array, assert as assertProperty, constantFrom, integer, property, record } from "fast-check";
 import { describe, expect, it } from "vitest";
 
 import { evaluate } from "../src/algorithms";
@@ -14,12 +14,12 @@ import type { RateLimitConfig, RateLimitValue } from "../src/types";
 const PERIOD = 1000;
 const RATE = 5;
 
-const stepArbitrary = fc.record({
-    advance: fc.integer({ max: 1500, min: 0 }),
-    count: fc.integer({ max: RATE, min: 1 }),
+const stepArbitrary = record({
+    advance: integer({ max: 1500, min: 0 }),
+    count: integer({ max: RATE, min: 1 }),
 });
 
-const historyArbitrary = fc.array(stepArbitrary, { maxLength: 80 });
+const historyArbitrary = array(stepArbitrary, { maxLength: 80 });
 
 /** Run the history, returning what the property needs to judge each decision. */
 const replay = (config: RateLimitConfig, steps: ReadonlyArray<{ advance: number; count: number }>, visit: (decision: Decision) => boolean): boolean => {
@@ -52,12 +52,12 @@ interface Decision {
 }
 
 describe("evaluate properties", () => {
-    it("admits no more than rate per fixed window", () => {
+    it("admits no more than rate per fixed window", async () => {
         expect.assertions(1);
 
         const config: RateLimitConfig = { kind: "fixed window", period: PERIOD, rate: RATE };
 
-        const property = fc.property(historyArbitrary, (steps) => {
+        const invariant = property(historyArbitrary, (steps) => {
             const admittedByWindow = new Map<number, number>();
 
             const held = replay(config, steps, (decision) => {
@@ -73,15 +73,15 @@ describe("evaluate properties", () => {
             return held && [...admittedByWindow.values()].every((total) => total <= RATE);
         });
 
-        expect(fc.check(property)).toMatchObject({ failed: false });
+        await expect(assertProperty(invariant)).resolves.toBeUndefined();
     });
 
-    it("never admits more than capacity plus the refill accrued since the bucket started", () => {
+    it("never admits more than capacity plus the refill accrued since the bucket started", async () => {
         expect.assertions(1);
 
         const config: RateLimitConfig = { kind: "token bucket", period: PERIOD, rate: RATE };
 
-        const property = fc.property(historyArbitrary, (steps) => {
+        const invariant = property(historyArbitrary, (steps) => {
             let startedAt: number | undefined;
             let admitted = 0;
 
@@ -98,10 +98,10 @@ describe("evaluate properties", () => {
             });
         });
 
-        expect(fc.check(property)).toMatchObject({ failed: false });
+        await expect(assertProperty(invariant)).resolves.toBeUndefined();
     });
 
-    it("gives a retry-after that actually admits the denied request, and persists nothing on denial", () => {
+    it("gives a retry-after that actually admits the denied request, and persists nothing on denial", async () => {
         expect.assertions(1);
 
         const configs: RateLimitConfig[] = [
@@ -109,7 +109,7 @@ describe("evaluate properties", () => {
             { kind: "token bucket", period: PERIOD, rate: RATE },
         ];
 
-        const property = fc.property(fc.constantFrom(...configs), historyArbitrary, (config, steps) =>
+        const invariant = property(constantFrom(...configs), historyArbitrary, (config, steps) =>
             replay(config, steps, (decision) => {
                 if (decision.ok) {
                     return true;
@@ -130,6 +130,6 @@ describe("evaluate properties", () => {
             }),
         );
 
-        expect(fc.check(property)).toMatchObject({ failed: false });
+        await expect(assertProperty(invariant)).resolves.toBeUndefined();
     });
 });
