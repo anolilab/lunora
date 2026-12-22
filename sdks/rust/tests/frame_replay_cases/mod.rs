@@ -138,7 +138,7 @@ fn replay(replay_file: &Value, case: &Value) -> Value {
 
                         Value::Array(ids)
                     } else {
-                        encode_wire(&WireValue::Array(rows.to_vec())).expect("encode")
+                        encode_wire(&WireValue::Array(rows.iter().map(|row| (*row).clone()).collect())).expect("encode")
                     };
 
                     rows_events.lock().expect("events").push(json!({ "id": id, "rows": published }));

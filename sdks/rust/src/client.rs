@@ -2,7 +2,6 @@
 
 use std::collections::BTreeMap;
 use std::collections::HashMap;
-use std::collections::HashSet;
 use std::collections::VecDeque;
 use std::fmt;
 use std::sync::mpsc::{channel, Receiver};
@@ -1596,7 +1595,7 @@ impl Client {
         }
 
         // Non-JSON frames are ignored by the client parser, not fatal.
-        let Ok(frame) = serde_json::from_str::<Value>(raw) else {
+        let Ok(mut frame) = serde_json::from_str::<Value>(raw) else {
             return Ok(None);
         };
 
@@ -1877,7 +1876,7 @@ impl Client {
                     }
                 }
             }
-            "pokePart" => self.buffer_poke_part(&frame),
+            "pokePart" => self.buffer_poke_part(&mut frame),
             "pokeEnd" => self.apply_poke(&frame),
             "whisper" => {
                 // A frame whose topic is not a non-empty string, or whose data will not
@@ -1902,12 +1901,16 @@ impl Client {
     /// Parts buffer until `pokeEnd`: a poke is an atomic batch, so applying them
     /// as they arrive would expose a torn view, and a socket dropping mid-poke
     /// would leave it permanently half-applied.
-    fn buffer_poke_part(&mut self, frame: &Value) {
+    fn buffer_poke_part(&mut self, frame: &mut Value) {
+        // Moved out, not cloned: the frame is dropped once this returns, and a seed part carries
+        // every row of the view.
+        let operations = match frame.get_mut("rowsPatch").map(Value::take) {
+            Some(Value::Array(operations)) => operations,
+            _ => Vec::new(),
+        };
         let (Some(poke_id), Some(shape_id)) = (frame.get("pokeId").and_then(Value::as_str), frame.get("shapeId").and_then(Value::as_str)) else {
             return;
         };
-
-        let operations = frame.get("rowsPatch").and_then(Value::as_array).cloned().unwrap_or_default();
 
         // A part for an unknown poke is dropped: without its pokeStart there is
         // no batch to join, and guessing would apply a fragment of one.
@@ -2017,26 +2020,20 @@ impl Client {
                 shape.order.clear();
             }
 
-            // Deleted keys are tombstoned and dropped from `order` in one pass: retaining per delete
-            // would scan the whole view each time, quadratic for a poke that empties it.
-            let mut removed: HashSet<String> = HashSet::new();
+            // Deleted slots are counted per key and dropped from `order` in one pass after the ops:
+            // removing each as it goes would scan the whole view per delete. A key set again after
+            // its delete is pushed, so its stale slots always come before the live one.
+            let mut stale: HashMap<String, usize> = HashMap::new();
 
             for op in ops {
                 match op {
                     PokeOp::Delete(key) => {
                         if shape.rows.remove(&key).is_some() {
-                            removed.insert(key);
+                            *stale.entry(key).or_default() += 1;
                         }
                     }
                     PokeOp::Upsert(key, value) => {
                         if !shape.rows.contains_key(&key) {
-                            // A key deleted earlier in this poke and set again belongs at the end,
-                            // not at its old slot: drop the tombstoned slots before pushing.
-                            if removed.contains(&key) {
-                                shape.order.retain(|candidate| !removed.contains(candidate));
-                                removed.clear();
-                            }
-
                             shape.order.push(key.clone());
                         }
 
@@ -2045,8 +2042,15 @@ impl Client {
                 }
             }
 
-            if !removed.is_empty() {
-                shape.order.retain(|candidate| !removed.contains(candidate));
+            if !stale.is_empty() {
+                // `retain` visits in order, so each key's earliest slots are the ones dropped.
+                shape.order.retain(|candidate| match stale.get_mut(candidate) {
+                    Some(count) if *count > 0 => {
+                        *count -= 1;
+                        false
+                    }
+                    _ => true,
+                });
             }
 
             if let Some(checkpoint) = frame.get("checkpoint") {

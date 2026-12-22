@@ -49,4 +49,12 @@ fn shape_view_order_across_deletes_in_one_poke() {
 
     poke("p3", 3, vec![remove("a"), upsert("c"), upsert("a"), upsert("e")]);
     assert_eq!(*last.lock().expect("last"), ["c", "a", "e"]);
+
+    // The same key deleted and set more than once in one poke ends where its last op leaves it.
+    poke(
+        "p4",
+        4,
+        vec![remove("c"), upsert("c"), remove("c"), upsert("c"), remove("e"), upsert("e"), remove("e")],
+    );
+    assert_eq!(*last.lock().expect("last"), ["a", "c"]);
 }

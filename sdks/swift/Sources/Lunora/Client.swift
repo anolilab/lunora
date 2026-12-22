@@ -2187,32 +2187,37 @@ public final class LunoraClient {
                     shape.order.removeAll()
                 }
 
-                // Deleted keys are tombstoned and dropped from `order` in one pass: a removeAll per
-                // delete would scan the whole view each time, quadratic for a poke that empties it.
-                var removed = Set<String>()
+                // Deleted slots are counted per key and dropped from `order` in one pass after the
+                // ops: removing each as it goes would scan the whole view per delete. A key set again
+                // after its delete is appended, so its stale slots always come before the live one.
+                var stale: [String: Int] = [:]
 
                 for (key, value) in decoded {
                     guard let value else {
                         if shape.rows.removeValue(forKey: key) != nil {
-                            removed.insert(key)
+                            stale[key, default: 0] += 1
                         }
                         continue
                     }
 
-                    if shape.rows[key] == nil {
-                        // Deleted earlier in this poke and set again: it belongs at the end, not at
-                        // its old slot, so drop the tombstoned slots before appending.
-                        if removed.contains(key) {
-                            shape.order.removeAll { removed.contains($0) }
-                            removed.removeAll()
-                        }
-
-                        shape.order.append(key)
-                    }
+                    if shape.rows[key] == nil { shape.order.append(key) }
                     shape.rows[key] = value
                 }
 
-                if !removed.isEmpty { shape.order.removeAll { removed.contains($0) } }
+                if !stale.isEmpty {
+                    var kept: [String] = []
+                    kept.reserveCapacity(shape.order.count)
+
+                    for key in shape.order {
+                        if let count = stale[key], count > 0 {
+                            stale[key] = count - 1
+                        } else {
+                            kept.append(key)
+                        }
+                    }
+
+                    shape.order = kept
+                }
 
                 if let checkpoint = LunoraClient.present(frame["checkpoint"]) { shape.checkpoint = checkpoint }
                 if let epoch = LunoraClient.present(frame["epoch"]) { shape.epoch = epoch }

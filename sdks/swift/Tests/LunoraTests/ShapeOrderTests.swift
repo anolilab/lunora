@@ -35,5 +35,9 @@ final class ShapeOrderTests: XCTestCase {
 
         try poke("p3", 3, [remove("a"), upsert("c"), upsert("a"), upsert("e")])
         XCTAssertEqual(last, ["c", "a", "e"])
+
+        // The same key deleted and set more than once in one poke ends where its last op leaves it.
+        try poke("p4", 4, [remove("c"), upsert("c"), remove("c"), upsert("c"), remove("e"), upsert("e"), remove("e")])
+        XCTAssertEqual(last, ["a", "c"])
     }
 }

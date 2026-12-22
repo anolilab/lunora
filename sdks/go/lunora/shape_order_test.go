@@ -58,4 +58,11 @@ func TestShapeViewOrderAcrossDeletesInOnePoke(t *testing.T) {
 	if got := ids(); !reflect.DeepEqual(got, []string{"c", "a", "e"}) {
 		t.Fatalf("after delete + re-insert = %v", got)
 	}
+
+	// The same key deleted and set more than once in one poke: it ends where its last op leaves it.
+	poke("p4", 4, remove("c"), upsert("c"), remove("c"), upsert("c"), remove("e"), upsert("e"), remove("e"))
+
+	if got := ids(); !reflect.DeepEqual(got, []string{"a", "c"}) {
+		t.Fatalf("after repeated delete + re-insert = %v", got)
+	}
 }
