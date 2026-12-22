@@ -165,6 +165,8 @@ const usePaginatedCore = <F extends FunctionReference>(
                 entry.unsub();
                 activeSubs.delete(originalKey);
                 resultsByKey.delete(entry.currentKey);
+                // A page closed before its first result would hold the split/join gate shut until the args change.
+                pendingPageKeys.delete(entry.currentKey);
             }
         }
 
@@ -374,6 +376,7 @@ const usePaginatedCore = <F extends FunctionReference>(
                 entry.unsub();
                 activeSubs.delete(oldKey);
                 resultsByKey.delete(oldKey);
+                pendingPageKeys.delete(oldKey);
             }
         }
 
