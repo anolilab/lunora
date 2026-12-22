@@ -83,7 +83,7 @@ import {
 import { AGG_COUNT, AGG_KEY, AGG_VALUE, doWhereSqlStrategy, jsonPathSql, qualifiedJsonPathSql } from "./do-sql-drizzle";
 import { renderSql, unionAll } from "./drizzle";
 import { estimateUtf8Bytes, utf8ByteLength } from "./estimate-bytes";
-import { boundingBoxGeohashes, coveringGeohashes, haversineMeters, pointInBoundingBox } from "./geo";
+import { boundingBoxGeohashes, coveringGeohashes, geoIndexPrecision, haversineMeters, pointInBoundingBox, readGeoPoint } from "./geo";
 import type { GlobalDatabaseRouter } from "./global-database";
 import type { IndexFieldsByTable, SchemaColumns } from "./index-fields";
 import { describeIndexFields, describeSchemaColumns } from "./index-fields";
@@ -904,19 +904,6 @@ const createGeoBuilder = (geo: GeoStage, tableName: string): GeoFilterBuilderLik
     return builder;
 };
 
-/** Read a `{ lat, lng }` geo point off a stored document, or `undefined` when the column is absent/malformed. */
-const readGeoPoint = (document: Record<string, unknown>, field: string): { lat: number; lng: number } | undefined => {
-    const value = document[field];
-
-    if (value === null || typeof value !== "object") {
-        return undefined;
-    }
-
-    const { lat, lng } = value as { lat?: unknown; lng?: unknown };
-
-    return typeof lat === "number" && typeof lng === "number" ? { lat, lng } : undefined;
-};
-
 /** One scored geo candidate, or `undefined` when the row has no readable point or falls outside the query. */
 const scoreGeoRow = (record: Record<string, unknown>, geo: GeoStage): { creationTime: number; distance: number } | undefined => {
     const point = readGeoPoint(record, geo.definition.field);
@@ -955,7 +942,10 @@ const resolveGeoCandidates = (
         throw new LunoraError("INTERNAL", `geo index "${geo.indexName}" on table "${tableName}": call .near(point, radius) or .within(box)`);
     }
 
-    const prefixes = geo.near ? coveringGeohashes(geo.near.point, geo.near.radiusMeters) : boundingBoxGeohashes(geo.within as GeoWithinFilter);
+    const precision = geoIndexPrecision(geo.definition);
+    const prefixes = geo.near
+        ? coveringGeohashes(geo.near.point, geo.near.radiusMeters, precision)
+        : boundingBoxGeohashes(geo.within as GeoWithinFilter, precision);
     const geoTable = geoTableName(tableName, geo.indexName);
 
     // Each geohash prefix P matches rows whose hash is in `[P, P + "{")` — "{"
@@ -1244,6 +1234,8 @@ const buildReader = (
     sql: SqlExec,
     schema: SchemaLike,
     tableName: string,
+    /** Builds a geohash companion from its current definition before a geo terminal reads it. */
+    ensureGeoBackfilled: (tableName: string, index: GeoIndexDefinitionLike) => void,
     onIndexUse: IndexUseHook = () => undefined,
     onTerminal: (range: KeyRange | undefined) => void = () => undefined,
     meterRows: (count: number) => void = () => undefined,
@@ -1436,6 +1428,8 @@ const buildReader = (
             }
 
             if (stage.geo) {
+                ensureGeoBackfilled(tableName, stage.geo.definition);
+
                 return runGeoTerminalScored(sql, tableName, stage, scopeCondition(), allFilters(), limit, (count) => {
                     scanned = count;
                 }).map((entry) => entry.document);
@@ -1489,6 +1483,10 @@ const buildReader = (
                 return found;
             }
 
+            if (stage.geo) {
+                ensureGeoBackfilled(tableName, stage.geo.definition);
+            }
+
             return runGeoTerminalScored(sql, tableName, stage, scopeCondition(), allFilters(), undefined, (count) => {
                 scanned = count;
             });
@@ -1524,7 +1522,7 @@ const buildReader = (
             // the pages still to come against a cursor from the old order: rows
             // repeated and others were never reached. The arrays are copied
             // because `.filter()` and the range builder push into them.
-            const walker = buildReader(sql, schema, tableName, onIndexUse, onTerminal, meterRows, {
+            const walker = buildReader(sql, schema, tableName, ensureGeoBackfilled, onIndexUse, onTerminal, meterRows, {
                 ...stage,
                 indexFields: [...stage.indexFields],
                 inMemoryFilters: [...stage.inMemoryFilters],
@@ -3591,12 +3589,14 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
     // shadow tables) is a cohesive cluster on the hot write path; it lives in
     // `./ctx-db-companions`, built per ctx-db instance with the writer locals it
     // needs threaded in (à la `ctx-db-rank-page`'s `RankPageDeps`). The returned
-    // backfill helpers (`ensureBackfilled*`) are shared by both the write path
-    // and the aggregate/rank read fast-paths — the per-(table, index) "rebuilt
+    // backfill helpers (`ensure*Backfilled*`) are shared by both the write path
+    // and the aggregate/rank/geo reads — the per-(table, index) "rebuilt
     // this instance?" set lives inside the factory.
     const {
         ensureBackfilledForTable,
         ensureBackfilledIndex: ensureBackfilled,
+        ensureGeoBackfilled,
+        ensureGeoBackfilledForTable,
         ensureRankBackfilled,
         ensureRankBackfilledForTable,
         syncAggregates,
@@ -4380,6 +4380,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
 
             ensureBackfilledForTable(tableName);
             ensureRankBackfilledForTable(tableName);
+            ensureGeoBackfilledForTable(tableName);
 
             if (softDeleteTable && softField) {
                 // Soft delete: keep the row, stamp the marker column. Mechanically
@@ -5039,6 +5040,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // INSERT lands in both the rebuild and the +1 step.
             ensureBackfilledForTable(tableName);
             ensureRankBackfilledForTable(tableName);
+            ensureGeoBackfilledForTable(tableName);
 
             runWrite(sql, tableName, insertRowSql(tableName), [id, creationTime, encodeDocJson(documentWithMeta)]);
 
@@ -5092,6 +5094,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // rows we are about to write).
             ensureBackfilledForTable(tableName);
             ensureRankBackfilledForTable(tableName);
+            ensureGeoBackfilledForTable(tableName);
 
             // Build every row up front: column defaults + a minted (or, for trusted
             // import, an explicit) id. **No `.check()` validators, no foreign key existence
@@ -5392,6 +5395,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
 
             ensureBackfilledForTable(tableName);
             ensureRankBackfilledForTable(tableName);
+            ensureGeoBackfilledForTable(tableName);
 
             // Optimistic-concurrency guard: CAS on the read-time `__doc__`
             // snapshot. The before-update trigger above spans an `await`, so a
@@ -5597,6 +5601,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 sql,
                 schema,
                 tableName,
+                ensureGeoBackfilled,
                 onIndexUse,
                 (range) => {
                     // A provable slice goes to the dedicated range channel; an
@@ -5981,6 +5986,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
 
             ensureBackfilledForTable(tableName);
             ensureRankBackfilledForTable(tableName);
+            ensureGeoBackfilledForTable(tableName);
 
             // Optimistic-concurrency guard: CAS on the read-time `__doc__`
             // snapshot so a write that committed during the before-update

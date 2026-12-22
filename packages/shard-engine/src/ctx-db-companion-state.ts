@@ -1,14 +1,13 @@
 /**
- * Durable rebuild markers for the DO store's aggregate (`__agg_*`) and rank
- * (`__rank_*`) companions.
+ * Durable rebuild markers for the DO store's aggregate (`__agg_*`), rank
+ * (`__rank_*`) and geohash (`__geo_*`) companions.
  *
  * A companion is derived from its source table: one full scan rebuilds it, and
- * from then on every row write steps it with a `-prev + next` delta. This table
- * records, per companion, the signature of the definition it was last rebuilt
- * from. A matching signature means "built from this definition and maintained
- * ever since", so the companion is trusted; anything else rebuilds it. Codegen
- * builds a ctx-db per dispatch, so a per-instance memo alone would rescan the
- * table on every request.
+ * from then on every row write keeps it in step. This table records, per
+ * companion, the signature of the definition it was last rebuilt from. A matching
+ * signature means "built from this definition and maintained ever since", so the
+ * companion is trusted; anything else rebuilds it. Codegen builds a ctx-db per
+ * dispatch, so a per-instance memo alone would rescan the table on every request.
  *
  * **Invariant: every write to a source table goes through the ctx-db writer**,
  * whose write paths run the ensure hook before the row write and the companion
@@ -33,9 +32,10 @@ import { compareStrings, encodeAggregateKey } from "./aggregate-tally";
 import type { SqlExec } from "./ctx-db";
 import { runDrizzle } from "./do-exec";
 import { sqliteInList } from "./drizzle";
-import type { AggregateIndexDefinitionLike, RankIndexDefinitionLike } from "./schema-types";
+import { geoIndexPrecision } from "./geo";
+import type { AggregateIndexDefinitionLike, GeoIndexDefinitionLike, RankIndexDefinitionLike } from "./schema-types";
 
-/** Reserved table holding one rebuild marker per aggregate or rank companion. */
+/** Reserved table holding one rebuild marker per aggregate, rank or geohash companion. */
 const COMPANION_STATE_TABLE = "__lunora_companion_state";
 
 /**
@@ -55,6 +55,13 @@ const AGGREGATE_FORMAT_VERSION = 1;
  * are deleted.
  */
 const RANK_FORMAT_VERSION = 2;
+
+/**
+ * Version 1 of the geohash rebuild's output: one `(__id__, __geohash__, __lat__,
+ * __lng__)` row per LIVE source row whose indexed field holds a point. Bump it
+ * when that output changes.
+ */
+const GEO_FORMAT_VERSION = 1;
 
 /** A static `where`, in a key order that does not depend on how it was declared. */
 const whereSignature = (where: Record<string, unknown> | undefined): string => (where ? encodeAggregateKey(Object.keys(where), where) : "");
@@ -88,6 +95,10 @@ const rankSignature = (index: RankIndexDefinitionLike, softField: string | undef
         whereSignature(index.where),
         softField ?? "",
     ]);
+
+/** Everything a geohash rebuild's output depends on: the indexed field, the stored hash length and the soft-delete field. */
+const geoSignature = (index: GeoIndexDefinitionLike, softField: string | undefined): string =>
+    JSON.stringify([GEO_FORMAT_VERSION, index.field, geoIndexPrecision(index), softField ?? ""]);
 
 const createStateTable = (sql: SqlExec): void => {
     runDrizzle(
@@ -156,4 +167,13 @@ class CompanionMemo {
     }
 }
 
-export { aggregateSignature, clearCompanionSignatures, CompanionMemo, migrateCompanionState, rankSignature, readCompanionSignature, writeCompanionSignature };
+export {
+    aggregateSignature,
+    clearCompanionSignatures,
+    CompanionMemo,
+    geoSignature,
+    migrateCompanionState,
+    rankSignature,
+    readCompanionSignature,
+    writeCompanionSignature,
+};

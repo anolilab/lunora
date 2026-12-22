@@ -35,25 +35,32 @@ const EARTH_RADIUS_METERS = 6_371_008.8;
 const DEG_TO_RAD = Math.PI / 180;
 
 /**
- * Approximate geohash cell WIDTH (east-west extent) in metres by prefix length
- * (index 1..12), at the equator. Index 0 is a placeholder (a zero-length geohash
- * is the whole globe). Cells are square at odd lengths and twice as wide as they
- * are tall at even lengths (each geohash char adds 3 lng + 2 lat bits, alternating
- * with a leading lng bit), so this is *not* the covering basis on its own — see
- * {@link CELL_HEIGHT_METERS}.
+ * The number of longitude sectors and latitude bands a geohash grid of `length`
+ * characters divides the globe into. Each character adds 5 bits (lng first, then
+ * alternating), so `5·length` bits split as `ceil` lng / `floor` lat.
  */
-const CELL_WIDTH_METERS = [Number.POSITIVE_INFINITY, 5_009_400, 1_252_300, 156_500, 39_100, 4900, 1200, 152.9, 38.2, 4.77, 1.19, 0.149, 0.037];
+const geohashBandCounts = (length: number): { latBands: number; lngSectors: number } => {
+    const totalBits = 5 * length;
+
+    return { latBands: 2 ** Math.floor(totalBits / 2), lngSectors: 2 ** Math.ceil(totalBits / 2) };
+};
 
 /**
- * Approximate geohash cell HEIGHT (north-south extent) in metres by prefix length.
- * Unlike width, height does NOT converge toward the poles, so it is latitude-
- * independent. Derived from {@link CELL_WIDTH_METERS}: even prefix lengths yield
- * cells half as tall as wide (`width / 2`); odd lengths yield (approximately)
- * square cells (`width`). Height is one of the two independent constraints
- * {@link precisionForRadius} requires the covering cell to satisfy — paired with
- * the latitude-adjusted width, it replaces the old single "min dimension" basis.
+ * Geohash cell sizes in metres at the equator, finest (12 characters) first. Exact
+ * on {@link haversineMeters}'s sphere: rounded up by even 0.1%, a cell would pass
+ * the covering test for a radius it falls short of, and the 3×3 would drop points
+ * at the rim.
+ *
+ * Cells are square at odd lengths and twice as wide as they are tall at even ones.
+ * Only the width converges toward the poles, so height and width are separate
+ * constraints in {@link precisionForRadius}.
  */
-const CELL_HEIGHT_METERS = CELL_WIDTH_METERS.map((width, length) => (length % 2 === 0 ? width / 2 : width));
+const CELL_SIZES_METERS = Array.from({ length: 12 }, (_, i) => {
+    const length = 12 - i;
+    const { latBands, lngSectors } = geohashBandCounts(length);
+
+    return { height: (Math.PI * EARTH_RADIUS_METERS) / latBands, length, width: (2 * Math.PI * EARTH_RADIUS_METERS) / lngSectors };
+});
 
 /**
  * Latitude cosine floor applied to the east-west width test for longitude
@@ -93,17 +100,6 @@ const POLE_CAP_MAX_PRECISION = 2;
 /** The query radius expressed as degrees of latitude (arc length on the sphere). */
 const radiusDegrees = (radiusMeters: number): number => radiusMeters / EARTH_RADIUS_METERS / DEG_TO_RAD;
 
-/**
- * The number of longitude sectors and latitude bands a geohash grid of `length`
- * characters divides the globe into. Each character adds 5 bits (lng first, then
- * alternating), so `5·length` bits split as `ceil` lng / `floor` lat.
- */
-const geohashBandCounts = (length: number): { latBands: number; lngSectors: number } => {
-    const totalBits = 5 * length;
-
-    return { latBands: 2 ** Math.floor(totalBits / 2), lngSectors: 2 ** Math.ceil(totalBits / 2) };
-};
-
 /** A latitude/longitude point (WGS84 decimal degrees). */
 // eslint-disable-next-line import/exports-last -- kept next to the private geohash code it builds on or that uses it
 export interface GeoPoint {
@@ -120,6 +116,28 @@ export interface GeoBoundingBox {
 
 /** Clamp `precision` into the supported 1..12 geohash-length range. */
 const clampPrecision = (precision: number): number => Math.min(Math.max(Math.trunc(precision), 1), 12);
+
+/**
+ * The length of the hashes a `.geoIndex()` companion stores. The write path, the
+ * rebuild marker and the covering functions all resolve it here: a covering prefix
+ * longer than the stored hash matches no row.
+ */
+// eslint-disable-next-line import/exports-last -- kept next to the private geohash code it builds on or that uses it
+export const geoIndexPrecision = (index: { precision?: number }): number => clampPrecision(index.precision ?? GEO_DEFAULT_PRECISION);
+
+/** Read a `{ lat, lng }` geo point off a stored document, or `undefined` when the column is absent/malformed. */
+// eslint-disable-next-line import/exports-last -- kept next to the private geohash code it builds on or that uses it
+export const readGeoPoint = (document: Record<string, unknown>, field: string): GeoPoint | undefined => {
+    const value = document[field];
+
+    if (value === null || typeof value !== "object") {
+        return undefined;
+    }
+
+    const { lat, lng } = value as { lat?: unknown; lng?: unknown };
+
+    return typeof lat === "number" && typeof lng === "number" ? { lat, lng } : undefined;
+};
 
 /**
  * Encode `point` to a geohash of `precision` characters. Standard interleaved
@@ -191,9 +209,9 @@ export const haversineMeters = (a: GeoPoint, b: GeoPoint): number => {
 
 /**
  * The largest (finest) geohash precision whose cell satisfies both covering
- * constraints at `lat`: its north-south {@link CELL_HEIGHT_METERS height} and its
- * latitude-adjusted east-west width (`{@link CELL_WIDTH_METERS width} · cos(φ)`,
- * with `cos(φ)` clamped by {@link MIN_LATITUDE_COSINE}) are each at least
+ * constraints at `lat`: its north-south height and its latitude-adjusted
+ * east-west width (`width · cos(φ)` over {@link CELL_SIZES_METERS}, with `cos(φ)`
+ * clamped by {@link MIN_LATITUDE_COSINE}) are each at least
  * `radiusMeters`. Treating the two axes independently — rather than discounting a
  * single "min dimension" by `1 / cos(lat)`, which over-coarsened the height axis at
  * mid latitudes — picks an equal-or-finer precision while still only ever
@@ -206,20 +224,14 @@ export const haversineMeters = (a: GeoPoint, b: GeoPoint): number => {
  * past the diagonal neighbour's east-west edge while still `width · cos(lat) ≥
  * radius`. Using `cos(φ) ≤ cos(lat)` only ever picks an equal-or-coarser precision
  * (a wider candidate set) — it never narrows the covering.
+ *
+ * `undefined` when even a one-character cell fails a constraint: no longer prefix
+ * can pass either, so no 3×3 covers the circle.
  */
-const precisionForRadius = (radiusMeters: number, lat: number): number => {
+const precisionForRadius = (radiusMeters: number, lat: number): number | undefined => {
     const cosLat = Math.max(Math.cos(polewardLatitude(lat, radiusMeters) * DEG_TO_RAD), MIN_LATITUDE_COSINE);
 
-    for (let length = CELL_WIDTH_METERS.length - 1; length >= 1; length -= 1) {
-        const width = CELL_WIDTH_METERS[length];
-        const height = CELL_HEIGHT_METERS[length];
-
-        if (width !== undefined && height !== undefined && width * cosLat >= radiusMeters && height >= radiusMeters) {
-            return length;
-        }
-    }
-
-    return 1;
+    return CELL_SIZES_METERS.find(({ height, width }) => width * cosLat >= radiusMeters && height >= radiusMeters)?.length;
 };
 
 // Adjacency tables for geohash neighbour computation (Niemeyer's algorithm).
@@ -265,12 +277,13 @@ const adjacent = (hash: string, direction: Direction): string => {
 /**
  * A COMPLETE polar-band covering: every longitude sector of every latitude band the
  * query circle touches, at `min(precision, {@link POLE_CAP_MAX_PRECISION})`. Used
- * only inside the pole caps, where longitude convergence lets the circle wrap past a
- * 3×3 neighbourhood east-west. Because it enumerates ALL longitudes for the touched
- * latitude bands, and every in-radius point lies within `radiusDegrees` of the
- * centre latitude (great-circle arc ≥ latitude delta), the band is exhaustive — no
- * in-radius row can hash outside it. Cell count is bounded by the precision cap (≤ 32
- * prefixes over all legitimate near-pole queries).
+ * where a 3×3 neighbourhood cannot span the circle: inside the pole caps, and for a
+ * circle that outgrows a one-character cell, which longitude convergence brings on
+ * at ever smaller radii towards a pole. Because it enumerates ALL longitudes for the
+ * touched latitude bands, and every in-radius point lies within `radiusDegrees` of
+ * the centre latitude (great-circle arc ≥ latitude delta), the band is exhaustive —
+ * no in-radius row can hash outside it. Cell count is bounded by the precision cap (≤ 32
+ * prefixes: the whole globe at one character, or one band at two).
  */
 const poleCapCovering = (center: GeoPoint, radiusMeters: number, precision: number): string[] => {
     const bandPrecision = Math.min(precision, POLE_CAP_MAX_PRECISION);
@@ -309,19 +322,26 @@ const poleCapCovering = (center: GeoPoint, radiusMeters: number, precision: numb
  * east-west width, so the 3×3 neighbourhood covers the circle. When the query
  * circle's poleward extent reaches the {@link LAT_CAP_DEGREES pole-cap latitude} —
  * where the {@link MIN_LATITUDE_COSINE} clamp would let the circle out-reach the 3×3
- * east-west — the result is instead a complete {@link poleCapCovering polar band}.
- * These are the geohash prefixes to range-scan for a proximity query. Deduplicated
- * (near a pole neighbours can collapse).
+ * east-west — or no cell is large enough for the circle, the result is instead a
+ * complete {@link poleCapCovering polar band}. These are the geohash prefixes to
+ * range-scan for a proximity query. Deduplicated (near a pole neighbours can collapse).
+ *
+ * `maxPrecision` is the length of the stored hashes ({@link geoIndexPrecision}); no
+ * returned prefix is longer. Capping can only shorten the prefix, and both cell
+ * dimensions grow with every character dropped, so a cell that passed the covering
+ * constraints still passes them; the polar band is complete at any precision.
  */
-export const coveringGeohashes = (center: GeoPoint, radiusMeters: number): string[] => {
+export const coveringGeohashes = (center: GeoPoint, radiusMeters: number, maxPrecision: number): string[] => {
     const radius = Math.max(radiusMeters, 1);
-    const precision = precisionForRadius(radius, center.lat);
+    const covering = precisionForRadius(radius, center.lat);
+    const precision = Math.min(covering ?? 1, clampPrecision(maxPrecision));
     const latPoleward = polewardLatitude(center.lat, radius);
 
     // Once the circle's poleward extent reaches the cap latitude the clamped
     // east-west width test is unsafe for a 3×3 (this is exactly where cos(φ) would
-    // fall below MIN_LATITUDE_COSINE), so return a complete polar band instead.
-    if (latPoleward >= LAT_CAP_DEGREES) {
+    // fall below MIN_LATITUDE_COSINE), and where no cell passes there is no 3×3 to
+    // use, so return a complete polar band instead.
+    if (covering === undefined || latPoleward >= LAT_CAP_DEGREES) {
         return poleCapCovering(center, radius, precision);
     }
 
@@ -356,9 +376,10 @@ export const boundingBoxCenter = (box: GeoBoundingBox): GeoPoint => {
  * Geohash prefixes covering `box`: the covering cells of the circle centered on
  * the box whose radius reaches the north-east corner, guaranteeing every point
  * in the box is scanned before the exact `pointInBoundingBox` refine.
+ * `maxPrecision` caps the prefix length as in {@link coveringGeohashes}.
  */
-export const boundingBoxGeohashes = (box: GeoBoundingBox): string[] => {
+export const boundingBoxGeohashes = (box: GeoBoundingBox, maxPrecision: number): string[] => {
     const center = boundingBoxCenter(box);
 
-    return coveringGeohashes(center, Math.max(haversineMeters(center, box.ne), 1));
+    return coveringGeohashes(center, Math.max(haversineMeters(center, box.ne), 1), maxPrecision);
 };
