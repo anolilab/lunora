@@ -193,7 +193,7 @@ const DocsContent = ({ lastModified, path }: { lastModified: string | null; path
                 <p className="text-muted-foreground -mt-2 mb-6 text-sm">
                     Last updated:{" "}
                     <time dateTime={lastModified}>
-                        {new Date(lastModified).toLocaleDateString("en-US", { day: "numeric", month: "long", year: "numeric" })}
+                        {new Date(lastModified).toLocaleDateString("en-US", { day: "numeric", month: "long", timeZone: "UTC", year: "numeric" })}
                     </time>
                 </p>
             ) : null}
