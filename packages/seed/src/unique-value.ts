@@ -403,8 +403,14 @@ const stringDeal = (constraints: Constraints, table: string, column: string): Un
  */
 const planUniqueFkDeal = (pool: ReadonlyArray<string>, table: string, column: string): UniqueDeal => domainDeal(pool, table, column);
 
+/**
+ * Whether the column accepts `value`, `.check()` refinements included. A validator `@lunora/codegen`'s
+ * `schemaFromIr` read from source has no parser and its refinements are unknown, so its domain is taken as declared.
+ */
+const accepts = (validator: Validator, value: unknown): boolean => (validator as Partial<Validator>).safeParse?.(value).ok ?? true;
+
 /** The members of a finite domain that the validator accepts; a `.check()` refinement can rule some out. */
-const acceptedBy = (validator: Validator, domain: ReadonlyArray<unknown>): ReadonlyArray<unknown> => domain.filter((value) => validator.safeParse(value).ok);
+const acceptedBy = (validator: Validator, domain: ReadonlyArray<unknown>): ReadonlyArray<unknown> => domain.filter((value) => accepts(validator, value));
 
 /**
  * Add `null` to a closed domain when the column is `.nullable()`: a SQL NULL is one more value the
@@ -565,7 +571,7 @@ const arrayValuesDeal = (field: FieldSpec, constraints: Constraints, table: stri
         valueAt: (index) => {
             const value = arrayAt(domain, shortest, index % count);
 
-            if (!field.validator.safeParse(value).ok) {
+            if (!accepts(field.validator, value)) {
                 refuse(
                     table,
                     field.name,

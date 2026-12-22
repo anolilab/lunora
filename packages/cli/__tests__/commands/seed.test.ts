@@ -195,6 +195,50 @@ export default defineSchema({
         expect(documents.map((document) => reading.safeParse(decodeWire(document))).filter((parsed) => !parsed.ok)).toStrictEqual([]);
     });
 
+    describe("closed domains read from the schema source", () => {
+        const seedColumn = async (column: string, count: number): Promise<unknown[]> => {
+            mkdirSync(join(workDir, "lunora"), { recursive: true });
+            writeFileSync(
+                join(workDir, "lunora", "schema.ts"),
+                `import { defineSchema, defineTable } from "@lunora/server";
+import { v } from "@lunora/values";
+
+export default defineSchema({ t: defineTable({ c: ${column} }) });
+`,
+                "utf8",
+            );
+            vi.spyOn(process.stdout, "write").mockReturnValue(true);
+
+            const { ndjson } = await runSeedCommand({ count, cwd: workDir, dryRun: true, logger: silentLogger() });
+
+            return ndjson
+                .split("\n")
+                .filter((line) => line.trim().length > 0 && !line.startsWith('{"end"'))
+                .map((line) => decodeWire((JSON.parse(line) as { doc: Record<string, unknown> }).doc.c));
+        };
+
+        it.each([
+            ["v.boolean().unique()", [false, true]],
+            ["v.boolean().nullable().unique()", [false, true, null]],
+            ['v.union(v.literal("a"), v.literal("b"), v.null()).unique()', ["a", "b", null]],
+            ["v.union(v.literal(1n), v.literal(-2_000n)).unique()", [1n, -2000n]],
+            ["v.array(v.boolean()).unique()", [[], [false], [true]]],
+        ])("deals %s each declared value once", async (column, expected: unknown[]) => {
+            expect.assertions(2);
+
+            const values = await seedColumn(column, expected.length);
+
+            expect(values).toHaveLength(expected.length);
+            expect(values).toStrictEqual(expect.arrayContaining(expected));
+        });
+
+        it("refuses more rows than a unique boolean has values, naming the column", async () => {
+            expect.assertions(1);
+
+            await expect(seedColumn("v.boolean().unique()", 3)).rejects.toThrow(/unique column "c" has only 2 possible values/u);
+        });
+    });
+
     it("rejects an unknown --table", async () => {
         expect.assertions(1);
 
