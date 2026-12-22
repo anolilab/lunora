@@ -555,3 +555,22 @@ pub fn subscribe_refused_for_rate_is_retried_at_the_hint() {
     a_socket_change_restarts_the_refusal_count();
     detaching_cancels_a_pending_shape_retry();
 }
+
+/// The `subscriptionRetry` golden cases, as the manifest names them.
+pub fn subscription_retry_hint_resubscribes_once() {
+    re_subscribes_once_cold_at_the_hint();
+    the_error_still_reaches_the_handler();
+    a_later_hint_replaces_the_pending_one();
+    each_cancel_frame_cancels();
+    no_retry_frames_schedule_nothing();
+    unsubscribe_cancels();
+    detach_cancels();
+    attach_cancels();
+    a_hint_after_detach_or_close_schedules_nothing();
+    close_cancels();
+    the_hint_is_clamped();
+    a_data_frame_that_cannot_be_applied_keeps_the_retry();
+    a_settled_that_cuts_off_a_run_keeps_the_retry();
+    a_cold_retry_forgets_the_confirmed_cursor();
+    a_slow_error_handler_does_not_push_the_retry_later();
+}
