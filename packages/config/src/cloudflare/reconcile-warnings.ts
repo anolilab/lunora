@@ -11,6 +11,7 @@ import artifactsBindingHint from "../artifacts-hint";
 import { DEV_VARS_FILE, parseDevVariableEntries } from "../dev-variables-format";
 import type { InferredBindings } from "../infer-bindings";
 import { secretSourcesFromBindings } from "../infer-bindings";
+import { describePaymentProviders, PAYMENT_PROVIDER_SECRETS, secretsForPackages } from "../package-secrets-registry";
 import { requiredSecrets } from "../scaffold-dev-variables";
 import type { ExportGap } from "./reconcile-bindings";
 import type { WranglerShape } from "./wrangler-shape";
@@ -160,34 +161,44 @@ const orphanedWorkflowWarnings = (inferred: InferredBindings, parsed: WranglerSh
         );
 };
 
-/** Queue consumer/producer entries no `defineQueue` export declares. */
+/** Queue consumer/producer entries no `defineQueue` export declares, and producers left on a queue's old name by a rename. */
 const orphanedQueueWarnings = (inferred: InferredBindings, parsed: WranglerShape): string[] => {
     if (inferred.queues.length === 0) {
         return [];
     }
 
     const declaredNames = new Set(inferred.queues.map((queue) => queue.name));
-    const declaredBindings = new Set(inferred.queues.map((queue) => queue.bindingName));
+    const byBinding = new Map(inferred.queues.map((queue) => [queue.bindingName, queue]));
+    const producers = (parsed.queues?.producers ?? []).filter((producer) => producer !== null);
+    const redirected = producers.flatMap((producer) => {
+        const queue = byBinding.get(producer.binding ?? "");
+
+        return queue === undefined || producer.queue === undefined || producer.queue === queue.name ? [] : [{ live: producer.queue, queue }];
+    });
+    // Codegen routes a queue a push export's producer points at to that export's handler, whatever the queue is called.
+    const routedNames = new Set(redirected.filter(({ queue }) => queue.mode === "push").map(({ live }) => live));
 
     return [
         ...(parsed.queues?.consumers ?? []).flatMap((consumer) => {
             const { queue } = consumer;
 
-            return queue === undefined || declaredNames.has(queue)
+            return queue === undefined || declaredNames.has(queue) || routedNames.has(queue)
                 ? []
                 : [
                       `wrangler.jsonc subscribes queues.consumers[] to "${queue}" but no defineQueue export declares that queue — a leftover from a rename keeps delivering batches this worker has no handler for (they retry to exhaustion, then drop or dead-letter). Remove it if it is not hand-wired.`,
                   ];
         }),
-        ...(parsed.queues?.producers ?? []).flatMap((producer) => {
-            const binding = producer?.binding;
-
-            return binding === undefined || declaredBindings.has(binding)
+        ...redirected.map(
+            ({ live, queue }) =>
+                `wrangler.jsonc queues.producers[] binding "${queue.bindingName}" sends to "${live}", but defineQueue export "${queue.exportName}" is named "${queue.name}". "${live}" is the live queue; nothing sends to "${queue.name}" through this binding. To move, point the producer at "${queue.name}" (messages still in "${live}" stay there). To stay, set \`name: "${live}"\` on the export.`,
+        ),
+        ...producers.flatMap(({ binding }) =>
+            binding === undefined || byBinding.has(binding)
                 ? []
                 : [
                       `wrangler.jsonc declares queues.producers[] binding "${binding}" but no defineQueue export declares it — a leftover from a rename. Remove it if it is not hand-wired.`,
-                  ];
-        }),
+                  ],
+        ),
     ];
 };
 
@@ -234,30 +245,12 @@ const orphanedEntryWarnings = (inferred: InferredBindings, parsed: WranglerShape
  */
 
 /**
- * Every `@lunora/payment` provider adapter and the `.dev.vars` secret pair that
- * configures it. Mirrors the `@lunora/payment/<adapter>` entries in
- * `package-secrets-registry.ts` and the adapters under
- * `packages/payment/src/providers/` — a provider is "configured" when **both**
- * of its keys carry a non-empty value.
- */
-const PAYMENT_PROVIDER_SECRETS: ReadonlyArray<{ keys: readonly [string, string]; label: string }> = [
-    { keys: ["STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET"], label: "Stripe" },
-    { keys: ["POLAR_ACCESS_TOKEN", "POLAR_WEBHOOK_SECRET"], label: "Polar" },
-    { keys: ["CREEM_API_KEY", "CREEM_WEBHOOK_SECRET"], label: "Creem" },
-    { keys: ["AUTUMN_SECRET_KEY", "AUTUMN_WEBHOOK_SECRET"], label: "Autumn" },
-    { keys: ["DODO_PAYMENTS_API_KEY", "DODO_PAYMENTS_WEBHOOK_SECRET"], label: "Dodo Payments" },
-];
-
-/** Render the provider list for the reminder, e.g. `STRIPE_SECRET_KEY + STRIPE_WEBHOOK_SECRET (Stripe) or …`. */
-const describePaymentProviders = (): string => PAYMENT_PROVIDER_SECRETS.map(({ keys, label }) => `${keys[0]} + ${keys[1]} (${label})`).join(" or ");
-
-/**
  * True when `.dev.vars` already carries a complete secret pair for any supported
- * payment provider — the reminder is then noise, so it is suppressed. A missing
- * or unreadable `.dev.vars` counts as unconfigured (warn), which is the safe
+ * payment provider, or the dev provider's one secret when the app imports it —
+ * the reminder is then noise, so it is suppressed. A missing or unreadable `.dev.vars` counts as unconfigured (warn), which is the safe
  * direction for a setup hint.
  */
-const hasConfiguredPaymentProvider = (projectRoot: string): boolean => {
+const hasConfiguredPaymentProvider = (inferred: InferredBindings, projectRoot: string): boolean => {
     let content: string;
 
     try {
@@ -268,7 +261,9 @@ const hasConfiguredPaymentProvider = (projectRoot: string): boolean => {
 
     const values = new Map(parseDevVariableEntries(content).map((entry) => [entry.key, entry.value]));
 
-    return PAYMENT_PROVIDER_SECRETS.some(({ keys }) => keys.every((key) => (values.get(key) ?? "") !== ""));
+    const devKeys = inferred.usesPaymentDev ? [secretsForPackages(["@lunora/payment/dev"]).map((entry) => entry.key)] : [];
+
+    return [...devKeys, ...PAYMENT_PROVIDER_SECRETS.map(({ keys }) => keys)].some((keys) => keys.every((key) => (values.get(key) ?? "") !== ""));
 };
 
 /**
@@ -337,7 +332,7 @@ const collectWarnings = (inferred: InferredBindings, projectRoot: string, parsed
         warnings.push("containers are declared but observability is explicitly disabled in wrangler.jsonc — container logs will not be captured.");
     }
 
-    if (inferred.usesPayments && !hasConfiguredPaymentProvider(projectRoot)) {
+    if (inferred.usesPayments && !hasConfiguredPaymentProvider(inferred, projectRoot)) {
         // Payment state rides the app's existing ShardDO via ctx.db, so there is
         // no wrangler binding to provision — only the provider secrets, which
         // live in .dev.vars (not wrangler.jsonc) and the scaffolder can't

@@ -1084,7 +1084,10 @@ export { SupportAgentWorkflow } from "../../lunora/_generated/agents.js";
         // Payment rides the existing ShardDO via ctx.db — no extra DO binding.
         expect(result.durableObjects.map((object) => object.binding)).toEqual(["SHARD"]);
         expect(result.signals.some((signal) => signal.includes("@lunora/payment"))).toBe(true);
-        expect(result.signals.some((signal) => signal.includes("STRIPE_SECRET_KEY") && signal.includes("POLAR_ACCESS_TOKEN"))).toBe(true);
+
+        const hint = result.signals.find((signal) => signal.includes("STRIPE_SECRET_KEY"));
+
+        expect(["POLAR_ACCESS_TOKEN", "CREEM_API_KEY", "AUTUMN_SECRET_KEY", "DODO_PAYMENTS_API_KEY"].filter((key) => !hint?.includes(key))).toStrictEqual([]);
     });
 
     it("reports the imported payment adapter's subpath, so only its secrets are scaffolded (#1022)", async () => {

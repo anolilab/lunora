@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { runCodegen } from "@lunora/codegen";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -37,7 +37,7 @@ describe("handlePolicyScaffoldRequest", () => {
     const writeProjectFile = (relativePath: string, source: string): void => {
         const full = join(lunoraDirectory, relativePath);
 
-        mkdirSync(lunoraDirectory, { recursive: true });
+        mkdirSync(dirname(full), { recursive: true });
         writeFileSync(full, source, "utf8");
     };
 
@@ -122,10 +122,38 @@ describe("handlePolicyScaffoldRequest", () => {
         expect(readFileSync(join(lunoraDirectory, "invoices.policies.ts"), "utf8")).toBe("export const invoicesPolicies = [];\n");
     });
 
-    it("appends .use(rls(...)) to an existing procedure on a wireRls POST", () => {
-        expect.assertions(2);
+    it.each([
+        ["invoices", "./invoices.policies"],
+        ["billing/invoices", "../invoices.policies"],
+    ])("wires a scaffolded policy set into %s and imports it", (filePath, specifier) => {
+        expect.assertions(3);
+
+        writeProjectFile(`${filePath}.ts`, PROCEDURE);
+        handlePolicyScaffoldRequest({ body: { kind: "scaffoldPolicy", name: "invoices", table: "invoices" }, method: "POST", projectRoot });
+
+        const result = handlePolicyScaffoldRequest({
+            body: { exportName: "listInvoices", filePath, kind: "wireRls", policies: "invoicesPolicies" },
+            method: "POST",
+            projectRoot,
+        });
+        const source = readFileSync(join(lunoraDirectory, `${filePath}.ts`), "utf8");
+
+        expect(result.status).toBe(200);
+        expect(source).toContain(".use(rls(invoicesPolicies))");
+        expect(source).toContain(`import { invoicesPolicies } from "${specifier}";`);
+    });
+
+    it.each([
+        ["no file exports", []],
+        ["two files export", ["a.policies.ts", "b.policies.ts"]],
+    ])("refuses to wire a policy set that %s, and writes nothing", (_case, files) => {
+        expect.assertions(3);
 
         writeProjectFile("invoices.ts", PROCEDURE);
+
+        for (const name of files) {
+            writeProjectFile(name, "export const invoicesPolicies = [];\n");
+        }
 
         const result = handlePolicyScaffoldRequest({
             body: { exportName: "listInvoices", filePath: "invoices", kind: "wireRls", policies: "invoicesPolicies" },
@@ -133,8 +161,9 @@ describe("handlePolicyScaffoldRequest", () => {
             projectRoot,
         });
 
-        expect(result.status).toBe(200);
-        expect(readFileSync(join(lunoraDirectory, "invoices.ts"), "utf8")).toContain(".use(rls(invoicesPolicies))");
+        expect(result.status).toBe(422);
+        expect(result.body).toStrictEqual({ error: "unknown-policies", ok: false });
+        expect(readFileSync(join(lunoraDirectory, "invoices.ts"), "utf8")).toBe(PROCEDURE);
     });
 
     it("returns 404 when the procedure file is missing", () => {

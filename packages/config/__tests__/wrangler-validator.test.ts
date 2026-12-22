@@ -3982,6 +3982,18 @@ export const schema = defineSchema({
             expect(report.errors.join(" ")).not.toContain("TypeError");
         });
 
+        it.each([
+            ["assets", "assets must be an object"],
+            ["limits", "limits must be an object"],
+            ["queues", "queues must be a { producers, consumers } object"],
+        ])("reports a null %s block instead of throwing", (section, message) => {
+            expect.assertions(1);
+
+            const report = validateWranglerConfig({ compatibility_date: REQUIRED_COMPATIBILITY_DATE, [section]: null });
+
+            expect(report.errors.join(" ")).toContain(message);
+        });
+
         it("ignores a binding whose class lives in another script (script_name set)", () => {
             expect.assertions(1);
 

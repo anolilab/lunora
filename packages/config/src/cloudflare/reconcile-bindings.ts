@@ -1150,7 +1150,7 @@ const planWranglerBindings = (
         {
             enabled: inferred.queues.length > 0,
             run: (text) => {
-                const step = reconcileQueues(text, parsed, inferred.queues, ownedTuning.queues ?? {});
+                const step = reconcileQueues(text, parsed, inferred.queues, ownedTuning.queues ?? {}, createsCloudflareResources(target));
 
                 ownedScopes.queues = step.owned;
 

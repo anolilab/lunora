@@ -169,6 +169,89 @@ const retuneConsumers = (
     return { entries, owned: nextOwned, text: nextText, updated, warnings };
 };
 
+/** Wrangler refuses a config with this consumer type. Cloudflare enables HTTP pull from its CLI or dashboard only. */
+const HTTP_PULL = "http_pull";
+
+const enableHttpPull = (queue: string): string =>
+    `run \`wrangler queues consumer http add ${queue}\` to let an external consumer pull from it (batch size, retries and the dead-letter queue are flags of that command)`;
+
+/** What {@link alignConsumerModes} did to one scope's consumers. */
+type ConsumerModes = Pick<ConsumerRetune, "entries" | "text" | "updated" | "warnings">;
+
+/**
+ * Bring the `type` of each existing consumer in line with the `mode` of the
+ * `defineQueue` export `match` returns for it.
+ *
+ * On Cloudflare a pull queue has no consumer entry: an `http_pull` one can never
+ * deploy, so it is removed. A worker consumer may be hand-wired and is still
+ * attached to the live queue, so it is only named in a warning. Off Cloudflare
+ * the `http_pull` marker is kept, because it is what makes celld refuse a queue
+ * it cannot serve.
+ */
+const alignConsumerModes = (
+    text: string,
+    consumers: ReadonlyArray<QueueConsumerEntry>,
+    path: ReadonlyArray<string>,
+    match: (entry: QueueConsumerEntry) => InferredQueue | undefined,
+    cloudflare: boolean,
+): ConsumerModes => {
+    const label = path.join(".");
+    const entries: QueueConsumerEntry[] = [];
+    const updated: string[] = [];
+    const warnings: string[] = [];
+    let nextText = text;
+
+    for (const entry of consumers) {
+        const mode = match(entry)?.mode;
+        const name = String(entry.queue);
+        const isPull = entry.type === HTTP_PULL;
+        // Entries removed so far have shifted this one down.
+        const entryPath = [...path, entries.length];
+
+        if (mode === "pull" && cloudflare && isPull) {
+            nextText = applyModify(nextText, entryPath, undefined);
+            updated.push(`${label}/${name} (removed)`);
+            warnings.push(
+                `${label}/${name}: removed the "${HTTP_PULL}" consumer, which wrangler no longer accepts. If HTTP pull is not enabled on the queue yet, ${enableHttpPull(name)}.`,
+            );
+
+            continue;
+        }
+
+        if (mode === "pull" && cloudflare) {
+            warnings.push(
+                `${label}/${name}: defineQueue declares mode "pull", but this worker consumer still takes the queue's messages, and the worker has no handler for them. Delete the entry, run \`wrangler queues consumer worker remove ${name} <worker-name>\`, then ${enableHttpPull(name)}.`,
+            );
+        } else if (mode === "pull" && !isPull) {
+            nextText = applyModify(nextText, [...entryPath, "type"], HTTP_PULL);
+            updated.push(`${label}/${name} (type)`);
+            entries.push({ ...entry, type: HTTP_PULL });
+
+            continue;
+        } else if (mode === "push" && isPull) {
+            const worker = { ...entry };
+
+            delete worker.type;
+
+            nextText = removeProperty(nextText, [...entryPath, "type"]);
+            updated.push(`${label}/${name} (removed type)`);
+            entries.push(worker);
+
+            if (cloudflare) {
+                warnings.push(
+                    `${label}/${name}: the queue is now consumed by this worker. If HTTP pull is enabled on it, run \`wrangler queues consumer http remove ${name}\` before you deploy: a queue takes one consumer, so the deploy fails while the old one is attached.`,
+                );
+            }
+
+            continue;
+        }
+
+        entries.push(entry);
+    }
+
+    return { entries, text: nextText, updated, warnings };
+};
+
 /** A {@link ReconcileStep} that also hands back the consumer fields it now owns. */
 interface QueueStep extends ReconcileStep {
     owned: OwnedTuning;
@@ -180,7 +263,7 @@ interface QueueStep extends ReconcileStep {
  * `queues.consumers[]` (matched by queue name) from the declared `defineQueue`
  * exports, and bring an EXISTING consumer's tuning in line with its export
  * ({@link retuneConsumers}). Every queue gets a producer; push queues add a
- * worker consumer, pull queues add a `type: "http_pull"` consumer. Like
+ * worker consumer. A pull queue adds none on Cloudflare ({@link alignConsumerModes}). Like
  * workflows, queues are NOT Durable Objects — this writes only the `queues`
  * block.
  *
@@ -197,7 +280,7 @@ interface QueueStep extends ReconcileStep {
  * there for why removal needs ownership this file does not record for entries.
  * Pure.
  */
-const reconcileQueues = (text: string, parsed: WranglerShape, queues: ReadonlyArray<InferredQueue>, owned: OwnedTuning): QueueStep => {
+const reconcileQueues = (text: string, parsed: WranglerShape, queues: ReadonlyArray<InferredQueue>, owned: OwnedTuning, cloudflare: boolean): QueueStep => {
     const existing = parsed.queues ?? {};
     const existingProducers = existing.producers ?? [];
     const existingConsumers = existing.consumers ?? [];
@@ -206,9 +289,15 @@ const reconcileQueues = (text: string, parsed: WranglerShape, queues: ReadonlyAr
     const haveConsumer = new Set(existingConsumers.map((entry) => entry.queue));
 
     const missingProducers = queues.filter((queue) => !haveProducer.has(queue.bindingName));
-    const missingConsumers = queues.filter((queue) => !haveConsumer.has(queue.name));
+    // The queues whose consumer entry is this file's to write.
+    const configured = queues.filter((queue) => queue.mode === "push" || !cloudflare);
+    const missingConsumers = configured.filter((queue) => !haveConsumer.has(queue.name));
 
-    const retune = retuneConsumers(text, existingConsumers, ["queues", "consumers"], (entry) => queues.find((queue) => queue.name === entry.queue), owned);
+    const path = ["queues", "consumers"];
+    const modes = alignConsumerModes(text, existingConsumers, path, (entry) => queues.find((queue) => queue.name === entry.queue), cloudflare);
+    const retune = retuneConsumers(modes.text, modes.entries, path, (entry) => configured.find((queue) => queue.name === entry.queue), owned);
+    // Said once, when the queue first appears: nothing in the config shows whether it was done.
+    const newPullQueues = cloudflare ? missingProducers.filter((queue) => queue.mode === "pull" && !haveConsumer.has(queue.name)) : [];
     let nextText = retune.text;
     const nextOwned = { ...retune.owned };
 
@@ -224,7 +313,7 @@ const reconcileQueues = (text: string, parsed: WranglerShape, queues: ReadonlyAr
         const nextConsumers = [
             ...retune.entries,
             ...missingConsumers.map((queue) => {
-                return { queue: queue.name, ...(queue.mode === "pull" ? { type: "http_pull" } : {}), ...declaredConsumerTuning(queue) };
+                return { queue: queue.name, ...(queue.mode === "pull" ? { type: HTTP_PULL } : {}), ...declaredConsumerTuning(queue) };
             }),
         ];
 
@@ -246,8 +335,12 @@ const reconcileQueues = (text: string, parsed: WranglerShape, queues: ReadonlyAr
         ],
         owned: nextOwned,
         text: nextText,
-        updated: retune.updated,
-        warnings: retune.warnings,
+        updated: [...modes.updated, ...retune.updated],
+        warnings: [
+            ...modes.warnings,
+            ...retune.warnings,
+            ...newPullQueues.map((queue) => `queue "${queue.name}" is a pull queue: ${enableHttpPull(queue.name)}.`),
+        ],
     };
 };
 
@@ -260,6 +353,7 @@ const reconcileQueues = (text: string, parsed: WranglerShape, queues: ReadonlyAr
  * provisioning one would mean guessing them. Retuning is different: it changes
  * numbers on entries the user already wrote, and the numbers are the same in
  * every environment. So this updates, and never adds, a producer or consumer.
+ * It runs for Cloudflare only: celld refuses `--env`.
  *
  * An env consumer is matched to its `defineQueue` export through the block's
  * own producer (`queues.producers[]` binding → queue name), since its queue name
@@ -285,7 +379,14 @@ const reconcileEnvQueues = (text: string, parsed: WranglerShape, queues: Readonl
 
         return queues.find((queue) => queue.name === entry.queue && !producers.some((producer) => producer?.binding === queue.bindingName));
     };
-    const retune = retuneConsumers(text, consumers, ["env", environment, "queues", "consumers"], match, owned, new Set(["dead_letter_queue"]));
+    const matchPush = (entry: QueueConsumerEntry): InferredQueue | undefined => {
+        const queue = match(entry);
+
+        return queue?.mode === "push" ? queue : undefined;
+    };
+    const path = ["env", environment, "queues", "consumers"];
+    const modes = alignConsumerModes(text, consumers, path, match, true);
+    const retune = retuneConsumers(modes.text, modes.entries, path, matchPush, owned, new Set(["dead_letter_queue"]));
     const unmatched = consumers
         .filter((entry) => entry.queue !== undefined && match(entry) === undefined)
         .map(
@@ -293,7 +394,7 @@ const reconcileEnvQueues = (text: string, parsed: WranglerShape, queues: Readonl
                 `env.${environment}.queues.consumers/${String(entry.queue)}: no defineQueue export matches it — this block declares no producer mapping one of their bindings to "${String(entry.queue)}", and no export is named that — so it was not retuned. A consumer for a queue another worker produces is skipped the same way.`,
         );
     const missingDeadLetter = consumers.flatMap((entry) => {
-        const declared = match(entry)?.tuning.deadLetterQueue;
+        const declared = matchPush(entry)?.tuning.deadLetterQueue;
 
         return declared === undefined || entry.dead_letter_queue !== undefined
             ? []
@@ -302,7 +403,13 @@ const reconcileEnvQueues = (text: string, parsed: WranglerShape, queues: Readonl
               ];
     });
 
-    return { added: [], owned: retune.owned, text: retune.text, updated: retune.updated, warnings: [...retune.warnings, ...missingDeadLetter, ...unmatched] };
+    return {
+        added: [],
+        owned: retune.owned,
+        text: retune.text,
+        updated: [...modes.updated, ...retune.updated],
+        warnings: [...modes.warnings, ...retune.warnings, ...missingDeadLetter, ...unmatched],
+    };
 };
 
 /**

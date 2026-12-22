@@ -913,7 +913,7 @@ describe("reconcileWranglerBindings", () => {
 
         const result = reconcileWranglerBindings(root, baseInferred({ usesPayments: true }));
 
-        expect(result.warnings.join(" ")).toMatch(/STRIPE_SECRET_KEY.*POLAR_ACCESS_TOKEN/u);
+        expect(result.warnings.join(" ")).toMatch(/POLAR_ACCESS_TOKEN.*STRIPE_SECRET_KEY/u);
         // Payment rides the existing ShardDO via ctx.db — no new binding written.
         expect(result.changed).toBe(false);
         expect(readConfig().durable_objects.bindings.map((binding: { name: string }) => binding.name)).toEqual(["SHARD"]);
@@ -932,6 +932,18 @@ describe("reconcileWranglerBindings", () => {
 
         expect(result.warnings.join(" ")).not.toMatch(/@lunora\/payment is used/u);
         expect(result.changed).toBe(false);
+    });
+
+    it("counts the dev payment provider as configured only when the app imports it", () => {
+        expect.assertions(2);
+
+        writeFileSync(join(root, ".dev.vars"), ["LUNORA_DEV_PAYMENT_SECRET", "set\n"].join("="));
+
+        const withDev = reconcileWranglerBindings(root, baseInferred({ usesPaymentDev: true, usesPayments: true }));
+        const withoutDev = reconcileWranglerBindings(root, baseInferred({ usesPayments: true }));
+
+        expect(withDev.warnings.join(" ")).not.toMatch(/@lunora\/payment is used/u);
+        expect(withoutDev.warnings.join(" ")).toMatch(/@lunora\/payment is used/u);
     });
 
     it("still reminds when .dev.vars declares a provider key with an empty value", () => {
@@ -2392,6 +2404,83 @@ describe("reconcileWranglerBindings", () => {
         });
     });
 
+    // Wrangler accepts only worker consumers in its config: a `type: "http_pull"` entry fails every deploy.
+    describe("pull queues", () => {
+        const reports = (mode: "pull" | "push") => {
+            return { bindingName: "QUEUE_REPORTS", exportName: "reports", filePath: "queues", mode, name: "reports", tuning: { maxRetries: 5 } };
+        };
+
+        const seed = (consumer: string): void => {
+            const queues = `{ "producers": [{ "binding": "QUEUE_REPORTS", "queue": "reports" }], "consumers": [${consumer}] }`;
+
+            writeFileSync(
+                join(root, "wrangler.jsonc"),
+                `${MINIMAL_WRANGLER.trimEnd().slice(0, -1)}    "queues": ${queues},\n    "env": { "production": { "queues": ${queues} } },\n}\n`,
+                "utf8",
+            );
+        };
+
+        it("binds a producer but no consumer, and names the command that enables HTTP pull once", () => {
+            expect.assertions(4);
+
+            const first = reconcileWranglerBindings(root, baseInferred({ queues: [reports("pull")] }));
+
+            expect(first.added).toStrictEqual(["queues.producers/QUEUE_REPORTS"]);
+            expect(readConfig().queues).toStrictEqual({ consumers: [], producers: [{ binding: "QUEUE_REPORTS", queue: "reports" }] });
+            expect(first.warnings.filter((warning) => warning.includes("wrangler queues consumer http add reports"))).toHaveLength(1);
+
+            expect(reconcileWranglerBindings(root, baseInferred({ queues: [reports("pull")] })).warnings).toStrictEqual([]);
+        });
+
+        it("warns that a queue switched to pull still has its worker consumer, and leaves the entry alone", () => {
+            expect.assertions(4);
+
+            seed(`{ "queue": "reports", "max_retries": 3 }`);
+
+            const result = reconcileWranglerBindings(root, baseInferred({ queues: [reports("pull")] }), { environment: "production" });
+            const switching = result.warnings.filter((warning) => warning.includes("wrangler queues consumer worker remove reports"));
+
+            expect(switching).toHaveLength(2);
+            expect(switching[0]).toContain("wrangler queues consumer http add reports");
+            expect(result.changed).toBe(false);
+            expect(readConfig().queues.consumers).toStrictEqual([{ max_retries: 3, queue: "reports" }]);
+        });
+
+        it("removes the http_pull consumer wrangler rejects, at the top level and in the env block", () => {
+            expect.assertions(3);
+
+            seed(`{ "queue": "other" }, { "queue": "reports", "type": "http_pull", "max_retries": 5 }`);
+
+            const result = reconcileWranglerBindings(root, baseInferred({ queues: [reports("pull")] }), { environment: "production" });
+
+            expect(result.updated).toStrictEqual(["queues.consumers/reports (removed)", "env.production.queues.consumers/reports (removed)"]);
+            expect(readConfig().queues.consumers).toStrictEqual([{ queue: "other" }]);
+            expect(readConfig().env.production.queues.consumers).toStrictEqual([{ queue: "other" }]);
+        });
+
+        it("turns an http_pull consumer into a worker consumer when the queue is switched to push", () => {
+            expect.assertions(3);
+
+            seed(`{ "queue": "reports", "type": "http_pull", "max_retries": 3 }`);
+
+            const result = reconcileWranglerBindings(root, baseInferred({ queues: [reports("push")] }));
+
+            expect(readConfig().queues.consumers).toStrictEqual([{ max_retries: 5, queue: "reports" }]);
+            expect(result.updated).toStrictEqual(["queues.consumers/reports (removed type)", "queues.consumers/reports (max_retries)"]);
+            expect(result.warnings.filter((warning) => warning.includes("wrangler queues consumer http remove reports"))).toHaveLength(1);
+        });
+
+        it("marks a pull queue's consumer http_pull on celld, which refuses the deploy instead of dropping messages", () => {
+            expect.assertions(1);
+
+            seed(`{ "queue": "reports", "max_retries": 5 }`);
+
+            reconcileWranglerBindings(root, baseInferred({ queues: [reports("pull")] }), { target: "celld" });
+
+            expect(readConfig().queues.consumers).toStrictEqual([{ max_retries: 5, queue: "reports", type: "http_pull" }]);
+        });
+    });
+
     // Every step here is add-only, so a renamed `defineQueue`/`defineWorkflow`
     // export leaves the previous entry behind. Removing it would mean deleting
     // config this tool cannot prove it wrote, so the orphan is named in
@@ -2433,6 +2522,22 @@ describe("reconcileWranglerBindings", () => {
             expect(result.warnings.join("\n")).toContain(`queues.producers[] binding "QUEUE_EMAIL"`);
             // The orphan is reported, not deleted: removal would also drop a hand-wired subscription.
             expect(readConfig().queues.consumers.map((entry: { queue: string }) => entry.queue)).toStrictEqual(["email-queue", "receipt-queue"]);
+        });
+
+        it("names the live queue when a producer still points at the old name, instead of calling its consumer orphaned", () => {
+            expect.assertions(3);
+
+            seed(`    "queues": {
+        "producers": [{ "binding": "QUEUE_RECEIPT", "queue": "old-receipt" }],
+        "consumers": [{ "queue": "old-receipt" }],
+    },
+`);
+
+            const { warnings } = reconcileWranglerBindings(root, baseInferred({ queues: [RECEIPT_QUEUE] }));
+
+            expect(warnings.filter((warning) => warning.includes("no handler for"))).toStrictEqual([]);
+            expect(warnings.filter((warning) => warning.includes(`"QUEUE_RECEIPT"`))).toHaveLength(1);
+            expect(warnings.find((warning) => warning.includes(`"QUEUE_RECEIPT"`))).toMatch(/sends to "old-receipt".*"receipt-queue"/u);
         });
 
         it("warns about a workflows[] entry no defineWorkflow/defineAgent export generates", () => {

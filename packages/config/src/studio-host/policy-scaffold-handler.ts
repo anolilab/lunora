@@ -19,14 +19,15 @@
  * writes nothing — it routes to the manual-edit/migration path.
  */
 import { existsSync, readFileSync } from "node:fs";
-import { isAbsolute, relative } from "node:path";
+import { dirname, isAbsolute, relative } from "node:path";
 
 import type { CodegenOptions } from "@lunora/codegen";
+import { listLunoraSourceFiles } from "@lunora/codegen";
 import { LunoraError } from "@lunora/errors";
 
 import join from "../path";
 import type { DestructivePolicyEdit, PolicyEdit, PolicyScaffoldFailureReason, ScaffoldPolicyEdit, WireRlsEdit } from "../schema-edit/policy-scaffold";
-import { classifyPolicyEdit, resolveServerModule, scaffoldPolicyFile, wireRlsIntoProcedure } from "../schema-edit/policy-scaffold";
+import { classifyPolicyEdit, exportsDeclaration, resolveServerModule, scaffoldPolicyFile, wireRlsIntoProcedure } from "../schema-edit/policy-scaffold";
 import type { StudioSourceWrite } from "./codegen-options";
 import { runStudioCodegen } from "./codegen-options";
 import writeFileAtomic from "./write-atomic";
@@ -81,7 +82,7 @@ const statusForFailure = (reason: PolicyScaffoldFailureReason): number => {
         return 409;
     }
 
-    // invalid-identifier / unsupported-procedure-shape / destructive: the
+    // invalid-identifier / unknown-policies / unsupported-procedure-shape / destructive: the
     // request shape is the problem, not server state.
     return reason === "destructive" ? 409 : 422;
 };
@@ -160,15 +161,39 @@ const resolveProcedureFile = (projectRoot: string, lunoraDirectory: string, file
     return resolved;
 };
 
+/**
+ * The import specifier, from `procedurePath`, of the one file under the lunora directory that exports `policies`.
+ * Several candidates count as none: picking one could wire the wrong access rules.
+ */
+const findPoliciesModule = (lunoraRoot: string, procedurePath: string, policies: string): string | undefined => {
+    const [match, ...others] = listLunoraSourceFiles(lunoraRoot).filter(
+        (path) => path !== procedurePath && exportsDeclaration(readFileSync(path, "utf8"), policies),
+    );
+
+    if (match === undefined || others.length > 0) {
+        return undefined;
+    }
+
+    const specifier = relative(dirname(procedurePath), match).slice(0, -".ts".length).replaceAll("\\", "/");
+
+    return specifier.startsWith(".") ? specifier : `./${specifier}`;
+};
+
 /** Handle a `wireRls` request: append `.use(rls(policies))` to an existing procedure's chain. */
 const handleWireRls = (request: PolicyScaffoldRequest, edit: WirePolicyEdit): PolicyScaffoldResponse => {
-    const procedurePath = resolveProcedureFile(request.projectRoot, request.schemaDirectory ?? "lunora", edit.filePath);
+    const lunoraDirectory = request.schemaDirectory ?? "lunora";
+    const procedurePath = resolveProcedureFile(request.projectRoot, lunoraDirectory, edit.filePath);
 
     if (procedurePath === undefined || !existsSync(procedurePath)) {
         return { body: { error: "unknown-procedure", ok: false }, status: 404 };
     }
 
-    const wired = wireRlsIntoProcedure(readFileSync(procedurePath, "utf8"), edit, resolveServerModule(request.projectRoot));
+    const wired = wireRlsIntoProcedure(
+        readFileSync(procedurePath, "utf8"),
+        edit,
+        resolveServerModule(request.projectRoot),
+        findPoliciesModule(join(request.projectRoot, lunoraDirectory), procedurePath, edit.policies),
+    );
 
     if (!wired.ok) {
         return { body: { error: wired.reason, ok: false }, status: statusForFailure(wired.reason) };

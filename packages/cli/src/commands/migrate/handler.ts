@@ -171,7 +171,7 @@ const assertNoTableMovedBetweenDatabases = (schemaIr: SchemaIR, previous: Schema
 const generateMigration = (options: MigrateGenerateCommandOptions, cwd: string, schemaDirectory: string): MigrateGenerateCommandResult => {
     // Parse the current schema with ts-morph (reusing the codegen discoverer).
     const project = new Project({ skipAddingFilesFromTsConfig: true });
-    const schemaIr = discoverSchema(project, join(cwd, schemaDirectory, "schema.ts"));
+    const schemaIr = discoverSchema(project, join(cwd, schemaDirectory, "schema.ts"), cwd);
     const nextSnapshot = schemaIrToSnapshot(schemaIr);
     warnSkippedDatabases(options.logger, schemaIr);
 
@@ -441,7 +441,7 @@ const discoverKnownTables = (cwd: string, schemaDirectory: string): string[] => 
     try {
         const project = new Project({ skipAddingFilesFromTsConfig: true });
 
-        return discoverSchema(project, schemaPath).tables.map((table) => table.name);
+        return discoverSchema(project, schemaPath, cwd).tables.map((table) => table.name);
     } catch {
         // Best-effort convenience only — an unparsable schema just means no suggestions.
         return [];

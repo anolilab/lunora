@@ -1429,16 +1429,19 @@ describe("runDoctor", () => {
 
     describe("d1 placeholder on a celld project", () => {
         // celld's projection gives the placeholder a name-derived id, so a deploy never sees it.
-        it("does not fail a celld project for the placeholder reconcile used to write", async () => {
-            expect.assertions(1);
+        it.each(["<replace-with-d1-create-id>", "<replace-with-d1-create-id-DB_AUDIT>"])(
+            "does not fail a celld project for the reconcile placeholder %s",
+            async (placeholder) => {
+                expect.assertions(1);
 
-            seed(workdir, PLACEHOLDER_WRANGLER);
-            writeFileSync(join(workdir, "lunora.config.ts"), 'export default { target: "celld" };\n', "utf8");
+                seed(workdir, PLACEHOLDER_WRANGLER.replace("<replace-with-d1-create-id>", placeholder));
+                writeFileSync(join(workdir, "lunora.config.ts"), 'export default { target: "celld" };\n', "utf8");
 
-            const { findings } = await runDoctor({ cwd: workdir, environment: {}, logger: makeLogger().logger });
+                const { findings } = await runDoctor({ cwd: workdir, environment: {}, logger: makeLogger().logger });
 
-            expect(findings.some((finding) => finding.code === "d1-placeholder-id")).toBe(false);
-        });
+                expect(findings.some((finding) => finding.code === "d1-placeholder-id")).toBe(false);
+            },
+        );
 
         // A replace-with stand-in is unfinished too: celld would take it as the database identity.
         it("still fails a celld project for a replace-with stand-in, but not for a real identity that starts with replace", async () => {
@@ -1461,7 +1464,7 @@ describe("runDoctor", () => {
             expect(identity.findings.some((finding) => finding.code === "d1-placeholder-id")).toBe(false);
         });
 
-        // The projection replaces only the exact placeholder, so any other empty id still reaches celld as a database identity.
+        // The projection replaces only reconcile's own placeholders, so any other empty id still reaches celld as a database identity.
         it("still fails a celld project for a placeholder the projection does not replace", async () => {
             expect.assertions(1);
 

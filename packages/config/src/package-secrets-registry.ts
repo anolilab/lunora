@@ -379,6 +379,16 @@ const PACKAGE_SECRETS_REGISTRY: Readonly<Record<string, ReadonlyArray<SecretEntr
     ],
 };
 
+/** Each production `@lunora/payment/<adapter>` and the secret keys it reads. */
+const PAYMENT_PROVIDER_SECRETS: ReadonlyArray<{ adapter: string; keys: ReadonlyArray<string> }> = Object.entries(PACKAGE_SECRETS_REGISTRY)
+    .filter(([source, entries]) => source.startsWith("@lunora/payment/") && entries.every((entry) => entry.developmentOnly !== true))
+    .map(([adapter, entries]) => {
+        return { adapter, keys: entries.map((entry) => entry.key) };
+    });
+
+/** The providers as a hint names them: `STRIPE_SECRET_KEY + STRIPE_WEBHOOK_SECRET (@lunora/payment/stripe) or …`. */
+const describePaymentProviders = (): string => PAYMENT_PROVIDER_SECRETS.map(({ adapter, keys }) => `${keys.join(" + ")} (${adapter})`).join(" or ");
+
 /**
  * Collect all secret entries required by the given set of package names. The
  * order follows the order of `packageNames` (stable, predictable output), and
@@ -488,10 +498,12 @@ const secretsForPackages = (packageNames: ReadonlyArray<string>): SecretEntry[] 
 export type { SecretEntry };
 export {
     CORE_SECRETS,
+    describePaymentProviders,
     DEVELOPMENT_ONLY_SECRET_KEYS,
     MINTABLE_SECRET_KEYS,
     mintableSecretKeysFor,
     PACKAGE_SECRETS_REGISTRY,
+    PAYMENT_PROVIDER_SECRETS,
     renameSource,
     secretsForPackages,
     SHARD_RELAY_HOST_PLACEHOLDER,

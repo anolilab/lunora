@@ -176,12 +176,14 @@ describe(projectCelldConfig, () => {
         const { config } = projectCelldConfig({
             d1_databases: [
                 { binding: "DB", database_id: "<replace-with-d1-create-id>", database_name: "app" },
+                { binding: "DB_AUDIT", database_id: "<replace-with-d1-create-id-DB_AUDIT>", database_name: "audit" },
                 { binding: "OTHER", database_id: "real-id", database_name: "other" },
             ],
         });
 
         expect(config["d1_databases"]).toStrictEqual([
             { binding: "DB", database_id: "app", database_name: "app" },
+            { binding: "DB_AUDIT", database_id: "audit", database_name: "audit" },
             { binding: "OTHER", database_id: "real-id", database_name: "other" },
         ]);
     });

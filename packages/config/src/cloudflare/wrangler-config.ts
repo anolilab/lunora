@@ -183,7 +183,7 @@ interface WranglerConfig {
         html_handling?: string;
         not_found_handling?: string;
         run_worker_first?: boolean | ReadonlyArray<string>;
-    };
+    } | null;
     // Browser Rendering binding (`env.BROWSER`). Self-describing { binding }.
     browser?: { binding?: string };
     // Workers Cache toggle (`"cache": { "enabled": true }`). Parsed from
@@ -246,7 +246,7 @@ interface WranglerConfig {
     // Per-Worker runtime caps. `cpu_ms` bounds the blast radius of a runaway
     // handler — detection is lagging by definition, so the cap is what actually
     // limits the bill while an alert is still being written. See `validateLimits`.
-    limits?: { cpu_ms?: number };
+    limits?: { cpu_ms?: number } | null;
     // Cloudflare Logpush toggle (jobs are created out-of-band via dashboard/API).
     logpush?: boolean;
     // The worker entry, relative to the config file. Read to check that every
@@ -287,7 +287,7 @@ interface WranglerConfig {
     queues?: {
         consumers?: ReadonlyArray<WranglerQueueConsumer | null | undefined>;
         producers?: ReadonlyArray<WranglerQueueProducer | null | undefined>;
-    };
+    } | null;
     // Structural only (`validateR2Buckets`): a declared bucket needs a
     // `bucket_name` — the remote bucket itself (`wrangler r2 bucket create`) is
     // out of scope for a pure validator. `bucket_name` is the remote bucket the

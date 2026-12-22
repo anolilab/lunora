@@ -86,7 +86,13 @@ const ADDITIVE_KINDS = new Set<PolicyEdit["kind"]>(["scaffoldPolicy", "wireRls"]
 const classifyPolicyEdit = (edit: PolicyEdit): "additive" | "destructive" => (ADDITIVE_KINDS.has(edit.kind) ? "additive" : "destructive");
 
 /** Failure reasons a scaffolder request can report. */
-type PolicyScaffoldFailureReason = "already-wired" | "destructive" | "invalid-identifier" | "unknown-procedure" | "unsupported-procedure-shape";
+type PolicyScaffoldFailureReason =
+    | "already-wired"
+    | "destructive"
+    | "invalid-identifier"
+    | "unknown-policies"
+    | "unknown-procedure"
+    | "unsupported-procedure-shape";
 
 /** Tagged result of generating a stub file. */
 type ScaffoldFileResult = { fileName: string; ok: true; source: string } | { ok: false; reason: PolicyScaffoldFailureReason };
@@ -164,25 +170,40 @@ const builderReceiver = (initializer: CallExpression): Node | undefined => {
     return TERMINAL_METHODS.has(access.getName()) ? access.getExpression() : undefined;
 };
 
+/** Whether `name` is a top-level value in the file, imported or declared. A type-only import is not: it is erased at build time. */
+const hasValueBinding = (sourceFile: SourceFile, name: string): boolean =>
+    sourceFile.getVariableDeclaration(name) !== undefined ||
+    sourceFile
+        .getImportDeclarations()
+        .some(
+            (declaration) =>
+                !declaration.isTypeOnly() &&
+                (declaration.getDefaultImport()?.getText() === name ||
+                    declaration.getNamedImports().some((named) => !named.isTypeOnly() && (named.getAliasNode() ?? named.getNameNode()).getText() === name)),
+        );
+
 /**
  * Ensure `rls` is imported from the project's server module, so the appended
  * `.use(rls(...))` resolves and codegen keeps recognising the procedure. Adds
- * `rls` to an existing import of that module — or of the other spelling of it,
+ * `rls` to an existing value import of that module — or of the other spelling of it,
  * so a file already importing `lunorash/server` never gains a second, granular
  * import the project cannot resolve — otherwise inserts a fresh one. A no-op
  * when it is already imported. Purely additive — never touches other
  * specifiers or imports.
  */
 const ensureRlsImport = (sourceFile: SourceFile, serverModule: string): void => {
-    const serverImport = sourceFile.getImportDeclaration((declaration) => SERVER_MODULES.has(declaration.getModuleSpecifierValue()));
-
-    if (serverImport === undefined) {
-        sourceFile.addImportDeclaration({ moduleSpecifier: serverModule, namedImports: ["rls"] });
-
+    if (hasValueBinding(sourceFile, "rls")) {
         return;
     }
 
-    if (!serverImport.getNamedImports().some((named) => named.getName() === "rls")) {
+    const serverImport = sourceFile.getImportDeclaration(
+        (declaration) =>
+            SERVER_MODULES.has(declaration.getModuleSpecifierValue()) && !declaration.isTypeOnly() && declaration.getNamespaceImport() === undefined,
+    );
+
+    if (serverImport === undefined) {
+        sourceFile.addImportDeclaration({ moduleSpecifier: serverModule, namedImports: ["rls"] });
+    } else {
         serverImport.addNamedImport("rls");
     }
 };
@@ -226,8 +247,11 @@ const chainHasRls = (receiver: Node): boolean => {
  * **builder** form can be wired; the bare-factory form (`query({ handler })`)
  * has no chain and is reported `unsupported-procedure-shape` so the editor can
  * tell the developer to convert it rather than silently rewriting their code.
+ *
+ * `policiesModule` is where to import the policy set from when the file does not
+ * already have it; with neither, the wiring is refused.
  */
-const wireRlsIntoProcedure = (source: string, edit: WireRlsEdit, serverModule: string): WireResult => {
+const wireRlsIntoProcedure = (source: string, edit: WireRlsEdit, serverModule: string, policiesModule: string | undefined): WireResult => {
     // `policies` is interpolated into the appended `rls(...)` call, so it must be
     // a bare identifier. Guard `typeof` first — `RegExp.test` would coerce a
     // non-string and could let it slip past the pattern.
@@ -255,6 +279,14 @@ const wireRlsIntoProcedure = (source: string, edit: WireRlsEdit, serverModule: s
         return { ok: false, reason: "already-wired" };
     }
 
+    if (!hasValueBinding(sourceFile, edit.policies)) {
+        if (policiesModule === undefined) {
+            return { ok: false, reason: "unknown-policies" };
+        }
+
+        sourceFile.addImportDeclaration({ moduleSpecifier: policiesModule, namedImports: [edit.policies] });
+    }
+
     // Inject `.use(rls(policies))` between the chain-so-far and the terminal
     // `.query(handler)`. Replacing just the receiver leaves the handler intact.
     receiver.replaceWithText(`${receiver.getText()}.use(rls(${edit.policies}))`);
@@ -266,6 +298,10 @@ const wireRlsIntoProcedure = (source: string, edit: WireRlsEdit, serverModule: s
     return { ok: true, text: sourceFile.getFullText() };
 };
 
+/** Whether a module's source declares and exports `name`. */
+const exportsDeclaration = (source: string, name: string): boolean =>
+    source.includes(name) && new Project({ useInMemoryFileSystem: true }).createSourceFile("module.ts", source).getExportedDeclarations().has(name);
+
 export type {
     AdditivePolicyEdit,
     DestructivePolicyEdit,
@@ -276,4 +312,4 @@ export type {
     WireResult,
     WireRlsEdit,
 };
-export { classifyPolicyEdit, resolveServerModule, scaffoldPolicyFile, wireRlsIntoProcedure };
+export { classifyPolicyEdit, exportsDeclaration, resolveServerModule, scaffoldPolicyFile, wireRlsIntoProcedure };

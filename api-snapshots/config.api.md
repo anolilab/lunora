@@ -1211,7 +1211,7 @@ type PolicyEdit = AdditivePolicyEdit | DestructivePolicyEdit;
 ### `PolicyScaffoldFailureReason` (type)
 
 ```ts
-type PolicyScaffoldFailureReason = "already-wired" | "destructive" | "invalid-identifier" | "unknown-procedure" | "unsupported-procedure-shape";
+type PolicyScaffoldFailureReason = "already-wired" | "destructive" | "invalid-identifier" | "unknown-policies" | "unknown-procedure" | "unsupported-procedure-shape";
 ```
 
 ### `PostCodegenHookResult` (interface)
@@ -2301,7 +2301,7 @@ const upsertDevVariableLine: (content: string, key: string, value: string) => st
 ### `wireRlsIntoProcedure` (const)
 
 ```ts
-const wireRlsIntoProcedure: (source: string, edit: WireRlsEdit, serverModule: string) => WireResult;
+const wireRlsIntoProcedure: (source: string, edit: WireRlsEdit, serverModule: string, policiesModule: string | undefined) => WireResult;
 ```
 
 ### `wranglerDotenvFiles` (const)
@@ -3446,7 +3446,7 @@ interface WranglerConfig {
         html_handling?: string;
         not_found_handling?: string;
         run_worker_first?: boolean | ReadonlyArray<string>;
-    };
+    } | null;
     browser?: {
         binding?: string;
     };
@@ -3501,7 +3501,7 @@ interface WranglerConfig {
     } | null | undefined>;
     limits?: {
         cpu_ms?: number;
-    };
+    } | null;
     logpush?: boolean;
     main?: string;
     media?: {
@@ -3535,7 +3535,7 @@ interface WranglerConfig {
     queues?: {
         consumers?: ReadonlyArray<WranglerQueueConsumer | null | undefined>;
         producers?: ReadonlyArray<WranglerQueueProducer | null | undefined>;
-    };
+    } | null;
     r2_buckets?: ReadonlyArray<{
         binding?: string;
         bucket_name?: string;

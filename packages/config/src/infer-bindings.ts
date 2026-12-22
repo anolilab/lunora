@@ -62,7 +62,7 @@ import { discoverIr } from "./discover-info";
 import type { DiscoveryCache } from "./discovery-cache";
 import { discoverFlagsInfo } from "./flags-info";
 import isWithinDirectory from "./is-within-directory";
-import { PACKAGE_SECRETS_REGISTRY, renameSource } from "./package-secrets-registry";
+import { describePaymentProviders, PACKAGE_SECRETS_REGISTRY, renameSource } from "./package-secrets-registry";
 import join from "./path";
 import type { QueueIR } from "./queue-info";
 import { discoverQueueInfo } from "./queue-info";
@@ -276,14 +276,6 @@ const usageOf = (key: CodegenCapability): string => {
 
     return contextProperty === undefined ? `${moduleSpecifier} is imported` : `${moduleSpecifier} is imported or ctx.${contextProperty} is read`;
 };
-
-/**
- * The provider secret pairs `@lunora/payment` reads at runtime. The package is
- * provider-agnostic (Stripe-or-Polar, Convex parity); since we can't tell which
- * adapter a project wires from the import alone, the hint names both pairs so
- * the user knows exactly which secrets belong in `.dev.vars`.
- */
-const PAYMENT_PROVIDER_SECRETS = "STRIPE_SECRET_KEY + STRIPE_WEBHOOK_SECRET (Stripe) or POLAR_ACCESS_TOKEN + POLAR_WEBHOOK_SECRET (Polar)";
 
 /**
  * A `defineContainer` declaration plus whether its generated DO class is
@@ -844,7 +836,7 @@ const describeCapabilitySignals = (capabilities: Capabilities, exported: Readonl
         [capabilities.usesScheduler && !exported.has("SchedulerDO"), `hint: ${usageOf("scheduler")}, but no SchedulerDO is exported by the worker entry`],
         [capabilities.usesStorage, `hint: ${usageOf("storage")}; add an r2_buckets binding (bucket binding names are user-defined)`],
         [capabilities.usesResend, `hint: ${usageOf("mail")}; set RESEND_API_KEY in .dev.vars (obtain at https://resend.com/api-keys)`],
-        [capabilities.usesPayments, `hint: ${usageOf("payments")}; set the provider secrets in .dev.vars — ${PAYMENT_PROVIDER_SECRETS}`],
+        [capabilities.usesPayments, `hint: ${usageOf("payments")}; set the provider secrets in .dev.vars — ${describePaymentProviders()}`],
         // Self-describing bindings: the binding name is the whole config (no remote
         // id to mint), so reconcile auto-writes them like the DO/D1 bindings.
         [capabilities.usesBrowser, `browser (${usageOf("browser")}, or a sandbox browserTool imported in lunora/) — self-describing { binding: BROWSER }`],

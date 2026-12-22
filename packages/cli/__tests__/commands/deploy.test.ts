@@ -336,12 +336,18 @@ describe("lunora deploy", () => {
                 expect(result.error).toMatch(/"DB".*\(""\), which celld would use/u);
             });
 
-            it("lets a celld deploy through when the D1 id is the exact placeholder, which the projection replaces", async () => {
+            it("lets a celld deploy through when every D1 id is a placeholder reconcile wrote, which the projection replaces", async () => {
                 expect.assertions(1);
 
                 writeFileSync(
                     join(workdir, "wrangler.jsonc"),
-                    JSON.stringify({ ...JSON.parse(CELLD_WRANGLER), d1_databases: [{ binding: "DB", database_id: "<replace-with-d1-create-id>" }] }),
+                    JSON.stringify({
+                        ...JSON.parse(CELLD_WRANGLER),
+                        d1_databases: [
+                            { binding: "DB", database_id: D1_PLACEHOLDER_ID },
+                            { binding: "DB_AUDIT", database_id: d1PlaceholderId("DB_AUDIT") },
+                        ],
+                    }),
                     "utf8",
                 );
 

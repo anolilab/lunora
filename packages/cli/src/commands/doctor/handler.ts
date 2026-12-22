@@ -5,10 +5,10 @@ import { DEFAULT_TARGET, readProjectTarget, readServiceBindings } from "@lunora/
 import type { DiscoveryCache } from "@lunora/config";
 import {
     createDiscoveryCache,
-    D1_PLACEHOLDER_ID,
     DEV_VARS_EXAMPLE_FILE,
     discoverSchemaInfo,
     inferLunoraBindings,
+    isD1ReconcilePlaceholderId,
     isPlaceholderValue,
     isUnfilledValue,
     parseDevVariableEntries,
@@ -460,7 +460,7 @@ const d1Label = (database: D1Declaration): string => (typeof database.binding ==
 const isBlockingPlaceholder = (database: D1Declaration, celld: boolean): boolean => {
     const databaseId = typeof database.database_id === "string" ? database.database_id : "";
 
-    return celld ? isUnfinishedD1Id(databaseId) && databaseId !== D1_PLACEHOLDER_ID : isD1PlaceholderId(databaseId);
+    return celld ? isUnfinishedD1Id(databaseId) && !isD1ReconcilePlaceholderId(databaseId) : isD1PlaceholderId(databaseId);
 };
 
 /**

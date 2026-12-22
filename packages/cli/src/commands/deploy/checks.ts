@@ -11,7 +11,7 @@ import type { AdvisorOpenShardAccess } from "@lunora/advisor";
 import { openShardAccess, runAdvisor } from "@lunora/advisor";
 import { isTestPath, PROJECT_CONFIG_FILENAMES } from "@lunora/codegen";
 import type { DiscoveryCache } from "@lunora/config";
-import { COMPOSED_WORKER_ENTRY, D1_PLACEHOLDER_ID, discoverContainerInfo, isD1ReconcilePlaceholderId, resolveSchemaDirectory } from "@lunora/config";
+import { COMPOSED_WORKER_ENTRY, discoverContainerInfo, isD1ReconcilePlaceholderId, resolveSchemaDirectory } from "@lunora/config";
 import type { WranglerConfig } from "@lunora/config/cloudflare";
 import { findWranglerFile, mergeWranglerEnvironment, readWranglerJsonc } from "@lunora/config/cloudflare";
 import { dirname, join, relative } from "@visulima/path";
@@ -210,14 +210,14 @@ const checkContainerSourcesExist = (cwd: string, logger: Logger, command: PreDep
 };
 
 /**
- * Whether a D1 `database_id` blocks a deploy to `target`. On Cloudflare that is the exact placeholder.
- * celld's projection replaces only the exact placeholder (with the database name or a name-derived
- * id), so there any other empty or template value reaches celld as the database's identity and blocks.
+ * Whether a D1 `database_id` blocks a deploy to `target`. On Cloudflare that is a placeholder reconcile wrote.
+ * celld's projection replaces those (with the database name or a name-derived id), so there any
+ * other empty or template value reaches celld as the database's identity and blocks.
  * A real identity that merely contains "replace" is not a template, so it passes.
  */
 const isBlockingPlaceholder = (databaseId: string | undefined, target: string): boolean => {
     if (target === "celld") {
-        return typeof databaseId === "string" && databaseId !== D1_PLACEHOLDER_ID && isUnfinishedD1Id(databaseId);
+        return typeof databaseId === "string" && !isD1ReconcilePlaceholderId(databaseId) && isUnfinishedD1Id(databaseId);
     }
 
     return target === "cloudflare" && typeof databaseId === "string" && isD1ReconcilePlaceholderId(databaseId);
