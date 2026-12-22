@@ -2759,6 +2759,8 @@ func (c *Client) applyPoke(frame map[string]any) {
 			shape.order = nil
 		}
 
+		var removed map[string]struct{}
+
 		for index, operation := range operations {
 			key, _ := operation["key"].(string)
 			op, _ := operation["op"].(string)
@@ -2766,7 +2768,14 @@ func (c *Client) applyPoke(frame map[string]any) {
 			if op == "delete" {
 				if _, present := shape.rows[key]; present {
 					delete(shape.rows, key)
-					shape.order = removeKey(shape.order, key)
+
+					// Tombstoned and compacted once below: removing each key from the order slice
+					// would scan it per delete, quadratic for a poke that empties a view.
+					if removed == nil {
+						removed = map[string]struct{}{}
+					}
+
+					removed[key] = struct{}{}
 				}
 
 				continue
@@ -2780,11 +2789,20 @@ func (c *Client) applyPoke(frame map[string]any) {
 			}
 
 			if _, existing := shape.rows[key]; !existing {
+				// A key deleted earlier in this poke and set again belongs at the end, not at its
+				// old slot: drop the tombstoned slots before appending.
+				if _, deleted := removed[key]; deleted {
+					shape.order = dropKeys(shape.order, removed)
+					removed = nil
+				}
+
 				shape.order = append(shape.order, key)
 			}
 
 			shape.rows[key] = value
 		}
+
+		shape.order = dropKeys(shape.order, removed)
 
 		if checkpoint, ok := frame["checkpoint"]; ok {
 			shape.checkpoint = checkpoint
@@ -2857,14 +2875,21 @@ func decodePokeRows(operations []map[string]any) (map[int]any, error) {
 	return decoded, nil
 }
 
-func removeKey(keys []string, key string) []string {
-	for index, candidate := range keys {
-		if candidate == key {
-			return append(keys[:index], keys[index+1:]...)
+// dropKeys removes every key in drop from keys in one pass, keeping the order of the rest.
+func dropKeys(keys []string, drop map[string]struct{}) []string {
+	if len(drop) == 0 {
+		return keys
+	}
+
+	kept := keys[:0]
+
+	for _, key := range keys {
+		if _, gone := drop[key]; !gone {
+			kept = append(kept, key)
 		}
 	}
 
-	return keys
+	return kept
 }
 
 // discardRun drops a held delta run; call with mu held.

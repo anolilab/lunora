@@ -1995,6 +1995,43 @@ private fun pokePartsDoNotApplyBeforePokeEnd() {
 }
 
 /**
+ * A view keeps insertion order across deletes: survivors stay put, an absent key's delete is a no-op,
+ * and a key deleted then set again in one poke moves to the end.
+ */
+private fun shapeDeletesKeepSurvivorOrder() {
+    val client = Client("https://app.example")
+
+    client.attachSocket { }
+
+    val delivered = mutableListOf<List<WireValue>>()
+
+    client.subscribeShape("s", null, { delivered.add(it) })
+
+    fun poke(pokeId: String, checkpoint: Int, vararg operations: String) {
+        val patch = operations.map { operation ->
+            val (op, key) = operation.split(":", limit = 2)
+
+            if (op == "upsert") mapOf("op" to op, "key" to key, "value" to mapOf("_id" to key)) else mapOf("op" to op, "key" to key)
+        }
+
+        client.handleFrame(Json.write(mapOf("type" to "pokeStart", "pokeId" to pokeId)))
+        client.handleFrame(Json.write(mapOf("type" to "pokePart", "pokeId" to pokeId, "shapeId" to "shape_1", "rowsPatch" to patch)))
+        client.handleFrame(Json.write(mapOf("type" to "pokeEnd", "pokeId" to pokeId, "checkpoint" to checkpoint)))
+    }
+
+    fun ids() = delivered.last().map { row -> ((row as WireValue.Obj).fields.first { it.first == "_id" }.second as WireValue.Text).value }
+
+    poke("p1", 1, "upsert:a", "upsert:b", "upsert:c", "upsert:d")
+    check(ids() == listOf("a", "b", "c", "d"), "seed order")
+
+    poke("p2", 2, "delete:b", "delete:zzz", "delete:d")
+    check(ids() == listOf("a", "c"), "survivors keep their order after deletes")
+
+    poke("p3", 3, "delete:a", "upsert:c", "upsert:a", "upsert:e")
+    check(ids() == listOf("c", "a", "e"), "a key deleted and set again in one poke moves to the end")
+}
+
+/**
  * A `reset` part carries the shape's COMPLETE membership, so the view has to be
  * dropped before the ops are applied.
  *
@@ -2512,6 +2549,7 @@ fun main() {
     pokeSequenceMaterialisesRows()
     pokePartsDoNotApplyBeforePokeEnd()
     resetPokeReplacesShapeMembership()
+    shapeDeletesKeepSurvivorOrder()
     pendingPokeBuffersAreBounded()
     concurrentSubscribeAndHandleFrame()
     shapePokeWithUndecodableRowIsRefusedWhole()

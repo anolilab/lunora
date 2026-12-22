@@ -2187,17 +2187,32 @@ public final class LunoraClient {
                     shape.order.removeAll()
                 }
 
+                // Deleted keys are tombstoned and dropped from `order` in one pass: a removeAll per
+                // delete would scan the whole view each time, quadratic for a poke that empties it.
+                var removed = Set<String>()
+
                 for (key, value) in decoded {
                     guard let value else {
                         if shape.rows.removeValue(forKey: key) != nil {
-                            shape.order.removeAll { $0 == key }
+                            removed.insert(key)
                         }
                         continue
                     }
 
-                    if shape.rows[key] == nil { shape.order.append(key) }
+                    if shape.rows[key] == nil {
+                        // Deleted earlier in this poke and set again: it belongs at the end, not at
+                        // its old slot, so drop the tombstoned slots before appending.
+                        if removed.contains(key) {
+                            shape.order.removeAll { removed.contains($0) }
+                            removed.removeAll()
+                        }
+
+                        shape.order.append(key)
+                    }
                     shape.rows[key] = value
                 }
+
+                if !removed.isEmpty { shape.order.removeAll { removed.contains($0) } }
 
                 if let checkpoint = LunoraClient.present(frame["checkpoint"]) { shape.checkpoint = checkpoint }
                 if let epoch = LunoraClient.present(frame["epoch"]) { shape.epoch = epoch }
