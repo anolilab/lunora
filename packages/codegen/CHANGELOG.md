@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.500](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.499...@lunora/codegen@1.0.0-alpha.500) (2026-12-22)
+
+- fix(codegen): expand tuple return types over module-local types (#2119)
+
 ## @lunora/codegen [1.0.0-alpha.499](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.498...@lunora/codegen@1.0.0-alpha.499) (2026-12-22)
 
 - fix(do): file logs, spans and query metrics under the call that made them (#2112)

@@ -1,3 +1,7 @@
+## @lunora/config [1.0.0-alpha.509](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.508...@lunora/config@1.0.0-alpha.509) (2026-12-22)
+
+- fix(config): write wrangler configs that deploy and read the whole schema (#2108)
+
 ## @lunora/config [1.0.0-alpha.508](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.507...@lunora/config@1.0.0-alpha.508) (2026-12-22)
 
 - build(deps)!: update dependencies and fix all audit findings (#2113)

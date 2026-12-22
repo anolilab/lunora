@@ -1,3 +1,7 @@
+## @lunora/studio [1.0.0-alpha.413](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.412...@lunora/studio@1.0.0-alpha.413) (2026-12-22)
+
+- fix(config): write wrangler configs that deploy and read the whole schema (#2108)
+
 ## @lunora/studio [1.0.0-alpha.412](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.411...@lunora/studio@1.0.0-alpha.412) (2026-12-22)
 
 - fix(studio): never report a healthy or empty state that was not read (#2110)

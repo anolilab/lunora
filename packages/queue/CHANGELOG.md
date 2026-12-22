@@ -1,3 +1,7 @@
+## @lunora/queue [1.0.0-alpha.155](https://github.com/anolilab/lunora/compare/@lunora/queue@1.0.0-alpha.154...@lunora/queue@1.0.0-alpha.155) (2026-12-22)
+
+- fix(config): write wrangler configs that deploy and read the whole schema (#2108)
+
 ## @lunora/queue [1.0.0-alpha.154](https://github.com/anolilab/lunora/compare/@lunora/queue@1.0.0-alpha.153...@lunora/queue@1.0.0-alpha.154) (2026-12-22)
 
 - release every package
