@@ -3,12 +3,12 @@
  *
  * This module owns the cohesive cluster that keeps a table's derived companion
  * indexes in step with a row write: the aggregate counters (`__agg_*`), the
- * rank companions (`__rank_*`), and the FTS5 search shadow tables. It bundles
- * the lazy first-touch backfills, the op-aware `-prev + next` deltas, and the
- * shared insert fan-out (`syncCompanionsForInsert`) that also drives CDC, the
- * reactive cache, and live-subscription broadcast.
+ * rank companions (`__rank_*`), the geohash companions (`__geo_*`), and the FTS5
+ * search shadow tables. It bundles the lazy first-touch backfills, the op-aware
+ * `-prev + next` deltas, and the shared insert fan-out (`syncCompanionsForInsert`)
+ * that also drives CDC, the reactive cache, and live-subscription broadcast.
  *
- * Backfill idempotency: an aggregate or rank rebuild is recorded durably under
+ * Backfill idempotency: an aggregate, rank or geohash rebuild is recorded durably under
  * its definition's signature (`ctx-db-companion-state`), so it runs once per
  * shard per definition — not once per ctx-db instance, which codegen builds per
  * dispatch. It runs BEFORE the triggering row write. The eager
@@ -34,17 +34,17 @@ import { aggregateTableName, coerceAggregateNumber, encodeAggregateKey, foldAggr
 // Type-only imports for the structural surfaces the DO writer threads in — value
 // imports would create a runtime cycle with `ctx-db.ts` (which imports this module).
 import type { SchemaLike, SqlExec } from "./ctx-db";
-import { aggregateSignature, rankSignature, readCompanionSignature, writeCompanionSignature } from "./ctx-db-companion-state";
+import { aggregateSignature, geoSignature, rankSignature, readCompanionSignature, writeCompanionSignature } from "./ctx-db-companion-state";
 import { runAll, runDrizzle } from "./do-exec";
 import { DOC_COLUMN, geoTableName, isFtsAvailable, rowToDocument, serializeSqlValue, unwrapSql } from "./do-sql";
 import { AGG_COUNT, AGG_KEY, AGG_VALUE, aggUpsertSql, jsonPathSql } from "./do-sql-drizzle";
 // eslint-disable-next-line unicorn/prevent-abbreviations -- `param` is ./drizzle's exported bind-value helper; aliasing it here would hide which helper binds
 import { param } from "./drizzle";
 import { ftsPurgeDocument, ftsWriteDocument } from "./fts-companion";
-import { encodeGeohash, GEO_DEFAULT_PRECISION } from "./geo";
+import { encodeGeohash, geoIndexPrecision, readGeoPoint } from "./geo";
 import { isLiveForCompanion } from "./query-args";
 import { encodePartitionKey, matchesRankStaticWhere, rankTableName, sortColumnName } from "./rank";
-import type { AggregateIndexDefinitionLike, RankIndexDefinitionLike } from "./schema-types";
+import type { AggregateIndexDefinitionLike, GeoIndexDefinitionLike, RankIndexDefinitionLike } from "./schema-types";
 import { WORKERD_SQLITE_LIMITS } from "./sql-engine";
 import { mayHoldProjectedValue } from "./sql-projection";
 import type { MutationDelta } from "./types";
@@ -236,6 +236,65 @@ const ensureRankCompanion = (sql: SqlExec, tableName: string, index: RankIndexDe
     }
 };
 
+/** The geohash companion's column list, in {@link geoRowValuesSql} order. */
+const GEO_COLUMNS_SQL = dsql.join(
+    ["__id__", "__geohash__", "__lat__", "__lng__"].map((column) => dsql.identifier(column)),
+    dsql`, `,
+);
+
+/**
+ * One row's geohash-companion value tuple, or `undefined` when the companion holds
+ * no entry for it: no readable point, or soft-deleted. Shared by the single-row
+ * sync and the chunked rebuild so the two cannot diverge.
+ */
+const geoRowValuesSql = (index: GeoIndexDefinitionLike, softField: string | undefined, id: string, record: Record<string, unknown>): SQL | undefined => {
+    const point = isLiveForCompanion(record, softField) ? readGeoPoint(record, index.field) : undefined;
+
+    return point && dsql`(${id}, ${encodeGeohash(point, geoIndexPrecision(index))}, ${point.lat}, ${point.lng})`;
+};
+
+/** Rebuild a geohash companion from scratch — TRUNCATE, re-insert every live row that holds a point, record the marker. */
+const rebuildGeoCompanion = (sql: SqlExec, tableName: string, index: GeoIndexDefinitionLike, softField: string | undefined, signature: string): void => {
+    const geoTable = geoTableName(tableName, index.name);
+
+    runDrizzle(sql, dsql`DELETE FROM ${dsql.identifier(geoTable)}`);
+
+    // 4 params/row, so one statement stays within Workerd's per-statement parameter cap.
+    const CHUNK_ROWS = Math.floor(WORKERD_SQLITE_LIMITS.boundParams / 4);
+    let chunk: SQL[] = [];
+    const flushChunk = (): void => {
+        if (chunk.length > 0) {
+            runDrizzle(sql, dsql`INSERT INTO ${dsql.identifier(geoTable)} (${GEO_COLUMNS_SQL}) VALUES ${dsql.join(chunk, dsql`, `)}`);
+            chunk = [];
+        }
+    };
+
+    for (const record of companionSourceRows(sql, tableName, softField, () => true)) {
+        const values = geoRowValuesSql(index, softField, String(record["_id"]), record);
+
+        if (values) {
+            chunk.push(values);
+        }
+
+        if (chunk.length >= CHUNK_ROWS) {
+            flushChunk();
+        }
+    }
+
+    flushChunk();
+
+    writeCompanionSignature(sql, geoTable, signature);
+};
+
+/** Rebuild a geohash companion unless its durable marker records the current definition. Same ordering rule as the aggregate twin. */
+const ensureGeoCompanion = (sql: SqlExec, tableName: string, index: GeoIndexDefinitionLike, softField: string | undefined): void => {
+    const signature = geoSignature(index, softField);
+
+    if (readCompanionSignature(sql, geoTableName(tableName, index.name)) !== signature) {
+        rebuildGeoCompanion(sql, tableName, index, softField, signature);
+    }
+};
+
 /**
  * Apply one rank index's `-prev + next` companion step for a single row write.
  * DELETE-by-id is unconditional (a missing row is a no-op); INSERT only when the
@@ -327,6 +386,10 @@ interface CompanionSync {
     ensureBackfilledForTable: (tableName: string) => void;
     /** Rebuild a single aggregate companion unless the durable marker records it as built from this definition. */
     ensureBackfilledIndex: (tableName: string, index: AggregateIndexDefinitionLike) => void;
+    /** Rebuild a single geohash companion unless the durable marker records it as built from this definition. */
+    ensureGeoBackfilled: (tableName: string, index: GeoIndexDefinitionLike) => void;
+    /** Pre-write hook: ensure every geohash companion on `tableName` is built from its current definition. */
+    ensureGeoBackfilledForTable: (tableName: string) => void;
     /** Rebuild a single rank companion unless the durable marker records it as built from this definition. */
     ensureRankBackfilled: (tableName: string, index: RankIndexDefinitionLike) => void;
     /** Pre-write hook: ensure every rank companion on `tableName` is built from its current definition. */
@@ -350,9 +413,9 @@ interface CompanionSync {
 
 /**
  * Build the companion-index maintenance cluster bound to one ctx-db instance.
- * The returned functions keep the aggregate, rank, and FTS companions in step
- * with the writer's row writes; both the write path and the aggregate/rank read
- * fast-paths share the returned backfill helpers.
+ * The returned functions keep the aggregate, rank, geo, and FTS companions in step
+ * with the writer's row writes; both the write path and the aggregate/rank/geo
+ * reads share the returned backfill helpers.
  */
 const createCompanionSync = (deps: CompanionSyncDeps): CompanionSync => {
     const { broadcast, indexKeysFor, invalidateCache, recordCdc, schema, sql } = deps;
@@ -363,7 +426,7 @@ const createCompanionSync = (deps: CompanionSyncDeps): CompanionSync => {
 
     /**
      * The table's soft-delete marker column, or `undefined` when it has none.
-     * Aggregate and rank companions hold LIVE rows only — see
+     * Aggregate, rank and geohash companions hold LIVE rows only — see
      * {@link isLiveForCompanion} — so a soft delete removes the row and a
      * restore adds it back, and the readers can trust the companion instead of
      * always scanning.
@@ -723,6 +786,23 @@ const createCompanionSync = (deps: CompanionSyncDeps): CompanionSync => {
         }
     };
 
+    /** Run {@link ensureGeoCompanion} once per ctx-db per companion. */
+    const ensureGeoBackfilled = (tableName: string, index: GeoIndexDefinitionLike): void => {
+        const companion = geoTableName(tableName, index.name);
+
+        if (!verified.has(companion)) {
+            ensureGeoCompanion(sql, tableName, index, softDeleteFieldFor(tableName));
+            verified.add(companion);
+        }
+    };
+
+    /** Pre-write hook: ensure every geohash companion on `tableName` is built from its current definition. */
+    const ensureGeoBackfilledForTable = (tableName: string): void => {
+        for (const index of schema.tables[tableName]?.geoIndexes ?? []) {
+            ensureGeoBackfilled(tableName, index);
+        }
+    };
+
     /**
      * Apply a `-prev + next` step for every declared rank index, atomic with
      * the row write within the DO transaction. `delete` calls this with
@@ -769,9 +849,9 @@ const createCompanionSync = (deps: CompanionSyncDeps): CompanionSync => {
     /**
      * Keep the geohash companion tables in step with a row write. A no-op when
      * the table declares no geo indexes. Delete then insert makes it idempotent
-     * across insert/update; `document === undefined` (or a missing/invalid point)
-     * deletes only. The raw `lat`/`lng` are stored beside the geohash so the
-     * reader can Haversine-refine without re-decoding the source doc.
+     * across insert/update; `document === undefined` (or a soft-deleted row, or a
+     * missing/invalid point) deletes only. The raw `lat`/`lng` are stored beside
+     * the geohash so the reader can Haversine-refine without re-decoding the source doc.
      */
     const syncGeo = (tableName: string, id: string, document: Record<string, unknown> | undefined): void => {
         for (const index of schema.tables[tableName]?.geoIndexes ?? []) {
@@ -779,21 +859,10 @@ const createCompanionSync = (deps: CompanionSyncDeps): CompanionSync => {
 
             runDrizzle(sql, dsql`DELETE FROM ${dsql.identifier(geoTable)} WHERE ${dsql.identifier("__id__")} = ${id}`);
 
-            const point = document?.[index.field];
+            const values = document && geoRowValuesSql(index, softDeleteFieldFor(tableName), id, document);
 
-            if (
-                point !== null &&
-                typeof point === "object" &&
-                typeof (point as { lat?: unknown }).lat === "number" &&
-                typeof (point as { lng?: unknown }).lng === "number"
-            ) {
-                const { lat, lng } = point as { lat: number; lng: number };
-                const hash = encodeGeohash({ lat, lng }, index.precision ?? GEO_DEFAULT_PRECISION);
-
-                runDrizzle(
-                    sql,
-                    dsql`INSERT INTO ${dsql.identifier(geoTable)} (${dsql.identifier("__id__")}, ${dsql.identifier("__geohash__")}, ${dsql.identifier("__lat__")}, ${dsql.identifier("__lng__")}) VALUES (${id}, ${hash}, ${lat}, ${lng})`,
-                );
+            if (values) {
+                runDrizzle(sql, dsql`INSERT INTO ${dsql.identifier(geoTable)} (${GEO_COLUMNS_SQL}) VALUES ${values}`);
             }
         }
     };
@@ -822,6 +891,8 @@ const createCompanionSync = (deps: CompanionSyncDeps): CompanionSync => {
     return {
         ensureBackfilledForTable,
         ensureBackfilledIndex,
+        ensureGeoBackfilled,
+        ensureGeoBackfilledForTable,
         ensureRankBackfilled,
         ensureRankBackfilledForTable,
         syncAggregates,

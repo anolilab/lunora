@@ -499,6 +499,8 @@ class CompanionMemo {
 interface CompanionSync {
     ensureBackfilledForTable: (tableName: string) => void;
     ensureBackfilledIndex: (tableName: string, index: AggregateIndexDefinitionLike) => void;
+    ensureGeoBackfilled: (tableName: string, index: GeoIndexDefinitionLike) => void;
+    ensureGeoBackfilledForTable: (tableName: string) => void;
     ensureRankBackfilled: (tableName: string, index: RankIndexDefinitionLike) => void;
     ensureRankBackfilledForTable: (tableName: string) => void;
     syncAggregates: (tableName: string, previous: Record<string, unknown> | undefined, next: Record<string, unknown> | undefined) => void;
@@ -4388,7 +4390,7 @@ const boundingBoxCenter: (box: GeoBoundingBox) => GeoPoint;
 ### `boundingBoxGeohashes` (const)
 
 ```ts
-const boundingBoxGeohashes: (box: GeoBoundingBox) => string[];
+const boundingBoxGeohashes: (box: GeoBoundingBox, maxPrecision: number) => string[];
 ```
 
 ### `buildIndexRange` (const)
@@ -4561,7 +4563,7 @@ const countLegacyRows: (sql: SqlExec, table: string, fields: ReadonlyArray<strin
 ### `coveringGeohashes` (const)
 
 ```ts
-const coveringGeohashes: (center: GeoPoint, radiusMeters: number) => string[];
+const coveringGeohashes: (center: GeoPoint, radiusMeters: number, maxPrecision: number) => string[];
 ```
 
 ### `createAdminTokenRecord` (const)

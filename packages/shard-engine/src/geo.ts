@@ -122,6 +122,28 @@ export interface GeoBoundingBox {
 const clampPrecision = (precision: number): number => Math.min(Math.max(Math.trunc(precision), 1), 12);
 
 /**
+ * The length of the hashes a `.geoIndex()` companion stores. The write path, the
+ * rebuild marker and the covering functions all resolve it here: a covering prefix
+ * longer than the stored hash matches no row.
+ */
+// eslint-disable-next-line import/exports-last -- kept next to the private geohash code it builds on or that uses it
+export const geoIndexPrecision = (index: { precision?: number }): number => clampPrecision(index.precision ?? GEO_DEFAULT_PRECISION);
+
+/** Read a `{ lat, lng }` geo point off a stored document, or `undefined` when the column is absent/malformed. */
+// eslint-disable-next-line import/exports-last -- kept next to the private geohash code it builds on or that uses it
+export const readGeoPoint = (document: Record<string, unknown>, field: string): GeoPoint | undefined => {
+    const value = document[field];
+
+    if (value === null || typeof value !== "object") {
+        return undefined;
+    }
+
+    const { lat, lng } = value as { lat?: unknown; lng?: unknown };
+
+    return typeof lat === "number" && typeof lng === "number" ? { lat, lng } : undefined;
+};
+
+/**
  * Encode `point` to a geohash of `precision` characters. Standard interleaved
  * lat/lng bisection over the base-32 alphabet.
  */
@@ -312,10 +334,14 @@ const poleCapCovering = (center: GeoPoint, radiusMeters: number, precision: numb
  * east-west — the result is instead a complete {@link poleCapCovering polar band}.
  * These are the geohash prefixes to range-scan for a proximity query. Deduplicated
  * (near a pole neighbours can collapse).
+ *
+ * `maxPrecision` is the length of the stored hashes ({@link geoIndexPrecision}); no
+ * returned prefix is longer. Capping only widens the cells, so the 3×3 still covers
+ * the circle, and the polar band is complete at any precision.
  */
-export const coveringGeohashes = (center: GeoPoint, radiusMeters: number): string[] => {
+export const coveringGeohashes = (center: GeoPoint, radiusMeters: number, maxPrecision: number): string[] => {
     const radius = Math.max(radiusMeters, 1);
-    const precision = precisionForRadius(radius, center.lat);
+    const precision = Math.min(precisionForRadius(radius, center.lat), clampPrecision(maxPrecision));
     const latPoleward = polewardLatitude(center.lat, radius);
 
     // Once the circle's poleward extent reaches the cap latitude the clamped
@@ -356,9 +382,10 @@ export const boundingBoxCenter = (box: GeoBoundingBox): GeoPoint => {
  * Geohash prefixes covering `box`: the covering cells of the circle centered on
  * the box whose radius reaches the north-east corner, guaranteeing every point
  * in the box is scanned before the exact `pointInBoundingBox` refine.
+ * `maxPrecision` caps the prefix length as in {@link coveringGeohashes}.
  */
-export const boundingBoxGeohashes = (box: GeoBoundingBox): string[] => {
+export const boundingBoxGeohashes = (box: GeoBoundingBox, maxPrecision: number): string[] => {
     const center = boundingBoxCenter(box);
 
-    return coveringGeohashes(center, Math.max(haversineMeters(center, box.ne), 1));
+    return coveringGeohashes(center, Math.max(haversineMeters(center, box.ne), 1), maxPrecision);
 };

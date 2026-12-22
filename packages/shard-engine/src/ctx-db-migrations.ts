@@ -553,7 +553,8 @@ const migrateSearchIndexes = (sql: SqlExec, tableName: string, definition: Table
  * row per source row keyed by `__id__`, carrying the geohash prefix plus the raw
  * `__lat__`/`__lng__` so `withGeoIndex(...)` can range-scan by geohash and then
  * Haversine-refine without re-decoding the source doc. A btree on
- * `(__geohash__, __id__)` answers the prefix range scan.
+ * `(__geohash__, __id__)` answers the prefix range scan. Not populated here — the
+ * first touch rebuilds a companion whose durable marker does not match its definition.
  */
 const migrateGeoIndexes = (pass: IndexPass, tableName: string, definition: TableDefinitionLike): void => {
     if (!definition.geoIndexes) {
@@ -799,6 +800,7 @@ export const runShardMigrations = (
         declaredCompanions.push(
             ...(definition.aggregateIndexes ?? []).map((index) => aggregateTableName(tableName, index.name)),
             ...(definition.rankIndexes ?? []).map((index) => rankTableName(tableName, index.name)),
+            ...(definition.geoIndexes ?? []).map((index) => geoTableName(tableName, index.name)),
         );
     }
 

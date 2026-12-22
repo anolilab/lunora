@@ -17,6 +17,33 @@ const DEG_TO_RAD = Math.PI / 180;
 const METERS_PER_DEG_LAT = 111_320;
 /** Mirrors production `MIN_LATITUDE_COSINE` in ../src/geo — keep the two in sync. */
 const MIN_LATITUDE_COSINE = 0.01;
+/** The longest geohash, so a covering prefix is as fine as its radius allows. */
+const MAX_PRECISION = 12;
+
+/** A deterministic uniform `(0, 1)` source (Lehmer), so a failing point reproduces. `seed` must not be 0. */
+const seededRandom = (seed: number): (() => number) => {
+    let state = seed;
+
+    return () => {
+        state = (state * 48_271) % 2_147_483_647;
+
+        return state / 2_147_483_647;
+    };
+};
+
+/** `count` points scattered by bearing and distance out to 1.5× `radiusMeters`, over a pole or the antimeridian where the circle reaches it. */
+const scatterAround = (center: { lat: number; lng: number }, radiusMeters: number, count: number, random: () => number): { lat: number; lng: number }[] =>
+    Array.from({ length: count }, () => {
+        const bearing = random() * 2 * Math.PI;
+        const arc = (random() * 1.5 * radiusMeters) / 6_371_008.8;
+        const lat1 = center.lat * DEG_TO_RAD;
+        const sinLat = Math.sin(lat1) * Math.cos(arc) + Math.cos(lat1) * Math.sin(arc) * Math.cos(bearing);
+        const lat2 = Math.asin(Math.max(-1, Math.min(1, sinLat)));
+        const deltaLng = Math.atan2(Math.sin(bearing) * Math.sin(arc) * Math.cos(lat1), Math.cos(arc) - Math.sin(lat1) * sinLat);
+        const rawLng = center.lng + deltaLng / DEG_TO_RAD;
+
+        return { lat: lat2 / DEG_TO_RAD, lng: ((((rawLng + 180) % 360) + 360) % 360) - 180 };
+    });
 
 /**
  * In-radius grid points that {@link coveringGeohashes} fails to cover — i.e. false
@@ -35,7 +62,7 @@ const MIN_LATITUDE_COSINE = 0.01;
  * when the sweep reaches over the pole or across the antimeridian.
  */
 const uncoveredPointsWithin = (center: { lat: number; lng: number }, radiusMeters: number, steps: number): { lat: number; lng: number }[] => {
-    const cover = coveringGeohashes(center, radiusMeters);
+    const cover = coveringGeohashes(center, radiusMeters, MAX_PRECISION);
     const precision = cover[0]?.length ?? 1;
     const coverSet = new Set(cover);
     const trueCosLat = Math.cos(center.lat * DEG_TO_RAD);
@@ -148,7 +175,7 @@ describe("geo helpers", () => {
             expect.assertions(2);
 
             const center = { lat: 40.758, lng: -73.9855 };
-            const prefixes = coveringGeohashes(center, 1000);
+            const prefixes = coveringGeohashes(center, 1000, MAX_PRECISION);
 
             expect(prefixes).toContain(encodeGeohash(center, prefixes[0]?.length ?? 1));
             // The `new Set(...)` dedup guarantee: no cell appears twice.
@@ -158,15 +185,15 @@ describe("geo helpers", () => {
         it("realizes the full 3×3 neighbourhood at mid-latitude", () => {
             expect.assertions(1);
 
-            expect(coveringGeohashes({ lat: 40.758, lng: -73.9855 }, 200)).toHaveLength(9);
+            expect(coveringGeohashes({ lat: 40.758, lng: -73.9855 }, 200, MAX_PRECISION)).toHaveLength(9);
         });
 
         it("picks a finer precision (longer prefixes) for a smaller radius", () => {
             expect.assertions(1);
 
             const center = { lat: 40.758, lng: -73.9855 };
-            const tight = coveringGeohashes(center, 100);
-            const wide = coveringGeohashes(center, 100_000);
+            const tight = coveringGeohashes(center, 100, MAX_PRECISION);
+            const wide = coveringGeohashes(center, 100_000, MAX_PRECISION);
 
             expect(tight[0]?.length ?? 0).toBeGreaterThan(wide[0]?.length ?? 0);
         });
@@ -179,7 +206,7 @@ describe("geo helpers", () => {
             // circle touches), so the clamped east-west width test can no longer drop an
             // in-radius row. The band therefore returns MORE than 9 cells — the old
             // "≤ 9 cells" relaxation is gone — and is still deduplicated.
-            const prefixes = coveringGeohashes({ lat: 89.999, lng: 0 }, 100);
+            const prefixes = coveringGeohashes({ lat: 89.999, lng: 0 }, 100, MAX_PRECISION);
 
             expect(prefixes.length).toBeGreaterThan(9);
             expect(new Set(prefixes)).toHaveProperty("size", prefixes.length);
@@ -284,6 +311,57 @@ describe("geo helpers", () => {
         });
     });
 
+    describe("capped at the stored hash length", () => {
+        const centers = [
+            { lat: 0, lng: 0 },
+            { lat: 40.758, lng: -73.9855 },
+            { lat: 60, lng: 179.999 }, // antimeridian, from the west
+            { lat: -18, lng: -179.999 }, // antimeridian, from the east
+            { lat: 88, lng: 12 }, // the wider radii reach the pole cap, the narrow ones do not
+            { lat: 89.5, lng: 0 },
+            { lat: -89.99, lng: 179.6 },
+        ];
+        const radii = [50, 500, 5000, 50_000, 200_000];
+        const precisions = Array.from({ length: 12 }, (_, i) => i + 1);
+
+        it.each(precisions)("finds every point a brute-force haversine finds, at stored precision %i", (precision) => {
+            expect.assertions(70);
+
+            const random = seededRandom(precision);
+
+            for (const center of centers) {
+                for (const radius of radii) {
+                    const inRadius = scatterAround(center, radius, 150, random).filter((point) => haversineMeters(center, point) <= radius);
+                    const prefixes = coveringGeohashes(center, radius, precision);
+                    const found = inRadius.filter((point) => {
+                        const stored = encodeGeohash(point, precision);
+
+                        return prefixes.some((prefix) => stored.startsWith(prefix));
+                    });
+
+                    expect(inRadius.length).toBeGreaterThan(50);
+                    expect(found).toStrictEqual(inRadius);
+                }
+            }
+        });
+
+        it.each(precisions)("finds every point of a small bounding box, at stored precision %i", (precision) => {
+            expect.assertions(1);
+
+            const box = { ne: { lat: 40.76, lng: -73.98 }, sw: { lat: 40.756, lng: -73.99 } };
+            const random = seededRandom(precision);
+            const inBox = Array.from({ length: 150 }, () => {
+                return {
+                    lat: box.sw.lat + random() * (box.ne.lat - box.sw.lat),
+                    lng: box.sw.lng + random() * (box.ne.lng - box.sw.lng),
+                };
+            });
+            const prefixes = boundingBoxGeohashes(box, precision);
+
+            expect(inBox.filter((point) => prefixes.some((prefix) => encodeGeohash(point, precision).startsWith(prefix)))).toStrictEqual(inBox);
+        });
+    });
+
     describe("pointInBoundingBox", () => {
         it("includes the interior and both corners, excludes each axis", () => {
             expect.assertions(5);
@@ -311,7 +389,7 @@ describe("geo helpers", () => {
             expect.assertions(2);
 
             const box = { ne: { lat: 40.9, lng: -73.7 }, sw: { lat: 40.5, lng: -74.3 } };
-            const prefixes = boundingBoxGeohashes(box);
+            const prefixes = boundingBoxGeohashes(box, MAX_PRECISION);
 
             expect(prefixes.length).toBeGreaterThan(0);
             expect(prefixes).toContain(encodeGeohash(boundingBoxCenter(box), prefixes[0]?.length ?? 1));

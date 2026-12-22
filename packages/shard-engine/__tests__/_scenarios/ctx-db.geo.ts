@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { DatabaseWriterLike, SchemaLike } from "../../src/ctx-db";
 import { createShardCtxDb as createShardContextDatabase, runShardMigrations } from "../../src/ctx-db";
+import { clearCompanionSignatures } from "../../src/ctx-db-companion-state";
 import type { SqlHarness } from "../_helpers/sql-harness";
 
 /** The harness factory of the project running this scenario — see {@link runGeoScenarios}. */
@@ -275,6 +276,196 @@ const runGeoScenarios = (factory: () => SqlHarness): void => {
                 .collect();
 
             expect(restored.map((document) => document["name"])).toStrictEqual(["cafe"]);
+        });
+
+        describe("building the companion from existing rows", () => {
+            const placesSchema = (index?: { field: string; precision?: number }): SchemaLike => {
+                return {
+                    tables: {
+                        places: {
+                            geoIndexes: index ? [{ ...index, name: "by_location" }] : undefined,
+                            indexes: [],
+                            shape: { location: { kind: "geoPoint" }, name: { kind: "string" }, warehouse: { kind: "geoPoint" } },
+                        },
+                    },
+                };
+            };
+
+            const namesNear = async (writer: DatabaseWriterLike, table: string, point: { lat: number; lng: number }): Promise<unknown[]> => {
+                const rows = await writer
+                    .query(table)
+                    .withGeoIndex("by_location", (q) => q.near(point, 1000))
+                    .collect();
+
+                return rows.map((row) => row["name"]);
+            };
+
+            const companionRows = (table: string): Record<string, unknown>[] =>
+                harness.raw(`SELECT "__id__" AS id, "__geohash__" AS hash FROM "${table}__geo_by_location" ORDER BY "__id__"`);
+
+            it("finds rows written before the index was declared, from a read alone", async () => {
+                expect.assertions(3);
+
+                await setupWriter(placesSchema()).insert("places", { location: TIMES_SQUARE, name: "cafe" });
+
+                await expect(namesNear(setupWriter(placesSchema({ field: "location" })), "places", TIMES_SQUARE)).resolves.toStrictEqual(["cafe"]);
+
+                const reader = setupWriter(placesSchema({ field: "location", precision: 7 }));
+                const scored = await reader
+                    .query("places")
+                    .withGeoIndex("by_location", (q) => q.near(TIMES_SQUARE, 1000))
+                    .collectWithScores();
+
+                expect(scored.map((entry) => entry.document["name"])).toStrictEqual(["cafe"]);
+                expect(companionRows("places").map((row) => String(row["hash"]).length)).toStrictEqual([7]);
+            });
+
+            it("builds the companion before the first write, so the earlier rows are not left out", async () => {
+                expect.assertions(1);
+
+                await setupWriter(placesSchema()).insert("places", { _id: "old", location: TIMES_SQUARE, name: "old" }, { allowExplicitId: true });
+                await setupWriter(placesSchema({ field: "location" })).insert(
+                    "places",
+                    { _id: "new", location: TIMES_SQUARE, name: "new" },
+                    { allowExplicitId: true },
+                );
+
+                expect(companionRows("places").map((row) => row["id"])).toStrictEqual(["new", "old"]);
+            });
+
+            it("rehashes every row when the precision changes, across insert chunks", async () => {
+                expect.assertions(2);
+
+                const total = 60;
+
+                await setupWriter(placesSchema({ field: "location" })).insertMany!(
+                    "places",
+                    Array.from({ length: total }, () => {
+                        return { location: TIMES_SQUARE, name: "cafe" };
+                    }),
+                );
+
+                const found = await namesNear(setupWriter(placesSchema({ field: "location", precision: 5 })), "places", TIMES_SQUARE);
+
+                expect(found).toHaveLength(total);
+                expect(companionRows("places").filter((row) => String(row["hash"]).length === 5)).toHaveLength(total);
+            });
+
+            it("re-points the companion when the indexed field changes", async () => {
+                expect.assertions(2);
+
+                await setupWriter(placesSchema({ field: "location" })).insert("places", { location: TIMES_SQUARE, name: "cafe", warehouse: LOS_ANGELES });
+
+                const writer = setupWriter(placesSchema({ field: "warehouse" }));
+
+                await expect(namesNear(writer, "places", LOS_ANGELES)).resolves.toStrictEqual(["cafe"]);
+                await expect(namesNear(writer, "places", TIMES_SQUARE)).resolves.toStrictEqual([]);
+            });
+
+            it("leaves soft-deleted rows out of a rebuild, and restore() adds them back", async () => {
+                expect.assertions(4);
+
+                const before = setupWriter(softGeoSchema);
+
+                await before.insert("spots", { _id: "gone", location: TIMES_SQUARE, name: "gone" }, { allowExplicitId: true });
+                await before.insert("spots", { _id: "live", location: TIMES_SQUARE, name: "live" }, { allowExplicitId: true });
+                await before.delete("spots", "gone");
+                clearCompanionSignatures(harness.sql);
+                harness.raw(`DELETE FROM "spots__geo_by_location"`);
+
+                const writer = setupWriter(softGeoSchema);
+
+                await expect(namesNear(writer, "spots", TIMES_SQUARE)).resolves.toStrictEqual(["live"]);
+
+                expect(companionRows("spots").map((row) => row["id"])).toStrictEqual(["live"]);
+
+                await writer.restore!("spots", "gone");
+
+                await expect(namesNear(writer, "spots", TIMES_SQUARE)).resolves.toHaveLength(2);
+
+                expect(companionRows("spots").map((row) => row["id"])).toStrictEqual(["gone", "live"]);
+            });
+
+            it("keeps a row inserted already soft-deleted out of the companion, as a rebuild does", async () => {
+                expect.assertions(1);
+
+                await setupWriter(softGeoSchema).insert(
+                    "spots",
+                    { _creationTime: 1, _id: "imported", deletedAt: 5, location: TIMES_SQUARE, name: "imported" },
+                    { allowExplicitId: true },
+                );
+
+                expect(companionRows("spots")).toStrictEqual([]);
+            });
+
+            it("rebuilds once per definition, not once per open", async () => {
+                expect.assertions(3);
+
+                const schema = placesSchema({ field: "location" });
+
+                await setupWriter(placesSchema()).insert("places", { location: TIMES_SQUARE, name: "cafe" });
+
+                /** Rebuilds (whole-companion wipes) one fresh ctx-db runs for a read and a write. */
+                const rebuildsOnOpen = async (): Promise<number> => {
+                    const statements: string[] = [];
+                    const spied: SqlHarness["sql"] = {
+                        ...harness.sql,
+                        exec: (query: string, ...bindings: unknown[]) => {
+                            statements.push(query);
+
+                            return harness.sql.exec(query, ...bindings);
+                        },
+                    };
+
+                    runShardMigrations(harness.sql, schema);
+
+                    const writer = createShardContextDatabase({ clock: () => 1_700_000_000_000, schema, sql: spied });
+
+                    await namesNear(writer, "places", TIMES_SQUARE);
+                    await writer.insert("places", { location: BROOKLYN, name: "later" });
+
+                    return statements.filter((query) => query.includes(`DELETE FROM "places__geo_by_location"`) && !query.includes("WHERE")).length;
+                };
+
+                await expect(rebuildsOnOpen()).resolves.toBe(1);
+                await expect(rebuildsOnOpen()).resolves.toBe(0);
+
+                expect(companionRows("places")).toHaveLength(3);
+            });
+
+            it("rebuilds after a spell undeclared, when nothing maintained the companion", async () => {
+                expect.assertions(1);
+
+                const schema = placesSchema({ field: "location" });
+
+                await setupWriter(schema).insert("places", { _id: "a", location: TIMES_SQUARE, name: "a" }, { allowExplicitId: true });
+                await setupWriter(placesSchema()).insert("places", { _id: "b", location: TIMES_SQUARE, name: "b" }, { allowExplicitId: true });
+
+                await expect(namesNear(setupWriter(schema), "places", TIMES_SQUARE)).resolves.toHaveLength(2);
+            });
+        });
+
+        it("answers .near() and .within() narrower than a coarse index's stored hash", async () => {
+            expect.assertions(2);
+
+            const writer = setupWriter({
+                tables: { places: { ...geoSchema.tables["places"]!, geoIndexes: [{ field: "location", name: "by_location", precision: 5 }] } },
+            });
+
+            await writer.insert("places", { location: TIMES_SQUARE, name: "times-square" });
+            await writer.insert("places", { location: BROOKLYN, name: "brooklyn" });
+
+            const near = await writer
+                .query("places")
+                .withGeoIndex("by_location", (q) => q.near(TIMES_SQUARE, 500))
+                .collect();
+            const within = await writer
+                .query("places")
+                .withGeoIndex("by_location", (q) => q.within({ ne: { lat: 40.76, lng: -73.98 }, sw: { lat: 40.756, lng: -73.99 } }))
+                .collect();
+
+            expect(near.map((document) => document["name"])).toStrictEqual(["times-square"]);
+            expect(within.map((document) => document["name"])).toStrictEqual(["times-square"]);
         });
 
         describe("collectWithScores", () => {
