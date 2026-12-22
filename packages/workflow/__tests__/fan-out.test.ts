@@ -9,6 +9,7 @@ import {
     createSpawn,
     errorOutcome,
     extractBranchMarker,
+    isBranchJoinStep,
     MAX_BRANCHES,
     okOutcome,
     signalBranchParent,
@@ -230,6 +231,23 @@ describe("createParallel", () => {
             id: "parent-1-c1",
             params: { [BRANCH_MARKER_KEY]: { eventType: "lunora:branch:parent-1-c1", index: 1, parentClassName: "ParentWorkflow", parentId: "parent-1" } },
         });
+    });
+
+    it("names only the join waits in a way isBranchJoinStep recognises", async () => {
+        expect.assertions(4);
+
+        const step = makeStep([okOutcome({ a: 1 })]);
+        const { deps } = makeDeps(step);
+
+        await createParallel(deps)([branch("first")]);
+
+        const spawnName = vi.mocked(step.do).mock.calls[0]?.[0] as string;
+        const joinName = vi.mocked(step.waitForEvent).mock.calls[0]?.[0] as string;
+
+        expect(joinName).toContain("parent-1-c0");
+        expect(isBranchJoinStep(joinName)).toBe(true);
+        expect(isBranchJoinStep(spawnName)).toBe(false);
+        expect(isBranchJoinStep("await approval")).toBe(false);
     });
 
     it("fails fast (non-retryable) when a branch reports an error", async () => {

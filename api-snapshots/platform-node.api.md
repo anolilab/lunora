@@ -552,6 +552,7 @@ interface NodeWorkflowHost<Workflows extends Record<string, {
         [K in keyof Workflows]: WorkflowBindingLike;
     };
     readonly env: Record<string, unknown>;
+    poll: (now?: number) => Promise<number>;
     readonly runtime: WorkflowRuntime;
 }
 ```

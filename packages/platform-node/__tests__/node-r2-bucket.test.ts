@@ -156,6 +156,34 @@ describe("createNodeR2Bucket", () => {
         await expect(bucket.head!("missing")).resolves.toBeNull();
     });
 
+    it("returns null for a key beneath an existing object", async () => {
+        expect.hasAssertions();
+
+        const bucket = freshBucket();
+
+        await bucket.put("a", "object");
+
+        await expect(bucket.get("a/b")).resolves.toBeNull();
+        await expect(bucket.head?.("a/b")).resolves.toBeNull();
+    });
+
+    it("reports a bucket root that is a file instead of an empty bucket", async () => {
+        expect.hasAssertions();
+
+        dir = mkdtempSync(join(tmpdir(), "lunora-platform-node-r2-"));
+
+        const directory = join(dir, "bucket");
+
+        writeFileSync(directory, "not a directory");
+
+        const bucket = createNodeR2Bucket({ directory });
+
+        await expect(bucket.get("a")).rejects.toMatchObject({ code: "ENOTDIR" });
+        await expect(bucket.head?.("a")).rejects.toMatchObject({ code: "ENOTDIR" });
+        await expect(bucket.list?.()).rejects.toMatchObject({ code: "ENOTDIR" });
+        await expect(bucket.list?.({ prefix: "a/" })).rejects.toMatchObject({ code: "ENOTDIR" });
+    });
+
     it("delete removes the object", async () => {
         expect.hasAssertions();
 

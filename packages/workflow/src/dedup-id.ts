@@ -35,8 +35,7 @@
  * native `step.count`. Two things make the ordinal the right key: it stays
  * distinct when a workflow reuses one step name (a documented loop pattern,
  * where `step.count` is the only thing separating the occurrences), and it does
- * not depend on a runtime field a host may not model — `@lunora/platform-node`
- * reports `step.count` as `1` for every step.
+ * not depend on a runtime field a host may not model.
  *
  * Stability across an in-place retry is structural, not assumed: the scope is
  * fixed before `step.do` runs and the counter is created INSIDE the callback,

@@ -65,7 +65,7 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import type { FileHandle } from "node:fs/promises";
-import { lstat, mkdir, open, readdir, rename, rmdir, unlink } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, rename, rmdir, stat, unlink } from "node:fs/promises";
 import { dirname, join, sep } from "node:path";
 
 import { LunoraError } from "@lunora/errors";
@@ -293,6 +293,26 @@ const normalizeSha256 = (sha256: ArrayBuffer | string): string => {
 const isMissing = (error: unknown): boolean => error instanceof Error && "code" in error && (error as NodeJS.ErrnoException).code === "ENOENT";
 
 /**
+ * True when an `fs/promises` error under `root` means the path holds nothing.
+ * `ENOTDIR` does when a leading segment names an object, but it is also what every
+ * path reports when the bucket root itself is a file. That is a broken bucket,
+ * not an empty one.
+ */
+const isAbsent = async (error: unknown, root: string): Promise<boolean> => {
+    if (isMissing(error)) {
+        return true;
+    }
+
+    if (!(error instanceof Error && "code" in error && (error as NodeJS.ErrnoException).code === "ENOTDIR")) {
+        return false;
+    }
+
+    const stats = await stat(root);
+
+    return stats.isDirectory();
+};
+
+/**
  * Name the one filesystem limitation the key grammar cannot rule out: a key and
  * a prefix of it cannot both be objects, because one has to be a directory to
  * hold the other. `a/b` then `a`, or the reverse, are both legal in R2 and
@@ -385,13 +405,13 @@ const readTrailerFrom = async (handle: FileHandle): Promise<{ bodySize: number; 
 };
 
 /** Open an object file for reading, or `undefined` when the key holds no object. The handle is the caller's to close. */
-const openObject = async (filePath: string): Promise<{ bodySize: number; handle: FileHandle; meta: NodeObjectMeta } | undefined> => {
+const openObject = async (filePath: string, root: string): Promise<{ bodySize: number; handle: FileHandle; meta: NodeObjectMeta } | undefined> => {
     let handle: FileHandle;
 
     try {
         handle = await open(filePath, "r");
     } catch (error: unknown) {
-        if (isMissing(error)) {
+        if (await isAbsent(error, root)) {
             return undefined;
         }
 
@@ -430,8 +450,8 @@ const unreadBodies = new FinalizationRegistry<{ close: () => Promise<void> }>((h
 });
 
 /** Metadata-only read: opens, reads the trailer, closes. */
-const readTrailer = async (filePath: string): Promise<{ bodySize: number; meta: NodeObjectMeta } | undefined> => {
-    const opened = await openObject(filePath);
+const readTrailer = async (filePath: string, root: string): Promise<{ bodySize: number; meta: NodeObjectMeta } | undefined> => {
+    const opened = await openObject(filePath, root);
 
     if (opened === undefined) {
         return undefined;
@@ -591,14 +611,13 @@ const toChunks = async function* (body: ReadableStream | ArrayBuffer | ArrayBuff
 const byCodepoint = (a: string, b: string): number => (a < b ? -1 : Number(a > b));
 
 /** The entries of one bucket directory as decoded names, in key order; unrelated and staging names drop out. */
-const readSegments = async (path: string): Promise<{ isDirectory: boolean; name: string; sortKey: string }[]> => {
+const readSegments = async (path: string, root: string): Promise<{ isDirectory: boolean; name: string; sortKey: string }[]> => {
     let entries;
 
     try {
         entries = await readdir(path, { withFileTypes: true });
     } catch (error: unknown) {
-        // `ENOTDIR`: a leading prefix segment names an object, not a directory.
-        if (isMissing(error) || (error instanceof Error && "code" in error && (error as NodeJS.ErrnoException).code === "ENOTDIR")) {
+        if (await isAbsent(error, root)) {
             return [];
         }
 
@@ -626,10 +645,10 @@ const readSegments = async (path: string): Promise<{ isDirectory: boolean; name:
 };
 
 /** True when any key lives under `path`; stops at the first one. */
-const hasAnyKey = async (path: string): Promise<boolean> => {
-    for (const segment of await readSegments(path)) {
+const hasAnyKey = async (path: string, root: string): Promise<boolean> => {
+    for (const segment of await readSegments(path, root)) {
         // eslint-disable-next-line no-await-in-loop -- stops at the first key, so siblings are not read ahead
-        if (!segment.isDirectory || (await hasAnyKey(join(path, segment.name)))) {
+        if (!segment.isDirectory || (await hasAnyKey(join(path, segment.name), root))) {
             return true;
         }
     }
@@ -679,7 +698,7 @@ const walkUnder = async (
     const wantsKey = (key: string): boolean => key.startsWith(prefix) && keys.length <= limit && (after === undefined || key > after);
 
     const walk = async (path: string, relative: string): Promise<void> => {
-        for (const segment of await readSegments(path)) {
+        for (const segment of await readSegments(path, directory)) {
             const full = relative + segment.sortKey;
 
             if (pageIsFull()) {
@@ -690,7 +709,7 @@ const walkUnder = async (
 
             if (segment.isDirectory && rolled !== undefined) {
                 // eslint-disable-next-line no-await-in-loop -- key order matters, and a directory husk must not yield a prefix
-                if (await hasAnyKey(join(path, segment.name))) {
+                if (await hasAnyKey(join(path, segment.name), directory)) {
                     prefixes.add(rolled);
                 }
             } else if (segment.isDirectory) {
@@ -723,7 +742,8 @@ const walkUnder = async (
             // `validateKey` rejects it on write: like a missing component, it is an empty page.
             const code = error instanceof Error && "code" in error ? (error as NodeJS.ErrnoException).code : undefined;
 
-            if (code === "ENOENT" || code === "ENOTDIR" || code === "ENAMETOOLONG") {
+            // eslint-disable-next-line no-await-in-loop -- runs only on the error that ends the loop
+            if (code === "ENAMETOOLONG" || (await isAbsent(error, directory))) {
                 return { keys, prefixes };
             }
 
@@ -860,8 +880,8 @@ const withKeyLock = async <T>(key: string, function_: () => Promise<T>): Promise
  * the object to exist with that etag, `etagDoesNotMatch` needs it absent or
  * carrying another etag, and `"*"` stands for any etag.
  */
-const meetsCondition = async (filePath: string, condition: R2ConditionalLike): Promise<boolean> => {
-    const stored = await readTrailer(filePath);
+const meetsCondition = async (filePath: string, root: string, condition: R2ConditionalLike): Promise<boolean> => {
+    const stored = await readTrailer(filePath, root);
     const etag = stored?.meta.sha256Hex;
     const matches = (expected: string): boolean => etag !== undefined && (expected === "*" || expected === etag);
 
@@ -905,7 +925,7 @@ const createNodeR2Bucket = (options: NodeR2BucketOptions): R2BucketLike => {
         get: async (key: string, getOptions?: { range?: R2RangeLike }): Promise<R2ObjectBodyLike | null> => {
             validateKey(key);
 
-            const opened = await openObject(join(directory, encodeKey(key)));
+            const opened = await openObject(join(directory, encodeKey(key)), directory);
 
             if (opened === undefined) {
                 return null; // eslint-disable-line unicorn/no-null
@@ -985,7 +1005,7 @@ const createNodeR2Bucket = (options: NodeR2BucketOptions): R2BucketLike => {
         head: async (key: string): Promise<R2ObjectLike | null> => {
             validateKey(key);
 
-            const stored = await readTrailer(join(directory, encodeKey(key)));
+            const stored = await readTrailer(join(directory, encodeKey(key)), directory);
 
             return stored === undefined ? null : toObject(key, stored.meta); // eslint-disable-line unicorn/no-null
         },
@@ -1031,7 +1051,7 @@ const createNodeR2Bucket = (options: NodeR2BucketOptions): R2BucketLike => {
             // failing the whole listing.
             const found = await Promise.all(
                 page.map(async (key) => {
-                    const stored = await readTrailer(join(directory, encodeKey(key)));
+                    const stored = await readTrailer(join(directory, encodeKey(key)), directory);
 
                     return stored === undefined ? undefined : toObject(key, stored.meta);
                 }),
@@ -1119,7 +1139,7 @@ const createNodeR2Bucket = (options: NodeR2BucketOptions): R2BucketLike => {
                 // A conditional put is checked and published under a per-key lock,
                 // so two of them in this process cannot both pass the check.
                 return withKeyLock(key, async () => {
-                    if (!(await meetsCondition(filePath, onlyIf))) {
+                    if (!(await meetsCondition(filePath, directory, onlyIf))) {
                         await unlinkIfPresent(temporaryPath);
 
                         return null; // eslint-disable-line unicorn/no-null
