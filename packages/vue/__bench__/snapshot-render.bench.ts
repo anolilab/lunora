@@ -1,8 +1,8 @@
-import type { FunctionReference } from "@lunora/client";
 import { LunoraClient } from "@lunora/client";
 import { beforeAll, describe, test } from "vitest";
 import { createRenderer, defineComponent, h, nextTick } from "vue";
 
+import { createSocketHarness, fnRef } from "../../client/__tests__/lib/harness";
 import { LUNORA_INJECTION_KEY } from "../src/lunora-provider";
 import { useQuery } from "../src/use-query";
 
@@ -66,58 +66,12 @@ const { createApp } = createRenderer<Node, Node>({
     },
 });
 
-/** A server socket the bench drives: `receive` hands the client a pre-serialised frame, skipping a `JSON.stringify` per call. */
-class BenchSocket {
-    public static readonly opened: BenchSocket[] = [];
-
-    public readyState = 0;
-
-    public readonly sent: { id?: string; type?: string }[] = [];
-
-    private readonly listeners = new Map<string, ((event?: unknown) => void)[]>();
-
-    public constructor() {
-        BenchSocket.opened.push(this);
-    }
-
-    public addEventListener(type: string, listener: (event?: unknown) => void): void {
-        this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
-    }
-
-    public close(): void {
-        this.readyState = 3;
-    }
-
-    public open(): void {
-        this.readyState = 1;
-        this.dispatch("open");
-    }
-
-    public receive(raw: string): void {
-        this.dispatch("message", { data: raw });
-    }
-
-    public removeEventListener(type: string): void {
-        this.listeners.delete(type);
-    }
-
-    public send(raw: string): void {
-        this.sent.push(JSON.parse(raw) as { id?: string; type?: string });
-    }
-
-    private dispatch(type: string, event?: unknown): void {
-        for (const listener of this.listeners.get(type) ?? []) {
-            listener(event);
-        }
-    }
-}
-
 const row = (index: number, version = 0): Record<string, unknown> => {
     return { _creationTime: index, _id: `row_${index.toString().padStart(6, "0")}`, done: index % 2 === 0, text: `todo ${index.toString()}`, version };
 };
 
 const baseRows = Array.from({ length: ROWS }, (_v, index) => row(index));
-const listReference = { __lunoraRef: "todos:list" } as unknown as FunctionReference;
+const listReference = fnRef("todos:list");
 
 const Row = defineComponent({
     props: { row: { required: true, type: Object } },
@@ -130,11 +84,12 @@ const Row = defineComponent({
 
 /** Mount a list on its own client and socket; returns a function that delivers a raw frame and waits for the render. */
 const mountList = async (): Promise<{ frame: (rows: ReadonlyArray<Record<string, unknown>>) => string; receive: (raw: string) => Promise<void> }> => {
+    const { sockets, WebSocket } = createSocketHarness();
     const client = new LunoraClient({
         fetch: async () => Response.json({ result: [] }),
         heartbeatIntervalMs: 0,
         url: "https://app.example",
-        WebSocket: BenchSocket as unknown as typeof WebSocket,
+        WebSocket,
     });
     const app = createApp(
         defineComponent({
@@ -153,11 +108,11 @@ const mountList = async (): Promise<{ frame: (rows: ReadonlyArray<Record<string,
     app.provide(LUNORA_INJECTION_KEY, client);
     app.mount({ children: [] });
 
-    const socket = BenchSocket.opened.at(-1)!;
+    const socket = sockets[0]!;
 
     socket.open();
 
-    const { id } = socket.sent.find((sent) => sent.type === "subscribe") as { id: string };
+    const { id } = socket.frames().find((sent) => sent.type === "subscribe") as { id: string };
     // Same cursor each time: a re-sent snapshot at the current position is applied, not dropped as stale.
     const frame = (rows: ReadonlyArray<Record<string, unknown>>): string => JSON.stringify({ cursor: 1, data: rows, epoch: "e", id, type: "data" });
     const receive = async (raw: string): Promise<void> => {
