@@ -38,7 +38,7 @@ interface SyntheticValidator {
 }
 
 /** A number or bigint literal's source text: an optional sign, the digits in any base with or without separators, then the bigint suffix. */
-const NUMERIC_LITERAL = /^(-?)(\d[\w.]*?)(n?)$/u;
+const NUMERIC_LITERAL = /^(-?)(\d(?:[\w.]|e[+-])*?)(n?)$/iu;
 
 /**
  * Parse a `v.literal(...)` value from the IR's verbatim source text. Handles
