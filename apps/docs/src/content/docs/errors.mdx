@@ -82,7 +82,7 @@ to branch on, see [Error handling](/docs/concepts/error-handling).
 
 ## Error codes
 
-All 263 codes Lunora publishes, generated from the catalog the runtime, CLI, overlay, Studio and client SDK all read.
+All 268 codes Lunora publishes, generated from the catalog the runtime, CLI, overlay, Studio and client SDK all read.
 Every heading is an anchor, so `/docs/errors#conflict` links straight to one.
 
 ### `ADMIN_FORBIDDEN`
@@ -1007,6 +1007,36 @@ Add a read policy with `.rls(...)`, or mark the table `.public()` if it is inten
 ### `SECTION_NOT_CONFIGURED`
 
 `400` — Export section not configured on this worker
+
+### `SERVICE_CALL_DEPTH_EXCEEDED`
+
+`403` — Service call depth exceeded
+
+Service calls are chained more than four deep (A calls B calls C calls D calls E calls F is five calls), or two apps call each other. Each hop is a whole Worker invocation; flatten the chain, or break the cycle.
+
+### `SERVICE_CALL_REFUSED`
+
+`403` — Service call refused
+
+The token is genuine but the callee does not accept this call. Add the calling app to `incomingCalls` in the callee's `lunora.config`, or call a route a token may open (an RPC, batch, REST or HTTP-action route, not a WebSocket upgrade).
+
+### `SERVICE_IDENTITY_NOT_CONFIGURED`
+
+`500` — Service identity not configured
+
+This app declared `identity` on a service but has no signing key. Set the `LUNORA_SERVICE_SIGNING_KEY` secret and the `LUNORA_SERVICE_KEY_ID` variable (`lunora services keygen` prints a pair), and give the callee the public key in `LUNORA_SERVICE_CALLER_KEYS`.
+
+### `SERVICE_TOKEN_EXPIRED`
+
+`401` — Service call token expired
+
+The token's 30 second lifetime ended before the callee read it, through a slow hop or a clock that runs ahead of the caller's. Retrying mints a fresh token; if it repeats, compare the two Workers' clocks.
+
+### `SERVICE_TOKEN_INVALID`
+
+`401` — Service call token invalid
+
+The callee refused the call token. Its log names the reason: a missing or unknown public key for the calling app (`LUNORA_SERVICE_CALLER_KEYS`), a key id that is not listed, a token for another audience, method or path, or a clock more than a minute off. Run `lunora doctor`: it checks both ends.
 
 ### `SERVICE_UNAVAILABLE`
 

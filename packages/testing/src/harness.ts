@@ -16,6 +16,7 @@ import type {
     RegisteredMutation,
     RegisteredQuery,
     Schema,
+    ServiceCaller,
     TableDefinition,
 } from "@lunora/server";
 import { createEvents, withDeferredSchedules } from "@lunora/server";
@@ -57,9 +58,9 @@ interface TestSubscription<R> extends AsyncIterable<R> {
 }
 
 /** An inline handler accepted by `query` / `mutation` / `run`, given direct context access. */
-type InlineQueryFunction<R> = (context: QueryCtx) => Promise<R> | R;
-type InlineMutationFunction<R> = (context: MutationCtx) => Promise<R> | R;
-type InlineActionFunction<R> = (context: ActionCtx) => Promise<R> | R;
+type InlineQueryFunction<R> = (context: CallerSurface & QueryCtx) => Promise<R> | R;
+type InlineMutationFunction<R> = (context: CallerSurface & MutationCtx) => Promise<R> | R;
+type InlineActionFunction<R> = (context: ActionCtx & CallerSurface) => Promise<R> | R;
 
 /**
  * A map from function path strings (e.g. `"messages:send"`) to their
@@ -85,6 +86,14 @@ type FunctionRegistry = Record<string, RegisteredFunction<any, any, "action" | "
  * clearly-throwing stubs for unsupported surfaces.
  */
 interface LunoraTestOptions {
+    /**
+     * The calling app `ctx.caller` reports, for an app that declares `incomingCalls`: what a request that arrived over a
+     * service binding with a valid call token reads. Unset (the default), `ctx.caller` is `null`, a request with no token.
+     * `t.withCaller(...)` views one test of a different caller. The token itself is the worker's to verify and is not
+     * exercised here.
+     */
+    caller?: ServiceCaller;
+
     /**
      * Enforce the secure-by-default RLS guard on the writer registered
      * procedures dispatch through (`query`/`mutation`/`action`, via
@@ -397,14 +406,26 @@ interface TestHarness {
      */
     wideEvent: () => RecordedWideEvent;
 
-    /** Return a harness view that shares this harness's db but reports the given identity on `ctx.auth`. */
+    /**
+     * Return a harness view that shares this harness's db but reports the given calling app on `ctx.caller`, as a request
+     * that arrived over a service binding with a valid call token would; `null` is a request that carried none. The identity of
+     * this view is kept: a service call has no user, so a view that is both is a test of a caller that asserts a user.
+     */
+    withCaller: (caller: null | ServiceCaller) => TestHarness;
+
+    /** Return a harness view that shares this harness's db but reports the given identity on `ctx.auth`. The caller of this view is kept. */
     withIdentity: (identity: TestIdentity) => TestHarness;
 }
 
 type RunRegisteredFunction = typeof runRegisteredFunction;
 
 /** The app-specific surfaces codegen adds to a mutation context (and an action's) on top of `MutationCtx`. */
-type HarnessMutationContext = MutationCtx & NotifySurfaces & QueueSurface & TopicSurface;
+type HarnessMutationContext = CallerSurface & MutationCtx & NotifySurfaces & QueueSurface & TopicSurface;
+
+/** `ctx.caller`, which codegen adds to every context of an app that declares `incomingCalls`. */
+interface CallerSurface {
+    readonly caller: null | ServiceCaller;
+}
 
 /**
  * Build the `subscribe` method for a harness view. Extracted to keep
@@ -446,7 +467,7 @@ const dispatchBudget = new AsyncLocalStorage<TransactionHeadroomTracker>();
 
 const buildSubscribe = (
     runRegistered: RunRegisteredFunction,
-    queryContext: QueryCtx,
+    queryContext: CallerSurface & QueryCtx,
     mutationListeners: Set<() => void>,
     clock: () => number,
 ): TestHarness["subscribe"] => {
@@ -824,7 +845,7 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
         sql,
     });
 
-    const makeHarness = (identity: null | TestIdentity): TestHarness => {
+    const makeHarness = (identity: null | TestIdentity, caller: null | ServiceCaller): TestHarness => {
         const resolved = resolveInProcessIdentity(identity);
         const auth: AuthState = {
             getIdentity: () => Promise.resolve(resolved.claims),
@@ -832,9 +853,10 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
         };
         const { database, rawDatabase } = createWriters(resolved);
 
-        const queryContext: NotifySurfaces & QueryCtx = {
+        const queryContext: CallerSurface & NotifySurfaces & QueryCtx = {
             ...notifySurfaces,
             auth,
+            caller,
             db: database,
             env: options?.env,
             log: noopLog,
@@ -864,6 +886,7 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
             ...queueSurfaces,
             ...topicSurfaces,
             auth,
+            caller,
             db: database,
             env: options?.env,
             log: noopLog,
@@ -917,12 +940,13 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
 
         // `services` is not on the base ActionCtx: codegen adds it to the app's own
         // action context when `lunora.config` declares services.
-        const actionContext: ActionCtx & NotifySurfaces & QueueSurface & TopicSurface & { services: Record<string, object> } = {
+        const actionContext: ActionCtx & CallerSurface & NotifySurfaces & QueueSurface & TopicSurface & { services: Record<string, object> } = {
             ...notifySurfaces,
             ...eventSurfaces,
             ...queueSurfaces,
             ...topicSurfaces,
             auth,
+            caller,
             db: database,
             env: options?.env,
             // Use the injected fetch when provided; fall back to the v1 stub otherwise.
@@ -1051,14 +1075,19 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
             wideEvent: () => dispatchSpan.recorded,
             // A scoped view shares the SAME sql/db handle (created once above), so
             // writes performed under an identity persist for every accessor.
-            withIdentity: (next) => makeHarness(next),
+            withCaller: (next) => makeHarness(identity, next),
+            withIdentity: (next) => makeHarness(next, caller),
         };
 
         return harness;
     };
 
-    // eslint-disable-next-line unicorn/no-null -- a fresh harness has no identity; `null` is AuthState's anonymous sentinel
-    return makeHarness(null);
+    // The canonical view carries no caller: the fake scheduler runs its jobs on this view's contexts, and a scheduled dispatch is not
+    // a service call. A suite's `caller` is a view on top of it, so direct and composed calls see it and jobs do not.
+    // eslint-disable-next-line unicorn/no-null -- a fresh harness has no identity or caller; `null` is the anonymous sentinel of both
+    const base = makeHarness(null, null);
+
+    return options?.caller === undefined ? base : base.withCaller(options.caller);
 };
 
 export { lunoraTest };

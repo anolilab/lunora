@@ -1,7 +1,9 @@
 ---
 title: Services
-description: Call sibling Cloudflare Workers from actions over typed service bindings, run them in one dev session, and deploy them before the app.
+description: Call sibling Cloudflare Workers from actions over typed service bindings, run them in one dev session, deploy them before the app, and tell the callee which app is calling.
 related:
+    - to: /docs/concepts/authentication
+      note: "calls from another app, and why they never carry a user"
     - to: /docs/concepts/modules
       note: "the `invoke` edge in the Architecture view"
     - to: /docs/concepts/actions
@@ -93,7 +95,7 @@ an action or send a queue message. From an HTTP action, call an action with
 | `lunora dev`        | The services run in the same `wrangler dev` session (one `--config` each), so bindings resolve locally. A service's `build.command` runs in the service's own folder.                              |
 | `vite dev`          | Each service is an `auxiliaryWorkers` entry of `@cloudflare/vite-plugin`.                                                                                                                          |
 | `lunora deploy`     | Each service deploys first (`wrangler deploy --config <dir>/wrangler.jsonc`, with `--env` and `--dry-run` passed through), then the app. `--skip-services` deploys only the app.                   |
-| `lunora doctor`     | `service-workers-dev` warns about a service still public on `workers.dev` with no route.                                                                                                           |
+| `lunora doctor`     | `service-workers-dev` warns about a service still public on `workers.dev` with no route; the `service-identity-*` checks read both ends of a [signed call](#calls-with-an-identity).               |
 | Studio Architecture | Each service is a node; every `ctx.services.<key>.…()` call is an `invoke` edge.                                                                                                                   |
 
 Services run only in dev sessions: `vite build` does not build them, since
@@ -151,15 +153,198 @@ this in the service's `wrangler.jsonc`:
 }
 ```
 
-You can then delete the internal auth (HMAC signing secrets) and the `*_URL`
-variables the app used to reach it. A service that must also be public, such as a
-gateway with its own route, keeps that route and its own auth for it. The binding
-is the internal path only.
+The binding settles who may reach the service, not who is calling: it removes the
+network reason for a shared signing secret and the `*_URL` variables, and nothing
+more. A service that must know which app called it, or must also be public (a
+gateway with its own route), keeps a way to tell the two apart. Cloudflare cannot
+tell a binding call from an internet request on the default `fetch` handler, so
+the service cannot read "I was reached through the binding" off the request. Use
+a [signed call](#calls-with-an-identity) for that, and keep the route's own auth
+for the public side.
 
 In dev, such a service is reachable only through the binding (see above). If the
 browser or another client also calls it, start it on its own as well
 (`wrangler dev` in its folder). That is a second copy with its own local state
 (D1, KV, Durable Objects), so apply its migrations to both.
+
+## Calls with an identity
+
+A call over a binding says nothing about which app made it, and a Lunora callee
+sees it as an anonymous request. Two settings turn that into a verified app name
+the callee can act on, without trusting a header the caller chose.
+
+On the **calling** app, set `identity` on the service:
+
+```ts
+// lunora.config.ts (the calling app)
+export default {
+    services: {
+        // A fetch service. `audience` defaults to the service Worker's own base name
+        billing: { dir: "services/billing", identity: true },
+    },
+};
+```
+
+Every `ctx.services.billing.fetch` call now carries a signed, 30 second token
+(`x-lunora-call-token`) that names this app. Before it is sent, the wrapper drops
+what the end user's request carried in: the credentials the REST surface already
+treats as such (`cookie`, `authorization`, `cf-access-*`, `payment-signature`,
+`x-payment`), client-address headers (`cf-connecting-ip`, `x-forwarded-*`,
+`x-real-ip`, `true-client-ip`, `forwarded`, `proxy-authorization`) and every
+`x-lunora-*` header except `x-lunora-shard-key`, which only chooses which shard a
+REST call reads. Every other header passes. List a dropped header in
+`identity: { forwardHeaders: ["authorization"] }` to keep it, for a gateway that
+takes its API key there (never `cookie`). It sets `redirect: "manual"`, because a token is bound to one path and
+a followed redirect would arrive at another, and it removes `set-cookie` from the
+response, so a service cannot plant a cookie in the browser through the caller.
+`identity` is not available on an RPC entrypoint: an RPC call carries no headers
+to sign, so codegen refuses it and points at `rpc: false`.
+
+On the **called** Lunora app, list who may call:
+
+```ts
+// lunora.config.ts (the callee)
+export default {
+    incomingCalls: { dashboard: true },
+};
+```
+
+A request that carries a valid token from a listed app runs with `ctx.caller`
+set to `{ app, depth }` on queries, mutations, actions and HTTP actions. It is
+`null` on every other request, and a callee with no `incomingCalls` never reads
+the header. There is no user on such a call: `ctx.auth` is anonymous, the
+callee's `authorization` and `cookie` are not forwarded and the `resolveIdentity`
+hook does not run. `ctx.caller.app` is a verified claim, not a header: it comes
+only from the token's issuer. Read it in a handler to decide what that app may do,
+or in `authorizeShard`, which receives `caller` and a `null` identity so an app
+can be admitted to a named shard. RLS policies still see `ctx.auth` alone.
+
+```ts
+export const invoices = query.input({}).query(async ({ ctx }) => {
+    if (ctx.caller?.app !== "dashboard") {
+        throw new LunoraError("FORBIDDEN", "only the dashboard reads invoices");
+    }
+
+    return ctx.db.query("invoices").collect();
+});
+```
+
+Reading `ctx.caller` marks the query as caller-dependent, as `ctx.auth` does, so a
+live query that reads it is never shared across callers. `ctx.caller` is not
+carried into a scheduled or queued job or a cross-shard read: a job is no longer a
+service call, so the depth count below starts again there.
+
+### Keys
+
+The token is signed with Ed25519. The calling app holds the private key, a callee
+holds only public keys, so a callee that leaks its keys cannot mint a token as the
+caller.
+
+```sh
+lunora services keygen --app dashboard
+```
+
+prints the calling app's `LUNORA_SERVICE_SIGNING_KEY` (a secret) and
+`LUNORA_SERVICE_KEY_ID`, and the line the callee sets as
+`LUNORA_SERVICE_CALLER_KEYS` (not secret): JSON from each accepted app's id to
+its list of `{ kid, key }`. An app's id is the same in every environment: its
+`serviceApp` in `lunora.config`, else the `name` in its wrangler config, before any
+`env.<name>` rename. The token carries no environment, so environments are separated
+only by key: make one pair per environment and give each environment's callee only
+that environment's public keys. A key set in two environments verifies in both. The
+key id defaults to the day plus four random digits, so two keys never share one.
+A service called with `identity` names itself by the service Worker's own base name
+unless `identity.audience` says otherwise (a callee that sets `serviceApp` must be
+called with a matching `audience`). The keys variable also accepts the object itself
+when it is set as a structured `vars` entry.
+
+To rotate, add the new public key beside the old one on the callee, switch the
+caller's key and key id, then remove the old one. A callee accepts every key
+listed for an app, so nothing is down in between. To revoke an app, remove it from
+`incomingCalls` or delete its keys: tokens already issued stop working within 30
+seconds.
+
+A missing key never admits and never falls back to sending an unsigned call. A
+caller with no signing key throws `SERVICE_IDENTITY_NOT_CONFIGURED` before
+anything is sent. A callee with `incomingCalls` and no keys refuses every token
+with `SERVICE_TOKEN_INVALID`. A request that carries a token that does not verify
+is refused whole: it never falls through to the cookie or bearer beside it.
+`lunora doctor` checks both ends in dev.
+
+### What a token vouches for, and what it does not
+
+- **What it binds.** A token is bound to the callee's app id, the HTTP method and the
+  URL path, and it expires 30 seconds after it was made (the verifier accepts at
+  most 60, and a clock up to a minute ahead). That stops a callee that keeps one
+  from spending it at another callee or on another route. It does not narrow an RPC
+  call: every RPC call goes to `/_lunora/rpc`, so a token binds no function, no
+  arguments and no shard. Whoever holds one can, inside its 30 seconds, run any
+  public query with any arguments on any shard as the calling app, and run a
+  mutation once on each shard the token has not reached yet. Only the two apps and
+  the callee's own code ever see a token: it is removed from the request before an
+  HTTP action, `x402Charge` or the REST rate limiter is handed it. Binding a token
+  to one function comes with a function allow-list, which is not part of this
+  release.
+- **Replay.** There is no token store. For an RPC or REST call to a Lunora function,
+  the token's id is the shard's replay key in a namespace per calling app, so a
+  mutation or action delivered twice to the same shard inside the token's life is
+  answered from its stored result and does not run twice. That protection is per
+  shard: the same token sent to a shard it has not reached runs there. The row is written when the
+  action finishes: an action cut off after a downstream effect but before its row exists runs again on a
+  redelivery inside the token's life, so an effect that must happen once needs its own idempotency key. A batch has
+  no replay key at all (each entry carries its own, if the caller set one), and a
+  query records nothing. The stored result is keyed by id, not by function, so a
+  token re-sent against a different function on the same shard is answered with the
+  first call's result. A route of an HTTP action gets no such guard and cannot see
+  the token, so a token captured and re-sent inside 30 seconds runs it again. A
+  callee that is not a Lunora app sees the token and can refuse a `jti` it has
+  already seen.
+- **Depth.** The chain of service calls is at most four deep (A calls B calls C
+  calls D). A is the first request that was not itself a service call. The calling
+  side refuses to mint past it and the callee refuses a token past it, with
+  `SERVICE_CALL_DEPTH_EXCEEDED`, which a retry loop does not retry. Each hop is a
+  whole Worker invocation, so Cloudflare's own limit on nested subrequests is the
+  hard stop; the cap catches accidents and is not a boundary against a holder of
+  the key.
+- **Not a user.** A token names an app, never a user. A callee that needs to know
+  who the end user is has to be told another way and decide whether to trust it.
+- **Not an online app.** A scheduled or queued job can issue a token long after the
+  user left; the token vouches that the app made the call, not that anyone is
+  present.
+- **Sockets.** A token cannot open a WebSocket: those routes refuse it with
+  `SERVICE_CALL_REFUSED`, and admin routes ignore it.
+
+### A callee that is not a Lunora app
+
+The token is a compact JWS, so any JWT library can check it. The header is
+`{ "alg": "EdDSA", "typ": "lunora-call+jwt", "kid": "…" }` and the claims are `iss`
+(the calling app), `aud` (the callee's id), `iat`, `exp`, `jti`, `dep` (the depth),
+`mth` (the method) and `pth` (the path). The callee must pin `alg` to `EdDSA`,
+select the public key by `iss` and `kid`, require `aud`, `mth` and `pth` to equal
+its own and the request's, and refuse when it has no key for the issuer. Lunora never
+edits another Worker's configuration, so such a callee declares its own audience and
+key list by hand.
+
+### Errors
+
+| Code                              | Status | When                                                                                                                              |
+| --------------------------------- | ------ | --------------------------------------------------------------------------------------------------------------------------------- |
+| `SERVICE_TOKEN_INVALID`           | 401    | The token is malformed, signed by an unknown key, for another audience, method or path, issued in the future, or no keys are set. |
+| `SERVICE_TOKEN_EXPIRED`           | 401    | A genuine token past its lifetime (a slow hop, a clock). Retrying mints a fresh one.                                              |
+| `SERVICE_CALL_REFUSED`            | 403    | The token is good and the callee declines: the app is not in `incomingCalls`, or the route does not accept a token.               |
+| `SERVICE_CALL_DEPTH_EXCEEDED`     | 403    | The chain is deeper than four.                                                                                                    |
+| `SERVICE_IDENTITY_NOT_CONFIGURED` | 500    | The calling app has no signing key.                                                                                               |
+
+None of them reuses `TOKEN_EXPIRED`, `UNAUTHORIZED` or `UNAUTHENTICATED`, which
+tell a browser client to hold a write and replay it after a credential refresh.
+The reason a token was refused stays in the callee's log; the response carries only
+the code.
+
+### Test it
+
+`lunoraTest(schema, { caller: { app: "dashboard", depth: 1 } })` sets what
+`ctx.caller` reads, and `t.withCaller(...)` views one test as another caller over the
+same data. The token itself is the worker's to verify and is not exercised there.
 
 ## Smart Placement
 
@@ -178,6 +363,12 @@ app instead. Keep a service that must run close to its database on its default
 | `celld`      | Native; the celld conformance run calls a fetch service and an RPC service through `ctx.services`. celld resolves a binding from the service's deployment, so `lunora deploy` deploys each service into the fleet first, and every dev server — `lunora dev`, `vite dev` and Rsbuild — boots each service once into the local state before the app. On every one of them a service edit re-registers it and restarts the app. |
 | `node`       | Unsupported: there is no sibling Worker to bind. Codegen omits `ctx.services`.                                                                                                                                                                                                                                                                                                                                                |
 
+A [signed call](#calls-with-an-identity) is rated separately (`serviceIdentity`): native on `cloudflare`, where the
+binding carries the token's header, and unsupported on `celld` until a live run checks that the header and an
+Ed25519 signature survive a celld service hop, and on `node`. On a target that rates it unsupported, codegen omits
+`ctx.caller` and omits every service that declares `identity` (a call to it is a type error), rather than send it
+unsigned, with a `platform_unsupported_feature` diagnostic.
+
 ## Migrating from URLs and HMAC
 
 A project that calls its Workers over HTTPS with signed requests (for example
@@ -186,13 +377,17 @@ a backend plus `services/*` deployed with Alchemy) moves over in four steps:
 1. Declare the services the backend calls in `lunora.config.ts`. Leave out any
    it does not call.
 2. In each service's `wrangler.jsonc`, set `"workers_dev": false`, unless it
-   also has a public route, and remove the HMAC middleware from its internal
-   path.
+   also has a public route. Keep a check on who is calling wherever the service
+   must tell the app from the public: replace the HMAC middleware with
+   `identity: true` on the service and `incomingCalls` on a Lunora callee (see
+   [calls with an identity](#calls-with-an-identity)), or keep it where the
+   service is not a Lunora app. A service that is reachable only through the
+   binding and trusts every caller needs neither.
 3. In the backend, construct each client with `fetch: ctx.services.<key>.fetch`
    instead of a base URL plus a signing interceptor.
-4. Delete the signing secrets, the `*_URL` variables, and any per-service dev
-   ports or boot-order notes: `lunora dev` now starts every Worker in one
-   session.
+4. Delete the `*_URL` variables, the signing secrets that only the internal path
+   used, and any per-service dev ports or boot-order notes: `lunora dev` now
+   starts every Worker in one session.
 
 If you deploy with Alchemy, keep `alchemy.run.ts` and bind the services there
 (`bindings: { SERVICE_DOCUMENT_PARSER: documentParser }`) under the same binding

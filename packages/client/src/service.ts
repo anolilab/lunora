@@ -12,9 +12,13 @@
  * And because the call went out untyped, a renamed function or a changed argument
  * surfaced as a runtime 404 rather than a compile error.
  *
- * A service binding is free, never leaves the edge, and is authenticated by
- * construction — the binding IS the capability, so the callee needs no public
- * route at all. What was missing was only the typed call.
+ * A service binding is free and never leaves the edge, and it settles who may
+ * REACH the callee — the binding IS the capability, so the callee needs no public
+ * route at all. It does not say who is CALLING: the callee sees an anonymous
+ * request, and the user in the example below is an argument the callee must
+ * decide whether to trust. What was missing was the typed call; a call that must
+ * name the calling app goes through `ctx.services` with `identity` instead (a
+ * signed, 30 second token the callee verifies), see the services guide.
  *
  * ```ts
  * import { createServiceClient } from "@lunora/client/service";

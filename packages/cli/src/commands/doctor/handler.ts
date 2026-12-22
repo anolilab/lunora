@@ -110,6 +110,9 @@ const DOCTOR_CODES = [
     "r2-lifecycle-unset",
     "scheduler-origin-missing",
     "schema-unreadable",
+    "service-identity-caller-key-missing",
+    "service-identity-config",
+    "service-identity-key-unlisted",
     "service-workers-dev",
     "stale-lunora-json",
     "vector-metadata-index-required",
@@ -1158,7 +1161,7 @@ const runDoctor = async (options: RunDoctorOptions): Promise<DoctorResult> => {
     checkVectorMetadataIndexes(cwd, findings, cache);
     checkStaleProjectConfig(cwd, findings);
     checkCliShadow(cwd, options.executablePath ?? process.argv[1], findings);
-    checkServices(cwd, findings);
+    checkServices(cwd, options.env, findings);
     checkPaidProducts(cwd, findings);
 
     const inferred = await inferBindings(cwd, findings, cache);

@@ -888,6 +888,7 @@ interface GeoPointInput {
 
 ```ts
 type HttpActionCtx = {
+    readonly caller: ServiceCaller | null;
     readonly fetchShard: ShardFetch;
     readonly forShard: (shardKey: string) => HttpRunners;
     readonly live: LivePublisher;
@@ -2767,8 +2768,18 @@ interface SearchIndexDefinition {
 ```ts
 interface ServiceBindingSpec {
     readonly binding: string;
+    readonly identity?: ServiceIdentitySpec;
     readonly name: string;
     readonly rpc?: true;
+}
+```
+
+### `ServiceCaller` (interface)
+
+```ts
+interface ServiceCaller {
+    readonly app: string;
+    readonly depth: number;
 }
 ```
 
@@ -2776,7 +2787,26 @@ interface ServiceBindingSpec {
 
 ```ts
 interface ServiceFetcher {
-    readonly fetch: (input: Request | string | URL, init?: RequestInit) => Promise<Response>;
+    readonly fetch: (input: ServiceRequestInput, init?: RequestInit) => Promise<Response>;
+}
+```
+
+### `ServiceIdentityContext` (interface)
+
+```ts
+interface ServiceIdentityContext {
+    readonly app: string;
+    readonly callerDepth: number;
+    readonly now?: () => number;
+}
+```
+
+### `ServiceIdentitySpec` (interface)
+
+```ts
+interface ServiceIdentitySpec {
+    readonly audience: string;
+    readonly forwardHeaders?: ReadonlyArray<string>;
 }
 ```
 
@@ -4011,7 +4041,7 @@ const createSecrets: (env: Record<string, unknown>) => Secrets;
 ### `createServices` (const)
 
 ```ts
-const createServices: (env: Record<string, unknown>, specs: ReadonlyArray<ServiceBindingSpec>) => Record<string, unknown>;
+const createServices: (env: Record<string, unknown>, specs: ReadonlyArray<ServiceBindingSpec>, identity?: ServiceIdentityContext) => Record<string, unknown>;
 ```
 
 ### `cronJobs` (const)
@@ -8074,6 +8104,12 @@ interface SearchScoredDocument {
 
 ```ts
 type SelectAlwaysKeep<DM, T extends keyof DM> = ("_creationTime" | "_id") & keyof DM[T];
+```
+
+### `ServiceRequestInput` (type)
+
+```ts
+type ServiceRequestInput = Request | string | URL;
 ```
 
 ### `ShardRankPageResultLike` (interface)

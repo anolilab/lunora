@@ -106,6 +106,13 @@ interface ProjectConfigLiterals {
      * `optional` is not an array of string literals, so the keys read as unfilled rather than silently exempt.
      */
     env?: { optional?: string[]; unreadable?: boolean };
+
+    /**
+     * `incomingCalls`: the apps this one accepts service calls from (a key per app; the value is `true`, or an empty
+     * object reserved for per-app options). `unreadable` when declared but not that, so an `incomingCalls` codegen
+     * cannot read fails loudly rather than reading as "accept nobody" while the app serves calls.
+     */
+    incomingCalls?: { accept?: string[]; unreadable?: boolean };
     remote?: boolean;
 
     /**
@@ -115,6 +122,11 @@ interface ProjectConfigLiterals {
      * defaults and says so, since an unreadable value must never read as "headers off".
      */
     security?: { headers?: unknown; unreadable?: true };
+
+    /** `serviceApp`: this app's id in a service call token, overriding the default (its wrangler `name`). */
+    serviceApp?: string;
+    /** `serviceApp` is declared but not a string literal the parser can read. */
+    serviceAppUnreadable?: true;
 
     /**
      * `services`: binding key → `{ dir, entrypoint? }` (plan 457). `unreadable`
@@ -144,6 +156,9 @@ interface ProjectConfigLiterals {
 interface ServiceLiteral {
     dir: string;
     entrypoint?: string;
+
+    /** Calls to this service carry a signed caller identity. `true` as written is `{}`: both names default. */
+    identity?: { audience?: string; forwardHeaders?: string[] };
     /** `false` binds a named `entrypoint` as a plain fetcher, without RPC types (so without importing the service's sources). */
     rpc?: false;
 }
@@ -160,10 +175,14 @@ interface LunoraProjectConfig {
     durableObjects?: unknown;
     /** Secret declarations (`optional`). Read through {@link readProjectConfigLiterals}. */
     env?: unknown;
+    /** Which apps may call this one over a service binding, read through {@link readProjectConfigLiterals}. */
+    incomingCalls?: unknown;
     /** Remote-binding dev preference. */
     remote?: unknown;
     /** Baseline security headers (`headers`), read through {@link readProjectConfigLiterals}. */
     security?: unknown;
+    /** This app's id in a service call token, read through {@link readProjectConfigLiterals}. */
+    serviceApp?: unknown;
     /** Deploy target id. */
     target?: unknown;
 }
@@ -549,9 +568,18 @@ const readSecurity = (declared: TsNode | undefined, sourceFile: SourceFile): Pro
     return headers === NOT_LITERAL ? { security: { unreadable: true } } : { security: { headers } };
 };
 
+/**
+ * The member an object literal sets `name` through, quoted or not (`identity` and `"identity"` are one key; ts-morph's own
+ * `getProperty` matches only the unquoted spelling, so a quoted setting would read as absent). The last one wins, as at runtime.
+ */
+const findMember = (object: ObjectLiteralExpression, name: string): ObjectLiteralElementLike | undefined =>
+    object
+        .getProperties()
+        .findLast((member) => (TsNode.isPropertyAssignment(member) || TsNode.isShorthandPropertyAssignment(member)) && propertyKeyName(member) === name);
+
 /** A member's initializer: `undefined` when absent, `"unreadable"` when present but not a plain `key: value` assignment. */
 const memberInitializer = (object: ObjectLiteralExpression, name: string): TsNode | "unreadable" | undefined => {
-    const member = object.getProperty(name);
+    const member = findMember(object, name);
 
     if (member === undefined) {
         return undefined;
@@ -571,7 +599,9 @@ const stringMember = (object: ObjectLiteralExpression, name: string): string | f
         return undefined;
     }
 
-    return value !== "unreadable" && (TsNode.isStringLiteral(value) || TsNode.isNoSubstitutionTemplateLiteral(value)) ? value.getLiteralValue() : false;
+    const literal = value === "unreadable" ? undefined : unwrapLiteral(value);
+
+    return literal !== undefined && (TsNode.isStringLiteral(literal) || TsNode.isNoSubstitutionTemplateLiteral(literal)) ? literal.getLiteralValue() : false;
 };
 
 /**
@@ -588,7 +618,83 @@ const rpcMember = (object: ObjectLiteralExpression): false | "unreadable" | unde
     return value !== "unreadable" && staticBooleanOf(value) === false ? false : "unreadable";
 };
 
-/** `services: { key: { dir: "…", entrypoint?: "…", rpc?: false } }`, all literals, or `unreadable`. */
+/** The literal strings of an array literal, or `undefined` when it is anything else. */
+const stringArrayOf = (value: TsNode | undefined): string[] | undefined => {
+    const array = unwrapLiteral(value);
+
+    if (array === undefined || !TsNode.isArrayLiteralExpression(array)) {
+        return undefined;
+    }
+
+    const items = array.getElements().map((element) => {
+        const literal = unwrapLiteral(element);
+
+        return literal !== undefined && (TsNode.isStringLiteral(literal) || TsNode.isNoSubstitutionTemplateLiteral(literal))
+            ? literal.getLiteralValue()
+            : undefined;
+    });
+
+    return items.every((item): item is string => item !== undefined) ? items : undefined;
+};
+
+/** What {@link identityMember} read: the options, `unreadable`, or neither for an absent `identity`. */
+interface IdentityRead {
+    identity?: { audience?: string; forwardHeaders?: string[] };
+    unreadable?: true;
+}
+
+const UNREADABLE_IDENTITY: IdentityRead = { unreadable: true };
+
+/** The `forwardHeaders` array of an `identity` object: absent, its strings, or `false` when it is not an array of string literals. */
+const forwardHeadersMember = (object: ObjectLiteralExpression): false | string[] | undefined => {
+    const member = findMember(object, "forwardHeaders");
+
+    if (member === undefined) {
+        return undefined;
+    }
+
+    return stringArrayOf(TsNode.isPropertyAssignment(member) ? member.getInitializer() : undefined) ?? false;
+};
+
+/**
+ * `identity` on a service: `true`, or an object literal of `{ audience?: "…", forwardHeaders?: ["…"] }`. Nothing when
+ * absent; `unreadable` for anything else, including `false` (leave it out) and an object with a spread or an unknown
+ * key, since a misspelt option on a credential-handling setting must not read as the default.
+ */
+const identityMember = (object: ObjectLiteralExpression): IdentityRead => {
+    const value = memberInitializer(object, "identity");
+
+    if (value === undefined) {
+        return {};
+    }
+
+    const literal = value === "unreadable" ? undefined : unwrapLiteral(value);
+
+    if (literal !== undefined && staticBooleanOf(literal) === true) {
+        return { identity: {} };
+    }
+
+    // A computed name (`[option]: true`) is a key the reader cannot resolve, which could be any option.
+    if (
+        literal === undefined ||
+        !TsNode.isObjectLiteralExpression(literal) ||
+        literal.getProperties().some((member) => !TsNode.isPropertyAssignment(member) || TsNode.isComputedPropertyName(member.getNameNode()))
+    ) {
+        return UNREADABLE_IDENTITY;
+    }
+
+    const names = literal.getProperties().map((member) => propertyKeyName(member as PropertyAssignment));
+    const audience = stringMember(literal, "audience");
+    const forwardHeaders = forwardHeadersMember(literal);
+
+    if (names.some((name) => name !== "audience" && name !== "forwardHeaders") || audience === false || forwardHeaders === false) {
+        return UNREADABLE_IDENTITY;
+    }
+
+    return { identity: { ...(audience === undefined ? {} : { audience }), ...(forwardHeaders === undefined ? {} : { forwardHeaders }) } };
+};
+
+/** `services: { key: { dir: "…", entrypoint?: "…", identity?: …, rpc?: false } }`, all literals, or `unreadable`. */
 const readServices = (wrapped: TsNode | undefined): ProjectConfigLiterals => {
     const value = unwrapLiteral(wrapped);
 
@@ -609,7 +715,7 @@ const readServices = (wrapped: TsNode | undefined): ProjectConfigLiterals => {
         if (
             initializer === undefined ||
             !TsNode.isObjectLiteralExpression(initializer) ||
-            initializer.getProperties().some((member) => !TsNode.isPropertyAssignment(member))
+            initializer.getProperties().some((member) => !TsNode.isPropertyAssignment(member) || TsNode.isComputedPropertyName(member.getNameNode()))
         ) {
             return { services: { unreadable: true } };
         }
@@ -617,14 +723,16 @@ const readServices = (wrapped: TsNode | undefined): ProjectConfigLiterals => {
         const directory = stringMember(initializer, "dir");
         const entrypoint = stringMember(initializer, "entrypoint");
         const rpc = rpcMember(initializer);
+        const { identity, unreadable: identityUnreadable } = identityMember(initializer);
 
-        if (typeof directory !== "string" || entrypoint === false || rpc === "unreadable") {
+        if (typeof directory !== "string" || entrypoint === false || rpc === "unreadable" || identityUnreadable === true) {
             return { services: { unreadable: true } };
         }
 
         declared[propertyKeyName(entry)] = {
             dir: directory,
             ...(entrypoint === undefined ? {} : { entrypoint }),
+            ...(identity === undefined ? {} : { identity }),
             ...(rpc === undefined ? {} : { rpc }),
         };
     }
@@ -644,6 +752,51 @@ interface ConfigSection {
     shape: FieldShape;
     unreadable: ProjectConfigLiterals;
 }
+
+/**
+ * `incomingCalls: { app: true, other: {} }`: the keys are the accepted apps. Each value is `true` or an empty object
+ * (reserved for per-app options): an option this version does not implement is `unreadable`, not ignored, because a
+ * restriction the config states and the runtime does not apply is worse than a refused build.
+ */
+const readIncomingCalls = (property: ConfigProperty, sourceFile: SourceFile): ProjectConfigLiterals => {
+    const value = unwrapLiteral(propertyLiteral(property, sourceFile));
+
+    if (value === undefined || !TsNode.isObjectLiteralExpression(value)) {
+        return { incomingCalls: { unreadable: true } };
+    }
+
+    const accept: string[] = [];
+
+    for (const entry of value.getProperties()) {
+        if (!TsNode.isPropertyAssignment(entry) || TsNode.isComputedPropertyName(entry.getNameNode())) {
+            return { incomingCalls: { unreadable: true } };
+        }
+
+        const initializer = unwrapLiteral(entry.getInitializer());
+        const plain =
+            initializer !== undefined &&
+            (staticBooleanOf(initializer) === true || (TsNode.isObjectLiteralExpression(initializer) && initializer.getProperties().length === 0));
+
+        if (!plain) {
+            return { incomingCalls: { unreadable: true } };
+        }
+
+        accept.push(propertyKeyName(entry));
+    }
+
+    return { incomingCalls: { accept } };
+};
+
+/** `serviceApp`: a string literal. Anything else is `serviceAppUnreadable`: the app id is what a token names, so a value the parser cannot see must not fall back to the wrangler name. */
+const readServiceApp = (property: ConfigProperty, sourceFile: SourceFile): ProjectConfigLiterals => {
+    const value = unwrapLiteral(propertyLiteral(property, sourceFile));
+
+    if (value !== undefined && (TsNode.isStringLiteral(value) || TsNode.isNoSubstitutionTemplateLiteral(value))) {
+        return { serviceApp: value.getLiteralValue() };
+    }
+
+    return { serviceAppUnreadable: true };
+};
 
 /** `target`: a string literal, or `unreadable`. */
 const readTarget = (property: ConfigProperty, sourceFile: SourceFile): ProjectConfigLiterals => {
@@ -735,6 +888,18 @@ const SECTIONS: ReadonlyMap<string, ConfigSection> = new Map<string, ConfigSecti
         },
     ],
     // The object form is a reserved opt-in, read as "on" (see `interpretRemote`).
+    [
+        "incomingCalls",
+        {
+            read: readIncomingCalls,
+            shape: {
+                accepts: ["object"],
+                entries: { accepts: ["boolean", "object"], expected: "`true` or an empty object", keys: {}, literal: true },
+                expected: "an object",
+            },
+            unreadable: { incomingCalls: { unreadable: true } },
+        },
+    ],
     ["remote", { read: readRemote, shape: { accepts: ["boolean", "null", "object"], expected: "a boolean" }, unreadable: { unreadable: true } }],
     [
         "security",
@@ -744,6 +909,7 @@ const SECTIONS: ReadonlyMap<string, ConfigSection> = new Map<string, ConfigSecti
             unreadable: { security: { unreadable: true } },
         },
     ],
+    ["serviceApp", { read: readServiceApp, shape: STRING, unreadable: { serviceAppUnreadable: true } }],
     [
         "services",
         {
@@ -754,6 +920,14 @@ const SECTIONS: ReadonlyMap<string, ConfigSection> = new Map<string, ConfigSecti
                     {
                         dir: STRING,
                         entrypoint: STRING,
+                        // `true`, or `{ audience?, forwardHeaders? }`: the calls this app makes to the service carry a signed caller identity.
+                        identity: {
+                            accepts: ["boolean", "object"],
+                            expected: "`true` or an object",
+                            hint: "Leave it out for a service called without an identity.",
+                            keys: { audience: STRING, forwardHeaders: STRING_ARRAY },
+                            literal: true,
+                        },
                         // `true` is the default, never written: only `false` changes anything.
                         rpc: { accepts: ["boolean"], expected: "`false`", hint: "Leave it out for an RPC binding.", literal: false },
                     },

@@ -343,6 +343,8 @@ import { BATCH_END_FRAME, BATCH_START_FRAME, REFRESH_BATCH_CAPABILITY } from "..
 import { holderConnectionId, parseRelayName } from "../../../shared/relay-name";
 import { parseReplicaName } from "../../../shared/replica-name";
 import { SAMPLE_ERRORS_HEADER } from "../../../shared/sampling";
+import type { ServiceCaller } from "../../../shared/service-call-token";
+import { CALLER_HEADER, decodeCallerHeader } from "../../../shared/service-call-token";
 import { IDENTITY_CHANGED_CLOSE_REASON, IDENTITY_STALE_CLOSE_CODE, SOCKET_REAUTH_PATH, SOCKET_REVALIDATE_MS } from "../../../shared/socket-reauth";
 import type { SpanEvent, SpanHandle } from "../../../shared/span-event";
 import { SSE_KEEPALIVE_FRAME, SSE_KEEPALIVE_MS } from "../../../shared/sse";
@@ -1241,6 +1243,14 @@ interface RequestScope {
     /** The caller's CDC baseline (`x-lunora-base-seq`); see {@link ShardDO.currentRequestBaselineSeq}. */
     baselineSeq: number | undefined;
     bookmark: string | undefined;
+
+    /**
+     * The service caller the worker verified for this request (`x-lunora-caller`). In the scope
+     * for the same reason `userId` is: a mutation admitted at the gate after a sibling's prologue
+     * would otherwise read the sibling's caller from `ctx.caller`, and the replay namespace
+     * `svc:<app>` would be computed from it.
+     */
+    caller: ServiceCaller | undefined;
     clientId: string | undefined;
     clientSeq: number | undefined;
     deliveryPermit: DeliveryPermit | undefined;
@@ -1972,9 +1982,18 @@ const refreshReadBookmark = (bookmarks: ReadonlySet<string> | undefined): string
 };
 
 /** Canonical string of EVERY {@link SubscriptionIdentity} field: sockets share a live-query run only when it is equal. */
-const subscriptionIdentityKey = (identity: SubscriptionIdentity): string =>
+const subscriptionIdentityKey = (identity: SubscriptionIdentity): string => {
     // eslint-disable-next-line unicorn/no-null -- stableStringify folds absent fields to an explicit null
-    stableStringify({ claims: identity.identity ?? null, ip: identity.ip ?? null, system: false, userId: identity.userId ?? null });
+    const absent = null;
+
+    return stableStringify({
+        claims: identity.identity ?? absent,
+        ip: identity.ip ?? absent,
+        serviceCaller: identity.serviceCaller ?? absent,
+        system: false,
+        userId: identity.userId ?? absent,
+    });
+};
 
 /**
  * Hard server-side ceiling on rows written per bulk admin call — `deleteRows`,
@@ -3013,6 +3032,14 @@ abstract class ShardDO {
      * worker. Surfaced to handlers via `getCurrentIdentity`.
      */
     private currentRequestIdentity: Record<string, unknown> | undefined;
+
+    /**
+     * The calling app the worker verified from a signed service-call token, forwarded as
+     * `x-lunora-caller`. Never derived from a client header: the worker sets it from a verified
+     * token only. Surfaced to handlers as `ctx.caller` through `getCurrentCaller`, and the
+     * replay namespace of an app-only call (`svc:<app>`). Cleared in `fetch`'s `finally`.
+     */
+    private currentRequestCaller: ServiceCaller | undefined;
 
     /**
      * Whether the in-flight `/rpc` call is a trusted server-initiated dispatch
@@ -4981,6 +5008,33 @@ abstract class ShardDO {
     }
 
     /**
+     * Run `build` with no service caller in scope, then restore it. A context built for work that is not a service call (a
+     * reactor, resumed after a flush another request started) reads the caller off the shared per-request field, which
+     * belongs to whichever dispatch is parked on an await; the caller is resolved when the context is built, so clearing it
+     * around that one synchronous call is enough.
+     */
+    protected withoutRequestCaller<R>(build: () => R): R {
+        const previous = this.currentRequestCaller;
+
+        this.currentRequestCaller = undefined;
+
+        try {
+            return build();
+        } finally {
+            this.currentRequestCaller = previous;
+        }
+    }
+
+    /**
+     * The calling app the worker verified for the current request, or `undefined` when the
+     * request did not arrive with a valid service-call token. Use this to populate `ctx.caller`
+     * inside `buildCtx`.
+     */
+    protected getCurrentCaller(): ServiceCaller | undefined {
+        return this.currentRequestCaller;
+    }
+
+    /**
      * The replay key the caller sent (`x-lunora-mutation-id`) for this dispatch, or
      * `undefined`. `ctx.newId()` derives its ids from it, so only the top-level
      * dispatch may read it: a nested call shares the request and must not.
@@ -5882,6 +5936,15 @@ abstract class ShardDO {
 
         if (userId !== undefined && userId.length > 0) {
             return userId;
+        }
+
+        // An app-only service call has no user id. Namespacing by the verified issuer keeps one
+        // app's replay keys out of another's, and it sits ahead of `system:` because an HTTP
+        // action's `ctx.run*` stamps `x-lunora-system` on a request that is still the caller's.
+        const caller = this.currentRequestCaller;
+
+        if (caller !== undefined) {
+            return `svc:${caller.app}`;
         }
 
         if (this.currentRequestSystem) {
@@ -7604,6 +7667,12 @@ abstract class ShardDO {
             claims: this.getCurrentIdentity() ?? null,
             // eslint-disable-next-line unicorn/no-null -- as above
             ip: (this.ipKeyedFunctionPaths.has(functionPath) ? this.getCurrentIp() : undefined) ?? null,
+            // The calling app, when a verified service-call token named one. An app-only call has no user, claims or
+            // address, so without this it would share the anonymous bucket with every public reader. Present only on a
+            // service call, so the anonymous caller's key (and every existing entry's) is unchanged.
+            ...(this.currentRequestCaller === undefined
+                ? {}
+                : { serviceCaller: `${this.currentRequestCaller.app}#${String(this.currentRequestCaller.depth)}` }),
             system: this.isSystemDispatch(),
             // eslint-disable-next-line unicorn/no-null -- as above
             userId: this.getCurrentUserId() ?? null,
@@ -9678,6 +9747,7 @@ abstract class ShardDO {
         return {
             baselineSeq: this.currentRequestBaselineSeq,
             bookmark: this.currentRequestBookmark,
+            caller: this.currentRequestCaller,
             clientId: this.currentRequestClientId,
             clientSeq: this.currentRequestClientSeq,
             deliveryPermit: this.currentDeliveryPermit,
@@ -9706,6 +9776,7 @@ abstract class ShardDO {
         this.currentRequestBaselineSeq = scope.baselineSeq;
         this.currentRequestBookmark = scope.bookmark;
         this.currentResponseBookmark = undefined;
+        this.currentRequestCaller = scope.caller;
         this.currentRequestClientId = scope.clientId;
         this.currentRequestClientSeq = scope.clientSeq;
         this.currentDeliveryPermit = scope.deliveryPermit;
@@ -11306,13 +11377,18 @@ abstract class ShardDO {
      */
     private async withSystemDispatch<R>(run: () => Promise<R> | R): Promise<R> {
         const previous = this.currentRequestSystem;
+        // A lifecycle hook is not the service call a parked sibling dispatch may be serving, and `svc:<app>` would
+        // otherwise name its replay namespace in place of `system:`.
+        const previousCaller = this.currentRequestCaller;
 
         this.currentRequestSystem = true;
+        this.currentRequestCaller = undefined;
 
         try {
             return await run();
         } finally {
             this.currentRequestSystem = previous;
+            this.currentRequestCaller = previousCaller;
         }
     }
 
@@ -13754,6 +13830,7 @@ abstract class ShardDO {
         this.currentResponseBookmark = undefined;
         this.currentRequestUserId = undefined;
         this.currentRequestIdentity = undefined;
+        this.currentRequestCaller = undefined;
         this.currentRequestClientId = undefined;
         this.currentRequestClientSeq = undefined;
         this.currentRequestBaselineSeq = undefined;
@@ -13824,10 +13901,13 @@ abstract class ShardDO {
         const previousUserId = this.currentRequestUserId;
         const previousIdentity = this.currentRequestIdentity;
         const previousIp = this.currentRequestIp;
+        // The hook runs for a socket's user, never for a service call a parked sibling dispatch may be serving.
+        const previousCaller = this.currentRequestCaller;
 
         this.currentRequestUserId = userId;
         this.currentRequestIdentity = identity;
         this.currentRequestIp = ip;
+        this.currentRequestCaller = undefined;
 
         try {
             return await run();
@@ -13835,6 +13915,7 @@ abstract class ShardDO {
             this.currentRequestUserId = previousUserId;
             this.currentRequestIdentity = previousIdentity;
             this.currentRequestIp = previousIp;
+            this.currentRequestCaller = previousCaller;
         }
     }
 
@@ -18302,6 +18383,16 @@ abstract class ShardDO {
         this.currentMutatorClass = undefined;
         this.mutationBookkeeping = undefined;
         this.currentRequestIdentity = parseIdentityHeader(request.headers.get("x-lunora-identity"));
+        // A garbled value reads as no caller. Only the worker sets this, from a verified token.
+        this.currentRequestCaller = decodeCallerHeader(request.headers.get(CALLER_HEADER));
+
+        // A query is never replay-guarded for a service caller: the worker stamps the token id as the
+        // replay key on every function it forwards, and a stored row per query would turn each
+        // service read into a write.
+        if (this.currentRequestCaller !== undefined && this.isQueryFunction(functionPath)) {
+            this.currentRequestMutationId = undefined;
+        }
+
         // The caller's IP, forwarded server-side from Cloudflare's
         // `CF-Connecting-IP` — and only on Cloudflare, where the edge stamps that
         // header itself. Off the edge the runtime forwards nothing rather than a
@@ -18416,6 +18507,7 @@ abstract class ShardDO {
         this.currentMutatorClass = undefined;
         this.mutationBookkeeping = undefined;
         this.currentRequestIdentity = undefined;
+        this.currentRequestCaller = undefined;
         this.currentRequestIp = undefined;
         this.currentRequestOrigin = undefined;
         this.currentRequestSampleErrors = undefined;

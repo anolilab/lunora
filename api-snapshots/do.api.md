@@ -514,6 +514,8 @@ abstract class ShardDO {
     protected getCurrentSampleErrors(): boolean | undefined;
     protected getCurrentTrace(): TraceAnchor | undefined;
     protected getCurrentIdentity(): Record<string, unknown> | undefined;
+    protected withoutRequestCaller<R>(build: () => R): R;
+    protected getCurrentCaller(): ServiceCaller | undefined;
     protected getCurrentMutationId(): string | undefined;
     protected isSystemDispatch(): boolean;
     protected runShardDataMigration(args: RunShardMigrationArgs): Promise<MigrationRunResult>;
@@ -1248,6 +1250,7 @@ interface ReactorRunOutcome {
 interface RequestScope {
     baselineSeq: number | undefined;
     bookmark: string | undefined;
+    caller: ServiceCaller | undefined;
     clientId: string | undefined;
     clientSeq: number | undefined;
     deliveryPermit: DeliveryPermit | undefined;
@@ -1280,6 +1283,15 @@ interface RunShardCdcSyncArgs {
     limit?: number;
     sinceEpoch?: string;
     sinceSeq: number;
+}
+```
+
+### `ServiceCaller` (interface)
+
+```ts
+interface ServiceCaller {
+    readonly app: string;
+    readonly depth: number;
 }
 ```
 

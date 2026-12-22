@@ -374,6 +374,8 @@ interface PlatformSignals {
      * tool that asks a human for a secret value and holds it for one step.
      */
     secretValues?: boolean;
+    /** A service that declares `identity`, or an app that declares `incomingCalls` (a signed caller identity on service calls). */
+    serviceIdentity?: boolean;
     /** A `lunora.config.*` `services` declaration (service bindings to sibling Workers). */
     services?: boolean;
     /** A `defineTopic` declaration. */
@@ -409,6 +411,7 @@ const PLATFORM_SIGNAL_KEYS = [
     "relationGraph",
     "secrets",
     "secretValues",
+    "serviceIdentity",
     "services",
     "topics",
     "typedWebSockets",
@@ -439,6 +442,7 @@ const PLATFORM_SIGNAL_LABELS: Readonly<Record<keyof PlatformSignals, string>> = 
     relationGraph: "relation-graph traversal (`ctx.db.related`, derived from `v.id(...)` columns)",
     secrets: "the secrets store (`ctx.secrets`)",
     secretValues: "human-supplied secret values (`requestSecretTool`, held for one agent step)",
+    serviceIdentity: "a signed caller identity on service calls (`identity` on a service, `incomingCalls`)",
     services: "service bindings to sibling Workers (`lunora.config` `services`)",
     topics: "pub/sub topics (`defineTopic` / `defineSubscription`)",
     typedWebSockets: "typed WebSocket routes and rooms (`defineWebSocket` / `defineRoom`)",

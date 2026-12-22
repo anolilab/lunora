@@ -8,6 +8,7 @@ import { MESSAGE_MATCHER_IS_ALREADY_BUILT } from "hono/router";
 
 import type { LiveTopicRef } from "../../../shared/live-stream";
 import { isHeaderName } from "../../../shared/rest-surface";
+import type { ServiceCaller } from "../../../shared/service-call-token";
 import { isSafeHeaderValue, SSE_HEADERS, SSE_KEEPALIVE_FRAME, SSE_KEEPALIVE_MS, sseFrame } from "../../../shared/sse";
 import applyOutput from "./apply-output";
 import type { EmptyArgs } from "./builder/index";
@@ -53,6 +54,13 @@ type HttpRunners = Pick<ActionContext, "runAction" | "runMutation" | "runQuery">
  */
 // eslint-disable-next-line unicorn/prevent-abbreviations -- public API name re-exported by src/index.ts; renaming would break consumers
 type HttpActionCtx = {
+    /**
+     * Which app called, when this request arrived over a service binding with a valid call token and
+     * the app declares `incomingCalls`; `null` on every other request. Read it to decide whether to
+     * serve a route: it is the token's verified issuer, never a header the caller chose.
+     */
+    readonly caller: ServiceCaller | null;
+
     /**
      * Forward a server-to-server request to a shard Durable Object carrying the
      * caller's resolved identity headers — the seam the live-stream primitive

@@ -466,6 +466,7 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
         platformGate,
         queues,
         serverContent,
+        serviceIdentity,
         services,
         storageRulesMetadata,
         topics,
@@ -806,6 +807,7 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
         schema,
         schemaSnapshot,
         shapes,
+        serviceIdentity,
         services,
         storageRules: storageRulesMetadata,
         studioFeatures,
@@ -909,6 +911,7 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
         liveStreamsWithheld: platformGate.liveStreamsWithheld,
         liveStreamDeclarations: liveStreams,
         hasAdminRevocations: adminRevocationGate.supported,
+        ...(serviceIdentity?.incomingCalls === undefined ? {} : { incomingCalls: { accept: serviceIdentity.incomingCalls, app: serviceIdentity.app } }),
         hasScheduler: studioFeatures.scheduler,
         // The same schema signal `emitShard` gates the shard config's source-client
         // field and the ingest poll on, so the builder method and the config field

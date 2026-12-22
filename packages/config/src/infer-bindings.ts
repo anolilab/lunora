@@ -38,6 +38,7 @@ import {
     mayReadCapabilityContext,
     NOTIFY_FILENAME,
     readBoundServiceBindings,
+    readProjectConfigLiterals,
     readProjectTarget,
     sourceCapabilitySignals,
 } from "@lunora/codegen";
@@ -243,6 +244,10 @@ const SECRET_SOURCE_FLAGS = [
     // signal, not `@lunora/agent`: an app that imports the package for something
     // else needs no key.
     ["usesRequestSecretTool", "@lunora/agent:requestSecretTool"],
+    // Declared in `lunora.config`, not imported: a service with `identity` signs with this app's key, and `incomingCalls`
+    // verifies with the callers' public keys.
+    ["callsWithIdentity", "@lunora/server:serviceIdentity"],
+    ["acceptsServiceCalls", "@lunora/runtime:incomingCalls"],
 ] as const;
 
 /** The payment flags: each reports one adapter, whose secrets are needed only by an app that builds a provider with it. */
@@ -322,6 +327,9 @@ interface InferredAgent extends AgentIR {
 type InferredQueue = QueueIR;
 
 interface InferredBindings {
+    /** `lunora.config` declares `incomingCalls` → `LUNORA_SERVICE_CALLER_KEYS` (the callers' public keys) in `.dev.vars` (no binding). */
+    acceptsServiceCalls: boolean;
+
     /** Agents declared in `lunora/agents.ts` (exported or not — see {@link InferredAgent.exported}); reconciled into wrangler `exports`. */
     agents: InferredAgent[];
 
@@ -330,6 +338,10 @@ interface InferredBindings {
      * `AUTH_URL`: the keys the app actually reads. Empty when the source is ambiguous (see {@link authEnvKeys}).
      */
     authEnvKeys?: AuthEnvKeys;
+
+    /** A `lunora.config` service declares `identity` → `LUNORA_SERVICE_SIGNING_KEY` and `LUNORA_SERVICE_KEY_ID` in `.dev.vars` (no binding). */
+    callsWithIdentity: boolean;
+
     /** Containers declared in `lunora/containers.ts` (exported or not — see {@link InferredContainer.exported}). */
     containers: InferredContainer[];
 
@@ -359,6 +371,7 @@ interface InferredBindings {
 
     /** Schema declares a `.global()` table → needs the `DB` D1 binding. */
     needsD1: boolean;
+
     /** Queues declared in `lunora/queues.ts` → reconciled into `queues.producers[]` / `queues.consumers[]`. */
     queues: InferredQueue[];
 
@@ -368,15 +381,16 @@ interface InferredBindings {
      * reconcile leaves every entry alone rather than removing the owned ones.
      */
     services: ServiceBindingIR[] | undefined;
-
     /** Human-readable provenance for each inferred binding / hint, for logging. */
     signals: string[];
     /** `@lunora/ai` is imported, `ctx.ai` read, or `env.AI` used → needs the `ai` Workers AI binding. */
     usesAi: boolean;
     /** `@lunora/bindings/ai-search` is value-imported or `ctx.aiSearch` read → self-describing `ai_search_namespaces` binding (`AI_SEARCH` on namespace `default`; auto-writeable). */
     usesAiSearch: boolean;
+
     /** `@lunora/bindings/analytics` is imported or `ctx.analytics` read → self-describing `analytics_engine_datasets` binding (auto-writeable). */
     usesAnalytics: boolean;
+
     /** `@lunora/bindings/analytics-sql` is value-imported or `ctx.analyticsSql` read → self-describing `analytics` binding (`{ binding: ANALYTICS_SQL }`; auto-writeable, wrangler >= 4.145.0). */
     usesAnalyticsSql: boolean;
 
@@ -388,7 +402,6 @@ interface InferredBindings {
      * jurisdiction, and stops when it can't.
      */
     usesArtifacts: boolean;
-
     /** `@lunora/auth` is imported (sessions may be D1- or `SessionDO`-backed). */
     usesAuth: boolean;
     /** `@lunora/browser` is imported or `ctx.browser` read → self-describing `browser` binding (auto-writeable). */
@@ -533,7 +546,17 @@ const discoverWorkerRoutes = (projectRoot: string, schemaDirectory: string, uses
  * the two not driven by a package import, so they are added explicitly. A `Pick`
  * of {@link InferredBindings}, so a flag the result does not declare fails to compile.
  */
-type Capabilities = Pick<InferredBindings, CapabilityFlag | "needsD1" | "usesEventLogClient" | "usesRequestSecretTool" | "usesResend" | "usesWorkerLoader">;
+type Capabilities = Pick<
+    InferredBindings,
+    | CapabilityFlag
+    | "acceptsServiceCalls"
+    | "callsWithIdentity"
+    | "needsD1"
+    | "usesEventLogClient"
+    | "usesRequestSecretTool"
+    | "usesResend"
+    | "usesWorkerLoader"
+>;
 
 /** A capability scan and every file it read, so a later walk from the worker entry leaves those files alone. */
 type CapabilityScan = Omit<Capabilities, "usesResend"> & { scannedFiles: ReadonlySet<string> };
@@ -759,8 +782,13 @@ const scanCapabilities = (projectRoot: string, scanDirectories: ReadonlyArray<st
         boolean
     >;
 
+    // Read off `lunora.config` by parsing it (the same reader codegen uses), not by running it.
+    const { incomingCalls, services } = readProjectConfigLiterals(projectRoot);
+
     return {
         ...flags,
+        acceptsServiceCalls: incomingCalls !== undefined,
+        callsWithIdentity: Object.values(services?.declared ?? {}).some((service) => service.identity !== undefined),
         needsD1: usesEnvDatabase,
         usesEventLogClient: candidates.some(({ file }) => constructsEventLogClient(project.getSourceFileOrThrow(file))),
         usesRequestSecretTool: lunora.requestSecretTool,

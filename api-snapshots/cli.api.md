@@ -71,6 +71,7 @@ const COMMANDS: readonly [
     "pull",
     "seed",
     "auth",
+    "services",
     "shards",
     "pause",
     "resume",

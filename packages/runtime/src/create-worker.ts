@@ -50,6 +50,8 @@ import {
     SCHEDULER_DISPATCH_PATH,
     verifySchedulerDispatch,
 } from "../../../shared/scheduler-dispatch";
+import type { ServiceCaller } from "../../../shared/service-call-token";
+import { CALL_TOKEN_HEADER, CALLER_HEADER, encodeCallerHeader } from "../../../shared/service-call-token";
 import { CLAIMS_FINGERPRINT_PATH, SOCKET_REAUTH_PATH } from "../../../shared/socket-reauth";
 import { buildSystemDispatchHeaders, readForwardedDispatchIdentity } from "../../../shared/system-dispatch-headers";
 import { resolveWorkflowHandle } from "../../../shared/workflow-binding";
@@ -95,6 +97,8 @@ import type { ImportSessionContext } from "./import-session";
 import { abortImport, commitImport, replaceImport, stageImport } from "./import-session";
 import type { RecordImportAudit } from "./import-stream";
 import { streamingImport } from "./import-stream";
+import type { CallTokenPolicy, IncomingCallsOptions, VerifiedCall } from "./incoming-calls";
+import { verifyIncomingCall } from "./incoming-calls";
 import { buildIntrospectionAdminRoutes } from "./introspection-admin-routes";
 import type { KvIntrospector } from "./kv-admin-routes";
 import { buildKvAdminRoutes, KV_VALUE_MAX_BODY_BYTES, KV_VALUE_PATH } from "./kv-admin-routes";
@@ -181,6 +185,8 @@ const ROUTE_BODY_BUDGETS: Record<string, number> = {
 interface HttpActionContext {
     auth: { getIdentity: () => Promise<Record<string, unknown> | null>; userId: null | string };
     cache?: WorkersCacheLike;
+    /** The calling app a verified service-call token named; `null` on every other request. Mirrors `HttpActionCtx.caller`. */
+    caller: null | ServiceCaller;
     fetch: typeof globalThis.fetch;
 
     /**
@@ -1054,6 +1060,13 @@ interface NotifySubscriptionFilter {
  */
 interface ShardCaller {
     /**
+     * The app a verified service-call token named, when the request arrived over a service binding from an app listed
+     * in `incomingCalls`; unset on every other request. Such a call has no end user, so `identity` is `null`: an
+     * `authorizeShard` that wants to admit a named app to a named shard reads this.
+     */
+    caller?: ServiceCaller;
+
+    /**
      * The function being called, where the transport names one: the RPC envelope
      * (single, batch, REST, `serverQuery`), the scheduler's target and a `ctx.run*`
      * on a named shard. Unset on a path that names none (a WebSocket upgrade, a live
@@ -1318,7 +1331,7 @@ interface WorkerOptions {
      * data (`where` + `relationPolicies`) so each shard applies it. Do not read
      * an `authorizeFanOut: () => true` as "this caller may see every row".
      */
-    authorizeFanOut?: (identity: ResolvedIdentity | null, table: string, functionPath: string) => boolean | Promise<boolean>;
+    authorizeFanOut?: (identity: ResolvedIdentity | null, table: string, functionPath: string, caller?: ServiceCaller) => boolean | Promise<boolean>;
 
     /**
      * Optional per-shard authorization callback for CLIENT-ORIGINATED access.
@@ -1549,6 +1562,18 @@ interface WorkerOptions {
      * to undo.
      */
     importGlobalsSupportsReplace?: boolean;
+
+    /**
+     * Which apps may call this one over a service binding. When set, a request carrying a valid signed call token
+     * (`x-lunora-call-token`) from a listed app is served with `ctx.caller` set to that app, and never with a user:
+     * the token's `authorization` and `cookie` siblings are dropped and the identity resolver is not run. A token
+     * that does not verify, or names an app not listed, refuses the whole request. Unset (the default), the header
+     * is not read at all.
+     *
+     * The accepted apps' public keys come from the `LUNORA_SERVICE_CALLER_KEYS` variable; with none, every token is
+     * refused. Emitted by codegen from `incomingCalls` in `lunora.config`.
+     */
+    incomingCalls?: IncomingCallsOptions;
 
     /**
      * Restrict every Durable Object this worker reaches — shard DOs, the
@@ -2444,6 +2469,8 @@ const isUnderAuthBasePath = (pathname: string, basePath: string): boolean => {
 };
 
 interface ForwardContext {
+    /** The calling app a verified service-call token named, or `null` on a request that carried none. Never an identity: `identity` stays anonymous for a service call. */
+    caller: null | ServiceCaller;
     /** Identity claims minus `userId`, or `null` when anonymous / no extra claims. */
     claims: Record<string, unknown> | null;
     /** Headers to forward to the shard (`content-type` + auth/cookie/bookmark/identity). */
@@ -2541,7 +2568,7 @@ const withoutLapsedCredential = (resolved: ForwardContext): ForwardContext => {
     delete headers["x-lunora-userid"];
 
     // eslint-disable-next-line unicorn/no-null -- the public HttpActionContext anonymous sentinel is `null`
-    return { claims: null, headers, identity: null, userId: null };
+    return { caller: resolved.caller, claims: null, headers, identity: null, userId: null };
 };
 
 /**
@@ -2627,22 +2654,48 @@ const clientOrderHeadersOf = (request: Request): Record<string, string> => {
     return forwarded;
 };
 
-const resolveForwardContext = async (
-    request: Request,
-    env: unknown,
-    resolveIdentity: WorkerOptions["resolveIdentity"],
-    // Deliberately required rather than optional-with-a-default: every call site
-    // is inside `createWorker` with `options` in scope, and an omitted argument
-    // here would silently drop a deployment's declared header on one route while
-    // the others honoured it.
-    trustedClientIpHeader: WorkerOptions["trustedClientIpHeader"],
-    // Defaults to the in-flight context recorded by `handle`. Passed explicitly
-    // only by callers that did not reach here through the `fetch` funnel.
-    context: ExecutionContextLike | undefined = executionContextByRequest.get(request),
-    // Passed by a caller that already parsed the request URL, so it is not parsed twice.
-    requestOrigin: string = new URL(request.url).origin,
-): Promise<ForwardContext> => {
-    const headers: Record<string, string> = { "content-type": "application/json" };
+/**
+ * The request without its service-call token: a credential, so no route handler or app hook is handed it. `"consume"` moves
+ * the body to the new request (the original is not read again); `"copy"` leaves the original readable, and a body already
+ * read is not carried over.
+ */
+const withoutCallToken = (request: Request, body: "consume" | "copy" = "consume", credentials: "drop" | "keep" = "keep"): Request => {
+    const headers = new Headers(request.headers);
+
+    headers.delete(CALL_TOKEN_HEADER);
+
+    // A verified service request is the caller app's alone: its user's cookie or bearer, forwarded with it, must not let a
+    // handler that hands this request to `serverQuery` resolve a user the context itself does not have.
+    if (credentials === "drop") {
+        headers.delete("authorization");
+        headers.delete("cookie");
+    }
+
+    let stripped: Request;
+
+    if (body === "consume") {
+        stripped = new Request(request, { headers });
+    } else if (request.bodyUsed || request.body === null) {
+        stripped = new Request(request.url, { headers, method: request.method });
+    } else {
+        stripped = new Request(request.clone() as unknown as RequestInfo, { headers });
+    }
+
+    const context = executionContextByRequest.get(request);
+
+    if (context !== undefined) {
+        executionContextByRequest.set(stripped, context);
+    }
+
+    return stripped;
+};
+
+/**
+ * The caller's own credential and replay headers, forwarded to the shard for an ordinary request. A service call
+ * (a verified call token) forwards none of them.
+ */
+const clientHeadersOf = (request: Request): Record<string, string> => {
+    const headers: Record<string, string> = {};
     const authorization = request.headers.get("authorization");
     const cookie = request.headers.get("cookie");
     const bookmark = request.headers.get("x-d1-bookmark");
@@ -2695,6 +2748,30 @@ const resolveForwardContext = async (
         headers["x-lunora-base-seq"] = baseSeq;
     }
 
+    return headers;
+};
+
+const resolveForwardContext = async (
+    request: Request,
+    env: unknown,
+    resolveIdentity: WorkerOptions["resolveIdentity"],
+    // Deliberately required rather than optional-with-a-default: every call site
+    // is inside `createWorker` with `options` in scope, and an omitted argument
+    // here would silently drop a deployment's declared header on one route while
+    // the others honoured it.
+    trustedClientIpHeader: WorkerOptions["trustedClientIpHeader"],
+    // Defaults to the in-flight context recorded by `handle`. Passed explicitly
+    // only by callers that did not reach here through the `fetch` funnel.
+    context: ExecutionContextLike | undefined = executionContextByRequest.get(request),
+    // Passed by a caller that already parsed the request URL, so it is not parsed twice.
+    requestOrigin: string = new URL(request.url).origin,
+    // Set when a service-call token verified. The request is then the calling app's, not an end user's: nothing the
+    // caller sent as a credential or as replay state is forwarded, and the identity resolver is never consulted.
+    serviceCall?: { replayKey?: string; verified: VerifiedCall },
+): Promise<ForwardContext> => {
+    // A service call forwards none of the caller's credentials or replay state: only the verified token speaks for it.
+    const headers: Record<string, string> = { "content-type": "application/json", ...(serviceCall === undefined ? clientHeadersOf(request) : {}) };
+
     // Forward the caller's IP, but only where one can be believed: ON Cloudflare
     // the edge sets `CF-Connecting-IP` itself, overwriting any client-supplied
     // value. On any other host nothing overwrites it, so it is a header the
@@ -2716,16 +2793,29 @@ const resolveForwardContext = async (
     // asked for them — in dev, in a preview and in production alike.
     headers["x-lunora-origin"] = requestOrigin;
 
+    if (serviceCall !== undefined) {
+        // Only the verified token names the caller; this header is never copied off a request. The replay key is the
+        // token id, set over whatever the caller sent, so a re-delivered dispatch is answered from its stored result.
+        headers[CALLER_HEADER] = encodeCallerHeader(serviceCall.verified.caller);
+
+        if (serviceCall.replayKey !== undefined) {
+            headers["x-lunora-mutation-id"] = serviceCall.replayKey;
+        }
+
+        // eslint-disable-next-line unicorn/no-null -- `claims`/`identity`/`userId` feed the public HttpActionContext + authorize* callback contracts, whose anonymous sentinel is `null`
+        return { caller: serviceCall.verified.caller, claims: null, headers, identity: null, userId: null };
+    }
+
     if (!resolveIdentity) {
         // eslint-disable-next-line unicorn/no-null -- `claims`/`identity`/`userId` feed the public HttpActionContext + authorize* callback contracts, whose anonymous sentinel is `null`
-        return { claims: null, headers, identity: null, userId: null };
+        return { caller: null, claims: null, headers, identity: null, userId: null };
     }
 
     const identity = await resolveIdentity(request, env, context);
 
     if (!identity || typeof identity.userId !== "string" || identity.userId.length === 0) {
         // eslint-disable-next-line unicorn/no-null -- `claims`/`identity`/`userId` feed the public HttpActionContext + authorize* callback contracts, whose anonymous sentinel is `null`
-        return { claims: null, headers, identity: null, userId: null };
+        return { caller: null, claims: null, headers, identity: null, userId: null };
     }
 
     // Base64url-encoded when `userId` has any non-Latin-1 code unit — otherwise
@@ -2760,7 +2850,8 @@ const resolveForwardContext = async (
         headers["x-lunora-identity"] = memoizedIdentityHeader(claims);
     }
 
-    return { claims, headers, identity, userId };
+    // eslint-disable-next-line unicorn/no-null -- `caller` is null on a request that carried no service-call token
+    return { caller: null, claims, headers, identity, userId };
 };
 
 /** Merge `kind`s the coordinator understands; anything else is rejected at the edge. */
@@ -3055,11 +3146,16 @@ const resolveShardBindingName = (env: unknown, namespace: ShardNamespaceLike): s
  * optional: absent, each helper derives it from the request as it would anyway.
  */
 interface InboundCall {
+    /** What this route does with a service-call token. Only the paths that resolve a caller's identity (`forwardContext`) read it. */
+    callToken?: CallTokenPolicy;
     executionContext?: ExecutionContextLike;
     /** The envelope text {@link forwardsVerbatim} cleared for the shard. */
     forwardBody?: string;
     url?: URL;
 }
+
+/** An inbound call that states what its route does with a service-call token: every route that resolves an identity must say. */
+type TokenPolicyCall = InboundCall & { callToken: CallTokenPolicy };
 
 /** Build the POST the shard's `/rpc` route expects: `{ args, functionPath }` under the caller's headers, or `body` when the caller already holds that text. */
 const shardRpcRequest = (
@@ -3770,13 +3866,28 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
      * never copied off the caller — so it cannot be forged into a registry-less
      * worker.
      */
+    // What an app hook (`x402Charge`, the REST rate limiter) is handed: the request, minus a service-call token it has no use for.
+    const forHook = (request: Request): Request =>
+        options.incomingCalls !== undefined && request.headers.has(CALL_TOKEN_HEADER) ? withoutCallToken(request, "copy") : request;
+
     const forwardContext = async (
         request: Request,
         env: unknown,
         resolveIdentity: WorkerOptions["resolveIdentity"],
-        call: InboundCall = {},
+        call: TokenPolicyCall,
     ): Promise<ForwardContext> => {
-        const resolved = await resolveForwardContext(request, env, resolveIdentity, options.trustedClientIpHeader, call.executionContext, call.url?.origin);
+        // Before the identity resolver and independent of it, so an app with no `resolveIdentity` still verifies a
+        // token, and a verified one never reaches the resolver's `authorization` + `cookie` memo.
+        const verified = options.incomingCalls === undefined ? undefined : await verifyIncomingCall(request, env, options.incomingCalls, call.callToken);
+        const resolved = await resolveForwardContext(
+            request,
+            env,
+            resolveIdentity,
+            options.trustedClientIpHeader,
+            call.executionContext,
+            call.url?.origin,
+            verified === undefined ? undefined : { ...(call.callToken === "dispatch" ? { replayKey: verified.replayKey } : {}), verified },
+        );
 
         if (options.functions !== undefined) {
             resolved.headers[ORIGIN_PAYWALL_HEADER] = ORIGIN_PAYWALL_APPLIED;
@@ -3851,7 +3962,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         request: Request,
         env: unknown,
         resolveIdentity: WorkerOptions["resolveIdentity"],
-        call?: InboundCall,
+        call: TokenPolicyCall,
     ): Promise<ForwardContext> => assertLiveCredential(await forwardContext(request, env, resolveIdentity, call));
 
     // Forward-context for the cross-shard admin orchestrators (migrate / rank /
@@ -3866,7 +3977,8 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
     // the orchestrated calls. No static token configured → nothing to mint, and
     // the operation fails closed downstream exactly as before.
     const resolveAdminForwardContext = async (request: Request, env: unknown): Promise<ForwardContext> => {
-        const context = await forwardContext(request, env, options.resolveIdentity);
+        // An admin route's authority is the admin credential: a service-call token elevates nothing there, and is not read.
+        const context = await forwardContext(request, env, options.resolveIdentity, { callToken: "ignore" });
 
         const grant = adminGrants.get(request);
 
@@ -3939,7 +4051,8 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         get authorizeFanOut() {
             return options.authorizeFanOut === undefined
                 ? undefined
-                : (identity: ResolvedIdentity | null, table: string, functionPath: string) => options.authorizeFanOut?.(identity, table, functionPath) ?? false;
+                : (identity: ResolvedIdentity | null, table: string, functionPath: string, caller?: ServiceCaller) =>
+                      options.authorizeFanOut?.(identity, table, functionPath, caller) ?? false;
         },
         get authorizeShard() {
             return options.authorizeShard === undefined
@@ -3950,8 +4063,13 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         guardUnauthenticatedShardAccess,
     };
 
-    const assertShardAuthorized = (identity: ResolvedIdentity | null, shardKey: string, isAdmin = false, functionPath?: string): Promise<void> =>
-        assertShardAuthorizedFor(workerContext, identity, shardKey, isAdmin, functionPath);
+    const assertShardAuthorized = (
+        identity: ResolvedIdentity | null,
+        shardKey: string,
+        isAdmin = false,
+        functionPath?: string,
+        caller?: ServiceCaller,
+    ): Promise<void> => assertShardAuthorizedFor(workerContext, identity, shardKey, isAdmin, functionPath, caller);
 
     // The cross-shard orchestration (`migrate` / `rank` / `rankpage` /
     // `shard-traffic`) + single-shard `pitr` handlers live in a sibling module;
@@ -5397,7 +5515,9 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         // sign-in page, webhooks — before any route matched, so a refusal would
         // lock a user with a stale cookie out of the very page that refreshes it.
         // A route that needs a caller answers its own 401 off `auth.userId`.
-        const { claims, headers, identity, userId } = withoutLapsedCredential(await forwardContext(request, env, publicResolveIdentity));
+        const { caller, claims, headers, identity, userId } = withoutLapsedCredential(
+            await forwardContext(request, env, publicResolveIdentity, { callToken: "route" }),
+        );
 
         const sinkContext = buildSinkContext(env, request, (promise) => context.waitUntil?.(promise));
 
@@ -5426,7 +5546,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
                 // built from a client-supplied `shardKey`. The default shard is the app's
                 // own and is not gated.
                 if (shardKey !== defaultShard) {
-                    await assertShardAuthorized(identity, shardKey, false, functionPath);
+                    await assertShardAuthorized(identity, shardKey, false, functionPath, caller ?? undefined);
                 }
 
                 // Through the SAME dispatcher the `/_lunora/rpc` and `serverQuery` paths
@@ -5497,7 +5617,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
             // connect), so it passes the same gate the REST path applies. The
             // default shard is the app's own and is not gated here.
             if (shardKey !== undefined && shardKey !== defaultShard) {
-                await assertShardAuthorized(identity, shardKey);
+                await assertShardAuthorized(identity, shardKey, false, undefined, caller ?? undefined);
             }
 
             const forwardedHeaders = new Headers();
@@ -5537,6 +5657,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
                 userId,
             },
             cache: context.cache,
+            caller,
             fetch: globalThis.fetch.bind(globalThis),
             fetchShard,
             forShard: (shardKey: string) => {
@@ -5647,6 +5768,9 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         // binding; the router's middleware lifts it into the handler's context.
         // hono then matches/dispatches and returns its own response (incl. 404).
         const httpContext = await buildHttpActionContext(request, env, context);
+        // The token is a credential: a route handler that logs or forwards its request must not be handed it. A verified
+        // request is app-only, so it also carries none of the user credentials the context ignored.
+        const routedRequest = httpContext.caller === null ? request : withoutCallToken(request, "consume", "drop");
 
         // In-process serverQuery fast-path (PLAN4 §2.2 / §5.3): an SSR loader
         // running inside this worker can call `worker.serverQuery(request, env,
@@ -5673,7 +5797,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         // fully serviceable.
         try {
             const response = await options.httpRouter.fetch(
-                request,
+                routedRequest,
                 { ...(env as object), __lunoraCtx: httpContext, __lunoraShellFirst: shellFirst, __lunoraUnrouted: markUnrouted },
                 context,
             );
@@ -5774,6 +5898,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         // for the original is passed explicitly (`context.access`, `waitUntil`).
         const upgrade = bearerUpgrade(request);
         const { headers: forwardedHeaders, identity } = await forwardContext(identityRequestForUpgrade(request, upgrade), env, publicResolveIdentity, {
+            callToken: "refuse",
             executionContext: executionContextByRequest.get(request),
         });
 
@@ -5887,6 +6012,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         // bearer, or the short-lived sub-token in `?token=`, whose verify is constant-time). A rotated one fails here.
         const adminReauth = requestIsAdmin(request) || (await checkAdminWsToken(request, effectiveAdminToken()));
         const resolved = await forwardContext(request, env, publicResolveIdentity, {
+            callToken: "refuse",
             executionContext: context ?? executionContextByRequest.get(request),
             url,
         });
@@ -5933,6 +6059,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         assertMethod(request, "POST", "claims fingerprint");
 
         const { headers, identity } = await forwardCallerContext(request, env, publicResolveIdentity, {
+            callToken: "refuse",
             executionContext: context ?? executionContextByRequest.get(request),
             url,
         });
@@ -6002,6 +6129,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         // same `lunora.bearer.*` handling as `handleWebSocketUpgrade`.
         const upgrade = bearerUpgrade(request);
         const { headers: forwardedHeaders, identity } = await forwardContext(identityRequestForUpgrade(request, upgrade), env, publicResolveIdentity, {
+            callToken: "refuse",
             executionContext: executionContextByRequest.get(request),
         });
 
@@ -6036,8 +6164,8 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         return selectLunoraProtocol(upgrade, await forwardToShard(namespace, threadKey, new Request(request, { headers: upgradeHeaders })));
     };
 
-    const authorizeRpcEnvelope = (envelope: RpcEnvelope, identity: ResolvedIdentity | null): Promise<void> =>
-        authorizeRpcEnvelopeFor(workerContext, envelope, identity);
+    const authorizeRpcEnvelope = (envelope: RpcEnvelope, identity: ResolvedIdentity | null, caller?: ServiceCaller): Promise<void> =>
+        authorizeRpcEnvelopeFor(workerContext, envelope, identity, caller);
 
     /**
      * The region-local replica that should answer this read, or `undefined` when
@@ -6284,7 +6412,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         assertMethod(request, "POST", "RPC");
 
         const envelope = await parseEnvelope(request);
-        const call: InboundCall = { forwardBody: envelope.forwardBody, url };
+        const call: TokenPolicyCall = { callToken: "dispatch", forwardBody: envelope.forwardBody, url };
 
         // Dev diagnostic (opt-in via `LUNORA_DEBUG_RPC`): one line per RPC so a
         // client-side request loop shows up as a wall of identical entries in the
@@ -6316,11 +6444,11 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
 
         // Forward selected headers from the inbound request so the DO can
         // honour auth, sessions, and D1 read-your-writes consistency.
-        const { headers: forwardedHeaders, identity } = await forwardCallerContext(request, env, publicResolveIdentity, call);
+        const { caller, headers: forwardedHeaders, identity } = await forwardCallerContext(request, env, publicResolveIdentity, call);
 
         assertExpectedSubject(request, identity);
 
-        await authorizeRpcEnvelope(envelope, identity);
+        await authorizeRpcEnvelope(envelope, identity, caller ?? undefined);
 
         // x402 paid-procedure gate. A `.x402({ price })`-tagged function is
         // paywalled at the origin worker: an unpaid RPC gets a real 402 +
@@ -6397,7 +6525,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
             // presence was already asserted above when `x402Tag` is set, so the
             // `x402Charge` re-check here is only for the type system.
             if (x402Tag && options.x402Charge) {
-                return options.x402Charge(request, { functionPath: envelope.functionPath, price: x402Tag.price }, dispatch, forwardWaitUntil(context));
+                return options.x402Charge(forHook(request), { functionPath: envelope.functionPath, price: x402Tag.price }, dispatch, forwardWaitUntil(context));
             }
 
             return dispatch();
@@ -6433,7 +6561,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         // Use `publicResolveIdentity` (the contract-wrapped resolver) so this public
         // data path enforces `defineIdentity(...)` exactly like `handleRpc` — the raw
         // resolver would let contract-violating claims through to the shard verbatim.
-        const { headers: forwardedHeaders, identity } = await forwardCallerContext(request, env, publicResolveIdentity);
+        const { caller, headers: forwardedHeaders, identity } = await forwardCallerContext(request, env, publicResolveIdentity, { callToken: "route" });
 
         // One identity per batch, so one expectation covers every entry.
         assertExpectedSubject(request, identity);
@@ -6464,7 +6592,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         // path — run in parallel (they share the resolved identity).
         await Promise.all(
             [...groups.entries()].flatMap(([shardKey, entries]) =>
-                entries.map((entry) => authorizeRpcEnvelope({ args: entry.args, functionPath: entry.functionPath, shardKey }, identity)),
+                entries.map((entry) => authorizeRpcEnvelope({ args: entry.args, functionPath: entry.functionPath, shardKey }, identity, caller ?? undefined)),
             ),
         );
 
@@ -6804,7 +6932,10 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
             // byte-identical to `handleRpc`'s. The context is passed explicitly
             // because this path has no `fetch` funnel to have recorded it, and an
             // SSR host may well hand us a rebuilt `Request` object.
+            // `serverQuery` is the SSR host's in-process call with the PAGE request, not a service call: a call token on that
+            // request was meant for the page route (which has already consumed it), so it is not read here and names no caller.
             const { headers: forwardedHeaders, identity } = await forwardCallerContext(request, env, publicResolveIdentity, {
+                callToken: "ignore",
                 executionContext: callOptions.context,
             });
 
@@ -7102,9 +7233,9 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         assertArgsObject(args, "REST");
 
         const envelope: RpcEnvelope = { args, functionPath, ...(shardKey === undefined ? {} : { shardKey }) };
-        const { headers: forwardedHeaders, identity } = await forwardCallerContext(request, env, publicResolveIdentity);
+        const { caller, headers: forwardedHeaders, identity } = await forwardCallerContext(request, env, publicResolveIdentity, { callToken: "dispatch" });
 
-        await authorizeRpcEnvelope(envelope, identity);
+        await authorizeRpcEnvelope(envelope, identity, caller ?? undefined);
 
         const resolvedShardKey = shardKey ?? defaultShard;
         // See `serverQuery`: the public REST surface must keep its telemetry alive
@@ -7118,12 +7249,13 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         const x402Tag = resolveX402Charge(envelope, options);
 
         if (x402Tag && options.x402Charge) {
-            return options.x402Charge(request, { functionPath, price: x402Tag.price }, dispatch, forwardWaitUntil({ waitUntil }));
+            return options.x402Charge(forHook(request), { functionPath, price: x402Tag.price }, dispatch, forwardWaitUntil({ waitUntil }));
         }
 
         return dispatch();
     };
 
+    const { restRateLimit } = options;
     const restRoutes = buildRestRoutes({
         functions: options.functions ?? {},
         invoke: invokeExposed,
@@ -7132,7 +7264,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         // means "whatever the host has", so the option is forwarded as-is rather
         // than spread when truthy.
         edgeCache: options.restEdgeCache,
-        ...(options.restRateLimit ? { rateLimit: options.restRateLimit } : {}),
+        ...(restRateLimit ? { rateLimit: (request: Request, functionPath: string) => restRateLimit(forHook(request), functionPath) } : {}),
     });
 
     // Resolved once at construction so the per-request handler can skip the custom-route

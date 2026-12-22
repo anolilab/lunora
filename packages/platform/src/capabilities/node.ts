@@ -267,6 +267,10 @@ const NODE_CAPABILITIES: PlatformCapabilities = {
             level: "unsupported",
             note: "No store for human-supplied values. Agents are unsupported on this target (see `agents`), so nothing requests one, and no plaintext node store is built: a value written to local disk would be unencrypted",
         },
+        serviceIdentity: {
+            level: "unsupported",
+            note: "No service binding exists on a Node process to deliver a call token, so there is no caller to identify (see `services`). Gate-bearing, so codegen omits `ctx.caller` and an `identity` on a service instead of emitting a token nothing can carry",
+        },
         services: {
             level: "unsupported",
             note: "No sibling-Worker host: a Node process runs one app, with nothing a service binding could point at. Gate-bearing, so codegen omits ctx.services instead of emitting bindings that resolve to nothing",

@@ -489,6 +489,14 @@ export interface SubscriptionIdentity {
      * on any socket whose upgrade carried no forwarded IP.
      */
     ip?: string;
+
+    /**
+     * The calling app a verified service-call token named for the request this identity was read
+     * from (`ctx.caller`), threaded by value for the same reason `ip` is: a composed run must keep
+     * the caller of the dispatch that owns it, never whatever a concurrent dispatch left in the
+     * shared per-request field. A socket never carries one: a token cannot open an upgrade.
+     */
+    serviceCaller?: { readonly app: string; readonly depth: number };
     userId?: string;
 }
 

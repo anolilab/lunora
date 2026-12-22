@@ -166,6 +166,7 @@ export const DOC_TOPICS: ReadonlyArray<{
     {
         headings: [
             "ctx.auth inside functions",
+            "Calls from another app",
             "@lunora/auth on the server",
             "Routing /api/auth/*",
             "The client side",
@@ -852,12 +853,13 @@ export const DOC_TOPICS: ReadonlyArray<{
             "What Lunora wires",
             "Test an action that calls one",
             "Make the service private",
+            "Calls with an identity",
             "Smart Placement",
             "Platforms",
             "Migrating from URLs and HMAC",
         ],
         id: "concepts/services",
-        summary: "Call sibling Cloudflare Workers from actions over typed service bindings, run them in one dev session, and deploy them before the app.",
+        summary: "Call sibling Cloudflare Workers from actions over typed service bindings, run them in one dev session, deploy them before the app, and…",
         title: "Services",
     },
     {

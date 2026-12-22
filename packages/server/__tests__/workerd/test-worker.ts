@@ -5,6 +5,7 @@
 
 /** The test Worker's bindings: one fetch service and one RPC entrypoint (see `wrangler.jsonc`). */
 interface Env {
+    SERVICE_ECHO: Fetcher;
     SERVICE_GATEWAY: Service;
     SERVICE_PARSER: Fetcher;
 }

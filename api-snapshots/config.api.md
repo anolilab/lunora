@@ -913,8 +913,10 @@ interface InferredAgent extends AgentIR {
 
 ```ts
 interface InferredBindings {
+    acceptsServiceCalls: boolean;
     agents: InferredAgent[];
     authEnvKeys?: AuthEnvKeys;
+    callsWithIdentity: boolean;
     containers: InferredContainer[];
     durableObjects: DurableObjectSpec[];
     flagshipBinding?: string;

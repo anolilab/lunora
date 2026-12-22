@@ -393,6 +393,13 @@ export interface ServiceBindingIR {
      * default `<worker>-<env>`.
      */
     envWorkers: Readonly<Record<string, string>>;
+
+    /**
+     * Calls to this service carry a signed caller identity (a 30 second call token naming this app). `audience` is
+     * the service's app id, the token's `aud`: the service Worker's own base name unless `identity.audience` set one.
+     * Absent for a service called without an identity.
+     */
+    identity?: { audience: string; forwardHeaders?: ReadonlyArray<string> };
     /** Absolute path of the service's entry module (its wrangler `main`) — what the RPC type is read from. */
     main: string;
     /** The `ctx.services.<name>` key, e.g. `documentParser`. */
@@ -416,6 +423,18 @@ export interface ServiceBindingIR {
     worker: string;
     /** Absolute path of the service's wrangler config. */
     wranglerPath: string;
+}
+
+/**
+ * How this app takes part in service-call identity, resolved from `lunora.config.*`: its own app id (the token's `iss`
+ * when it calls, `aud` when it is called) and, when it declares `incomingCalls`, the apps it accepts calls from.
+ * Absent when the app declares neither `identity` on a service nor `incomingCalls`, so nothing is emitted.
+ */
+export interface ServiceIdentityIR {
+    /** The same string in every environment: `serviceApp` from the config, else the app's wrangler `name` before any `env.<name>` rename. */
+    app: string;
+    /** The apps whose tokens are accepted; absent when the app only calls. */
+    incomingCalls?: ReadonlyArray<string>;
 }
 
 /**

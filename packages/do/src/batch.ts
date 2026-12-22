@@ -8,6 +8,7 @@
 
 import type { BatchEntry } from "../../../shared/batch-wire";
 import { WANT_ERROR_DETAIL_HEADER } from "../../../shared/error-detail";
+import { CALLER_HEADER } from "../../../shared/service-call-token";
 
 /**
  * Header names copied verbatim from the batch request onto each per-entry `/rpc`
@@ -16,6 +17,7 @@ import { WANT_ERROR_DETAIL_HEADER } from "../../../shared/error-detail";
  * mutation/client-seq headers come off each {@link BatchEntry}.
  */
 const SHARED_BATCH_HEADERS = [
+    CALLER_HEADER,
     "x-lunora-userid",
     "x-lunora-identity",
     "x-d1-bookmark",

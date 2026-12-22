@@ -43,7 +43,6 @@ interface EmitAppOptions {
     hasAccess: boolean;
     /** The target backs named admin tokens' revocation store → emit `.adminRevocations()`. Absent counts as true. */
     hasAdminRevocations?: boolean;
-
     /** App depends on `@lunora/auth` → emit `.auth()` + the lazy build/migrate dance. */
     hasAuth: boolean;
 
@@ -54,11 +53,11 @@ interface EmitAppOptions {
      * gate existed.
      */
     hasDeliveryAuthorization?: boolean;
+
     /** App depends on a worker-composition framework adapter (`@lunora/astro`/`@lunora/svelte`/`@lunora/vue`), or hand-composes one in `src/worker.ts` → emit `.buildFrameworkWorker(host)`. */
     hasFramework: boolean;
     /** Schema declares **D1-backed** `.global()` tables → emit `.global()` (D1 ctx-db + studio introspector + cross-shard relations). */
     hasGlobal: boolean;
-
     /** Schema declares **Hyperdrive-backed** `.global({ backend: "hyperdrive" })` tables → emit `.hyperdriveGlobal()` (reactive Postgres/MySQL ctx-db over Hyperdrive). */
     hasHyperdriveGlobal: boolean;
 
@@ -73,9 +72,9 @@ interface EmitAppOptions {
      * emitted a `.kv()` builder whose `ShardConfig["kv"]` type did not exist.
      */
     hasKvIntrospector: boolean;
+
     /** App declares `lunora/notify.ts` (`@lunora/notify`) → wire `options.notifySubscriptionStore` so the studio Notifications page can read registered devices. */
     hasNotify: boolean;
-
     /** App declares push queues (`defineQueue`) → wire `LUNORA_QUEUE_REGISTRY` into the worker's `queue()` consumer entry. */
     hasQueue: boolean;
 
@@ -113,6 +112,9 @@ interface EmitAppOptions {
 
     /** The single `defineIdentity(...)` contract in `lunora/identity.ts` (Plan 080) → import it as a VALUE and wire `options.identity`, so the runtime trust boundary validates every resolved identity before it becomes `ctx.auth`. `undefined` ⇒ no wiring, byte-identical output. */
     identity?: IdentityIR;
+
+    /** The apps this one accepts service calls from, with its own app id (a call token's `aud`): wires `incomingCalls` onto the worker options. */
+    incomingCalls?: { accept: ReadonlyArray<string>; app: string };
     /** Schema declares `.jurisdiction("…")` → pin every DO the worker reaches (shards, fan-out, scheduler, containers, voice sessions, DO-backed auth, `@lunora/mail` shard RPC) to the Cloudflare data-residency jurisdiction. */
     jurisdiction?: JurisdictionIR;
 

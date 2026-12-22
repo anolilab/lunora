@@ -65,6 +65,20 @@ the claim can lag a removal by up to that window, and an open subscription keeps
 it until it reconnects. Code that authorizes tenant access where that lag matters
 should check membership itself.
 
+## Calls from another app
+
+A service binding on its own says nothing about the caller: the calling action
+decides what it forwards, a user's cookie included. A call the calling app signs
+(`identity` on the service) is different. It has no session: the wrapper drops the
+user's cookie and bearer before sending, and on the callee `resolveIdentity` does
+not run for it. When the callee lists the caller in `incomingCalls`, the valid
+signed token names that app as `ctx.caller` (`{ app, depth }`, `null` on every
+other request) and `ctx.auth` stays anonymous.
+The caller is a verified claim about **which app** called, never about which user:
+there is no user id on such a call, and a callee that needs one has to be told
+another way and decide whether to trust it. Branch on `ctx.caller` to let an app in,
+and on `ctx.auth` for a person. See [Services](/docs/concepts/services#calls-with-an-identity).
+
 ## `@lunora/auth` on the server
 
 `@lunora/auth` is built on [better-auth](https://better-auth.com): `createAuth`
@@ -593,6 +607,7 @@ re-evaluate the policy under the socket's verified identity on each push.
 - [Row-level security](/docs/concepts/rls): turning `ctx.auth` into per-row
   authorization.
 - [Real-time](/docs/concepts/realtime): how identity is stamped on a live socket.
+- [Services](/docs/concepts/services#calls-with-an-identity): which app is calling over a service binding.
 - [External auth](/docs/concepts/external-auth): Clerk, WorkOS, Auth0, Supabase
   or any OIDC JWT feeding `ctx.auth` without better-auth.
 - [@lunora/auth](/docs/packages/auth): full server configuration.

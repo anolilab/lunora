@@ -16,6 +16,8 @@ interface RefusalLine {
     method?: string;
     /** Request pathname (never the query string). */
     path?: string;
+    /** Why a service call token was refused. Stays in this log line; the response carries only the code. */
+    reason?: string;
     /** The shard the caller asked for. */
     shardKey?: string;
     /** The table a refused fan-out targeted. */

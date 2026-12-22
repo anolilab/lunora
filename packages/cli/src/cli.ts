@@ -44,6 +44,7 @@ import { rulesCommand } from "./commands/rules";
 import { runCommand } from "./commands/run";
 import { sdkCommand } from "./commands/sdk";
 import { seedCommand } from "./commands/seed";
+import { servicesCommand } from "./commands/services";
 import { shardsCommand } from "./commands/shards";
 import { verifyCommand } from "./commands/verify";
 import viewCommand from "./commands/view";
@@ -81,6 +82,7 @@ const COMMANDS = [
     "pull",
     "seed",
     "auth",
+    "services",
     "shards",
     "pause",
     "resume",
@@ -130,6 +132,7 @@ const CLI_COMMANDS = [
     pullCommand,
     seedCommand,
     authCommand,
+    servicesCommand,
     shardsCommand,
     pauseCommand,
     resumeCommand,

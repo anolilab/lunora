@@ -227,6 +227,16 @@ const ERROR_HINTS: Readonly<Partial<Record<LunoraErrorCode, ErrorHint>>> = {
         "The scheduler could not authenticate to the worker. Check that `LUNORA_SCHEDULER_SECRET` matches on both sides, or that `LUNORA_ADMIN_TOKEN` is set and current. A signed dispatch is also refused when the scheduler's and the worker's clocks differ by more than five minutes.",
     DISPATCH_IN_PROGRESS:
         "A dispatch with this idempotency id is still running on the shard. Retry it; once the first attempt settles the same id is served from the replay cache.",
+    SERVICE_TOKEN_INVALID:
+        "The callee refused the call token. Its log names the reason: a missing or unknown public key for the calling app (`LUNORA_SERVICE_CALLER_KEYS`), a key id that is not listed, a token for another audience, method or path, or a clock more than a minute off. Run `lunora doctor`: it checks both ends.",
+    SERVICE_TOKEN_EXPIRED:
+        "The token's 30 second lifetime ended before the callee read it, through a slow hop or a clock that runs ahead of the caller's. Retrying mints a fresh token; if it repeats, compare the two Workers' clocks.",
+    SERVICE_CALL_REFUSED:
+        "The token is genuine but the callee does not accept this call. Add the calling app to `incomingCalls` in the callee's `lunora.config`, or call a route a token may open (an RPC, batch, REST or HTTP-action route, not a WebSocket upgrade).",
+    SERVICE_CALL_DEPTH_EXCEEDED:
+        "Service calls are chained more than four deep (A calls B calls C calls D calls E calls F is five calls), or two apps call each other. Each hop is a whole Worker invocation; flatten the chain, or break the cycle.",
+    SERVICE_IDENTITY_NOT_CONFIGURED:
+        "This app declared `identity` on a service but has no signing key. Set the `LUNORA_SERVICE_SIGNING_KEY` secret and the `LUNORA_SERVICE_KEY_ID` variable (`lunora services keygen` prints a pair), and give the callee the public key in `LUNORA_SERVICE_CALLER_KEYS`.",
     TOKEN_EXPIRED: [
         "The caller's credential verified but its expiry has passed. The worker refuses an HTTP call with this code before it runs; a shard drops a socket with close code `4001` and the same code.",
         "",
