@@ -186,6 +186,35 @@ describe("discovering `.global({ database })`", () => {
         expect(() => discover(`${body}\nexport default schema;`)).toThrow(/global_database_name_invalid.*object literal/u);
     });
 
+    it.each([
+        'const key = "database";\nexport default defineSchema({ audit_log: defineTable({ note: v.string() }).global({ [key]: "audit" }) });',
+        'const name = "audit";\nexport default defineSchema({ audit_log: defineTable({ note: v.string() }).global({ "database": name }) });',
+    ])("refuses a computed or quoted database key it cannot resolve to a literal (%#)", (source) => {
+        expect.assertions(1);
+
+        expect(() => discover(source)).toThrow(/global_database_name_invalid/u);
+    });
+
+    it("reads a quoted database key, and takes the last of two chained .global() calls", () => {
+        expect.assertions(2);
+
+        const quoted = discover('export default defineSchema({ audit_log: defineTable({ note: v.string() }).global({ "database": "audit" }) });');
+        const chained = discover('export default defineSchema({ audit_log: defineTable({ note: v.string() }).global().global({ database: "audit" }) });');
+
+        expect(quoted.tables.find((entry) => entry.name === "audit_log")?.globalDatabase).toBe("audit");
+        expect(chained.tables.find((entry) => entry.name === "audit_log")?.globalDatabase).toBe("audit");
+    });
+
+    it("refuses an onDelete it cannot read, which would pass the cross-database check as if there were no action", () => {
+        expect.assertions(2);
+
+        const source = (onDelete: string): string =>
+            `const action = "cascade";\nexport default defineSchema({ audit_log: defineTable({ note: v.string() }).global({ database: "audit" }).relations((r) => ({ user: r.one("users", { field: "userId", onDelete: ${onDelete} }) })), users: defineTable({ name: v.string() }).global() });`;
+
+        expect(() => discover(source("action"))).toThrow(/onDelete.*string literal/u);
+        expect(() => discover(source('"cascade"'))).not.toThrow();
+    });
+
     it("refuses a database name codegen cannot read, rather than take the table for a default-database one", () => {
         expect.assertions(1);
 

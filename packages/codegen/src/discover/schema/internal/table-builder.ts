@@ -23,6 +23,7 @@ import type {
 import { parseObjectShape, resolveObjectLiteral } from "../../../parse-validator";
 import { RESERVED_JS_WORDS } from "../../../reserved-words";
 import { findObjectProperty, propertyKeyName, symbolConstInitializer, unwrapExpression } from "../../ast";
+import { staticPropertyName } from "../../property-name";
 import { asMetric, getBooleanProperty, getNumberProperty, getStringArrayProperty, getStringProperty, indexNameOf, stringArrayPropertyOf } from "./properties";
 import type { SiteLocator } from "./sites";
 import { noSite } from "./sites";
@@ -192,11 +193,23 @@ const relationFromOptions = (method: "many" | "one", name: string, table: string
         return throughRelation(throughProperty, name, table);
     }
 
+    const onDelete = method === "one" && literal ? asOnDelete(getStringProperty(literal, "onDelete")) : undefined;
+    const declaredOnDelete = method === "one" && literal ? findObjectProperty(literal, "onDelete") : undefined;
+
+    // An `onDelete` the reader cannot resolve would read as no action at all, and every check built on the action (a rule
+    // across two databases, the cascade plan) would pass over it while the runtime applies it.
+    if (declaredOnDelete !== undefined && onDelete === undefined) {
+        throw diagnosticAt(
+            declaredOnDelete,
+            'relation `onDelete` must be the string literal "cascade", "restrict" or "set null" — codegen resolves it statically.',
+        );
+    }
+
     return {
         field: (literal && getStringProperty(literal, "field")) ?? "_unknown_",
         kind: method,
         name,
-        onDelete: method === "one" && literal ? asOnDelete(getStringProperty(literal, "onDelete")) : undefined,
+        onDelete,
         references: (literal && getStringProperty(literal, "references")) ?? "_id",
         table,
     };
@@ -519,9 +532,15 @@ const parseGlobalDatabase = (args: ReadonlyArray<Node>): string | undefined => {
         throw unreadable("`.global({ ...options })` may carry a `database` that codegen cannot see");
     }
 
+    // A computed key (`[key]: "audit"`) names a setting this reader cannot resolve, and may well be `database`.
+    if (optionsExpression.getProperties().some((property) => !Node.isSpreadAssignment(property) && staticPropertyName(property.getNameNode()) === undefined)) {
+        throw unreadable("`.global({ [key]: … })` may name `database` through a key that codegen cannot resolve");
+    }
+
     const database = getStringProperty(optionsExpression, "database");
 
-    if (database === undefined && optionsExpression.getProperty("database") !== undefined) {
+    // `findObjectProperty` reads a quoted key as the name it spells, which the compiler's own `getProperty` does not.
+    if (database === undefined && findObjectProperty(optionsExpression, "database") !== undefined) {
         throw unreadable("`.global({ database })` takes a string literal");
     }
 
@@ -537,6 +556,8 @@ interface TableBuilderAccumulator {
     geoIndexes: GeoIndexIR[];
     globalBackend?: TableIR["globalBackend"];
     globalDatabase?: string;
+    /** A `.global()` call was already read: an earlier one in the chain loses to it. */
+    globalDeclared?: boolean;
     indexes: IndexIR[];
     isPublic: boolean;
     /** Resolves a node to its declaration site; the index and relation rows record theirs through it. */
@@ -663,9 +684,14 @@ const applyTableMethod = (accumulator: TableBuilderAccumulator, method: string, 
         }
 
         case "global": {
-            accumulator.shardMode = "global";
-            accumulator.globalBackend = parseGlobalBackend(args);
-            accumulator.globalDatabase = parseGlobalDatabase(args);
+            // The chain is unwound outermost-first and the last call wins at runtime, so a `.global()` met after another one is
+            // the earlier call: it must not overwrite what the later call declared.
+            if (!accumulator.globalDeclared) {
+                accumulator.shardMode = "global";
+                accumulator.globalBackend = parseGlobalBackend(args);
+                accumulator.globalDatabase = parseGlobalDatabase(args);
+                accumulator.globalDeclared = true;
+            }
 
             break;
         }
