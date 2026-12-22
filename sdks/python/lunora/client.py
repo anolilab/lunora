@@ -298,6 +298,25 @@ def _frame_key(value: Any) -> Optional[str]:
     return value if isinstance(value, str) else None
 
 
+def _is_stale_seed(sub: _Subscription, frame: dict) -> bool:
+    """Whether a ``data`` frame is an older seed than the value ``sub`` holds.
+
+    Cursors compare only within one epoch, and only against a value the subscription holds.
+    """
+
+    cursor = frame.get("cursor")
+    epoch = frame.get("epoch")
+    return (
+        isinstance(cursor, int)
+        and not isinstance(cursor, bool)
+        and sub.holds_value
+        and sub.server_cursor is not None
+        and isinstance(epoch, str)
+        and epoch == sub.server_epoch
+        and cursor < sub.server_cursor
+    )
+
+
 def _decode_row_op(op: Any) -> tuple:
     """``(key, decoded value)`` for one shape row op; ``_DELETE`` as the value for a delete.
 
@@ -462,6 +481,9 @@ class _Subscription:
         #: ``last_value`` exactly while no layer is active, and is what the
         #: layers fold onto when one is.
         self.server_base: Any = None
+        #: Whether ``server_base`` holds a value the server sent; ``None`` is a value too. Only then does
+        #: the held cursor say how old a seed is: a ``resume`` or ``settled`` can move it before any value.
+        self.holds_value = False
         #: Set when a row change could not be merged into ``server_base``. Until a ``data`` frame
         #: or a resubscribe clears it, delta frames are ignored whole, so a later frame's cursor
         #: cannot move the resume position past the dropped change.
@@ -1603,6 +1625,7 @@ class LunoraClient:
         self._paced_resends = {sub_id: (paced[0], False) for sub_id, paced in self._paced_resends.items()}
         for sub in self._subs.values():
             sub.server_base = None
+            sub.holds_value = False
             sub.poisoned = False
             sub.discard_run()
             sub.server_cursor = None
@@ -2401,6 +2424,10 @@ class LunoraClient:
     def _handle_data(self, frame: dict, deferred: list) -> dict:
         sub = self._subs.get(_frame_key(frame.get("id")))
         has_data = frame.get("type") == "data"
+        if has_data and sub is not None and _is_stale_seed(sub, frame):
+            # The older of two seeds of one subscription (a re-sent subscribe), landing last: applied, it
+            # rolls the value and the resume cursor back. It answers nothing, so a pending retry stays armed.
+            return {"kind": "ignored", "type": "data"}
         try:
             value = decode_wire(frame.get("data")) if has_data else decode_wire(frame.get("delta"))
         except WireFormatError as error:
@@ -2467,6 +2494,7 @@ class LunoraClient:
             self._retries.cancel(sub.id)
             sub.discard_run()
             sub.server_base = value
+            sub.holds_value = True
             # Only an integer cursor advances the tracked one. A frame that omits
             # it, or sends an explicit null, must LEAVE it where it was — the
             # tracked cursor is what a write's commit cursor is compared against,
@@ -2622,6 +2650,20 @@ class LunoraClient:
                 shape = self._shapes.get(shape_id)
                 if shape is None:
                     continue
+                # Decoded WHOLE before the view is touched: a poke applies per
+                # shape entirely or not at all. Clearing for a reset and then
+                # raising on a bad row left the view torn — or empty — with
+                # nothing reported, and the read loop's backstop swallowed it.
+                # Refused, the view, checkpoint and epoch stay where they were;
+                # the server's next based poke then diverges and re-seeds it. Checked
+                # before the base, as the reference does: a refused poke is reported
+                # and re-seeds nothing, whatever base it names.
+                try:
+                    decoded = [_decode_row_op(op) for op in ops]
+                except WireFormatError as error:
+                    reported = SubscriptionError(str(error), WIRE_DECODE_FAILED)
+                    deferred.extend(partial(cb, reported) for cb in shape.error_callbacks)
+                    continue
                 reset = shape_id in buf["resets"]
                 # A diff computed against a checkpoint this view is not at (a
                 # refused or dropped poke), or on a forked epoch, cannot be
@@ -2641,18 +2683,6 @@ class LunoraClient:
                     if self._send is not None:
                         deferred.append(partial(_send_resubscribe, self._send, build_shape_subscribe_frame(shape.id, shape.name, shape.args)))
                     touched.append(shape_id)
-                    continue
-                # Decoded WHOLE before the view is touched: a poke applies per
-                # shape entirely or not at all. Clearing for a reset and then
-                # raising on a bad row left the view torn — or empty — with
-                # nothing reported, and the read loop's backstop swallowed it.
-                # Refused, the view, checkpoint and epoch stay where they were;
-                # the server's next based poke then diverges and re-seeds it.
-                try:
-                    decoded = [_decode_row_op(op) for op in ops]
-                except WireFormatError as error:
-                    reported = SubscriptionError(str(error), WIRE_DECODE_FAILED)
-                    deferred.extend(partial(cb, reported) for cb in shape.error_callbacks)
                     continue
                 # A reset part carries the shape's COMPLETE membership, so it
                 # replaces the view instead of patching it. Merging it would keep

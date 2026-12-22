@@ -825,7 +825,8 @@ module Lunora
         id = "sub_#{@next_id}"
         @subscriptions[id] = {
           args: args, args_key: Lunora.stable_wire_key(args.nil? ? {} : args), cursor: nil, epoch: nil,
-          function_path: function_path, on_data: on_data, on_error: on_error, poisoned: false, run: nil, shard_key: shard_key,
+          function_path: function_path, holds_value: false, on_data: on_data, on_error: on_error, poisoned: false, run: nil,
+          shard_key: shard_key,
           state: Optimistic::State.build(nil, on_data.nil? ? [] : [on_data])
         }
         Lunora.build_subscribe_frame(id, function_path, args)
@@ -1636,6 +1637,10 @@ module Lunora
     end
 
     def deliver(entry, frame, kind, deferred)
+      # The older of two seeds of one subscription (a re-sent subscribe), landing last: applied, it rolls
+      # the value and the resume cursor back. It answers nothing, so a pending retry stays armed.
+      return kind if kind == "data" && stale_seed?(entry, frame)
+
       payload = kind == "data" ? frame["data"] : frame["delta"]
 
       begin
@@ -1720,6 +1725,7 @@ module Lunora
         @retries.cancel(frame["id"])
         advance(entry, frame)
         state.server_base = value
+        entry[:holds_value] = true
         state.server_cursor = entry[:cursor] if entry[:cursor].is_a?(Integer)
         # Drop the overlays this frame has caught up with, then RE-FOLD the rest
         # onto the new authoritative base rather than clobbering them: a
@@ -2501,6 +2507,17 @@ module Lunora
       end
     end
 
+    # Whether a +data+ frame is an older seed than the value +entry+ holds. Cursors compare only within
+    # one epoch, and only against a value the subscription holds (+nil+ counts): a +resume+ or +settled+
+    # can move the cursor before any value arrives.
+    def stale_seed?(entry, frame)
+      return false if entry.nil? || !entry[:holds_value] || !entry[:cursor].is_a?(Integer)
+
+      cursor = frame["cursor"]
+      epoch = frame["epoch"]
+      cursor.is_a?(Integer) && epoch.is_a?(String) && epoch == entry[:epoch] && cursor < entry[:cursor]
+    end
+
     def advance(entry, frame)
       return if entry.nil?
 
@@ -2667,6 +2684,7 @@ module Lunora
         entry[:run] = nil
         # A cached base belongs to the previous identity; a row change must not merge into it.
         entry[:state].server_base = nil
+        entry[:holds_value] = false
       end
 
       @shapes.each_value do |shape|
