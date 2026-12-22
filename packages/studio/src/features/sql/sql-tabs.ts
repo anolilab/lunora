@@ -94,14 +94,15 @@ const addTab = (tabs: ReadonlyArray<SqlTab>, tab: SqlTab): SqlTab[] => [...tabs,
 /**
  * Remove the tab `id` from `tabs`. Always leaves at least one tab: closing the
  * last remaining tab replaces it with a fresh empty draft, so the editor never
- * has zero tabs. Returns the surviving list and the id that should become active
- * (the neighbour of the closed tab, or the new draft).
+ * has zero tabs. Returns the surviving list and the id that should be active: the
+ * tab that already was, or, when that is the one closed, its neighbour (or the new
+ * draft).
  */
-const closeTab = (tabs: ReadonlyArray<SqlTab>, id: string, makeEmpty: () => SqlTab): { activeId: string; tabs: SqlTab[] } => {
+const closeTab = (tabs: ReadonlyArray<SqlTab>, id: string, activeId: string, makeEmpty: () => SqlTab): { activeId: string; tabs: SqlTab[] } => {
     const index = tabs.findIndex((tab) => tab.id === id);
 
     if (index === -1) {
-        return { activeId: tabs[0]?.id ?? "", tabs: [...tabs] };
+        return { activeId, tabs: [...tabs] };
     }
 
     const remaining = tabs.filter((tab) => tab.id !== id);
@@ -110,6 +111,10 @@ const closeTab = (tabs: ReadonlyArray<SqlTab>, id: string, makeEmpty: () => SqlT
         const fresh = makeEmpty();
 
         return { activeId: fresh.id, tabs: [fresh] };
+    }
+
+    if (id !== activeId) {
+        return { activeId, tabs: remaining };
     }
 
     // Keep the neighbour to the left selected (clamped to the new last index).

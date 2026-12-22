@@ -42,7 +42,7 @@ describe("sqlTabs", () => {
         it("removes a tab and selects its left neighbour", () => {
             expect.assertions(2);
 
-            const result = closeTab([tab("a"), tab("b"), tab("c")], "b", () => makeTab());
+            const result = closeTab([tab("a"), tab("b"), tab("c")], "b", "b", () => makeTab());
 
             expect(result.tabs.map((each) => each.id)).toStrictEqual(["a", "c"]);
             expect(result.activeId).toBe("c");
@@ -51,11 +51,20 @@ describe("sqlTabs", () => {
         it("replaces the sole tab with a fresh draft instead of leaving zero tabs", () => {
             expect.assertions(3);
 
-            const result = closeTab([tab("only", "SELECT 1")], "only", () => makeTab());
+            const result = closeTab([tab("only", "SELECT 1")], "only", "only", () => makeTab());
 
             expect(result.tabs).toHaveLength(1);
             expect(result.tabs[0]?.sql).toBe("");
             expect(result.activeId).toBe(result.tabs[0]?.id);
+        });
+
+        it("keeps the open tab open when another one is closed", () => {
+            expect.assertions(2);
+
+            const result = closeTab([tab("a"), tab("b"), tab("c")], "a", "c", () => makeTab());
+
+            expect(result.tabs.map((each) => each.id)).toStrictEqual(["b", "c"]);
+            expect(result.activeId).toBe("c");
         });
     });
 

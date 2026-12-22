@@ -217,7 +217,7 @@ const useSqlEditorTabs = (seedTab: () => SqlTab): SqlEditorTabsModel => {
     };
 
     const closeEditorTab = (id: string): void => {
-        commitTabs(closeTab(tabs, id, makeTab));
+        commitTabs(closeTab(tabs, id, activeTabId, makeTab));
     };
 
     // Apply a bulk close (the dirty-tab guard is handled by the caller).
