@@ -109,14 +109,19 @@ module Lunora
       @client = client
       @topic = topic
       @leave = leave
+      @closed = false
     end
 
     # Relay +message+ to the room's other members. False when it was not sent, and
-    # nothing is queued: no socket is attached, or the room's join is not yet sent on
-    # it (see +Client#whisper+).
-    def send(message) = @client.whisper(@topic, message)
+    # nothing is queued: no socket is attached, the room's join is not yet sent on
+    # it (see +Client#whisper+), or the room is closed — even while another listener
+    # keeps the topic joined.
+    def send(message) = !@closed && @client.whisper(@topic, message)
 
-    def close = @leave.call
+    def close
+      @closed = true
+      @leave.call
+    end
   end
 
   # What +Client#submit+ did with a write: :committed (it went out and the server
@@ -515,7 +520,8 @@ module Lunora
       # Query ids a reconnect has yet to re-send, in subscribe order, and the ones
       # sent and not yet heard back about, each with the monotonic deadline after
       # which it stops holding a slot. See +resend_subscriptions+.
-      @resubscribe_queue = []
+      # Insertion-ordered ids still to send, a Hash so the per-frame membership test is O(1).
+      @resubscribe_queue = {}
       @resubscribe_slots = {}
       # Per query, its last paced re-subscribe frame and whether claiming it lifted a freeze, so a
       # frame queued behind an owed whisper leave keeps the freeze until it goes out; see +write_frame+.
@@ -641,7 +647,7 @@ module Lunora
         @was_ever_connected = true
         # A topic joined while connect was in flight is in this snapshot or sends
         # its own join, because @send is set in the same critical section.
-        @whispers.keys.sort
+        @whispers.keys
       end
 
       joins&.each { |topic| sync_whisper_topic(topic, generation) }
@@ -958,7 +964,7 @@ module Lunora
         # for the rest of the process's life. Shapes are not paced.
         shapes = @shapes.map { |id, entry| shape_resubscribe_frame(id, entry) }
         clear_resubscribes
-        @resubscribe_queue = @subscriptions.keys
+        @resubscribe_queue = @subscriptions.keys.to_h { |id| [id, true] }
         [@send, @attach_generation, shapes]
       end
       return if sender.nil?
@@ -1315,7 +1321,7 @@ module Lunora
 
     # Forget the paced re-subscribe. Runs with the lock held.
     def clear_resubscribes
-      @resubscribe_queue = []
+      @resubscribe_queue = {}
       @resubscribe_slots.clear
       @paced_resends.clear
       @queued_replays.clear
@@ -1331,7 +1337,7 @@ module Lunora
     # clear them while the subscription waits its turn.
     def claim_resubscribe(now)
       while @resubscribe_slots.size < RESUBSCRIBE_CONCURRENCY && !@resubscribe_queue.empty?
-        id = @resubscribe_queue.shift
+        id, = @resubscribe_queue.shift
         entry = @subscriptions[id]
         # Unsubscribed while it waited its turn: nothing to re-send.
         next if entry.nil?
@@ -1499,7 +1505,7 @@ module Lunora
       end
       @unsent_replays.delete(id)
       @resubscribe_slots[id] = Lunora.monotonic_now + RESUBSCRIBE_ACK_TIMEOUT
-      @resubscribe_queue.unshift(id) if @subscriptions[id].equal?(entry)
+      @resubscribe_queue = { id => true }.merge(@resubscribe_queue) if @subscriptions[id].equal?(entry)
     end
 
     # ANY frame bearing a re-sent subscription's id proves the server has taken it
@@ -1534,7 +1540,7 @@ module Lunora
 
         # Except a slot held by a replay not yet on the socket, waiting its turn after its send raised or
         # queued behind an owed whisper leave: the frame answers the stream the replay never reached.
-        released = !@resubscribe_queue.include?(frame["id"]) && !@unsent_replays.include?(frame["id"]) &&
+        released = !@resubscribe_queue.key?(frame["id"]) && !@unsent_replays.include?(frame["id"]) &&
                    release_resubscribe_slot(frame["id"])
         sender = @send
         current = @attach_generation
@@ -2682,6 +2688,9 @@ module Lunora
         # A cached base belongs to the previous identity; a row change must not merge into it.
         entry[:state].server_base = nil
         entry[:holds_value] = false
+        # And what the subscriber displays is that identity's rows, so it is blanked until the new
+        # identity's snapshot arrives (still-pending optimistic layers fold onto nothing).
+        Optimistic.notify(entry[:state], Optimistic.fold(nil, entry[:state].layers), deferred)
       end
 
       @shapes.each_value do |shape|
