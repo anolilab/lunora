@@ -38,6 +38,7 @@ import { regionHintFromRequest } from "../../../shared/region-hint";
 import { RELAY_NAME_INFIX, relayName } from "../../../shared/relay-name";
 import { parseMinSeq, REPLICA_NAME_INFIX, replicaName } from "../../../shared/replica-name";
 import type { RestExposure } from "../../../shared/rest-surface";
+import { CREDENTIAL_HEADERS } from "../../../shared/rest-surface";
 import { withRunShard } from "../../../shared/run-shard";
 import type { TraceSamplingConfig } from "../../../shared/sampling";
 import { SAMPLE_ERRORS_HEADER } from "../../../shared/sampling";
@@ -2664,6 +2665,19 @@ const clientOrderHeadersOf = (request: Request): Record<string, string> => {
 };
 
 /**
+ * The platform's context minus the Cloudflare Access identity it carries, which `resolveIdentity` reads as a credential. The
+ * methods keep the real context as `this`, since a platform `waitUntil` refuses another receiver.
+ */
+const withoutAccess = (context: ExecutionContextLike): ExecutionContextLike => {
+    return {
+        cache: context.cache,
+        exports: context.exports,
+        passThroughOnException: context.passThroughOnException?.bind(context),
+        waitUntil: context.waitUntil?.bind(context),
+    };
+};
+
+/**
  * The request without its service-call token: a credential, so no route handler or app hook is handed it. `"consume"` moves
  * the body to the new request (the original is not read again); `"copy"` leaves the original readable, and a body already
  * read is not carried over.
@@ -2676,8 +2690,9 @@ const withoutCallToken = (request: Request, body: "consume" | "copy" = "consume"
     // A verified service request is the caller app's alone: its user's cookie or bearer, forwarded with it, must not let a
     // handler that hands this request to `serverQuery` resolve a user the context itself does not have.
     if (credentials === "drop") {
-        headers.delete("authorization");
-        headers.delete("cookie");
+        for (const name of CREDENTIAL_HEADERS) {
+            headers.delete(name);
+        }
     }
 
     let stripped: Request;
@@ -2693,7 +2708,7 @@ const withoutCallToken = (request: Request, body: "consume" | "copy" = "consume"
     const context = executionContextByRequest.get(request);
 
     if (context !== undefined) {
-        executionContextByRequest.set(stripped, context);
+        executionContextByRequest.set(stripped, credentials === "drop" ? withoutAccess(context) : context);
     }
 
     return stripped;

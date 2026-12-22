@@ -599,6 +599,47 @@ describe("incoming service calls", () => {
             expect(decodeCallerHeader(result.shardHeaders?.get(CALLER_HEADER))?.app).toBe("dashboard");
         });
 
+        it("hands the identity resolver neither a credential nor the platform's Access identity when its handler passes the request to serverQuery", async () => {
+            expect.assertions(3);
+
+            const resolved: { access: unknown; cookie: string | null }[] = [];
+            const shard = createShardSpy();
+            const worker: ReturnType<typeof createWorker> = createWorker({
+                httpRouter: {
+                    fetch: async (request: Request, env?: unknown) => {
+                        // The route reads no user itself; passing the request on is what could resolve one.
+                        await worker.serverQuery(request, env, { __lunoraRef: "app:read" }, {}).catch(() => undefined);
+
+                        return new Response("ok");
+                    },
+                },
+                incomingCalls: { accept: ["dashboard"], app: "billing" },
+                resolveIdentity: (request: Request, _env: unknown, context?: { access?: unknown }) => {
+                    resolved.push({ access: context?.access, cookie: request.headers.get("cookie") });
+
+                    return { userId: "resolved-user" };
+                },
+                shardDO: shard.namespace,
+            });
+            const request = new Request("https://billing.example/hook", {
+                headers: { cookie: "session=victim", origin: "https://billing.example", [CALL_TOKEN_HEADER]: await tokenFor({ pth: "/hook" }) },
+                method: "POST",
+            });
+            const platform = {
+                access: {
+                    getIdentity: () => {
+                        return { sub: "access-user" };
+                    },
+                },
+                waitUntil: () => undefined,
+            };
+            const response = await worker.fetch(request, environment(), platform);
+
+            expect(response.status).toBe(200);
+            expect(resolved.length).toBeGreaterThan(0);
+            expect(resolved.every((entry) => entry.cookie === null && entry.access === undefined)).toBe(true);
+        });
+
         it("refuses a token that does not verify before any handler runs, even with a cookie that would have signed the user in", async () => {
             expect.assertions(3);
 
