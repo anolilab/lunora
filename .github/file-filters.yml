@@ -202,9 +202,10 @@ benchmarks:
     - "package.json"
     - "vis.config.ts"
     - ".github/workflows/codspeed.yml"
-    # The config every bench runs under, and the virtual-latency clock several benches import.
+    # The config every bench runs under, and the helpers several benches import.
     - "tools/get-bench-config.ts"
     - "tools/bench-latency.ts"
+    - "tools/bench-batch.ts"
 
 # The registry-item suite (`packages/cli/__tests__/commands/registry-items.test.ts`),
 # which scaffolds every shipped item into a throwaway project and runs the real
