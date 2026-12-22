@@ -912,7 +912,7 @@ module Lunora
         @next_shape_id += 1
         id = "shape_#{@next_shape_id}"
         @shapes[id] = { args: args, checkpoint: nil, epoch: nil, name: name, on_error: on_error, on_rows: on_rows,
-                        order: [], rows: {} }
+                        rows: {} }
         Lunora.build_shape_subscribe_frame(id, name, args)
       end
 
@@ -2567,10 +2567,7 @@ module Lunora
         # renders for the life of the client. Nothing else on the wire says so —
         # a retention re-seed keeps the epoch, and most pokes carry no
         # +baseCheckpoint+ either.
-        if buffer[:resets].include?(shape_id)
-          shape[:rows].clear
-          shape[:order].clear
-        end
+        shape[:rows].clear if buffer[:resets].include?(shape_id)
 
         decoded.each { |operation| apply_row_op(shape, operation) }
         shape[:checkpoint] = frame["checkpoint"] if frame["checkpoint"].is_a?(Integer)
@@ -2598,7 +2595,6 @@ module Lunora
       return false unless epoch_forked || base_diverged
 
       shape[:rows].clear
-      shape[:order].clear
       shape[:checkpoint] = nil
       shape[:epoch] = nil
       emit_shape_rows(shape, deferred)
@@ -2618,7 +2614,9 @@ module Lunora
       handler = shape[:on_rows]
       return if handler.nil?
 
-      rows = shape[:order].map { |key| shape[:rows][key] }
+      # A Hash iterates in insertion order and keeps a re-upserted key where it was, which is the
+      # view's order; a parallel key array would make every delete a linear scan.
+      rows = shape[:rows].values
       deferred << -> { handler.call(rows) }
     end
 
@@ -2638,14 +2636,13 @@ module Lunora
       key = operation["key"]
 
       if operation["op"] == "delete"
-        shape[:order].delete(key) if shape[:rows].delete(key)
+        shape[:rows].delete(key)
         return
       end
 
       # A value-less upsert is membership-only; it must not blank an existing row.
       return if operation["value"].nil?
 
-      shape[:order] << key unless shape[:rows].key?(key)
       shape[:rows][key] = operation["value"]
     end
 
@@ -2671,7 +2668,6 @@ module Lunora
 
       @shapes.each_value do |shape|
         shape[:rows].clear
-        shape[:order].clear
         shape[:checkpoint] = nil
         shape[:epoch] = nil
         emit_shape_rows(shape, deferred)
