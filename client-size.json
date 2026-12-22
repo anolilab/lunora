@@ -1,30 +1,30 @@
 {
-    "allowanceBytes": 6200,
+    "allowanceBytes": 1024,
     "apps": {
         "angular": {
-            "brotliBytes": 42474,
-            "gzipBytes": 49652,
-            "rawBytes": 171176
+            "brotliBytes": 46859,
+            "gzipBytes": 55008,
+            "rawBytes": 188534
         },
         "react": {
-            "brotliBytes": 53712,
-            "gzipBytes": 62399,
-            "rawBytes": 214219
+            "brotliBytes": 58719,
+            "gzipBytes": 68580,
+            "rawBytes": 233983
         },
         "solid": {
-            "brotliBytes": 42699,
-            "gzipBytes": 49913,
-            "rawBytes": 171759
+            "brotliBytes": 47327,
+            "gzipBytes": 55611,
+            "rawBytes": 190032
         },
         "svelte": {
-            "brotliBytes": 42477,
-            "gzipBytes": 49641,
-            "rawBytes": 171064
+            "brotliBytes": 47162,
+            "gzipBytes": 55357,
+            "rawBytes": 189338
         },
         "vue": {
-            "brotliBytes": 42344,
-            "gzipBytes": 49440,
-            "rawBytes": 170681
+            "brotliBytes": 47015,
+            "gzipBytes": 55166,
+            "rawBytes": 188961
         }
     }
 }
