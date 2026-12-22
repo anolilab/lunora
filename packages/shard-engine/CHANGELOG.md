@@ -1,3 +1,7 @@
+## @lunora/shard-engine [1.0.0-alpha.249](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.248...@lunora/shard-engine@1.0.0-alpha.249) (2026-12-22)
+
+- perf(shard-engine,react): load _count concurrently, keep moved rows in hooks (#2104)
+
 ## @lunora/shard-engine [1.0.0-alpha.248](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.247...@lunora/shard-engine@1.0.0-alpha.248) (2026-12-22)
 
 - release every package

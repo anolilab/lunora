@@ -1,3 +1,7 @@
+## @lunora/do [1.0.0-alpha.342](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.341...@lunora/do@1.0.0-alpha.342) (2026-12-22)
+
+- perf(shard-engine,react): load _count concurrently, keep moved rows in hooks (#2104)
+
 ## @lunora/do [1.0.0-alpha.341](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.340...@lunora/do@1.0.0-alpha.341) (2026-12-22)
 
 - release every package
