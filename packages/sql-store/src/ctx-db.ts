@@ -163,6 +163,7 @@ import {
     queryAll,
     queryBatch,
     queryRun,
+    retryCatalogRace,
     runInOrder,
     serializeColumnValue,
     serializeDocumentColumn,
@@ -2135,16 +2136,18 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             const ddl = options.exec;
 
             await runSqlGlobalTableMigrationsOnce(provisionScope, ddl, schema, dialect, database);
-            await runSqlAggregateMigrations(ddl, schema, dialect, database);
-            await runSqlRankMigrations(ddl, schema, dialect, database);
-            // The search companions record their backfill progress, so the state
-            // table has to exist before the first page runs.
-            await migrateSearchState(ddl, dialect);
-            await runSqlSearchMigrations(exec, schema, dialect, database);
+            await retryCatalogRace(dialect, async () => {
+                await runSqlAggregateMigrations(ddl, schema, dialect, database);
+                await runSqlRankMigrations(ddl, schema, dialect, database);
+                // The search companions record their backfill progress, so the state
+                // table has to exist before the first page runs.
+                await migrateSearchState(ddl, dialect);
+                await runSqlSearchMigrations(exec, schema, dialect, database);
 
-            if (cdcEnabled) {
-                await runSqlCdcMigration(ddl, dialect);
-            }
+                if (cdcEnabled) {
+                    await runSqlCdcMigration(ddl, dialect);
+                }
+            });
         })().catch((error: unknown) => {
             // Don't cache a rejection — a transient DDL failure (e.g. a dropped
             // connection) would otherwise poison every later call on this

@@ -4,6 +4,89 @@ import { lazyValue } from "../../../shared/lazy-value";
 import toMysqlParams from "./mysql-params";
 import type { HyperdriveConnection, HyperdriveLike, Mysql2Like, NodePgLike, PostgresJsLike, SqlClient } from "./types";
 
+/** Which generation of prepared plans a client's statements belong to; shared by the client and its transactions. */
+interface PlanGeneration {
+    current: () => number;
+    /** Leave `generation` behind. Queries that failed together on it move on by one generation, not one each. */
+    retire: (generation: number) => void;
+}
+
+const createPlanGeneration = (): PlanGeneration => {
+    let current = 0;
+
+    return {
+        current: () => current,
+        retire: (generation) => {
+            current = Math.max(current, generation + 1);
+        },
+    };
+};
+
+/**
+ * Postgres' refusal to run a prepared statement whose result columns changed since it was planned. The routine name is
+ * checked first: the message is translated by the server's `lc_messages`.
+ */
+const isStalePlan = (error: unknown): boolean => {
+    const { code, message, routine } = error as { code?: unknown; message?: unknown; routine?: unknown };
+
+    return code === "0A000" && (routine === "RevalidateCachedQuery" || (typeof message === "string" && message.includes("cached plan must not change")));
+};
+
+/**
+ * The client behind {@link fromPostgresJs}, over a shared {@link PlanGeneration}. postgres.js names a prepared statement by its text and
+ * re-plans one Postgres calls stale only when a column TYPE changed, so a renamed column under an unchanged `SELECT *`
+ * fails on that connection for as long as it lives. A comment that changes with the generation makes it a new
+ * statement. Nothing ran when the refusal arrives, so running a write again is safe; inside a transaction the refusal has
+ * aborted it, so the caller sees the error once and its next attempt plans afresh.
+ */
+const wrapPostgresJs = (load: () => Promise<PostgresJsLike> | PostgresJsLike, plans: PlanGeneration, inTransaction: boolean): SqlClient => {
+    const client = lazyValue(load);
+    const send = async (text: string, params: ReadonlyArray<unknown>): Promise<unknown> => {
+        const driver = await client();
+        const generation = plans.current();
+
+        return await driver.unsafe(generation === 0 ? text : `${text} /* plan ${String(generation)} */`, params, { prepare: true });
+    };
+
+    return {
+        dbSystem: "postgresql",
+        query: async <Row = Record<string, unknown>>(text: string, params: ReadonlyArray<unknown> = []): Promise<Row[]> => {
+            const generation = plans.current();
+
+            try {
+                return (await send(text, params)) as Row[];
+            } catch (error) {
+                if (!isStalePlan(error)) {
+                    throw error;
+                }
+
+                plans.retire(generation);
+
+                if (inTransaction) {
+                    throw error;
+                }
+
+                return (await send(text, params)) as Row[];
+            }
+        },
+        // Always present: whether the driver has `begin` is only known once it is loaded. The store treats a present
+        // `transaction` as atomic, so a driver without `begin` fails loudly instead of committing statement by statement.
+        transaction: async <T>(work: (tx: SqlClient) => Promise<T>): Promise<T> => {
+            const { begin } = await client();
+
+            if (begin === undefined) {
+                throw new LunoraError(
+                    "GLOBAL_TRANSACTION_UNSUPPORTED",
+                    "@lunora/hyperdrive: the postgres.js client has no `begin()`, so a .global() write cannot commit its row and companions together. Pass a postgres.js client that has `begin()`.",
+                );
+            }
+
+            // `begin` hands back what `work` resolved to.
+            return (await begin(async (tx) => await work(wrapPostgresJs(() => tx, plans, true)))) as T;
+        },
+    };
+};
+
 /**
  * Surface a Cloudflare Hyperdrive binding as a connection ready to feed a
  * user-supplied SQL driver.
@@ -83,36 +166,7 @@ export const createHyperdrive = (binding: HyperdriveLike): { config: HyperdriveC
  * wins. Prepared reads are cacheable by Hyperdrive, so a `.global()` store's
  * config must have caching disabled (see `@lunora/hyperdrive/global`).
  */
-export const fromPostgresJs = (load: () => Promise<PostgresJsLike> | PostgresJsLike): SqlClient => {
-    const client = lazyValue(load);
-
-    const wrapped: SqlClient = {
-        dbSystem: "postgresql",
-        query: async <Row = Record<string, unknown>>(text: string, params: ReadonlyArray<unknown> = []): Promise<Row[]> => {
-            const driver = await client();
-            const rows = await driver.unsafe(text, params, { prepare: true });
-
-            return rows as Row[];
-        },
-        // Always present: whether the driver has `begin` is only known once it is loaded. The store treats a present
-        // `transaction` as atomic, so a driver without `begin` fails loudly instead of committing statement by statement.
-        transaction: async <T>(work: (tx: SqlClient) => Promise<T>): Promise<T> => {
-            const { begin } = await client();
-
-            if (begin === undefined) {
-                throw new LunoraError(
-                    "GLOBAL_TRANSACTION_UNSUPPORTED",
-                    "@lunora/hyperdrive: the postgres.js client has no `begin()`, so a .global() write cannot commit its row and companions together. Pass a postgres.js client that has `begin()`.",
-                );
-            }
-
-            // `begin` hands back what `work` resolved to.
-            return (await begin(async (tx) => await work(fromPostgresJs(() => tx)))) as T;
-        },
-    };
-
-    return wrapped;
-};
+export const fromPostgresJs = (load: () => Promise<PostgresJsLike> | PostgresJsLike): SqlClient => wrapPostgresJs(load, createPlanGeneration(), false);
 
 /**
  * Wrap a `pg` (node-postgres) `Client` or `Pool`, built by `load` on the first

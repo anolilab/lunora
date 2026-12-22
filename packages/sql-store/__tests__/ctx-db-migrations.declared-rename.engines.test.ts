@@ -341,6 +341,33 @@ const longNamed = {
     },
 } as unknown as SchemaLike;
 
+describe.each([["postgres"], ["mysql"]] as const)("a declared column rename racing another isolate on %s", (engine) => {
+    it("reads a rename that lands between its two probes as done, not as a table holding both columns", async () => {
+        expect.assertions(3);
+
+        const { dialect, exec, find, statements } = catalog(engine, { notes: { columns: ["body"], indexes: [] } });
+        let raced = false;
+        const racing: SqlCtxExec = {
+            ...exec,
+            all: async (query, parameters) => {
+                const rows = await exec.all(query, parameters);
+
+                // The first column probe is the one that finds the old name; the other isolate renames right after it.
+                const due = !raced && /[`"]t[`"]\.[`"]body[`"]/u.test(query);
+
+                raced ||= due;
+                (find("notes") as FakeTable).columns = raced ? ["text"] : ["body"];
+
+                return rows;
+            },
+        };
+
+        await expect(applyGlobalRenames(racing, columnRenamedFrom("text", "body"), dialect)).resolves.toBeUndefined();
+        expect(raced).toBe(true);
+        expect(statements).toHaveLength(0);
+    });
+});
+
 describe("a declared table rename whose index names are longer than Postgres keeps", () => {
     it("finds the old index under the name the catalog truncated it to, and renames it", async () => {
         expect.assertions(2);

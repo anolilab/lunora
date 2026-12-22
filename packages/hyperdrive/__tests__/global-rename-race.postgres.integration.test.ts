@@ -1,11 +1,8 @@
 import type { SqlExec } from "@lunora/sql-store";
 import { runSqlGlobalTableMigrations } from "@lunora/sql-store";
-import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { fromPostgresJs } from "../src/create-hyperdrive";
-import { postgresDialect } from "../src/global-dialect";
-import { buildPgExec } from "../src/global-exec";
+import { POSTGRES_URL, provisionPostgres } from "./_helpers/postgres-url";
 import type { Provisioned } from "./_helpers/rename-race";
 import {
     carriesRowsOver,
@@ -23,49 +20,9 @@ import {
 } from "./_helpers/rename-race";
 
 /**
- * The same race cases on a Postgres server named by `LUNORA_POSTGRES_URL` (a `postgres://` URL that carries the server's
- * credentials), plus the lock only a second connection can show. Skipped without it, so it is not one of the MySQL job's suites.
+ * The same race cases on a Postgres server named by `LUNORA_POSTGRES_URL`, plus the lock only a second connection can show.
+ * Skipped without it, so it is not one of the MySQL job's suites; the `test-postgres` job runs it.
  */
-const POSTGRES_URL = process.env["LUNORA_POSTGRES_URL"] ?? "";
-
-/** A database of its own on the server, so the case's tables never meet another suite's. */
-const provisionPostgres = async (): Promise<Provisioned> => {
-    if (POSTGRES_URL === "") {
-        return "LUNORA_POSTGRES_URL is not set";
-    }
-
-    const url = new URL(POSTGRES_URL);
-    const database = `lunora_race_${String(process.pid)}_${Date.now().toString(36)}`;
-    const admin = postgres(url.href, { fetch_types: false, max: 1 });
-
-    await admin.unsafe(`CREATE DATABASE "${database}"`);
-
-    url.pathname = `/${database}`;
-
-    const client = postgres(url.href, { fetch_types: false, max: 4 });
-
-    return {
-        close: async () => {
-            await client.end();
-            await admin.unsafe(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`);
-            await admin.end();
-        },
-        contend: async () => {
-            try {
-                await client.begin(async (other) => other.unsafe(`LOCK TABLE "memos" IN ROW EXCLUSIVE MODE NOWAIT`));
-            } catch (error) {
-                return (error as { code?: string }).code;
-            }
-
-            return undefined;
-        },
-        dialect: postgresDialect,
-        exec: buildPgExec(fromPostgresJs(() => client as never)),
-        query: async (statement) => [...(await client.unsafe(statement))] as Record<string, unknown>[],
-        quote: (identifier) => `"${identifier}"`,
-    };
-};
-
 describe.skipIf(POSTGRES_URL === "")("a declared table rename racing the other release — Postgres (LUNORA_POSTGRES_URL)", () => {
     let held: Provisioned | undefined;
 

@@ -28,7 +28,7 @@ import { probeColumns } from "./column-provisioning";
 import { globalTableIndexSpecs, INDEX_LEDGER_TABLE } from "./ctx-db-migrations";
 import type { SqlDialect } from "./dialect-types";
 import type { SqlCtxExec } from "./sql-exec";
-import { indexState, queryAll, queryBatch, queryRun } from "./sql-exec";
+import { dropIndexIfExists, indexState, isOneIndexName, queryAll, queryBatch, queryRun } from "./sql-exec";
 
 type TableDefinition = SchemaLike["tables"][string];
 
@@ -275,6 +275,21 @@ const dropStrandedIndexes = async (exec: SqlCtxExec, dialect: SqlDialect, source
     }
 };
 
+/** Move one Postgres or MySQL index of `tableName` to a new name. */
+const renameIndex = async (exec: SqlCtxExec, dialect: SqlDialect, tableName: string, oldName: string, newName: string): Promise<void> => {
+    if (dialect.name === "postgres") {
+        await queryRun(exec, dialect, sql`ALTER INDEX IF EXISTS ${sql.identifier(oldName)} RENAME TO ${sql.identifier(newName)}`);
+
+        return;
+    }
+
+    try {
+        await queryRun(exec, dialect, sql`ALTER TABLE ${sql.identifier(tableName)} RENAME INDEX ${sql.identifier(oldName)} TO ${sql.identifier(newName)}`);
+    } catch {
+        // MySQL before 8.0 has no `RENAME INDEX`; the provisioner creates the missing one.
+    }
+};
+
 /**
  * Carry a renamed Postgres or MySQL table's indexes to their new names. Idempotent, so it runs on every pass that finds the
  * table under its new name, not only in the one that renamed it: a pass that died between the `ALTER TABLE` and these
@@ -292,20 +307,48 @@ const renameIndexes = async (exec: SqlCtxExec, dialect: SqlDialect, source: stri
             continue;
         }
 
-        if (dialect.name === "postgres") {
+        // eslint-disable-next-line no-await-in-loop -- DDL runs sequentially on the single shared connection.
+        await renameIndex(exec, dialect, tableName, oldName, spec.name);
+    }
+};
+
+/**
+ * Carry the index a `.unique()` column synthesizes to the column's new name, on Postgres and MySQL (SQLite's index ledger
+ * sweeps the old one). Its name embeds the column, and an index left under the old name still holds that name: a later
+ * column declared under it would find "its" index present and be left without a constraint. Runs on every pass that has the
+ * hint, so a database renamed before this existed, which holds the index under both names, is cleaned up too.
+ */
+const renameUniqueIndex = async (
+    exec: SqlCtxExec,
+    dialect: SqlDialect,
+    tableName: string,
+    column: string,
+    source: string,
+    definition: TableDefinition,
+): Promise<void> => {
+    const newName = `${tableName}_unique_${column}`;
+    // A declared index may be called `unique_<old column>`, and then the name is its own.
+    const declared = new Set(definition.indexes.map((index) => `${tableName}_${index.name}`));
+    const oldNames = [tableName, definition.renamedFromTable]
+        .filter((name) => name !== undefined)
+        .map((name) => `${name}_unique_${source}`)
+        .filter((name) => !declared.has(name));
+
+    for (const oldName of oldNames) {
+        // eslint-disable-next-line no-await-in-loop -- DDL runs sequentially on the single shared connection.
+        if ((await indexState(exec, dialect, tableName, oldName)) === "absent" || (await isOneIndexName(exec, dialect, tableName, oldName, newName))) {
+            continue;
+        }
+
+        // eslint-disable-next-line no-await-in-loop -- DDL runs sequentially on the single shared connection.
+        const state = await indexState(exec, dialect, tableName, newName);
+
+        if (state === "absent") {
             // eslint-disable-next-line no-await-in-loop -- DDL runs sequentially on the single shared connection.
-            await queryRun(exec, dialect, sql`ALTER INDEX IF EXISTS ${sql.identifier(oldName)} RENAME TO ${sql.identifier(spec.name)}`);
-        } else {
-            try {
-                // eslint-disable-next-line no-await-in-loop -- DDL runs sequentially on the single shared connection.
-                await queryRun(
-                    exec,
-                    dialect,
-                    sql`ALTER TABLE ${sql.identifier(tableName)} RENAME INDEX ${sql.identifier(oldName)} TO ${sql.identifier(spec.name)}`,
-                );
-            } catch {
-                // MySQL before 8.0 has no `RENAME INDEX`; the provisioner creates the missing one.
-            }
+            await renameIndex(exec, dialect, tableName, oldName, newName);
+        } else if (state === "valid") {
+            // eslint-disable-next-line no-await-in-loop -- DDL runs sequentially on the single shared connection.
+            await dropIndexIfExists(exec, dialect, tableName, oldName);
         }
     }
 };
@@ -612,6 +655,11 @@ const renameColumn = async (
     }
 
     if (await probeColumns(exec, dialect, tableName, [column])) {
+        // The two probes are two reads: another isolate's rename landing between them shows both names of what is one column.
+        if (!(await probeColumns(exec, dialect, tableName, [source]))) {
+            return;
+        }
+
         refuse(
             `column "${tableName}.${column}" is declared .renamedFrom("${source}"), but the table holds both "${source}" and "${column}" — renaming would overwrite "${column}". Copy or drop one of them first.`,
         );
@@ -655,6 +703,11 @@ const applyGlobalRenames = async (exec: SqlCtxExec, schema: SchemaLike, dialect:
         for (const [column, source] of columns) {
             // eslint-disable-next-line no-await-in-loop -- DDL runs sequentially on the single shared connection.
             await renameColumn(exec, dialect, tableName, column, source, definition.renamedFromTable);
+
+            if (dialect.name !== "sqlite") {
+                // eslint-disable-next-line no-await-in-loop -- DDL runs sequentially on the single shared connection.
+                await renameUniqueIndex(exec, dialect, tableName, column, source, definition);
+            }
         }
     }
 };

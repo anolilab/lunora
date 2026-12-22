@@ -719,6 +719,27 @@ with itself.
 **Migration:** none, unless you relied on the refusal to find a stray empty table; it is now dropped. See
 [Renaming a table or a column](/docs/concepts/migrations#renaming-a-table-or-a-column).
 
+### `@lunora/server`: a column rename beside a `.source()` or a standalone vector index is refused
+
+`defineSchema` accepted `.renamedFrom()` on a column of a table with a `.source()`, and of a table a standalone
+`defineVectorIndex` reads. Both read or write columns by a name no declaration shows, so the rename left the source
+filling the old name, or `select()` embedding a missing one. Any column rename on such a table now fails when the schema loads, as
+it did for a column a search, aggregate, rank, geo or inline vector index is built on.
+
+**Migration:** remove the `.renamedFrom()` if every database and shard has already moved. Otherwise rename in two
+releases: add the new column, copy the data with `defineMigration`, then drop the old one.
+
+### `@lunora/sql-store`: a renamed `.unique()` column takes its index along
+
+On Postgres and MySQL the unique index of a `.global()` column renamed with `.renamedFrom()` stayed under the old column's
+name beside a second one under the new name. A new `.unique()` column that later took the old name found that index
+present and was left without a constraint. The index now moves with the column, and a pass that still has the hint
+drops the one an earlier release left behind. Isolates that start together on a new release no longer refuse each
+other's rename.
+
+**Migration:** if you renamed a `.unique()` column of a Hyperdrive table and already deleted the hint, drop the leftover
+`<table>_unique_<old column>` index by hand before you reuse that name. If you have already reused it, check that column for duplicates.
+
 ### `@lunora/replica`: the mirror schema is version 5
 
 Owner records, the registry of table definitions and the mirror's own lookups now use a table name folded to ASCII
