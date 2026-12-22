@@ -686,7 +686,7 @@ interface ShardTrafficFanOutResult {
 const DEFAULT_CONCURRENCY = 16;
 const DEFAULT_TIMEOUT_MS = 5000;
 
-/** Admin RPCs wrap their payload in `{ result }`; peel it so callers see the runner's value. */
+/** A shard answers in a `{ result }` envelope, except for `__lunora_relation__:*` reads, which come back bare. */
 const unwrapResult = (value: unknown): unknown => (value !== null && typeof value === "object" && "result" in value ? value.result : value);
 
 /** Numeric counts + status read defensively off a `MigrationRunResult`-shaped payload. */
@@ -1686,11 +1686,9 @@ interface RankMergeResult {
  * size. Non-`{before,total}` / failed payloads contribute nothing (a failed
  * shard already surfaced through `errors[]`).
  *
- * NOTE: this reads `before`/`total` off the RAW per-shard value — the generic
- * `fanOut` contract, where shards return bare query results. The admin
- * `__lunora_admin__:rankBefore` op wraps its payload in `{result}`, so
- * `orchestrateRank`/`rollUpRank` (not this) is the path for that op; it
- * `unwrapResult`s first. Don't point a `{kind:"rank"}` `fanOut` at the admin op.
+ * This merges an app query that returns `{ before, total }`. The admin
+ * `__lunora_admin__:rankBefore` op goes through `orchestrateRank` instead,
+ * which also reports each shard's outcome.
  */
 const mergeRank = (values: ReadonlyArray<unknown>): RankMergeResult => {
     let before = 0;
@@ -1967,7 +1965,7 @@ const createQueryCoordinator = (options: QueryCoordinatorOptions): QueryCoordina
 
             for (const result of results) {
                 if (result.kind === "ok") {
-                    okValues.push(result.value);
+                    okValues.push(unwrapResult(result.value));
                 } else {
                     errors.push({ code: result.code, message: result.message, shardKey: result.shardKey, timedOut: result.timedOut });
                 }
