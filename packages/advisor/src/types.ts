@@ -16,6 +16,7 @@ import type { AdvisorCountRead } from "./counts";
 import type { AdvisorCron } from "./crons";
 import type { AdvisorExportSink } from "./export-sinks";
 import type { AdvisorFailOpenGuard } from "./fail-open-guards";
+import type { AdvisorFindRead } from "./find-reads";
 import type { AdvisorFlagRead } from "./flag-reads";
 import type { AdvisorFlagSecurityDefault } from "./flag-security-defaults";
 import type { AdvisorGeoIndexUsage } from "./geo-index-usages";
@@ -327,6 +328,13 @@ export interface LintContext {
      */
     failOpenGuards?: ReadonlyArray<AdvisorFailOpenGuard>;
 
+    /**
+     * `findMany` / `findFirst` / `findFirstOrThrow` / `findUnique` reads and the facade's `exists` /
+     * `upsert` lookups — the `duplicate_index` input for reads that name no index. Supplied by the codegen feeder; absent
+     * means unknown, so `duplicate_index` reports no prefix index without it.
+     */
+    findReads?: ReadonlyArray<AdvisorFindRead>;
+
     /* eslint-disable no-secrets/no-secrets -- the referenced lint rule id in the doc comment, not a credential */
 
     /**
@@ -602,8 +610,8 @@ export interface LintContext {
      * Query reads discovered in function bodies (the `filter_without_index`
      * input). Supplied by the codegen feeder; absent for runtime callers, where
      * the query-shaped lints simply find nothing. Absent is not the same as empty
-     * for `duplicate_index`: no reads at all means every prefix index is unread,
-     * while absent reads rule nothing out.
+     * for `duplicate_index`: empty `queries` (with `findReads`) means no read takes
+     * a prefix index in order, while absent reads rule nothing out.
      */
     queries?: ReadonlyArray<AdvisorQueryRead>;
 

@@ -24,6 +24,7 @@ import discoverContainerOverrides from "./discover/container-overrides";
 import discoverCountReads from "./discover/count-reads";
 import discoverExportSinks from "./discover/export-sinks";
 import discoverFailOpenGuards from "./discover/fail-open-guards";
+import discoverFindReads from "./discover/find-reads";
 import discoverFlagReads from "./discover/flag-reads";
 import discoverFlagSecurityDefaults from "./discover/flag-security-defaults";
 import discoverGeoIndexUsages from "./discover/geo-index-usages";
@@ -119,6 +120,7 @@ export const advisorEvidenceOf = (project: Project, lunoraDirectory: string, inp
         exportSinks: discoverExportSinks(project, lunoraDirectory),
         staleMigrationImports: discoverStaleMigrationImports(project, lunoraDirectory),
         failOpenGuards: discoverFailOpenGuards(project, lunoraDirectory),
+        findReads: discoverFindReads(project, lunoraDirectory),
         flagReads: discoverFlagReads(project, lunoraDirectory),
         flagSecurityDefaults: discoverFlagSecurityDefaults(project, lunoraDirectory),
         geoIndexUsages: discoverGeoIndexUsages(project, lunoraDirectory),

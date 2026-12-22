@@ -281,6 +281,18 @@ interface AdvisorFailOpenGuard {
 }
 ```
 
+### `AdvisorFindRead` (interface)
+
+```ts
+interface AdvisorFindRead {
+    creationOrdered?: boolean;
+    file: string;
+    line: number;
+    pinned?: ReadonlyArray<string>;
+    table: string;
+}
+```
+
 ### `AdvisorFlagRead` (interface)
 
 ```ts
@@ -1212,6 +1224,7 @@ interface LintContext {
     cronTargets?: ReadonlyArray<string>;
     exportSinks?: ReadonlyArray<AdvisorExportSink>;
     failOpenGuards?: ReadonlyArray<AdvisorFailOpenGuard>;
+    findReads?: ReadonlyArray<AdvisorFindRead>;
     flagReads?: ReadonlyArray<AdvisorFlagRead>;
     flagSecurityDefaults?: ReadonlyArray<AdvisorFlagSecurityDefault>;
     geoIndexUsages?: ReadonlyArray<AdvisorGeoIndexUsage>;
