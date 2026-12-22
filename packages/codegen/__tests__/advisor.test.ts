@@ -62,6 +62,24 @@ describe("lintSchema (codegen → advisor)", () => {
         expect(lintSchema({ schema: irFrom(INDEXED) })).toHaveLength(0);
     });
 
+    it("treats omitted reads as unknown, so a prefix index that may be read in order is kept", () => {
+        expect.assertions(2);
+
+        const schema = irFrom(`
+            import { defineSchema, defineTable, v } from "@lunora/server";
+
+            export const schema = defineSchema({
+                feedback: defineTable({ status: v.string(), upvoteCount: v.number() })
+                    .index("by_status", ["status"])
+                    .index("by_status_upvotes", ["status", "upvoteCount"]),
+            });
+        `);
+        const names = (queries?: QueryReadIR[]) => lintSchema({ queries, schema }).map((finding) => finding.name);
+
+        expect(names()).not.toContain("duplicate_index");
+        expect(names([])).toContain("duplicate_index");
+    });
+
     /**
      * The `commitOrdered` flag has to survive the IR → advisor hop, or
      * `commit_ordered_hard_delete` silently never fires: an absent flag is read

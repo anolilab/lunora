@@ -106,9 +106,8 @@ export const saas = definePlugin("saas", {
             })
                 .shardBy("organizationId")
                 // One index, not two: `byOrgSlug`'s leading `organizationId`
-                // already serves the per-tenant list, so a separate `byOrg`
-                // would be a redundant prefix — `@lunora/advisor` reports it as
-                // `duplicate_index`.
+                // already serves the per-tenant list (ordered by slug), so a
+                // separate `byOrg` would only add a write to every insert.
                 //
                 // Unique per tenant rather than globally: two organisations may
                 // both have a `website` project, and the shard makes that safe.

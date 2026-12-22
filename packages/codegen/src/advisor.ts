@@ -319,7 +319,7 @@ const toAdvisorContext = (options: LintSchemaOptions): LintContext => {
         ...rest,
         argValidators: argumentValidators,
         mutators: mutators === undefined ? undefined : toAdvisorMutators(mutators),
-        queries: queries ?? [],
+        queries,
         schema: toAdvisorSchema(schema),
         shapes: shapes === undefined ? undefined : toAdvisorShapes(shapes),
         topics: topics === undefined ? undefined : toAdvisorTopics(topics),
@@ -338,7 +338,8 @@ const toAdvisorContext = (options: LintSchemaOptions): LintContext => {
  * + `ctx.workflows.get(...)` call sites feed the `workflow_unused` /
  * `workflow_unknown_target` / duplicate-step-name lints; non-deterministic
  * calls inside query/mutation handlers feed the `nondeterministic_query_mutation` lint
- * (all default empty for callers that don't analyze functions/containers/workflows).
+ * (all default empty for callers that don't analyze functions/containers/workflows,
+ * except `queries`, which stays absent so `duplicate_index` treats unknown reads as unknown).
  * The IR types are structurally identical to the advisor's evidence types so they
  * pass straight through without conversion. Returns the findings; surfacing them
  * (console, error overlay, studio Advisors table) is the caller's choice.

@@ -2,10 +2,10 @@ import type { AdvisorCallSiteScope } from "./call-site-scope";
 
 /**
  * One query read discovered in a function body — the input the
- * `filter_without_index` / `filter_on_primary_key` / `unbounded_collect` lints
- * consume. Produced by the codegen feeder (which parses `ctx.db.query("table")…`
- * chains from the AST); runtime callers don't supply it, so those lints simply
- * find nothing there.
+ * `filter_without_index` / `filter_on_primary_key` / `unbounded_collect` /
+ * `duplicate_index` lints consume. Produced by the codegen feeder (which parses
+ * `ctx.db.query("table")…` chains from the AST); runtime callers don't supply it,
+ * so those lints simply find nothing there.
  */
 export interface AdvisorQueryRead {
     /** Source file the read appears in (relative to the lunora dir, no extension). */

@@ -3,7 +3,7 @@ import { defineSchema, defineTable } from "@lunora/server";
 import { v } from "@lunora/values";
 import { describe, test } from "vitest";
 
-import type { Lint } from "../src";
+import type { AdvisorQueryRead, Lint } from "../src";
 import { ALL_LINTS, fromServerSchema, runAdvisor, STATIC_LINTS } from "../src";
 
 /*
@@ -27,7 +27,9 @@ import { ALL_LINTS, fromServerSchema, runAdvisor, STATIC_LINTS } from "../src";
  *
  * The context carries only `schema`: every evidence-fed lint (SSRF, auth, mail,
  * container, …) reads an optional field a codegen feeder supplies, so this
- * measures the schema-driven tier plus each other lint's early-out.
+ * measures the schema-driven tier plus each other lint's early-out. The one
+ * exception is the `duplicate_index` bench, which adds query reads: without them
+ * the lint skips the pass that indexes them by table.
  */
 
 // ---- Fixtures ------------------------------------------------------------
@@ -105,6 +107,25 @@ const buildRingSchema = (size: number) => {
 const small = { schema: buildSchema(5) };
 const medium = { schema: buildSchema(25) };
 const large = { schema: buildSchema(100) };
+
+/** `large` plus one ordered and one `.unique()` read per table, so `duplicate_index` also pays for indexing the reads. */
+const largeWithReads = {
+    ...large,
+    queries: large.schema.tables.flatMap((table): AdvisorQueryRead[] =>
+        ["take", "unique"].map((terminal) => {
+            return {
+                file: table.name,
+                hasFilter: false,
+                hasIndex: true,
+                index: { bounds: ["eq"], name: table.indexes[0]?.name },
+                line: 1,
+                scope: { kind: "export", name: "list" },
+                table: table.name,
+                terminal,
+            };
+        }),
+    ),
+};
 const ring = { schema: buildRingSchema(100) };
 
 /*
@@ -192,7 +213,7 @@ describe(`individual lints with super-linear shapes — ${sizeLabel(large)}`, ()
 
     test("duplicate_index (pairwise index compare)", async ({ bench }) => {
         await bench("duplicate_index (pairwise index compare)", () => {
-            duplicateIndexLint.run(large);
+            duplicateIndexLint.run(largeWithReads);
         }).run();
     });
 });
