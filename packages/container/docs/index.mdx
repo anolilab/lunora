@@ -85,6 +85,21 @@ export * from "../../lunora/_generated/containers";
 Durable Object binding, the SQLite migration, and `observability.enabled` (so
 container logs are captured).
 
+A later edit to `defineContainer` reaches the existing `containers[]` entry too:
+each declared setting that differs is rewritten, so change a value such as
+`maxInstances` or the image tag in the definition, not in `wrangler.jsonc`. Your
+own keys and comments in the entry are kept. Some changes only print a warning,
+and you make them in `wrangler.jsonc` by hand:
+
+- **a changed `schedulingPolicy`** needs a new container application, so the
+  whole entry is left as it is;
+- **a changed `name`** would also create a new application, so the old name
+  stays;
+- **a setting you removed from the definition** stays in the entry until you
+  delete it.
+
+Entries under `env.<name>.containers` are not rewritten; keep those in step by hand.
+
 ## Call a container from an action
 
 Container calls are external I/O, so (like `ctx.fetch` and `ctx.ai`)
