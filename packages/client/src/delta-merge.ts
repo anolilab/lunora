@@ -29,7 +29,7 @@
 import { decodeWire } from "@lunora/wire";
 
 import { ID_FIELD, insertionIndexFor, PAGE_FIELD, rowListOf } from "../../../shared/page-result";
-import shareStructure from "./structural-share";
+import decodeShared from "./structural-share";
 import type { ServerDataMessage } from "./types";
 
 /**
@@ -203,7 +203,7 @@ export const UNMERGEABLE_DELTA: unique symbol = Symbol("lunora.unmergeableDelta"
 export const resolveDataPayload = (message: ServerDataMessage, serverBase: unknown): unknown => {
     if ("data" in message && message.data !== undefined) {
         // Wire-decode the snapshot so a `bytes`/`bigint` column arrives as a real value.
-        return shareStructure(serverBase, decodeWire(message.data));
+        return decodeShared(serverBase, message.data);
     }
 
     const delta = decodeWire(message.delta);
