@@ -18,6 +18,12 @@
 /** Microtask turns each tick costs. Large enough that the continuation of a released call settles within its tick. */
 const TURNS_PER_TICK = 32;
 
+/**
+ * `run` only yields to microtasks, so work that waits on a real timer or I/O would never settle and would starve the
+ * event loop, the bench's own timeout included. Past this many ticks it fails instead; every bench stays far below.
+ */
+const MAX_TICKS = 1_000_000;
+
 interface LatencyClock {
     /** Resolves after `ticks` of virtual time, as a backend round trip would. Only advances inside `run`. */
     delay: (ticks: number) => Promise<void>;
@@ -42,12 +48,19 @@ const createLatencyClock = (): LatencyClock => {
                 }
             }),
         run: async (work) => {
+            const deadline = now + MAX_TICKS;
             let settled = false;
             const result = work().finally(() => {
                 settled = true;
             });
 
             while (!settled) {
+                if (now >= deadline) {
+                    throw new Error(
+                        `bench-latency: the work did not settle within ${String(MAX_TICKS)} ticks; it is waiting on something other than this clock`,
+                    );
+                }
+
                 for (let turn = 0; turn < TURNS_PER_TICK; turn += 1) {
                     // eslint-disable-next-line no-await-in-loop -- each turn is the unit of work a tick of latency costs
                     await undefined;
