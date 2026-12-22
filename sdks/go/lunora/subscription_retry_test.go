@@ -92,6 +92,8 @@ func hinted(t *testing.T, retry map[string]any, sent *[]map[string]any) *Client 
 }
 
 func TestSubscriptionRetryColdResubscribeAtTheHint(t *testing.T) {
+	covers("subscription_retry_hint_resubscribes_once")
+
 	retry := subscriptionRetryFixture(t)
 	delay := time.Duration(retry["retryAfterMs"].(float64)) * time.Millisecond
 
