@@ -27,7 +27,7 @@ import { foldIdentifier } from "../../../shared/sql-identifier";
 import type { ColumnMetaLike, SqlExec, TableDefinitionLike } from "./ctx-db";
 import { runDrizzle } from "./do-exec";
 import { renderSql } from "./drizzle";
-import { sqlComparableProjection } from "./sql-projection";
+import { decodeBigintSqlKey, mayHoldProjectedValue, sqlComparableProjection } from "./sql-projection";
 /** The stored JSON document column every DO table carries alongside `id` / `_creationTime`. */
 const DOC_COLUMN = "__doc__";
 
@@ -283,15 +283,22 @@ const qualifiedJsonPath = (table: string, field: string): string => documentPath
  * path. The declared kind is the only thing that can tell 1-the-boolean from
  * 1-the-number, so the reversal is driven off it.
  *
+ * A bigint is stored as its padded sort key, in an untyped column too, so a column
+ * that may hold one is decoded back to the bigint a document read returns.
+ *
  * `effectiveKind`, so `v.optional(v.boolean())` answers like `v.boolean()`.
  * @returns the value in its JS form
  */
 const decodeGroupKeyValue = (validator: KindedValidator | undefined, value: unknown): unknown => {
-    if (validator === undefined || (value !== 0 && value !== 1) || effectiveKind(validator) !== "boolean") {
+    if (validator === undefined) {
         return value;
     }
 
-    return value === 1;
+    if (typeof value === "string") {
+        return mayHoldProjectedValue(validator) ? (decodeBigintSqlKey(value) ?? value) : value;
+    }
+
+    return (value === 0 || value === 1) && effectiveKind(validator) === "boolean" ? value === 1 : value;
 };
 
 /**

@@ -725,6 +725,34 @@ describe("d1 ctx-db", () => {
             expect((page[2]!["_count"] as Record<string, number>)["reactions"]).toBe(0);
         });
 
+        it.each(["bigint", "union"])("_count matches children over a bigint reference stored in a %s column", async (kind) => {
+            expect.assertions(1);
+
+            const schema: SchemaLike = {
+                tables: {
+                    accounts: {
+                        indexes: [],
+                        relationMap: { orders: { field: "accountNo", kind: "many", references: "externalId", table: "orders" } },
+                        shape: { externalId: col(kind) },
+                    },
+                    orders: { indexes: [], shape: { accountNo: col(kind) } },
+                },
+            };
+
+            harness.ddl(`CREATE TABLE "accounts" ("id" TEXT PRIMARY KEY, "_creationTime" INTEGER NOT NULL, "_version" INTEGER, "externalId" TEXT)`);
+            harness.ddl(`CREATE TABLE "orders" ("id" TEXT PRIMARY KEY, "_creationTime" INTEGER NOT NULL, "_version" INTEGER, "accountNo" TEXT)`);
+
+            const writer = createD1ContextDatabase({ clock: () => FIXED_CLOCK, exec: harness.exec, schema });
+
+            await writer.insert("accounts", { externalId: 10n });
+            await writer.insert("orders", { accountNo: 10n });
+            await writer.insert("orders", { accountNo: 10n });
+
+            const { page } = await writer.findMany("accounts", { with: { _count: { orders: true } } });
+
+            expect(page[0]!["_count"]).toStrictEqual({ orders: 2 });
+        });
+
         it("_count resolves a relation predicate in the child policy under that relation's own policy", async () => {
             expect.assertions(1);
 

@@ -4834,13 +4834,13 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
                 groupQuery = sql`${groupQuery} GROUP BY ${fieldRef}`;
 
                 const groupRows = await queryAll(exec, dialect, groupQuery);
+                const foreignKey = childDefinition.shape[whereField];
+                const foreignKeyKind = foreignKey && effectiveColumnKind(foreignKey);
                 const result = new Map<unknown, number>();
 
                 for (const row of groupRows) {
-                    // JS SameValueZero Map lookup: safe for string ids; numeric FK
-                    // values must arrive from SQL as the same JS type as parent[parentField]
-                    // (the SQL→JS key-equality invariant introduced by the grouped path).
-                    result.set(row["__fk__"], Number(row["count"] ?? 0));
+                    // The caller looks a count up by the parent's decoded value, so a stored form would never match.
+                    result.set(sqliteDecode(row["__fk__"], foreignKeyKind), Number(row["count"] ?? 0));
                 }
 
                 return result;
