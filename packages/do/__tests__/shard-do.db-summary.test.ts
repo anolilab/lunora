@@ -115,6 +115,55 @@ describe('instrumentDatabase: "summary" — where the counters land', () => {
         }
     });
 
+    it("keeps a running call's wide event while live-query re-runs build their own contexts", async () => {
+        expect.assertions(1);
+
+        const database = createSqliteExec();
+        const attached = Promise.withResolvers<undefined>();
+        const resume = Promise.withResolvers<undefined>();
+
+        try {
+            const shard = new (class extends DatabaseOnlyShard {
+                public override async handleRpc(functionPath: string): Promise<unknown> {
+                    const anchor = this.resolveDispatchAnchor(false);
+
+                    this.makeDispatchSpan(anchor, this.sink).setAttribute("order", "o-1");
+                    await this.instrumentDb(fakeDatabase, functionPath, anchor, this.sink).findMany();
+                    attached.resolve(undefined);
+                    await resume.promise;
+
+                    return { ok: true };
+                }
+
+                public buildRerunContext(): void {
+                    const anchor = this.resolveDispatchAnchor(true);
+
+                    this.makeDispatchSpan(anchor, this.sink);
+                    this.instrumentDb(fakeDatabase, "feed:list", anchor, this.sink);
+                }
+            })(makeState(database), { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
+
+            const running = shard.fetch(rpcRequest("orders:slow"));
+
+            await attached.promise;
+
+            for (let index = 0; index < 300; index += 1) {
+                shard.buildRerunContext();
+            }
+
+            resume.resolve(undefined);
+            await running;
+
+            const response = await shard.fetch(adminRequest("__lunora_admin__:getTraces"));
+            const body = await response.json<TracesResult>();
+            const root = body.result.traces.flatMap((trace) => trace.spans).find((span) => span.name === "orders:slow");
+
+            expect(root?.attributes).toMatchObject({ "db.calls": 1, order: "o-1" });
+        } finally {
+            database.close();
+        }
+    });
+
     // `ctx.sql` (Hyperdrive) rides the same knob but keeps its own `sql.*`
     // tally, so an action's external-database time is not summed into the
     // shard's own SQLite counters.

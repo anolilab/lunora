@@ -312,7 +312,6 @@ import {
     findLoggedError,
     WANT_ERROR_DETAIL_HEADER,
 } from "../../../shared/error-detail";
-import { evictOldestEntry } from "../../../shared/evict-oldest";
 import { decodeIdentityExpiryHeader, decodeUserIdHeader, dropExpiredCredentialSocket, isIdentityExpired } from "../../../shared/identity-header";
 import { jsonResponse } from "../../../shared/json-response";
 import { recordRuntimeEnvironment } from "../../../shared/jurisdiction-pin";
@@ -385,7 +384,6 @@ import {
     bookmarkHeaders,
     buildTestMailInput,
     cdcSuffix,
-    dispatchSpanKey,
     extractBearerToken,
     parseAlertStateArguments,
     parseApplyCdcArgs,
@@ -2012,15 +2010,6 @@ const TTL_SWEEP_MAX_BATCHES = 20;
 const TTL_SWEEP_INTERVAL_MS = 30_000;
 
 /**
- * FIFO bound on {@link ShardDO.dispatchSpans}. A dispatch deletes its own entry
- * in the `finally`, so this only matters for ctxs built outside one (an alarm, a
- * subscription re-run) which mint an anchor and never reach that boundary. Sized
- * well above any realistic interleave depth — it is a leak backstop, not a
- * working set.
- */
-const MAX_TRACKED_DISPATCH_SPANS = 256;
-
-/**
  * Bound on the held-span array a sampled-out dispatch accumulates for
  * the tail-bias flush (see {@link ShardDO.recordSpan}). Matches the span ring's
  * capacity — a dispatch holding more spans than the whole ring could retain is
@@ -2867,8 +2856,8 @@ abstract class ShardDO {
 
     /**
      * The per-dispatch **wide event** — everything a handler attached through
-     * `ctx.span` — keyed by `traceId` for exactly the reason `traceSampling`
-     * is: a DO interleaves dispatches across `await` points, and a flat field
+     * `ctx.span` — keyed by the anchor object for exactly the reason
+     * `traceSampling` is: a DO interleaves dispatches across `await` points, and a flat field
      * would let a sibling dispatch's attributes land on this one's span.
      *
      * A wide event is the answer to "monitor everything without drowning in
@@ -2878,16 +2867,12 @@ abstract class ShardDO {
      * record it can group and aggregate. Cost is flat — one span per request,
      * however much you attach.
      *
-     * Keyed by {@link dispatchSpanKey} (trace id AND root span id) rather than
-     * `traceId` alone — see there for the concurrent-dispatch collision that
-     * distinction prevents.
-     *
-     * Bounded by {@link MAX_TRACKED_DISPATCH_SPANS}: the dispatch `finally`
-     * deletes its own entry, but a ctx built outside a dispatch (an alarm, a
-     * subscription re-run) mints its own anchor and has no such boundary, so the
-     * map is FIFO-capped rather than trusted to drain.
+     * Weak because a ctx built outside a dispatch (a subscription re-run) mints its
+     * own anchor and has no `finally` to delete its entry: the entry goes with the
+     * anchor. A size cap instead would evict the oldest entry, which on a shard with
+     * many re-runs is a slow call still running.
      */
-    private dispatchSpans = new Map<string, DispatchSpanEntry>();
+    private dispatchSpans = new WeakMap<TraceAnchor, DispatchSpanEntry>();
 
     /**
      * Wire-encoded JSON of a subscription outcome's result, memoised per outcome
@@ -8527,12 +8512,10 @@ abstract class ShardDO {
      * wide event, needing no non-standard "canonical log line" convention on the
      * collector side.
      *
-     * Keyed by `dispatchSpanKey` — trace id AND root span id — so two concurrent
-     * dispatches forwarded under the same client trace accumulate separately.
+     * Keyed by the anchor object, so two concurrent dispatches forwarded under the
+     * same client trace accumulate separately.
      */
     protected makeDispatchSpan(anchor: TraceAnchor, sink?: TelemetrySink, scope: SensitiveScope = NO_SENSITIVE_SCOPE): SpanHandle {
-        const spanKey = dispatchSpanKey(anchor);
-
         /**
          * The collector is LAZY on purpose. `buildCtx` builds `ctx.span` for every
          * dispatch, but most handlers never touch it — allocating a collector and a
@@ -8549,14 +8532,11 @@ abstract class ShardDO {
         this.lastTelemetrySink = sink ?? this.lastTelemetrySink;
 
         if (sink !== undefined) {
-            evictOldestEntry(this.dispatchSpans, MAX_TRACKED_DISPATCH_SPANS);
-            this.dispatchSpans.set(spanKey, this.dispatchSpans.get(spanKey) ?? { sink });
+            this.dispatchSpans.set(anchor, this.dispatchSpans.get(anchor) ?? { sink });
         }
 
         const collector = (): SpanCollector => {
-            evictOldestEntry(this.dispatchSpans, MAX_TRACKED_DISPATCH_SPANS);
-
-            const entry = this.dispatchSpans.get(spanKey) ?? { sink };
+            const entry = this.dispatchSpans.get(anchor) ?? { sink };
 
             // Raw `recordException` stacktraces/messages in dev only — matches
             // `makeTracer`'s `captureRaw` posture for the wide event's collector.
@@ -8565,7 +8545,7 @@ abstract class ShardDO {
                 isDevEnvironment(this.env),
                 scope,
             );
-            this.dispatchSpans.set(spanKey, entry);
+            this.dispatchSpans.set(anchor, entry);
 
             return entry.collector;
         };
@@ -9588,7 +9568,7 @@ abstract class ShardDO {
         } finally {
             // Guard hoisted to the call site so the common case — a handler that
             // produced no telemetry at all — is visibly a no-op here.
-            const dispatchSpan = this.dispatchSpans.get(dispatchSpanKey(dispatchTrace));
+            const dispatchSpan = this.dispatchSpans.get(dispatchTrace);
             const rootSpan =
                 this.spans.hasTrace(dispatchTrace.traceId) || hasRootSpanContent(dispatchSpan)
                     ? this.recordDispatchRootSpan(payload.functionPath, dispatchStartedAt, dispatchError, dispatchTrace, sensitive)
@@ -9599,7 +9579,7 @@ abstract class ShardDO {
             // read as failed. The sink was registered eagerly by `makeDispatchSpan`.
             this.mirrorHostRootSpan(dispatchSpan?.sink, rootSpan, dispatchError, dispatchServerFault, sensitive);
 
-            this.dispatchSpans.delete(dispatchSpanKey(dispatchTrace));
+            this.dispatchSpans.delete(dispatchTrace);
 
             // Invocation boundary for the shard, mirroring the worker's: a batching
             // sink is told to ship what this dispatch produced. Without it the DO's
@@ -10935,16 +10915,13 @@ abstract class ShardDO {
      * per surface — see `instrumentDb` / `instrumentSql`.
      */
     private dispatchTally(anchor: TraceAnchor, surface: TallySurface): DatabaseTally {
-        evictOldestEntry(this.dispatchSpans, MAX_TRACKED_DISPATCH_SPANS);
-
-        const key = dispatchSpanKey(anchor);
-        const entry = this.dispatchSpans.get(key) ?? {};
+        const entry = this.dispatchSpans.get(anchor) ?? {};
         const tallies = entry.tallies ?? {};
         const tally = tallies[surface] ?? createDatabaseTally();
 
         tallies[surface] = tally;
         entry.tallies = tallies;
-        this.dispatchSpans.set(key, entry);
+        this.dispatchSpans.set(anchor, entry);
 
         return tally;
     }
@@ -11003,7 +10980,7 @@ abstract class ShardDO {
             // Only when the trigger actually produced telemetry — an idle alarm
             // that did nothing should not mint a bar in the studio waterfall and
             // evict a real trace from the bounded ring.
-            const triggerSpan = this.dispatchSpans.get(dispatchSpanKey(anchor));
+            const triggerSpan = this.dispatchSpans.get(anchor);
             const rootSpan =
                 this.spans.hasTrace(anchor.traceId) || hasRootSpanContent(triggerSpan)
                     ? this.recordDispatchRootSpan(name, startedAt, failure, anchor)
@@ -11014,7 +10991,7 @@ abstract class ShardDO {
             // No ctx may have registered a sink, so fall back to the last seen.
             this.mirrorHostRootSpan(triggerSpan?.sink ?? this.lastTelemetrySink, rootSpan, failure, true);
 
-            this.dispatchSpans.delete(dispatchSpanKey(anchor));
+            this.dispatchSpans.delete(anchor);
             this.flushTelemetry();
         }
     }
@@ -11058,7 +11035,7 @@ abstract class ShardDO {
         anchor: TraceAnchor,
         sensitive?: SensitiveScope,
     ): SpanEvent | undefined {
-        const wide = this.dispatchSpans.get(dispatchSpanKey(anchor));
+        const wide = this.dispatchSpans.get(anchor);
         const durationMs = Date.now() - startedAt;
         // Auto-instrumentation counters ride whatever root span is being recorded,
         // each surface under its own prefix (`db.*`, `sql.*`).
