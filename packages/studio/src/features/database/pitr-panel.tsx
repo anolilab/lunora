@@ -214,7 +214,9 @@ export const PitrPanel = ({ initialShardKey }: PitrPanelProps): ReactElement => 
                 setError(null);
 
                 try {
-                    const result = (await client.mutation(PITR_RESTORE, args, callOptions(shardKey))) as PitrRestoreResult;
+                    // A queued restore would rewind the shard whenever the connection
+                    // comes back, dropping every write made in the meantime.
+                    const result = (await client.mutation(PITR_RESTORE, args, { ...callOptions(shardKey), onlineOnly: true })) as PitrRestoreResult;
 
                     setRestored(result);
                     await refresh();
