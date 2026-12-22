@@ -4,7 +4,7 @@ import type { FunctionReference, Preloaded, SubscriptionErrorCallback } from "@l
 import { useQuery as useTanStackQuery } from "@tanstack/react-query";
 import { useEffect, useState, useSyncExternalStore } from "react";
 
-import { getSubscriptionRegistry, lunoraQueryKey, serializeQueryKey } from "./cache";
+import { getSubscriptionRegistry, keepClientSharing, lunoraQueryKey, serializeQueryKey } from "./cache";
 import { useLunora, useLunoraClientSwapped, useLunoraQueryClient } from "./lunora-provider";
 import useLatestCallback from "./use-latest-callback";
 
@@ -88,6 +88,7 @@ const usePreloadedQuery = function <T>(preloaded: Preloaded<T>, options: { onErr
                 registry.liveValue(queryClient, queryKey, signal, { fetch: async () => client.query(functionRef, args, { shardKey }) as Promise<T>, shardKey }),
             queryKey,
             staleTime: Number.POSITIVE_INFINITY,
+            structuralSharing: keepClientSharing,
         },
         queryClient,
     );

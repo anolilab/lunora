@@ -3,7 +3,7 @@
 import type { ArgsOf, FunctionReference, ReturnOf } from "@lunora/client";
 import { useSuspenseQuery as useTanStackSuspenseQuery } from "@tanstack/react-query";
 
-import { getSubscriptionRegistry, lunoraQueryKeyFromArgsKey } from "./cache";
+import { getSubscriptionRegistry, keepClientSharing, lunoraQueryKeyFromArgsKey } from "./cache";
 import { useLunora, useLunoraQueryClient } from "./lunora-provider";
 import useQuerySubscription from "./query-core";
 import { stableWireKey } from "./query-key";
@@ -66,6 +66,7 @@ const useSuspenseQuery = <F extends FunctionReference>(function_: F, args: ArgsO
             queryKey,
             // Lunora is push-driven: once the first value resolves, the WS owns freshness.
             staleTime: Number.POSITIVE_INFINITY,
+            structuralSharing: keepClientSharing,
         },
         queryClient,
     );
