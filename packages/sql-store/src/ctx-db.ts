@@ -1770,11 +1770,12 @@ const mapTransactionConflict = (error: unknown): never => {
 
 /**
  * The provisioning sweep in flight (or completed) for a given
- * {@link SqlCtxDbOptions.provisionScope}, so per-request ctx-dbs built against
- * the same database share one run. Weak so a scope that goes out of scope takes
- * its entry with it; a rejected run is evicted so the next call retries.
+ * {@link SqlCtxDbOptions.provisionScope} and `.global()` database, so per-request ctx-dbs built against
+ * the same database share one run. A scope serves one database, but keying by the database too keeps a
+ * scope handed to two of them from making the second skip its own sweep. Weak so a scope that goes out
+ * of scope takes its entry with it; a rejected run is evicted so the next call retries.
  */
-const provisioningByScope = new WeakMap<object, Promise<void>>();
+const provisioningByScope = new WeakMap<object, Map<string, Promise<void>>>();
 
 /**
  * The aggregate-counter and rank-companion rebuilds per {@link SqlCtxDbOptions.provisionScope}, keyed by
@@ -2118,7 +2119,8 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
     const provisionScope = options.provisionScope ?? {};
 
     const ensureMigrated = async (): Promise<void> => {
-        const cached = provisioningByScope.get(provisionScope);
+        const provisioned = provisioningByScope.get(provisionScope) ?? new Map<string, Promise<void>>();
+        const cached = provisioned.get(database);
 
         if (cached) {
             return cached;
@@ -2148,14 +2150,15 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             // connection) would otherwise poison every later call on this
             // scope. Clear the cache so the next call retries the idempotent
             // CREATE-IF-NOT-EXISTS migrations.
-            provisioningByScope.delete(provisionScope);
+            provisioned.delete(database);
             throw error;
         });
 
         // Recorded synchronously (the IIFE above has only run to its first
         // await), so concurrent first-callers single-flight onto this run — and
         // so the `delete` above can never drop a fresher entry than its own.
-        provisioningByScope.set(provisionScope, run);
+        provisioned.set(database, run);
+        provisioningByScope.set(provisionScope, provisioned);
 
         return run;
     };

@@ -99,13 +99,18 @@ const dropAll = async (): Promise<void> => {
     }
 };
 
+/**
+ * `beforeEach` resets both databases, so every writer gets a scope of its own: provisioning is remembered per scope, and
+ * a scope that outlived the reset would skip the sweep that recreates the tables. A real app's scope is its binding,
+ * which lives as long as the isolate and is never reset under it.
+ */
 const writers = () => {
-    const audit = createD1CtxDb({ database: "audit", exec: execOf(env.DB_AUDIT), provisionScope: env.DB_AUDIT, schema });
+    const audit = createD1CtxDb({ database: "audit", exec: execOf(env.DB_AUDIT), provisionScope: {}, schema });
     const primary = createD1CtxDb({
         crossDatabaseReader: createCrossDatabaseReader(schema, (name) => (name === "audit" ? audit : undefined)),
         database: "default",
         exec: execOf(env.DB),
-        provisionScope: env.DB,
+        provisionScope: {},
         schema,
     });
 

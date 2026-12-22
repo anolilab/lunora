@@ -436,8 +436,8 @@ const runSqlGlobalTableMigrations = async (
     await provisionGlobalTablesSequentially(exec, schema, dialect, database, deferred);
 };
 
-/** The base sweep per scope and schema: in flight or done. A rejected run is evicted so the next caller retries. */
-const sweepsByScope = new WeakMap<object, WeakMap<object, Promise<void>>>();
+/** The base sweep per scope, database and schema: in flight or done. A rejected run is evicted so the next caller retries. */
+const sweepsByScope = new WeakMap<object, Map<string, WeakMap<object, Promise<void>>>>();
 
 /**
  * Run {@link runSqlGlobalTableMigrations} once per `scope` (the database binding) and `schema`, sharing the run
@@ -451,12 +451,11 @@ const runSqlGlobalTableMigrationsOnce = (
     dialect: SqlDialect,
     database: string = DEFAULT_GLOBAL_DATABASE,
 ): Promise<void> => {
-    let bySchema = sweepsByScope.get(scope);
+    const byDatabase = sweepsByScope.get(scope) ?? new Map<string, WeakMap<object, Promise<void>>>();
+    const bySchema = byDatabase.get(database) ?? new WeakMap<object, Promise<void>>();
 
-    if (bySchema === undefined) {
-        bySchema = new WeakMap();
-        sweepsByScope.set(scope, bySchema);
-    }
+    byDatabase.set(database, bySchema);
+    sweepsByScope.set(scope, byDatabase);
 
     return memoizePromise(bySchema, schema, async () => runSqlGlobalTableMigrations(exec, schema, dialect, database));
 };
