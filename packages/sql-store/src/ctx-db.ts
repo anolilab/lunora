@@ -4542,21 +4542,17 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
                 await fireTriggers("before", "delete", { id, op: "delete", previous: existing ?? undefined, table: tableName });
             }
 
-            // D1 → shard cascade is the hard direction: holders that live on
-            // a `.shardBy()` table are spread across many DOs and would need
-            // Query Coordinator fan-out. v1 routes every holder through this
-            // D1 writer — same-backend (D1 → D1) cascades work, and shard
-            // holders simply won't have rows here so cascades are no-ops.
-            // For the explicit shardBy case we'd want a hard error; deferred.
+            // A holder kept in a Durable Object has no table in this database, so
+            // the action is refused by name rather than left to a "no such table".
             if (deleteOptions?.skipOnDelete !== true) {
                 await applyOnDelete({
                     deletedId: id,
                     deletedReference: (references) => existing?.[references],
                     findHolders: async (holderTable, field, value, page) => {
-                        if (schema.tables[holderTable]?.shardMode?.kind === "shardBy") {
+                        if (isShardLocalTarget(holderTable)) {
                             throw new LunoraError(
                                 "INTERNAL",
-                                `cross-backend cascade from global '${tableName}' into shardBy '${holderTable}' is not supported — would require Query Coordinator fan-out across shards`,
+                                `cross-backend cascade from global '${tableName}' into shard-local '${holderTable}' is not supported: its rows live in Durable Objects, which this delete cannot reach. Remove the relation's onDelete and delete the '${holderTable}' rows yourself, or make '${holderTable}' a .global() table`,
                             );
                         }
 

@@ -46,14 +46,31 @@ const assertNoCrossDatabaseAction = (table: TableIR, byName: ReadonlyMap<string,
     }
 };
 
+const assertNoActionFromShardHolder = (table: TableIR, byName: ReadonlyMap<string, TableIR>): void => {
+    if (table.shardMode === "global") {
+        return;
+    }
+
+    for (const relation of table.relations) {
+        if (relation.through === undefined && relation.onDelete !== undefined && byName.get(relation.table)?.shardMode === "global") {
+            refuse(
+                "global_shard_holder_action",
+                `relation "${table.name}.${relation.name}" declares onDelete "${relation.onDelete}" on the .global() table "${relation.table}", but "${table.name}" is not .global(): its rows live in Durable Objects, which a delete on the global database cannot reach, so every delete from "${relation.table}" would fail. Drop the action and delete the "${table.name}" rows yourself, or make "${table.name}" a .global() table.`,
+            );
+        }
+    }
+};
+
 /**
- * Fail the build on a `.global({ database })` declaration the runtime cannot honour.
+ * Fail the build on a `.global()` declaration the runtime cannot honour.
  *
  * - `global_database_name_invalid`: the name breaks the naming rule, or spells the unnamed `default` database.
  * - `global_database_on_hyperdrive`: only the D1 backend has named databases.
  * - `global_database_cross_cascade`: an `onDelete` action (`cascade`, `set null` or `restrict`) between two
  * `.global()` tables of different databases. The D1 writer applies it inside its own database, so the holders in
  * the other one would be skipped without a word; a one-way refusal here is the only honest answer.
+ * - `global_shard_holder_action`: an `onDelete` action on a table that is not `.global()`, pointing at one that is.
+ * The runtime refuses every delete from the global table. The other direction works: a shard can reach a global holder.
  */
 const assertGlobalDatabases = (schema: SchemaIR): void => {
     const byName = new Map(schema.tables.map((table) => [table.name, table]));
@@ -64,6 +81,7 @@ const assertGlobalDatabases = (schema: SchemaIR): void => {
 
     for (const table of schema.tables) {
         assertNoCrossDatabaseAction(table, byName);
+        assertNoActionFromShardHolder(table, byName);
     }
 };
 

@@ -226,7 +226,9 @@ still owns it.
 
     </Callout>
 
-4.  **Add `.global()` to `lunora/schema.ts`**, then generate and deploy. The
+4.  **Add `.global()` to `lunora/schema.ts`**, then generate and deploy. If a table that
+    is not `.global()` declares `onDelete` on a relation to this one, remove the
+    `onDelete` too: codegen [refuses it](/docs/concepts/constraints#foreign-key-integrity). The
     schema-drift gate blocks a shard-mode change on purpose, so pass
     `--allow-schema-drift` once you are running these steps deliberately.
 

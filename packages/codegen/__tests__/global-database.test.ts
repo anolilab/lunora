@@ -142,6 +142,31 @@ describe("assertGlobalDatabases", () => {
         }).toThrow(/global_database_cross_cascade/u);
     });
 
+    it.each([
+        ["root", "d1", "cascade"],
+        ["root", "hyperdrive", "set null"],
+        [{ field: "trailId", kind: "shardBy" }, "d1", "restrict"],
+    ] as const)("refuses an onDelete from a %j table to a global one on %s (%s)", (shardMode, globalBackend, action) => {
+        expect.assertions(1);
+
+        expect(() => {
+            assertGlobalDatabases(
+                schema(table("messages", { globalBackend: undefined, relations: [holder(action)], shardMode }), table("audit_log", { globalBackend })),
+            );
+        }).toThrow(/global_shard_holder_action.*"messages\.trail"/u);
+    });
+
+    it("accepts a shard-local table's relation to a global one without an action, and a global holder of a shard-local parent", () => {
+        expect.assertions(2);
+
+        expect(() => {
+            assertGlobalDatabases(schema(table("messages", { relations: [holder(undefined)], shardMode: "root" }), table("audit_log")));
+        }).not.toThrow();
+        expect(() => {
+            assertGlobalDatabases(schema(table("users", { relations: [holder("cascade")] }), table("audit_log", { shardMode: "root" })));
+        }).not.toThrow();
+    });
+
     it("accepts an onDelete between two tables of one database, and a relation with no action across databases", () => {
         expect.assertions(2);
 

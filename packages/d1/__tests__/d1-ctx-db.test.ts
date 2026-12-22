@@ -16,7 +16,7 @@ const FIXED_CLOCK = 1_700_000_000_000;
 
 // Error-message matchers hoisted to module scope (avoids per-call regex recompilation).
 const FIND_FIRST_OR_THROW_RE = /findFirstOrThrow/;
-const CROSS_BACKEND_CASCADE_RE = /cross-backend cascade.*shardBy/u;
+const CROSS_BACKEND_CASCADE_RE = /cross-backend cascade from global 'users' into shard-local 'messages'/u;
 const NO_SCHEDULER_RE = /no scheduler configured/;
 
 const col = (kind: string, column: Partial<ColumnMetaLike> = {}): ValidatorLike => {
@@ -815,36 +815,39 @@ describe("d1 ctx-db", () => {
             await expect(writer.get("users", "u1")).resolves.not.toBeNull();
         });
 
-        it("cross-backend (global → shardBy) cascade is refused with a clear message", async () => {
-            expect.assertions(1);
+        it.each([{ field: "authorId", kind: "shardBy" }, { kind: "root" }] as const)(
+            "cross-backend (global → $kind) cascade is refused with a clear message",
+            async (shardMode) => {
+                expect.assertions(1);
 
-            // `messages` is declared shardBy here — that's the unsupported
-            // direction from D1's POV. The writer must throw on the cascade
-            // attempt rather than silently leave the holders behind.
-            const schema: SchemaLike = {
-                tables: {
-                    messages: {
-                        indexes: [],
-                        relationMap: {
-                            author: { field: "authorId", kind: "one", onDelete: "cascade", references: "_id", table: "users" },
+                // `messages` lives in a Durable Object here — that's the unsupported
+                // direction from D1's POV. The writer must throw on the cascade
+                // attempt rather than silently leave the holders behind.
+                const schema: SchemaLike = {
+                    tables: {
+                        messages: {
+                            indexes: [],
+                            relationMap: {
+                                author: { field: "authorId", kind: "one", onDelete: "cascade", references: "_id", table: "users" },
+                            },
+                            shape: { authorId: col("string"), body: col("string") },
+                            shardMode,
                         },
-                        shape: { authorId: col("string"), body: col("string") },
-                        shardMode: { field: "authorId", kind: "shardBy" },
+                        users: { indexes: [], shape: { name: col("string") } },
                     },
-                    users: { indexes: [], shape: { name: col("string") } },
-                },
-            };
+                };
 
-            harness.ddl(`CREATE TABLE "users" ("id" TEXT PRIMARY KEY, "_creationTime" INTEGER NOT NULL, "_version" INTEGER, "name" TEXT)`);
-            // No D1 messages table — they live on shards in the real topology;
-            // the cascade must refuse before we'd reach the missing table.
+                harness.ddl(`CREATE TABLE "users" ("id" TEXT PRIMARY KEY, "_creationTime" INTEGER NOT NULL, "_version" INTEGER, "name" TEXT)`);
+                // No D1 messages table — they live on shards in the real topology;
+                // the cascade must refuse before we'd reach the missing table.
 
-            const writer = createD1ContextDatabase({ clock: () => FIXED_CLOCK, exec: harness.exec, schema });
+                const writer = createD1ContextDatabase({ clock: () => FIXED_CLOCK, exec: harness.exec, schema });
 
-            await writer.insert("users", { _id: "u1", name: "Ada" }, { allowExplicitId: true });
+                await writer.insert("users", { _id: "u1", name: "Ada" }, { allowExplicitId: true });
 
-            await expect(writer.delete("users", "u1")).rejects.toThrow(CROSS_BACKEND_CASCADE_RE);
-        });
+                await expect(writer.delete("users", "u1")).rejects.toThrow(CROSS_BACKEND_CASCADE_RE);
+            },
+        );
     });
 
     describe("triggers", () => {
