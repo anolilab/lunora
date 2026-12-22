@@ -61,24 +61,28 @@ const currentSubscription = <T extends SubscriptionLike>(subscriptions: Readonly
     subscriptions?.find((subscription) => isEntitling(subscription)) ?? subscriptions?.find((subscription) => isOpen(subscription)) ?? subscriptions?.[0];
 
 /**
+ * The catalog plan a subscription bills, whatever its state. The primary price
+ * first: matched against the billed set alone, the catalog's order would decide,
+ * and an add-on listed before its base plan would win.
+ */
+const billedPlan = (plans: ReadonlyArray<Plan>, subscription: SubscriptionLike): Plan | undefined => {
+    // Every price the subscription bills, like the server's `priceIdsOf`: a
+    // multi-item subscription carries its add-ons in `priceIds`.
+    const billed = new Set(subscription.priceIds ?? [subscription.priceId]);
+
+    return plans.find((plan) => plan.priceId === subscription.priceId) ?? plans.find((plan) => plan.priceId !== undefined && billed.has(plan.priceId));
+};
+
+/**
  * The plan a tenant is actually on. Falls back to the catalog's free plan (the
  * first with no `priceId`) rather than to `undefined`, so a screen never has to
  * branch on "no subscription" separately from "on the free tier" — they are the
  * same state to a user.
  */
 const currentPlan = (plans: ReadonlyArray<Plan>, subscription: SubscriptionLike | undefined): Plan | undefined => {
-    if (isEntitling(subscription)) {
-        // Every price the subscription bills, like the server's `priceIdsOf`: a
-        // multi-item subscription carries its add-ons in `priceIds`.
-        const billed = new Set(subscription.priceIds ?? [subscription.priceId]);
-        const matched = plans.find((plan) => plan.priceId !== undefined && billed.has(plan.priceId));
+    const matched = isEntitling(subscription) ? billedPlan(plans, subscription) : undefined;
 
-        if (matched) {
-            return matched;
-        }
-    }
-
-    return plans.find((plan) => plan.priceId === undefined);
+    return matched ?? plans.find((plan) => plan.priceId === undefined);
 };
 
 /**
@@ -219,6 +223,7 @@ const subscriptionNotice = (subscription: SubscriptionLike | undefined): string 
 
 export type { Plan, PricingRow, SeatUsage };
 export {
+    billedPlan,
     currentPlan,
     currentSubscription,
     formatMoney,
