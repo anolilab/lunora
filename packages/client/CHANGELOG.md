@@ -1,3 +1,7 @@
+## @lunora/client [1.0.0-alpha.343](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.342...@lunora/client@1.0.0-alpha.343) (2026-12-22)
+
+- perf(client): stop a full snapshot paying twice for row sharing (#2085)
+
 ## @lunora/client [1.0.0-alpha.342](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.341...@lunora/client@1.0.0-alpha.342) (2026-12-22)
 
 - release every package
