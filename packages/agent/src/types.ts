@@ -1260,6 +1260,12 @@ export interface AgentFunctionPaths {
     releaseRun: string;
 
     /**
+     * The internal `agents:agentReleaseThread` mutation a voice turn ends with: it
+     * hands the thread to the next queued run, or marks it idle.
+     */
+    releaseThread: string;
+
+    /**
      * The public `agents:agentRun` mutation an HTTP-only client (e.g. the
      * `@lunora/mcp` server) calls to START a durable run — owner-scoped to
      * `ctx.auth.userId`, deterministic (the caller supplies `threadKey`).

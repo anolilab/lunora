@@ -60,6 +60,7 @@ const AGENT_RUNTIME_FUNCTIONS: Readonly<Record<string, "internal" | "public">> =
     agentPatchThread: "internal",
     agentPendingApprovals: "public",
     agentReleaseRun: "internal",
+    agentReleaseThread: "internal",
     agentResolveApproval: "public",
     agentRevokeApprovalGrant: "public",
     agentRun: "public",

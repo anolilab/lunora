@@ -88,6 +88,8 @@ interface VoiceSocketAttachment {
 /** Structural subset of `DurableObjectState` the voice DO needs (typed locally for unit doubles). */
 interface VoiceSessionState {
     acceptWebSocket: (ws: WebSocket, tags?: string[]) => void;
+    /** `ctx.exports`, which carries the agent's Workflow on Cloudflare; absent on a host without workflow exports. */
+    exports?: unknown;
     getWebSockets: (tag?: string) => WebSocket[];
     waitUntil?: (promise: Promise<unknown>) => void;
 }
@@ -472,6 +474,7 @@ class VoiceSessionDO {
                 connectionId: attachment.connectionId,
                 env: this.env,
                 exportName: this.exportName,
+                exports: this.state.exports,
                 paths: this.paths,
                 run: this.resolveRun(attachment.userId, attachment.identity),
                 send: (frame) => {

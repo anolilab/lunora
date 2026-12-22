@@ -207,6 +207,10 @@ const agentExtension: SchemaExtension<
              * `agentEnsureThread` would treat it as a second run, and its
              * re-dispatched completion would report no successor to wake.
              *
+             * `agentReleaseThread` reads it for the same distinction: a voice turn
+             * ends by handing the thread on, unless a run that is not marked here
+             * owns it.
+             *
              * Retired by the next writer that TAKES ownership (stamps a different
              * `instanceId`), cleared with `null` — by then the completion it
              * describes has been superseded and no replay of it may act.
@@ -911,6 +915,7 @@ export interface AgentComponent {
         agentPatchThread: AgentRegisteredFunction;
         agentPendingApprovals: AgentRegisteredFunction;
         agentReleaseRun: AgentRegisteredFunction;
+        agentReleaseThread: AgentRegisteredFunction;
         agentResolveApproval: AgentRegisteredFunction;
         agentRevokeApprovalGrant: AgentRegisteredFunction;
         agentRun: AgentRegisteredFunction;
@@ -1008,6 +1013,8 @@ export const agentComponent = (): AgentComponent => {
                     );
                 }
 
+                const markOwnerCompleted = definedColumns({ completedInstanceId: existing["instanceId"] });
+
                 // Replay (same instance) or a resumed idle/errored/cancelled
                 // thread: resetting status/error to "running" is idempotent and
                 // correct, since (re)starting means the run IS active again. The
@@ -1020,11 +1027,14 @@ export const agentComponent = (): AgentComponent => {
                     updatedAt: now,
                     // Taking ownership retires the previous run's completion
                     // marker — see `completedInstanceId`. An id-less caller
-                    // (voice, inbound) takes no ownership and retires nothing,
-                    // which is what keeps a finished run's re-dispatched
-                    // completion from waking a run parked behind THIS writer.
+                    // (voice, inbound) takes no ownership, so `instanceId` keeps
+                    // naming a run that is over; the marker is made to say so.
+                    // That keeps the finished run's re-dispatched completion from
+                    // waking a run parked behind THIS writer, and lets
+                    // `agentReleaseThread` tell it from a live owner even when it
+                    // ended without a completion (terminated, or abandoned).
                     // eslint-disable-next-line unicorn/no-null -- as above: `null` is the only value a patch can clear a column with
-                    ...(args.instanceId === undefined ? {} : { completedInstanceId: null, instanceId: args.instanceId }),
+                    ...(args.instanceId === undefined ? markOwnerCompleted : { completedInstanceId: null, instanceId: args.instanceId }),
                 });
 
                 return { outcome: "continued" };
@@ -1338,6 +1348,46 @@ export const agentComponent = (): AgentComponent => {
         }
 
         return {};
+    });
+
+    /**
+     * End the hold of a writer that never owned the thread (a voice turn, which
+     * has no instance id): hand it to the next parked run, or mark it idle.
+     *
+     * A durable run may have taken the thread while the writer held it, because a
+     * thread with no recorded owner contends with nobody. Such a run is a live
+     * status under an `instanceId` the completion marker does not name, and it is
+     * left alone: its own completion hands the thread on.
+     *
+     * Idempotent: a repeated call re-reports a successor that has not started and
+     * takes nobody else off the queue.
+     */
+    const agentReleaseThread = mutation.input({ key: v.string() }).mutation(async ({ args, ctx: context }): Promise<RunRelease> => {
+        const thread = await context.db
+            .query(THREADS_TABLE)
+            .withIndex("byKey", (q) => q.eq("key", args.key))
+            .first();
+
+        if (!thread) {
+            return {};
+        }
+
+        const { completedInstanceId, instanceId, status } = thread;
+        const live = status === "running" || status === "awaiting_input";
+
+        if (live && typeof instanceId === "string" && completedInstanceId !== instanceId) {
+            return releaseOf(thread, typeof completedInstanceId === "string" ? unstartedSuccessorOf(thread, completedInstanceId) : undefined);
+        }
+
+        const now = Date.now();
+        const dequeued = await handToNextRun(context.db, thread, typeof instanceId === "string" ? { instanceId } : {}, now);
+
+        // A thread that is no longer live already carries the outcome of the run that ended it.
+        if (dequeued === undefined && live) {
+            await context.db.patch(THREADS_TABLE, thread["_id"] as never, { status: "idle", updatedAt: now });
+        }
+
+        return releaseOf(thread, dequeued);
     });
 
     /**
@@ -2228,6 +2278,7 @@ export const agentComponent = (): AgentComponent => {
             agentPatchThread: asInternal(agentPatchThread),
             agentPendingApprovals,
             agentReleaseRun: asInternal(agentReleaseRun),
+            agentReleaseThread: asInternal(agentReleaseThread),
             agentResolveApproval,
             agentRevokeApprovalGrant,
             agentRun,

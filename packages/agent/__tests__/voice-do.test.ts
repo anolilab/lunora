@@ -10,6 +10,7 @@ import type { VoiceAudioSource } from "../src/voice-turn";
 /** The `DurableObjectState` shape the voice DO consumes. */
 interface VoiceSessionStateDouble {
     acceptWebSocket: (ws: unknown) => void;
+    exports?: unknown;
     getWebSockets: () => never[];
     waitUntil?: (promise: Promise<unknown>) => void;
 }
@@ -102,6 +103,9 @@ const env: Record<string, unknown> = {
 class TestVoiceDO extends VoiceSessionDO {
     public dispatched: string[] = [];
 
+    /** What the release mutation reports: the parked run the thread went to, if any. */
+    public releaseOutcome: { dequeued?: string; key?: string } = {};
+
     public synthesizeCalls = 0;
 
     public transcribedPcmLengths: number[] = [];
@@ -134,6 +138,10 @@ class TestVoiceDO extends VoiceSessionDO {
 
             if (path === DEFAULT_AGENT_FUNCTION_PATHS.listMessages) {
                 return [];
+            }
+
+            if (path === DEFAULT_AGENT_FUNCTION_PATHS.releaseThread) {
+                return this.releaseOutcome;
             }
 
             return undefined;
@@ -630,6 +638,31 @@ describe("voice session resource bounds", () => {
         // TTS synthesis was not — 20 reconnects bought 20 syntheses of one line.
         expect(waited).toHaveLength(20);
         expect(instance.synthesizeCalls).toBe(1);
+    });
+});
+
+describe("voice session run queue", () => {
+    it("wakes the run its turn handed the thread to, through the Durable Object's own ctx.exports", async () => {
+        expect.assertions(1);
+
+        const woken: { id: string; type: string }[] = [];
+        const workflow = {
+            get: async (id: string) => {
+                return {
+                    sendEvent: async (event: { payload: unknown; type: string }) => {
+                        woken.push({ id, type: event.type });
+                    },
+                };
+            },
+        };
+        const state: VoiceSessionStateDouble = { ...fakeState(), exports: { SupportAgentWorkflow: workflow } };
+        const instance = new TestVoiceDO(state, env, agent, "support");
+        const { ws } = createFakeSocket({ connectionId: "c1", threadKey: "t1", turn: 0 });
+
+        instance.releaseOutcome = { dequeued: "wf-b", key: "t1" };
+        await instance.webSocketMessage(ws, JSON.stringify({ type: "commit" }));
+
+        expect(woken).toStrictEqual([{ id: "wf-b", type: "agent-dequeue:t1:wf-b" }]);
     });
 });
 

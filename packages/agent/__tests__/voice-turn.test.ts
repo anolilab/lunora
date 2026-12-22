@@ -233,10 +233,10 @@ describe(runVoiceTurn, () => {
 
         // Nothing is persisted — but the owner gate (`ensureThread`) still ran
         // before the transcription, so the thread it just marked "running" must
-        // be handed back idle rather than wedged.
+        // be released rather than wedged.
         expect(store.calls.filter((call) => call.path === paths.appendMessage)).toStrictEqual([]);
-        expect(store.calls.map((call) => call.path)).toStrictEqual([paths.ensureThread, paths.patchThread]);
-        expect(store.calls.at(-1)?.args).toMatchObject({ key: "t1", status: "idle" });
+        expect(store.calls.map((call) => call.path)).toStrictEqual([paths.ensureThread, paths.releaseThread]);
+        expect(store.calls.at(-1)?.args).toStrictEqual({ key: "t1" });
     });
 
     it("stops teeing output and reports interrupted on a barge-in", async () => {
@@ -321,7 +321,7 @@ describe(runVoiceTurn, () => {
         expect(appends.at(-1)?.args).toMatchObject({ content: "S1.", role: "assistant" });
     });
 
-    it("resets the thread status to idle when the model turn throws", async () => {
+    it("releases the thread when the model turn throws", async () => {
         const store = createThreadStore();
         const boom: AgentStreamGenerate = async () => {
             throw new Error("provider unavailable");
@@ -348,9 +348,7 @@ describe(runVoiceTurn, () => {
         ).rejects.toThrow("provider unavailable");
 
         // The shared thread must not be left wedged at status:"running".
-        const patches = store.calls.filter((call) => call.path === paths.patchThread);
-
-        expect(patches.at(-1)?.args).toMatchObject({ key: "t1", status: "idle" });
+        expect(store.calls.at(-1)).toStrictEqual({ args: { key: "t1" }, path: paths.releaseThread });
     });
 
     it("tells the client to discard the streamed text when the model turn throws", async () => {
@@ -424,7 +422,7 @@ describe(runVoiceTurn, () => {
         ).rejects.toThrow("stt unavailable");
 
         expect(frames).not.toContainEqual({ type: "assistant_discarded" });
-        expect(store.calls.findLast((call) => call.path === paths.patchThread)?.args).toMatchObject({ status: "idle" });
+        expect(store.calls.at(-1)?.path).toBe(paths.releaseThread);
     });
 
     it("never synthesizes or sends queued speech once the turn has failed", async () => {
@@ -480,7 +478,7 @@ describe(runVoiceTurn, () => {
     });
 });
 
-/** A `run` seam recording every `patchThread` status, with per-path failure injection. */
+/** A `run` seam recording every `patchThread` status and the turn's release, with per-path failure injection. */
 const statusRecordingRun = (options: { failPath?: string; history?: ReadonlyArray<AgentMessageRow> } = {}): { run: AgentRunFunction; statuses: string[] } => {
     const statuses: string[] = [];
 
@@ -495,6 +493,12 @@ const statusRecordingRun = (options: { failPath?: string; history?: ReadonlyArra
             statuses.push(args?.["status"] as string);
 
             return undefined;
+        }
+
+        if (path === DEFAULT_AGENT_FUNCTION_PATHS.releaseThread) {
+            statuses.push("released");
+
+            return {};
         }
 
         if (path === DEFAULT_AGENT_FUNCTION_PATHS.listMessages) {
@@ -534,7 +538,7 @@ const turnOptions = (overrides: Partial<Parameters<typeof runVoiceTurn>[0]>): Pa
 };
 
 describe("voice turn thread status", () => {
-    it("resets the shared thread to idle when the history read fails", async () => {
+    it("releases the shared thread when the history read fails", async () => {
         const { run, statuses } = statusRecordingRun({ failPath: DEFAULT_AGENT_FUNCTION_PATHS.listMessages });
 
         // `status: "running"` was set three statements before the try opened, so
@@ -544,10 +548,10 @@ describe("voice turn thread status", () => {
         // the thread for ABANDONED_RUN_MS (13 hours).
         await expect(runVoiceTurn(turnOptions({ run }))).rejects.toThrow(HISTORY_DISPATCH_FAILED);
 
-        expect(statuses).toStrictEqual(["running", "idle"]);
+        expect(statuses).toStrictEqual(["running", "released"]);
     });
 
-    it("resets the shared thread to idle when a dynamic instructions thunk throws", async () => {
+    it("releases the shared thread when a dynamic instructions thunk throws", async () => {
         const { run, statuses } = statusRecordingRun();
         const thunkAgent = defineAgent({
             instructions: () => {
@@ -559,7 +563,39 @@ describe("voice turn thread status", () => {
 
         await expect(runVoiceTurn(turnOptions({ agent: thunkAgent, run }))).rejects.toThrow(INSTRUCTIONS_THUNK_BOOM);
 
-        expect(statuses).toStrictEqual(["running", "idle"]);
+        expect(statuses).toStrictEqual(["running", "released"]);
+    });
+});
+
+describe("voice turn whose release fails", () => {
+    it("keeps the answer, and reports the thread it could not release", async () => {
+        expect.assertions(4);
+
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const frames: VoiceServerFrame[] = [];
+        const { run } = statusRecordingRun({ failPath: DEFAULT_AGENT_FUNCTION_PATHS.releaseThread });
+
+        await expect(runVoiceTurn(turnOptions({ run, send: (frame) => frames.push(frame) }))).resolves.toMatchObject({ assistantText: "Hi." });
+
+        expect(frames.at(-1)).toStrictEqual({ text: "Hi.", type: "assistant_done" });
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(warn.mock.calls[0]?.[0]).toContain('could not release thread "t1"');
+
+        warn.mockRestore();
+    });
+
+    it("surfaces the error that ended the turn, not the failed release", async () => {
+        expect.assertions(1);
+
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const { run } = statusRecordingRun({ failPath: DEFAULT_AGENT_FUNCTION_PATHS.releaseThread });
+        const streamGenerate: AgentStreamGenerate = async () => {
+            throw new Error("provider unavailable");
+        };
+
+        await expect(runVoiceTurn(turnOptions({ run, streamGenerate }))).rejects.toThrow("provider unavailable");
+
+        warn.mockRestore();
     });
 });
 

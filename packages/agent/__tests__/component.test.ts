@@ -246,6 +246,7 @@ describe(agentComponent, () => {
         expect(functions.agentEnsureThread.visibility).toBe("internal");
         expect(functions.agentPatchThread.visibility).toBe("internal");
         expect(functions.agentReleaseRun.visibility).toBe("internal");
+        expect(functions.agentReleaseThread.visibility).toBe("internal");
         // Loop-dispatched over the admin channel — never a client reference.
         expect(functions.agentSetState.visibility).toBe("internal");
         // Graph memory: written by the run-end extract step, read by the

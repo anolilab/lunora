@@ -1,9 +1,20 @@
 import { fromBase64 } from "../../../shared/base64";
 import { decodeIdentityHeader } from "../../../shared/identity-header";
+import { resolveWorkflowHandle } from "../../../shared/workflow-binding";
 import { compactHistory } from "./agent-loop";
 import { buildModelMessages } from "./model-messages";
+import { agentClassName } from "./naming";
 import { toFunctionReference } from "./paths";
-import type { AgentCompact, AgentDefinition, AgentFunctionPaths, AgentMessageRow, AgentRunFunction, AgentStreamGenerate } from "./types";
+import { releaseAndWake } from "./run-release";
+import type {
+    AgentCompact,
+    AgentDefinition,
+    AgentFunctionPaths,
+    AgentMessageRow,
+    AgentRunFunction,
+    AgentStreamGenerate,
+    AgentWorkflowBindingLike,
+} from "./types";
 
 /** Client-side capture format the STT WAV wrapper assumes: 16kHz, mono, 16-bit PCM. */
 const PCM_SAMPLE_RATE = 16_000;
@@ -117,10 +128,12 @@ interface RunVoiceTurnOptions {
 
     /** Stable per-socket id — the message-key prefix that keeps persisted rows idempotent. */
     connectionId: string;
-    /** The Worker env (resolves a dynamic `instructions` thunk). */
+    /** The Worker env (resolves a dynamic `instructions` thunk, and the agent's Workflow on a host that binds it there). */
     env: Record<string, unknown>;
     /** The agent's `lunora/agents.ts` export name (thread attribution). */
     exportName: string;
+    /** The Durable Object's `ctx.exports`, through which the turn wakes a text run queued behind it. */
+    exports?: unknown;
     /** Thread owner (the socket's verified identity), passed through to `ensureThread`. */
     owner?: string;
     /** Dispatch paths of the shared agent thread functions. */
@@ -282,6 +295,7 @@ const runVoiceTurn = async (options: RunVoiceTurnOptions): Promise<VoiceTurnResu
         connectionId,
         env,
         exportName,
+        exports,
         owner,
         paths,
         pcm,
@@ -314,6 +328,21 @@ const runVoiceTurn = async (options: RunVoiceTurnOptions): Promise<VoiceTurnResu
     const ensureThread = toFunctionReference(paths.ensureThread);
     const listMessages = toFunctionReference(paths.listMessages);
     const patchThread = toFunctionReference(paths.patchThread);
+    const releaseThread = toFunctionReference(paths.releaseThread);
+
+    // Never throws: the turn's own outcome is already decided when it runs, and a
+    // failed release must neither withdraw an answer the caller heard nor replace
+    // the error that ended the turn.
+    const endTurn = async (): Promise<void> => {
+        try {
+            const binding = resolveWorkflowHandle<AgentWorkflowBindingLike>(env, exports, agentClassName(exportName), ["get"]);
+
+            await releaseAndWake(binding, async () => run(releaseThread, { key: threadKey }));
+        } catch (error) {
+            // eslint-disable-next-line no-console -- the thread stays held until the staleness reclaim, which must be visible
+            console.warn(`@lunora/agent: could not release thread "${threadKey}" after a voice turn`, error);
+        }
+    };
 
     // Bootstrap FIRST: `ensureThread` carries the thread's owner gate, and
     // everything below it — transcription above all — is a paid model call. A
@@ -327,7 +356,7 @@ const runVoiceTurn = async (options: RunVoiceTurnOptions): Promise<VoiceTurnResu
 
     // From here on the thread is marked live, so EVERY exit — the silent-utterance
     // short-circuit, a failed history read, a throwing `instructions` thunk, a
-    // provider error — must hand it back idle. `agentEnsureThread` treats
+    // provider error — must release it. `agentEnsureThread` treats
     // "running" as a live run, so one uncaught failure here rejected every later
     // voice turn AND every durable text run on this thread for ABANDONED_RUN_MS
     // (13 hours). The previous shape opened this `try` three statements too late.
@@ -335,7 +364,7 @@ const runVoiceTurn = async (options: RunVoiceTurnOptions): Promise<VoiceTurnResu
         const userText = (text ?? (pcm ? await transcribe(pcm) : "")).trim();
 
         if (userText.length === 0) {
-            await run(patchThread, { key: threadKey, status: "idle" });
+            await endTurn();
 
             return { assistantText: "", interrupted: false, userText: "" };
         }
@@ -444,7 +473,7 @@ const runVoiceTurn = async (options: RunVoiceTurnOptions): Promise<VoiceTurnResu
         const assistantText = interrupted ? spoken : result.text;
 
         await run(appendMessage, { content: assistantText, messageKey: `voice:${connectionId}:${String(turn)}:assistant`, role: "assistant", threadKey });
-        await run(patchThread, { key: threadKey, status: "idle" });
+        await endTurn();
 
         send(interrupted ? { type: "interrupted" } : { text: assistantText, type: "assistant_done" });
 
@@ -452,8 +481,8 @@ const runVoiceTurn = async (options: RunVoiceTurnOptions): Promise<VoiceTurnResu
     } catch (error) {
         // Any failure after the thread was marked live (STT, the history read, an
         // `instructions` thunk, a provider/Workers AI error out of streamGenerate)
-        // must not leave the SHARED thread wedged at status:"running": reset it to
-        // idle before propagating so `useAgentChat`, `agentEnsureThread`'s live-run
+        // must not leave the SHARED thread wedged at status:"running": release it
+        // before propagating so `useAgentChat`, `agentEnsureThread`'s live-run
         // check, and status-sensitive logic stay consistent. An abort does NOT
         // throw — streamGenerate resolves normally — so only genuine errors reach here.
         turnFailed = true;
@@ -463,7 +492,7 @@ const runVoiceTurn = async (options: RunVoiceTurnOptions): Promise<VoiceTurnResu
             send({ type: "assistant_discarded" });
         }
 
-        await run(patchThread, { key: threadKey, status: "idle" });
+        await endTurn();
 
         throw error;
     }
