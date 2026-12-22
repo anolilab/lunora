@@ -1720,7 +1720,7 @@ interface MiddlewareNext<ContextIn> {
 interface MigrationCovers {
     readonly jurisdiction?: "eu" | "fedramp" | "none" | "us";
     readonly memory?: true;
-    readonly shardMode?: "global" | "global:d1" | "global:hyperdrive" | "root" | `shardBy:${string}`;
+    readonly shardMode?: "global" | "global:d1" | "global:hyperdrive" | "root" | `global:d1:${string}` | `shardBy:${string}`;
     readonly table?: string;
     readonly ttl?: {
         readonly after?: number;
