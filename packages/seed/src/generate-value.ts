@@ -5,7 +5,9 @@ import { copycat } from "./copycat";
 import { metaOf, unwrapOptional } from "./introspect";
 
 /**
- * Generate one deterministic fake value for a validator. The `input` is the
+ * Generate one deterministic fake value for a validator, in the native form that
+ * validator parses (a `bigint`, an `ArrayBuffer`, …). An adapter that sends it as
+ * JSON encodes it with `@lunora/wire`. The `input` is the
  * copycat hash seed — pass something stable and unique per (table, row, field)
  * so the same plan always reproduces, e.g. `["users", 3, "email"]`.
  *
@@ -70,11 +72,14 @@ const inclusiveAbove = (exclusive: number, maximum: number | undefined, integer:
  * `minimum` / `maximum`, so the generator and the `.unique()` deal read one range:
  * `exclusiveMinimum` becomes the next integer (or `+ε` for a float, the interval's
  * midpoint when the maximum is closer than `ε`), and an
- * `integer` column rounds its bounds inward.
+ * `integer` or `v.bigint()` column rounds its bounds inward. JSON Schema has no
+ * bigint, so a `v.bigint()` column's `enum` may list plain integers; those are
+ * turned into the bigints the column accepts.
  */
 const constraintsOf = (validator: Validator): Constraints => {
     const raw = (metaOf(validator).constraints ?? {}) as Constraints;
-    const integer = raw.type === "integer";
+    const isBigint = validator.kind === "bigint";
+    const integer = isBigint || raw.type === "integer";
     let { maximum, minimum } = raw;
 
     if (typeof raw.exclusiveMinimum === "number") {
@@ -88,7 +93,13 @@ const constraintsOf = (validator: Validator): Constraints => {
         maximum = maximum === undefined ? undefined : Math.floor(maximum);
     }
 
-    return { ...raw, maximum, minimum, minimumFromExclusive: raw.minimum === undefined && typeof raw.exclusiveMinimum === "number" };
+    return {
+        ...raw,
+        enum: isBigint ? raw.enum?.map((value) => (Number.isInteger(value) ? BigInt(value as number) : value)) : raw.enum,
+        maximum,
+        minimum,
+        minimumFromExclusive: raw.minimum === undefined && typeof raw.exclusiveMinimum === "number",
+    };
 };
 
 /**
@@ -152,7 +163,7 @@ const wordsOf = (fieldName: string): string[] =>
  */
 const NUMBER_RANGE = { max: 1000, min: 0 } as const;
 
-/** Default `v.bigint()` bounds. Well within `Number.MAX_SAFE_INTEGER`, so the plain-number wire form loses no precision. */
+/** Default `v.bigint()` bounds. Plain numbers, like declared bounds: the value is drawn as a number and converted last. */
 const BIGINT_RANGE = { max: 1_000_000, min: 0 } as const;
 
 /** How far back a generated timestamp may fall. Six months is wide enough that a `YYYY-MM` search selects a real subset rather than everything or nothing. */
@@ -477,14 +488,7 @@ const generateValue = (validator: Validator, fieldName: string, input: unknown, 
         }
 
         case "bigint": {
-            // Emit a plain number so the value survives JSON serialisation on every
-            // adapter path (CLI NDJSON, studio JSON response, testing harness). The
-            // default range [0, 1_000_000] is well within Number.MAX_SAFE_INTEGER,
-            // so no integer precision is lost. Adapters that write to the DO's
-            // SQLite layer must coerce this back to BigInt before insert (see
-            // testing.ts). Declared bounds win over the default, the same as the
-            // `number` arm and the `.unique()` twin's `boundedNumeric`.
-            return copycat.int(input, resolveRange(constraints, BIGINT_RANGE, fieldName));
+            return BigInt(copycat.int(input, resolveRange(constraints, BIGINT_RANGE, fieldName)));
         }
 
         case "boolean": {
@@ -492,13 +496,7 @@ const generateValue = (validator: Validator, fieldName: string, input: unknown, 
         }
 
         case "bytes": {
-            // Emit a plain number[] so the value survives JSON serialisation on
-            // every adapter path without a custom replacer. Adapters that write
-            // directly to the DO (see testing.ts) must coerce this back to an
-            // ArrayBuffer / Uint8Array before insert; JSON-over-HTTP adapters
-            // (CLI NDJSON, studio) already transmit byte arrays to the worker,
-            // which reconstructs the buffer from the wire representation.
-            return Array.from({ length: 8 }, (_, index) => copycat.int([input, index], { max: 255, min: 0 }));
+            return Uint8Array.from({ length: 8 }, (_, index) => copycat.int([input, index], { max: 255, min: 0 })).buffer;
         }
 
         case "date":
@@ -521,6 +519,13 @@ const generateValue = (validator: Validator, fieldName: string, input: unknown, 
                 fieldName,
                 "is a v.from() validator, whose external Standard Schema the seeder cannot introspect to invent a conforming value (give the column a concrete v.* type instead)",
             );
+        }
+
+        case "geoPoint": {
+            return {
+                lat: copycat.float([input, "lat"], { fractionDigits: 6, max: 90, min: -90 }),
+                lng: copycat.float([input, "lng"], { fractionDigits: 6, max: 180, min: -180 }),
+            };
         }
 
         case "id": {
@@ -586,7 +591,9 @@ const generateValue = (validator: Validator, fieldName: string, input: unknown, 
         }
 
         default: {
-            return copycat.word(input);
+            // A word is wrong for every kind without a case above, so a kind added to
+            // `@lunora/values` is refused here until it has a generator.
+            return refuseColumn(fieldName, `is a v.${inner.kind}() column, which the seeder has no generator for`);
         }
     }
 };

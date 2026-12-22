@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { decodeWire } from "@lunora/wire";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { handleSeedRequest } from "../../src/studio-host/seed-handler";
@@ -114,6 +115,32 @@ export default defineSchema({
         expect(result.status).toBe(409);
         expect(result.body).toMatchObject({ error: "seed-refused", ok: false });
         expect((result.body as { message: string }).message).toMatch(/required foreign key "parentId" points at "nodes"/u);
+    });
+
+    it("returns bigint, bytes and geo cells the studio client decodes to native values", async () => {
+        expect.assertions(4);
+
+        writeFileSync(
+            join(lunoraDirectory, "schema.ts"),
+            `import { defineSchema, defineTable, v } from "@lunora/server";
+
+export default defineSchema({
+    readings: defineTable({ amount: v.bigint(), blobs: v.array(v.bytes()), place: v.geoPoint() }),
+});
+`,
+            "utf8",
+        );
+
+        const result = await handleSeedRequest({ body: { count: 5, table: "readings" }, method: "POST", projectRoot });
+        // The host sends the body through `JSON.stringify`.
+        const sent = JSON.stringify(result.body);
+        const { rows } = JSON.parse(sent) as { rows: unknown };
+        const [first] = decodeWire(rows) as { amount: unknown; blobs: unknown[]; place: unknown }[];
+
+        expect(rows).toHaveLength(5);
+        expect(first!.amount).toBeTypeOf("bigint");
+        expect(first!.blobs[0]).toBeInstanceOf(ArrayBuffer);
+        expect(first!.place).toStrictEqual({ lat: expect.any(Number), lng: expect.any(Number) });
     });
 
     it("clamps the count to the safety bound", async () => {

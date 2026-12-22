@@ -29,8 +29,12 @@ interface ValidatorMeta {
 /** Read a validator's internal `_meta` bag. */
 const metaOf = (validator: Validator): ValidatorMeta => (validator as { _meta?: ValidatorMeta })._meta ?? {};
 
-/** Unwrap a leading `v.optional(...)`, returning the inner validator (or the validator itself). */
-const unwrapOptional = (validator: Validator): Validator => optionalInner(validator) ?? validator;
+/** Unwrap every leading `v.optional(...)`, returning the inner validator (or the validator itself). */
+const unwrapOptional = (validator: Validator): Validator => {
+    const inner = optionalInner(validator);
+
+    return inner === undefined ? validator : unwrapOptional(inner);
+};
 
 /** A single seedable column. */
 interface FieldSpec {

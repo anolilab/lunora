@@ -66,6 +66,7 @@
         "@lunora/server": "^1.0.0-alpha.321",
         "@lunora/testing": "^1.0.0-alpha.351",
         "@lunora/values": "^1.0.0-alpha.102",
+        "@lunora/wire": "^1.0.0-alpha.10",
         "@types/node": "catalog:types",
         "@visulima/packem": "catalog:build",
         "@vitest/coverage-v8": "catalog:test",

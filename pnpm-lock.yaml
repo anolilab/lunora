@@ -4099,6 +4099,9 @@ importers:
       '@lunora/studio':
         specifier: workspace:*
         version: link:../studio
+      '@lunora/wire':
+        specifier: ^1.0.0-alpha.10
+        version: link:../wire
       '@visulima/colorize':
         specifier: catalog:cli
         version: 3.0.0
@@ -5894,6 +5897,9 @@ importers:
       '@lunora/values':
         specifier: workspace:*
         version: link:../values
+      '@lunora/wire':
+        specifier: ^1.0.0-alpha.10
+        version: link:../wire
       '@types/node':
         specifier: catalog:types
         version: 26.6.11
