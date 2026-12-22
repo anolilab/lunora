@@ -4021,6 +4021,15 @@ type TriggerOpLike = "delete" | "insert" | "update";
 type TriggerTimingLike = "after" | "before";
 ```
 
+### `TtlSweepCursor` (interface)
+
+```ts
+interface TtlSweepCursor {
+    expiry: number;
+    rowid: number;
+}
+```
+
 ### `TtlSweepSpec` (interface)
 
 ```ts
@@ -4238,7 +4247,7 @@ const applicationRowChanges: (sql: SqlExec) => number;
 ### `applyCdcChanges` (const)
 
 ```ts
-const applyCdcChanges: (writer: DatabaseWriterLike, changes: ReadonlyArray<CdcChange>, schema?: SchemaLike) => Promise<void>;
+const applyCdcChanges: (writer: DatabaseWriterLike, changes: ReadonlyArray<CdcChange>, schema?: SchemaLike, options?: ApplyCdcOptions) => Promise<void>;
 ```
 
 ### `applyInsertDefaults` (const)
@@ -5990,7 +5999,8 @@ const runTriggers: (options: RunTriggersOptions) => Promise<void>;
 ### `selectExpiredIds` (const)
 
 ```ts
-const selectExpiredIds: (sql: SqlExec, spec: TtlSweepSpec, now: number, limit: number) => {
+const selectExpiredIds: (sql: SqlExec, spec: TtlSweepSpec, now: number, limit: number, from?: TtlSweepCursor) => {
+    cursors: TtlSweepCursor[];
     hasMore: boolean;
     ids: string[];
 };
@@ -6570,6 +6580,14 @@ const ADMIN_TOKEN_SCOPES: readonly [
 
 ```ts
 type AdminTokenScope = (typeof ADMIN_TOKEN_SCOPES)[number];
+```
+
+### `ApplyCdcOptions` (interface)
+
+```ts
+interface ApplyCdcOptions {
+    origin?: "changelog" | "external";
+}
 ```
 
 ### `BackfillState` (interface)

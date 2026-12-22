@@ -147,6 +147,7 @@ import type {
     TransactionLimits,
     TransactionLimitWarning,
     TransactionSqlLike,
+    TtlSweepCursor,
     TtlSweepSpec,
     VectorBackfillProgress,
     WorkflowInstanceStatusResult,
@@ -3269,6 +3270,12 @@ abstract class ShardDO {
      * every refusal. In-memory on purpose, like the alarm breaker's trip flag.
      */
     private readonly scheduleRateTripLoggedAt = new Map<string, number>();
+
+    /**
+     * How far each table's unfinished TTL backlog has been swept (see {@link ShardDO.sweepTtlTable}).
+     * In-memory: a new instance starts again at the oldest expiry and tries the rows it had paged past once more.
+     */
+    private readonly ttlSweepCursors = new Map<string, TtlSweepCursor>();
 
     /** Monotonic per-DO poke id source; correlates a poke's `pokeStart`/`pokePart`/`pokeEnd` frames. */
     private pokeSequence = 0;
@@ -7116,12 +7123,15 @@ abstract class ShardDO {
      * spec, every batch) — not per-row or per-spec — because the ceiling exists to
      * bound one alarm tick's total isolate cost, not any single table's. A
      * `TRANSACTION_LIMIT_EXCEEDED` mid-batch is "batch full", not a genuine
-     * failure: `selectExpiredIds` never re-selects an already-deleted row, so
-     * deletion IS the resumable checkpoint here — no separate cursor is needed.
-     * The sweep stops immediately, logs a `warn` (not `recordShapeError`, which
+     * failure: the rows already deleted stay deleted, and the next tick goes on
+     * from there. The sweep stops immediately, logs a `warn` (not `recordShapeError`, which
      * would surface as a genuine failure), and returns `Date.now()` so the shared
      * alarm re-arms promptly via `nextPollAlarmTarget`'s existing due-now floor,
      * rather than waiting out the full `TTL_SWEEP_INTERVAL_MS` cadence.
+     *
+     * A row whose delete fails for any other reason is reported and left for a later
+     * pass (see {@link ShardDO.sweepTtlTable}), so it holds up neither the rows and
+     * tables after it nor the cadence.
      */
     protected async pollTtlSweeps(trace?: TraceRefLike): Promise<number | undefined> {
         const specs = this.ttlSweeps();
@@ -7130,29 +7140,16 @@ abstract class ShardDO {
             return undefined;
         }
 
-        const sql = this.sql as SqlExec;
         const now = Date.now();
         // No near-limit callback: a sweep runs until the meter fills by design, so "the transaction will fail" would be false.
         const headroom = new TransactionHeadroomTracker(this.transactionLimits());
 
         for (const spec of specs) {
-            let batches = 0;
-            let hasMore = true;
+            // eslint-disable-next-line no-await-in-loop -- tables share one transaction meter, so they are swept in turn
+            const limitHit = await this.sweepTtlTable(spec, now, headroom, trace);
 
-            while (hasMore && batches < TTL_SWEEP_MAX_BATCHES) {
-                const page = selectExpiredIds(sql, spec, now, TTL_SWEEP_BATCH);
-
-                for (const id of page.ids) {
-                    // eslint-disable-next-line no-await-in-loop -- per-row writer deletes must serialise to avoid OCC contention on the shard DO (same reasoning as `runShardBulkRowOp`)
-                    const limitHit = await this.deleteExpiredTtlRow(spec, id, now, headroom, trace);
-
-                    if (limitHit) {
-                        return Date.now();
-                    }
-                }
-
-                hasMore = page.hasMore;
-                batches += 1;
+            if (limitHit) {
+                return Date.now();
             }
         }
 
@@ -18016,22 +18013,77 @@ abstract class ShardDO {
     }
 
     /**
+     * Sweep one table's expired rows, up to the per-tick bound. Returns `true` when the
+     * transaction limit was hit (the caller must stop the pass).
+     *
+     * A row that cannot be deleted (an `onDelete: "restrict"` holder, a throwing
+     * trigger) stays expired, so every later select would return it first. The
+     * cursor pages past it. It is kept between passes because a table can hold more
+     * such rows than one pass may touch, and a pass that always began at the oldest
+     * would never reach the deletable rows behind them. Reaching the end of the
+     * backlog clears it, so the failed rows are tried again on the next pass.
+     */
+    private async sweepTtlTable(spec: TtlSweepSpec, now: number, headroom: TransactionHeadroomTracker, trace?: TraceRefLike): Promise<boolean> {
+        const { table } = spec;
+        let failed = 0;
+        let firstFailure = "";
+
+        const onFailure = (id: string, error: unknown): void => {
+            failed += 1;
+
+            if (failed === 1) {
+                firstFailure = `"${id}": ${error instanceof Error ? error.message : String(error)}`;
+            }
+        };
+
+        try {
+            for (let batch = 0; batch < TTL_SWEEP_MAX_BATCHES; batch += 1) {
+                const page = selectExpiredIds(this.sql as SqlExec, spec, now, TTL_SWEEP_BATCH, this.ttlSweepCursors.get(table));
+
+                for (const [index, id] of page.ids.entries()) {
+                    // eslint-disable-next-line no-await-in-loop -- per-row writer deletes must serialise to avoid OCC contention on the shard DO (same reasoning as `runShardBulkRowOp`)
+                    const limitHit = await this.deleteExpiredTtlRow(spec, id, now, headroom, onFailure, trace);
+
+                    if (limitHit) {
+                        return true;
+                    }
+
+                    this.ttlSweepCursors.set(table, page.cursors[index] as TtlSweepCursor);
+                }
+
+                if (!page.hasMore) {
+                    this.ttlSweepCursors.delete(table);
+
+                    return false;
+                }
+            }
+
+            return false;
+        } finally {
+            if (failed > 0) {
+                this.recordShapeError("ttl:sweep", `TTL sweep could not delete ${String(failed)} expired row(s) of "${table}", first ${firstFailure}`, trace);
+            }
+        }
+    }
+
+    /**
      * Delete one expired row through {@link ShardDO.runShardWrite}, passing this
      * sweep's own by-value meter (the override's `this.transactionHeadroom()`
      * fallback would mint a fresh budget per row, bounding nothing),
      * absorbing a `TRANSACTION_LIMIT_EXCEEDED` as "batch full" rather than
-     * letting it propagate — split out of {@link ShardDO.pollTtlSweeps} to keep
+     * letting it propagate — split out of {@link ShardDO.sweepTtlTable} to keep
      * that method's own complexity down. Returns `true` when the limit was hit
      * (the caller must stop the sweep pass) and logs a `warn` recording it; `false`
      * on an ordinary successful delete, or on a row that is no longer expired.
-     * Any OTHER thrown error still propagates — only the meter's own signal is
-     * contained here.
+     * Any OTHER error of the delete goes to `onFailure`; the caller reports those once
+     * per table.
      */
     private async deleteExpiredTtlRow(
         spec: TtlSweepSpec,
         id: string,
         now: number,
         headroom: TransactionHeadroomTracker,
+        onFailure: (id: string, error: unknown) => void,
         trace?: TraceRefLike,
     ): Promise<boolean> {
         const { table } = spec;
@@ -18063,7 +18115,9 @@ abstract class ShardDO {
                 return true;
             }
 
-            throw error;
+            onFailure(id, error);
+
+            return false;
         }
     }
 

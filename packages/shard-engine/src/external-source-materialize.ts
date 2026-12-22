@@ -52,7 +52,7 @@ const materializeExternalRows = async (
 ): Promise<MaterializeResult> => {
     const { changes, nextBaseline } = diffExternalSource(pulled, baseline, options);
 
-    await applyCdcChanges(writer, changes);
+    await applyCdcChanges(writer, changes, undefined, { origin: "external" });
 
     return { applied: changes.length, nextBaseline };
 };
@@ -121,7 +121,7 @@ const materializeExternalRowsIncremental = async (
         changes.push({ doc: value, id, op: "insert", seq: 0, table, ts: 0 });
     }
 
-    await applyCdcChanges(writer, changes);
+    await applyCdcChanges(writer, changes, undefined, { origin: "external" });
 
     return { applied: changes.length };
 };

@@ -249,6 +249,80 @@ describe("applyCdcChanges (replay-PITR engine)", () => {
     });
 });
 
+describe("replaying a changelog delete on a .softDelete() table", () => {
+    const softDeleteSchema: SchemaLike = {
+        tables: {
+            presence: {
+                indexes: [],
+                memoryMode: true,
+                relationMap: { user: { field: "userId", kind: "one", onDelete: "cascade", references: "_id", table: "users" } },
+                shape: { userId: { kind: "string" } },
+            },
+            users: {
+                indexes: [{ fields: ["email"], name: "by_email", unique: true }],
+                shape: { deletedAt: { kind: "number" }, email: { kind: "string" } },
+                softDeleteMode: { field: "deletedAt" },
+            },
+        },
+    };
+
+    const hardDelete: CdcChange = { id: "u1", op: "delete", seq: 1, table: "users", ts: 1 };
+
+    const setupUser = async (): Promise<DatabaseWriterLike> => {
+        runShardMigrations(harness.sql, softDeleteSchema);
+
+        const writer = createShardContextDatabase({ clock: () => 1_700_000_000_000, schema: softDeleteSchema, sql: harness.sql });
+
+        await writer.insert("users", { _id: "u1", email: "a@example.com" }, { allowExplicitId: true });
+
+        return writer;
+    };
+
+    beforeEach(() => {
+        harness = createSqliteExec();
+    });
+
+    afterEach(() => {
+        harness.close();
+    });
+
+    it("physically removes a live row", async () => {
+        expect.assertions(1);
+
+        const writer = await setupUser();
+
+        await applyCdcChanges(writer, [hardDelete]);
+
+        await expect(writer.get("users", "u1")).resolves.toBeNull();
+    });
+
+    it("physically removes a row that is already soft-deleted, freeing its unique key", async () => {
+        expect.assertions(3);
+
+        const writer = await setupUser();
+
+        await writer.delete("users", "u1");
+
+        await expect(writer.get("users", "u1")).resolves.toMatchObject({ deletedAt: 1_700_000_000_000 });
+
+        await applyCdcChanges(writer, [hardDelete]);
+
+        await expect(writer.get("users", "u1")).resolves.toBeNull();
+        await expect(writer.insert("users", { _id: "u2", email: "a@example.com" }, { allowExplicitId: true })).resolves.toBe("u2");
+    });
+
+    it("still cascades into a .memory() table, whose own delete the changelog never records", async () => {
+        expect.assertions(1);
+
+        const writer = await setupUser();
+
+        await writer.insert("presence", { _id: "p1", userId: "u1" }, { allowExplicitId: true });
+        await applyCdcChanges(writer, [hardDelete]);
+
+        await expect(writer.get("presence", "p1")).resolves.toBeNull();
+    });
+});
+
 describe("cdc round-trip of a v.bigint() column (plan 265)", () => {
     // A dedicated schema — `messagesSchema` declares no bigint/bytes column,
     // and this regression is specifically about `recordCdc` (ctx-db-cdc.ts)

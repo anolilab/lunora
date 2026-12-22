@@ -41,20 +41,50 @@ export interface TtlSweepSpec {
     table: string;
 }
 
+/** A row's place in the sweep's order, for paging past rows that could not be deleted. */
+export interface TtlSweepCursor {
+    /** The row's `field` value, without the `after` offset. */
+    expiry: number;
+    rowid: number;
+}
+
 /**
  * Select up to `limit` ids of rows in `spec.table` whose TTL expired at `now`
- * (i.e. `field + (after ?? 0) < now`). `hasMore` is `true` when matches remained
- * beyond `limit`, so the caller can loop a bounded batch. When `spec.softDeleteField`
- * is set, rows already soft-deleted (marker non-null) are excluded so the sweep
- * never re-touches a tombstone.
+ * (i.e. `field + (after ?? 0) < now`), oldest expiry first. `hasMore` is `true` when
+ * matches remained beyond `limit`, so the caller can loop a bounded batch. When
+ * `spec.softDeleteField` is set, rows already soft-deleted (marker non-null) are
+ * excluded so the sweep never re-touches a tombstone. `cursors[n]` is the place of
+ * `ids[n]`; pass one as `from` to select only the rows behind it.
+ *
+ * Ordered by `(field, rowid)` because that is the `__ttl` index's own order. Ordering
+ * by `id` makes SQLite walk the primary key over every live row, or sort the whole
+ * backlog for each page.
  */
-export const selectExpiredIds = (sql: SqlExec, spec: TtlSweepSpec, now: number, limit: number): { hasMore: boolean; ids: string[] } => {
-    const query = dsql`SELECT id FROM ${dsql.identifier(spec.table)} WHERE ${dsql.join(expiredConditions(spec, now), dsql` AND `)} LIMIT ${dsql.raw(String(Math.max(0, Math.floor(limit)) + 1))}`;
-    const rows = runDrizzle<{ id: string }>(sql, query).toArray();
-    const hasMore = rows.length > limit;
-    const ids = rows.slice(0, limit).map((row) => row.id);
+export const selectExpiredIds = (
+    sql: SqlExec,
+    spec: TtlSweepSpec,
+    now: number,
+    limit: number,
+    from?: TtlSweepCursor,
+): { cursors: TtlSweepCursor[]; hasMore: boolean; ids: string[] } => {
+    const expiry = jsonPathSql(spec.field);
+    const conditions = expiredConditions(spec, now);
 
-    return { hasMore, ids };
+    if (from !== undefined) {
+        conditions.push(dsql`${expiry} >= ${from.expiry}`, dsql`(${expiry} > ${from.expiry} OR rowid > ${from.rowid})`);
+    }
+
+    const query = dsql`SELECT id, ${expiry} AS expiry, rowid AS row_id FROM ${dsql.identifier(spec.table)} WHERE ${dsql.join(conditions, dsql` AND `)} ORDER BY ${expiry}, rowid LIMIT ${dsql.raw(String(Math.max(0, Math.floor(limit)) + 1))}`;
+    const rows = runDrizzle<{ expiry: number; id: string; row_id: number }>(sql, query).toArray();
+    const page = rows.slice(0, limit);
+
+    return {
+        cursors: page.map((row) => {
+            return { expiry: row.expiry, rowid: row.row_id };
+        }),
+        hasMore: rows.length > limit,
+        ids: page.map((row) => row.id),
+    };
 };
 
 /**

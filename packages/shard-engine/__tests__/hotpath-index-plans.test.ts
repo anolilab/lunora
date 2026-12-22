@@ -75,6 +75,21 @@ describe("hot-path index plans", () => {
         expect(softEarliest.join(",")).toContain("SEARCH otps USING COVERING INDEX otps__ttl");
     });
 
+    it("pages the ttl sweep past a cursor in index order, without a sort", () => {
+        expect.assertions(4);
+
+        runShardMigrations(harness.sql, schema);
+
+        const from = { expiry: 100, rowid: 5 };
+        const [sweep] = plansOf((sql) => selectExpiredIds(sql, { field: "expiresAt", table: "sessions" }, 1000, 10, from));
+        const [softSweep] = plansOf((sql) => selectExpiredIds(sql, { field: "expiresAt", softDeleteField: "deletedAt", table: "otps" }, 1000, 10, from));
+
+        expect(sweep).toContain("SEARCH sessions USING INDEX sessions__ttl");
+        expect(sweep).not.toContain("TEMP B-TREE");
+        expect(softSweep).toContain("SEARCH otps USING INDEX otps__ttl");
+        expect(softSweep).not.toContain("TEMP B-TREE");
+    });
+
     it("reports the earliest live expiry, with the after offset, and nothing for an empty table", () => {
         expect.assertions(3);
 

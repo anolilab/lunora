@@ -756,6 +756,16 @@ const bumpCdcEpoch = (sql: SqlExec): string => {
     return next;
 };
 
+/** How {@link applyCdcChanges} treats the changes it is given. */
+interface ApplyCdcOptions {
+    /**
+     * Where the changes come from; `"changelog"` when absent. A changelog records a soft delete as an `update`, so
+     * its `delete` is always a physical removal and is replayed as one. An `"external"` source's `delete` only says
+     * the upstream row is gone, so a `.softDelete()` table keeps the row and marks it.
+     */
+    origin?: "changelog" | "external";
+}
+
 /**
  * Replay a CDC change against a live writer: insert/update post-images become
  * an upsert (insert with the explicit id, falling back to replace when the row
@@ -763,9 +773,11 @@ const bumpCdcEpoch = (sql: SqlExec): string => {
  * point-in-time recovery — apply a base snapshot, then replay the changelog up
  * to the target moment in commit order.
  */
-const applyCdcChange = async (writer: DatabaseWriterLike, change: CdcChange): Promise<void> => {
+const applyCdcChange = async (writer: DatabaseWriterLike, change: CdcChange, origin: ApplyCdcOptions["origin"]): Promise<void> => {
     if (change.op === "delete") {
-        await writer.delete(change.table, change.id);
+        // Not `skipOnDelete`: the changelog has the source's other cascades, but never one into a
+        // `.memory()` table, so skipping would leave that holder pointing at a removed row.
+        await writer.delete(change.table, change.id, { hard: origin !== "external" });
 
         return;
     }
@@ -886,12 +898,17 @@ const currentChange = (change: CdcChange, aliases: RenameAliases): CdcChange => 
  * an admin point-in-time replay, a restored export): each change is then applied under the table and field names the
  * schema holds now. Without it the batch is applied exactly as recorded.
  */
-const applyCdcChanges = async (writer: DatabaseWriterLike, changes: ReadonlyArray<CdcChange>, schema?: SchemaLike): Promise<void> => {
+const applyCdcChanges = async (
+    writer: DatabaseWriterLike,
+    changes: ReadonlyArray<CdcChange>,
+    schema?: SchemaLike,
+    options: ApplyCdcOptions = {},
+): Promise<void> => {
     const aliases = schema === undefined ? undefined : renameAliases(schema);
 
     for (const change of changes) {
         // eslint-disable-next-line no-await-in-loop -- replay MUST be sequential: per-row commit order is the correctness contract.
-        await applyCdcChange(writer, aliases === undefined ? change : currentChange(change, aliases));
+        await applyCdcChange(writer, aliases === undefined ? change : currentChange(change, aliases), options.origin);
     }
 };
 

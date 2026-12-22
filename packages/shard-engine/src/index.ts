@@ -568,7 +568,7 @@ export type { TransactionHeadroom, TransactionLimitKind, TransactionLimits, Tran
 export { DEFAULT_TRANSACTION_LIMITS, TransactionHeadroomTracker } from "./transaction-headroom";
 export type { RunTriggersOptions } from "./triggers";
 export { hasTrigger, runTriggers } from "./triggers";
-export type { TtlSweepSpec } from "./ttl-sweep";
+export type { TtlSweepCursor, TtlSweepSpec } from "./ttl-sweep";
 export { isTtlExpired, nextTtlExpiry, selectExpiredIds } from "./ttl-sweep";
 export type {
     LifecycleDispatchInfo,
