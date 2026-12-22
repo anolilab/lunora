@@ -50,7 +50,7 @@ import {
 import applyGlobalRenames from "./declared-renames";
 import type { SqlDialect } from "./dialect-types";
 import type { SqlCtxExec } from "./sql-exec";
-import { queryAll, runInOrder } from "./sql-exec";
+import { queryAll, retryCatalogRace, runInOrder } from "./sql-exec";
 
 /**
  * Most statements sent in one `batch`. A table's statements are never split across two batches, so a batch holds whole
@@ -357,28 +357,20 @@ const predatesLedger = (schema: SchemaLike, catalog: Catalog, database: string):
     !catalog.hasLedger &&
     Object.entries(schema.tables).some(([tableName, definition]) => holdsGlobalRows(definition, database) && catalog.tables.has(foldIdentifier(tableName)));
 
-/**
- * Auto-provision every `.global()` table from the schema, in as few round trips as the engine allows.
- *
- * `CREATE TABLE IF NOT EXISTS` with the physical `id`/`_creationTime`/row-version columns plus a typed column per declared
- * field, then its secondary, default-order and `.unique()` indexes. The D1 twin of `@lunora/do`'s `runShardMigrations`: it
- * makes the schema the single source of truth for global tables, so a fresh database serves them without a hand-applied
- * migration. Idempotent (`IF NOT EXISTS`, `OR IGNORE`), additive only: it never drops or retypes a column.
- *
- * With an exec that exposes `batch` on SQLite this reads the catalog once and writes the missing DDL in a handful of
- * atomic batches; otherwise, and for any table that needs more than additive DDL, it runs the original sequence.
- */
-const runSqlGlobalTableMigrations = async (
-    exec: SqlCtxExec,
-    schema: SchemaLike,
-    dialect: SqlDialect,
-    database: string = DEFAULT_GLOBAL_DATABASE,
-): Promise<void> => {
+/** The Postgres and MySQL pass. Isolates that cold-start together run it at once, and only the loser of a catalog race needs another lap. */
+const provisionOnServer = async (exec: SqlCtxExec, schema: SchemaLike, dialect: SqlDialect, database: string): Promise<void> =>
+    retryCatalogRace(dialect, async () => {
+        await applyGlobalRenames(exec, schema, dialect, database);
+        await provisionGlobalTablesSequentially(exec, schema, dialect, database);
+    });
+
+/** The SQLite pass: in batches where the exec has `batch` and the catalog allows it, statement by statement otherwise. */
+const provisionOnSqlite = async (exec: SqlCtxExec, schema: SchemaLike, dialect: SqlDialect, database: string): Promise<void> => {
     // Before anything reads the catalog or creates a table: a declared rename has to move the old name first, or the
     // new one is created empty beside it.
     await applyGlobalRenames(exec, schema, dialect, database);
 
-    if (!exec.batch || dialect.name !== "sqlite") {
+    if (!exec.batch) {
         await provisionGlobalTablesSequentially(exec, schema, dialect, database);
 
         return;
@@ -435,6 +427,24 @@ const runSqlGlobalTableMigrations = async (
 
     await provisionGlobalTablesSequentially(exec, schema, dialect, database, deferred);
 };
+
+/**
+ * Auto-provision every `.global()` table from the schema, in as few round trips as the engine allows.
+ *
+ * `CREATE TABLE IF NOT EXISTS` with the physical `id`/`_creationTime`/row-version columns plus a typed column per declared
+ * field, then its secondary, default-order and `.unique()` indexes. The D1 twin of `@lunora/do`'s `runShardMigrations`: it
+ * makes the schema the single source of truth for global tables, so a fresh database serves them without a hand-applied
+ * migration. Idempotent (`IF NOT EXISTS`, `OR IGNORE`), additive only: it never drops or retypes a column.
+ *
+ * With an exec that exposes `batch` on SQLite this reads the catalog once and writes the missing DDL in a handful of
+ * atomic batches; otherwise, and for any table that needs more than additive DDL, it runs the original sequence.
+ */
+const runSqlGlobalTableMigrations = async (
+    exec: SqlCtxExec,
+    schema: SchemaLike,
+    dialect: SqlDialect,
+    database: string = DEFAULT_GLOBAL_DATABASE,
+): Promise<void> => (dialect.name === "sqlite" ? provisionOnSqlite(exec, schema, dialect, database) : provisionOnServer(exec, schema, dialect, database));
 
 /** The base sweep per scope, database and schema: in flight or done. A rejected run is evicted so the next caller retries. */
 const sweepsByScope = new WeakMap<object, Map<string, WeakMap<object, Promise<void>>>>();

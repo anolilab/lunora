@@ -172,6 +172,72 @@ describe("defineSchema — declared renames", () => {
         );
     });
 
+    it.each([
+        [
+            "a search index filters on",
+            /search index "s" is built on it/u,
+            () => defineTable({ a: v.string().renamedFrom("was"), b: v.string() }).searchIndex("s", { field: "b", filterFields: ["a"] }),
+        ],
+        [
+            "an aggregate index sums",
+            /aggregate index "s" is built on it/u,
+            () => defineTable({ a: v.number().renamedFrom("was") }).aggregateIndex("s", { field: "a", op: "sum" }),
+        ],
+        [
+            "an aggregate index groups by",
+            /aggregate index "s" is built on it/u,
+            () => defineTable({ a: v.string().renamedFrom("was") }).aggregateIndex("s", { by: ["a"] }),
+        ],
+        [
+            "an aggregate index filters on",
+            /aggregate index "s" is built on it/u,
+            () => defineTable({ a: v.string().renamedFrom("was") }).aggregateIndex("s", { where: { a: "x" } }),
+        ],
+        [
+            "a rank index sorts by",
+            /rank index "s" is built on it/u,
+            () => defineTable({ a: v.number().renamedFrom("was") }).rankIndex("s", { sortBy: [{ field: "a" }] }),
+        ],
+        [
+            "a rank index partitions by",
+            /rank index "s" is built on it/u,
+            () => defineTable({ a: v.string().renamedFrom("was"), b: v.number() }).rankIndex("s", { partitionBy: ["a"], sortBy: [{ field: "b" }] }),
+        ],
+        [
+            "a rank index filters on",
+            /rank index "s" is built on it/u,
+            () => defineTable({ a: v.string().renamedFrom("was"), b: v.number() }).rankIndex("s", { sortBy: [{ field: "b" }], where: { a: "x" } }),
+        ],
+        ["a geo index covers", /geo index "s" is built on it/u, () => defineTable({ a: v.geoPoint().renamedFrom("was") }).geoIndex("s", { field: "a" })],
+        [
+            "a vector index stores as metadata",
+            /vector index "[^"]+" is built on it/u,
+            () => defineTable({ a: v.string(), b: v.string().renamedFrom("was") }).vectorize("a", { ...vectorize, metadata: ["b"] }),
+        ],
+        [
+            "an external source fills",
+            /has an external \.source\(\)/u,
+            () => defineTable({ a: v.string().renamedFrom("was") }).source({ binding: "DOCS", query: "select 1" }),
+        ],
+    ])("refuses to rename a column %s", (_name, message, make) => {
+        expect.assertions(1);
+
+        expect(() => defineSchema({ notes: make() })).toThrow(message);
+    });
+
+    it("refuses any column rename on a table a standalone vector index reads, and leaves other tables alone", () => {
+        expect.assertions(2);
+
+        const indexes = {
+            notes_bio: defineVectorIndex({ dimensions: 1, embed, metric: "cosine", source: { select: (row) => String(row["bio"]), table: "notes" } }),
+        };
+
+        expect(() => defineSchema({ notes: defineTable({ bio: v.string().renamedFrom("about") }) }, indexes)).toThrow(/vector index "notes_bio"/u);
+        expect(() =>
+            defineSchema({ notes: defineTable({ bio: v.string() }), other: defineTable({ text: v.string().renamedFrom("body") }) }, indexes),
+        ).not.toThrow();
+    });
+
     it("lets an ordinary index follow the renamed column", () => {
         expect.assertions(1);
 

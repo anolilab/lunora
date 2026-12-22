@@ -498,6 +498,68 @@ const dropIndexIfExists = async (exec: SqlCtxExec, dialect: SqlDialect, table: s
 };
 
 /**
+ * Whether the engine reads two index names as one: Postgres cuts a name past 63 bytes, and MySQL compares names by the
+ * collation of its catalog. Asked before one of two "present" indexes is dropped as a duplicate of the other.
+ */
+const isOneIndexName = async (exec: SqlCtxExec, dialect: SqlDialect, table: string, left: string, right: string): Promise<boolean> => {
+    const rows = await queryAll(
+        exec,
+        dialect,
+        dialect.name === "mysql"
+            ? sql`SELECT 1 AS ${sql.identifier("present")} FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = ${table} AND index_name = ${left} AND index_name = ${right} LIMIT 1`
+            : sql`SELECT 1 AS ${sql.identifier("present")} WHERE ${left}::name = ${right}::name`,
+    );
+
+    return rows.length > 0;
+};
+
+/** A unique violation on one of the catalog's own indexes, as Postgres quotes the constraint in the message. */
+const POSTGRES_CATALOG_INDEX_RE = /"pg_\w+_index"/u;
+
+/** How many times a provisioning pass that lost a catalog race is run in all. */
+const CATALOG_RACE_ATTEMPTS = 5;
+
+/**
+ * Whether a statement failed only because another session changed the catalog under it. Postgres checks `IF NOT EXISTS`
+ * before it takes the name, so two sessions creating one table or index both pass the check and the slower one fails on
+ * a unique index of the catalog itself (`pg_type`, `pg_class`), or finds the name taken or the renamed table gone.
+ */
+const isCatalogRace = (dialect: SqlDialect, error: unknown): boolean => {
+    const { code, errno, message } = error as { code?: unknown; errno?: unknown; message?: unknown };
+
+    if (dialect.name === "mysql") {
+        // ER_NO_SUCH_TABLE: the table was renamed or dropped between the probe and the statement.
+        return errno === 1146 || code === "ER_NO_SUCH_TABLE";
+    }
+
+    if (dialect.name !== "postgres") {
+        return false;
+    }
+
+    // 42P07 duplicate_table (indexes too), 42710 duplicate_object (the table's row type), 42P01 undefined_table; 23505 only on
+    // the catalog's own indexes, never on a table's rows.
+    return (
+        code === "42P07" || code === "42710" || code === "42P01" || (code === "23505" && typeof message === "string" && POSTGRES_CATALOG_INDEX_RE.test(message))
+    );
+};
+
+/** Run an idempotent provisioning pass, again when another isolate provisioning the same database made it fail. */
+const retryCatalogRace = async (dialect: SqlDialect, pass: () => Promise<void>): Promise<void> => {
+    for (let attempt = 1; ; attempt += 1) {
+        try {
+            // eslint-disable-next-line no-await-in-loop -- each lap runs only because the previous one failed.
+            await pass();
+
+            return;
+        } catch (error) {
+            if (attempt >= CATALOG_RACE_ATTEMPTS || !isCatalogRace(dialect, error)) {
+                throw error;
+            }
+        }
+    }
+};
+
+/**
  * Whether index `name` on `table` exists, and whether it is usable. Only
  * Postgres can hold an `invalid` one: what a `CREATE INDEX CONCURRENTLY` that
  * failed part way leaves behind, which `IF NOT EXISTS` treats as present.
@@ -843,6 +905,7 @@ export {
     fieldRefSql,
     forEachRowPaged,
     indexState,
+    isOneIndexName,
     MAX_BOUND_PARAMETERS,
     nextRowVersion,
     nullSafeEqualsSql,
@@ -855,6 +918,7 @@ export {
     queryBatch,
     queryRun,
     readRowsPage,
+    retryCatalogRace,
     runInOrder,
     serializeColumnValue,
     serializeDocumentColumn,

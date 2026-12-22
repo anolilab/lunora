@@ -144,6 +144,57 @@ describe("fromPostgresJs", () => {
         expect(unsafe).toHaveBeenCalledWith("select id from t where org = $1", ["acme"], { prepare: true });
     });
 
+    /** A server holding a plan made before a column was renamed: it refuses that exact text, and only that. */
+    const stalePlanFor = (text: string, rows: unknown[] = []) =>
+        vi.fn<PostgresJsLike["unsafe"]>(async (sent) => {
+            if (sent === text) {
+                throw Object.assign(new Error("cached plan must not change result type"), { code: "0A000", routine: "RevalidateCachedQuery" });
+            }
+
+            return rows;
+        });
+
+    it("runs a query whose prepared plan went stale again as a new statement, and keeps to the new one", async () => {
+        expect.assertions(3);
+
+        const unsafe = stalePlanFor("select * from t", [{ id: "x" }]);
+        const sql = fromPostgresJs(() => {
+            return { unsafe };
+        });
+
+        await expect(sql.query("select * from t")).resolves.toStrictEqual([{ id: "x" }]);
+        await expect(sql.query("select * from t")).resolves.toStrictEqual([{ id: "x" }]);
+        expect(unsafe.mock.calls.map(([text]) => text)).toStrictEqual(["select * from t", "select * from t /* plan 1 */", "select * from t /* plan 1 */"]);
+    });
+
+    it("surfaces a stale plan inside a transaction, which it aborted, and plans afresh on the next attempt", async () => {
+        expect.assertions(3);
+
+        const unsafe = stalePlanFor("select * from t");
+        const begin = vi.fn<NonNullable<PostgresJsLike["begin"]>>(async (work) => await work({ unsafe }));
+        const sql = fromPostgresJs(() => {
+            return { begin, unsafe };
+        });
+        const attempt = async (): Promise<unknown> => await sql.transaction?.(async (tx) => await tx.query("select * from t"));
+
+        await expect(attempt()).rejects.toMatchObject({ code: "0A000" });
+        expect(unsafe).toHaveBeenCalledTimes(1);
+        await expect(attempt()).resolves.toStrictEqual([]);
+    });
+
+    it("does not run any other failure again", async () => {
+        expect.assertions(2);
+
+        const unsafe = vi.fn<PostgresJsLike["unsafe"]>().mockRejectedValue(Object.assign(new Error("LISTEN is not supported"), { code: "0A000" }));
+
+        await expect(
+            fromPostgresJs(() => {
+                return { unsafe };
+            }).query("listen x"),
+        ).rejects.toMatchObject({ code: "0A000" });
+        expect(unsafe).toHaveBeenCalledTimes(1);
+    });
+
     it("builds the driver on the first query, once, not when wrapped", async () => {
         expect.assertions(3);
 

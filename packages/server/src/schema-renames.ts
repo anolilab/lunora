@@ -121,7 +121,21 @@ const columnRenameConflict = (
         : `defineSchema: ${tableName}.${other} and ${tableName}.${column} are both declared .renamedFrom("${source}"). One column can only be renamed to one name.`;
 };
 
-const validateColumnRenames = (tableName: string, table: TableDefinition): void => {
+/**
+ * What reads a table's columns through code or an outside query, so that no declaration says which ones it is built on.
+ * Any column rename on such a table is refused: one it reads would leave it reading a name the rows no longer have.
+ */
+const opaqueColumnReader = (tableName: string, table: TableDefinition, vectorIndexes: Record<string, VectorIndexDefinition>): string | undefined => {
+    if (table.externalSource !== undefined) {
+        return "an external .source(), which writes the table's columns by name";
+    }
+
+    const index = Object.entries(vectorIndexes).find(([, candidate]) => candidate.table === tableName);
+
+    return index === undefined ? undefined : `vector index "${index[0]}", whose select() may read any column`;
+};
+
+const validateColumnRenames = (tableName: string, table: TableDefinition, vectorIndexes: Record<string, VectorIndexDefinition>): void => {
     const sources = new Map<string, string>();
     // Built only once a column actually declares a rename, so a table that declares none is never read for it.
     let companions: ReadonlyMap<string, string> | undefined;
@@ -141,6 +155,15 @@ const validateColumnRenames = (tableName: string, table: TableDefinition): void 
 
         sources.set(source, column);
 
+        const reader = opaqueColumnReader(tableName, table, vectorIndexes);
+
+        if (reader !== undefined) {
+            throw new LunoraError(
+                "VALIDATION_ERROR",
+                `defineSchema: ${tableName}.${column} is declared .renamedFrom("${source}"), but "${tableName}" has ${reader}, so the column cannot be renamed in place. Rename it in two releases: add the new column, copy the data with defineMigration, then drop the old one.`,
+            );
+        }
+
         companions ??= companionColumns(table);
 
         const owner = companions.get(column);
@@ -156,7 +179,7 @@ const validateColumnRenames = (tableName: string, table: TableDefinition): void 
 
 /**
  * Reject a `.renamedFrom()` the migration planners cannot honour: a name that is already taken, two
- * declarations claiming one source, or a Durable Object table whose companion structures (search,
+ * declarations claiming one source, or a table or column whose companion structures (search,
  * aggregate, rank and geo indexes, a vector index, an external source) are keyed on the name being
  * renamed. Failing here, at module load, is the point: the alternative is a rename that moves the base
  * table and leaves a companion behind, found on the first query after the deploy.
@@ -165,7 +188,7 @@ const validateRenames = (tables: Record<string, TableDefinition>, vectorIndexes:
     const tableSources = new Map<string, string>();
 
     for (const [tableName, table] of Object.entries(tables)) {
-        validateColumnRenames(tableName, table);
+        validateColumnRenames(tableName, table, vectorIndexes);
 
         const source = table.renamedFromTable;
 

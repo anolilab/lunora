@@ -333,13 +333,17 @@ or remove the hint. A refused rename (both names present) stops a Durable Object
 booting until the conflict is resolved or the hint is removed. Postgres and MySQL
 `.global()` tables carry their indexes to the new names on every pass that finds the table
 renamed, so a pass that failed between the table and its indexes is finished by the next
-one. A MySQL column renamed only in case is renamed in place, in any letters the server
+one. The unique index of a renamed `.unique()` column moves to the column's new name too, so
+the old name is free for a later column. A MySQL column renamed only in case is renamed in place, in any letters the server
 folds (`Ärger` to `ärger` as much as `Title` to `title`): the server's own comparison of
 the two names decides what counts as the same column.
 
 `defineSchema` refuses a rename it cannot honour, at module load: a table with a
 search, aggregate, rank or geo index, a vector index or a `.source()`, and a column
-one of those is built on. Their companion tables are keyed on the name, so
+one of those indexes is built on. On a table with a `.source()`, or one a standalone
+`defineVectorIndex` reads, it refuses every column rename: the source writes columns by
+name and `select()` can read any of them, so nothing declares which ones a rename would
+break. Companion tables are keyed on the name, so
 rename in two releases there: add the new column or table, copy the data with a
 `defineMigration`, then drop the old one.
 
