@@ -1,9 +1,8 @@
-import { DatabaseSync } from "node:sqlite";
-
 import { beforeAll, describe, test } from "vitest";
 
 import type { RateLimitConfigMap } from "../src/index";
 import { createSqlStore, RateLimiter, tokenBudget } from "../src/index";
+import createSql from "./cached-sql";
 
 /**
  * Store operations per consume of an existing key, on the SQL store over a real `node:sqlite`: the steady state of
@@ -11,7 +10,7 @@ import { createSqlStore, RateLimiter, tokenBudget } from "../src/index";
  *
  * - **warm `limit()`** — a read and a write. An update rewrites the key's one row and cannot grow the table, so it
  * does not run the retention sweep (that waits for a create, or for the row to cross into a later retention
- * period). Sweeping after every write is a third statement per consume and about 1.6x here.
+ * period). Sweeping after every write is a third statement per consume and about 1.8x here.
  * - **`tokenBudget.record`** — the limit's config is static, so `record` reads the stored balance once, inside
  * `limit()`. Reading it again just to look up the config is one more statement per record.
  *
@@ -21,26 +20,6 @@ import { createSqlStore, RateLimiter, tokenBudget } from "../src/index";
 
 const KEYS = 500;
 const CONSUMES = 200;
-
-const createSql = () => {
-    const database = new DatabaseSync(":memory:");
-    const cache = new Map<string, ReturnType<DatabaseSync["prepare"]>>();
-
-    return {
-        exec: <Row = Record<string, unknown>>(query: string, ...params: unknown[]) => {
-            let statement = cache.get(query);
-
-            if (!statement) {
-                statement = database.prepare(query);
-                cache.set(query, statement);
-            }
-
-            const rows = statement.all(...(params as never[])) as Row[];
-
-            return { toArray: () => rows };
-        },
-    };
-};
 
 // Never denies: the bench measures the store traffic of an admitted consume.
 const config = {
