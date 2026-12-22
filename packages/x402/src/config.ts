@@ -72,7 +72,7 @@ export interface X402ChargeConfig {
      * Opt-in, one-way telemetry sink fired once per settled payment. Best-effort:
      * it runs after settlement, never blocks the paid response, and its errors are
      * swallowed. Use it to mirror x402 revenue into a durable table / `@lunora/payment`'s
-     * `events` table (see `toPaymentEventRow`) so it surfaces in Studio.
+     * `payment_events` table (see `toPaymentEventRow`) so it surfaces in Studio.
      */
     readonly onReceipt?: X402ReceiptSink;
     /** Default price for a gated resource; per-resource overrides win. */
