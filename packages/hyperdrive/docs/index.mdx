@@ -727,8 +727,14 @@ applies `WHERE` **after** scanning the ANN index, so without a usable index on t
 filtered column the planner's only path is the approximate one, and a filter
 matching a small slice of the table returns a short page with no error. Indexing
 both lets the planner answer the filter exactly instead. (`hnsw.iterative_scan` is
-pgvector's own answer to this, but it is a session setting, and a pooled client can
-run the `SET` and the query on different sessions.)
+pgvector's own answer to this, but it needs a transaction to reach the query's
+session, and not every client has one.)
+
+An unfiltered query with `topK` above 40 (pgvector's default `hnsw.ef_search`,
+which caps how many rows an index scan returns) raises that setting to `topK`
+for its own transaction; a higher value you configured stays. A client without transactions
+(`fromNodePg`), and any `topK` above 1000, compares every row instead, which gets
+slower as the table grows.
 
 `metric` picks the distance operator and the matching index operator class —
 `cosine` (default), `euclidean`, or `dot-product`. `score` is reported the way

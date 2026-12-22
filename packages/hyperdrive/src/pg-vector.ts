@@ -67,8 +67,21 @@ const DUPLICATE_OBJECT_CODES = new Set(["42P06", "42P07", "23505", "42710"]);
 const isDuplicateObjectError = (error: unknown): boolean =>
     typeof error === "object" && error !== null && "code" in error && typeof error.code === "string" && DUPLICATE_OBJECT_CODES.has(error.code);
 
+/** True when a client has a `transaction` member that its driver cannot back (`fromPostgresJs` without `begin`). */
+const isTransactionUnsupportedError = (error: unknown): boolean =>
+    typeof error === "object" && error !== null && "code" in error && error.code === "GLOBAL_TRANSACTION_UNSUPPORTED";
+
 /** Default page size for `query` when the caller names no `topK`, matching Vectorize's own default. */
 const DEFAULT_TOP_K = 5;
+
+/**
+ * pgvector's own default for `hnsw.ef_search`, the candidate list an HNSW scan
+ * collects. The scan cannot return more rows than that, whatever the `LIMIT`.
+ */
+const HNSW_DEFAULT_EF_SEARCH = 40;
+
+/** The largest `hnsw.ef_search` pgvector accepts. */
+const HNSW_MAX_EF_SEARCH = 1000;
 
 /**
  * Per-metric pgvector wiring: the distance operator used for both ORDER BY and
@@ -391,10 +404,9 @@ const createPgVectorIndex = (options: PgVectorIndexOptions): VectorizeIndexLike 
                 // These make the filtered query's CTE cheap; `query` is what makes it
                 // CORRECT. Indexes alone cannot: the planner costs the ANN scan
                 // against the bitmap path and sometimes picks the ANN one, which
-                // post-filters and returns a short page. Session GUCs
-                // (`hnsw.iterative_scan`) were the other candidate and are unusable
-                // here — `SqlClient` exposes one statement at a time, so a pooled
-                // client can run the SET and the SELECT on different sessions.
+                // post-filters and returns a short page. `hnsw.iterative_scan` was
+                // the other candidate, but it needs a transaction to reach the
+                // SELECT's session, and not every `SqlClient` has one.
                 `CREATE INDEX IF NOT EXISTS "${table}__ns" ON "${table}" (namespace)`,
                 `CREATE INDEX IF NOT EXISTS "${table}__meta" ON "${table}" USING gin (metadata)`,
             ]) {
@@ -565,20 +577,52 @@ const createPgVectorIndex = (options: PgVectorIndexOptions): VectorizeIndexLike 
             // smaller `topK` is worse, so the default shape is the broken one. The
             // btree/GIN indexes below make the CTE cheap; they cannot make the
             // choice deterministic, which is why this is a query shape and not an
-            // index. Unfiltered queries keep the plain ANN path.
-            const source = where.length > 0 ? `(SELECT * FROM "${table}" WHERE ${where.join(" AND ")})` : `"${table}"`;
-            const statement =
-                where.length > 0
-                    ? `WITH filtered AS MATERIALIZED ${source} SELECT ${projection.join(", ")} FROM filtered ORDER BY ${distance} LIMIT ${bind(topK)}`
-                    : `SELECT ${projection.join(", ")} FROM "${table}" ORDER BY ${distance} LIMIT ${bind(topK)}`;
+            // index.
+            const tail = `ORDER BY ${distance} LIMIT ${bind(topK)}`;
+            const condition = where.length > 0 ? ` WHERE ${where.join(" AND ")}` : "";
+            const annStatement = `SELECT ${projection.join(", ")} FROM "${table}" ${tail}`;
+            const exactStatement = `WITH filtered AS MATERIALIZED (SELECT * FROM "${table}"${condition}) SELECT ${projection.join(", ")} FROM filtered ${tail}`;
 
-            const rows = await client.query<{
+            const search = async <Row>(): Promise<Row[]> => {
+                if (where.length > 0) {
+                    return client.query<Row>(exactStatement, parameters);
+                }
+
+                if (topK <= HNSW_DEFAULT_EF_SEARCH) {
+                    return client.query<Row>(annStatement, parameters);
+                }
+
+                if (topK <= HNSW_MAX_EF_SEARCH && client.transaction !== undefined) {
+                    try {
+                        // `true` makes the setting end with the transaction, so a pooled connection does not
+                        // keep it. A higher value set on the role or database stays: lowering it costs recall.
+                        // The setting reads as NULL, or '' once reset, until the session has loaded pgvector.
+                        return await client.transaction(async (tx) => {
+                            await tx.query(
+                                "SELECT set_config('hnsw.ef_search', greatest(nullif(current_setting('hnsw.ef_search', true), '')::int, $1::int)::text, true)",
+                                [topK],
+                            );
+
+                            return tx.query<Row>(annStatement, parameters);
+                        });
+                    } catch (error: unknown) {
+                        if (!isTransactionUnsupportedError(error)) {
+                            throw error;
+                        }
+                    }
+                }
+
+                // The ANN scan cannot fill this page, so compare every row.
+                return client.query<Row>(exactStatement, parameters);
+            };
+
+            const rows = await search<{
                 distance: number | string;
                 embedding?: string;
                 id: string;
                 metadata?: Record<string, unknown> | null;
                 namespace: null | string;
-            }>(statement, parameters);
+            }>();
 
             const matches = rows.map((row) => {
                 return {

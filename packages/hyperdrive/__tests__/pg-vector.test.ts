@@ -1,3 +1,4 @@
+import { LunoraError } from "@lunora/errors";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { RowClient } from "../src/global-exec";
@@ -166,6 +167,122 @@ describe("createPgVectorIndex", () => {
         expect(defaulted.matches).toHaveLength(5);
         // And the RIGHT rows, not merely five of them.
         expect(byNamespace.matches.every((match) => match.namespace === "ten7")).toBe(true);
+    });
+
+    const recordingClient = (transactional: "none" | "supported" | "unsupported") => {
+        const statements: string[] = [];
+        const record =
+            (prefix: string) =>
+            async <Row>(text: string): Promise<Row[]> => {
+                if (!text.startsWith("CREATE")) {
+                    statements.push(`${prefix}${text}`);
+                }
+
+                return [];
+            };
+        const client: RowClient = { query: record("") };
+
+        if (transactional === "supported") {
+            client.transaction = async (work) => await work({ query: record("tx: ") });
+        } else if (transactional === "unsupported") {
+            client.transaction = async () => {
+                throw new LunoraError("GLOBAL_TRANSACTION_UNSUPPORTED", "no begin()");
+            };
+        }
+
+        return { statements, store: createPgVectorIndex({ client, dimensions: 3, name: "docs" }) };
+    };
+
+    const ANN = /^SELECT .* FROM "__vec_docs" ORDER BY .* LIMIT \$2$/;
+    const EXACT = /^WITH filtered AS MATERIALIZED \(SELECT \* FROM "__vec_docs"\) SELECT /;
+
+    it.each(["none", "supported", "unsupported"] as const)("keeps the single index statement up to topK 40 (transaction: %s)", async (transactional) => {
+        expect.assertions(2);
+
+        const { statements, store } = recordingClient(transactional);
+
+        await store.query([1, 0, 0], { topK: 40 });
+
+        expect(statements).toHaveLength(1);
+        expect(statements[0]).toMatch(ANN);
+    });
+
+    it.each([41, 1000])("raises ef_search inside the query's transaction for topK %i", async (topK) => {
+        expect.assertions(3);
+
+        const { statements, store } = recordingClient("supported");
+
+        await store.query([1, 0, 0], { topK });
+
+        expect(statements).toHaveLength(2);
+        expect(statements[0]).toMatch(/^tx: SELECT set_config\('hnsw\.ef_search', /);
+        expect(statements[1]?.slice("tx: ".length)).toMatch(ANN);
+    });
+
+    it.each([
+        ["none", 41],
+        ["unsupported", 41],
+        // Past the largest `ef_search` pgvector accepts.
+        ["supported", 1001],
+    ] as const)("scans exactly when the index cannot fill the page (transaction: %s, topK %i)", async (transactional, topK) => {
+        expect.assertions(2);
+
+        const { statements, store } = recordingClient(transactional);
+
+        await store.query([1, 0, 0], { topK });
+
+        expect(statements).toHaveLength(1);
+        expect(statements[0]).toMatch(EXACT);
+    });
+
+    it("returns all 100 requested rows from a large table, leaving ef_search as it was", async () => {
+        expect.assertions(3);
+
+        const store = index({ name: "large" });
+        const rows = Array.from({ length: 5000 }, (_, position) => {
+            return { id: `doc-${String(position)}`, values: [1, position / 5000, (position % 7) / 7] };
+        });
+
+        for (let cursor = 0; cursor < rows.length; cursor += 1000) {
+            // eslint-disable-next-line no-await-in-loop -- sequential batches keep the statement under Postgres' bind-parameter cap
+            await store.upsert(rows.slice(cursor, cursor + 1000));
+        }
+
+        await harness.query('ANALYZE "__vec_large"');
+
+        const transactional = await store.query([1, 0, 0], { topK: 100 });
+        const exact = await createPgVectorIndex({ client: { query: harness.client.query }, dimensions: 3, name: "large" }).query([1, 0, 0], { topK: 100 });
+
+        expect(transactional.matches).toHaveLength(100);
+        expect(exact.matches).toHaveLength(100);
+        await expect(harness.query("SHOW hnsw.ef_search")).resolves.toStrictEqual([{ "hnsw.ef_search": "40" }]);
+    });
+
+    it.each([
+        ["raises a lower ef_search to topK", 40, "100"],
+        ["keeps a higher ef_search than topK", 200, "200"],
+    ])("%s", async (_label, configured, expected) => {
+        expect.assertions(1);
+
+        const seen: unknown[] = [];
+        const client: RowClient = {
+            ...harness.client,
+            transaction: async (work) =>
+                await (harness.client.transaction as NonNullable<RowClient["transaction"]>)(async (tx) => {
+                    const result = await work(tx);
+
+                    seen.push(...(await tx.query("SHOW hnsw.ef_search")));
+
+                    return result;
+                }),
+        };
+        const store = index({ client });
+
+        await store.upsert([{ id: "a", values: [1, 0, 0] }]);
+        await harness.query(`SET hnsw.ef_search = ${String(configured)}`);
+        await store.query([1, 0, 0], { topK: 100 });
+
+        expect(seen).toStrictEqual([{ "hnsw.ef_search": expected }]);
     });
 
     it("filters on metadata equality", async () => {
