@@ -1,9 +1,8 @@
-import { DatabaseSync } from "node:sqlite";
-
 import { describe, test } from "vitest";
 
 import type { RateLimitConfigMap } from "../src/index";
 import { createSqlStore, RateLimiter } from "../src/index";
+import createSql from "./cached-sql";
 
 /**
  * The SQL store's retention sweep against a real `node:sqlite`. Statements are
@@ -13,26 +12,6 @@ import { createSqlStore, RateLimiter } from "../src/index";
  * - **backlog of 32** — a sweep that hits its bound: 32 expired rows per call.
  * - **steady churn** — every consume is a new key and expires roughly one old row.
  */
-
-const createSql = () => {
-    const database = new DatabaseSync(":memory:");
-    const cache = new Map<string, ReturnType<DatabaseSync["prepare"]>>();
-
-    return {
-        exec: <Row = Record<string, unknown>>(query: string, ...params: unknown[]) => {
-            let statement = cache.get(query);
-
-            if (!statement) {
-                statement = database.prepare(query);
-                cache.set(query, statement);
-            }
-
-            const rows = statement.all(...(params as never[])) as Row[];
-
-            return { toArray: () => rows };
-        },
-    };
-};
 
 const config = {
     hits: { kind: "fixed window", period: 1000, rate: 10 },

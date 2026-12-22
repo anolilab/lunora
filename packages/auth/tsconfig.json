@@ -9,5 +9,5 @@
         // `../../../shared/constant-time-equal` import that `src/auth-do.ts` uses to
         // check the auth DO's internal secret. See shared/constant-time-equal.ts.
     },
-    "include": ["src/**/*", "__tests__/**/*"]
+    "include": ["src/**/*", "__tests__/**/*", "__bench__/**/*"]
 }
