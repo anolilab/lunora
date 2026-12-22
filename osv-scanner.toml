@@ -1,0 +1,29 @@
+# Read by osv-scanner, and by Scorecard's Vulnerabilities check, which runs it.
+# Each entry is a false positive that a version bump cannot clear.
+#
+# All four Nuxt advisories carry a second, Nuxt 3 range with no patched release.
+# The GitHub advisory bounds it at `< 4.0.0`, but the OSV export keeps only
+# `introduced: 3.0.0`, so every later version matches, including the 4.7.1 in
+# pnpm-lock.yaml. 4.7.1 is past the fixed version of each 4.x range (4.6.2 or 4.6.4).
+# The expiry makes the entries come back up for review. Delete an entry once
+# `osv-scanner scan source -r .` no longer reports its advisory.
+
+[[IgnoredVulns]]
+id = "GHSA-f3x9-2chm-73c8"
+ignoreUntil = 2027-03-31
+reason = "nuxt / @nuxt/nitro-server 4.7.1 is past the 4.6.4 fix; matched only by the open-ended 3.x range in OSV"
+
+[[IgnoredVulns]]
+id = "GHSA-hf59-9xwc-2g4p"
+ignoreUntil = 2027-03-31
+reason = "nuxt / @nuxt/nitro-server 4.7.1 is past the 4.6.4 fix; matched only by the open-ended 3.x range in OSV"
+
+[[IgnoredVulns]]
+id = "GHSA-vjh5-4x84-xrqp"
+ignoreUntil = 2027-03-31
+reason = "nuxt / @nuxt/nitro-server 4.7.1 is past the 4.6.2 fix; matched only by the open-ended 3.x range in OSV"
+
+[[IgnoredVulns]]
+id = "GHSA-96x6-fvhx-49hg"
+ignoreUntil = 2027-03-31
+reason = "nuxt 4.7.1 is past the 4.6.4 fix; matched only by the open-ended 3.x range in OSV"
