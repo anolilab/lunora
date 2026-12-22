@@ -913,7 +913,7 @@ describe("reconcileWranglerBindings", () => {
 
         const result = reconcileWranglerBindings(root, baseInferred({ usesPayments: true }));
 
-        expect(result.warnings.join(" ")).toMatch(/STRIPE_SECRET_KEY.*POLAR_ACCESS_TOKEN/u);
+        expect(result.warnings.join(" ")).toMatch(/POLAR_ACCESS_TOKEN.*STRIPE_SECRET_KEY/u);
         // Payment rides the existing ShardDO via ctx.db — no new binding written.
         expect(result.changed).toBe(false);
         expect(readConfig().durable_objects.bindings.map((binding: { name: string }) => binding.name)).toEqual(["SHARD"]);
@@ -932,6 +932,18 @@ describe("reconcileWranglerBindings", () => {
 
         expect(result.warnings.join(" ")).not.toMatch(/@lunora\/payment is used/u);
         expect(result.changed).toBe(false);
+    });
+
+    it("counts the dev payment provider as configured only when the app imports it", () => {
+        expect.assertions(2);
+
+        writeFileSync(join(root, ".dev.vars"), ["LUNORA_DEV_PAYMENT_SECRET", "set\n"].join("="));
+
+        const withDev = reconcileWranglerBindings(root, baseInferred({ usesPaymentDev: true, usesPayments: true }));
+        const withoutDev = reconcileWranglerBindings(root, baseInferred({ usesPayments: true }));
+
+        expect(withDev.warnings.join(" ")).not.toMatch(/@lunora\/payment is used/u);
+        expect(withoutDev.warnings.join(" ")).toMatch(/@lunora\/payment is used/u);
     });
 
     it("still reminds when .dev.vars declares a provider key with an empty value", () => {

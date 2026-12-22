@@ -11,6 +11,7 @@ import artifactsBindingHint from "../artifacts-hint";
 import { DEV_VARS_FILE, parseDevVariableEntries } from "../dev-variables-format";
 import type { InferredBindings } from "../infer-bindings";
 import { secretSourcesFromBindings } from "../infer-bindings";
+import { describePaymentProviders, PAYMENT_PROVIDER_SECRETS, secretsForPackages } from "../package-secrets-registry";
 import { requiredSecrets } from "../scaffold-dev-variables";
 import type { ExportGap } from "./reconcile-bindings";
 import type { WranglerShape } from "./wrangler-shape";
@@ -244,30 +245,12 @@ const orphanedEntryWarnings = (inferred: InferredBindings, parsed: WranglerShape
  */
 
 /**
- * Every `@lunora/payment` provider adapter and the `.dev.vars` secret pair that
- * configures it. Mirrors the `@lunora/payment/<adapter>` entries in
- * `package-secrets-registry.ts` and the adapters under
- * `packages/payment/src/providers/` — a provider is "configured" when **both**
- * of its keys carry a non-empty value.
- */
-const PAYMENT_PROVIDER_SECRETS: ReadonlyArray<{ keys: readonly [string, string]; label: string }> = [
-    { keys: ["STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET"], label: "Stripe" },
-    { keys: ["POLAR_ACCESS_TOKEN", "POLAR_WEBHOOK_SECRET"], label: "Polar" },
-    { keys: ["CREEM_API_KEY", "CREEM_WEBHOOK_SECRET"], label: "Creem" },
-    { keys: ["AUTUMN_SECRET_KEY", "AUTUMN_WEBHOOK_SECRET"], label: "Autumn" },
-    { keys: ["DODO_PAYMENTS_API_KEY", "DODO_PAYMENTS_WEBHOOK_SECRET"], label: "Dodo Payments" },
-];
-
-/** Render the provider list for the reminder, e.g. `STRIPE_SECRET_KEY + STRIPE_WEBHOOK_SECRET (Stripe) or …`. */
-const describePaymentProviders = (): string => PAYMENT_PROVIDER_SECRETS.map(({ keys, label }) => `${keys[0]} + ${keys[1]} (${label})`).join(" or ");
-
-/**
  * True when `.dev.vars` already carries a complete secret pair for any supported
- * payment provider — the reminder is then noise, so it is suppressed. A missing
- * or unreadable `.dev.vars` counts as unconfigured (warn), which is the safe
+ * payment provider, or the dev provider's one secret when the app imports it —
+ * the reminder is then noise, so it is suppressed. A missing or unreadable `.dev.vars` counts as unconfigured (warn), which is the safe
  * direction for a setup hint.
  */
-const hasConfiguredPaymentProvider = (projectRoot: string): boolean => {
+const hasConfiguredPaymentProvider = (inferred: InferredBindings, projectRoot: string): boolean => {
     let content: string;
 
     try {
@@ -278,7 +261,9 @@ const hasConfiguredPaymentProvider = (projectRoot: string): boolean => {
 
     const values = new Map(parseDevVariableEntries(content).map((entry) => [entry.key, entry.value]));
 
-    return PAYMENT_PROVIDER_SECRETS.some(({ keys }) => keys.every((key) => (values.get(key) ?? "") !== ""));
+    const devKeys = inferred.usesPaymentDev ? [secretsForPackages(["@lunora/payment/dev"]).map((entry) => entry.key)] : [];
+
+    return [...devKeys, ...PAYMENT_PROVIDER_SECRETS.map(({ keys }) => keys)].some((keys) => keys.every((key) => (values.get(key) ?? "") !== ""));
 };
 
 /**
@@ -347,7 +332,7 @@ const collectWarnings = (inferred: InferredBindings, projectRoot: string, parsed
         warnings.push("containers are declared but observability is explicitly disabled in wrangler.jsonc — container logs will not be captured.");
     }
 
-    if (inferred.usesPayments && !hasConfiguredPaymentProvider(projectRoot)) {
+    if (inferred.usesPayments && !hasConfiguredPaymentProvider(inferred, projectRoot)) {
         // Payment state rides the app's existing ShardDO via ctx.db, so there is
         // no wrangler binding to provision — only the provider secrets, which
         // live in .dev.vars (not wrangler.jsonc) and the scaffolder can't
