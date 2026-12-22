@@ -63,7 +63,12 @@ const equalityFragment = (column: string, value: unknown, insensitive: boolean, 
     return { params: [value], sql: `${side.column} ${symbol} ${side.placeholder}` };
 };
 
-/** `IN`/`NOT IN` over an array, with optional case folding. Empty `IN ()` matches nothing; empty `NOT IN ()` excludes nothing. */
+/**
+ * `IN`/`NOT IN` over an array, with optional case folding. The list travels as one JSON parameter: D1 and Durable
+ * Objects refuse a statement with more than 100, and better-auth sends 100 ids and a `LIMIT` for a page of members.
+ *
+ * Empty `IN ()` matches nothing; empty `NOT IN ()` excludes nothing.
+ */
 const inFragment = (column: string, value: unknown, negated: boolean, insensitive: boolean): SqlFragment => {
     const values: unknown[] = Array.isArray(value) ? value : [];
 
@@ -72,9 +77,9 @@ const inFragment = (column: string, value: unknown, negated: boolean, insensitiv
     }
 
     const side = sided(column, insensitive);
-    const placeholders = values.map(() => side.placeholder).join(", ");
+    const listed = sided('"value"', insensitive).column;
 
-    return { params: [...values], sql: `${side.column} ${negated ? "NOT IN" : "IN"} (${placeholders})` };
+    return { params: [JSON.stringify(values)], sql: `${side.column} ${negated ? "NOT IN" : "IN"} (SELECT ${listed} FROM json_each(?))` };
 };
 
 /** Compile one better-auth clause to a parameterized SQL fragment. */
