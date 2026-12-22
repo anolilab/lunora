@@ -351,3 +351,56 @@ describe("runExternalSourceTick (real baseline read from the table)", () => {
         await expect(writer.get("documents", "d3")).resolves.toMatchObject({ title: "three" });
     });
 });
+
+describe("an external delete on a .softDelete() table", () => {
+    const softDeleteSchema: SchemaLike = {
+        tables: {
+            documents: {
+                indexes: [],
+                shape: { deletedAt: { kind: "number" }, orgId: { kind: "string" }, title: { kind: "string" } },
+                softDeleteMode: { field: "deletedAt" },
+            },
+        },
+    };
+
+    const setupDocument = async (): Promise<DatabaseWriterLike> => {
+        runShardMigrations(harness.sql, softDeleteSchema, { cdc: true });
+
+        const writer = createShardContextDatabase({ cdc: true, clock: () => 1_700_000_000_000, schema: softDeleteSchema, sql: harness.sql });
+
+        await writer.insert("documents", { _id: "d1", orgId: "org_1", title: "one" }, { allowExplicitId: true });
+
+        return writer;
+    };
+
+    beforeEach(() => {
+        harness = createSqliteExec();
+    });
+
+    afterEach(() => {
+        harness.close();
+    });
+
+    it("marks a row missing from a full pull instead of removing it", async () => {
+        expect.assertions(1);
+
+        const writer = await setupDocument();
+
+        await runExternalSourceTick(harness.sql, writer, [], { table: "documents" });
+
+        await expect(writer.get("documents", "d1")).resolves.toMatchObject({ deletedAt: 1_700_000_000_000, title: "one" });
+    });
+
+    it("marks a row tombstoned in an incremental pull instead of removing it", async () => {
+        expect.assertions(1);
+
+        const writer = await setupDocument();
+
+        await materializeExternalRowsIncremental(writer, [{ _id: "d1", orgId: "org_1", title: "one" }], {
+            deletedIds: new Set(["d1"]),
+            table: "documents",
+        });
+
+        await expect(writer.get("documents", "d1")).resolves.toMatchObject({ deletedAt: 1_700_000_000_000, title: "one" });
+    });
+});

@@ -4236,7 +4236,7 @@ const applicationRowChanges: (sql: SqlExec) => number;
 ### `applyCdcChanges` (const)
 
 ```ts
-const applyCdcChanges: (writer: DatabaseWriterLike, changes: ReadonlyArray<CdcChange>, schema?: SchemaLike) => Promise<void>;
+const applyCdcChanges: (writer: DatabaseWriterLike, changes: ReadonlyArray<CdcChange>, schema?: SchemaLike, options?: ApplyCdcOptions) => Promise<void>;
 ```
 
 ### `applyInsertDefaults` (const)
@@ -6568,6 +6568,14 @@ const ADMIN_TOKEN_SCOPES: readonly [
 
 ```ts
 type AdminTokenScope = (typeof ADMIN_TOKEN_SCOPES)[number];
+```
+
+### `ApplyCdcOptions` (interface)
+
+```ts
+interface ApplyCdcOptions {
+    origin?: "changelog" | "external";
+}
 ```
 
 ### `BackfillState` (interface)
