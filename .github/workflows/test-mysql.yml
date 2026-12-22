@@ -1,0 +1,73 @@
+"name": "MySQL integration"
+
+# The one body of the `test-mysql` job that test.yml (behind its paths filter) and nightly.yml
+# (unconditionally) both call, so the two cannot drift. They did: a PR updated test.yml's copy of
+# the suite list and not nightly's, PR CI stayed green, and only the next nightly failed.
+#
+# `@lunora/hyperdrive`'s MySQL suites are the only gate proving the SQL the store core renders for
+# a `.global()` MySQL backend actually executes. mysqld comes from `mysql-memory-server`, provisioned
+# from npm like pglite and workerd rather than from a service container, so the job needs no
+# `services:` block.
+#
+# The point of the job is that the suites cannot report green having run nothing. They skip when
+# the binary is unobtainable, and no CI job had ever declared that mysqld was expected — so a suite
+# that had never been observed to run reported success on every PR. `LUNORA_MYSQL_TESTS=1` turns
+# that skip into a failure (`__tests__/_helpers/mysql-mem.ts`), and `scripts/check-mysql-suites.js`
+# closes the rest: the list must name every suite using the harness, and a run that executes zero
+# cases, skips any, or never collects a listed suite fails instead of passing quietly.
+#
+# No `concurrency` here: a callee holding its caller's group deadlocks.
+"on": # yamllint disable-line rule:truthy
+    "workflow_call": # yamllint disable-line rule:empty-values
+
+"permissions":
+    "contents": "read" # to fetch code (actions/checkout)
+
+"jobs":
+    "suites":
+        "name": "suites"
+        "runs-on": "ubuntu-latest"
+        "timeout-minutes": 20
+        "steps":
+            - "name": "Harden Runner"
+              "uses": "step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c" # v2.24.1
+              "with":
+                  # `mysql-memory-server` fetches mysqld from cdn.mysql.com on first use.
+                  "egress-policy": "audit"
+
+            - "name": "Git checkout"
+              "uses": "anolilab/workflows/step/checkout-with-retry@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
+
+            - "name": "Setup resources and environment"
+              "uses": "anolilab/workflows/step/node@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
+              "with":
+                  "node-version": "22.24.0"
+                  "cache-prefix": "test-mysql"
+                  "install-node-gyp": "true"
+                  "skip-playwright": "true"
+                  "enable-nx-cache": "false"
+                  "npm-version": "11"
+                  "run-npm-audit": "false"
+                  "run-signatures-audit": "false"
+
+            - "name": "Assert the list covers every suite using the MySQL harness"
+              "run": "node scripts/check-mysql-suites.js coverage"
+
+            - "name": "Build package and dependencies"
+              "run": |
+                  pnpm exec vis run build --query "project=hyperdrive"
+
+            - "name": "Run the MySQL suites against a real mysqld"
+              "env":
+                  "LUNORA_MYSQL_TESTS": "1"
+              "run": |
+                  mapfile -t suites < <(node scripts/check-mysql-suites.js list)
+                  if [ "${#suites[@]}" -eq 0 ]; then
+                    echo "::error::The MySQL suite list is empty."
+                    exit 1
+                  fi
+                  pnpm --filter "@lunora/hyperdrive" run test "${suites[@]}" \
+                      --reporter=default --reporter=json --outputFile.json=test-results/mysql.json
+
+            - "name": "Assert the suites executed their cases"
+              "run": "node scripts/check-mysql-suites.js report packages/hyperdrive/test-results/mysql.json"

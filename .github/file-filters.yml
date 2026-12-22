@@ -12,7 +12,8 @@
 # The workflow and this file are listed per the self-listing rule above: the test job
 # carries the assertion that some matrix leg still runs on an FTS5-capable Node, so a PR
 # that drops that leg by editing the matrix must not be able to skip the job that would
-# have caught it.
+# have caught it. The same holds for `test-mysql.yml` and its checker, which test.yml
+# calls behind this filter.
 #
 # `shared/**` is in the build graph even though it is not a workspace: those files are
 # bundler-inlined into every consumer's dist, and 290 files across 40 packages import
@@ -28,6 +29,8 @@
 # `sdks` filter and the reference implementation's own assertions never re-ran.
 packages: &packages
     - ".github/workflows/test.yml"
+    - ".github/workflows/test-mysql.yml"
+    - "scripts/check-mysql-suites.js"
     - ".github/file-filters.yml"
     - "**/tsconfig*.json"
     - "pnpm-lock.yaml"
