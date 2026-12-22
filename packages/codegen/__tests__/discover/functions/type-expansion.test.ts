@@ -192,6 +192,28 @@ describe("expandUnreachableType", () => {
         expect(expand(`interface A { x: string }\ndeclare const subject: [A, number];`)).toBeUndefined();
     });
 
+    it("expands a global mapped alias over a local type to the shape it resolves to", () => {
+        expect.assertions(3);
+
+        expect(expand(`type Post = { id: string; body: string };\ndeclare const subject: Omit<Post, "body">[];`)).toBe("{ id: string }[]");
+        expect(expand(`interface Post { id: string; body: string }\ndeclare const subject: Partial<Post>;`)).toBe("{ id?: string; body?: string }");
+        expect(
+            expand(`import type { Author } from "./types";\ndeclare const subject: Pick<Author, "name">;`, {
+                "/app/types.ts": `export interface Author { name: string; email: string }`,
+            }),
+        ).toBe("{ name: string }");
+    });
+
+    it("keeps a global generic expansion cannot reproduce by name, over expanded arguments", () => {
+        expect.assertions(3);
+
+        const record = expand(`interface Post { id: string }\ndeclare const subject: Record<string, Post>;`);
+
+        expect(record).toBe("Record<string, { id: string }>");
+        expect(expand(`interface Post { id: string }\ndeclare const subject: Map<string, Post>;`)).toBe("Map<string, { id: string }>");
+        expect(typeErrorsIn(`declare const probe: ${String(record)};`)).toStrictEqual([]);
+    });
+
     it("qualifies a type the handler imports, keeping the alias rather than flattening it", () => {
         expect.assertions(1);
 
@@ -543,6 +565,15 @@ describe("referencesUnreachableLocalType", () => {
         expect(
             unreachable(`import type { Post } from "./types";\ndeclare const subject: Post;`, { "/app/types.ts": `export interface Post { id: string }` }),
         ).toBe(true);
+    });
+
+    it("descends the arguments of a global alias the checker prints by name", () => {
+        expect.assertions(2);
+
+        // `Omit<Post, "body">` resolves to a mapped type with no type arguments of
+        // its own; `Post` is only reachable through the alias's arguments.
+        expect(unreachable(`type Post = { id: string; body: string };\ndeclare const subject: Omit<Post, "body">;`)).toBe(true);
+        expect(unreachable(`interface Post { id: string }\ndeclare const subject: Record<string, Post>;`)).toBe(true);
     });
 
     it("descends object properties, so an anonymous wrapper around an unreachable type is caught", () => {

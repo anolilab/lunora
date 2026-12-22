@@ -2,8 +2,7 @@ import type { Symbol as TsSymbol, Type } from "ts-morph";
 import { Node, ts } from "ts-morph";
 
 import { compareCodeUnits } from "./canonical-type-text";
-import type { QualifiedImport } from "./name-rendering";
-import { annotationRendering, classifyType, isGloballyDeclared } from "./name-rendering";
+import { annotationRendering, classifyType, isGloballyDeclared, mentionsBareName } from "./name-rendering";
 
 /** JS identifier allowlist — mirrors `emit/shared.ts`'s `IDENTIFIER_RE`, gating raw splice of a property name. */
 const IDENTIFIER_RE = /^[A-Za-z_$][\w$]*$/u;
@@ -29,6 +28,14 @@ const childTypes = (type: Type): Type[] => {
     }
 
     return children;
+};
+
+/** The alias type arguments of `type` when its printed text names the alias, else none — see {@link referencesUnreachableLocalType}. */
+const printedAliasArguments = (type: Type, node: Node): Type[] => {
+    const name = type.getAliasSymbol()?.getName();
+    const aliasArguments = type.getAliasTypeArguments();
+
+    return name !== undefined && aliasArguments.length > 0 && mentionsBareName(type.getText(node), name) ? aliasArguments : [];
 };
 
 /**
@@ -61,6 +68,15 @@ const isExpandableObject = (type: Type): boolean => {
  * Descends type arguments, union/intersection members, **and** object property
  * types — the last so an anonymous object that embeds an unreachable interface
  * (`{ post: PostDoc }`) isn't mistaken for safe.
+ *
+ * An alias instantiation's arguments are walked too, when the checker prints
+ * the alias. It prints `Omit<Post, "body">` with the arguments as written, while
+ * `getTypeArguments()` of the mapped type it resolves to is empty — so without
+ * them a local `Post` inside `Omit`/`Pick`/`Partial`/`Record` reached
+ * `_generated/` bare. An alias the checker INLINED (`Infer<v.object(…)>`'s
+ * non-exported `ObjectShapeType`) prints no arguments, so walking them would
+ * only send a self-contained structure to the expander. Only this walk needs
+ * them: it judges the printed text, the encodability walk the resolved structure.
  */
 const referencesUnreachableLocalType = (type: Type, node: Node, handlerFilePath: string, seen = new Set<Type>()): boolean => {
     if (seen.has(type)) {
@@ -73,7 +89,7 @@ const referencesUnreachableLocalType = (type: Type, node: Node, handlerFilePath:
         return true;
     }
 
-    if (childTypes(type).some((child) => referencesUnreachableLocalType(child, node, handlerFilePath, seen))) {
+    if ([...childTypes(type), ...printedAliasArguments(type, node)].some((child) => referencesUnreachableLocalType(child, node, handlerFilePath, seen))) {
         return true;
     }
 
@@ -445,7 +461,8 @@ const containsUnencodableMember = (type: Type, node: Node, depth: number, seen: 
 };
 
 /**
- * Render `qualified` as `import("<specifier>").<export><…type arguments>`.
+ * Render `name<…type arguments>`; for a qualified import, `name` is
+ * `import("<specifier>").<export>`.
  *
  * Only the bare NAME is unreachable from `_generated/`; the type itself is
  * perfectly nameable, and the handler's own `import` declaration says which
@@ -458,8 +475,8 @@ const containsUnencodableMember = (type: Type, node: Node, depth: number, seen: 
  * Type arguments go back through `expand`, so one unreachable argument still
  * decides the outcome for the whole reference.
  */
-const qualifiedImportText = (
-    qualified: QualifiedImport,
+const genericReferenceText = (
+    name: string,
     type: Type,
     node: Node,
     handlerFilePath: string,
@@ -479,7 +496,25 @@ const qualifiedImportText = (
         rendered.push(text);
     }
 
-    return `import("${qualified.specifier}").${qualified.exportName}${rendered.length > 0 ? `<${rendered.join(", ")}>` : ""}`;
+    return `${name}${rendered.length > 0 ? `<${rendered.join(", ")}>` : ""}`;
+};
+
+/**
+ * A GLOBAL generic (`Record`, `Map`, `ReadonlySet`, …) whose structure expansion
+ * cannot reproduce, written as its own name over expanded arguments:
+ * `Record<string, Post>` → `Record<string, { … }>`. The name resolves from
+ * anywhere; only an argument could not, and each one goes back through `expand`.
+ * `undefined` for anything else, so the caller keeps the `unknown` fallback.
+ */
+const globalGenericText = (type: Type, node: Node, handlerFilePath: string, depth: number, seen: Set<Type>, expand: ExpandFunction): string | undefined => {
+    const name = (type.getAliasSymbol() ?? type.getSymbol())?.getName();
+    const hasArguments = (type.getAliasSymbol() === undefined ? type.getTypeArguments() : type.getAliasTypeArguments()).length > 0;
+
+    if (name === undefined || !IDENTIFIER_RE.test(name) || !hasArguments || !isGloballyDeclared(type)) {
+        return undefined;
+    }
+
+    return genericReferenceText(name, type, node, handlerFilePath, depth, seen, expand);
 };
 
 /** Whether `type` is an `enum` or one of its members — the one named type deliberately rendered by VALUE rather than by name. */
@@ -547,7 +582,8 @@ const expandUnreachableType = (type: Type, node: Node, handlerFilePath: string, 
     // `discover-functions.test.ts`'s alias-of-array and alias-of-union cases
     // enforces that order.
     if (rendering.kind === "qualify" && !isEnumDeclared(type)) {
-        const qualified = qualifiedImportText(rendering.qualified, type, node, handlerFilePath, depth, nextSeen, expandUnreachableType);
+        const { exportName, specifier } = rendering.qualified;
+        const qualified = genericReferenceText(`import("${specifier}").${exportName}`, type, node, handlerFilePath, depth, nextSeen, expandUnreachableType);
 
         if (qualified !== undefined) {
             return qualified;
@@ -566,7 +602,15 @@ const expandUnreachableType = (type: Type, node: Node, handlerFilePath: string, 
         return expandIntersectionType(type, node, handlerFilePath, depth, nextSeen, expandUnreachableType);
     }
 
-    return expandObjectType(type, node, handlerFilePath, depth, nextSeen, expandUnreachableType);
+    // After the structural attempt, not before: `Omit<Post, "body">` reads better
+    // as the shape it resolves to, and that is what a local `type View = Omit<…>`
+    // already expands to. Only what expansion declines — an index signature
+    // (`Record<string, Post>`), a method-bearing built-in (`Map<string, Post>`) —
+    // keeps its global name.
+    return (
+        expandObjectType(type, node, handlerFilePath, depth, nextSeen, expandUnreachableType) ??
+        globalGenericText(type, node, handlerFilePath, depth, nextSeen, expandUnreachableType)
+    );
 };
 
 export { containsUnencodableMember, expandUnreachableType, referencesUnreachableLocalType };

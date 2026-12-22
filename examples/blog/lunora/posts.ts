@@ -28,14 +28,7 @@ interface PostDocument {
 }
 
 /** A feed entry: the post without its body, which can run to 100 000 characters. */
-interface PostSummary {
-    _id: Id<"posts">;
-    authorId: string;
-    excerpt: string;
-    imageKey?: string;
-    publishedAt: number;
-    title: string;
-}
+type PostSummary = Omit<PostDocument, "body"> & { excerpt: string };
 
 /**
  * Public feed — the newest posts, newest first. Open to anonymous readers.
