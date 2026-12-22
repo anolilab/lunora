@@ -641,7 +641,7 @@
             # against a rule set nobody chose.
             - "name": "Install ruff"
               "if": "matrix.sdk.language == 'python'"
-              "run": "python -m pip install --disable-pip-version-check ruff==0.16.2"
+              "run": "python -m pip install --require-hashes --disable-pip-version-check -r sdks/lint-requirements.txt"
 
             - "name": "Install rubocop"
               "if": "matrix.sdk.language == 'ruby'"
