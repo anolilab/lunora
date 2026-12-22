@@ -17,7 +17,7 @@ import { CellValue, GridContainer } from "./data-grid";
 import type { GridTableFeatures } from "./grid-table-features";
 import { gridTableFeatures } from "./grid-table-features";
 import type { StagedEditsModel } from "./staged-edits";
-import { coerceCellValue } from "./staged-edits";
+import { coerceCellValue, parseBigint } from "./staged-edits";
 
 /**
  * Fallback viewport height (px) for the virtual list. The grid now fills its flex
@@ -150,67 +150,81 @@ const rowId = (row: TableRow): null | string => {
     return null;
 };
 
+/** Declared kinds whose value has no single-line text form. */
+const STRUCTURED_KINDS = new Set(["array", "bytes", "geoPoint", "object", "record"]);
+
+/** Whether a cell holds a value that plain text cannot stand for, so only the row editor can change it. */
+const isStructured = (value: unknown, meta: ColumnMeta | undefined): boolean =>
+    (typeof value === "object" && value !== null) || (meta !== undefined && STRUCTURED_KINDS.has(meta.type));
+
+/** The value `raw` stands for where the column's declaration does not settle the type: the cell's current value decides. */
+const inferredCellValue = (raw: string, original: unknown, meta: ColumnMeta | undefined): undefined | { value: unknown } => {
+    const coerced = coerceCellValue(raw, original);
+    const numeric = typeof original === "number" || typeof original === "bigint";
+
+    // A union may well allow text beside the number this cell holds now.
+    return numeric && typeof coerced !== typeof original && meta?.type !== "union" ? undefined : { value: coerced };
+};
+
+/** The member of a declared string-literal union `raw` names; a blank clears a nullable one. */
+const enumCellValue = (raw: string, members: ReadonlyArray<string>, nullable: boolean): undefined | { value: unknown } => {
+    if (members.includes(raw)) {
+        return { value: raw };
+    }
+
+    return raw === "" && nullable ? { value: null } : undefined;
+};
+
 /**
- * /**
- * The value a pasted cell should stage, or `undefined` when it must be skipped.
+ * The value `raw` stands for in its column, or `undefined` when it does not fit.
  *
  * `coerceCellValue` falls back to the raw string when it cannot parse, which is
  * the right call for the one hand-typed cell an operator is looking at and the
  * wrong one for a block nobody reads row by row: a hundred "n/a"s pasted into a
- * numeric column would be a hundred silently-corrupted cells at commit time.
+ * numeric column would be a hundred silently-corrupted cells at commit time. So a
+ * misfit is reported here, and each caller decides.
  *
  * The fit is judged against the DECLARED column, falling back to the cell's
- * current value only where the schema says nothing (`v.any()`, a plugin-owned
- * table, a page column codegen never described). Judging by the value alone —
- * which this did — reads a `null` numeric cell as "no type at all" and lets
- * `"n/a"` straight through, and constrains neither a boolean nor an enum at all.
- * It is the same defect the row editor's `fieldKind` exists to avoid, in a
- * component that already receives the same metadata.
+ * current value only where the declaration does not settle the type (`v.any()`, a
+ * union, a plugin-owned table, a page column codegen never described). Judging by
+ * the value alone reads a `null` numeric cell as "no type at all" and constrains
+ * neither a boolean nor an enum. It is the same defect the row editor's
+ * `fieldKind` exists to avoid.
  */
-
-/**
- * The value a pasted cell should stage against its DECLARED column, or
- * `undefined` when nothing about `raw` fits it.
- *
- * Split out so the schema-driven answer and {@link stagedPasteValue}'s
- * value-inference fallback read as two units rather than one chain.
- */
-const declaredPasteValue = (raw: string, meta: ColumnMeta): undefined | { value: unknown } => {
-    if (meta.enumValues !== undefined && meta.enumValues.length > 0) {
-        // A declared string-literal union has exactly this many legal values, and
-        // a blank clears a nullable one.
-        return meta.enumValues.includes(raw) || (raw === "" && meta.nullable === true) ? { value: raw === "" ? null : raw } : undefined;
+const fittedCellValue = (raw: string, original: unknown, meta: ColumnMeta | undefined): undefined | { value: unknown } => {
+    if (isStructured(original, meta)) {
+        return undefined;
     }
 
-    if (meta.type === "boolean") {
-        return raw === "true" || raw === "false" ? { value: raw === "true" } : undefined;
+    if (meta?.enumValues !== undefined && meta.enumValues.length > 0) {
+        return enumCellValue(raw, meta.enumValues, meta.nullable === true);
     }
 
-    if (meta.type === "number") {
-        const parsed = Number(raw);
+    switch (meta?.type) {
+        case "bigint": {
+            const parsed = parseBigint(raw);
 
-        // `Number.isFinite`, not `!Number.isNaN`: `Number("Infinity")` parses, and
-        // an infinity JSON-serialises to `null` somewhere downstream.
-        return raw.trim() === "" || !Number.isFinite(parsed) ? undefined : { value: parsed };
+            return parsed === undefined ? undefined : { value: parsed };
+        }
+        case "boolean": {
+            return raw === "true" || raw === "false" ? { value: raw === "true" } : undefined;
+        }
+        case "id":
+        case "storage":
+        case "string": {
+            return { value: raw };
+        }
+        case "number": {
+            const parsed = Number(raw);
+
+            // `Number.isFinite`, not `!Number.isNaN`: `Number("Infinity")` parses, and
+            // an infinity JSON-serialises to `null` somewhere downstream.
+            return raw.trim() === "" || !Number.isFinite(parsed) ? undefined : { value: parsed };
+        }
+        default: {
+            return inferredCellValue(raw, original, meta);
+        }
     }
-
-    return { value: raw };
-};
-
-const stagedPasteValue = (raw: string, original: unknown, meta: ColumnMeta | undefined): undefined | { value: unknown } => {
-    // `v.any()` is described but says nothing useful, so it takes the value
-    // fallback like an undescribed column. Keying this off `meta !== undefined`
-    // disabled the numeric guard for every declared kind the branches above do not
-    // cover — `any`, `bigint`, `id`, `bytes`, `array`, `object` — so `n/a` pasted
-    // over a cell holding `42` staged as a string there while the same paste into
-    // an undescribed column was correctly skipped.
-    if (meta !== undefined && meta.type !== "any") {
-        return declaredPasteValue(raw, meta);
-    }
-
-    const coerced = coerceCellValue(raw, original);
-
-    return typeof original === "number" && typeof coerced !== "number" ? undefined : { value: coerced };
 };
 
 /** One cell a paste would stage. */
@@ -230,8 +244,8 @@ interface PastedEdit {
  * may write (a primary key, a masked column), and cells that do not fit the
  * column's DECLARED type — a non-numeric string in a `v.number()`, anything but
  * `true`/`false` in a `v.boolean()`, a value outside a declared string-literal
- * union — are all counted rather than applied. A paste that quietly dropped half
- * its block would read as a clean apply.
+ * union, any text over an array or object — are all counted rather than applied. A
+ * paste that quietly dropped half its block would read as a clean apply.
  */
 const planPastedEdits = ({
     anchor,
@@ -270,7 +284,7 @@ const planPastedEdits = ({
 
         for (const [colOffset, raw] of cells.entries()) {
             const column = columnIds[anchor.col + colOffset];
-            const staged = column === undefined || !editableColumn(column) ? undefined : stagedPasteValue(raw, row[column], columnMeta?.[column]);
+            const staged = column === undefined || !editableColumn(column) ? undefined : fittedCellValue(raw, row[column], columnMeta?.[column]);
 
             if (column === undefined || staged === undefined) {
                 skipped += 1;
@@ -535,9 +549,9 @@ const CellExpandButton = ({
 };
 
 /**
- * The text input shown while a cell is being edited. Commits on Enter or blur
- * (staging the typed value) and cancels on Escape; focuses itself on mount via a
- * ref (the a11y-friendly stand-in for `autoFocus`).
+ * The text input shown while a cell is being edited. Enter or blur commits a
+ * changed value (staging it) and cancels an unchanged one; Escape cancels. Focuses
+ * itself on mount via a ref (the a11y-friendly stand-in for `autoFocus`).
  */
 const CellEditor = ({
     column,
@@ -553,15 +567,29 @@ const CellEditor = ({
     recordId: string;
 }): ReactElement => {
     const ref = useRef<HTMLInputElement | null>(null);
+    // The text the input opened with, read back from the input because it strips
+    // the newlines of a multi-line value.
+    const openedWith = useRef<string | undefined>(undefined);
 
     useEffect(() => {
+        openedWith.current = ref.current?.value;
         ref.current?.select();
     }, []);
+
+    // An untouched cell must not stage: `null` opens as the text "null", and
+    // committing that would write the word.
+    const commit = (raw: string): void => {
+        if (raw === openedWith.current) {
+            onCancel();
+        } else {
+            onCommit(raw);
+        }
+    };
 
     const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>): void => {
         if (event.key === "Enter") {
             event.preventDefault();
-            onCommit(event.currentTarget.value);
+            commit(event.currentTarget.value);
         } else if (event.key === "Escape") {
             event.preventDefault();
             onCancel();
@@ -569,7 +597,7 @@ const CellEditor = ({
     };
 
     const onBlur = (event: React.FocusEvent<HTMLInputElement>): void => {
-        onCommit(event.currentTarget.value);
+        commit(event.currentTarget.value);
     };
 
     return (
@@ -590,13 +618,15 @@ const CellEditor = ({
  * an idless row's cells are read-only text; otherwise the cell shows its value
  * (the staged value, highlighted, when one is pending) and — when the browser is
  * editable and the column isn't a meta column — double-click opens an inline
- * {@link CellEditor} that stages the change.
+ * {@link CellEditor} that stages the change, or the row editor for a structured value.
  */
 const EditableCell = ({
     cell,
     edit,
     highlight,
     mask,
+    meta,
+    onOpen,
     refs,
 }: {
     cell: Cell<GridTableFeatures, TableRow>;
@@ -604,6 +634,10 @@ const EditableCell = ({
     /** Active row-search term, highlighted inside matching cells. */
     highlight?: string;
     mask: MaskView;
+    /** The column's declaration, when the schema describes it. */
+    meta?: ColumnMeta;
+    /** Open whichever editor fits the cell. */
+    onOpen: (id: string, column: string, original: TableRow) => void;
     refs: GridReferences;
 }): ReactElement => {
     const column = cell.column.id;
@@ -663,7 +697,11 @@ const EditableCell = ({
                 initial={display}
                 onCancel={edit.cancelEdit}
                 onCommit={(raw) => {
-                    edit.stage(id, column, coerceCellValue(raw, rawValue));
+                    // Text that does not fit stays as typed: the operator sees it in
+                    // the diff and the writer refuses it.
+                    const fitted = fittedCellValue(raw, rawValue, meta);
+
+                    edit.stage(id, column, fitted === undefined ? raw : fitted.value);
                     edit.cancelEdit();
                 }}
                 recordId={id}
@@ -681,7 +719,7 @@ const EditableCell = ({
 
     const onDoubleClick = canEdit
         ? (): void => {
-              edit.startEdit(id, column);
+              onOpen(id, column, cell.row.original);
           }
         : undefined;
 
@@ -966,7 +1004,26 @@ const DataBrowserTableView = ({
     const [pasteSkipped, setPasteSkipped] = useState<{ columns: string; count: number }>({ columns: "", count: 0 });
     const columnCount = table.getVisibleLeafColumns().length;
 
+    // Whether Enter or a paste may write to a column. A masked cell shows no value,
+    // so changing it would overwrite something the operator cannot see.
+    const canEditCell = (column: string): boolean =>
+        edit.editable && edit.editableColumn(column) && !column.startsWith(BACK_RELATION_PREFIX) && !(mask.enabled && mask.columns.has(column));
+
+    // A structured value has no text form to type over, so it opens the row editor.
+    const openCell = (id: string, column: string, original: TableRow): void => {
+        if (isStructured(original[column], columnMeta?.[column])) {
+            onEdit(id, original);
+        } else {
+            edit.startEdit(id, column);
+        }
+    };
+
     const onGridKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
+        // Keys pressed in a cell editor, a checkbox or a header button belong to it.
+        if (event.target !== event.currentTarget) {
+            return;
+        }
+
         if (!["ArrowDown", "ArrowLeft", "ArrowRight", "ArrowUp", "Enter"].includes(event.key)) {
             return;
         }
@@ -981,8 +1038,8 @@ const DataBrowserTableView = ({
             if (row !== undefined && column !== undefined) {
                 const id = rowId(row.original);
 
-                if (id !== null && edit.editableColumn(column.id)) {
-                    edit.startEdit(id, column.id);
+                if (id !== null && canEditCell(column.id)) {
+                    openCell(id, column.id, row.original);
                 }
             }
 
@@ -1026,6 +1083,11 @@ const DataBrowserTableView = ({
      * clipboard and applies the plan.
      */
     const onGridPaste = (event: React.ClipboardEvent<HTMLDivElement>): void => {
+        // A paste into an open cell editor is text for that input.
+        if (event.target instanceof HTMLInputElement) {
+            return;
+        }
+
         const text = edit.editable ? event.clipboardData.getData("text/plain") : "";
 
         if (text === "") {
@@ -1039,7 +1101,7 @@ const DataBrowserTableView = ({
             anchor: active ?? { col: 0, row: 0 },
             columnIds,
             columnMeta,
-            editableColumn: edit.editableColumn,
+            editableColumn: canEditCell,
             rows: tableRows.map((row) => row.original),
             text,
         });
@@ -1124,7 +1186,15 @@ const DataBrowserTableView = ({
                             {cell.column.id.startsWith(BACK_RELATION_PREFIX) ? (
                                 <BackRelationCell counts={backRelationCounts[cell.column.id.slice(BACK_RELATION_PREFIX.length)]} rowId={key} />
                             ) : (
-                                <EditableCell cell={cell} edit={edit} highlight={highlight} mask={mask} refs={refs} />
+                                <EditableCell
+                                    cell={cell}
+                                    edit={edit}
+                                    highlight={highlight}
+                                    mask={mask}
+                                    meta={columnMeta?.[cell.column.id]}
+                                    onOpen={openCell}
+                                    refs={refs}
+                                />
                             )}
                         </td>
                     );

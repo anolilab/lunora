@@ -227,6 +227,23 @@ describe("dataBrowser masking", () => {
         expect(json).toContain(fnv1aHex("Ada Lovelace"));
     });
 
+    it("skips masked columns when pasting while the preview is on", async () => {
+        expect.assertions(2);
+
+        render(
+            <LunoraProvider client={createMaskedClient().asClient}>
+                <DataBrowser editable tableParam="users" />
+            </LunoraProvider>,
+        );
+        await screen.findByTestId("db-mask-chip-email");
+
+        // Key, email, name: the key is never writable, the other two are masked.
+        fireEvent.paste(screen.getByTestId("db-scroll"), { clipboardData: { getData: () => "u1\tnew@example.com\tNew Name" } });
+
+        expect(screen.queryByTestId("db-staged")).toBeNull();
+        expect(screen.getByTestId("db-paste-skipped").textContent).toContain("3");
+    });
+
     it("hides the toggle when no column in the selected table is masked", async () => {
         expect.assertions(1);
 
