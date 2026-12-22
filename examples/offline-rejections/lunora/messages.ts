@@ -20,6 +20,8 @@ const BFAIL_B_RE = /\bfail\b/i;
 const limiter = (ctx: MutationCtx) => makeRateLimiter(ctx);
 const byCaller = { key: (ctx: { ip?: string }): string => ctx.ip ?? "anon" };
 
+const LIST_LIMIT = 200;
+
 interface MessageDocument {
     _id: Id<"messages">;
     author: string;
@@ -31,11 +33,10 @@ interface MessageDocument {
  * List messages newest-first. Subscribers receive deltas the moment `send`
  * commits a new row.
  */
-export const list = query.query(async ({ ctx }): Promise<MessageDocument[]> => {
-    const rows = await ctx.db.query("messages").withIndex("by_creation").collect();
-
-    return rows.toSorted((a, b) => b.createdAt - a.createdAt);
-});
+export const list = query.query(async ({ ctx }): Promise<MessageDocument[]> =>
+    // Capped: a live query re-reads its whole result on every write to the table.
+    ctx.db.query("messages").withIndex("by_creation").order("desc").take(LIST_LIMIT),
+);
 
 /**
  * Persist a message — but reject some inputs *deterministically* so the demo can
