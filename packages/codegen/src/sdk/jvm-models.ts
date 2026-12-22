@@ -173,12 +173,12 @@ const LEADING_UPPERCASE = /^[A-Z]/u;
 
 /** A JVM type a generated field can carry. */
 type JvmType =
-    | { item: JvmType; kind: "list" }
+    | { item: JvmType; itemNullable: boolean; kind: "list" }
     | { kind: "boolean" }
     | { kind: "class"; name: string }
     | { kind: "enum"; name: string }
     | { kind: "number" }
-    | { kind: "record"; value: JvmType }
+    | { kind: "record"; value: JvmType; valueNullable: boolean }
     | { kind: "string" }
     | { kind: "unknown" };
 
@@ -260,6 +260,9 @@ const withoutNull = (schema: Record<string, unknown>): Record<string, unknown> =
     return nonNull.length === 1 ? (schemaOf(nonNull[0]) ?? schema) : schema;
 };
 
+/** Whether `schema` is a `.nullable()` widening. */
+const isNullable = (schema: Record<string, unknown>): boolean => withoutNull(schema) !== schema;
+
 /** A wire key as a local identifier: `some-key` → `someKey`, `2fa` → `value2fa`. */
 const fieldName = (wireKey: string): string => {
     const pascal = toPascalCase(wireKey);
@@ -336,7 +339,7 @@ const fieldsFor = (
 
         return {
             name: uniqueName(fieldName(wireKey), taken),
-            nullable: !optional && withoutNull(schema) !== schema,
+            nullable: !optional && isNullable(schema),
             optional,
             // eslint-disable-next-line @typescript-eslint/no-use-before-define -- see above
             type: typeFor(schema, `${owner}${toPascalCase(wireKey)}`, depth + 1, declarations),
@@ -389,13 +392,13 @@ const typeFor = (schema: Record<string, unknown>, name: string, depth: number, d
     const additional = schemaOf(schema["additionalProperties"]);
 
     if (additional !== undefined) {
-        return { kind: "record", value: typeFor(additional, `${name}Value`, depth + 1, declarations) };
+        return { kind: "record", value: typeFor(additional, `${name}Value`, depth + 1, declarations), valueNullable: isNullable(additional) };
     }
 
     const items = schemaOf(schema["items"]);
 
     if (items !== undefined) {
-        return { item: typeFor(items, `${name}Item`, depth + 1, declarations), kind: "list" };
+        return { item: typeFor(items, `${name}Item`, depth + 1, declarations), itemNullable: isNullable(items), kind: "list" };
     }
 
     switch (schema["type"]) {
@@ -889,13 +892,13 @@ const kotlinType = (type: JvmType): string => {
             return type.name;
         }
         case "list": {
-            return `List<${kotlinType(type.item)}>`;
+            return `List<${kotlinType(type.item)}${type.itemNullable ? "?" : ""}>`;
         }
         case "number": {
             return "Double";
         }
         case "record": {
-            return `Map<String, ${kotlinType(type.value)}>`;
+            return `Map<String, ${kotlinType(type.value)}${type.valueNullable ? "?" : ""}>`;
         }
         case "string": {
             return "String";
@@ -905,6 +908,15 @@ const kotlinType = (type: JvmType): string => {
         }
     }
 };
+
+/**
+ * A Kotlin expression turning `source` into a `WireValue`, null into an explicit null.
+ *
+ * Parenthesised because the infix `to` around it binds tighter than `?:`.
+ */
+const kotlinEncodeNullable = (type: JvmType, source: string, depth: number): string =>
+    // eslint-disable-next-line @typescript-eslint/no-use-before-define -- mutually recursive with kotlinEncode
+    `(${source}?.let { ${kotlinEncode(type, "it", depth)} } ?: WireValue.Null)`;
 
 /** A Kotlin expression turning the non-null `source` into a `WireValue`. */
 const kotlinEncode = (type: JvmType, source: string, depth: number): string => {
@@ -922,13 +934,17 @@ const kotlinEncode = (type: JvmType, source: string, depth: number): string => {
             return `WireValue.Text(${source}.wireValue)`;
         }
         case "list": {
-            return `WireValue.Arr(${source}.map { ${item} -> ${kotlinEncode(type.item, item, depth + 1)} })`;
+            const encode = type.itemNullable ? kotlinEncodeNullable : kotlinEncode;
+
+            return `WireValue.Arr(${source}.map { ${item} -> ${encode(type.item, item, depth + 1)} })`;
         }
         case "number": {
             return `WireValue.Num(${source})`;
         }
         case "record": {
-            return `WireValue.Obj(${source}.map { ${entry} -> ${entry}.key to ${kotlinEncode(type.value, `${entry}.value`, depth + 1)} })`;
+            const encode = type.valueNullable ? kotlinEncodeNullable : kotlinEncode;
+
+            return `WireValue.Obj(${source}.map { ${entry} -> ${entry}.key to ${encode(type.value, `${entry}.value`, depth + 1)} })`;
         }
         case "string": {
             return `WireValue.Text(${source})`;
@@ -942,7 +958,7 @@ const kotlinEncode = (type: JvmType, source: string, depth: number): string => {
 /**
  * A Kotlin expression reading `source` as a NON-null `type`.
  *
- * Used for a required property and for every element of a list or record, whose
+ * Used for a required property and for every element of a list or record whose
  * declared element type is non-null: a payload that omits or mistypes one is a
  * contract violation, and failing loudly beats a collection holding a null the type
  * system says cannot be there. `label` names the offending position in the error —
@@ -968,13 +984,17 @@ const kotlinDecode = (type: JvmType, source: string, depth: number, label: strin
             return `wireText(${source})?.let { ${item} -> ${type.name}.forValue(${item}) }`;
         }
         case "list": {
-            return `wireArr(${source})?.items?.map { ${item} -> ${kotlinRequired(type.item, item, depth + 1, `${label}[]`)} }`;
+            const decode = type.itemNullable ? kotlinDecode : kotlinRequired;
+
+            return `wireArr(${source})?.items?.map { ${item} -> ${decode(type.item, item, depth + 1, `${label}[]`)} }`;
         }
         case "number": {
             return `wireNum(${source})`;
         }
         case "record": {
-            return `wireObj(${source})?.fields?.associate { ${entry} -> ${entry}.first to ${kotlinRequired(type.value, `${entry}.second`, depth + 1, `${label}{}`)} }`;
+            const decode = type.valueNullable ? kotlinDecode : kotlinRequired;
+
+            return `wireObj(${source})?.fields?.associate { ${entry} -> ${entry}.first to ${decode(type.value, `${entry}.second`, depth + 1, `${label}{}`)} }`;
         }
         case "string": {
             return `wireText(${source})`;
@@ -1013,7 +1033,7 @@ const kotlinClassDeclaration = (model: JvmClass): ReadonlyArray<string> => {
         }
 
         if (field.nullable) {
-            return `                add("${key}" to (${own}?.let { ${kotlinEncode(field.type, "it", 0)} } ?: WireValue.Null))`;
+            return `                add("${key}" to ${kotlinEncodeNullable(field.type, own, 0)})`;
         }
 
         return `                add("${key}" to ${kotlinEncode(field.type, own, 0)})`;
