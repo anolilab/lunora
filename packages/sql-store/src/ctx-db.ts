@@ -3648,11 +3648,41 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
         return kind === "shardBy" || kind === "root";
     };
 
-    /** Is `childTable` a `.global()` table of a sibling database, one this writer's own connection cannot read? */
+    /**
+     * Is `childTable` a table of a sibling `.global()` database, one this writer's own connection cannot serve? A table
+     * that never named a `shardMode` counts as the default database's, the way {@link holdsGlobalRows} reads it; an
+     * unknown table and a shard-local one are nobody's sibling.
+     */
     const isSiblingDatabaseTarget = (childTable: string): boolean => {
         const definition = schema.tables[childTable];
 
-        return definition?.shardMode?.kind === "global" && globalDatabaseOf(definition) !== database;
+        return (
+            definition !== undefined &&
+            (definition.shardMode === undefined || definition.shardMode.kind === "global") &&
+            !holdsGlobalRows(definition, database, true)
+        );
+    };
+
+    /**
+     * The definition of a table this writer serves. An unknown name and a table of a sibling database are refused: a
+     * trigger is handed this raw writer, outside the engine's routing, so without the check its write would run on this
+     * writer's connection, failing on a missing table or landing in a stale copy of it.
+     */
+    const ownTable = (tableName: string): TableDefinitionLike => {
+        const definition = schema.tables[tableName];
+
+        if (!definition) {
+            throw new LunoraError("INTERNAL", `unknown table: ${tableName}`);
+        }
+
+        if (isSiblingDatabaseTarget(tableName)) {
+            throw new LunoraError(
+                "BAD_REQUEST",
+                `table '${tableName}' lives in the global database '${globalDatabaseOf(definition)}', not '${database}'; address it through the writer of its database`,
+            );
+        }
+
+        return definition;
     };
 
     const crossDatabaseUnsupported = (childTable: string): never => {
@@ -3819,11 +3849,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
         id: string;
         withDefaults: Record<string, unknown>;
     }> => {
-        const definition = schema.tables[tableName];
-
-        if (!definition) {
-            throw new LunoraError("INTERNAL", `unknown table: ${tableName}`);
-        }
+        const definition = ownTable(tableName);
 
         // Companion DDL must exist before the sync hooks below run an
         // INSERT against the fts/agg/rank tables.
@@ -4281,13 +4307,8 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             }
         },
 
-        // eslint-disable-next-line sonarjs/cognitive-complexity -- routes count/sum/avg/min/max through the indexed companion vs scan fallback; the branching reads clearer inline than split across per-op helpers
         async aggregate(tableName, aggOptions: AggregateOptions): Promise<AggregateResult> {
-            const definition = schema.tables[tableName];
-
-            if (!definition) {
-                throw new LunoraError("INTERNAL", `unknown table: ${tableName}`);
-            }
+            const definition = ownTable(tableName);
 
             // Ensure the companion tables exist so the indexed fast-path can
             // find (and backfill) the `__agg_` companion instead of falling
@@ -4363,11 +4384,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
         },
 
         async count(tableName, whereOrOptions) {
-            const definition = schema.tables[tableName];
-
-            if (!definition) {
-                throw new LunoraError("INTERNAL", `unknown table: ${tableName}`);
-            }
+            const definition = ownTable(tableName);
 
             // Ensure the `__agg_` companion exists so the indexed count path
             // can find (and backfill) it rather than scanning.
@@ -4669,11 +4686,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
                 }
             }
 
-            const definition = schema.tables[tableName];
-
-            if (!definition) {
-                throw new LunoraError("INTERNAL", `unknown table: ${tableName}`);
-            }
+            const definition = ownTable(tableName);
 
             // The primary list read — provision the global tables first so a
             // fresh database returns an empty page instead of `no such table`.
@@ -4702,6 +4715,15 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
                 policyWhere?: WhereInput,
                 relationBaseWhere?: (table: string) => undefined | WhereInput,
             ): Promise<Map<unknown, number>> => {
+                // One grouped statement cannot read a table of another database: refuse it rather than count against a table
+                // this connection does not hold, or against a stale copy of it.
+                if (isSiblingDatabaseTarget(childTable)) {
+                    throw new LunoraError(
+                        "INTERNAL",
+                        `cross-database relation count: the global database '${database}' cannot count '${childTable}' in another database in one statement`,
+                    );
+                }
+
                 if (isShardLocalTarget(childTable)) {
                     // Cross-shard reverse direction: parallel scalar counts per FK value.
                     if (!crossShardCounter) {
@@ -4788,11 +4810,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
         },
 
         async explain(tableName, args = {}) {
-            const definition = schema.tables[tableName];
-
-            if (!definition) {
-                throw new LunoraError("INTERNAL", `unknown table: ${tableName}`);
-            }
+            const definition = ownTable(tableName);
 
             await ensureMigrated();
 
@@ -4829,11 +4847,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
         },
 
         async groupBy(tableName, groupOptions: GroupByOptions): Promise<ReadonlyArray<GroupByEntry>> {
-            const definition = schema.tables[tableName];
-
-            if (!definition) {
-                throw new LunoraError("INTERNAL", `unknown table: ${tableName}`);
-            }
+            const definition = ownTable(tableName);
 
             // Ensure the `__agg_` companion exists so the indexed groupBy path
             // can find (and backfill) it rather than scanning.
@@ -5197,11 +5211,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
         },
 
         query(tableName) {
-            const definition = schema.tables[tableName];
-
-            if (!definition) {
-                throw new LunoraError("INTERNAL", `unknown table: ${tableName}`);
-            }
+            const definition = ownTable(tableName);
 
             const LEGACY_READER_ERROR = "the legacy query()/withIndex() reader is not available on the D1 (global) backend; use findMany";
 
@@ -5470,11 +5480,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
         },
 
         async rank(tableName, indexName, rankOptions): Promise<null | RankResult> {
-            const definition = schema.tables[tableName];
-
-            if (!definition) {
-                throw new LunoraError("INTERNAL", `unknown table: ${tableName}`);
-            }
+            const definition = ownTable(tableName);
 
             const index = definition.rankIndexes?.find((i) => i.name === indexName);
 
@@ -5569,11 +5575,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             // guards before the rankIndex lookup.
             assertFlatPredicate(mergeWhere(rankPageOptions.baseWhere, rankPageOptions.where), schema, tableName, "rankPage");
 
-            const definition = schema.tables[tableName];
-
-            if (!definition) {
-                throw new LunoraError("INTERNAL", `unknown table: ${tableName}`);
-            }
+            const definition = ownTable(tableName);
 
             const index = definition.rankIndexes?.find((i) => i.name === indexName);
 

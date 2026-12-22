@@ -44,7 +44,12 @@ interface GlobalDatabaseRouter {
  */
 const createGlobalDatabaseRouter = (schema: Pick<SchemaLike, "tables">, writers: Readonly<Record<string, DatabaseWriterLike>>): GlobalDatabaseRouter => {
     return {
-        writerFor: (table) => writers[globalDatabaseOf(schema.tables[table])],
+        // A database named like an `Object.prototype` member ("constructor") must not resolve to it.
+        writerFor: (table) => {
+            const database = globalDatabaseOf(schema.tables[table]);
+
+            return Object.hasOwn(writers, database) ? writers[database] : undefined;
+        },
     };
 };
 

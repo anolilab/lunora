@@ -77,6 +77,16 @@ describe("createGlobalDatabaseRouter", () => {
         expect(router.writerFor("nowhere")).toBe(writers.default);
     });
 
+    it("does not resolve a database named like an Object.prototype member to the inherited value", () => {
+        expect.assertions(2);
+
+        const odd: SchemaLike = { tables: { odd: { indexes: [], shape: { note: column }, shardMode: { database: "constructor", kind: "global" } } } };
+        const router = createGlobalDatabaseRouter(odd, { default: recordingWriter("default", []) });
+
+        expect(router.writerFor("odd")).toBeUndefined();
+        expect(createGlobalDatabaseRouter(odd, { constructor: recordingWriter("constructor", []) }).writerFor("odd")).toBeDefined();
+    });
+
     it("answers undefined for a table whose database has no writer", () => {
         expect.assertions(1);
 

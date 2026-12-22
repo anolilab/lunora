@@ -162,4 +162,78 @@ describe("a d1 writer over one of several global databases", () => {
 
         await expect(writer.findMany("users", { with: { trail: true } })).rejects.toThrow(/cross-database relation/u);
     });
+
+    it("refuses an insert into a table of a sibling database, which a trigger handed this raw writer could otherwise reach", async () => {
+        expect.assertions(2);
+
+        const writer = createD1ContextDatabase({ exec: primary.exec, schema });
+
+        await expect(writer.insert("audit_log", { note: "x" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+        await expect(tablesOf(primary)).resolves.not.toContain("audit_log");
+    });
+
+    it("refuses a batched insert and a list read of a table of a sibling database too", async () => {
+        expect.assertions(3);
+
+        const writer = createD1ContextDatabase({ exec: primary.exec, schema });
+
+        await expect(writer.insertMany?.("audit_log", [{ note: "x" }])).rejects.toMatchObject({ code: "BAD_REQUEST" });
+        await expect(writer.findMany("audit_log")).rejects.toMatchObject({ code: "BAD_REQUEST" });
+        await expect(tablesOf(primary)).resolves.not.toContain("audit_log");
+    });
+
+    describe("a table that never named a shard mode", () => {
+        // Such a schema predates `.global()`, and its tables count as the default database's.
+        const legacySchema: SchemaLike = {
+            tables: {
+                audit_log: {
+                    indexes: [],
+                    relationMap: { owner: { field: "ownerId", kind: "one", references: "_id", table: "legacy_owner" } },
+                    shape: { note: col("string"), ownerId: col("string", { notNull: false }) },
+                    shardMode: { database: "audit", kind: "global" },
+                },
+                legacy_owner: { indexes: [], shape: { name: col("string") } },
+            },
+        };
+
+        it("is read through the cross-database reader by a named database's writer, not on its own connection", async () => {
+            expect.assertions(2);
+
+            const reads: string[] = [];
+            const writer = createD1ContextDatabase({
+                crossDatabaseReader: async (table) => {
+                    reads.push(table);
+
+                    return { continueCursor: null, isDone: true, page: [{ _id: "o1", name: "from the default database" }] };
+                },
+                database: "audit",
+                exec: audit.exec,
+                schema: legacySchema,
+            });
+
+            await writer.insert("audit_log", { _id: "l1", note: "x", ownerId: "o1" }, { allowExplicitId: true });
+
+            const { page } = await writer.findMany("audit_log", { with: { owner: true } });
+
+            expect(reads).toStrictEqual(["legacy_owner"]);
+            expect(page[0]).toMatchObject({ owner: { name: "from the default database" } });
+        });
+    });
+
+    it("refuses a relation count into a sibling database before it queries this connection", async () => {
+        expect.assertions(2);
+
+        const schemaWithMany: SchemaLike = {
+            tables: {
+                ...schema.tables,
+                users: { ...schema.tables["users"]!, relationMap: { trails: { field: "userId", kind: "many", references: "_id", table: "audit_log" } } },
+            },
+        };
+        const writer = createD1ContextDatabase({ exec: primary.exec, schema: schemaWithMany });
+
+        await writer.insert("users", { _id: "u1", name: "ada" }, { allowExplicitId: true });
+
+        await expect(writer.findMany("users", { with: { _count: { trails: true } } })).rejects.toThrow(/another database/u);
+        await expect(tablesOf(primary)).resolves.not.toContain("audit_log");
+    });
 });
