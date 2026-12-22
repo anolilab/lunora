@@ -1,0 +1,13 @@
+# The suites the `test-mysql` CI job (.github/workflows/test-mysql.yml) runs against a real mysqld,
+# one path per line, relative to packages/hyperdrive. Every `__tests__/*.test.ts` that imports
+# `_helpers/mysql-mem` or `_helpers/rename-engines` must be listed, and every listed file must run:
+# `node scripts/check-mysql-suites.js` fails the job on either mismatch.
+__tests__/create-hyperdrive.test.ts
+__tests__/global-atomic-writes.integration.test.ts
+__tests__/global-collation-parity.test.ts
+__tests__/global-json-paths.test.ts
+__tests__/global-mysql.integration.test.ts
+__tests__/global-null-placement.test.ts
+__tests__/global-rename-case.mysql.integration.test.ts
+__tests__/global-rename-race.integration.test.ts
+__tests__/global-rename.integration.test.ts
