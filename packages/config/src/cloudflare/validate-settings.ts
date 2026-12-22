@@ -105,7 +105,7 @@ const validateLimits = (wrangler: WranglerConfig, errors: string[]): void => {
         return;
     }
 
-    if (typeof limits !== "object" || Array.isArray(limits)) {
+    if (typeof limits !== "object" || limits === null || Array.isArray(limits)) {
         errors.push('limits must be an object (e.g. { "cpu_ms": 30000 })');
 
         return;
@@ -398,7 +398,7 @@ const validateAssets = (wrangler: WranglerConfig, errors: string[]): void => {
         return;
     }
 
-    if (typeof assets !== "object" || Array.isArray(assets)) {
+    if (typeof assets !== "object" || assets === null || Array.isArray(assets)) {
         errors.push('assets must be an object (e.g. { "directory": "./dist/client", "binding": "ASSETS" })');
 
         return;

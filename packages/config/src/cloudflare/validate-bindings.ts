@@ -551,7 +551,7 @@ const validateQueues = (wrangler: WranglerConfig, errors: string[]): void => {
         return;
     }
 
-    if (typeof wrangler.queues !== "object" || Array.isArray(wrangler.queues)) {
+    if (typeof wrangler.queues !== "object" || wrangler.queues === null || Array.isArray(wrangler.queues)) {
         errors.push("queues must be a { producers, consumers } object");
 
         return;
