@@ -173,6 +173,10 @@ const buildTurnRequest = (base: ReturnType<typeof prepareAgentTurn>, { activeToo
     const exposed = activeTools === undefined ? tools : Object.fromEntries(Object.entries(tools).filter(([name]) => activeTools.includes(name)));
 
     return {
+        // The SDK rejects system rows by default, to stop a client from injecting one. This array is
+        // assembled on the server (instructions, memory, summary, thread rows), and the only writer of
+        // a thread row is `agentAppendMessage`, which is internal, so a client cannot choose a row's role.
+        allowSystemInMessages: true,
         messages: messages as ModelMessage[],
         model: model ?? defaultModel,
         ...staticSettings,
@@ -580,6 +584,9 @@ const createCompact =
     async ({ env, messages, model, previousSummary }) => {
         const ai = await loadAi();
         const { text } = await ai.generateText({
+            // The previous brief and any persisted system row arrive as system messages, assembled on
+            // the server as in `buildTurnRequest`.
+            allowSystemInMessages: true,
             messages,
             model: guardTurnModel(ai, resolveAgentModel(model, env)),
             system: previousSummary === undefined ? COMPACTION_SYSTEM : `${COMPACTION_SYSTEM}${COMPACTION_MERGE_SYSTEM}`,
