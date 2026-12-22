@@ -1,3 +1,7 @@
+## @lunora/d1 [1.0.0-alpha.249](https://github.com/anolilab/lunora/compare/@lunora/d1@1.0.0-alpha.248...@lunora/d1@1.0.0-alpha.249) (2026-12-22)
+
+- feat(server): let a global table live in a named D1 database (#2066)
+
 ## @lunora/d1 [1.0.0-alpha.248](https://github.com/anolilab/lunora/compare/@lunora/d1@1.0.0-alpha.247...@lunora/d1@1.0.0-alpha.248) (2026-12-21)
 
 - fix(shard-engine): stop declared renames splitting data, hiding rolled-back rows, or breaking replay (#2010)

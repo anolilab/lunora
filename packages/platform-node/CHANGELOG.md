@@ -1,3 +1,7 @@
+## @lunora/platform-node [1.0.0-alpha.246](https://github.com/anolilab/lunora/compare/@lunora/platform-node@1.0.0-alpha.245...@lunora/platform-node@1.0.0-alpha.246) (2026-12-22)
+
+- feat(server): let a global table live in a named D1 database (#2066)
+
 ## @lunora/platform-node [1.0.0-alpha.245](https://github.com/anolilab/lunora/compare/@lunora/platform-node@1.0.0-alpha.244...@lunora/platform-node@1.0.0-alpha.245) (2026-12-22)
 
 - feat(server): let a service call prove which app is calling (#2063)

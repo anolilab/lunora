@@ -1,3 +1,7 @@
+## @lunora/sql-store [1.0.0-alpha.267](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.266...@lunora/sql-store@1.0.0-alpha.267) (2026-12-22)
+
+- feat(server): let a global table live in a named D1 database (#2066)
+
 ## @lunora/sql-store [1.0.0-alpha.266](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.265...@lunora/sql-store@1.0.0-alpha.266) (2026-12-21)
 
 - perf: cut read-meter, erase, cdc-insert and masking overhead (#2054)

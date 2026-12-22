@@ -1,3 +1,7 @@
+## @lunora/shard-engine [1.0.0-alpha.247](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.246...@lunora/shard-engine@1.0.0-alpha.247) (2026-12-22)
+
+- feat(server): let a global table live in a named D1 database (#2066)
+
 ## @lunora/shard-engine [1.0.0-alpha.246](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.245...@lunora/shard-engine@1.0.0-alpha.246) (2026-12-22)
 
 - feat(server): let a service call prove which app is calling (#2063)

@@ -1,3 +1,7 @@
+## @lunora/auth [1.0.0-alpha.297](https://github.com/anolilab/lunora/compare/@lunora/auth@1.0.0-alpha.296...@lunora/auth@1.0.0-alpha.297) (2026-12-22)
+
+- feat(server): let a global table live in a named D1 database (#2066)
+
 ## @lunora/auth [1.0.0-alpha.296](https://github.com/anolilab/lunora/compare/@lunora/auth@1.0.0-alpha.295...@lunora/auth@1.0.0-alpha.296) (2026-12-21)
 
 - perf(ratelimit,auth): fewer store calls per consume, token budget record and audited request (#2055)

@@ -1,3 +1,7 @@
+## @lunora/runtime [1.0.0-alpha.328](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.327...@lunora/runtime@1.0.0-alpha.328) (2026-12-22)
+
+- feat(server): let a global table live in a named D1 database (#2066)
+
 ## @lunora/runtime [1.0.0-alpha.327](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.326...@lunora/runtime@1.0.0-alpha.327) (2026-12-22)
 
 - feat(server): let a service call prove which app is calling (#2063)

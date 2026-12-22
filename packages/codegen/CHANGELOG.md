@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.494](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.493...@lunora/codegen@1.0.0-alpha.494) (2026-12-22)
+
+- feat(server): let a global table live in a named D1 database (#2066)
+
 ## @lunora/codegen [1.0.0-alpha.493](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.492...@lunora/codegen@1.0.0-alpha.493) (2026-12-22)
 
 - feat(server): let a service call prove which app is calling (#2063)
