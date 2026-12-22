@@ -308,7 +308,7 @@ describe("admin import — single-request replace", () => {
 
         const before = await texts("c1");
         const globals = memoryGlobalStaging();
-        const assertScope = vi.fn((_tables: ReadonlyArray<string>): void => {
+        const assertScope = vi.fn<(tables: ReadonlyArray<string>) => void>((): void => {
             throw new LunoraError("GLOBAL_DATABASE_PLANE_UNSUPPORTED", "the scope spans two global databases", { status: 400 });
         });
         // No row of the stream is a global row, so nothing in staging would have noticed the scope before the commit.
