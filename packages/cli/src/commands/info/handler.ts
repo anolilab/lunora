@@ -181,7 +181,7 @@ const collectInfo = (projectRoot: string): InfoSnapshot => {
         try {
             const project = new Project({ skipAddingFilesFromTsConfig: true, useInMemoryFileSystem: false });
 
-            schema = summariseSchema(discoverSchema(project, schemaPath));
+            schema = summariseSchema(discoverSchema(project, schemaPath, projectRoot));
         } catch (error: unknown) {
             schemaError = error instanceof Error ? error.message : String(error);
         }

@@ -126,7 +126,7 @@ const handleSeedRequest = async (request: SeedRequest): Promise<SeedResponse> =>
     }
 
     const project = new Project({ skipAddingFilesFromTsConfig: true });
-    const ir = discoverSchema(project, schemaPath);
+    const ir = discoverSchema(project, schemaPath, request.projectRoot);
 
     if (!ir.tables.some((candidate) => candidate.name === table)) {
         return { body: { error: "unknown-table", ok: false, table }, status: 404 };

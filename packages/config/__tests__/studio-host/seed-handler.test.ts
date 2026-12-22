@@ -52,6 +52,36 @@ describe("handleSeedRequest", () => {
         expect(body.rows[0]).toHaveProperty("email");
     });
 
+    it("seeds a table that a package extension contributes", async () => {
+        expect.assertions(2);
+
+        const packageDirectory = join(projectRoot, "node_modules", "test-billing");
+
+        mkdirSync(packageDirectory, { recursive: true });
+        writeFileSync(join(packageDirectory, "package.json"), JSON.stringify({ exports: "./index.mjs", name: "test-billing", type: "module" }), "utf8");
+        writeFileSync(
+            join(packageDirectory, "index.mjs"),
+            `const email = { kind: "string", _meta: { column: { notNull: true } } };
+export const billing = { key: "billing", tables: { customers: { shape: { email }, indexes: [], shardMode: { kind: "root" } } } };
+`,
+            "utf8",
+        );
+        writeFileSync(
+            join(lunoraDirectory, "schema.ts"),
+            `import { defineSchema, defineTable, v } from "@lunora/server";
+import { billing } from "test-billing";
+
+export default defineSchema({ users: defineTable({ name: v.string() }) }).extend(billing);
+`,
+            "utf8",
+        );
+
+        const result = await handleSeedRequest({ body: { count: 2, table: "billing_customers" }, method: "POST", projectRoot });
+
+        expect(result.status).toBe(200);
+        expect((result.body as { rows: unknown[] }).rows).toHaveLength(2);
+    });
+
     it("is deterministic for the same seed", async () => {
         expect.assertions(1);
 

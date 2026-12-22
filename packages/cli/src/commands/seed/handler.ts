@@ -264,7 +264,7 @@ const runSeedCommand = async (options: SeedCommandOptions): Promise<SeedCommandR
     }
 
     const project = new Project({ skipAddingFilesFromTsConfig: true });
-    const ir = discoverSchema(project, schemaPath);
+    const ir = discoverSchema(project, schemaPath, cwd);
 
     const unknownTable = validateSeedTable(options, ir);
 
