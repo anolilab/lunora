@@ -13531,7 +13531,7 @@ abstract class ShardDO {
      * Serve `__lunora_admin__:createWorkflowInstance` — the studio's "Start
      * instance" button. Resolves the declared workflow's binding and
      * calls `.create({ id?, params })`, returning the new instance's id and initial
-     * status. No SQLite write happens (workflows are not Durable Objects and hold
+     * status (`"unknown"` when it cannot be read yet). No SQLite write happens (workflows are not Durable Objects and hold
      * no shard state), so this only records an audit entry — there's nothing to
      * flush. Admin-gated by `handleAdminRpc`'s caller.
      */
@@ -13540,10 +13540,17 @@ abstract class ShardDO {
         const binding = this.declaredWorkflowHandle(parsed.exportName);
 
         const instance = await binding.create({ id: parsed.id, params: parsed.params });
-        const snapshot = await instance.status();
-        const result: CreateWorkflowInstanceResult = { id: instance.id, status: toWorkflowInstanceState(snapshot.status) };
 
-        this.recordAudit(args, "createWorkflowInstance", { id: instance.id, detail: { exportName: parsed.exportName } });
+        // The instance is running from here on: nothing below may answer as a failed start, or a retry would start a second one.
+        try {
+            this.recordAudit(args, "createWorkflowInstance", { id: instance.id, detail: { exportName: parsed.exportName } });
+        } catch (error: unknown) {
+            // eslint-disable-next-line no-console -- server-side diagnostic: the instance was started, only its audit entry was lost
+            console.error("[@lunora/do] createWorkflowInstance audit write failed; the instance was started:", error);
+        }
+
+        const snapshot = await instance.status().catch((): undefined => undefined);
+        const result: CreateWorkflowInstanceResult = { id: instance.id, status: toWorkflowInstanceState(snapshot?.status) };
 
         return adminResponse(result);
     }
