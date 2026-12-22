@@ -37,3 +37,26 @@ internal fun runIdentitySwitchRollbackCases() {
 
     check(seen.last() == WireValue.Null, "a rollback after an identity switch must not republish the previous identity's rows: ${seen.last()}")
 }
+
+/** A switch drops the previous identity's pending optimistic layers with its rows. */
+internal fun runIdentitySwitchDropsLayersCases() {
+    val client = Client("https://app.example")
+    val seen = mutableListOf<WireValue>()
+
+    client.offlineQueue = OfflineQueue(queueBeforeFirstConnect = true)
+    client.identity = "u1"
+    client.attachSocket { }
+    client.subscribe("f:q", WireValue.Obj(emptyList()), { seen.add(it) })
+    client.handleFrame("""{"cursor":3,"data":[{"_id":"x"}],"epoch":"e","id":"sub_1","type":"data"}""")
+    client.detachSocket(1006, "")
+
+    // A transform that ignores the current value and carries rows read under the first identity.
+    val write = SubmitOptions("f:q", WireValue.Obj(emptyList()))
+
+    write.optimistic = { WireValue.Arr(listOf(WireValue.Obj(listOf("_id" to WireValue.Text("x"))), WireValue.Obj(listOf("_id" to WireValue.Text("opt"))))) }
+    check(client.submit(write).status == MutationStatus.QUEUED, "the write queues")
+
+    client.identity = "u2"
+
+    check(seen.last() == WireValue.Null, "a switch drops the pending layers: ${seen.last()}")
+}

@@ -2689,8 +2689,11 @@ module Lunora
         entry[:state].server_base = nil
         entry[:holds_value] = false
         # And what the subscriber displays is that identity's rows, so it is blanked until the new
-        # identity's snapshot arrives (still-pending optimistic layers fold onto nothing).
-        Optimistic.notify(entry[:state], Optimistic.fold(nil, entry[:state].layers), deferred)
+        # identity's snapshot arrives. Its pending layers go too: a constant override built from its rows
+        # would otherwise fold onto the blank and keep displaying them. A handle whose layer is gone
+        # settles as a no-op.
+        entry[:state].layers.clear
+        Optimistic.notify(entry[:state], nil, deferred)
       end
 
       @shapes.each_value do |shape|

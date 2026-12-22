@@ -663,9 +663,12 @@ public final class Client {
             // A cached base belongs to the previous identity; a row change must not merge into it.
             subscription.state.serverBase = null;
             // What the subscriber displays is that identity's rows: blank it until the new
-            // identity's snapshot arrives (still-pending optimistic layers fold onto nothing).
-            Optimistic.notifySubscription(
-                    subscription.state, Optimistic.fold(null, subscription.state.layers), blanked);
+            // identity's snapshot arrives. Its pending layers go too: a constant override built
+            // from
+            // its rows would otherwise fold onto the blank and keep displaying them. A handle whose
+            // layer is gone settles as a no-op.
+            subscription.state.layers.clear();
+            Optimistic.notifySubscription(subscription.state, null, blanked);
         }
 
         for (Shape shape : shapes.values()) {

@@ -1640,7 +1640,10 @@ class LunoraClient:
             sub.server_cursor = None
             sub.server_epoch = None
             sub.acked = False
-            sub.last_value = fold_optimistic(None, sub.optimistic_layers)
+            # The previous identity's pending layers go too: a constant override built from its rows would
+            # otherwise fold onto the blank and keep displaying them. A handle whose layer is gone settles as a no-op.
+            sub.optimistic_layers.clear()
+            sub.last_value = None
             deferred.extend(partial(cb, sub.last_value) for cb in sub.callbacks)
         for shape in self._shapes.values():
             shape.rows.clear()

@@ -536,7 +536,10 @@ func (c *Client) evictSessionLocked(deferred *[]func()) {
 		entry.state.ServerBase = nil
 		entry.state.ServerCursor = nil
 		entry.hasValue = false
-		NotifySubscription(&entry.state, FoldOptimistic(nil, entry.state.Layers), deferred)
+		// The previous identity's pending layers go too: a constant override built from its rows would otherwise
+		// fold onto the blank and keep displaying them. A handle whose layer is gone settles as a no-op.
+		entry.state.Layers = nil
+		NotifySubscription(&entry.state, nil, deferred)
 	}
 
 	for _, shape := range c.shapes {

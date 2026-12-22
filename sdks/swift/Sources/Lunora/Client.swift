@@ -599,9 +599,12 @@ public final class LunoraClient {
             // A cached base belongs to the previous identity; a row change must not merge into it.
             entry.state.hasServerBase = false
             // What the subscriber displays is that identity's rows: blank it until the new identity's
-            // snapshot arrives (still-pending optimistic layers fold onto nothing).
+            // snapshot arrives. Its pending layers go too: a constant override built from its rows would
+            // otherwise fold onto the blank and keep displaying them. A handle whose layer is gone settles
+            // as a no-op.
             entry.state.serverBase = NSNull()
-            LunoraOptimistic.notify(entry.state, LunoraOptimistic.fold(entry.state.serverBase, entry.state.layers), &deferred)
+            entry.state.layers.removeAll()
+            LunoraOptimistic.notify(entry.state, NSNull(), &deferred)
         }
 
         for shape in shapes.values {

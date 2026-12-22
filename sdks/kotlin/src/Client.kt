@@ -2182,9 +2182,12 @@ class Client(
             entry.state.hasBase = false
             // What the subscriber displays is that identity's rows: blank it until the new identity's
             // snapshot arrives. The base goes too, or a layer rolled back later would re-fold onto it
-            // and republish the previous identity's rows.
+            // and republish the previous identity's rows, and so do its pending layers: a constant
+            // override built from its rows would otherwise fold onto the blank and keep displaying
+            // them. A handle whose layer is gone settles as a no-op.
             entry.state.serverBase = WireValue.Null
-            Optimistic.notifySubscription(entry.state, Optimistic.fold(WireValue.Null, entry.state.layers), deferred)
+            entry.state.layers.clear()
+            Optimistic.notifySubscription(entry.state, WireValue.Null, deferred)
         }
 
         for (shape in shapes.values) {

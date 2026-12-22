@@ -2723,6 +2723,7 @@ fun main() {
     // An identity switch blanks the displayed query value, in its own file for the same reason.
     runIdentityBlankCases()
     runIdentitySwitchRollbackCases()
+    runIdentitySwitchDropsLayersCases()
 
     assertManifestCovered()
 

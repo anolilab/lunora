@@ -1136,9 +1136,12 @@ impl Client {
             entry.has_base = false;
             entry.pending_run = None;
             // What the subscriber displays is that identity's rows: blank it until the new identity's
-            // snapshot arrives (still-pending optimistic layers fold onto nothing).
+            // snapshot arrives. Its pending layers go too: a constant override built from its rows would
+            // otherwise fold onto the blank and keep displaying them. A handle whose layer is gone settles
+            // as a no-op.
             entry.state.server_base = WireValue::Null;
-            entry.state.last_value = fold(&entry.state.server_base, &entry.state.layers);
+            entry.state.layers.clear();
+            entry.state.last_value = WireValue::Null;
         }
 
         // A poke half-received under the previous session must not land on the
