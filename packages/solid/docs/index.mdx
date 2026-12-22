@@ -329,7 +329,8 @@ on a human approval, and any in-flight `ctx.reportProgress(...)` updates.
 
 `options`: `{ api, threadKey, stream?, limit? }` — `api` is the generated `api`
 (it reads `api.agents.agentMessages`), and `stream` is the same app stream
-reference `createAgentChat` takes. Returns `{ events }`, an `Accessor`.
+reference `createAgentChat` takes. Returns `{ error, events }`, both `Accessor`s;
+`error` holds the history subscription error (an access denial, say).
 `threadKey` may be a plain string or an accessor — an accessor re-subscribes
 when it changes.
 

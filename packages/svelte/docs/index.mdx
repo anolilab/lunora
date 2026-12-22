@@ -386,7 +386,7 @@ called with the same error.
 
 `infiniteQuery` is the TanStack-Query-shaped variant: `{ pages, status,
 isLoading, hasNextPage, isFetchingNextPage, fetchNextPage, error }`, where `pages` keeps
-each loaded page as its own inner array.
+each loaded page as its own inner array. `args` takes a `Readable` or `"skip"`, as `paginatedQuery` does.
 
 ### `presence(roomId, options)`
 
@@ -561,8 +561,9 @@ on a human approval, and any in-flight `ctx.reportProgress(...)` updates.
 
 `options`: `{ api, threadKey, stream?, limit? }` — `api` is the generated `api`
 (it reads `api.agents.agentMessages`), and `stream` is the same app stream
-reference `agentChat` takes. Returns `{ events }`, a readable store read with
-`$events`. Like every store here it also accepts an explicit leading `client`
+reference `agentChat` takes. Returns `{ error, events }`, readable stores read
+with `$error` and `$events`; `error` holds the history subscription error (an
+access denial, say) and, like `events`, is fed while `events` has a subscriber. Like every store here it also accepts an explicit leading `client`
 (`agentToolEvents(client, options)`) when there is no ambient one.
 
 Each event discriminates on `type`:

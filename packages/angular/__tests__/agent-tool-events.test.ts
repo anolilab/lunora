@@ -55,6 +55,19 @@ describe(agentToolEvents, () => {
         destroy.destroy();
     });
 
+    it("returns the history subscription error beside the events", () => {
+        const fake = createFakeClient();
+        const destroy = createFakeDestroyRef();
+
+        const tool = agentToolEvents({ api: buildApi(), client: fake.asClient, destroyRef: destroy.asDestroyRef, threadKey: "t1" });
+
+        fake.subscriptions[0]?.emitError({ code: "FORBIDDEN", message: "access denied" });
+
+        expect(tool.error()?.message).toBe("access denied");
+
+        destroy.destroy();
+    });
+
     it("lists a pending secret request (awaiting-secret) until the server retires its marker", () => {
         const fake = createFakeClient();
         const destroy = createFakeDestroyRef();

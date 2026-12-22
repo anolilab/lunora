@@ -3,7 +3,7 @@ import type { Readable } from "svelte/store";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type { Mounted, SourceDriver } from "../../client/__tests__/lib/source-scenarios";
-import { serverRenderScenario, sourceScenarios } from "../../client/__tests__/lib/source-scenarios";
+import { createSourceClient, LOCAL_ROWS, serverRenderScenario, sourceScenarios } from "../../client/__tests__/lib/source-scenarios";
 import { query } from "../src/query";
 import { subscription } from "../src/subscription";
 
@@ -51,6 +51,38 @@ describe("@lunora/svelte source option", () => {
 
             await run(driver(binding));
         });
+    });
+
+    it('keeps the replica rows under "local-then-network" when the subscription errors', () => {
+        const fake = createSourceClient();
+        const client = fake.client as LunoraClient;
+        const errorHandlers: ((error: { message: string }) => void)[] = [];
+        const subscribe = client.subscribe.bind(client) as (...parameters: unknown[]) => () => void;
+
+        Object.assign(client, {
+            subscribe: (reference: unknown, args: unknown, callback: unknown, options?: { onError?: (error: { message: string }) => void }) => {
+                if (options?.onError !== undefined) {
+                    errorHandlers.push(options.onError);
+                }
+
+                return subscribe(reference, args, callback, options);
+            },
+        });
+
+        fake.open();
+        fake.setRows("todos:list", LOCAL_ROWS);
+
+        const mounted = driver("subscription").query(client, { __lunoraRef: "todos:list" }, {}, "local-then-network");
+
+        fake.network("todos:list", [{ id: "a", title: "network" }]);
+
+        for (const handler of errorHandlers) {
+            handler({ message: "access revoked" });
+        }
+
+        expect(mounted.current()).toStrictEqual(LOCAL_ROWS);
+
+        mounted.dispose();
     });
 
     describe("on the server", () => {

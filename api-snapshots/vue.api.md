@@ -487,6 +487,7 @@ interface UseAgentToolEventsOptions {
 
 ```ts
 interface UseAgentToolEventsResult {
+    error: Ref<Error | undefined>;
     events: ComputedRef<ReadonlyArray<AgentToolEvent>>;
 }
 ```

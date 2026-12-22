@@ -127,6 +127,8 @@ function subscription<F extends FunctionReference, S extends QuerySource = "netw
                             subscriptionError.why === undefined ? {} : { why: subscriptionError.why },
                         );
 
+                        // Rows of a refused subscription must not stay on screen; a local source falls back to the replica's.
+                        set(undefined);
                         errorStore.set(error);
                         onError?.(subscriptionError);
                     },

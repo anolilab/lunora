@@ -58,6 +58,9 @@ type AgentToolEvent =
     | { seq: number; toolCallId?: string; toolName?: string; type: "awaiting-secret" };
 
 interface UseAgentToolEventsResult {
+    /** The history subscription error (an access denial, say), if the live channel reported one. */
+    error: Error | undefined;
+
     /**
      * The thread's tool events: the durable lifecycle (oldest first, by `seq`)
      * followed by any in-flight ephemeral progress events. Rebuilt each render
@@ -148,7 +151,7 @@ const useAgentToolEvents = (options: UseAgentToolEventsOptions): UseAgentToolEve
     const { api, limit, stream: streamReference, threadKey } = options;
 
     const messagesArguments = limit === undefined ? { key: threadKey } : { key: threadKey, limit };
-    const { data: history } = useSubscription(api.agents.agentMessages, messagesArguments);
+    const { data: history, error } = useSubscription(api.agents.agentMessages, messagesArguments);
 
     // The event stream is optional: with no reference we pass the sentinel + "skip"
     // so `useStream` never opens a stream (and no progress events are surfaced).
@@ -168,7 +171,7 @@ const useAgentToolEvents = (options: UseAgentToolEventsOptions): UseAgentToolEve
         }
     }
 
-    return { events };
+    return { error, events };
 };
 
 export type { AgentToolEvent, UseAgentToolEventsApi, UseAgentToolEventsOptions, UseAgentToolEventsResult };

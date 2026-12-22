@@ -74,6 +74,19 @@ describe(agentToolEvents, () => {
         expect(fake.unsubscribeSpy).toHaveBeenCalledTimes(1);
     });
 
+    it("returns the history subscription error beside the events", () => {
+        const fake = createFakeClient();
+        const handle = agentToolEvents(fake.client, { api: buildApi(), threadKey: "t1" });
+
+        const unsubscribe = handle.events.subscribe(() => {});
+
+        fake.subscribeCalls[0]?.options.onError?.({ code: "FORBIDDEN", message: "access denied" });
+
+        expect(get(handle.error)?.message).toBe("access denied");
+
+        unsubscribe();
+    });
+
     it("appends live progress events (kind === 'progress') after the durable lifecycle", async () => {
         const fake = createFakeClient();
         const handle = agentToolEvents(fake.client, { api: buildApi(), stream: makeStreamRef(STREAM_REF), threadKey: "t1" });

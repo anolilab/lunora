@@ -146,6 +146,20 @@ describe("subscription store", () => {
         stopError();
     });
 
+    it("clears the last value when the subscription errors", () => {
+        const { client, emit, emitError } = createFakeClient();
+        const { data } = subscription(client, fnRef, args);
+
+        const stop = data.subscribe(() => {});
+
+        emit([{ id: "1" }]);
+        emitError("access revoked", "FORBIDDEN");
+
+        expect(get(data)).toBeUndefined();
+
+        stop();
+    });
+
     it("preserves the server-supplied code on the error store as a LunoraError", () => {
         // Sibling gap: Vue/Solid's subscription primitives keep `code` so a
         // consumer can branch on UNAUTHORIZED vs NOT_FOUND; a bare `Error` lost it.

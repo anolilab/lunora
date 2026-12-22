@@ -1,6 +1,6 @@
 import type { DestroyRef, Signal } from "@angular/core";
 import { computed } from "@angular/core";
-import type { FunctionReference, LunoraClient } from "@lunora/client";
+import type { FunctionReference, LunoraClient, SubscriptionError } from "@lunora/client";
 
 import type { AgentChatMessage, AgentLiveEvent } from "./agent";
 import { resolveLunoraClient } from "./client";
@@ -78,6 +78,9 @@ type AgentToolEvent =
  * @experimental
  */
 interface AgentToolEventsResult {
+    /** The history subscription error (an access denial, say), if the live channel reported one. */
+    error: Signal<SubscriptionError | undefined>;
+
     /**
      * The thread's tool events: the durable lifecycle (oldest first, by `seq`)
      * followed by any in-flight ephemeral progress events, recomputed from the live
@@ -182,7 +185,7 @@ const agentToolEvents = (options: AgentToolEventsOptions): AgentToolEventsResult
     const { destroyRef } = options;
 
     const messagesArguments = limit === undefined ? { key: threadKey } : { key: threadKey, limit };
-    const { data: history } = subscription(api.agents.agentMessages, messagesArguments, { client, destroyRef });
+    const { data: history, error } = subscription(api.agents.agentMessages, messagesArguments, { client, destroyRef });
 
     // The event stream is optional: with no reference we pass the sentinel + "skip"
     // so the stream primitive never opens a stream (and no progress events surface).
@@ -205,7 +208,7 @@ const agentToolEvents = (options: AgentToolEventsOptions): AgentToolEventsResult
         return derived;
     });
 
-    return { events };
+    return { error, events };
 };
 
 export type { AgentToolEvent, AgentToolEventsApi, AgentToolEventsOptions, AgentToolEventsResult };

@@ -66,6 +66,24 @@ describe(createAgentToolEvents, () => {
         ]);
     });
 
+    it("returns the history subscription error beside the events", () => {
+        const fake = createFakeClient();
+        let latest: CreateAgentToolEventsResult | undefined;
+
+        render(
+            () => {
+                latest = createAgentToolEvents({ api: buildApi(), threadKey: "t1" });
+
+                return <pre>{JSON.stringify(latest.events())}</pre>;
+            },
+            { wrapper: (props) => <LunoraProvider client={fake.asClient}>{props.children}</LunoraProvider> },
+        );
+
+        fake.subscriptions[0]?.error({ code: "FORBIDDEN", message: "access denied" });
+
+        expect(latest?.error()?.message).toBe("access denied");
+    });
+
     it("lists a pending secret request (awaiting-secret) until the server retires its marker", () => {
         const fake = createFakeClient();
         let latest: CreateAgentToolEventsResult | undefined;

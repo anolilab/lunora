@@ -624,6 +624,7 @@ interface UseAgentToolEventsOptions {
 
 ```ts
 interface UseAgentToolEventsResult {
+    error: Error | undefined;
     events: ReadonlyArray<AgentToolEvent>;
 }
 ```

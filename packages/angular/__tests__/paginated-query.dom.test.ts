@@ -357,6 +357,22 @@ const createReplayFake = (): { asClient: LunoraClient; cache: Map<string, unknow
     return { asClient: client as unknown as LunoraClient, cache, subs };
 };
 
+const boundsKey = (cursor: string | null, endCursor: string | null): string => JSON.stringify({ paginationOpts: { cursor, endCursor, numItems: NUM_ITEMS } });
+
+const makeRows = (count: number): { id: string }[] =>
+    Array.from({ length: count }, (_, index) => {
+        return { id: String(index) };
+    });
+
+const openKeys = (subs: ReplaySub[]): string[] => subs.filter((sub) => !sub.unsubscribed).map((sub) => sub.key);
+
+/** Delivers `value` to every subscription still open on `key`. */
+const pushToOpen = (subs: ReplaySub[], key: string, value: unknown): void => {
+    for (const sub of subs.filter((candidate) => !candidate.unsubscribed && candidate.key === key)) {
+        sub.push(value);
+    }
+};
+
 describe("paginatedQuery reentrancy", () => {
     it("reentrant rebalance during a synchronous cached replay does not orphan or duplicate page subscriptions", () => {
         const fake = createReplayFake();
@@ -405,6 +421,47 @@ describe("paginatedQuery reentrancy", () => {
         destroy.destroy();
 
         expect(fake.subs.every((sub) => sub.unsubscribed)).toBe(true);
+    });
+
+    it("still splits a page after a synchronous replay joined away a page that had not loaded yet", () => {
+        const fake = createReplayFake();
+        const destroy = createFakeDestroyRef();
+        const { loadMore } = paginatedQuery(fn, {}, { client: fake.asClient, destroyRef: destroy.asDestroyRef, initialNumItems: NUM_ITEMS });
+
+        pushToOpen(fake.subs, boundsKey(null, null), { continueCursor: "c1", isDone: false, page: makeRows(5) });
+
+        // Another feed already holds the bounded page, shrunk to one row, so pinning it replays it
+        // synchronously and joins it with the tail before the tail has delivered anything.
+        fake.cache.set(boundsKey(null, "c1"), { continueCursor: "c1", isDone: true, page: makeRows(1), splitCursor: "x" });
+        loadMore(NUM_ITEMS);
+
+        pushToOpen(fake.subs, boundsKey(null, null), { continueCursor: "c2", isDone: false, page: makeRows(5) });
+        loadMore(NUM_ITEMS);
+        pushToOpen(fake.subs, boundsKey(null, "c2"), { continueCursor: "c2", isDone: true, page: makeRows(5), splitCursor: "m" });
+        pushToOpen(fake.subs, boundsKey("c2", null), { continueCursor: null, isDone: true, page: makeRows(4) });
+        pushToOpen(fake.subs, boundsKey(null, "c2"), { continueCursor: "c2", isDone: true, page: makeRows(5), splitCursor: "m", splitRequired: true });
+
+        expect(openKeys(fake.subs)).toContain(boundsKey(null, "m"));
+        expect(openKeys(fake.subs)).toContain(boundsKey("m", "c2"));
+    });
+
+    it("still splits a page after loadMore re-pinned a joined page that had not loaded yet", () => {
+        const fake = createReplayFake();
+        const destroy = createFakeDestroyRef();
+        const { loadMore } = paginatedQuery(fn, {}, { client: fake.asClient, destroyRef: destroy.asDestroyRef, initialNumItems: NUM_ITEMS });
+
+        pushToOpen(fake.subs, boundsKey(null, null), { continueCursor: "c1", isDone: false, page: makeRows(5) });
+        loadMore(NUM_ITEMS);
+        pushToOpen(fake.subs, boundsKey("c1", null), { continueCursor: null, isDone: true, page: makeRows(5) });
+        // Undersized, so it joins the tail; the joined page carries this result while its own is still pending.
+        pushToOpen(fake.subs, boundsKey(null, "c1"), { continueCursor: "c1", isDone: false, page: makeRows(1) });
+        loadMore(NUM_ITEMS);
+        pushToOpen(fake.subs, boundsKey(null, "c1"), { continueCursor: "c1", isDone: true, page: makeRows(5), splitCursor: "m" });
+        pushToOpen(fake.subs, boundsKey("c1", null), { continueCursor: null, isDone: true, page: makeRows(4) });
+        pushToOpen(fake.subs, boundsKey(null, "c1"), { continueCursor: "c1", isDone: true, page: makeRows(5), splitCursor: "m", splitRequired: true });
+
+        expect(openKeys(fake.subs)).toContain(boundsKey(null, "m"));
+        expect(openKeys(fake.subs)).toContain(boundsKey("m", "c1"));
     });
 });
 

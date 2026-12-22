@@ -286,8 +286,9 @@ on a human approval, and any in-flight `ctx.reportProgress(...)` updates.
 
 `options`: `{ api, threadKey, stream?, limit?, client?, destroyRef? }` — `api`
 is the generated `api` (it reads `api.agents.agentMessages`), and `stream` is
-the same app stream reference `agentChat` takes. Returns `{ events }`, a
-`Signal`. Call it from an injection context (a field initializer or constructor)
+the same app stream reference `agentChat` takes. Returns `{ error, events }`,
+both `Signal`s; `error` holds the history subscription error (an access denial,
+say). Call it from an injection context (a field initializer or constructor)
 so the default `inject(DestroyRef)` owns the teardown; pass `client` +
 `destroyRef` to call it anywhere else.
 

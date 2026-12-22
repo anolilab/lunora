@@ -824,6 +824,37 @@ describe("paginatedQuery with reactive args", () => {
         stopResults();
     });
 
+    it("infiniteQuery follows an args store: new args reset to page one and 'skip' closes it", async () => {
+        const { client, subscribeCalls, unsubCallCount } = createTrackingClient();
+        // Typed args: against the bare `fn` any object satisfies the args type, and a store would compile either way.
+        const roomFn = fn as FunctionReference<"query", { room: string }>;
+        const argsStore = writable<"skip" | { room: string }>({ room: "a" });
+
+        const { pages } = infiniteQuery(client, roomFn, argsStore, { initialNumItems: NUM_ITEMS });
+        const stopPages = pages.subscribe(() => {});
+
+        subscribeCalls[0]?.callback({ continueCursor: "cur-1", isDone: false, page: firstPageItems });
+        await flushAsync();
+
+        expect(get(pages)).toStrictEqual([firstPageItems]);
+
+        argsStore.set({ room: "b" });
+        await flushAsync();
+
+        expect(unsubCallCount.value).toBe(1);
+        expect(subscribeCalls).toHaveLength(2);
+        expect(subscribeCalls[1]?.args).toMatchObject({ paginationOpts: { cursor: null, endCursor: null, numItems: NUM_ITEMS }, room: "b" });
+        expect(get(pages)).toStrictEqual([]);
+
+        argsStore.set("skip");
+        await flushAsync();
+
+        expect(unsubCallCount.value).toBe(2);
+        expect(subscribeCalls).toHaveLength(2);
+
+        stopPages();
+    });
+
     it("a 'skip' emission tears down without re-opening", async () => {
         const { client, subscribeCalls, unsubCallCount } = createTrackingClient();
         const argsStore = writable<Record<string, unknown> | "skip">({ room: "a" });
