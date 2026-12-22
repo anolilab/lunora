@@ -54,4 +54,18 @@ describe("schedulePanel", () => {
 
         expect((input as HTMLInputElement).value).toBe("tenant-a");
     });
+
+    it("opens the Outbox view on the host's shard", async () => {
+        expect.assertions(1);
+
+        render(withProvider(createMockClient(), <SchedulePanel initialShardKey="tenant-a" scheduledLoad={loadRecords} />));
+
+        await screen.findByTestId("sj-table");
+
+        fireEvent.click(screen.getByTestId("schedule-view-outbox"));
+
+        const input = await screen.findByTestId("outbox-shard-input");
+
+        expect((input as HTMLInputElement).value).toBe("tenant-a");
+    });
 });

@@ -14,7 +14,7 @@ import { ScheduledJobs } from "./scheduled-jobs";
 import { SchedulerPoolsPanel } from "./scheduler-pools-panel";
 
 interface SchedulePanelProps {
-    /** The shard the Pools view reads scheduler lag from first. */
+    /** The shard the Outbox and Pools views open on. */
     readonly initialShardKey?: string;
     /** Override how the Cron triggers sub-view loads triggers; see {@link CronTriggersPanel}. */
     readonly loadCronJobs?: CronTriggersPanelProps["loadCronJobs"];
@@ -84,7 +84,7 @@ export const SchedulePanel = ({ initialShardKey, loadCronJobs, scheduledCancel, 
             </div>
 
             {view === "jobs" && <ScheduledJobs cancelJob={scheduledCancel} loadJobs={scheduledLoad} />}
-            {view === "outbox" && <ScheduleOutboxJobs />}
+            {view === "outbox" && <ScheduleOutboxJobs initialShardKey={initialShardKey} />}
             {view === "history" && <JobHistory />}
             {view === "dead" && <DeadLetterJobs />}
             {view === "pools" && <SchedulerPoolsPanel initialShardKey={initialShardKey} />}
