@@ -1165,3 +1165,28 @@ Formats a sync page as the response body a Fivetran custom connector expects.
 
 One page of changes from the connector sync endpoint. Pass `hasMore` through, so
 the connector keeps paging until it is `false`.
+
+#### When a sync answers `409`
+
+`POST /_lunora/admin/connector/sync` fails with `CDC_LOG_TRIMMED`,
+`CDC_PAYLOAD_COMPACTED` or `CDC_TIMELINE_FORKED` when a shard can no longer serve
+the cursor you sent: the changes behind it were trimmed, or a point-in-time restore
+rewound the shard. The message names the shard. Retrying does not clear it, and no
+other shard syncs until you restart the connector from a snapshot. A shard that only
+timed out does not fail the page; the next sync reads it again.
+
+To restart:
+
+1. Pause the connector and read each shard's position from
+   `POST /_lunora/admin/sync`. For a refused shard, start at the `seq` its error
+   message names. Repeat with the `cursors` it returns until every `changes` is
+   empty, and keep the last `cursor` and `epoch` of every shard, and
+   `global.cursor` if the response has one.
+2. Reload the warehouse tables from an export taken **after** step 1, and delete the
+   rows the export no longer has.
+3. Resume with this JSON, encoded as base64url, as the `cursor`. `g` is the global
+   cursor, or `0`:
+
+    ```json
+    { "v": 1, "g": 0, "s": { "<shardKey>": 940 }, "e": { "<shardKey>": "6c95…" } }
+    ```

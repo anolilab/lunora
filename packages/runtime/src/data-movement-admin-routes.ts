@@ -18,7 +18,7 @@
  */
 import { exportEndLine } from "../../../shared/export-end";
 import { readJsonBodyWithLimit, readLooseJsonBody } from "./body-readers";
-import { decodeConnectorCursor, encodeConnectorCursor, foldCdcPage, shardCdcPageSize } from "./connector-cdc";
+import { decodeConnectorCursor, encodeConnectorCursor, foldCdcPage, RESEED_CODES, shardCdcPageSize } from "./connector-cdc";
 import type { ConnectorChange, ConnectorSyncPage } from "./connector-format";
 import { LunoraError } from "./errors";
 import type { ExportSection } from "./export-sections";
@@ -370,19 +370,11 @@ const buildDataMovementAdminRoutes = (deps: DataMovementAdminRouteDeps): Record<
      * surfaces as `{ op: "delete", doc: { _id } }`). A consumer maps the response
      * onto Fivetran/Airbyte via `toFivetranResponse` / `toAirbyteMessages`.
      *
-     * **Why the cursor carries no per-shard CDC epoch, where {@link handleCdcSync}
-     * does.** Storing one would be free — the token is opaque, version-tagged,
-     * fail-soft-decoded, and already per-shard. What is not free is the refusal
-     * it would arm. `ConnectorSyncPage` is `{ changes, nextCursor, hasMore }`:
-     * it has no error channel, and this handler deliberately tolerates a failed
-     * shard by folding its (absent) changes and echoing its prior cursor. So a
-     * shard refusing a stale epoch would reach the consumer as an empty page
-     * with `hasMore: false` — "caught up" — which is strictly worse than the
-     * unguarded read it replaced, and exactly the silent degradation the epoch
-     * exists to prevent. Making it audible means giving this response an error
-     * channel, or failing the whole page on any one shard's error (which would
-     * also fail it on a single transient timeout it tolerates today). Either is
-     * a change to the published connector contract, and neither belongs here.
+     * **A failed shard.** The page has no per-shard error channel, so a shard that
+     * cannot serve `cursor` ever again ({@link RESEED_CODES}) fails the whole
+     * request with that shard's code. Folded in as an empty page it would read as
+     * "caught up" for good. Any other failure (a timeout, a transport error) leaves
+     * the shard's position where it was, and the next sync reads it again.
      */
     const handleConnectorSync = async (request: Request, env: unknown): Promise<Response> => {
         const wrongMethod = methodGuard(request, ["POST"]);
@@ -406,13 +398,23 @@ const buildDataMovementAdminRoutes = (deps: DataMovementAdminRouteDeps): Record<
         const shardResult = await coordinator.orchestrateCdcSync(shardDO, {
             cursors: state.s,
             defaultShardKey,
+            epochs: state.e,
             headers: forwardedHeaders,
             limit,
             tables: probeTables,
         });
 
+        const refused = shardResult.shards.flatMap(({ error, shardKey }) =>
+            error !== undefined && RESEED_CODES.has(error.code) ? [{ code: error.code, message: `shard "${shardKey}": ${error.message}` }] : [],
+        );
+
+        if (refused[0] !== undefined) {
+            throw new LunoraError(refused.map(({ message }) => message).join("; "), { code: refused[0].code, status: 409 });
+        }
+
         const changes: ConnectorChange[] = [];
         const nextShardCursors: Record<string, number> = { ...state.s };
+        const nextShardEpochs: Record<string, string> = { ...state.e };
         let hasMore = false;
 
         for (const shard of shardResult.shards) {
@@ -423,6 +425,10 @@ const buildDataMovementAdminRoutes = (deps: DataMovementAdminRouteDeps): Record<
             // full page of an unlimited sync.
             hasMore = foldCdcPage(changes, shard.changes ?? [], shardCdcPageSize(limit)) || hasMore;
             nextShardCursors[shard.shardKey] = shard.cursor;
+
+            if (shard.epoch !== undefined) {
+                nextShardEpochs[shard.shardKey] = shard.epoch;
+            }
         }
 
         // Global (D1) plane: same CDC contract, paged from the global cursor.
@@ -438,7 +444,7 @@ const buildDataMovementAdminRoutes = (deps: DataMovementAdminRouteDeps): Record<
             nextGlobalCursor = global.cursor;
         }
 
-        const nextCursor = encodeConnectorCursor({ g: nextGlobalCursor, s: nextShardCursors, v: 1 });
+        const nextCursor = encodeConnectorCursor({ e: nextShardEpochs, g: nextGlobalCursor, s: nextShardCursors, v: 1 });
         const page: ConnectorSyncPage = { changes, hasMore, nextCursor };
 
         return Response.json(page, { status: 200 });
