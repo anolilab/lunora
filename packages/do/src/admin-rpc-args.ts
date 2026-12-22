@@ -1165,9 +1165,6 @@ const parseRecordQueueMessageArgs = (args: Record<string, unknown>): RecordQueue
  * different `rootSpanId`s (the runtime mints a fresh span id per dispatch). Keyed
  * by `traceId` alone their wide events would merge into one collector, and
  * whichever dispatch finished first would delete the entry and drop the other's.
- *
- * `traceSampling` keying by `traceId` is correct because a sampling verdict IS
- * per-trace; a wide event is per-dispatch, which is the distinction this encodes.
  */
 const dispatchSpanKey = (anchor: TraceAnchor): string => `${anchor.traceId}:${anchor.rootSpanId}`;
 

@@ -2021,14 +2021,14 @@ const TTL_SWEEP_INTERVAL_MS = 30_000;
 const MAX_TRACKED_DISPATCH_SPANS = 256;
 
 /**
- * Bound on the per-trace held-span array a sampled-out dispatch accumulates for
+ * Bound on the held-span array a sampled-out dispatch accumulates for
  * the tail-bias flush (see {@link ShardDO.recordSpan}). Matches the span ring's
- * capacity — a trace holding more spans than the whole ring could retain is
+ * capacity — a dispatch holding more spans than the whole ring could retain is
  * already pathological, and the array is dropped wholesale when the dispatch
  * `finally` deletes the `traceSampling` entry, so this is a backstop against a
- * runaway single trace, not a working set.
+ * runaway single dispatch, not a working set.
  */
-const MAX_HELD_SPANS_PER_TRACE = 500;
+const MAX_HELD_SPANS_PER_DISPATCH = 500;
 
 /**
  * `event.name` of the per-dispatch wide event. Namespaced so it never collides
@@ -2840,8 +2840,10 @@ abstract class ShardDO {
     private currentTriggerTrace: TraceAnchor | undefined;
 
     /**
-     * Per-trace head-sampling state, keyed by `traceId` so concurrent dispatches on
-     * the same DO instance can't clobber each other's decision. A DO interleaves
+     * Per-dispatch head-sampling state, keyed by the dispatch's own anchor OBJECT so
+     * concurrent dispatches on the same DO instance can't clobber each other: two calls
+     * forwarded under one client trace share a `traceId`, and keyed by that id the
+     * second would drop the spans the first is holding. A DO interleaves
      * dispatches across `await` points, and the span-recording and error-flush
      * choke points run after a span body (or the whole dispatch) settles — by which
      * point a flat per-instance field could have been overwritten by a sibling
@@ -2852,16 +2854,16 @@ abstract class ShardDO {
      * and re-decided in the dispatch `finally` as a tail bias), `keepErrors` (the
      * runtime's `x-lunora-sample-errors` / `alwaysSampleErrors` toggle — a sampled-out
      * trace that errored is still exported whole unless off), `sink` (captured
-     * when a sampled-out span is first held, so the `finally` can flush the trace's
+     * when a sampled-out span is first held, so the `finally` can flush the dispatch's
      * held spans), and `held` (the sampled-out spans themselves, buffered ON THIS
      * ENTRY rather than read back from the shared span ring — the ring is bounded and
-     * a concurrent trace could evict this trace's error spans before the flush, which
+     * a concurrent trace could evict this dispatch's error spans before the flush, which
      * would silently defeat `alwaysSampleErrors`; bounded by
-     * {@link MAX_HELD_SPANS_PER_TRACE}). Registered at dispatch entry by the
-     * dispatch's own `traceId`, read by `span.traceId`, and deleted in the `finally`
+     * {@link MAX_HELD_SPANS_PER_DISPATCH}). Registered at dispatch entry, read through
+     * the anchor of the ctx that recorded the span, and deleted in the `finally`
      * (which drops `held` with it, so no spans leak past the dispatch).
      */
-    private traceSampling = new Map<string, { held?: SpanEvent[]; keepErrors: boolean; sampled: boolean; sink?: TelemetrySink }>();
+    private traceSampling = new WeakMap<TraceAnchor, { held?: SpanEvent[]; keepErrors: boolean; sampled: boolean; sink?: TelemetrySink }>();
 
     /**
      * The per-dispatch **wide event** — everything a handler attached through
@@ -8290,10 +8292,7 @@ abstract class ShardDO {
      * resolved sink sets `fuseCloudflareTraces` (see {@link resolveHostTracing}).
      */
     protected makeTracer(functionPath: string, sink?: TelemetrySink, anchor?: TraceAnchor, scope: SensitiveScope = NO_SENSITIVE_SCOPE): ContextTracer {
-        // Resolve the anchor once so its `sampled` verdict is snapshotted for every
-        // span this tracer records — carried to `recordSpan` rather than re-looked-up
-        // from `traceSampling` at span-close time, so a span that ends AFTER the
-        // dispatch tore its entry down still honours the trace's sampling decision.
+        // Resolved once, so every span this tracer records is filed under one anchor.
         const resolvedAnchor = anchor ?? resolveTraceAnchor(undefined);
 
         return createTracer({
@@ -8305,7 +8304,7 @@ abstract class ShardDO {
             fuseHostSpans: sink?.fuseCloudflareTraces === true,
             functionPath,
             record: (span) => {
-                this.recordSpan(span, sink, resolvedAnchor.sampled);
+                this.recordSpan(span, sink, resolvedAnchor);
             },
             resolveHostTracing,
             scope,
@@ -8503,7 +8502,7 @@ abstract class ShardDO {
                 functionPath,
                 ...(typeof sink.traceFetch === "object" && sink.traceFetch.propagate !== undefined ? { propagate: sink.traceFetch.propagate } : {}),
                 record: (span) => {
-                    this.recordSpan(span, sink, anchor.sampled);
+                    this.recordSpan(span, sink, anchor);
                 },
                 scope,
                 shardKey: this.runner.shardKey,
@@ -9618,7 +9617,7 @@ abstract class ShardDO {
             // spans (tail bias) or drop them. A no-op for sampled-in traces (their
             // spans already streamed live).
             this.flushSampledOutTrace(dispatchTrace, dispatchError !== undefined);
-            this.traceSampling.delete(dispatchTrace.traceId);
+            this.traceSampling.delete(dispatchTrace);
             // Released LAST, after the tail has written the dedup row (or the
             // `catch` has decided there is none). A handler that threw leaves
             // neither, so the next delivery runs it — at-least-once.
@@ -10915,7 +10914,7 @@ abstract class ShardDO {
             functionPath,
             mode,
             record: (recorded) => {
-                this.recordSpan(recorded, sink, anchor.sampled);
+                this.recordSpan(recorded, sink, anchor);
             },
             scope,
             shardKey: this.runner.shardKey,
@@ -11225,7 +11224,7 @@ abstract class ShardDO {
      * trace (a subscription re-run mints its own anchor), stream immediately.
      */
     // eslint-disable-next-line @typescript-eslint/member-ordering -- kept in the span-recording cluster (next to recordDispatchRootSpan) for cohesion rather than hoisted above every private member
-    protected recordSpan(span: SpanEvent, sink?: TelemetrySink, sampledSnapshot?: boolean): void {
+    protected recordSpan(span: SpanEvent, sink: TelemetrySink | undefined, anchor: TraceAnchor): void {
         try {
             this.spans.push(span);
         } catch {
@@ -11236,15 +11235,15 @@ abstract class ShardDO {
             return;
         }
 
-        // Look the live verdict up by the SPAN's own `traceId` (not the shared
+        // Looked up by the recording ctx's own anchor (not the shared
         // `currentRequestTrace`, which a sibling dispatch may have overwritten by now).
-        const sampling = this.traceSampling.get(span.traceId);
+        const sampling = this.traceSampling.get(anchor);
 
         if (sampling !== undefined) {
             if (!sampling.sampled) {
                 // Sampled out, dispatch still in flight: hold this span back and
-                // remember the sink so the `finally` can flush the trace's held
-                // spans if it turns out to error. Held ON THIS PER-TRACE ENTRY —
+                // remember the sink so the `finally` can flush the dispatch's held
+                // spans if it turns out to error. Held ON THIS PER-DISPATCH ENTRY —
                 // NOT re-read from the shared span ring at flush time, where a
                 // concurrent trace could have evicted these error spans first.
                 sampling.sink = sink;
@@ -11256,7 +11255,7 @@ abstract class ShardDO {
 
                     held.push(span);
 
-                    if (held.length > MAX_HELD_SPANS_PER_TRACE) {
+                    if (held.length > MAX_HELD_SPANS_PER_DISPATCH) {
                         held.shift();
                     }
                 }
@@ -11273,12 +11272,10 @@ abstract class ShardDO {
         // (an alarm or subscription re-run mints its own anchor and never registers
         // one — those must export) or a LATE span whose dispatch already tore its
         // entry down in the `finally` (a streaming AI-SDK span, a detached hook).
-        // Decide from the verdict snapshotted onto the span when it OPENED (the
-        // `createTracedFetch`/`anchor.sampled` pattern) rather than the deleted
-        // entry: a sampled-OUT late span is dropped (previously it fell through and
+        // Decide from the verdict on the anchor rather than the deleted entry: a sampled-OUT late span is dropped (previously it fell through and
         // exported unconditionally, leaking an orphan child of a sampled-out trace),
         // a sampled-in one still exports.
-        if (sampledSnapshot === false) {
+        if (anchor.sampled === false) {
             return;
         }
 
@@ -11316,16 +11313,14 @@ abstract class ShardDO {
      * streamed live, so this returns early for it; a sampled-out trace exports its
      * held `ctx.trace` spans only when `alwaysSampleErrors` is set AND the trace
      * errored (the dispatch threw, or a held span settled `ok: false`) — the tail
-     * bias — and otherwise drops them. Held spans are drained from the per-trace
+     * bias — and otherwise drops them. Held spans are drained from the per-dispatch
      * `held` array `recordSpan` accumulated (the synthetic dispatch root is never
      * held, since it never goes to `onSpan`) — NOT re-read from the shared span
      * ring, whose bound a concurrent trace could have used to evict these very
      * error spans before this flush ran.
      */
-    private flushSampledOutTrace(trace: { traceId: string }, dispatchFailed: boolean): void {
-        // Read THIS trace's own verdict + held sink (keyed by traceId), so an
-        // interleaved sibling dispatch's state can't drop this trace's error spans.
-        const sampling = this.traceSampling.get(trace.traceId);
+    private flushSampledOutTrace(anchor: TraceAnchor, dispatchFailed: boolean): void {
+        const sampling = this.traceSampling.get(anchor);
 
         if (!sampling || sampling.sampled || !sampling.keepErrors) {
             return;
@@ -18425,10 +18420,8 @@ abstract class ShardDO {
         // Trace-sampling verdict propagated by the runtime: the `traceparent`
         // sampled flag carries the head decision (absent → keep, so this path is
         // unchanged for alarms / subscription re-runs / non-Lunora callers) and
-        // `x-lunora-sample-errors` carries the tail-bias toggle. Registered keyed by
-        // THIS dispatch's `traceId` (not a flat field) so a concurrent dispatch's
-        // `recordSpan` / `finally` reads its own verdict — see `traceSampling`.
-        this.traceSampling.set(dispatchTrace.traceId, {
+        // `x-lunora-sample-errors` carries the tail-bias toggle.
+        this.traceSampling.set(dispatchTrace, {
             keepErrors: this.currentRequestSampleErrors ?? true,
             sampled: parseTraceparent(this.currentRequestTraceparent)?.sampled ?? true,
         });
