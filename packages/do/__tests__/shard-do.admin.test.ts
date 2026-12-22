@@ -1503,6 +1503,50 @@ describe("shardDO admin introspection", () => {
         expect(created).toStrictEqual([{ id: undefined, params: { orderId: "o1" } }]);
     });
 
+    it("answers a started workflow instance with its id when its first status read fails, and audits it", async () => {
+        expect.assertions(2);
+
+        const binding = {
+            create: () => Promise.resolve({ id: "wf-generated", status: () => Promise.reject(new Error("instance not found")) }),
+            get: () => Promise.reject(new Error("get must not run for create")),
+        };
+
+        const shard = new DeclaredWorkflowShard(state, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN, OrderPipelineWorkflow: binding });
+        const response = await shard.fetch(tokenAdminRequest(ADMIN_FUNCTIONS.createWorkflowInstance, { exportName: "orderPipeline" }, ADMIN_TOKEN));
+
+        await expect(response.json()).resolves.toEqual({ result: { id: "wf-generated", status: "unknown" } });
+
+        const audit = await shard.fetch(tokenAdminRequest(ADMIN_FUNCTIONS.getAuditLog, {}, ADMIN_TOKEN));
+        const { result } = await audit.json<{ result: { entries: { op: string }[] } }>();
+
+        expect(result.entries.filter((entry) => entry.op === "createWorkflowInstance")).toHaveLength(1);
+    });
+
+    it("still answers with the started instance when its audit write fails", async () => {
+        expect.assertions(1);
+
+        const binding = {
+            create: () => Promise.resolve({ id: "wf-generated", status: () => Promise.resolve({ status: "queued" }) }),
+            get: () => Promise.reject(new Error("get must not run for create")),
+        };
+
+        const shard = new DeclaredWorkflowShard(state, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN, OrderPipelineWorkflow: binding });
+
+        vi.spyOn(shard as unknown as { recordAudit: () => void }, "recordAudit").mockImplementation(() => {
+            throw new Error("sqlite is read-only");
+        });
+
+        const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+
+        try {
+            const response = await shard.fetch(tokenAdminRequest(ADMIN_FUNCTIONS.createWorkflowInstance, { exportName: "orderPipeline" }, ADMIN_TOKEN));
+
+            await expect(response.json()).resolves.toEqual({ result: { id: "wf-generated", status: "queued" } });
+        } finally {
+            consoleError.mockRestore();
+        }
+    });
+
     it("rejects (400) createWorkflowInstance params carrying the reserved branch-marker key, and never calls create()", async () => {
         expect.assertions(3);
 

@@ -26,6 +26,24 @@ import { LIVE_ENV } from "./_helpers/live-signing";
  * the subscribe it stops, and the follow a subscribe names so the client can tell a replay from one queued for an earlier handle.
  */
 
+/** An open WebSocket of `userId`, with the attachment a live grant is written to. */
+const liveSocket = (connectionId: string, userId: string) => {
+    return {
+        attachment: { connectionId, subs: {}, userId } as { liveGrants?: Record<string, string> },
+        close() {},
+        deserializeAttachment() {
+            return this.attachment;
+        },
+        send() {},
+        serializeAttachment(value: { liveGrants?: Record<string, string> }) {
+            this.attachment = value;
+        },
+    };
+};
+
+const socketShard = (sockets: ReturnType<typeof liveSocket>[]): RetainingShard =>
+    new RetainingShard({ acceptWebSocket() {}, getWebSockets: () => sockets, storage: { sql: sqlDatabase().sql } } as unknown as ShardDOState, LIVE_ENV);
+
 describe("retained live topics: unsubscribe, revoke and follow", () => {
     beforeEach(setUpRetention);
 
@@ -101,19 +119,7 @@ describe("retained live topics: unsubscribe, revoke and follow", () => {
         it("does not let another caller's unsubscribe remove a socket's grant", async () => {
             expect.assertions(2);
 
-            const socket = {
-                attachment: { connectionId: "ws-a", subs: {}, userId: "alice" } as { liveGrants?: Record<string, string> },
-                close() {},
-                deserializeAttachment() {
-                    return this.attachment;
-                },
-                send() {},
-                serializeAttachment(value: { liveGrants?: Record<string, string> }) {
-                    this.attachment = value;
-                },
-            };
-            const state = { acceptWebSocket() {}, getWebSockets: () => [socket], storage: { sql: sqlDatabase().sql } } as unknown as ShardDOState;
-            const shard = new RetainingShard(state, LIVE_ENV);
+            const shard = socketShard([liveSocket("ws-a", "alice")]);
 
             await expect(statusOf(subscribe(shard, "ws-a", { subscriptionId: "g1", topic: "plain" }, "alice"))).resolves.toBe(200);
 
@@ -172,6 +178,37 @@ describe("retained live topics: unsubscribe, revoke and follow", () => {
 
         const revokeTopic = (shard: ShardDO, topic: string): Promise<Response> =>
             shard.fetch(new Request("https://x/_lunora/live/revoke", { body: JSON.stringify({ stream: "s", topic, userId: "alice" }), method: "POST" }));
+
+        it("refuses the late subscribe of a WebSocket too, and only on the socket and topic the revoke found open", async () => {
+            expect.assertions(6);
+
+            const alice = liveSocket("ws-a", "alice");
+            const sockets = [alice, liveSocket("ws-b", "bob")];
+            const shard = socketShard(sockets);
+            const plain = (connectionId: string, userId: string, topic = "plain"): Promise<number> =>
+                statusOf(subscribe(shard, connectionId, { subscriptionId: `${connectionId}-${topic}`, topic }, userId));
+
+            await revokeTopic(shard, "plain");
+
+            await expect(plain("ws-a", "alice")).resolves.toBe(404);
+            expect(alice.attachment.liveGrants ?? {}).toStrictEqual({});
+
+            await expect(plain("ws-b", "bob")).resolves.toBe(200);
+            await expect(plain("ws-a", "alice", "other")).resolves.toBe(200);
+
+            // A socket opened after the revoke asked `onSubscribe` afresh. Indexed here as the upgrade indexes it.
+            const later = liveSocket("ws-later", "alice");
+
+            sockets.push(later);
+            (shard as unknown as { liveSocketsByConnection: Map<string, unknown> }).liveSocketsByConnection.set("ws-later", later);
+
+            await expect(plain("ws-later", "alice")).resolves.toBe(200);
+
+            // Past the time a subscribe admitted before the revoke can still be in flight, the first socket may subscribe again.
+            vi.setSystemTime(Date.now() + 61_000);
+
+            await expect(plain("ws-a", "alice")).resolves.toBe(200);
+        });
 
         it("ends the connection once it holds more revoked topics than a connection may follow", async () => {
             expect.assertions(1);

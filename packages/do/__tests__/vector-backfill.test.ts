@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ShardDOState } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
 import createSqliteExec from "./_helpers/node-sqlite";
+import runBehindOpenTransaction from "./_helpers/open-transaction";
 
 /**
  * `__lunora_admin__:backfillVectors` against the real single-writer gate and
@@ -320,6 +321,17 @@ describe("backfillVectors admin RPC", () => {
         await expect(status(shard, { maxPages: "5e0" })).resolves.toBe(400);
         await expect(status(shard, { maxPages: "5" })).resolves.toBe(200);
         await expect(status(shard, { maxPages: 5 })).resolves.toBe(200);
+    });
+
+    it("queues a page behind a mutation that is mid-transaction instead of failing the backfill", async () => {
+        expect.assertions(2);
+
+        await seed(1);
+
+        const shard = new VectorShard(makeState());
+
+        await expect(runBehindOpenTransaction(shard, async () => status(shard, {}))).resolves.toBe(200);
+        expect(shard.vectors.store.get("p_0001")).toBe("old 0");
     });
 
     it("answers a second concurrent call with 409 instead of embedding the same page twice", async () => {

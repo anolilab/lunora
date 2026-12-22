@@ -11,6 +11,7 @@ import type { RunShardApplyCdcArgs, RunShardApplyCdcResult, RunShardCdcSyncArgs,
 import type { ShardDOState, TransactionCaller } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
 import createSqliteExec from "./_helpers/node-sqlite";
+import runBehindOpenTransaction from "./_helpers/open-transaction";
 
 /**
  * `lunora dev --remote-data <env> --allow-remote-writes` (plan 798 phase 2), both shard halves wired together: a
@@ -1581,6 +1582,37 @@ describe("shardDO __lunora_admin__:commitRemoteWrites (deployed side)", () => {
         expect(error).toHaveBeenCalledWith(expect.stringContaining(`${op} audit write failed`), expect.any(Error));
 
         error.mockRestore();
+    });
+
+    it.each([
+        ["a write set", set, { cursor: 2 }],
+        ["a replay probe", { ...set, replay: { mutationId: "m-1", namespace: "user-1", result: "n1" }, tables: [], writes: [] }, { cursor: 1 }],
+    ])("queues %s behind a mutation that is mid-transaction instead of failing it", async (_label, args, result) => {
+        expect.assertions(1);
+
+        let gate: Promise<unknown> = Promise.resolve();
+        const gated = new DeployedShard(
+            {
+                acceptWebSocket() {},
+                blockConcurrencyWhile: async <T>(task: () => Promise<T>): Promise<T> => {
+                    const run = gate.then(task);
+
+                    gate = run.catch(() => undefined);
+
+                    return run;
+                },
+                getWebSockets: () => [],
+                id: { name: "tenant-7" },
+                storage: { sql: database.sql },
+            } as unknown as ShardDOState,
+            { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN },
+        );
+
+        gated.changes = [message(1, "a")];
+
+        const response = await runBehindOpenTransaction(gated, async () => gated.fetch(rpc(ADMIN_FUNCTIONS.commitRemoteWrites, args, asRoot)));
+
+        await expect(response.json()).resolves.toEqual({ result });
     });
 
     it("answers a probe with the stored result when its audit fails", async () => {

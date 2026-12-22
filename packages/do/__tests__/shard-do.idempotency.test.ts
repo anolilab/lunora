@@ -125,6 +125,39 @@ class InterleavingBookkeepingShard extends ParkingActionShard {
     }
 }
 
+/**
+ * A {@link ParkingActionShard} with an `onConnect` hook that is a mutation, so a socket that connects while the
+ * action is parked commits a transaction in the middle of it.
+ */
+class ConnectHookShard extends ParkingActionShard {
+    public override async handleRpc(functionPath: string): Promise<unknown> {
+        if (functionPath !== "hooks:onJoin") {
+            return super.handleRpc(functionPath);
+        }
+
+        return this.runInTransaction(() => {
+            const value = { joined: true };
+
+            this.commitMutationBookkeeping(value);
+
+            return value;
+        });
+    }
+
+    /** Announce `userId`'s socket, resolving once its `onConnect` hook has settled. */
+    public async connectAs(userId: string | undefined): Promise<void> {
+        const attachment = { connectionId: "conn-1", subs: {}, ...(userId === undefined ? {} : { userId }) };
+        const ws = { deserializeAttachment: () => attachment, send() {}, serializeAttachment() {} };
+
+        await this.webSocketMessage(ws as unknown as WebSocket, JSON.stringify({ id: "connect", type: "connect" }));
+    }
+
+    // eslint-disable-next-line class-methods-use-this -- stands in for the generated lifecycle manifest
+    protected override lifecycleHookPaths(event: string): ReadonlyArray<string> {
+        return event === "connect" ? ["hooks:onJoin"] : [];
+    }
+}
+
 const makeState = (database: ReturnType<typeof createSqliteExec>): ShardDOState => {
     return {
         acceptWebSocket() {},
@@ -345,6 +378,43 @@ describe("shardDO mutation-replay dedup (dispatch path)", () => {
 
             expect(shard.runs).toBe(2);
             expect(shard.started).toStrictEqual(["messages:slowAction", "messages:send"]);
+        } finally {
+            database.close();
+        }
+    });
+
+    it.each([
+        ["the action's own user", "u1"],
+        ["another user", "u2"],
+        ["an anonymous caller", undefined],
+    ])("an action keeps its own replay row when an onConnect mutation of %s runs mid-await", async (_label, socketUser) => {
+        expect.assertions(2);
+
+        const database = createSqliteExec();
+
+        try {
+            runShardMigrations(database.sql, messagesSchema);
+
+            const shard = new ConnectHookShard(makeState(database), {});
+
+            let release: () => void = () => {};
+
+            shard.parked = new Promise<void>((resolve) => {
+                release = resolve;
+            });
+
+            const slow = shard.fetch(rpcRequest("messages:slowAction", "m-1", "u1"));
+
+            await shard.reachedPark.promise;
+            await shard.connectAs(socketUser);
+
+            release();
+            await slow;
+
+            const replay = await shard.fetch(rpcRequest("messages:slowAction", "m-1", "u1"));
+
+            await expect(replay.json()).resolves.toEqual({ result: { ran: "messages:slowAction" } });
+            expect(shard.started).toStrictEqual(["messages:slowAction"]);
         } finally {
             database.close();
         }

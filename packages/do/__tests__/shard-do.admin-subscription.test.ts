@@ -734,6 +734,51 @@ describe("shardDO named admin-token sockets", () => {
             expect(closed).toContain(4001);
         });
 
+        it.each([
+            ["on an ordinary shard", undefined],
+            ["under delivery authorization", { deliveryAuthorization: () => Promise.resolve(undefined) }],
+        ])("closes the socket that is due on the alarm and arms the next socket's deadline, %s", async (_label, options) => {
+            expect.assertions(3);
+
+            vi.useFakeTimers({ toFake: ["Date"] });
+            vi.setSystemTime(1_000_000);
+
+            try {
+                const alarms: number[] = [];
+
+                (state.storage as { setAlarm?: (at: number | Date) => Promise<void> }).setAlarm = async (at) => {
+                    alarms.push(typeof at === "number" ? at : at.getTime());
+                };
+
+                const shard = new AdminSubShard(state, ENV, options);
+                const closed: string[] = [];
+
+                for (const [name, until] of [
+                    ["first", 1_060_000],
+                    ["second", 1_120_000],
+                ] as const) {
+                    // eslint-disable-next-line no-await-in-loop -- two sockets, opened in turn
+                    const ws = await namedSocket(shard, until);
+
+                    (ws as unknown as { close: () => void }).close = () => closed.push(name);
+                }
+
+                vi.setSystemTime(1_060_000);
+                await shard.alarm();
+
+                expect(closed).toStrictEqual(["first"]);
+                expect(alarms).toStrictEqual([1_120_000]);
+
+                vi.setSystemTime(1_120_000);
+                await shard.alarm();
+
+                // Nothing is left to close, so the shard goes idle.
+                expect({ alarms: alarms.length, closed }).toStrictEqual({ alarms: 1, closed: ["first", "second"] });
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
         it("stops pushing at the deadline and closes on the next write flush, without a frame from the client", async () => {
             expect.assertions(4);
 

@@ -293,7 +293,9 @@ Four things to know:
   the connection the revoke found open within a minute of the revoke, so it replays none of a
   retained topic's history, the client reconnects and `onSubscribe` decides again; the user's
   other topics resubscribe with it. A member who is admitted again follows the topic on the new
-  connection, or on the same one once that minute has passed.
+  connection, or on the same one once that minute has passed. One case is not covered: a revoke skips a
+  relay that has never held a live subscription, so a first subscribe still on its way to a WebSocket on
+  such a relay can land.
 - **It is per shard**, like a publish. A user subscribed on several shards needs one
   call per shard, with `{ shardKey }`. An action revokes on the shard it runs on, and
   naming another shard is refused. An HTTP action may not name a shard the caller
