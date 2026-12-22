@@ -36,7 +36,12 @@ const runNode = (arguments_: ReadonlyArray<string>): void => {
     }
 };
 
-describe("built lunora bin cold start", () => {
+// Skipped under CI/CodSpeed: its instrumentation does not reach a child process,
+// so a spawn would pay the instrumented slowdown and measure only the parent's
+// wait. Run it locally.
+const reduced = process.env["CODSPEED_ENV"] !== undefined || process.env["CI"] === "true";
+
+describe.skipIf(reduced)("built lunora bin cold start", () => {
     test("node -e 0 (floor)", async ({ bench }) => {
         await bench("node -e 0 (floor)", () => {
             runNode(["-e", "0"]);
