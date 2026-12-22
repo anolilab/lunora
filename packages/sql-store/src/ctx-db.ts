@@ -3717,8 +3717,13 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
      * probe reads each level only when that level runs, so an earlier hard cascade could commit before a deeper level
      * refused it, and a retry cannot give those rows back. `skipOnDelete` runs no action, so there is no chain to check.
      */
+    let hasSiblingTables: boolean | undefined;
+
     const assertDeleteChainOwned = (root: string, skipOnDelete: boolean): void => {
-        const holder = skipOnDelete ? undefined : findForeignHolder(schema, root, isSiblingDatabaseTarget);
+        // A schema that keeps every table in one database has nothing to refuse, so the relation walk is skipped for it.
+        hasSiblingTables ??= Object.keys(schema.tables).some((name) => isSiblingDatabaseTarget(name));
+
+        const holder = skipOnDelete || !hasSiblingTables ? undefined : findForeignHolder(schema, root, isSiblingDatabaseTarget);
 
         if (holder !== undefined) {
             throw new LunoraError(

@@ -160,7 +160,7 @@ const assertNoTableMovedBetweenDatabases = (schemaIr: SchemaIR, previous: Schema
 
     if (moved.length > 0) {
         throw new Error(
-            `migrate generate cannot move a table between databases: ${moved.join(", ")}. It would write a DROP TABLE for the default database and copy no rows. Keep the table where it is, or move its rows with lunora export and lunora import and then update the snapshot.`,
+            `migrate generate cannot move a table between databases: ${moved.join(", ")}. It would write a DROP TABLE for the default database and copy no rows. Keep the table in the default database until moving a table between databases is supported.`,
         );
     }
 };
