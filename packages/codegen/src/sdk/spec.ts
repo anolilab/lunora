@@ -620,8 +620,8 @@ const isValidIdentifier = (candidate: string): boolean => VALID_IDENTIFIER.test(
 /**
  * Reject a document that cannot produce valid, unambiguous source.
  *
- * Two failures, both of which emit code that does not compile rather than code
- * that is merely wrong, and neither of which any downstream gate would catch:
+ * Two failures, which emit code that does not compile or that quietly types one
+ * function as another, and neither of which any downstream gate would catch:
  *
  * **Invalid identifiers.** A namespace may legally begin with a digit
  * (`lunora/2fa.ts` → `2fa`, see `paths.ts`), and `toPascalCase` preserves it.
@@ -671,6 +671,26 @@ const assertMethodsGeneratable = (namespace: SdkNamespace): void => {
     }
 };
 
+const assertModelsGeneratable = (namespaces: ReadonlyArray<SdkNamespace>): void => {
+    // Checked across namespaces: a model name joins the namespace and the
+    // function, so `admin:usersList` and `admin_users:list` predict the same one.
+    const seen = new Map<string, string>();
+
+    for (const method of namespaces.flatMap((namespace) => namespace.methods)) {
+        for (const model of [method.argsType, method.resultType].filter((name) => name !== undefined)) {
+            const clash = seen.get(model);
+
+            if (clash !== undefined) {
+                throw new Error(
+                    `sdk: functions "${clash}" and "${method.functionPath}" both generate the model "${model}" — rename one so the generated types stay distinct.`,
+                );
+            }
+
+            seen.set(model, method.functionPath);
+        }
+    }
+};
+
 const assertGeneratable = (namespaces: ReadonlyArray<SdkNamespace>): void => {
     const seenNamespace = new Map<string, string>();
 
@@ -693,6 +713,8 @@ const assertGeneratable = (namespaces: ReadonlyArray<SdkNamespace>): void => {
 
         assertMethodsGeneratable(namespace);
     }
+
+    assertModelsGeneratable(namespaces);
 };
 
 /**
@@ -773,8 +795,58 @@ const withoutCommentLines = (models: string): string =>
  */
 const mentions = (code: string, name: string): boolean => new RegExp(String.raw`\b${name}\b`, "u").test(code);
 
+/** The model names a surface actually references, de-duplicated and sorted. */
+const referencedModels = (namespaces: ReadonlyArray<SdkNamespace>): ReadonlyArray<string> =>
+    [
+        ...new Set(
+            allMethods(namespaces)
+                .flatMap((method) => [method.argsType, method.resultType])
+                .filter((name): name is string => name !== undefined),
+        ),
+    ].toSorted((a, b) => a.localeCompare(b));
+
+/** A type declaration in any language quicktype renders for us. */
+const TYPE_DECLARATION = /\b(?:class|enum|struct|type|typealias) ([A-Z]\w*)/gu;
+
 /**
- * Clear model references the rendered models do not actually declare.
+ * Resolve a predicted model name to the spelling the models declare, or to
+ * `undefined` when they declare none.
+ *
+ * quicktype recases a name to its backend's style: Go, Python, Ruby and Swift
+ * upper-case an acronym (`UsersGetByIdArgs` → `UsersGetByIDArgs`), Dart and Rust
+ * lower one (`ABArgs` → `AbArgs`). So a name with no exact match is looked up
+ * ignoring case, among declared types only: a FIELD called `usersGetByIdArgs`
+ * would match too.
+ *
+ * Two predictions that differ only in case can fold to one spelling, and then
+ * quicktype renames one of the models. Nothing in the source says which function
+ * kept the name, so neither gets it unless both are declared verbatim.
+ */
+const modelResolver = (namespaces: ReadonlyArray<SdkNamespace>, models: string): ((name: string) => string | undefined) => {
+    const code = withoutCommentLines(models);
+    const predicted = Map.groupBy(referencedModels(namespaces), (name) => name.toLowerCase());
+    const declared = Map.groupBy(new Set([...code.matchAll(TYPE_DECLARATION)].map((match) => match[1] as string)), (name) => name.toLowerCase());
+
+    return (name) => {
+        const rivals = predicted.get(name.toLowerCase()) ?? [];
+
+        if (rivals.length > 1) {
+            return rivals.every((rival) => mentions(code, rival)) ? name : undefined;
+        }
+
+        if (mentions(code, name)) {
+            return name;
+        }
+
+        const respelled = declared.get(name.toLowerCase()) ?? [];
+
+        return respelled.length === 1 ? respelled[0] : undefined;
+    };
+};
+
+/**
+ * Clear model references the rendered models do not actually declare, and
+ * respell the ones they declare in another case — see {@link modelResolver}.
  *
  * {@link parseMethod} predicts a name for every typed schema, but quicktype —
  * not this package — decides whether that name becomes a declared type, and the
@@ -798,8 +870,8 @@ const mentions = (code: string, name: string): boolean => new RegExp(String.raw`
  * never a broken build.
  */
 const withDeclaredModels = (namespaces: ReadonlyArray<SdkNamespace>, models: string): ReadonlyArray<SdkNamespace> => {
-    const code = withoutCommentLines(models);
-    const declared = (name: string | undefined): string | undefined => (name !== undefined && mentions(code, name) ? name : undefined);
+    const resolve = modelResolver(namespaces, models);
+    const declared = (name: string | undefined): string | undefined => (name === undefined ? undefined : resolve(name));
 
     return namespaces.map((namespace) => {
         return {
@@ -825,26 +897,10 @@ const unrepresentableFunctions = (document: OpenRpcDocument): ReadonlyArray<stri
 
 /** Model names that were predicted but not declared — reported by the CLI. */
 const undeclaredModels = (namespaces: ReadonlyArray<SdkNamespace>, models: string): ReadonlyArray<string> => {
-    const code = withoutCommentLines(models);
+    const resolve = modelResolver(namespaces, models);
 
-    return [
-        ...new Set(
-            allMethods(namespaces)
-                .flatMap((method) => [method.argsType, method.resultType])
-                .filter((name): name is string => name !== undefined && !mentions(code, name)),
-        ),
-    ].toSorted((a, b) => a.localeCompare(b));
+    return referencedModels(namespaces).filter((name) => resolve(name) === undefined);
 };
-
-/** The model names a surface actually references, de-duplicated and sorted. */
-const referencedModels = (namespaces: ReadonlyArray<SdkNamespace>): ReadonlyArray<string> =>
-    [
-        ...new Set(
-            allMethods(namespaces)
-                .flatMap((method) => [method.argsType, method.resultType])
-                .filter((name): name is string => name !== undefined),
-        ),
-    ].toSorted((a, b) => a.localeCompare(b));
 
 export type { ModelNullPaths, SchemaPath };
 export {

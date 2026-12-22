@@ -182,6 +182,26 @@ describe("generated SDKs over the sdk-surface spec", () => {
         expect(surface).not.toContain("ItemsFindResult.fromJson(");
     });
 
+    it("dart: leaves a record-of-objects result untyped", async () => {
+        expect.assertions(2);
+
+        const byKey: OpenRpcDocument = {
+            methods: [
+                {
+                    name: "users:byKey",
+                    result: { name: "result", schema: toJsonSchema(v.record(v.string(), v.object({ id: v.string(), name: v.string() })), "output") },
+                    "x-lunora-function-kind": "query",
+                },
+            ],
+        };
+
+        const { files } = await generateSdk(byKey, SDK_TARGETS["dart"]!);
+
+        // The value class carries the predicted name; the result is a Map of it.
+        expect(files["lib/models.dart"]).toContain("Map<String, UsersByKeyResult> usersByKeyResultFromJson(");
+        expect(files["lib/lunora_api.dart"]).not.toContain("UsersByKeyResult");
+    });
+
     it("rust: never emits a raw identifier rustc refuses, nor one inside a derived name", async () => {
         expect.assertions(4);
 

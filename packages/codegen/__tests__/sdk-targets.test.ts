@@ -72,6 +72,20 @@ describe("assertGeneratable", () => {
         await expect(generateSdk(colliding, targets[0]!)).rejects.toThrow(/both generate/u);
     });
 
+    it.each(["params", "result"])("rejects two functions in different namespaces whose %s models share a name", async (position) => {
+        expect.assertions(1);
+
+        const method = (name: string, key: string): OpenRpcDocument["methods"][number] => {
+            const value = { name: position, schema: { properties: { [key]: { type: "string" } }, type: "object" } };
+
+            return { name, ...(position === "params" ? { params: [value] } : { result: value }), "x-lunora-function-kind": "query" };
+        };
+
+        await expect(generateSdk({ methods: [method("admin:usersList", "a"), method("admin_users:list", "b")] }, targets[0]!)).rejects.toThrow(
+            /"admin:usersList".*"admin_users:list".*"AdminUsersList(?:Args|Result)"/su,
+        );
+    });
+
     it("rejects a sibling function that collides with a query's dart watch member", async () => {
         expect.assertions(1);
 
@@ -150,6 +164,41 @@ describe("wire types no model can carry", () => {
         const { unrepresentable } = await generateSdk(spec, targets[0]!);
 
         expect(unrepresentable).toStrictEqual([]);
+    });
+});
+
+describe("model names that differ only in case", () => {
+    const model = (key: string): Record<string, unknown> => {
+        return { properties: { [key]: { type: "string" } }, required: [key], type: "object" };
+    };
+    const spec: OpenRpcDocument = {
+        methods: [
+            { name: "users:getById", params: [{ name: "args", schema: model("first") }], "x-lunora-function-kind": "query" },
+            { name: "users:getByID", params: [{ name: "args", schema: model("second") }], "x-lunora-function-kind": "query" },
+        ],
+    };
+
+    // These backends fold both predictions to one spelling and rename the second
+    // model, so the name alone cannot say which function it belongs to.
+    it.each(["dart", "go", "swift"])("%s: leaves both functions untyped rather than typing one as the other", async (language) => {
+        expect.assertions(2);
+
+        const { files, undeclared } = await generateSdk(spec, SDK_TARGETS[language]!);
+        const surface = Object.entries(files)
+            .filter(([path]) => !path.toLowerCase().includes("models"))
+            .map(([, contents]) => contents)
+            .join("\n");
+
+        expect(undeclared).toStrictEqual(["UsersGetByIdArgs", "UsersGetByIDArgs"]);
+        expect(surface).not.toMatch(/UsersGetByIdArgs/iu);
+    });
+
+    it.each(["java", "kotlin"])("%s: keeps both models, which it declares verbatim", async (language) => {
+        expect.assertions(1);
+
+        const { undeclared } = await generateSdk(spec, SDK_TARGETS[language]!);
+
+        expect(undeclared).toStrictEqual([]);
     });
 });
 
@@ -389,6 +438,36 @@ describe.each(targets.map((target) => [target.id, target] as const))("target: %s
         const declared = !undeclared.includes("MessagesCountResult");
 
         expect(declared ? surface.includes("MessagesCountResult") : true).toBe(true);
+    });
+
+    it("types a function whose name holds an acronym the backend respells", async () => {
+        expect.assertions(3);
+
+        const model = (key: string): Record<string, unknown> => {
+            return { properties: { [key]: { type: "string" } }, required: [key], type: "object" };
+        };
+        const spec: OpenRpcDocument = {
+            methods: [
+                {
+                    name: "users:getById",
+                    params: [{ name: "args", schema: model("id") }],
+                    result: { name: "result", schema: model("name") },
+                    "x-lunora-function-kind": "query",
+                },
+            ],
+        };
+
+        const { files, undeclared } = await generateSdk(spec, target);
+        const surface = Object.entries(files)
+            .filter(([path]) => !path.toLowerCase().includes("models"))
+            .map(([, contents]) => contents)
+            .join("\n");
+
+        expect(undeclared).toStrictEqual([]);
+        // The backend's own spelling: `ById` or `ByID`, whichever the models declare.
+        expect(surface).toMatch(/\bUsersGetBy(?:Id|ID)Result\b/u);
+        // Ruby has no parameter types, so its typed form is the projection call.
+        expect(surface).toMatch(target.id === "ruby" ? /LunoraApi\.wire_args\(args/u : /\bUsersGetBy(?:Id|ID)Args\b/u);
     });
 
     it("is deterministic — a second run is byte-identical", async () => {

@@ -4,10 +4,12 @@
 // dropped them on the floor would compile, generate, and silently send the wrong
 // body.
 
+import { toJsonSchema, v } from "@lunora/values";
 import { describe, expect, it } from "vitest";
 
 import type { OpenRpcDocument } from "../src/sdk";
 import { generateSdk } from "../src/sdk";
+import { kotlinTarget } from "../src/sdk/targets/kotlin";
 import { rubyTarget } from "../src/sdk/targets/ruby";
 import { rustTarget } from "../src/sdk/targets/rust";
 import { swiftTarget } from "../src/sdk/targets/swift";
@@ -149,6 +151,51 @@ describe("rust nullable arguments", () => {
         const { files } = await generateSdk(plain, rustTarget);
 
         expect(files["src/api.rs"]).toContain("?, &[])");
+    });
+});
+
+describe("kotlin nullable elements", () => {
+    const elements: OpenRpcDocument = {
+        methods: [
+            {
+                name: "records:put",
+                params: [
+                    {
+                        name: "args",
+                        schema: toJsonSchema(
+                            v.object({
+                                rows: v.array(v.union(v.object({ id: v.string() }), v.null())),
+                                scores: v.record(v.string(), v.union(v.number(), v.null())),
+                                tags: v.array(v.union(v.string(), v.null())),
+                                words: v.array(v.string()),
+                            }),
+                            "input",
+                        ),
+                    },
+                ],
+                "x-lunora-function-kind": "mutation",
+            },
+        ],
+    };
+
+    it("declares, reads and writes a null inside an array or a record", async () => {
+        expect.assertions(9);
+
+        const { files } = await generateSdk(elements, kotlinTarget);
+        const models = files["lunoraapi/models/Models.kt"] ?? "";
+
+        expect(models).toMatch(/val rows: List<\w+RowsItem\?>,/u);
+        expect(models).toContain("val scores: Map<String, Double?>,");
+        expect(models).toContain("val tags: List<String?>,");
+
+        expect(models).toContain(".map { item0 -> (item0?.let { it.toWire() } ?: WireValue.Null) }");
+        expect(models).toContain(".map { entry0 -> entry0.key to (entry0.value?.let { WireValue.Num(it) } ?: WireValue.Null) }");
+        expect(models).toContain(".map { item0 -> (item0?.let { WireValue.Text(it) } ?: WireValue.Null) }");
+
+        expect(models).toContain(".associate { entry0 -> entry0.first to wireNum(entry0.second) }");
+        expect(models).toContain(".map { item0 -> wireText(item0) }");
+        // An element that is not nullable still fails loudly.
+        expect(models).toContain('.map { item0 -> wireNeed(wireText(item0), "words[]") }');
     });
 });
 
