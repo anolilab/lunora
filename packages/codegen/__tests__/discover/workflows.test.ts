@@ -336,6 +336,42 @@ describe("discover/workflows", () => {
         expect(() => discoverWorkflows(newProject(), workdir)).toThrow("`name` must be a static string literal");
     });
 
+    it.each([
+        ["name", "name"],
+        ["schedules", "schedules"],
+        ["limits", "limits"],
+        ["defaultRetention", "defaultRetention"],
+        ["limits.steps", "limits: { steps }"],
+        ["defaultRetention.errorRetention", "defaultRetention: { errorRetention }"],
+    ])("refuses a shorthand `%s` instead of dropping it", (setting, member) => {
+        expect.assertions(1);
+
+        writeWorkflows(`
+            import { defineWorkflow } from "@lunora/workflow";
+            const name = "nightly";
+            const schedules = ["0 * * * *"];
+            const steps = 5;
+            const limits = { steps };
+            const errorRetention = "3 days";
+            const defaultRetention = { errorRetention };
+            export const etl = defineWorkflow({ handler: async () => undefined, ${member} });
+        `);
+
+        expect(() => discoverWorkflows(newProject(), workdir)).toThrow(`workflow "etl": write \`${setting}\` inline`);
+    });
+
+    it("refuses a spread that can carry a deploy setting", () => {
+        expect.assertions(1);
+
+        writeWorkflows(`
+            import { defineWorkflow } from "@lunora/workflow";
+            const shared = { schedules: ["0 * * * *"] };
+            export const etl = defineWorkflow({ ...shared, handler: async () => undefined });
+        `);
+
+        expect(() => discoverWorkflows(newProject(), workdir)).toThrow("this spread can set `schedules`");
+    });
+
     it("lifts the static deploy settings", () => {
         expect.assertions(1);
 

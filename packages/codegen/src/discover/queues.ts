@@ -12,6 +12,7 @@ import { declarationLineOf, findObjectProperty, lunoraRelativePath, stringProper
 import { addressableExportNameOf } from "./attribution";
 import { resolveHandlerReference } from "./handler-reference";
 import { discoverModules } from "./modules";
+import { assertInlineSettings } from "./static-settings";
 
 /** The file queues are declared in: `lunora/queues.ts`, and the same name directly inside a module folder. */
 const QUEUES_FILENAME = "queues.ts";
@@ -81,6 +82,9 @@ const TUNING_RANGES = {
     retryDelay: { integer: true, max: 86_400, min: 0 },
 } as const;
 
+/** Everything codegen lifts off a queue config into wrangler.jsonc. */
+const QUEUE_SETTINGS = ["deadLetterQueue", "mode", "name", ...Object.keys(TUNING_RANGES)];
+
 /** Read each numeric consumer setting, range-checked against {@link TUNING_RANGES}. */
 const readNumericTuning = (argument: ObjectLiteralExpression, exportName: string): QueueIR["tuning"] => {
     const tuning: QueueIR["tuning"] = {};
@@ -144,6 +148,8 @@ const mayDeclareSchema = (config: Node | undefined): boolean =>
  * minus `mode` (a subscription is always a push consumer).
  */
 const queueFromConfig = (argument: ObjectLiteralExpression, exportName: string, topic: string | undefined, lunoraDirectory: string): QueueIR => {
+    assertInlineSettings(argument, QUEUE_SETTINGS, `${topic === undefined ? "queue" : "subscription"} "${exportName}"`);
+
     // `handler: processEmail` imported from another file: its call sites belong to this queue.
     const handlerSite = resolveHandlerReference(findObjectProperty(argument, "handler"), lunoraDirectory)?.site;
     const ir: QueueIR = {

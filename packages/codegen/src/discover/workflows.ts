@@ -12,6 +12,7 @@ import type { HandlerSiteIR, WorkflowIR, WorkflowStepIR } from "../ir";
 import { declarationLineOf, findObjectProperty, lunoraRelativePath, stringPropertyFor, unwrapToCallExpression } from "./ast";
 import { addressableExportNameOf } from "./attribution";
 import { resolveHandlerReference } from "./handler-reference";
+import { assertInlineSettings } from "./static-settings";
 
 /** The only file workflows may be declared in — mirrors `lunora/containers.ts`. */
 const WORKFLOWS_FILENAME = "workflows.ts";
@@ -104,6 +105,10 @@ const schedulesFrom = (expression: Expression, exportName: string): string[] => 
 
 /** Lift the optional deploy settings (`schedules`, `limits`, `defaultRetention`). */
 const settingsFrom = (argument: ObjectLiteralExpression, exportName: string): Pick<WorkflowIR, "defaultRetention" | "limits" | "schedules"> => {
+    const what = `workflow "${exportName}"`;
+
+    assertInlineSettings(argument, ["defaultRetention", "limits", "name", "schedules"], what);
+
     const settings: Pick<WorkflowIR, "defaultRetention" | "limits" | "schedules"> = {};
     const schedules = assignedProperty(argument, "schedules");
 
@@ -114,7 +119,11 @@ const settingsFrom = (argument: ObjectLiteralExpression, exportName: string): Pi
     const limits = assignedProperty(argument, "limits");
 
     if (limits !== undefined) {
-        const steps = assignedProperty(objectProperty(limits, exportName, "limits"), "steps");
+        const block = objectProperty(limits, exportName, "limits");
+
+        assertInlineSettings(block, ["steps"], what, "limits.");
+
+        const steps = assignedProperty(block, "steps");
 
         if (steps === undefined) {
             settings.limits = {};
@@ -134,6 +143,9 @@ const settingsFrom = (argument: ObjectLiteralExpression, exportName: string): Pi
 
     if (retention !== undefined) {
         const block = objectProperty(retention, exportName, "defaultRetention");
+
+        assertInlineSettings(block, ["errorRetention", "successRetention"], what, "defaultRetention.");
+
         const defaultRetention: NonNullable<WorkflowIR["defaultRetention"]> = {};
 
         for (const key of ["errorRetention", "successRetention"] as const) {

@@ -281,6 +281,47 @@ describe("discover/agents", () => {
         expect(() => discoverAgents(newProject(), workdir)).toThrow("`name` must be a static string literal");
     });
 
+    it.each([
+        ["name", 'const name = "support";'],
+        ["publicRun", "const publicRun = true;"],
+        ["voice", 'const voice = { greeting: "hi" };'],
+    ])("refuses a shorthand `%s` instead of dropping it", (setting, declaration) => {
+        expect.assertions(1);
+
+        writeAgents(`
+            import { defineAgent } from "@lunora/agent";
+            ${declaration}
+            export const support = defineAgent({ model: "m", ${setting} });
+        `);
+
+        expect(() => discoverAgents(newProject(), workdir)).toThrow(`agent "support": write \`${setting}\` inline`);
+    });
+
+    it("refuses a spread that can carry a setting, and keeps one that cannot", () => {
+        expect.assertions(3);
+
+        for (const [setting, value] of [
+            ["onEmail", '() => ({ input: "", threadKey: "t" })'],
+            ["voice", "{}"],
+        ] as const) {
+            writeAgents(`
+            import { defineAgent } from "@lunora/agent";
+            const base = { ${setting}: ${value} };
+            export const support = defineAgent({ ...base, model: "m" });
+        `);
+
+            expect(() => discoverAgents(newProject(), workdir)).toThrow(`this spread can set \`${setting}\``);
+        }
+
+        writeAgents(`
+            import { defineAgent } from "@lunora/agent";
+            const base = { instructions: "Help.", model: "m" };
+            export const support = defineAgent({ ...base });
+        `);
+
+        expect(discoverAgents(newProject(), workdir)).toHaveLength(1);
+    });
+
     it("lifts the publicRun opt-in into IR only when the literal is true", () => {
         expect.assertions(2);
 
