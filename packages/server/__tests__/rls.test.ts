@@ -2219,6 +2219,74 @@ describe("rls — batch write path", () => {
         expect(database.calls.filter((call) => call.method === "delete").map((call) => call.tableOrId)).toStrictEqual(["A", "B"]);
     });
 
+    /** A `.softDelete()` table: the page read hides tombstones unless `includeDeleted`, and applies the owner scope. */
+    const createSoftDeleteDatabase = () => {
+        const rows: (Record<string, unknown> & { _id: string; table: string })[] = [
+            { _id: "tombstone", deletedAt: 1, ownerId: "u1", table: "documents" },
+            { _id: "live", deletedAt: null, ownerId: "u1", table: "documents" },
+            { _id: "hidden-tombstone", deletedAt: 1, ownerId: "u2", table: "documents" },
+            { _id: "hidden-live", deletedAt: null, ownerId: "u2", table: "documents" },
+        ];
+        const database = createFakeDatabase(rows);
+
+        Object.assign(database.writer, { softDeleteFields: new Map([["documents", "deletedAt"]]) });
+
+        database.writer.findMany = async (_tableName, args) => {
+            const { baseWhere, includeDeleted, limit } = args as { baseWhere?: { ownerId?: { eq?: string } }; includeDeleted?: boolean; limit: number };
+            const page = rows
+                .filter((row) => includeDeleted === true || row.deletedAt === null)
+                .filter((row) => baseWhere?.ownerId?.eq === undefined || row.ownerId === baseWhere.ownerId.eq)
+                .slice(0, limit);
+
+            return { continueCursor: null, isDone: true, page };
+        };
+        database.writer.delete = async (_table, id, options) => {
+            const index = rows.findIndex((row) => row._id === id);
+
+            if (options?.hard === true) {
+                rows.splice(index, 1);
+            } else {
+                database.calls.push({ args: options, method: "softDelete", tableOrId: id });
+                rows[index]!.deletedAt = 2;
+            }
+        };
+
+        return { database, rows };
+    };
+
+    const softDeletePolicies = [
+        definePolicy<TestContext>({
+            on: "read",
+            table: "documents",
+            when: ({ auth }) => {
+                return { ownerId: { eq: auth.userId } };
+            },
+        }),
+        definePolicy<TestContext>({ on: "delete", table: "documents", when: () => true }),
+    ];
+
+    it("deleteAll with { hard: true } erases rows soft-deleted before the call, and only policy-visible ones", async () => {
+        expect.assertions(2);
+
+        const { database, rows } = createSoftDeleteDatabase();
+        const handler = lunora.mutation
+            .use(rlsForTest<TestContext>(softDeletePolicies))
+            .mutation(async ({ ctx }) => ctx.db.deleteAll("documents", { chunkSize: 1, hard: true }));
+
+        await expect(handler.handler(makeContext(database, "u1"), {})).resolves.toStrictEqual({ deleted: 2 });
+        expect(rows.map((row) => row._id)).toStrictEqual(["hidden-tombstone", "hidden-live"]);
+    });
+
+    it("a soft deleteAll leaves already soft-deleted rows untouched", async () => {
+        expect.assertions(2);
+
+        const { database } = createSoftDeleteDatabase();
+        const handler = lunora.mutation.use(rlsForTest<TestContext>(softDeletePolicies)).mutation(async ({ ctx }) => ctx.db.deleteAll("documents"));
+
+        await expect(handler.handler(makeContext(database, "u1"), {})).resolves.toStrictEqual({ deleted: 1 });
+        expect(database.calls.filter((call) => call.method === "softDelete").map((call) => call.tableOrId)).toStrictEqual(["live"]);
+    });
+
     it("deleteAll re-locates with the same relation read filter its page read used", async () => {
         expect.assertions(2);
 

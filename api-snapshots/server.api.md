@@ -6940,6 +6940,7 @@ interface ActionCacheQuery {
 
 ```ts
 interface AggregateArgs {
+    baseWhere?: Record<string, unknown>;
     field?: string;
     op: string;
     where?: unknown;
@@ -7331,6 +7332,7 @@ interface GroupByArgs {
         field?: string;
         op: string;
     };
+    baseWhere?: Record<string, unknown>;
     by: ReadonlyArray<string>;
     where?: unknown;
 }

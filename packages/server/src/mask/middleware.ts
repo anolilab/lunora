@@ -144,6 +144,7 @@ interface QueryArgs {
 }
 
 interface AggregateArgs {
+    baseWhere?: Record<string, unknown>;
     field?: string;
     op: string;
     where?: unknown;
@@ -151,6 +152,7 @@ interface AggregateArgs {
 
 interface GroupByArgs {
     agg?: { field?: string; op: string };
+    baseWhere?: Record<string, unknown>;
     by: ReadonlyArray<string>;
     where?: unknown;
 }
@@ -1031,6 +1033,8 @@ const wrapDatabase = <Context>(
         aggregate(tableName, options) {
             assertReductionAllowed(tableName, [options.field], "aggregate");
             assertWhereAllowed(tableName, options.where, "aggregate");
+            // The same oracle through the caller-reachable `baseWhere`, as in `count`.
+            assertWhereAllowed(tableName, options.baseWhere, "aggregate");
 
             return base.aggregate(tableName, options);
         },
@@ -1132,6 +1136,7 @@ const wrapDatabase = <Context>(
         groupBy(tableName, options) {
             assertReductionAllowed(tableName, [...options.by, options.agg?.field], "groupBy");
             assertWhereAllowed(tableName, options.where, "groupBy");
+            assertWhereAllowed(tableName, options.baseWhere, "groupBy");
 
             return base.groupBy(tableName, options);
         },

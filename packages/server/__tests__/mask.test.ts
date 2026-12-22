@@ -11,7 +11,19 @@ import { describe, expect, it } from "vitest";
 
 import { fnv1aHex } from "../../../shared/fnv1a";
 import type { MaskOptions, MaskPolicies, Middleware } from "../src/index";
-import { definePermission, defineRole, defineSchema, defineTable, indexFieldsFromSchema, initLunora, LunoraError, mask, v } from "../src/index";
+import {
+    definePermission,
+    definePolicy,
+    defineRole,
+    defineSchema,
+    defineTable,
+    indexFieldsFromSchema,
+    initLunora,
+    LunoraError,
+    mask,
+    rls,
+    v,
+} from "../src/index";
 
 /**
  * The procedure builder types `ctx.db` nominally; the mask middleware's
@@ -1468,6 +1480,63 @@ describe("mask — value oracle via filter/sort fails closed (regression)", () =
 
         await expect(handler.handler(makeContext(database, "u1"), {})).rejects.toMatchObject({ code: "MASK_UNSUPPORTED", name: "LunoraError" });
         expect(database.calls.some((call) => call.method === "count")).toBe(false);
+    });
+
+    it("aggregate with a baseWhere on a masked column throws MASK_UNSUPPORTED", async () => {
+        expect.assertions(2);
+
+        const database = createFakeDatabase([{ _id: "u1", ssn: "123-45-6789", table: "users" }]);
+
+        const handler = lunora.query
+            .use(maskForTest({ users: { ssn: "redact" } }))
+            .query(async ({ ctx }) => (ctx as unknown as TestContext).db.aggregate("users", { baseWhere: { ssn: { eq: "123-45-6789" } }, op: "count" }));
+
+        await expect(handler.handler(makeContext(database, "u1"), {})).rejects.toMatchObject({ code: "MASK_UNSUPPORTED", name: "LunoraError" });
+        expect(database.calls.some((call) => call.method === "aggregate")).toBe(false);
+    });
+
+    it("groupBy with a baseWhere on a masked column throws MASK_UNSUPPORTED", async () => {
+        expect.assertions(2);
+
+        const database = createFakeDatabase([{ _id: "u1", name: "a", ssn: "123-45-6789", table: "users" }]);
+
+        const handler = lunora.query
+            .use(maskForTest({ users: { ssn: "redact" } }))
+            .query(async ({ ctx }) => (ctx as unknown as TestContext).db.groupBy("users", { baseWhere: { ssn: { eq: "123-45-6789" } }, by: ["name"] }));
+
+        await expect(handler.handler(makeContext(database, "u1"), {})).rejects.toMatchObject({ code: "MASK_UNSUPPORTED", name: "LunoraError" });
+        expect(database.calls.some((call) => call.method === "groupBy")).toBe(false);
+    });
+
+    // An rls() read policy reaches the mask as `baseWhere` only when rls() wraps it, i.e. is chained after it.
+    it.each(["count", "aggregate", "groupBy"] as const)("%s treats an rls() policy on a masked column the same way, in either chain order", async (method) => {
+        expect.assertions(2);
+
+        const readOwn = definePolicy({
+            on: "read",
+            table: "users",
+            when: () => {
+                return { ssn: { eq: "123-45-6789" } };
+            },
+        });
+        const policy = rls([readOwn]) as unknown as Middleware<any, any>;
+        const masked = maskForTest({ users: { ssn: "redact" } });
+        const call = async ({ ctx }: { ctx: unknown }) => {
+            const { db } = ctx as TestContext;
+
+            if (method === "count") {
+                return db.count("users");
+            }
+
+            return method === "aggregate" ? db.aggregate("users", { op: "count" }) : db.groupBy("users", { by: ["name"] });
+        };
+        const database = createFakeDatabase([{ _id: "u1", name: "a", ssn: "123-45-6789", table: "users" }]);
+
+        const rlsFirst = lunora.query.use(policy).use(masked).query(call);
+        const maskFirst = lunora.query.use(masked).use(policy).query(call);
+
+        await expect(rlsFirst.handler(makeContext(database, "u1"), {})).resolves.toBeDefined();
+        await expect(maskFirst.handler(makeContext(database, "u1"), {})).rejects.toMatchObject({ code: "MASK_UNSUPPORTED" });
     });
 
     it("findMany with an orderBy on a masked column throws MASK_UNSUPPORTED", async () => {
