@@ -120,7 +120,9 @@ const decodeRecord = (previous: Record<string, unknown>, wire: Record<string, un
  * The walk reads `wire` and `previous` side by side and decodes only what differs, so an unchanged
  * row is compared once and never copied. It descends only where `previous` has the same shape, so it
  * is never deeper than a tree the client already holds; everything past that goes through
- * `decodeWire` at its depth, so a malformed tag or an over-deep tree throws what `decodeWire` throws.
+ * `decodeWire` at its depth, so a malformed tag throws what `decodeWire` throws, and so does a tree
+ * nested past the cap below where it stops matching. A leaf at the same place as one `previous`
+ * already holds is compared, not decoded, so it is held to the depth `previous` reached.
  *
  * `wire` is rewritten in place, so it must be a tree the caller owns outright, as a frame fresh out
  * of `JSON.parse` or `encodeWire` is.

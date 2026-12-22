@@ -71,9 +71,15 @@ describe(decodeShared, () => {
         expect.hasAssertions();
 
         const nest = (levels: number): unknown => (levels === 0 ? 1 : { next: nest(levels - 1) });
+        const nestList = (levels: number): unknown => (levels === 0 ? 1 : [nestList(levels - 1)]);
 
-        expect(() => decodeWire(nest(70))).toThrow(RangeError);
-        expect(() => decodeShared(nest(10), nest(70))).toThrow(RangeError);
+        // `decodeWire` takes 64 levels and refuses the 65th; the walk hands over at the depth it reached.
+        expect(() => decodeWire(nest(64))).not.toThrow();
+        expect(() => decodeWire(nest(65))).toThrow(RangeError);
+        expect(() => decodeShared(nest(10), nest(64))).not.toThrow();
+        expect(() => decodeShared(nest(10), nest(65))).toThrow(RangeError);
+        expect(() => decodeShared(nestList(10), nestList(64))).not.toThrow();
+        expect(() => decodeShared(nestList(10), nestList(65))).toThrow(RangeError);
         expect(() => decodeShared({ a: [] }, { a: [WIRE_TAG, "bytes", null] })).toThrow(TypeError);
     });
 
