@@ -12,7 +12,7 @@
 # Debian slim rather than Alpine: native build steps are common in real
 # projects, and musl is where they break in ways a tenant cannot diagnose from
 # a build log. `node:22-slim` matches the repo's `engines` floor.
-FROM node:22.24.0-slim
+FROM node:22.24.0-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
 
 # `tar` extracts the source tarball; `ca-certificates` is what makes the
 # registry reachable over TLS. Both are cheap and neither is guaranteed to

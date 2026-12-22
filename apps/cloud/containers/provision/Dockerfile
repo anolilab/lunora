@@ -9,7 +9,7 @@
 #
 # Debian slim, matching the build box and the repo's `engines` floor. Alchemy's
 # bundler (rolldown) ships glibc binaries, another reason not to use Alpine.
-FROM node:22.24.0-slim
+FROM node:22.24.0-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
 
 # `ca-certificates` makes api.cloudflare.com reachable over TLS; declared rather
 # than assumed so a slim rebase cannot silently drop it.
