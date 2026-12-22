@@ -222,8 +222,10 @@ pub type DataHandler = Option<Box<dyn Fn(&WireValue) + Send>>;
 /// Receives a subscription-scoped error the server pushed.
 pub type ErrorHandler = Option<Box<dyn Fn(&SubscriptionError) + Send>>;
 
-/// Receives a shape view's full contents after each applied poke.
-pub type RowsHandler = Option<Box<dyn Fn(&[WireValue]) + Send>>;
+/// Receives a shape view's full contents after each applied poke, borrowed from the view: a
+/// handler that keeps rows past the call clones the ones it keeps, rather than every poke copying
+/// the whole view whether or not anything is kept.
+pub type RowsHandler = Option<Box<dyn Fn(&[&WireValue]) + Send>>;
 
 /// Builds the `POST /_lunora/rpc` body. `shard_key` is omitted when `None`,
 /// which routes to the default shard.
@@ -2027,7 +2029,7 @@ impl Client {
             }
 
             if let Some(handler) = &shape.on_rows {
-                let rows: Vec<WireValue> = shape.order.iter().filter_map(|key| shape.rows.get(key).cloned()).collect();
+                let rows: Vec<&WireValue> = shape.order.iter().filter_map(|key| shape.rows.get(key)).collect();
 
                 handler(&rows);
             }
@@ -2320,7 +2322,7 @@ mod tests {
         let shape_id = client.subscribe_shape(
             "roomMessages",
             None,
-            Some(Box::new(move |rows| handle.lock().unwrap().push(rows.to_vec()))),
+            Some(Box::new(move |rows| handle.lock().unwrap().push(rows.iter().copied().cloned().collect()))),
             None,
         );
 

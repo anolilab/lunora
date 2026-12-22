@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use lunora::{Client, WireValue};
 use serde_json::{json, Value};
 
-fn ids(rows: &[WireValue]) -> Vec<String> {
+fn ids(rows: &[&WireValue]) -> Vec<String> {
     rows.iter()
         .map(|row| match row {
             WireValue::Object(fields) => match fields.iter().find(|(name, _)| name == "_id") {
