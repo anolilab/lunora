@@ -6,7 +6,7 @@ export { defineStep, isStepDefinition } from "./define-step";
 export { defineWorkflow, isWorkflowDefinition, workflowClassName, workflowDefaultName } from "./define-workflow";
 export type { NativeNonRetryableErrorConstructor } from "./errors";
 export { convertNonRetryableError, isDuplicateInstanceError, isNonRetryableError, NonRetryableError, toNativeNonRetryableError } from "./errors";
-export { branch, MAX_BRANCHES } from "./fan-out";
+export { branch, isBranchJoinStep, MAX_BRANCHES } from "./fan-out";
 export type {
     WorkflowInstanceAction,
     WorkflowInstanceCreated,

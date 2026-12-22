@@ -778,6 +778,12 @@ const defineWorkflow: <Params = Record<string, unknown>, Output = unknown, Param
 const defineWorkflowEvent: <Payload>(type: string, payload: Validator<Payload>) => WorkflowEventDefinition<Payload>;
 ```
 
+### `isBranchJoinStep` (const)
+
+```ts
+const isBranchJoinStep: (name: string) => boolean;
+```
+
 ### `isDuplicateInstanceError` (const)
 
 ```ts

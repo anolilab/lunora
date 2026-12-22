@@ -56,6 +56,13 @@ const SIGNAL_STEP_PREFIX = "lunora:signal:";
 /** Durable-step name prefix for a completed branch's group-saga compensation spawn. */
 const COMPENSATE_STEP_PREFIX = "lunora:compensate:";
 
+/**
+ * Whether a `step.waitForEvent` name is `ctx.parallel`'s wait for a branch that
+ * had not finished when it was spawned. For a host that cannot deliver a branch's
+ * completion event and has to refuse the wait instead of sleeping on it.
+ */
+const isBranchJoinStep = (name: string): boolean => name.startsWith(AWAIT_STEP_PREFIX);
+
 /** `-<16 hex>` — the width the fold below spends on its disambiguating digest. */
 const DIGEST_WIDTH = 17;
 
@@ -747,6 +754,7 @@ export {
     createSpawn,
     errorOutcome,
     extractBranchMarker,
+    isBranchJoinStep,
     MAX_BRANCHES,
     okOutcome,
     signalBranchParent,
