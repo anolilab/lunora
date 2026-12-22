@@ -351,6 +351,32 @@ describe("cascadePreviewDialog", () => {
         });
     });
 
+    it("does not warn about a restrict relation that no row uses", async () => {
+        expect.assertions(2);
+
+        renderDialog({ readPage: makeReadPage(0), schema: RESTRICT_SCHEMA, table: "orders" });
+
+        await waitForLoaded();
+
+        expect(screen.queryByTestId("cascade-blocker-warning")).toBeNull();
+        expect(screen.getByTestId("cascade-restrict-lineItems").textContent).toBe("restrict");
+    });
+
+    it("keeps the warning when a restrict relation could not be counted", async () => {
+        expect.assertions(2);
+
+        const readPage = vi.fn<ReadPage>(async () => {
+            throw new Error("shard unavailable");
+        });
+
+        renderDialog({ readPage, schema: RESTRICT_SCHEMA, table: "orders" });
+
+        await waitForLoaded();
+
+        expect(screen.getByTestId("cascade-cap-lineItems").textContent).toContain("count unavailable");
+        expect(screen.getByTestId("cascade-blocker-warning")).toBeDefined();
+    });
+
     it("calls onClose when cancel is clicked", async () => {
         expect.assertions(1);
 

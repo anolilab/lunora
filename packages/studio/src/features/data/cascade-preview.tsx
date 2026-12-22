@@ -26,7 +26,7 @@ interface CascadeNode {
     capNote: string | undefined;
     /** Child impact nodes (tables the deletes cascade or block to). */
     children: CascadeNode[];
-    /** Whether this relation blocks the delete (restrict) vs cascades. */
+    /** Whether the relation is declared `restrict`; it blocks only when rows use it. */
     isRestrict: boolean;
     /** The relation that caused this node to appear (undefined for the root). */
     relation: AdvisorKeyedRelation | undefined;
@@ -65,10 +65,19 @@ const rowStyle = (depth: number): { paddingLeft: number } => {
     return { paddingLeft: depth * 16 };
 };
 
-/** The restrict badge for relations that block deletion. */
-const RestrictBadge = ({ table }: { table: string }): ReactElement => (
-    <span className="rounded bg-destructive/10 px-1 text-destructive" data-testid={`cascade-restrict-${table}`}>
-        restrict — will block delete
+/**
+ * Whether a node stops the delete: a restrict relation that rows actually use. A
+ * count that failed reads as zero rows but carries a note, and still warns.
+ */
+const blocksDelete = (node: CascadeNode): boolean => node.isRestrict && (node.rowCount > 0 || node.capNote !== undefined);
+
+/** The restrict badge, which only claims to block the delete when it does. */
+const RestrictBadge = ({ blocks, table }: { blocks: boolean; table: string }): ReactElement => (
+    <span
+        className={blocks ? "rounded bg-destructive/10 px-1 text-destructive" : "rounded bg-muted px-1 text-muted-foreground"}
+        data-testid={`cascade-restrict-${table}`}
+    >
+        {blocks ? "restrict — will block delete" : "restrict"}
     </span>
 );
 
@@ -96,7 +105,7 @@ const nodeBadge = (node: CascadeNode): ReactElement => {
         return <CascadeBadge table={node.table} />;
     }
 
-    return node.isRestrict ? <RestrictBadge table={node.table} /> : <UndeclaredBadge table={node.table} />;
+    return node.isRestrict ? <RestrictBadge blocks={blocksDelete(node)} table={node.table} /> : <UndeclaredBadge table={node.table} />;
 };
 
 /**
@@ -301,7 +310,7 @@ const CascadePreviewDialog = ({ onClose, onConfirm, readPage, rowId, schema, tab
         // eslint-disable-next-line react-hooks/exhaustive-deps -- readPage and schema are stable references passed from parent; rowId and table identify the row being deleted
     }, [rowId, table]);
 
-    const hasBlockers = rootNode !== null && walkCascade(rootNode, (n) => n.isRestrict).length > 0;
+    const hasBlockers = rootNode !== null && walkCascade(rootNode, blocksDelete).length > 0;
 
     const handleConfirm = (): void => {
         onConfirm();
