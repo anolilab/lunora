@@ -458,12 +458,12 @@ describe("the import batcher", () => {
     });
 
     it("says rows may already be written when the check only met _ids already in use", async () => {
-        expect.assertions(3);
+        expect.assertions(4);
 
         const root = writeConvexExport({}, { docs: [{ _id: "d1" }] });
         const writes: string[] = [];
         const dryRuns: boolean[] = [];
-        const { logger } = capturingLogger();
+        const { logger, logs } = capturingLogger();
         const conflictingWorker: StreamingFetchLike = async (input, init) => {
             const worker = checkingWorker(writes, dryRuns);
             const response = await worker(input, init);
@@ -491,15 +491,16 @@ describe("the import batcher", () => {
 
         expect(result.code).toBe(1);
         expect(result.error).toContain("was refused, and rows may already be written");
+        expect(logs.error.filter((line) => line === result.error)).toHaveLength(1);
         expect(writes).toStrictEqual([]);
     });
 
     it("refuses before sending any row to a worker that predates the dry-run flag, so the file is never written", async () => {
-        expect.assertions(3);
+        expect.assertions(4);
 
         const root = writeConvexExport({}, { docs: [{ _id: "d1" }, { _id: "d2" }] });
         const writes: string[] = [];
-        const { logger } = capturingLogger();
+        const { logger, logs } = capturingLogger();
         // A worker from before the flag: it ignores `?dryRun=true`, writes every row it is sent, and never echoes the flag.
         const olderWorker: StreamingFetchLike = async (_input, init) => {
             const rows = String(init?.body ?? "")
@@ -531,6 +532,7 @@ describe("the import batcher", () => {
 
         expect(result.code).toBe(1);
         expect(result.error).toContain("predates ?dryRun=true");
+        expect(logs.error).toStrictEqual([result.error]);
         expect(writes).toStrictEqual([]);
     });
 });

@@ -365,6 +365,7 @@ const runBackupRestore = async (options: BackupCommandOptions, destination: Back
         return {
             code: result.code,
             entry: matched,
+            ...(result.error === undefined ? {} : { error: result.error }),
             ...(result.body?.plan === undefined ? {} : { plan: result.body.plan }),
             restored: result.inserted + (result.replaced ?? 0),
         };

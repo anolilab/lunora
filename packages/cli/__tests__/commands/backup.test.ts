@@ -272,6 +272,32 @@ describe("lunora backup", () => {
         }
     });
 
+    it("restore says once why the worker was not written, in the log and in the result", async () => {
+        expect.assertions(3);
+
+        const file = join(workDir, "snapshot.ndjson");
+
+        writeFileSync(file, NDJSON, "utf8");
+
+        const { logger, logs } = capturingLogger();
+        const unreachable: StreamingFetchLike = async () => {
+            throw new Error("connect ECONNREFUSED");
+        };
+        const result = await runBackupCommand({
+            cwd: workDir,
+            fetchImpl: unreachable,
+            logger,
+            subcommand: "restore",
+            target: file,
+            token: "t",
+            url: "http://localhost:8787",
+        });
+
+        expect(result.code).toBe(1);
+        expect(result.error).toContain("was not written");
+        expect(logs.filter((line) => line === result.error)).toHaveLength(1);
+    });
+
     it("restore --mode upsert imports in overwrite mode", async () => {
         expect.assertions(2);
 
