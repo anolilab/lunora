@@ -1,7 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { AuthClient, AuthResponse, AuthUser, ControllerContext, SessionData, TwoFactorSetupController, TwoFactorSetupState } from "../../src/core";
-import { createMembersController, createOrganizationsController, createTwoFactorSetupController, resolveContext } from "../../src/core";
+import {
+    createMembersController,
+    createOrganizationsController,
+    createTwoFactorSetupController,
+    organizationCreateBlock,
+    resolveContext,
+} from "../../src/core";
 
 const ok = <T>(data: T = null as T): Promise<AuthResponse<T>> => Promise.resolve({ data, error: null });
 
@@ -62,6 +68,45 @@ describe("createOrganizationsController", () => {
         await controller.actions.remove("org-1");
 
         expect(client.organization.delete as ReturnType<typeof vi.fn>).toHaveBeenCalledWith({ organizationId: "org-1" });
+    });
+
+    it("reports whether the organization was created", async () => {
+        expect.assertions(2);
+
+        const client = stubClient();
+        const controller = createOrganizationsController(makeContext(client), { autoLoad: false });
+
+        (client.organization.create as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ data: null, error: { message: "slug is taken" } });
+
+        await expect(controller.actions.create("New", "acme")).resolves.toBe(false);
+        await expect(controller.actions.create("New", "new")).resolves.toBe(true);
+    });
+});
+
+describe("organizationCreateBlock", () => {
+    const contextWith = (organization: Partial<ControllerContext["organization"]>): ControllerContext => {
+        const context = makeContext(stubClient());
+
+        return { ...context, organization: { ...context.organization, ...organization } };
+    };
+
+    it("allows creating below the limit, and without one", () => {
+        expect.assertions(2);
+
+        expect(organizationCreateBlock(contextWith({ limit: 2 }), 1)).toBeUndefined();
+        expect(organizationCreateBlock(contextWith({}), 100)).toBeUndefined();
+    });
+
+    it("names the limit once it is reached", () => {
+        expect.assertions(1);
+
+        expect(organizationCreateBlock(contextWith({ limit: 2 }), 2)).toBe("You've reached the maximum number of organizations.");
+    });
+
+    it("names the permission when the server forbids creating", () => {
+        expect.assertions(1);
+
+        expect(organizationCreateBlock(contextWith({ allowUserToCreate: false }), 0)).toBe("Your account can't create organizations.");
     });
 });
 

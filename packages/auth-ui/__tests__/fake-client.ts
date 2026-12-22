@@ -79,6 +79,49 @@ const impersonationClient = (impersonatedBy: string | null): AuthClient => {
     return client;
 };
 
+/** A member of one organization, with the `organization` plugin. */
+const organizationClient = (overrides: Partial<Record<string, unknown>> = {}): AuthClient => {
+    const acme = { id: "org-1", name: "Acme", slug: "acme" };
+    const client = {
+        getSession: vi.fn(() => ok({ user: { email: "a@b.co" } })),
+        organization: {
+            create: vi.fn(() => ok({ id: "org-2", name: "New Co" })),
+            delete: vi.fn(() => ok({ status: true })),
+            getFullOrganization: vi.fn(() => ok(acme)),
+            leave: vi.fn(() => ok({ status: true })),
+            list: vi.fn(() => ok([acme])),
+            setActive: vi.fn(() => ok(acme)),
+            update: vi.fn(() => ok(acme)),
+            ...overrides,
+        },
+    } as unknown as AuthClient;
+
+    registerAuthClientPlugins(client, { organization: true });
+
+    return client;
+};
+
+/** Stub `GET {basePath}/ui-config` with a deployment that allows `limit` organizations per user. */
+const stubOrganizationLimit = (limit: number): void => {
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => {
+            return {
+                json: async () => {
+                    return {
+                        emailAndPassword: true,
+                        organization: { allowUserToCreate: true, enabled: true, limit, teams: false },
+                        plugins: ["organization"],
+                        signUp: true,
+                        socialProviders: [],
+                    };
+                },
+                ok: true,
+            };
+        }),
+    );
+};
+
 /** The router bridge every provider requires. */
 const fakeNav = (): { navigate: (to: string) => void; replace: (to: string) => void } => {
     return {
@@ -88,4 +131,4 @@ const fakeNav = (): { navigate: (to: string) => void; replace: (to: string) => v
 };
 
 export type { FakeClient };
-export { accountClient, bareClient, fakeNav, impersonationClient, ok, pluginClient };
+export { accountClient, bareClient, fakeNav, impersonationClient, ok, organizationClient, pluginClient, stubOrganizationLimit };

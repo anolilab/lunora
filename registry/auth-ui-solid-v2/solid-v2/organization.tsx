@@ -4,7 +4,7 @@ import { createSignal, createUniqueId, For, Show } from "solid-js";
 import { isFlowEnabled } from "../core/flow-gate";
 import { firstLabel, ROLE_OPTIONS, rowActionLabel, slugify } from "../core/labels";
 import { createMembersController } from "../core/members";
-import { createOrganizationsController } from "../core/organization-list";
+import { createOrganizationsController, organizationCreateBlock } from "../core/organization-list";
 import { createOrganizationSettingsController } from "../core/organization-settings";
 import { FormField, onSubmit } from "./form";
 import { AuthCard, FormBanner, SubmitButton } from "./primitives";
@@ -28,14 +28,17 @@ const OrganizationsCard = (): JSX.Element => {
     const nameId = createUniqueId();
     const slugId = createUniqueId();
 
-    const create = (): void => {
+    const createBlock = (): string | undefined => organizationCreateBlock(context, state.items.length);
+
+    const create = async (): Promise<void> => {
         if (name().trim() === "") {
             return;
         }
 
-        void actions.create(name().trim(), slug().trim() === "" ? slugify(name()) : slug().trim());
-        setName("");
-        setSlug("");
+        if (await actions.create(name().trim(), slug().trim() === "" ? slugify(name()) : slug().trim())) {
+            setName("");
+            setSlug("");
+        }
     };
 
     return (
@@ -92,36 +95,40 @@ const OrganizationsCard = (): JSX.Element => {
                     {t.loading}
                 </p>
             </Show>
-            <form class="lunora-auth-form" novalidate onSubmit={onSubmit(create)}>
-                <div class="lunora-auth-field">
-                    <label class="lunora-auth-field__label" for={nameId}>
-                        {t.organizationName}
-                    </label>
-                    <input
-                        class="lunora-auth-field__input"
-                        id={nameId}
-                        onInput={(event) => {
-                            setName(event.currentTarget.value);
-                        }}
-                        value={name()}
-                    />
-                </div>
-                <div class="lunora-auth-field">
-                    <label class="lunora-auth-field__label" for={slugId}>
-                        {t.organizationSlug}
-                    </label>
-                    <input
-                        class="lunora-auth-field__input"
-                        id={slugId}
-                        onInput={(event) => {
-                            setSlug(event.currentTarget.value);
-                        }}
-                        placeholder={slugify(name())}
-                        value={slug()}
-                    />
-                </div>
-                <SubmitButton pending={state.busy}>{t.createOrganization}</SubmitButton>
-            </form>
+            <Show fallback={<p class="lunora-auth-note">{createBlock()}</p>} when={createBlock() === undefined}>
+                <form class="lunora-auth-form" novalidate onSubmit={onSubmit(create)}>
+                    <div class="lunora-auth-field">
+                        <label class="lunora-auth-field__label" for={nameId}>
+                            {t.organizationName}
+                        </label>
+                        <input
+                            class="lunora-auth-field__input"
+                            id={nameId}
+                            onInput={(event) => {
+                                setName(event.currentTarget.value);
+                            }}
+                            value={name()}
+                        />
+                    </div>
+                    <Show when={context.organization.showSlug}>
+                        <div class="lunora-auth-field">
+                            <label class="lunora-auth-field__label" for={slugId}>
+                                {t.organizationSlug}
+                            </label>
+                            <input
+                                class="lunora-auth-field__input"
+                                id={slugId}
+                                onInput={(event) => {
+                                    setSlug(event.currentTarget.value);
+                                }}
+                                placeholder={slugify(name())}
+                                value={slug()}
+                            />
+                        </div>
+                    </Show>
+                    <SubmitButton pending={state.busy}>{t.createOrganization}</SubmitButton>
+                </form>
+            </Show>
         </AuthCard>
     );
 };
@@ -289,7 +296,9 @@ const OrganizationSettingsCard = (props: OrganizationSettingsCardProps = {}): JS
                 <form class="lunora-auth-form" novalidate onSubmit={onSubmit(actions.submit)}>
                     <FormBanner error={state.formError} success={state.successMessage} />
                     <FormField actions={actions} field="name" label={t.organizationName} name="organizationName" state={state} />
-                    <FormField actions={actions} field="slug" label={t.organizationSlug} name="organizationSlug" state={state} />
+                    <Show when={context.organization.showSlug}>
+                        <FormField actions={actions} field="slug" label={t.organizationSlug} name="organizationSlug" state={state} />
+                    </Show>
                     <FormField actions={actions} field="logo" label={t.organizationLogo} name="organizationLogo" state={state} />
                     <SubmitButton pending={state.status === "submitting"}>{t.saveChanges}</SubmitButton>
                 </form>

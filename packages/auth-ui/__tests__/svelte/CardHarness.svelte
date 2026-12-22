@@ -11,16 +11,18 @@
     let {
         authClient,
         card: Card,
+        discover,
         nav,
         organization,
     }: {
         authClient: AuthUIConfig["authClient"];
         card: Component;
+        discover: boolean;
         nav: AuthUIConfig["nav"];
         organization?: AuthUIConfig["organization"];
     } = $props();
 </script>
 
-<AuthUIProvider {authClient} {nav} {organization}>
+<AuthUIProvider {authClient} {discover} {nav} {organization}>
     <Card />
 </AuthUIProvider>

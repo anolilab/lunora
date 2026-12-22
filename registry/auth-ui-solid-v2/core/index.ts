@@ -74,7 +74,7 @@ export type { AuthorizedAppsActions, AuthorizedAppsController, ConsentActions, C
 export { createAuthorizedAppsController, createConsentController, scopeLabels } from "./oauth-provider";
 export { promptOneTap } from "./one-tap";
 export type { OrganizationsActions, OrganizationsController } from "./organization-list";
-export { createOrganizationsController } from "./organization-list";
+export { createOrganizationsController, organizationCreateBlock } from "./organization-list";
 export type { LogoUploadActions, LogoUploadController, LogoUploadOptions, LogoUploadState } from "./organization-logo";
 export { createOrganizationLogoController } from "./organization-logo";
 export type { OrganizationSettingsField, OrganizationSettingsOptions } from "./organization-settings";

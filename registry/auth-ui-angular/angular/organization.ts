@@ -13,7 +13,7 @@ import { firstLabel, ROLE_OPTIONS, rowActionLabel, slugify } from "../core/label
 import type { MembersActions, MembersState } from "../core/members";
 import { createMembersController } from "../core/members";
 import type { OrganizationsActions } from "../core/organization-list";
-import { createOrganizationsController } from "../core/organization-list";
+import { createOrganizationsController, organizationCreateBlock } from "../core/organization-list";
 import type { OrganizationSettingsField } from "../core/organization-settings";
 import { createOrganizationSettingsController } from "../core/organization-settings";
 import type { AuthOrganization, FormActions, FormState } from "../core/types";
@@ -74,23 +74,34 @@ const nextId = (prefix: string): string => {
                         }
                     </ul>
                 }
-                <form class="lunora-auth-form" novalidate (submit)="$event.preventDefault(); create()">
-                    <div class="lunora-auth-field">
-                        <label class="lunora-auth-field__label" [attr.for]="uid + '-org-name'">{{ t.organizationName }}</label>
-                        <input class="lunora-auth-field__input" [attr.id]="uid + '-org-name'" [value]="name()" (input)="name.set($any($event.target).value)" />
-                    </div>
-                    <div class="lunora-auth-field">
-                        <label class="lunora-auth-field__label" [attr.for]="uid + '-org-slug'">{{ t.organizationSlug }}</label>
-                        <input
-                            class="lunora-auth-field__input"
-                            [attr.id]="uid + '-org-slug'"
-                            [value]="slug()"
-                            [attr.placeholder]="slugify(name())"
-                            (input)="slug.set($any($event.target).value)"
-                        />
-                    </div>
-                    <lunora-auth-submit-button [pending]="state().busy">{{ t.createOrganization }}</lunora-auth-submit-button>
-                </form>
+                @if (createBlock(); as reason) {
+                    <p class="lunora-auth-note">{{ reason }}</p>
+                } @else {
+                    <form class="lunora-auth-form" novalidate (submit)="$event.preventDefault(); create()">
+                        <div class="lunora-auth-field">
+                            <label class="lunora-auth-field__label" [attr.for]="uid + '-org-name'">{{ t.organizationName }}</label>
+                            <input
+                                class="lunora-auth-field__input"
+                                [attr.id]="uid + '-org-name'"
+                                [value]="name()"
+                                (input)="name.set($any($event.target).value)"
+                            />
+                        </div>
+                        @if (context().organization.showSlug) {
+                            <div class="lunora-auth-field">
+                                <label class="lunora-auth-field__label" [attr.for]="uid + '-org-slug'">{{ t.organizationSlug }}</label>
+                                <input
+                                    class="lunora-auth-field__input"
+                                    [attr.id]="uid + '-org-slug'"
+                                    [value]="slug()"
+                                    [attr.placeholder]="slugify(name())"
+                                    (input)="slug.set($any($event.target).value)"
+                                />
+                            </div>
+                        }
+                        <lunora-auth-submit-button [pending]="state().busy">{{ t.createOrganization }}</lunora-auth-submit-button>
+                    </form>
+                }
             </lunora-auth-card>
         }
     `,
@@ -103,19 +114,20 @@ class OrganizationsCardComponent {
     protected readonly rowActionLabel = rowActionLabel;
     // Per-instance ids: two cards on one page must not collide.
     protected readonly uid = nextId("lunora-auth-");
-    private readonly context = injectAuthUIContext();
+    protected readonly context = injectAuthUIContext();
     protected readonly enabled = computed(() => isFlowEnabled(this.context(), "organization", "OrganizationsCard"));
     protected readonly t = this.context().localization;
     private readonly bridge = controllerSignal((context) => createOrganizationsController(context, { autoLoad: this.enabled() }), { context: this.context });
     protected readonly state: Signal<ResourceState<AuthOrganization>> = this.bridge.state;
     protected readonly actions: OrganizationsActions = this.bridge.actions;
+    protected readonly createBlock = computed(() => organizationCreateBlock(this.context(), this.state().items.length));
 
     protected readonly name = signal("");
     protected readonly slug = signal("");
 
     protected readonly slugify = slugify;
 
-    protected create(): void {
+    protected async create(): Promise<void> {
         const name = this.name().trim();
 
         if (name === "") {
@@ -124,9 +136,10 @@ class OrganizationsCardComponent {
 
         const slug = this.slug().trim();
 
-        void this.actions.create(name, slug === "" ? slugify(name) : slug);
-        this.name.set("");
-        this.slug.set("");
+        if (await this.actions.create(name, slug === "" ? slugify(name) : slug)) {
+            this.name.set("");
+            this.slug.set("");
+        }
     }
 }
 
@@ -269,13 +282,15 @@ class MembersCardComponent {
                             (changed)="actions.setField('name', $event)"
                             (blurred)="actions.blur('name')"
                         />
-                        <lunora-auth-field
-                            [field]="state().fields.slug"
-                            [label]="t.organizationSlug"
-                            name="organizationSlug"
-                            (changed)="actions.setField('slug', $event)"
-                            (blurred)="actions.blur('slug')"
-                        />
+                        @if (context().organization.showSlug) {
+                            <lunora-auth-field
+                                [field]="state().fields.slug"
+                                [label]="t.organizationSlug"
+                                name="organizationSlug"
+                                (changed)="actions.setField('slug', $event)"
+                                (blurred)="actions.blur('slug')"
+                            />
+                        }
                         <lunora-auth-field
                             [field]="state().fields.logo"
                             [label]="t.organizationLogo"
@@ -294,7 +309,7 @@ class OrganizationSettingsCardComponent implements OnInit {
     /** Defaults to the user's active organization. */
     readonly organizationId = input<string>();
 
-    private readonly context = injectAuthUIContext();
+    protected readonly context = injectAuthUIContext();
     private readonly injector = inject(Injector);
     protected readonly enabled = computed(() => isFlowEnabled(this.context(), "organization", "OrganizationSettingsCard"));
     protected readonly t = this.context().localization;

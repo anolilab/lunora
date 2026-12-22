@@ -8,21 +8,23 @@ import type { Component } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AuthClient, AuthUIConfig } from "../../src/core";
-import { resetFlowWarnings } from "../../src/core";
-import { ImpersonationBanner, TwoFactorSetupCard } from "../../src/solid";
+import { resetAuthConfigDiscovery, resetFlowWarnings } from "../../src/core";
+import { ImpersonationBanner, OrganizationsCard, OrganizationSettingsCard, TwoFactorSetupCard } from "../../src/solid";
 import { AuthUIProvider } from "../../src/solid/provider";
-import { accountClient, fakeNav, impersonationClient } from "../fake-client";
+import { accountClient, fakeNav, impersonationClient, ok, organizationClient, stubOrganizationLimit } from "../fake-client";
 
-const renderCard = (Card: Component, authClient: AuthClient, organization?: AuthUIConfig["organization"]): void => {
+const renderCard = (Card: Component, authClient: AuthClient, organization?: AuthUIConfig["organization"], discover = false): void => {
     render(() => (
-        <AuthUIProvider authClient={authClient} discover={false} nav={fakeNav()} organization={organization}>
+        <AuthUIProvider authClient={authClient} discover={discover} nav={fakeNav()} organization={organization}>
             <Card />
         </AuthUIProvider>
     ));
 };
 
 afterEach(() => {
+    resetAuthConfigDiscovery();
     resetFlowWarnings();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
 });
 
@@ -88,5 +90,60 @@ describe("solid ImpersonationBanner", () => {
         });
 
         expect(screen.queryByRole("button")).toBeNull();
+    });
+});
+
+describe("solid organization cards", () => {
+    it("closes the create form at the server's limit and says why", async () => {
+        expect.assertions(2);
+
+        stubOrganizationLimit(1);
+        renderCard(OrganizationsCard, organizationClient(), undefined, true);
+
+        await expect(screen.findByText("You've reached the maximum number of organizations.")).resolves.toBeDefined();
+        expect(screen.queryByRole("button", { name: "Create organization" })).toBeNull();
+    });
+
+    it("keeps the typed name when the server refuses, and clears it once created", async () => {
+        expect.assertions(2);
+
+        const create = vi.fn(() => ok({ id: "org-2" })).mockResolvedValueOnce({ data: null, error: { message: "slug is taken" } });
+
+        renderCard(OrganizationsCard, organizationClient({ create }));
+
+        await screen.findByText("Acme");
+        fireEvent.input(screen.getByLabelText("Organization name"), { target: { value: "New Co" } });
+        fireEvent.submit(screen.getByRole("button", { name: "Create organization" }));
+        await screen.findByText("slug is taken");
+
+        expect(screen.getByLabelText<HTMLInputElement>("Organization name").value).toBe("New Co");
+
+        fireEvent.submit(screen.getByRole("button", { name: "Create organization" }));
+
+        await waitFor(() => {
+            if (screen.getByLabelText<HTMLInputElement>("Organization name").value !== "") {
+                throw new Error("still filled in");
+            }
+        });
+
+        expect(screen.getByLabelText<HTMLInputElement>("Organization name").value).toBe("");
+    });
+
+    it("leaves the slug out of the create form when showSlug is off", async () => {
+        expect.assertions(1);
+
+        renderCard(OrganizationsCard, organizationClient(), { showSlug: false });
+        await screen.findByText("Acme");
+
+        expect(screen.queryByLabelText("Slug")).toBeNull();
+    });
+
+    it("leaves the slug out of the settings card when showSlug is off", async () => {
+        expect.assertions(1);
+
+        renderCard(OrganizationSettingsCard, organizationClient(), { showSlug: false });
+        await screen.findByLabelText("Organization name");
+
+        expect(screen.queryByLabelText("Slug")).toBeNull();
     });
 });

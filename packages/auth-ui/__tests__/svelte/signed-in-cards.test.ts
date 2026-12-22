@@ -9,18 +9,22 @@ import { tick } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AuthClient, AuthUIConfig } from "../../src/core";
-import { resetFlowWarnings } from "../../src/core";
+import { resetAuthConfigDiscovery, resetFlowWarnings } from "../../src/core";
 import ImpersonationBanner from "../../src/svelte/ImpersonationBanner.svelte";
+import OrganizationsCard from "../../src/svelte/OrganizationsCard.svelte";
+import OrganizationSettingsCard from "../../src/svelte/OrganizationSettingsCard.svelte";
 import TwoFactorSetupCard from "../../src/svelte/TwoFactorSetupCard.svelte";
-import { accountClient, fakeNav, impersonationClient } from "../fake-client";
+import { accountClient, fakeNav, impersonationClient, ok, organizationClient, stubOrganizationLimit } from "../fake-client";
 import CardHarness from "./CardHarness.svelte";
 
-const renderCard = (card: Component, authClient: AuthClient, organization?: AuthUIConfig["organization"]): void => {
-    render(CardHarness, { props: { authClient, card, nav: fakeNav(), organization } });
+const renderCard = (card: Component, authClient: AuthClient, organization?: AuthUIConfig["organization"], discover = false): void => {
+    render(CardHarness, { props: { authClient, card, discover, nav: fakeNav(), organization } });
 };
 
 afterEach(() => {
+    resetAuthConfigDiscovery();
     resetFlowWarnings();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
 });
 
@@ -88,5 +92,60 @@ describe("svelte ImpersonationBanner", () => {
         await tick();
 
         expect(screen.queryByRole("button")).toBeNull();
+    });
+});
+
+describe("svelte organization cards", () => {
+    it("closes the create form at the server's limit and says why", async () => {
+        expect.assertions(2);
+
+        stubOrganizationLimit(1);
+        renderCard(OrganizationsCard, organizationClient(), undefined, true);
+
+        await expect(screen.findByText("You've reached the maximum number of organizations.")).resolves.toBeDefined();
+        expect(screen.queryByRole("button", { name: "Create organization" })).toBeNull();
+    });
+
+    it("keeps the typed name when the server refuses, and clears it once created", async () => {
+        expect.assertions(2);
+
+        const create = vi.fn(() => ok({ id: "org-2" })).mockResolvedValueOnce({ data: null, error: { message: "slug is taken" } });
+
+        renderCard(OrganizationsCard, organizationClient({ create }));
+
+        await screen.findByText("Acme");
+        await fireEvent.input(screen.getByLabelText("Organization name"), { target: { value: "New Co" } });
+        await fireEvent.submit(screen.getByRole("button", { name: "Create organization" }));
+        await screen.findByText("slug is taken");
+
+        expect(screen.getByLabelText<HTMLInputElement>("Organization name").value).toBe("New Co");
+
+        await fireEvent.submit(screen.getByRole("button", { name: "Create organization" }));
+
+        await waitFor(() => {
+            if (screen.getByLabelText<HTMLInputElement>("Organization name").value !== "") {
+                throw new Error("still filled in");
+            }
+        });
+
+        expect(screen.getByLabelText<HTMLInputElement>("Organization name").value).toBe("");
+    });
+
+    it("leaves the slug out of the create form when showSlug is off", async () => {
+        expect.assertions(1);
+
+        renderCard(OrganizationsCard, organizationClient(), { showSlug: false });
+        await screen.findByText("Acme");
+
+        expect(screen.queryByLabelText("Slug")).toBeNull();
+    });
+
+    it("leaves the slug out of the settings card when showSlug is off", async () => {
+        expect.assertions(1);
+
+        renderCard(OrganizationSettingsCard, organizationClient(), { showSlug: false });
+        await screen.findByLabelText("Organization name");
+
+        expect(screen.queryByLabelText("Slug")).toBeNull();
     });
 });

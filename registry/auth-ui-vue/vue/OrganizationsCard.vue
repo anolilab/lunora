@@ -3,7 +3,7 @@ import { computed, ref, useId } from "vue";
 
 import { isFlowEnabled } from "../core/flow-gate";
 import { firstLabel, rowActionLabel, slugify } from "../core/labels";
-import { createOrganizationsController } from "../core/organization-list";
+import { createOrganizationsController, organizationCreateBlock } from "../core/organization-list";
 import AuthCard from "./AuthCard.vue";
 import FormBanner from "./FormBanner.vue";
 import { useAuthUIContextRef } from "./provider";
@@ -26,14 +26,17 @@ const name = ref("");
 const slug = ref("");
 const slugPlaceholder = computed(() => slugify(name.value));
 
-const create = (): void => {
+const createBlock = computed(() => organizationCreateBlock(context.value, state.value.items.length));
+
+const create = async (): Promise<void> => {
     if (name.value.trim() === "") {
         return;
     }
 
-    void actions.create(name.value.trim(), slug.value.trim() === "" ? slugify(name.value) : slug.value.trim());
-    name.value = "";
-    slug.value = "";
+    if (await actions.create(name.value.trim(), slug.value.trim() === "" ? slugify(name.value) : slug.value.trim())) {
+        name.value = "";
+        slug.value = "";
+    }
 };
 
 // Takes the optional id straight from the row: the template can't narrow,
@@ -83,12 +86,13 @@ const onRemove = (id?: string): void => {
                 </span>
             </li>
         </ul>
-        <form class="lunora-auth-form" novalidate @submit.prevent="create">
+        <p v-if="createBlock !== undefined" class="lunora-auth-note">{{ createBlock }}</p>
+        <form v-else class="lunora-auth-form" novalidate @submit.prevent="create">
             <div class="lunora-auth-field">
                 <label class="lunora-auth-field__label" :for="`${uid}-org-name`">{{ t.organizationName }}</label>
                 <input :id="`${uid}-org-name`" v-model="name" class="lunora-auth-field__input" />
             </div>
-            <div class="lunora-auth-field">
+            <div v-if="context.organization.showSlug" class="lunora-auth-field">
                 <label class="lunora-auth-field__label" :for="`${uid}-org-slug`">{{ t.organizationSlug }}</label>
                 <input :id="`${uid}-org-slug`" v-model="slug" class="lunora-auth-field__input" :placeholder="slugPlaceholder" />
             </div>
