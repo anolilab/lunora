@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { defineTable, v } from "@lunora/server";
 import { Project } from "ts-morph";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { CodegenDiagnosticError } from "../../src/diagnostics";
 import discoverSchema from "../../src/discover/schema";
@@ -1282,6 +1282,70 @@ describe("discoverSchema", () => {
             site: { file: "schema", line: 13 },
             table: "ext_docs",
         });
+    });
+
+    it("reads extension tables and vector indexes through a constant and a spread", () => {
+        expect.assertions(3);
+
+        const { project, schemaPath } = projectWith(`
+            import { defineSchema, defineSchemaExtension, defineTable, defineVectorIndex, v } from "@lunora/server";
+            import { embed } from "../app/embed";
+
+            const shared = { polls: defineTable({ title: v.string() }) };
+            const tables = { ...shared, votes: defineTable({ pollId: v.id("polls") }) };
+            const sharedIndexes = { byTitle: defineVectorIndex({ source: { table: "polls", select: (row) => row.title }, dimensions: 768, embed }) };
+            const indexes = { ...sharedIndexes };
+
+            export const schema = defineSchema({
+                todos: defineTable({ title: v.string() }),
+            }).extend(defineSchemaExtension("voting", { tables, vectorIndexes: indexes }));
+        `);
+
+        const schema = discoverSchema(project, schemaPath);
+
+        expect(schema.tables.map((table) => table.name)).toStrictEqual(["todos", "voting_polls", "voting_votes"]);
+        expect(schema.tables[2]?.shape["pollId"]).toMatchObject({ kind: "id", tableName: "voting_polls" });
+        expect(schema.vectorIndexes).toMatchObject([{ name: "voting_byTitle", table: "voting_polls" }]);
+    });
+
+    it("reads standalone vector indexes held in a const", () => {
+        expect.assertions(1);
+
+        const { project, schemaPath } = projectWith(`
+            import { defineSchema, defineTable, defineVectorIndex, v } from "@lunora/server";
+            import { embed } from "../app/embed";
+
+            const indexes = { byTitle: defineVectorIndex({ source: { table: "todos", select: (row) => row.title }, dimensions: 768, embed }) };
+
+            export const schema = defineSchema({ todos: defineTable({ title: v.string() }) }, indexes);
+        `);
+
+        expect(discoverSchema(project, schemaPath).vectorIndexes).toMatchObject([{ name: "byTitle", table: "todos" }]);
+    });
+
+    it.each([
+        ["a `tables` built by a call", "{ tables: makeTables() }", "tables"],
+        ["an options spread that can hide `tables`", "{ ...makeOptions() }", "tables"],
+        ["a `vectorIndexes` built by a call", "{ tables: {}, vectorIndexes: makeIndexes() }", "vectorIndexes"],
+    ])("warns about %s and marks the schema incomplete", (_label, options, member) => {
+        expect.assertions(2);
+
+        const { project, schemaPath } = projectWith(`
+            import { defineSchema, defineSchemaExtension, defineTable, v } from "@lunora/server";
+            import { makeIndexes, makeOptions, makeTables } from "../app/voting";
+
+            export const schema = defineSchema({
+                todos: defineTable({ title: v.string() }),
+            }).extend(defineSchemaExtension("voting", ${options}));
+        `);
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+        try {
+            expect(discoverSchema(project, schemaPath).unresolvedExtensions).toBe(true);
+            expect(warn.mock.calls.flat().join("\n")).toContain(`cannot read the \`${member}\` of defineSchemaExtension("voting"`);
+        } finally {
+            warn.mockRestore();
+        }
     });
 
     it("resolves a same-project identifier extension via .extend(myExt)", () => {

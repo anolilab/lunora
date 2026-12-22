@@ -7,6 +7,7 @@ import { Node, SyntaxKind } from "ts-morph";
 import { globalVectorIndexMessage } from "../../../../../shared/global-vector-index";
 import { diagnosticAt } from "../../diagnostics";
 import type { SchemaIR, TableIR, VectorIndexIR } from "../../ir";
+import { resolveObjectLiteral } from "../../parse-validator";
 import { descendantsOfKind } from "../ast";
 import { applyExtensions, parseStandaloneVectorIndexes } from "./internal/extensions";
 import type { SchemaChainLink } from "./internal/properties";
@@ -138,8 +139,8 @@ const discoverSchema = (project: Project, schemaPath: string, projectRoot?: stri
 
     // Standalone vector indexes live in the optional second argument (Shape B).
     const standaloneArgument = defineSchemaCall.getArguments()[1];
-    const standaloneVectorIndexes =
-        standaloneArgument && Node.isObjectLiteralExpression(standaloneArgument) ? parseStandaloneVectorIndexes(standaloneArgument, locate) : [];
+    const standaloneIndexes = Node.isExpression(standaloneArgument) ? resolveObjectLiteral(standaloneArgument) : undefined;
+    const standaloneVectorIndexes = standaloneIndexes === undefined ? [] : parseStandaloneVectorIndexes(standaloneIndexes, locate);
 
     // Merge chained `.extend(...)` extensions, mutating `tables` and collecting
     // their standalone vector indexes.
