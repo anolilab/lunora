@@ -411,7 +411,6 @@ class Client(
      */
     private class Shape(val name: String, val args: WireValue?, val onRows: ((List<WireValue>) -> Unit)?, val onError: ((SubscriptionError) -> Unit)?) {
         val rows = LinkedHashMap<String, WireValue>()
-        val order = mutableListOf<String>()
         var checkpoint: Any? = null
         var epoch: Any? = null
 
@@ -2178,7 +2177,6 @@ class Client(
 
         return shapes.values.mapNotNull { shape ->
             shape.rows.clear()
-            shape.order.clear()
             shape.checkpoint = null
             shape.epoch = null
             shape.onRows
@@ -2264,7 +2262,6 @@ class Client(
 
                 if (shapeId !in buffer.resets && (epochForked || baseDiverged)) {
                     shape.rows.clear()
-                    shape.order.clear()
                     shape.checkpoint = null
                     shape.epoch = null
                     shape.onRows?.let { onRows -> pending.add { onRows(emptyList()) } }
@@ -2280,14 +2277,13 @@ class Client(
                 // deleted while the socket was down is never removed.
                 if (shapeId in buffer.resets) {
                     shape.rows.clear()
-                    shape.order.clear()
                 }
 
                 for ((operation, value) in decoded) {
                     val key = operation["key"]?.toString() ?: continue
 
                     if (operation["op"] == "delete") {
-                        if (shape.rows.remove(key) != null) shape.order.remove(key)
+                        shape.rows.remove(key)
 
                         continue
                     }
@@ -2296,8 +2292,6 @@ class Client(
                     // existing row.
                     if (value == null) continue
 
-                    if (!shape.rows.containsKey(key)) shape.order.add(key)
-
                     shape.rows[key] = value
                 }
 
@@ -2305,7 +2299,7 @@ class Client(
                 if (frame.containsKey("epoch")) shape.epoch = frame["epoch"]
 
                 shape.onRows?.let { onRows ->
-                    val rows = shape.order.mapNotNull { key -> shape.rows[key] }
+                    val rows = shape.rows.values.toList() // insertion order; a parallel key list would make every delete a linear scan
 
                     pending.add { onRows(rows) }
                 }
