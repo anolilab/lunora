@@ -21,7 +21,7 @@ import {
     mintTokenId,
     signCallToken,
 } from "../../../shared/service-call-token";
-import type { ExecutionContextLike, WorkerOptions } from "../src/create-worker";
+import type { ExecutionContextLike, HttpActionContext, WorkerOptions } from "../src/create-worker";
 import { createWorker } from "../src/create-worker";
 import type { ShardNamespaceLike } from "../src/resolve-shard";
 
@@ -597,6 +597,39 @@ describe("incoming service calls", () => {
             // A composed run keeps the caller, and the token spent on this route gets no replay key of its own.
             expect(result.shardHeaders?.has("x-lunora-mutation-id")).toBe(false);
             expect(decodeCallerHeader(result.shardHeaders?.get(CALLER_HEADER))?.app).toBe("dashboard");
+        });
+
+        it("hands the caller to authorizeShard for a schedule, a live publish and a live revoke on a named shard", async () => {
+            expect.assertions(2);
+
+            const authorizeShard = vi.fn<NonNullable<WorkerOptions["authorizeShard"]>>(({ caller }) => caller?.app === "dashboard");
+            const topic = { __lunoraLive: "feed", topic: "invoices" };
+            const { worker } = harness({
+                authorizeShard,
+                httpRouter: {
+                    fetch: async (_request: Request, env?: unknown) => {
+                        const { live, scheduler } = (env as { __lunoraCtx: HttpActionContext }).__lunoraCtx;
+
+                        await scheduler?.runAfter(0, { __lunoraRef: "invoices:send" }, {}, { shardKey: "tenant-1" });
+                        await live?.publish(topic, {}, { shardKey: "tenant-1" });
+                        await live?.revoke(topic, { shardKey: "tenant-1", userId: "u1" });
+
+                        return new Response("ok");
+                    },
+                },
+                schedulerDO: createShardSpy().namespace,
+            });
+            const request = new Request("https://billing.example/hook", {
+                headers: { origin: "https://billing.example", [CALL_TOKEN_HEADER]: await tokenFor({ pth: "/hook" }) },
+                method: "POST",
+            });
+
+            await expect(statusOf(worker, request, environment())).resolves.toBe(200);
+            expect(authorizeShard.mock.calls.map(([shardCaller]) => shardCaller)).toStrictEqual([
+                { caller: { app: "dashboard", depth: 1 }, functionPath: "invoices:send", identity: null, shardKey: "tenant-1" },
+                { caller: { app: "dashboard", depth: 1 }, functionPath: undefined, identity: null, shardKey: "tenant-1" },
+                { caller: { app: "dashboard", depth: 1 }, functionPath: undefined, identity: null, shardKey: "tenant-1" },
+            ]);
         });
 
         it("hands the identity resolver neither a credential nor the platform's Access identity when its handler passes the request to serverQuery", async () => {

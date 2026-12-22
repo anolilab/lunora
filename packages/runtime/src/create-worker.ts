@@ -4117,7 +4117,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
      * internal origin.
      *
      * `caller` decides the shard authorization. An HTTP action names its shard from
-     * the request, so it passes the resolved caller identity and is gated exactly as
+     * the request, so it passes the resolved identity and calling app and is gated exactly as
      * `fetchShard` / `forShard` gate the same shard (the default shard is exempt, as
      * there). A queue consumer or scheduled job passes `"trusted"`: it runs as worker
      * code with no HTTP caller, its shard comes from app code rather than a client,
@@ -4134,13 +4134,13 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         path: string,
         body: Record<string, unknown>,
         shardKey: string,
-        caller: "trusted" | { identity: ResolvedIdentity | null },
+        caller: "trusted" | Pick<ShardCaller, "caller" | "identity">,
     ): Promise<Response> => {
         if (caller === "trusted") {
             // eslint-disable-next-line unicorn/no-null -- the anonymous identity sentinel is `null`, matching the identity contract
             await assertShardAuthorized(null, shardKey, true);
         } else if (shardKey !== defaultShard) {
-            await assertShardAuthorized(caller.identity, shardKey);
+            await assertShardAuthorized(caller.identity, shardKey, false, undefined, caller.caller);
         }
 
         return forwardToShard(
@@ -4155,7 +4155,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         ref: LiveTopicRefLike,
         payload: unknown,
         publishOptions: { shardKey?: string } | undefined,
-        caller: "trusted" | { identity: ResolvedIdentity | null },
+        caller: "trusted" | Pick<ShardCaller, "caller" | "identity">,
     ): Promise<void> => {
         const { __lunoraLive: stream, topic } = ref;
         const response = await forwardLiveToShard(
@@ -4182,7 +4182,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         origin: string,
         ref: LiveTopicRefLike,
         revokeOptions: { reason?: string; shardKey?: string; userId: string },
-        caller: "trusted" | { identity: ResolvedIdentity | null },
+        caller: "trusted" | Pick<ShardCaller, "caller" | "identity">,
     ): Promise<number> => {
         const { __lunoraLive: stream, topic } = ref;
         const { reason, shardKey, userId } = revokeOptions;
@@ -5369,7 +5369,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
      * the dispatch — and answers `ORIGIN_NOT_CONFIGURED` when it is unset. So
      * nothing origin-shaped is sent from here.
      */
-    const buildHttpScheduler = (namespace: ShardNamespaceLike, identity: ResolvedIdentity | null): SchedulerContext => {
+    const buildHttpScheduler = (namespace: ShardNamespaceLike, { caller, identity }: Pick<ShardCaller, "caller" | "identity">): SchedulerContext => {
         /** Undo `schedule`'s encode on a record read back out of the DO — the mirror of `@lunora/scheduler`'s `decodeRecordArgs`. Identity for pure-JSON args. */
         const decodeRecordArgs = (record: Record<string, unknown>): Record<string, unknown> =>
             "args" in record ? { ...record, args: decodeWire(record["args"]) } : record;
@@ -5469,7 +5469,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
             if (jobShardKey !== undefined && jobShardKey.length > 0 && jobShardKey !== defaultShard) {
                 const jobFunctionPath = typeof fields["functionPath"] === "string" ? fields["functionPath"] : undefined;
 
-                await assertShardAuthorized(identity, jobShardKey, false, jobFunctionPath);
+                await assertShardAuthorized(identity, jobShardKey, false, jobFunctionPath, caller);
             }
 
             const { id } = await post<{ id: string }>("/schedule", {
@@ -5542,6 +5542,8 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         const { caller, claims, headers, identity, userId } = withoutLapsedCredential(
             await forwardContext(request, env, publicResolveIdentity, { callToken: "route" }),
         );
+
+        const shardCaller = { caller: caller ?? undefined, identity };
 
         const sinkContext = buildSinkContext(env, request, (promise) => context.waitUntil?.(promise));
 
@@ -5694,14 +5696,14 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
                     ? unsupportedLivePublisher()
                     : {
                           publish: (topic: LiveTopicRefLike, payload: unknown, publishOptions?: { shardKey?: string }) =>
-                              publishLiveToShard(request.url, topic, payload, publishOptions, { identity }),
+                              publishLiveToShard(request.url, topic, payload, publishOptions, shardCaller),
                           revoke: (topic: LiveTopicRefLike, revokeOptions: { reason?: string; shardKey?: string; userId: string }) =>
-                              revokeLiveOnShard(request.url, topic, revokeOptions, { identity }),
+                              revokeLiveOnShard(request.url, topic, revokeOptions, shardCaller),
                       },
             runAction: run,
             runMutation: run,
             runQuery: run,
-            ...(schedulerDO === undefined ? {} : { scheduler: buildHttpScheduler(schedulerDO, identity) }),
+            ...(schedulerDO === undefined ? {} : { scheduler: buildHttpScheduler(schedulerDO, shardCaller) }),
             // Bound to the execution context so a handler — or a wrapper reading
             // it structurally, e.g. `@lunora/x402`'s `withX402` receipt sink —
             // can outlive the response. Omitted entirely when the host supplied
