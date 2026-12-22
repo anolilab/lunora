@@ -40,6 +40,8 @@ export const DEFAULT_AGENT_FUNCTION_PATHS: AgentFunctionPaths = {
     history: `${AGENT_MODULE}:agentHistory`,
     listMessages: `${AGENT_MODULE}:agentMessages`,
     patchThread: `${AGENT_MODULE}:agentPatchThread`,
+    releaseRun: `${AGENT_MODULE}:agentReleaseRun`,
+    releaseThread: `${AGENT_MODULE}:agentReleaseThread`,
     run: `${AGENT_MODULE}:agentRun`,
     setState: `${AGENT_MODULE}:agentSetState`,
     state: `${AGENT_MODULE}:agentState`,

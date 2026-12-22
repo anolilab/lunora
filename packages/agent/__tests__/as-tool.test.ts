@@ -2,9 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import { runAgentLoop } from "../src/agent-loop";
 import { agentAsTool } from "../src/as-tool";
+import { agentComponent } from "../src/component";
 import { defineAgent } from "../src/define-agent";
 import type { AgentMessageRow, AgentToolContext, AgentWorkflowBindingLike, AgentWorkflowInstanceLike } from "../src/types";
-import { DurableStepJournal, loopDefaults, memoryRuntime, passthroughStep, scriptedGenerate, toolTurn } from "./loop-harness";
+import { DurableStepJournal, fakeDatabase, loopDefaults, memoryRuntime, passthroughStep, scriptedGenerate, toolTurn } from "./loop-harness";
 
 /** No-op wait so poll loops run without wall-clock delay in tests. */
 const immediate = async (): Promise<void> => {};
@@ -394,6 +395,54 @@ describe("sub-agent recursion bound", () => {
         // not finish" while the subtree kept running (and billing) invisibly.
         await expect(tool.execute({ prompt: "go" }, context({ ResearchAgentWorkflow: binding }, run))).resolves.toMatch(DID_NOT_FINISH);
         expect(terminated).toBe(1);
+    });
+
+    it("moves the thread of a terminated child off awaiting_input, which is what lists its approval", async () => {
+        expect.assertions(3);
+
+        const { database, rows } = fakeDatabase();
+        const { functions } = agentComponent();
+        const componentContext = { auth: { userId: "user-7" }, db: database };
+        const childThreadKey = "thread-1::sub::research::call_9";
+        let childInstanceId = "";
+
+        const binding: AgentWorkflowBindingLike = {
+            create: async (options) => {
+                childInstanceId = options?.id ?? "";
+
+                // The child runs until it pauses on an approval nobody answers.
+                await functions.agentEnsureThread.handler(componentContext, {
+                    agent: "research",
+                    instanceId: childInstanceId,
+                    key: childThreadKey,
+                    owner: "user-7",
+                } as never);
+                await functions.agentPatchThread.handler(componentContext, { key: childThreadKey, status: "awaiting_input" } as never);
+
+                return { id: childInstanceId };
+            },
+            get: async () => {
+                return {
+                    sendEvent: async () => {},
+                    status: async () => {
+                        return { status: "running" };
+                    },
+                    terminate: async () => {},
+                };
+            },
+        };
+        const released: unknown[] = [];
+        const run: AgentToolContext["run"] = async (reference, args) => {
+            released.push({ args, path: reference["__lunoraRef"] });
+
+            return functions.agentReleaseRun.handler(componentContext, args as never);
+        };
+        const tool = agentAsTool({ description: "d", maxPolls: 2, name: "research", wait: immediate });
+
+        await expect(tool.execute({ prompt: "go" }, context({ ResearchAgentWorkflow: binding }, run, { owner: "user-7" }))).resolves.toMatch(DID_NOT_FINISH);
+
+        expect(released).toStrictEqual([{ args: { instanceId: childInstanceId }, path: "agents:agentReleaseRun" }]);
+        expect(rows.get("agent_threads")?.[0]).toMatchObject({ key: childThreadKey, status: "cancelled" });
     });
 
     it("still answers when terminating an abandoned child fails", async () => {

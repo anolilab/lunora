@@ -245,6 +245,8 @@ describe(agentComponent, () => {
         expect(functions.agentAppendMessage.visibility).toBe("internal");
         expect(functions.agentEnsureThread.visibility).toBe("internal");
         expect(functions.agentPatchThread.visibility).toBe("internal");
+        expect(functions.agentReleaseRun.visibility).toBe("internal");
+        expect(functions.agentReleaseThread.visibility).toBe("internal");
         // Loop-dispatched over the admin channel — never a client reference.
         expect(functions.agentSetState.visibility).toBe("internal");
         // Graph memory: written by the run-end extract step, read by the
@@ -2067,7 +2069,7 @@ describe("concurrency guard", () => {
         await callMutation(functions.agentEnsureThread, ctx, { agent: "support", instanceId: "wf-a", key: "t-1" });
         // A HITL approval pause still owns the thread — the prior instance is
         // hibernating on step.waitForEvent and will resume.
-        await callMutation(functions.agentPatchThread, ctx, { instanceId: "wf-a", status: "awaiting_input" });
+        await callMutation(functions.agentPatchThread, ctx, { key: "t-1", status: "awaiting_input" });
 
         await expect(
             callMutation(functions.agentEnsureThread, ctx, { agent: "support", instanceId: "wf-b", key: "t-1", onConcurrentRun: "reject" }),
@@ -2079,7 +2081,7 @@ describe("concurrency guard", () => {
         const { ctx, rows } = fakeDatabase();
 
         await callMutation(functions.agentEnsureThread, ctx, { agent: "support", instanceId: "wf-old", key: "t-1" });
-        await callMutation(functions.agentPatchThread, ctx, { instanceId: "wf-old", status: "awaiting_input" });
+        await callMutation(functions.agentPatchThread, ctx, { key: "t-1", status: "awaiting_input" });
 
         const result = await callMutation(functions.agentEnsureThread, ctx, { agent: "support", instanceId: "wf-new", key: "t-1", onConcurrentRun: "replace" });
 
@@ -2120,7 +2122,7 @@ describe("concurrency guard", () => {
         const { ctx } = fakeDatabase();
 
         await callMutation(functions.agentEnsureThread, ctx, { agent: "support", instanceId: "wf-a", key: "t-1" });
-        await callMutation(functions.agentPatchThread, ctx, { instanceId: "wf-a", status: "awaiting_input" });
+        await callMutation(functions.agentPatchThread, ctx, { key: "t-1", status: "awaiting_input" });
 
         // The inbound-email/inbound-channel paths dispatch with NO instanceId at
         // all. Before the fix this fell through as an "idempotent reset",
@@ -2135,7 +2137,7 @@ describe("concurrency guard", () => {
         const { ctx, rows } = fakeDatabase();
 
         await callMutation(functions.agentEnsureThread, ctx, { agent: "support", instanceId: "wf-a", key: "t-1" });
-        await callMutation(functions.agentPatchThread, ctx, { instanceId: "wf-a", status: "awaiting_input" });
+        await callMutation(functions.agentPatchThread, ctx, { key: "t-1", status: "awaiting_input" });
 
         // Overnight-and-then-some: stale past ABANDONED_RUN_MS (13h) but far
         // inside the approval horizon. The hibernating instance still owns the
@@ -2153,7 +2155,7 @@ describe("concurrency guard", () => {
         const { ctx, rows } = fakeDatabase();
 
         await callMutation(functions.agentEnsureThread, ctx, { agent: "support", instanceId: "wf-a", key: "t-1" });
-        await callMutation(functions.agentPatchThread, ctx, { instanceId: "wf-a", status: "awaiting_input" });
+        await callMutation(functions.agentPatchThread, ctx, { key: "t-1", status: "awaiting_input" });
 
         const thread = rows.get("agent_threads")?.[0] as Record<string, unknown>;
 
@@ -2249,13 +2251,13 @@ describe("concurrency guard", () => {
         expect(thread()?.["error"]).toBeNull();
     });
 
-    it("cancels a thread by instance id: patchThread sets status cancelled", async () => {
+    it("cancels a thread by instance id: releaseRun sets status cancelled", async () => {
         const { functions } = agentComponent();
         const { ctx, rows } = fakeDatabase();
 
         await callMutation(functions.agentEnsureThread, ctx, { agent: "support", instanceId: "wf-a", key: "t-1" });
 
-        await callMutation(functions.agentPatchThread, ctx, { instanceId: "wf-a", status: "cancelled" });
+        await callMutation(functions.agentReleaseRun, ctx, { instanceId: "wf-a" });
 
         expect(rows.get("agent_threads")?.[0]?.["status"]).toBe("cancelled");
     });

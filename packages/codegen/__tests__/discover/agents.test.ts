@@ -610,6 +610,8 @@ describe("auto-registered agent runtime functions", () => {
             "agentHistory",
             "agentOpenSecretRequest",
             "agentPatchThread",
+            "agentReleaseRun",
+            "agentReleaseThread",
             "agentSetState",
             "agentSettleSecretRequest",
             "agentTakeSecret",

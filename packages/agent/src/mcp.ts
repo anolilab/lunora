@@ -44,7 +44,8 @@ interface McpClientLike {
     callTool: (params: { arguments?: Record<string, unknown>; name: string }) => Promise<McpCallResult>;
     close?: () => Promise<void>;
     connect?: (transport: unknown) => Promise<void>;
-    listTools: (params?: unknown) => Promise<{ tools: ReadonlyArray<McpToolInfo> }>;
+    /** One page of tools. A client that does not paginate returns no `nextCursor`. */
+    listTools: (params?: { cursor?: string }) => Promise<{ nextCursor?: string; tools: ReadonlyArray<McpToolInfo> }>;
 }
 
 /**
@@ -97,24 +98,33 @@ interface McpToolsOptions {
 }
 
 /**
- * Reduce an MCP tool result to the value persisted as the tool message. A
- * server's `structuredContent` is returned as-is; otherwise the text parts are
- * joined. An `isError` result is returned as an error STRING (not thrown) so
- * the next LLM turn can recover, consistent with the loop's unknown-tool path.
+ * Most `tools/list` pages one server may return. The listing runs while the
+ * Worker starts, so a server that never stops paging must fail it, not hang it.
+ */
+const MAX_TOOL_PAGES = 100;
+
+/**
+ * Reduce an MCP tool result to the value persisted as the tool message. An
+ * `isError` result is returned as an error STRING (not thrown) so the next LLM
+ * turn can recover, consistent with the loop's unknown-tool path; it is checked
+ * first because a failed call may carry `structuredContent` too. Otherwise a
+ * server's `structuredContent` is returned as-is, else the text parts are joined.
  * @experimental
  */
 const adaptMcpResult = (result: McpCallResult): unknown => {
-    if (result.structuredContent !== undefined) {
-        return result.structuredContent;
-    }
-
     const text = (result.content ?? [])
         .filter((part) => part.type === "text" && typeof part.text === "string")
         .map((part) => part.text)
         .join("\n");
 
     if (result.isError === true) {
-        return `MCP tool error: ${text.length > 0 ? text : "unknown error"}`;
+        const fallback = result.structuredContent === undefined ? "unknown error" : JSON.stringify(result.structuredContent);
+
+        return `MCP tool error: ${text.length > 0 ? text : fallback}`;
+    }
+
+    if (result.structuredContent !== undefined) {
+        return result.structuredContent;
     }
 
     if (text.length > 0) {
@@ -185,6 +195,37 @@ const connectClient = async (options: McpToolsOptions): Promise<McpClientLike> =
 };
 
 /**
+ * Every tool the server lists, following `nextCursor`. A listing that repeats a
+ * cursor or outruns {@link MAX_TOOL_PAGES} throws: returning the pages read so far
+ * would leave the agent silently short of tools.
+ */
+const listAllTools = async (client: McpClientLike): Promise<McpToolInfo[]> => {
+    const tools: McpToolInfo[] = [];
+    const seen = new Set<string>();
+    let cursor: string | undefined;
+
+    for (let page = 0; page < MAX_TOOL_PAGES; page += 1) {
+        // eslint-disable-next-line no-await-in-loop -- each page's cursor comes from the one before it
+        const { nextCursor, tools: listed } = await client.listTools(cursor === undefined ? undefined : { cursor });
+
+        tools.push(...listed);
+
+        if (nextCursor === undefined) {
+            return tools;
+        }
+
+        if (seen.has(nextCursor)) {
+            throw new LunoraError("INTERNAL", "@lunora/agent: mcpTools stopped listing tools: the MCP server returned the same `nextCursor` twice");
+        }
+
+        seen.add(nextCursor);
+        cursor = nextCursor;
+    }
+
+    throw new LunoraError("INTERNAL", `@lunora/agent: mcpTools stopped listing tools: the MCP server returned more than ${String(MAX_TOOL_PAGES)} pages`);
+};
+
+/**
  * Connect to an external MCP server, list its tools, and adapt each into an
  * {@link AgentToolDefinition} — a record you spread into an agent's `tools`.
  * Each adapted tool's `execute` calls the MCP tool through the client, and runs
@@ -211,7 +252,7 @@ const connectClient = async (options: McpToolsOptions): Promise<McpClientLike> =
  */
 const mcpTools = async (options: McpToolsOptions): Promise<Record<string, AgentToolDefinition<Record<string, unknown>>>> => {
     const client = options.client ?? (await connectClient(options));
-    const { tools: listed } = await client.listTools();
+    const listed = await listAllTools(client);
 
     const record: Record<string, AgentToolDefinition<Record<string, unknown>>> = {};
 

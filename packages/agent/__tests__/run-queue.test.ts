@@ -10,9 +10,11 @@ import { describe, expect, it } from "vitest";
 
 import { runAgentLoop } from "../src/agent-loop";
 import { agentComponent } from "../src/component";
+import createAgentContext from "../src/create-agent-context";
 import { defineAgent } from "../src/define-agent";
 import { DEFAULT_AGENT_FUNCTION_PATHS } from "../src/paths";
 import type { AgentFunctionReference, AgentRunFunction, EnsureThreadOutcome } from "../src/types";
+import { runVoiceTurn } from "../src/voice-turn";
 import type { FakeRow } from "./loop-harness";
 import { DurableStepJournal, fakeDatabase, finalTurn, scriptedGenerate } from "./loop-harness";
 
@@ -30,6 +32,8 @@ const setup = () => {
             [DEFAULT_AGENT_FUNCTION_PATHS.ensureThread]: functions.agentEnsureThread,
             [DEFAULT_AGENT_FUNCTION_PATHS.listMessages]: functions.agentMessages,
             [DEFAULT_AGENT_FUNCTION_PATHS.patchThread]: functions.agentPatchThread,
+            [DEFAULT_AGENT_FUNCTION_PATHS.releaseRun]: functions.agentReleaseRun,
+            [DEFAULT_AGENT_FUNCTION_PATHS.releaseThread]: functions.agentReleaseThread,
         };
         const entry = handlers[reference["__lunoraRef"]];
 
@@ -44,6 +48,7 @@ const setup = () => {
         complete: async (arguments_: Record<string, unknown>) =>
             (await functions.agentCompleteRun.handler(context, arguments_ as never)) as { dequeued?: string },
         queue: (): FakeRow[] => rows.get("agent_run_queue") ?? [],
+        releaseThread: async () => functions.agentReleaseThread.handler(context, { key: "thread-1" } as never),
         run,
         start: async (instanceId?: string, policy: "queue" | "reject" | "replace" = "queue") =>
             (await functions.agentEnsureThread.handler(context, {
@@ -392,6 +397,272 @@ describe("agent loop — a handoff whose reply was lost", () => {
         // its re-dispatched completion has to name the successor again, because
         // the wake step never ran and has nothing memoized to replay.
         await expect(runAgentLoop(options)).resolves.toMatchObject({ text: "done" });
+        expect(woken).toStrictEqual([{ id: "wf-b", type: "agent-dequeue:thread-1:wf-b" }]);
+    });
+});
+
+/** The `support` Workflow binding, recording the runs it terminates and the wakes it delivers. */
+const recordingBinding = (options: { failWakes?: number } = {}) => {
+    const terminated: string[] = [];
+    const woken: { id: string; type: string }[] = [];
+    let failures = options.failWakes ?? 0;
+
+    return {
+        binding: {
+            create: async () => {
+                return { id: "unused" };
+            },
+            get: async (id: string) => {
+                return {
+                    sendEvent: async (event: { payload: unknown; type: string }) => {
+                        if (failures > 0) {
+                            failures -= 1;
+
+                            throw new Error("workflow service unavailable");
+                        }
+
+                        woken.push({ id, type: event.type });
+                    },
+                    status: async () => {
+                        return { status: "running" };
+                    },
+                    terminate: async () => {
+                        terminated.push(id);
+                    },
+                };
+            },
+        },
+        terminated,
+        woken,
+    };
+};
+
+describe("cancel under onConcurrentRun: queue", () => {
+    const WAKE_B = { id: "wf-b", type: "agent-dequeue:thread-1:wf-b" };
+
+    const cancelWith = async (binding: unknown, dispatch: AgentRunFunction, instanceId: string): Promise<void> => {
+        const agents = createAgentContext({ SupportAgentWorkflow: binding }, [{ className: "SupportAgentWorkflow", exportName: "support" }], { dispatch });
+
+        await agents["support"]?.cancel(instanceId);
+    };
+
+    it("hands the thread of a cancelled owner to the next parked run and wakes it", async () => {
+        expect.assertions(4);
+
+        const { queue, run, start, thread } = setup();
+        const { binding, terminated, woken } = recordingBinding();
+
+        await start("wf-a");
+        await start("wf-b");
+        await start("wf-c");
+        await cancelWith(binding, run, "wf-a");
+
+        expect(terminated).toStrictEqual(["wf-a"]);
+        expect(thread()).toMatchObject({ completedInstanceId: "wf-a", instanceId: "wf-b", status: "running" });
+        expect(queue().map((row) => row["instanceId"])).toStrictEqual(["wf-c"]);
+        expect(woken).toStrictEqual([WAKE_B]);
+    });
+
+    it("frees the slot of a cancelled PARKED run and leaves the owner alone", async () => {
+        expect.assertions(4);
+
+        const { complete, queue, run, start, thread } = setup();
+        const { binding, woken } = recordingBinding();
+
+        await start("wf-a");
+        await start("wf-b");
+        await start("wf-c");
+        await cancelWith(binding, run, "wf-b");
+
+        expect(thread()).toMatchObject({ instanceId: "wf-a", status: "running" });
+        expect(queue().map((row) => row["instanceId"])).toStrictEqual(["wf-c"]);
+        expect(woken).toStrictEqual([]);
+
+        // The dead run is no longer in line, so the owner's completion skips it.
+        await expect(complete({ instanceId: "wf-a", key: "thread-1", status: "idle" })).resolves.toStrictEqual({ dequeued: "wf-c" });
+    });
+
+    it("still wakes the successor when the reply of the committed release is lost", async () => {
+        expect.assertions(3);
+
+        const { queue, run, start } = setup();
+        const { binding, woken } = recordingBinding();
+        let loseReply = true;
+
+        await start("wf-a");
+        await start("wf-b");
+        await start("wf-c");
+        await cancelWith(
+            binding,
+            async (reference, arguments_) => {
+                const result = await run(reference, arguments_);
+
+                if (loseReply) {
+                    loseReply = false;
+
+                    throw new Error("503 dispatch timeout");
+                }
+
+                return result;
+            },
+            "wf-a",
+        );
+
+        expect(loseReply).toBe(false);
+        expect(woken).toStrictEqual([WAKE_B]);
+        // The retry re-reported wf-b; it did not take a second run off the queue.
+        expect(queue().map((row) => row["instanceId"])).toStrictEqual(["wf-c"]);
+    });
+
+    it("retries a wake that failed to land", async () => {
+        expect.assertions(1);
+
+        const { run, start } = setup();
+        const { binding, woken } = recordingBinding({ failWakes: 1 });
+
+        await start("wf-a");
+        await start("wf-b");
+        await cancelWith(binding, run, "wf-a");
+
+        expect(woken).toStrictEqual([WAKE_B]);
+    });
+
+    it("touches nothing for a run that holds neither a thread nor a slot", async () => {
+        expect.assertions(3);
+
+        const { queue, run, start, thread } = setup();
+        const { binding, woken } = recordingBinding();
+
+        await start("wf-a");
+        await start("wf-b");
+        await cancelWith(binding, run, "wf-unknown");
+
+        expect(thread()).toMatchObject({ instanceId: "wf-a", status: "running" });
+        expect(queue()).toHaveLength(1);
+        expect(woken).toStrictEqual([]);
+    });
+});
+
+/** A voice turn holds the thread live without owning it: `start()` with no instance id is its bootstrap. */
+describe("a voice turn under onConcurrentRun: queue", () => {
+    it("hands the thread to the run parked behind it, once", async () => {
+        expect.assertions(4);
+
+        const { complete, queue, releaseThread, start, thread } = setup();
+
+        await start("wf-a");
+        await complete({ instanceId: "wf-a", key: "thread-1", status: "idle" });
+        await start();
+        await start("wf-b");
+        await start("wf-c");
+
+        await expect(releaseThread()).resolves.toStrictEqual({ dequeued: "wf-b", key: "thread-1" });
+        expect(thread()).toMatchObject({ instanceId: "wf-b", status: "running" });
+        // The reply was lost and the turn asks again: same successor, nobody skipped.
+        await expect(releaseThread()).resolves.toStrictEqual({ dequeued: "wf-b", key: "thread-1" });
+        expect(queue().map((row) => row["instanceId"])).toStrictEqual(["wf-c"]);
+    });
+
+    it("goes idle when nobody is parked", async () => {
+        expect.assertions(2);
+
+        const { releaseThread, start, thread } = setup();
+
+        await start();
+
+        await expect(releaseThread()).resolves.toStrictEqual({});
+        expect(thread()?.["status"]).toBe("idle");
+    });
+
+    it.each(["running", "awaiting_input"])("never takes the thread from a live durable run that took it over (%s)", async (status) => {
+        expect.assertions(4);
+
+        const { queue, releaseThread, start, thread } = setup();
+
+        // The turn created the thread, so it names no owner and wf-a may take it mid-turn.
+        await start();
+
+        await expect(start("wf-a")).resolves.toStrictEqual({ outcome: "continued" });
+
+        await start("wf-b");
+        Object.assign(thread() ?? {}, { status });
+
+        await expect(releaseThread()).resolves.toStrictEqual({});
+        expect(thread()).toMatchObject({ instanceId: "wf-a", status });
+        expect(queue().map((row) => row["instanceId"])).toStrictEqual(["wf-b"]);
+    });
+
+    it("hands the thread on after a finished run's replay marked it idle mid-turn", async () => {
+        expect.assertions(2);
+
+        const { complete, releaseThread, start, thread } = setup();
+
+        await start("wf-a");
+        await complete({ instanceId: "wf-a", key: "thread-1", status: "idle" });
+        await start();
+        await start("wf-b");
+        await complete({ instanceId: "wf-a", key: "thread-1", status: "idle" });
+
+        expect(thread()?.["status"]).toBe("idle");
+        await expect(releaseThread()).resolves.toStrictEqual({ dequeued: "wf-b", key: "thread-1" });
+    });
+
+    it("does not mistake a run that ended without a completion for a live owner", async () => {
+        expect.assertions(3);
+
+        const { releaseThread, start, thread } = setup();
+
+        await start("wf-a");
+        // wf-a was terminated outside the agent runtime, so nothing recorded its end, and the thread aged out.
+        Object.assign(thread() ?? {}, { updatedAt: Date.now() - 14 * 60 * 60 * 1000 });
+
+        await expect(start()).resolves.toStrictEqual({ outcome: "continued" });
+        await expect(releaseThread()).resolves.toStrictEqual({});
+        expect(thread()?.["status"]).toBe("idle");
+    });
+
+    it.each(["silent", "answered", "failed"])("wakes the parked run when the turn ends (%s)", async (ending) => {
+        expect.assertions(3);
+
+        const { complete, run, start, thread } = setup();
+        const { binding, woken } = recordingBinding();
+
+        await start("wf-a");
+        await complete({ instanceId: "wf-a", key: "thread-1", status: "idle" });
+
+        const turn = runVoiceTurn({
+            agent: defineAgent({ model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", voice: {} }),
+            connectionId: "c1",
+            env: {},
+            exportName: "support",
+            exports: { SupportAgentWorkflow: binding },
+            paths: DEFAULT_AGENT_FUNCTION_PATHS,
+            pcm: new Uint8Array([1]),
+            run,
+            send: () => {},
+            sendAudio: () => {},
+            signal: new AbortController().signal,
+            streamGenerate: async () => {
+                if (ending === "failed") {
+                    throw new Error("provider unavailable");
+                }
+
+                return finalTurn("hi");
+            },
+            synthesize: async () => new Uint8Array(),
+            threadKey: "thread-1",
+            // The turn holds the thread by now, so the text run that arrives here parks behind it.
+            transcribe: async () => {
+                await start("wf-b");
+
+                return ending === "silent" ? "" : "hello";
+            },
+            turn: 0,
+        });
+        const [settled] = await Promise.allSettled([turn]);
+
+        expect(settled.status).toBe(ending === "failed" ? "rejected" : "fulfilled");
+        expect(thread()).toMatchObject({ instanceId: "wf-b", status: "running" });
         expect(woken).toStrictEqual([{ id: "wf-b", type: "agent-dequeue:thread-1:wf-b" }]);
     });
 });

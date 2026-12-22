@@ -7,6 +7,7 @@ import { decodeIdentityExpiryHeader, decodeUserIdHeader, dropExpiredCredentialSo
 import resolveAgentAi from "./agent-ai";
 import { createCompact, createStreamGenerate } from "./generate";
 import { DEFAULT_AGENT_FUNCTION_PATHS, toFunctionReference } from "./paths";
+import { releaseVoiceHold } from "./run-release";
 import type { AgentDefinition, AgentFunctionPaths, AgentRunFunction, AgentStreamGenerate } from "./types";
 import type { VoiceAudioSource, VoiceClientFrame, VoiceServerFrame } from "./voice-turn";
 import { parseIdentity, pcmToWav, readSynthesisAudio, readTranscriptionText, runVoiceTurn, toByteIterable } from "./voice-turn";
@@ -88,6 +89,8 @@ interface VoiceSocketAttachment {
 /** Structural subset of `DurableObjectState` the voice DO needs (typed locally for unit doubles). */
 interface VoiceSessionState {
     acceptWebSocket: (ws: WebSocket, tags?: string[]) => void;
+    /** `ctx.exports`, which carries the agent's Workflow on Cloudflare; absent on a host without workflow exports. */
+    exports?: unknown;
     getWebSockets: (tag?: string) => WebSocket[];
     waitUntil?: (promise: Promise<unknown>) => void;
 }
@@ -472,6 +475,7 @@ class VoiceSessionDO {
                 connectionId: attachment.connectionId,
                 env: this.env,
                 exportName: this.exportName,
+                exports: this.state.exports,
                 paths: this.paths,
                 run: this.resolveRun(attachment.userId, attachment.identity),
                 send: (frame) => {
@@ -525,6 +529,16 @@ class VoiceSessionDO {
         // same socket and the audio would interleave.
         this.controllers.set(connectionId, controller);
 
+        // Set once `ensureThread` marks the thread live. When it refuses, a live run
+        // owns the thread, and there is no hold of ours to release.
+        let held = false;
+        const release = async (): Promise<void> => {
+            if (held) {
+                held = false;
+                await releaseVoiceHold({ env: this.env, exportName: this.exportName, exports: this.state.exports, paths: this.paths, run, threadKey });
+            }
+        };
+
         try {
             const ensured = (await run(toFunctionReference(this.paths.ensureThread), {
                 agent: this.exportName,
@@ -532,6 +546,8 @@ class VoiceSessionDO {
                 ...(this.agent.initialState === undefined ? {} : { initialState: this.agent.initialState }),
                 ...(userId === undefined ? {} : { owner: userId }),
             })) as { outcome?: string } | undefined;
+
+            held = true;
 
             // Greet once per THREAD, not once per upgrade. The greeting's append
             // is already keyed per thread ("voice:greeting:assistant") so it never
@@ -570,11 +586,18 @@ class VoiceSessionDO {
                     role: "assistant",
                     threadKey,
                 });
+                // Before the done frame, as in a turn: a client may answer it at once,
+                // and is refused for as long as the release keeps the slot taken.
+                await release();
                 this.send(ws, { text: greeting, type: "assistant_done" });
             }
         } catch (error) {
             this.send(ws, { message: error instanceof Error ? error.message : String(error), type: "error" });
         } finally {
+            // Before the slot is freed: a turn may start the moment it is, and this
+            // would then release the hold of that turn.
+            await release();
+
             // Free the greeting's controller slot so subsequent turns register
             // their own (guard against clobbering an in-flight turn's controller).
             if (this.controllers.get(connectionId) === controller) {

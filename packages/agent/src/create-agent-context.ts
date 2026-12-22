@@ -6,10 +6,8 @@ import { BRANCH_MARKER_REJECTION, hasBranchMarker } from "../../../shared/branch
 import { withRunShard } from "../../../shared/run-shard";
 import { resolveWorkflowHandle } from "../../../shared/workflow-binding";
 import { DEFAULT_AGENT_FUNCTION_PATHS, toFunctionReference } from "./paths";
+import { releaseAndWake } from "./run-release";
 import type { AgentBindingSpec, AgentHandle, AgentRunFunction, AgentRunInput, AgentWorkflowBindingLike } from "./types";
-
-/** Tries to record a cancelled run's status before giving up on the bookkeeping. */
-const CANCEL_PATCH_ATTEMPTS = 3;
 
 /**
  * Build the `ctx.agents` producer surface from the codegen-emitted spec list
@@ -18,8 +16,8 @@ const CANCEL_PATCH_ATTEMPTS = 3;
  * invoking context's `exports` — or `env`, on a host without workflow exports —
  * lazily, so a missing agent only errors when it is actually started.
  *
- * `cancel` also needs to write the thread's status, so it dispatches the agent
- * runtime's `agentPatchThread` mutation. Production leaves `dispatch` undefined
+ * `cancel` also needs to release the run's thread, so it dispatches the agent
+ * runtime's `agentReleaseRun` mutation. Production leaves `dispatch` undefined
  * and the env-backed `createDispatchRunner` (the same runner the workflow body
  * uses — it POSTs to `/_lunora/scheduler/dispatch`) is built on demand; tests
  * inject a `dispatch` double.
@@ -36,7 +34,7 @@ const createAgentContext = (
 ): Record<string, AgentHandle> => {
     const { dispatch, exports, shardKey } = context;
     const agents: Record<string, AgentHandle> = {};
-    const patchThread = toFunctionReference(DEFAULT_AGENT_FUNCTION_PATHS.patchThread);
+    const releaseRun = toFunctionReference(DEFAULT_AGENT_FUNCTION_PATHS.releaseRun);
     const resolveDispatch = (): AgentRunFunction => dispatch ?? createDispatchRunner({ env, label: "@lunora/agent" });
 
     for (const spec of specs) {
@@ -55,29 +53,19 @@ const createAgentContext = (
 
         agents[spec.exportName] = {
             cancel: async (id: string) => {
-                // Terminate the run, then mark its thread cancelled. `terminate`
-                // kills the workflow abruptly (the loop's error handler never
-                // runs), so the status has to be patched from here — targeted by
-                // the instance id the thread stored at bootstrap.
-                const instance = await resolve().get(id);
+                // `terminate` kills the workflow abruptly (the loop's error handler
+                // never runs), so what the run held is released from here.
+                const binding = resolve();
+                const instance = await binding.get(id);
 
                 await instance.terminate();
 
-                // `terminate` is the irreversible act — the run is already gone.
-                // The status patch is bookkeeping, but a thread left `awaiting_input`
-                // keeps listing the dead run's approval in the inbox until its deadline,
-                // so a transient failure is retried. cancel() must still NOT throw once
-                // the attempts run out (a retry of cancel() would re-terminate an
-                // already-dead instance), so the last failure is swallowed.
-                for (let attempt = 0; attempt < CANCEL_PATCH_ATTEMPTS; attempt += 1) {
-                    try {
-                        // eslint-disable-next-line no-await-in-loop -- attempts are sequential; a retry follows a failure
-                        await resolveDispatch()(patchThread, { instanceId: id, status: "cancelled" });
-
-                        break;
-                    } catch {
-                        // Non-fatal — the run is terminated; thread status is reconciled separately.
-                    }
+                try {
+                    await releaseAndWake(binding, async () => resolveDispatch()(releaseRun, { instanceId: id }));
+                } catch {
+                    // `terminate` is irreversible and already done, so cancel() must not
+                    // throw: a retry of it would re-terminate a dead instance. The thread
+                    // stays held until the staleness reclaim in `agentEnsureThread`.
                 }
             },
             // Carried from the codegen spec (`defineAgent({ publicRun: true })`).

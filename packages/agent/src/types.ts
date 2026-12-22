@@ -1253,6 +1253,19 @@ export interface AgentFunctionPaths {
     patchThread: string;
 
     /**
+     * The internal `agents:agentReleaseRun` mutation `cancel` and a sub-agent
+     * timeout dispatch after terminating a run, which can no longer complete itself:
+     * it hands the run's thread to the next queued run, or frees its queue slot.
+     */
+    releaseRun: string;
+
+    /**
+     * The internal `agents:agentReleaseThread` mutation a voice turn ends with: it
+     * hands the thread to the next queued run, or marks it idle.
+     */
+    releaseThread: string;
+
+    /**
      * The public `agents:agentRun` mutation an HTTP-only client (e.g. the
      * `@lunora/mcp` server) calls to START a durable run — owner-scoped to
      * `ctx.auth.userId`, deterministic (the caller supplies `threadKey`).
@@ -1583,8 +1596,10 @@ export interface AgentRunHandle {
  */
 export interface AgentHandle {
     /**
-     * Cancel a run by its workflow instance id: terminate the instance and mark
-     * its thread `"cancelled"`. Safe to call on an already-finished run.
+     * Cancel a run by its workflow instance id: terminate the instance, then hand
+     * its thread to the next queued run, or mark it `"cancelled"` when none waits.
+     * Cancelling a run that is still queued only removes it from the queue. Safe to
+     * call on an already-finished run.
      */
     cancel: (id: string) => Promise<void>;
 

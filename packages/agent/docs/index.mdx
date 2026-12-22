@@ -47,7 +47,7 @@ export const support = defineAgent({
 
 Declaring an agent is enough: codegen auto-registers the runtime functions the
 durable loop persists through (`agents:agentAppendMessage`, `agents:agentEnsureThread`,
-`agents:agentPatchThread`, `agents:agentResolveApproval`) plus the public thread
+`agents:agentPatchThread`, `agents:agentReleaseRun`, `agents:agentResolveApproval`) plus the public thread
 queries (`agents:agentMessages`, `agents:agentThread`, `agents:agentApprovalGrants`)
 and the approval-grant revoke (`agents:agentRevokeApprovalGrant`), and wires the typed
 `ctx.agents.<name>` producer.
@@ -102,7 +102,7 @@ persisted history each turn.
 | Method               | Does                                                                                                   |
 | -------------------- | ------------------------------------------------------------------------------------------------------ |
 | `run(params)`        | Start (or continue) a run; returns `{ id }` (the Workflow instance id).                                |
-| `cancel(id)`         | Terminate the in-flight instance and mark the thread `"cancelled"`.                                    |
+| `cancel(id)`         | Terminate the instance and mark the thread `"cancelled"`, or hand it to the next queued run.           |
 | `status(id)`         | Read the instance's current status.                                                                    |
 | `sendEvent(id, evt)` | Deliver an event to a hibernated run (the primitive that human-in-the-loop (HITL) approvals build on). |
 
@@ -243,7 +243,9 @@ a concurrent run.
 
 Cancel from the server with `ctx.agents.<name>.cancel(instanceId)`, or from the
 client through the framework hooks (below). `cancel()` terminates the in-flight
-instance and moves the thread to `"cancelled"`.
+instance and moves the thread to `"cancelled"`. When another run is queued, the
+thread goes to that run instead, and cancelling a run that is itself still queued
+only removes it from the queue.
 
 ## Human-in-the-loop approvals
 
@@ -594,13 +596,15 @@ Each returns an `AgentToolDefinition` you drop into the `tools` map:
   retried step reuses the same child run (idempotent). Options: `name` (child
   export name → `AGENT_<NAME>` binding), `description`, `maxPolls` (default 600),
   `pollIntervalMs` (default 500) — together a **five-minute** wall-clock budget,
-  past which the child is terminated and the parent is told it did not finish.
+  past which the child is terminated, its thread is marked `"cancelled"` and the
+  parent is told it did not finish.
   The child thread inherits the parent run's `owner`, so it stays under the same
   row-level security (RLS) scope. A child that runs out of turns reports its turn cap rather than
   returning an empty answer.
-- **`mcpTools`**: adapt the tools an MCP server lists. Pass a pre-connected
-  `client` (the SSE/HTTP transport cannot run in workerd), optionally filtered
-  with `only` and namespaced with `prefix`.
+- **`mcpTools`**: adapt the tools an MCP server lists. Pass the `url` of a
+  Streamable HTTP server (or an SSE one, with `transport: "sse"`), or inject a
+  pre-connected `client`. The stdio transport cannot run in workerd. Filter the
+  tools with `only` and namespace them with `prefix`.
 
 ```ts
 import { agentAsTool, functionTool, mcpTools } from "@lunora/agent";
@@ -608,7 +612,7 @@ import { agentAsTool, functionTool, mcpTools } from "@lunora/agent";
 tools: {
     lookupOrder: functionTool("orders:byId", { description: "Look up an order by id.", inputSchema }),
     research: agentAsTool({ description: "Delegate deep research.", name: "researcher" }),
-    ...(await mcpTools({ client: docsClient, prefix: "docs_" })),
+    ...(await mcpTools({ prefix: "docs_", url: "https://mcp.example.com/mcp" })),
 }
 ```
 

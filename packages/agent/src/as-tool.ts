@@ -8,6 +8,7 @@ import jsonSchema from "./json-schema";
 import { agentClassName } from "./naming";
 import { DEFAULT_AGENT_FUNCTION_PATHS, toFunctionReference } from "./paths";
 import isPositiveInteger from "./positive-integer";
+import { releaseAndWake } from "./run-release";
 import type {
     AgentAsToolOptions,
     AgentMessageRow,
@@ -165,6 +166,7 @@ const agentAsTool = (options: AgentAsToolOptions): AgentToolDefinition<AgentSubT
     const pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
     const wait = options.wait ?? defaultWait;
     const listMessages = toFunctionReference(DEFAULT_AGENT_FUNCTION_PATHS.listMessages);
+    const releaseRun = toFunctionReference(DEFAULT_AGENT_FUNCTION_PATHS.releaseRun);
 
     const execute = async (input: AgentSubToolInput, context: AgentToolContext): Promise<string> => {
         // Recursion bound, checked BEFORE the binding is touched so a cycle
@@ -258,8 +260,11 @@ const agentAsTool = (options: AgentAsToolOptions): AgentToolDefinition<AgentSubT
             // reaped rejects `terminate`, which must not mask the answer.
             try {
                 await instance.terminate();
+                // A terminated run cannot end itself: without this its thread stays
+                // `awaiting_input` and its approval stays in the inbox.
+                await releaseAndWake(binding, async () => context.run(releaseRun, { instanceId: childInstanceId }));
             } catch {
-                /* the child is already gone (or unreachable) — the answer below stands either way */
+                /* the child is already gone, or it could not be reached or released — the answer below stands either way */
             }
 
             return `Sub-agent "${name}" did not finish within the allotted time.`;
