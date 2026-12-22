@@ -114,6 +114,23 @@ describe("write-path entry points", () => {
             countSearchTokens(document, index);
         }).run();
     });
+
+    // An indexed write keeps the first 1000 tokens, so a long body must stop being analyzed there. Analyzing the
+    // whole text and slicing the result makes these several times slower, more so the longer the body.
+    const longBody = { body: "Lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor incididunt. ".repeat(1150) };
+    const hugeBody = { body: longBody.body.repeat(10) };
+
+    test("analyzedSearchTokens, ~100 KiB body (keeps 1000 tokens)", async ({ bench }) => {
+        await bench("analyzedSearchTokens, ~100 KiB body (keeps 1000 tokens)", () => {
+            analyzedSearchTokens(longBody, index);
+        }).run();
+    });
+
+    test("analyzedSearchTokens, ~1 MiB body (keeps 1000 tokens)", async ({ bench }) => {
+        await bench("analyzedSearchTokens, ~1 MiB body (keeps 1000 tokens)", () => {
+            analyzedSearchTokens(hugeBody, index);
+        }).run();
+    });
 });
 
 /**
