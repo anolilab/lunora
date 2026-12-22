@@ -63,6 +63,8 @@ describe("entitlement", () => {
         const addOn: Plan = { blurb: "Audit trail", currency: "USD", features: ["audit"], id: "audit", name: "Audit", priceId: "price_audit", priceMinor: 900 };
         const withAddOn = subscription({ priceId: "price_pro", priceIds: ["price_pro", "price_audit"] });
 
+        // Listed before the base plan: the primary price decides, not the catalog order.
+        expect(currentPlan([addOn, ...PLANS], withAddOn)?.id).toBe("pro");
         expect(currentPlan([...PLANS, addOn], withAddOn)?.id).toBe("pro");
         expect(isEntitled([...PLANS, addOn], withAddOn, "audit")).toBe(true);
         expect(isEntitled([...PLANS, addOn], withAddOn, "export")).toBe(true);

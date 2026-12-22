@@ -240,14 +240,6 @@ describe("buildImageDeliveryUrl", () => {
         expect(url).toBe(`${BASE}/cdn-cgi/image/width=100/https://origin.test/a.png`);
     });
 
-    it("omits the options segment when no transform is given", () => {
-        expect.assertions(1);
-
-        const url = buildImageDeliveryUrl({ baseUrl: BASE, key: "a.png" });
-
-        expect(url).toBe(`${BASE}/cdn-cgi/image/a.png`);
-    });
-
     it("builds the hosted delivery-variant form for an imageId", () => {
         expect.assertions(1);
 

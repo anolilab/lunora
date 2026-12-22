@@ -60,6 +60,20 @@ const isOpen = (subscription: SubscriptionLike | undefined): subscription is Sub
 const currentSubscription = <T extends SubscriptionLike>(subscriptions: ReadonlyArray<T> | undefined): T | undefined =>
     subscriptions?.find((subscription) => isEntitling(subscription)) ?? subscriptions?.find((subscription) => isOpen(subscription)) ?? subscriptions?.[0];
 
+/** Every price the subscription bills, like the server's `priceIdsOf`: a multi-item subscription carries its add-ons in `priceIds`. */
+const billedPrices = (subscription: SubscriptionLike): ReadonlySet<string> => new Set(subscription.priceIds ?? [subscription.priceId]);
+
+/**
+ * The catalog plan a subscription bills, whatever its state. The primary price
+ * first: matched against the billed set alone, the catalog's order would decide,
+ * and an add-on listed before its base plan would win.
+ */
+const billedPlan = (plans: ReadonlyArray<Plan>, subscription: SubscriptionLike): Plan | undefined => {
+    const billed = billedPrices(subscription);
+
+    return plans.find((plan) => plan.priceId === subscription.priceId) ?? plans.find((plan) => plan.priceId !== undefined && billed.has(plan.priceId));
+};
+
 /**
  * The plan a tenant is actually on. Falls back to the catalog's free plan (the
  * first with no `priceId`) rather than to `undefined`, so a screen never has to
@@ -67,18 +81,9 @@ const currentSubscription = <T extends SubscriptionLike>(subscriptions: Readonly
  * same state to a user.
  */
 const currentPlan = (plans: ReadonlyArray<Plan>, subscription: SubscriptionLike | undefined): Plan | undefined => {
-    if (isEntitling(subscription)) {
-        // Every price the subscription bills, like the server's `priceIdsOf`: a
-        // multi-item subscription carries its add-ons in `priceIds`.
-        const billed = new Set(subscription.priceIds ?? [subscription.priceId]);
-        const matched = plans.find((plan) => plan.priceId !== undefined && billed.has(plan.priceId));
+    const matched = isEntitling(subscription) ? billedPlan(plans, subscription) : undefined;
 
-        if (matched) {
-            return matched;
-        }
-    }
-
-    return plans.find((plan) => plan.priceId === undefined);
+    return matched ?? plans.find((plan) => plan.priceId === undefined);
 };
 
 /**
@@ -94,7 +99,7 @@ const isEntitled = (plans: ReadonlyArray<Plan>, subscription: SubscriptionLike |
         // Every plan the subscription bills a price of, not just the one
         // \`currentPlan\` shows: an add-on is a plan of its own, and grants its
         // features beside the base plan's, as the server's entitlements do.
-        const billed = new Set(subscription.priceIds ?? [subscription.priceId]);
+        const billed = billedPrices(subscription);
 
         if (plans.some((plan) => plan.priceId !== undefined && billed.has(plan.priceId) && plan.features.includes(feature))) {
             return true;
@@ -219,6 +224,7 @@ const subscriptionNotice = (subscription: SubscriptionLike | undefined): string 
 
 export type { Plan, PricingRow, SeatUsage };
 export {
+    billedPlan,
     currentPlan,
     currentSubscription,
     formatMoney,
