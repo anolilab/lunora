@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.502](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.501...@lunora/codegen@1.0.0-alpha.502) (2026-12-22)
+
+- fix(codegen): read a map spread again after another spread (#2133)
+
 ## @lunora/codegen [1.0.0-alpha.501](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.500...@lunora/codegen@1.0.0-alpha.501) (2026-12-22)
 
 - fix(codegen): stop dropping declarations and settings without a word (#2106)
