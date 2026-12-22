@@ -100,6 +100,42 @@ describe("hyperdrive global — Postgres (pglite) integration", () => {
         await harness.close();
     });
 
+    it("starts an isolate that loses every create to another one", async () => {
+        expect.assertions(2);
+
+        const indexes = Array.from({ length: 8 }, (_, index) => `by_${String(index)}`);
+        const todos = todosSchema.tables["todos"] as SchemaLike["tables"][string];
+        const schema: SchemaLike = {
+            tables: {
+                todos: {
+                    ...todos,
+                    indexes: indexes.map((name) => {
+                        return { fields: ["seq"], name };
+                    }),
+                },
+            },
+        };
+        const lost = new Set<string>();
+        // The other isolate commits the object between this one's `IF NOT EXISTS` check and its own insert into the catalog.
+        const outrun: SqlExec = {
+            ...harness.exec,
+            run: async (statement, parameters) => {
+                const result = await harness.exec.run(statement, parameters);
+
+                if (/^CREATE (?:UNIQUE )?INDEX/u.test(statement) && !lost.has(statement)) {
+                    lost.add(statement);
+
+                    throw Object.assign(new Error('duplicate key value violates unique constraint "pg_class_relname_nsp_index"'), { code: "23505" });
+                }
+
+                return result;
+            },
+        };
+
+        await expect(runSqlGlobalTableMigrations(outrun, schema, postgresDialect)).resolves.toBeUndefined();
+        expect(lost.size).toBeGreaterThanOrEqual(indexes.length);
+    });
+
     describe("patchIf — one conditional UPDATE", () => {
         it("applies only while the stored row matches, and reports the row either way", async () => {
             expect.assertions(3);

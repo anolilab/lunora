@@ -516,16 +516,26 @@ const isOneIndexName = async (exec: SqlCtxExec, dialect: SqlDialect, table: stri
 /** A unique violation on one of the catalog's own indexes, as Postgres quotes the constraint in the message. */
 const POSTGRES_CATALOG_INDEX_RE = /"pg_\w+_index"/u;
 
-/** How many times a provisioning pass that lost a catalog race is run in all. */
+/** How many times a provisioning pass that lost a catalog race is run in all, not counting {@link isLostCreate}. */
 const CATALOG_RACE_ATTEMPTS = 5;
 
 /**
- * Whether a statement failed only because another session changed the catalog under it. Postgres checks `IF NOT EXISTS`
- * before it takes the name, so two sessions creating one table or index both pass the check and the slower one fails on
- * a unique index of the catalog itself (`pg_type`, `pg_class`), or finds the name taken or the renamed table gone.
+ * Whether Postgres refused a create on a unique index of the catalog itself (`pg_type`, `pg_class`), never on a table's
+ * rows. It checks `IF NOT EXISTS` before it takes the name, so two sessions creating one table or index both pass the
+ * check and the slower one fails here. The next lap finds the object there.
+ */
+const isLostCreate = (dialect: SqlDialect, error: unknown): boolean => {
+    const { code, message } = error as { code?: unknown; message?: unknown };
+
+    return dialect.name === "postgres" && code === "23505" && typeof message === "string" && POSTGRES_CATALOG_INDEX_RE.test(message);
+};
+
+/**
+ * Whether a statement failed only because another session changed the catalog under it, other than by {@link isLostCreate}:
+ * the slower session finds the name taken or the renamed table gone.
  */
 const isCatalogRace = (dialect: SqlDialect, error: unknown): boolean => {
-    const { code, errno, message } = error as { code?: unknown; errno?: unknown; message?: unknown };
+    const { code, errno } = error as { code?: unknown; errno?: unknown };
 
     if (dialect.name === "mysql") {
         // ER_NO_SUCH_TABLE: the table was renamed or dropped between the probe and the statement.
@@ -536,25 +546,33 @@ const isCatalogRace = (dialect: SqlDialect, error: unknown): boolean => {
         return false;
     }
 
-    // 42P07 duplicate_table (indexes too), 42710 duplicate_object (the table's row type), 42P01 undefined_table; 23505 only on
-    // the catalog's own indexes, never on a table's rows.
-    return (
-        code === "42P07" || code === "42710" || code === "42P01" || (code === "23505" && typeof message === "string" && POSTGRES_CATALOG_INDEX_RE.test(message))
-    );
+    // 42P07 duplicate_table (indexes too), 42710 duplicate_object (the table's row type), 42P01 undefined_table.
+    return code === "42P07" || code === "42710" || code === "42P01";
 };
 
-/** Run an idempotent provisioning pass, again when another isolate provisioning the same database made it fail. */
+/**
+ * Run an idempotent provisioning pass, again when another isolate provisioning the same database made it fail. A lost
+ * create does not count toward the limit: isolates in step can lose one per table and index, and each brings the pass further.
+ */
 const retryCatalogRace = async (dialect: SqlDialect, pass: () => Promise<void>): Promise<void> => {
-    for (let attempt = 1; ; attempt += 1) {
+    let attempt = 1;
+
+    for (;;) {
         try {
             // eslint-disable-next-line no-await-in-loop -- each lap runs only because the previous one failed.
             await pass();
 
             return;
         } catch (error) {
+            if (isLostCreate(dialect, error)) {
+                continue;
+            }
+
             if (attempt >= CATALOG_RACE_ATTEMPTS || !isCatalogRace(dialect, error)) {
                 throw error;
             }
+
+            attempt += 1;
         }
     }
 };
