@@ -19,6 +19,9 @@ import { cn } from "../../lib/utils";
 const HEALTH_PATH = "/_lunora/health";
 const HEALTH_READY_PATH = "/_lunora/health/ready";
 
+/** How often an open page probes again, so an outage shows without a reload. */
+const PROBE_INTERVAL_MS = 30_000;
+
 /** Which of the two endpoints a probe targets. */
 type ProbeKind = "live" | "ready";
 
@@ -157,6 +160,9 @@ export const DeploymentHealthPanel = ({ probe }: DeploymentHealthPanelProps): Re
             return { live: liveResult, ready: readyResult };
         },
         queryKey: ["deployment-health", client.clientIdentifier()],
+        refetchInterval: PROBE_INTERVAL_MS,
+        // The app's QueryClient defaults to an infinite staleTime, which would answer a revisit with the old verdict.
+        staleTime: 0,
     });
 
     const live = data?.live ?? null;
