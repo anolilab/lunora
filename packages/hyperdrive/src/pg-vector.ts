@@ -594,10 +594,14 @@ const createPgVectorIndex = (options: PgVectorIndexOptions): VectorizeIndexLike 
 
                 if (topK <= HNSW_MAX_EF_SEARCH && client.transaction !== undefined) {
                     try {
-                        // `SET LOCAL` ends with the transaction, so a pooled connection does not keep
-                        // the setting. `SET` takes no bind parameters; `topK` is a validated integer.
+                        // `true` makes the setting end with the transaction, so a pooled connection does not
+                        // keep it. A higher value set on the role or database stays: lowering it costs recall.
+                        // The setting reads as NULL, or '' once reset, until the session has loaded pgvector.
                         return await client.transaction(async (tx) => {
-                            await tx.query(`SET LOCAL hnsw.ef_search = ${String(topK)}`);
+                            await tx.query(
+                                "SELECT set_config('hnsw.ef_search', greatest(nullif(current_setting('hnsw.ef_search', true), '')::int, $1::int)::text, true)",
+                                [topK],
+                            );
 
                             return tx.query<Row>(annStatement, parameters);
                         });

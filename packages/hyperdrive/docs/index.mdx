@@ -731,8 +731,8 @@ pgvector's own answer to this, but it needs a transaction to reach the query's
 session, and not every client has one.)
 
 An unfiltered query with `topK` above 40 (pgvector's default `hnsw.ef_search`,
-which caps how many rows an index scan returns) raises that setting with
-`SET LOCAL` inside a transaction. A client without transactions
+which caps how many rows an index scan returns) raises that setting to `topK`
+for its own transaction; a higher value you configured stays. A client without transactions
 (`fromNodePg`), and any `topK` above 1000, compares every row instead, which gets
 slower as the table grows.
 

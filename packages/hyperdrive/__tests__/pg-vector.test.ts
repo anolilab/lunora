@@ -215,7 +215,7 @@ describe("createPgVectorIndex", () => {
         await store.query([1, 0, 0], { topK });
 
         expect(statements).toHaveLength(2);
-        expect(statements[0]).toBe(`tx: SET LOCAL hnsw.ef_search = ${String(topK)}`);
+        expect(statements[0]).toMatch(/^tx: SELECT set_config\('hnsw\.ef_search', /);
         expect(statements[1]?.slice("tx: ".length)).toMatch(ANN);
     });
 
@@ -256,6 +256,33 @@ describe("createPgVectorIndex", () => {
         expect(transactional.matches).toHaveLength(100);
         expect(exact.matches).toHaveLength(100);
         await expect(harness.query("SHOW hnsw.ef_search")).resolves.toStrictEqual([{ "hnsw.ef_search": "40" }]);
+    });
+
+    it.each([
+        ["raises a lower ef_search to topK", 40, "100"],
+        ["keeps a higher ef_search than topK", 200, "200"],
+    ])("%s", async (_label, configured, expected) => {
+        expect.assertions(1);
+
+        const seen: unknown[] = [];
+        const client: RowClient = {
+            ...harness.client,
+            transaction: async (work) =>
+                await (harness.client.transaction as NonNullable<RowClient["transaction"]>)(async (tx) => {
+                    const result = await work(tx);
+
+                    seen.push(...(await tx.query("SHOW hnsw.ef_search")));
+
+                    return result;
+                }),
+        };
+        const store = index({ client });
+
+        await store.upsert([{ id: "a", values: [1, 0, 0] }]);
+        await harness.query(`SET hnsw.ef_search = ${String(configured)}`);
+        await store.query([1, 0, 0], { topK: 100 });
+
+        expect(seen).toStrictEqual([{ "hnsw.ef_search": expected }]);
     });
 
     it("filters on metadata equality", async () => {
