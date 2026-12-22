@@ -37,10 +37,13 @@ interface SyntheticValidator {
     kind: string;
 }
 
+/** A bigint literal's source text: an optional sign, then decimal, hex, octal or binary digits, with or without separators. */
+const BIGINT_LITERAL = /^(-?)(\d\w*)n$/u;
+
 /**
  * Parse a `v.literal(...)` value from the IR's verbatim source text. Handles
- * JSON-native literals (numbers, booleans, double-quoted strings) and
- * single-quoted string literals; anything else (template/computed literals)
+ * JSON-native literals (numbers, booleans, double-quoted strings), bigint
+ * literals and single-quoted string literals; anything else (template/computed literals)
  * falls through to the trimmed source text. Literals only feed `copycat.oneOf`
  * over union members, so an imperfect parse still yields a deterministic value.
  */
@@ -49,6 +52,14 @@ const parseLiteral = (text: string): unknown => {
         return JSON.parse(text);
     } catch {
         const trimmed = text.trim();
+        const [, sign, digits] = BIGINT_LITERAL.exec(trimmed) ?? [];
+
+        if (digits !== undefined) {
+            // The sign is applied afterwards because `BigInt("-0x1f")` throws.
+            const magnitude = BigInt(digits.replaceAll("_", ""));
+
+            return sign === "-" ? -magnitude : magnitude;
+        }
 
         // A single-quoted string literal (`'admin'`) isn't valid JSON; strip the quotes.
         if (trimmed.length >= 2 && (trimmed.startsWith("'") || trimmed.startsWith('"')) && trimmed.at(-1) === trimmed[0]) {
