@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.503](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.502...@lunora/codegen@1.0.0-alpha.503) (2026-12-22)
+
+- security: escape emitted literals, hide studio endpoint errors, escape README cells (#2139)
+
 ## @lunora/codegen [1.0.0-alpha.502](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.501...@lunora/codegen@1.0.0-alpha.502) (2026-12-22)
 
 - fix(codegen): read a map spread again after another spread (#2133)

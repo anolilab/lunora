@@ -1,3 +1,7 @@
+## @lunora/config [1.0.0-alpha.510](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.509...@lunora/config@1.0.0-alpha.510) (2026-12-22)
+
+- security: escape emitted literals, hide studio endpoint errors, escape README cells (#2139)
+
 ## @lunora/config [1.0.0-alpha.509](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.508...@lunora/config@1.0.0-alpha.509) (2026-12-22)
 
 - fix(config): write wrangler configs that deploy and read the whole schema (#2108)
