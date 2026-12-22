@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { RunShardExportArgs, RunShardImportArgs, ShardDOState } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
 import createSqliteExec from "./_helpers/node-sqlite";
+import runBehindOpenTransaction from "./_helpers/open-transaction";
 
 const ADMIN_TOKEN = "s3cret-admin";
 
@@ -510,6 +511,40 @@ describe("shardDO admin export/import dispatch", () => {
             replaceTables: ["users"],
             session: "s1",
         });
+    });
+
+    it("queues a commit behind a mutation that is mid-transaction instead of failing the import", async () => {
+        expect.assertions(1);
+
+        let gate: Promise<unknown> = Promise.resolve();
+        const shard = new ExportShardImpl(
+            {
+                ...state,
+                blockConcurrencyWhile: async <T>(task: () => Promise<T>): Promise<T> => {
+                    const run = gate.then(task);
+
+                    gate = run.catch(() => undefined);
+
+                    return run;
+                },
+            },
+            { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN },
+        );
+
+        await shard.fetch(
+            adminRequest(ADMIN_FUNCTIONS.importStage, {
+                generation: "g1",
+                rows: [{ doc: { _id: "u3", email: "c@c.com", name: "Cy" }, line: 1, table: "users" }],
+                session: "s1",
+                tables: ["users"],
+            }),
+        );
+
+        const committed = await runBehindOpenTransaction(shard, async () =>
+            shard.fetch(adminRequest(ADMIN_FUNCTIONS.importCommit, { generation: "g1", session: "s1", staged: true, tables: ["users"] })),
+        );
+
+        await expect(committed.json()).resolves.toMatchObject({ result: { committed: true, inserted: { users: 1 } } });
     });
 
     it("refuses to commit a session it should hold but does not (expired or aborted)", async () => {

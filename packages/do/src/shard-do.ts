@@ -5132,19 +5132,22 @@ abstract class ShardDO {
         const finished = waitForAfterCommit(outcome.then(() => undefined));
 
         try {
-            await this.runInTransaction(async () => {
-                const value = read();
+            await this.runInTransaction(
+                async () => {
+                    const value = read();
 
-                // Inside the transaction this only queues the work; it runs once the
-                // transaction commits, as this transaction's link on the chain.
-                await this.deferAfterCommit(async () => {
-                    try {
-                        settle({ ok: true, value: await work(value) });
-                    } catch (error) {
-                        settle({ error, ok: false });
-                    }
-                });
-            });
+                    // Inside the transaction this only queues the work; it runs once the
+                    // transaction commits, as this transaction's link on the chain.
+                    await this.deferAfterCommit(async () => {
+                        try {
+                            settle({ ok: true, value: await work(value) });
+                        } catch (error) {
+                            settle({ error, ok: false });
+                        }
+                    });
+                },
+                { independent: true },
+            );
         } catch (error) {
             // Rolled back: the work was dropped with the queue, so nothing else settles it.
             settle({ error, ok: false });
@@ -11999,7 +12002,8 @@ abstract class ShardDO {
                 recordAudit: (op, fields) => {
                     this.recordAudit(args, op, fields);
                 },
-                runInTransaction: async (handler) => this.runInTransaction(handler),
+                // An admin request is no part of a dispatch's call chain, so it queues behind a mutation that is mid-transaction.
+                runInTransaction: async (handler) => this.runInTransaction(handler, { independent: true }),
                 runShardImport: async (importArgs) => this.runShardImport(importArgs),
                 sql: this.shardHost.sql,
             },
@@ -12642,37 +12646,40 @@ abstract class ShardDO {
         let outcome: { conflict: RemoteWriteConflict } | { replayed: unknown } | undefined;
 
         try {
-            outcome = await this.runInTransaction(async () => {
-                // Before validation: the first run's own commit changed its tables, so a retry would conflict, pull past
-                // it, and commit a second time.
-                if (set.replay !== undefined && replayIdentity !== undefined) {
-                    migrateIdempotency(sql);
+            outcome = await this.runInTransaction(
+                async () => {
+                    // Before validation: the first run's own commit changed its tables, so a retry would conflict, pull past
+                    // it, and commit a second time.
+                    if (set.replay !== undefined && replayIdentity !== undefined) {
+                        migrateIdempotency(sql);
 
-                    const previous = readIdempotent(sql, replayIdentity, set.replay.mutationId);
+                        const previous = readIdempotent(sql, replayIdentity, set.replay.mutationId);
 
-                    if (previous !== undefined) {
-                        return { replayed: decodeWire(JSON.parse(previous.resultJson)) };
+                        if (previous !== undefined) {
+                            return { replayed: decodeWire(JSON.parse(previous.resultJson)) };
+                        }
                     }
-                }
 
-                const conflict = validateRemoteWriteSet(owner, set);
+                    const conflict = validateRemoteWriteSet(owner, set);
 
-                if (conflict !== undefined) {
-                    return { conflict };
-                }
+                    if (conflict !== undefined) {
+                        return { conflict };
+                    }
 
-                await replayRemoteWrites(this.adminWriter(undefined, auth), set.writes);
+                    await replayRemoteWrites(this.adminWriter(undefined, auth), set.writes);
 
-                if (set.replay !== undefined && replayIdentity !== undefined) {
-                    const now = Date.now();
+                    if (set.replay !== undefined && replayIdentity !== undefined) {
+                        const now = Date.now();
 
-                    writeIdempotent(sql, replayIdentity, set.replay.mutationId, JSON.stringify(encodeWire(set.replay.result)), now);
-                    // A shard that only ever takes remote-dev commits runs no keyed dispatch, the other caller of the sweep.
-                    this.trimIdempotencyThrottled(now);
-                }
+                        writeIdempotent(sql, replayIdentity, set.replay.mutationId, JSON.stringify(encodeWire(set.replay.result)), now);
+                        // A shard that only ever takes remote-dev commits runs no keyed dispatch, the other caller of the sweep.
+                        this.trimIdempotencyThrottled(now);
+                    }
 
-                return undefined;
-            });
+                    return undefined;
+                },
+                { independent: true },
+            );
         } catch (error) {
             // A replay the deployed writer refused (a validator, a unique index) rolled back; the attempt is still audited.
             audit("remoteDevWriteFailed", { error: error instanceof LunoraError ? error.code : "RPC_FAILED" });
@@ -12728,11 +12735,14 @@ abstract class ShardDO {
     private async storedRemoteWrite(replay: { mutationId: string; namespace: string }): Promise<{ resultJson: string } | undefined> {
         const sql = this.sql as SqlExec;
 
-        return this.runInTransaction(() => {
-            migrateIdempotency(sql);
+        return this.runInTransaction(
+            () => {
+                migrateIdempotency(sql);
 
-            return readIdempotent(sql, `remote-dev:${replay.namespace}`, replay.mutationId);
-        });
+                return readIdempotent(sql, `remote-dev:${replay.namespace}`, replay.mutationId);
+            },
+            { independent: true },
+        );
     }
 
     private answerStoredRemoteWrite(args: Record<string, unknown>, replay: { mutationId: string }, previous: { resultJson: string }): Response {
