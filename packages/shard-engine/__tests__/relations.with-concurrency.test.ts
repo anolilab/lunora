@@ -101,23 +101,23 @@ describe("with: relations load concurrently", () => {
         expect(Object.keys(parents[0] ?? {})).toStrictEqual(["_id", "authorId", "editorId", "author", "editor"]);
     });
 
-    it("rejects with the refusal and leaves the other relation's failed read handled", async () => {
-        expect.assertions(1);
+    it.each<[string, ResolveWithOptions["with"]]>([
+        ["a relation", { author: true, nope: true }],
+        ["a counted relation", { author: true, _count: { nope: true } }],
+        ["a counted relation after a known one", { _count: { author: true, nope: true } }],
+    ])("refuses an unknown name among %s before any read starts", async (_label, withInput) => {
+        expect.assertions(4);
 
-        // Were the unknown relation refused synchronously mid-`map`, this rejection would surface as unhandled.
-        const fetcher = vi.fn<Fetcher>(async () => {
-            throw new Error("backend unavailable");
-        });
+        const fetcher = vi.fn<Fetcher>(async () => page([]));
+        const groupedCounter = vi.fn<ResolveWithOptions["groupedCounter"]>(async () => new Map());
+        const parents: Record<string, unknown>[] = [{ _id: "m1", authorId: "u1" }];
 
-        await expect(
-            resolveWith({
-                fetcher,
-                groupedCounter: vi.fn<ResolveWithOptions["groupedCounter"]>(),
-                parents: [{ _id: "m1", authorId: "u1" }],
-                schema,
-                tableName: "messages",
-                with: { author: true, nope: true },
-            }),
-        ).rejects.toThrow(/unknown relation "nope"/u);
+        await expect(resolveWith({ fetcher, groupedCounter, parents, schema, tableName: "messages", with: withInput })).rejects.toThrow(
+            /unknown relation "nope"/u,
+        );
+
+        expect(fetcher).not.toHaveBeenCalled();
+        expect(groupedCounter).not.toHaveBeenCalled();
+        expect(Object.keys(parents[0] ?? {})).toStrictEqual(["_id", "authorId"]);
     });
 });

@@ -561,10 +561,8 @@ const resolveWith = async (options: ResolveWithOptions): Promise<void> => {
         }
     };
 
-    const resolveCounts = async (countInput: Record<string, true>): Promise<void> => {
-        for (const name of Object.keys(countInput)) {
-            const relation = requireRelation(name);
-
+    const resolveCounts = async (counted: ReadonlyArray<readonly [string, RelationDefinitionLike]>): Promise<void> => {
+        for (const [name, relation] of counted) {
             if (relation.through !== undefined) {
                 // eslint-disable-next-line no-await-in-loop -- one two-hop count per relation
                 await countThrough(name, relation);
@@ -611,6 +609,25 @@ const resolveWith = async (options: ResolveWithOptions): Promise<void> => {
         (entry): entry is [string, NestedWith | Record<string, true> | true] => entry[1] !== undefined && entry[1] !== false,
     );
 
+    // Every name is looked up before anything is reserved or read, so an unknown relation refuses with no read in
+    // flight and no row touched. This covers one level: a nested `with` is checked by the `fetcher` call that loads it.
+    const loads = requested.map(([name, value]): (() => Promise<void>) => {
+        if (name === "_count") {
+            const counted = Object.keys(value as Record<string, true>).map((countName) => [countName, requireRelation(countName)] as const);
+
+            return async () => resolveCounts(counted);
+        }
+
+        const relation = requireRelation(name);
+        const nested: NestedWith = value === true ? {} : value;
+
+        if (relation.through !== undefined) {
+            return async () => loadThrough(name, relation, nested);
+        }
+
+        return relation.kind === "one" ? async () => loadOne(name, relation, nested) : async () => loadMany(name, relation, nested);
+    });
+
     // Each load assigns its key when its read settles, which is not the order `with` names them in. Reserving the keys
     // first keeps every row's key order, and so its wire encoding, the same from run to run: a live query compares
     // that encoding to skip pushing an unchanged result. An `undefined` left unassigned is dropped by the encoder.
@@ -625,26 +642,8 @@ const resolveWith = async (options: ResolveWithOptions): Promise<void> => {
     // Concurrent: the relations are independent reads that each write their own key on the parents, so a relation on
     // another backend (a `.global()` table over D1) costs one round trip for the whole `with`, not one per relation.
     // The fan-out budget is shared and only tightens the bound on subrequests; both its branches return the same rows,
-    // so which relation draws on it first does not change the result. Each task is an `async` closure so a synchronous
-    // refusal (an unknown relation) rejects the `Promise.all` instead of leaving started loads unobserved.
-    await Promise.all(
-        requested.map(async ([name, value]) => {
-            if (name === "_count") {
-                await resolveCounts(value as Record<string, true>);
-
-                return;
-            }
-
-            const relation = requireRelation(name);
-            const nested: NestedWith = value === true ? {} : value;
-
-            if (relation.through === undefined) {
-                await (relation.kind === "one" ? loadOne(name, relation, nested) : loadMany(name, relation, nested));
-            } else {
-                await loadThrough(name, relation, nested);
-            }
-        }),
-    );
+    // so which relation draws on it first does not change the result.
+    await Promise.all(loads.map(async (load) => load()));
 };
 
 /**
