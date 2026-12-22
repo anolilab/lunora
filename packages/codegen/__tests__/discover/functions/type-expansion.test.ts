@@ -214,6 +214,34 @@ describe("expandUnreachableType", () => {
         expect(typeErrorsIn(`declare const probe: ${String(record)};`)).toStrictEqual([]);
     });
 
+    it("keeps `Required`'s removed optionality when expanding a mapped alias", () => {
+        expect.assertions(1);
+
+        expect(expand(`interface Post { id?: string; body: string }\ndeclare const subject: Required<Post>;`)).toBe("{ id: string; body: string }");
+    });
+
+    it("keeps the global name of a mapped type whose keys are not literals, rather than writing `{}`", () => {
+        expect.assertions(2);
+
+        expect(expand(`interface Post { id: string }\ndeclare const subject: Record<\`k\${string}\`, Post>;`)).toBe(`Record<\`k\${string}\`, { id: string }>`);
+        expect(expand(`interface Post { id: string }\ndeclare const subject: Record<symbol, Post>;`)).toBe("Record<symbol, { id: string }>");
+    });
+
+    it("declines a generic declared inside a global namespace or an ambient module, whose bare name does not resolve", () => {
+        expect.assertions(2);
+
+        expect(
+            expand(`interface Post { id: string }\ndeclare const subject: App.Paged<Post>;`, {
+                "/app/globals.d.ts": `declare namespace App { interface Paged<T> { [key: string]: T } }`,
+            }),
+        ).toBeUndefined();
+        expect(
+            expand(`interface Post { id: string }\ndeclare const subject: import("virtual:thing").Page<Post>;`, {
+                "/app/ambient.d.ts": `declare module "virtual:thing" { interface Page<T> { [key: string]: T } }`,
+            }),
+        ).toBeUndefined();
+    });
+
     it("qualifies a type the handler imports, keeping the alias rather than flattening it", () => {
         expect.assertions(1);
 
@@ -617,6 +645,13 @@ describe("containsUnencodableMember", () => {
         expect.assertions(1);
 
         expect(unencodable(`interface WithFn { go: () => void; id: string }\ndeclare const subject: WithFn;`)).toBe(true);
+    });
+
+    it("walks a mapped type over a user type, though `lib` declares the mapping", () => {
+        expect.assertions(2);
+
+        expect(unencodable(`class Money { amount = 1; format(): string { return ""; } }\ndeclare const subject: Omit<Money, "amount">;`)).toBe(true);
+        expect(unencodable(`interface Post { id: string; run: () => void }\ndeclare const subject: Pick<Post, "run">;`)).toBe(true);
     });
 
     it("is false for an index signature — a Record-shaped return encodes fine", () => {
