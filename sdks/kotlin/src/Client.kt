@@ -1874,6 +1874,11 @@ class Client(
             "data", "delta" -> {
                 // The frame type decides, as in every port: a delta whose payload is null is still a delta.
                 val isDelta = kind == "delta"
+
+                // The older of two seeds of one subscription (a re-sent subscribe) can land last; applied, it
+                // rolls the value and the resume cursor back. It answers nothing, so a pending retry stays armed.
+                if (!isDelta && synchronized(lock) { subscriptions[id]?.let { isStaleSeed(it, frame) } == true }) return kind
+
                 val payload = frame["data"] ?: frame["delta"]
                 val value = try {
                     Wire.decode(payload)
@@ -2181,6 +2186,15 @@ class Client(
             shape.epoch = null
             shape.onRows
         }
+    }
+
+    /** Cursors compare only within one epoch, and only against a value the subscription holds. */
+    private fun isStaleSeed(entry: Subscription, frame: Map<*, *>): Boolean {
+        val cursor = (frame["cursor"] as? Number)?.toDouble()?.takeIf { it == Math.rint(it) && !it.isInfinite() } ?: return false
+        val held = entry.cursor as? Double ?: return false
+        val epoch = frame["epoch"] as? String ?: return false
+
+        return entry.state.hasBase && epoch == entry.epoch && cursor < held
     }
 
     /**

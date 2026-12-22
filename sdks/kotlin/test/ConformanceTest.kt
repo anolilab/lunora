@@ -1950,6 +1950,153 @@ private fun refusedPayloadStaysOnItsOwnSubscription() {
     check(second.size == 1, "and a later good frame on another subscription still delivers")
 }
 
+/** The three frames a `generatedPoke` step stands for. */
+private fun expandGeneratedPoke(poke: Map<*, *>): List<Any?> {
+    val rowsPatch = mutableListOf<Any?>()
+
+    for (entry in poke["ops"] as List<*>) {
+        val ops = entry as Map<*, *>
+        val step = (ops["step"] as Number?)?.toInt() ?: 1
+
+        for (index in (ops["from"] as Number).toInt()..(ops["to"] as Number).toInt() step step) {
+            val key = "m$index"
+            val patch = linkedMapOf<String, Any?>("key" to key, "op" to ops["op"], "table" to "messages")
+
+            if (ops["op"] != "delete") {
+                val value = linkedMapOf<String, Any?>("_id" to key, "n" to index.toDouble())
+
+                if (ops.containsKey("text")) value["text"] = ops["text"]
+
+                patch["value"] = value
+            }
+
+            rowsPatch.add(patch)
+        }
+    }
+
+    val start = linkedMapOf<String, Any?>("type" to "pokeStart", "pokeId" to poke["pokeId"])
+    val part = linkedMapOf<String, Any?>(
+        "type" to "pokePart",
+        "pokeId" to poke["pokeId"],
+        "shapeId" to poke["shapeId"],
+        "rowsPatch" to rowsPatch,
+    )
+    val end = linkedMapOf<String, Any?>("type" to "pokeEnd", "pokeId" to poke["pokeId"])
+
+    if (poke.containsKey("epoch")) {
+        start["epoch"] = poke["epoch"]
+        end["epoch"] = poke["epoch"]
+    }
+
+    if (poke["reset"] == true) part["reset"] = true
+
+    if (poke.containsKey("checkpoint")) end["checkpoint"] = poke["checkpoint"]
+
+    return listOf(start, part, end)
+}
+
+private fun replayEvent(id: String?, key: String, payload: Any?): Map<String, Any?> = linkedMapOf("id" to id, key to payload)
+
+private fun replayRowId(row: WireValue): String {
+    val field = (row as WireValue.Obj).fields.first { it.first == "_id" }
+
+    return (field.second as WireValue.Text).value
+}
+
+private fun lastSentId(sent: List<Map<String, Any?>>, type: String): String =
+    checkNotNull(sent.lastOrNull { it["type"] == type }) { "no $type frame was sent" }["id"] as String
+
+/** Drives one `frame-replay.json` case through a fresh client and returns what it did. */
+private fun replayCase(replay: Map<*, *>, testCase: Map<*, *>): Map<String, Any?> {
+    val frameTypes = replay["subscriptionFrameTypes"] as List<*>
+    val sent = mutableListOf<Map<String, Any?>>()
+    val events = mutableListOf<Any?>()
+    val handles = mutableMapOf<String, () -> Unit>()
+    val byId = testCase["compareRowsBy"] == "_id"
+    val client = Client("https://app.example", clientId = "client-test")
+
+    client.attachSocket { sent.add(it) }
+
+    for (entry in testCase["steps"] as List<*>) {
+        val step = entry as Map<*, *>
+        var id: String? = null
+
+        when {
+            step.containsKey("subscribe") -> {
+                val spec = step["subscribe"] as Map<*, *>
+                val handle = client.subscribe(
+                    spec["functionPath"] as String,
+                    Wire.decode(spec["args"]),
+                    { events.add(replayEvent(id, "value", Wire.encode(it))) },
+                    { events.add(replayEvent(id, "error", it.code)) },
+                )
+
+                id = lastSentId(sent, "subscribe")
+                handles[id] = handle
+            }
+            step.containsKey("subscribeShape") -> {
+                val spec = step["subscribeShape"] as Map<*, *>
+                val handle = client.subscribeShape(
+                    spec["name"] as String,
+                    Wire.decode(spec["args"]),
+                    { rows ->
+                        val shown: Any? = if (byId) {
+                            rows.map { row -> replayRowId(row) }
+                        } else {
+                            Wire.encode(WireValue.Arr(rows))
+                        }
+
+                        events.add(replayEvent(id, "rows", shown))
+                    },
+                    { events.add(replayEvent(id, "error", it.code)) },
+                )
+
+                id = lastSentId(sent, "shape_subscribe")
+                handles[id] = handle
+            }
+            step.containsKey("unsubscribe") -> checkNotNull(handles[step["unsubscribe"] as String]).invoke()
+            step.containsKey("unsubscribeShape") -> checkNotNull(handles[step["unsubscribeShape"] as String]).invoke()
+            step.containsKey("frame") -> client.handleFrame(Json.write(step["frame"]))
+            step.containsKey("generatedPoke") ->
+                for (frame in expandGeneratedPoke(step["generatedPoke"] as Map<*, *>)) client.handleFrame(Json.write(frame))
+            step.containsKey("elapse") ->
+                client.retryDueSubscriptions(System.nanoTime() + ((step["elapse"] as Number).toDouble() * 1_000_000L).toLong())
+            step["reconnect"] == true -> {
+                client.detachSocket()
+                client.attachSocket { sent.add(it) }
+                client.resendSubscriptions()
+            }
+            else -> throw AssertionError("unknown replay step $step")
+        }
+    }
+
+    client.close()
+
+    return linkedMapOf("events" to events, "sent" to sent.filter { frameTypes.contains(it["type"]) })
+}
+
+/**
+ * Replays every case of `frame-replay.json` and compares the callbacks and subscription frames with
+ * what the reference client did, so an ordering or dedupe rule a hand-written case does not name
+ * cannot drift.
+ */
+private fun frameReplayMatchesReference() {
+    covers("frame_replay_matches_reference")
+
+    val replay = fixture("frame-replay.json")
+    val cases = replay["cases"] as List<*>
+
+    check(cases.isNotEmpty(), "frame-replay.json must carry cases")
+
+    for (entry in cases) {
+        val testCase = entry as Map<*, *>
+        val observed = canonical(replayCase(replay, testCase))
+        val expected = canonical(testCase["expect"])
+
+        check(observed == expected, "frame replay diverges from the reference in case ${testCase["name"]}\n observed: $observed\n expected: $expected")
+    }
+}
+
 private fun pokeSequenceMaterialisesRows() {
     covers("poke_sequence_materialises_rows")
 
@@ -2553,6 +2700,7 @@ fun main() {
     pendingPokeBuffersAreBounded()
     concurrentSubscribeAndHandleFrame()
     shapePokeWithUndecodableRowIsRefusedWhole()
+    frameReplayMatchesReference()
     malformedFramesAreIgnoredWithoutRaising()
     rpcUnreadableSuccessBodyRaisesSdkError()
     subscriptionStreamEndsOnClose()

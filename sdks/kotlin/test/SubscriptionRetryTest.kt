@@ -28,6 +28,8 @@ private fun hintedRetryClient(retry: Map<*, *>, sent: MutableList<Map<String, An
 }
 
 private fun hintSchedulesOneColdResubscribeAtTheHint(retry: Map<*, *>) {
+    covers("subscription_retry_hint_resubscribes_once")
+
     val sent = mutableListOf<Map<String, Any?>>()
     val client = openRetrySubscribed(retry, sent, mutableListOf())
 
