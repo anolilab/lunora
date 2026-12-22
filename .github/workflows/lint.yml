@@ -645,6 +645,45 @@
             - "name": "Check the PR-title gate matches commitlint's types"
               "run": "node scripts/check-pr-title-types.js"
 
+            - "name": "Check commitlint rejects a session-link trailer"
+              "run": "node --test --test-reporter=spec scripts/commitlint-session-trailer.test.mjs"
+
+    # The squash merge here writes every branch commit's message into the body of the
+    # commit that lands (the repo's squash message is the commit list), and the
+    # `commit-msg` hook that rejects a `Claude-Session:` trailer does not run
+    # server-side, or for a commit made with hooks off. This reads the PR's commits
+    # from the API, with no checkout, and fails before such a trailer reaches a
+    # protected branch. No path filter: the trailer can arrive with any change. The
+    # merge group is skipped, as its commits were checked on the PR.
+    "commit-trailers":
+        "name": "Lint (commit trailers)"
+        "if": "github.event_name == 'pull_request'"
+        "runs-on": "ubuntu-latest"
+        "timeout-minutes": 5
+        "permissions":
+            "pull-requests": "read" # to list the PR's commits
+        "steps":
+            - "name": "Harden Runner"
+              "uses": "step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c" # v2.24.1
+              "with":
+                  "egress-policy": "audit"
+
+            - "name": "Reject a session-link trailer in the PR's commits"
+              "env":
+                  "GH_TOKEN": "${{ github.token }}"
+                  "PR_NUMBER": "${{ github.event.pull_request.number }}"
+              # Line-wise `startswith`, not a regex: `gh --jq` is gojq, whose `^` anchors
+              # the whole string unless a flag says otherwise.
+              "run": |
+                  set -euo pipefail
+                  hits="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/commits" \
+                      --jq '.[] | select(.commit.message | split("\n") | map(ascii_downcase | startswith("claude-session:")) | any) | .sha[0:10] + " " + (.commit.message | split("\n")[0])')"
+                  if [ -n "$hits" ]; then
+                      echo "::error::These commits carry a Claude-Session trailer, which the squash merge would publish. Reword them without it and force-push."
+                      printf '%s\n' "$hits"
+                      exit 1
+                  fi
+
     # Regenerate every committed generator output and fail if the tree moved —
     # `apps/docs/src/data/packages.ts` went stale exactly this way, rewritten on every
     # build with nothing ever comparing. The diff is whole-tree, not scoped to today's
@@ -707,6 +746,7 @@
                 "lint-workflows",
                 "dependency-manifests",
                 "generated-files",
+                "commit-trailers",
             ]
         "if": "always()"
         "runs-on": "ubuntu-latest"
