@@ -1746,6 +1746,8 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
                 // eslint-disable-next-line no-await-in-loop -- chunked by design: one policy-visible page at a time
                 const resolved = await route(tableName).findMany(tableName, {
                     baseWhere,
+                    // A hard erase has to reach rows soft-deleted earlier, or it reports success with them still stored.
+                    ...(options?.hard === true ? { includeDeleted: true } : {}),
                     limit: chunkSize,
                     relationBaseWhere: relationReadFilter,
                 });
