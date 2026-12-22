@@ -3,7 +3,7 @@ import { defineSchema, defineTable } from "@lunora/server";
 import { v } from "@lunora/values";
 import { describe, expect, it } from "vitest";
 
-import type { AdvisorQueryRead, AdvisorSchema, AdvisorTable } from "../src";
+import type { AdvisorFindRead, AdvisorQueryRead, AdvisorSchema, AdvisorTable } from "../src";
 import {
     duplicateIndex,
     emptyIndex,
@@ -51,19 +51,20 @@ describe("duplicate_index", () => {
         expect.assertions(1);
 
         // `by_status` returns one status by creation time, `by_status_upvotes` by votes: not interchangeable.
-        expect(duplicateIndex.run({ queries: [throughIndex("by_status", "take")], schema: prefixSchema() })).toHaveLength(0);
+        expect(duplicateIndex.run({ findReads: [], queries: [throughIndex("by_status", "take")], schema: prefixSchema() })).toHaveLength(0);
     });
 
     it.each(["collect", "first", "paginate", undefined])("treats a %s read through a prefix index as order-dependent", (terminal) => {
         expect.assertions(1);
 
-        expect(duplicateIndex.run({ queries: [throughIndex("by_status", terminal)], schema: prefixSchema() })).toHaveLength(0);
+        expect(duplicateIndex.run({ findReads: [], queries: [throughIndex("by_status", terminal)], schema: prefixSchema() })).toHaveLength(0);
     });
 
     it("flags a prefix index whose every read is a .unique()", () => {
         expect.assertions(2);
 
         const findings = duplicateIndex.run({
+            findReads: [],
             queries: [throughIndex("by_status", "unique"), throughIndex("by_status_upvotes", "take")],
             schema: prefixSchema(),
         });
@@ -75,16 +76,17 @@ describe("duplicate_index", () => {
     it("flags a prefix index nothing reads", () => {
         expect.assertions(1);
 
-        expect(duplicateIndex.run({ queries: [], schema: prefixSchema() })).toHaveLength(1);
+        expect(duplicateIndex.run({ findReads: [], queries: [], schema: prefixSchema() })).toHaveLength(1);
     });
 
     it("keeps a prefix index when the reads are unknown or an index name is not a literal", () => {
-        expect.assertions(3);
+        expect.assertions(4);
 
         expect(duplicateIndex.run({ schema: prefixSchema() })).toHaveLength(0);
-        expect(duplicateIndex.run({ queries: [throughIndex(undefined, "take")], schema: prefixSchema() })).toHaveLength(0);
+        expect(duplicateIndex.run({ queries: [], schema: prefixSchema() })).toHaveLength(0);
+        expect(duplicateIndex.run({ findReads: [], queries: [throughIndex(undefined, "take")], schema: prefixSchema() })).toHaveLength(0);
         // A dynamic table could be this one.
-        expect(duplicateIndex.run({ queries: [throughIndex("by_status", "take", "")], schema: prefixSchema() })).toHaveLength(0);
+        expect(duplicateIndex.run({ findReads: [], queries: [throughIndex("by_status", "take", "")], schema: prefixSchema() })).toHaveLength(0);
     });
 
     it("keeps a prefix index when a bare query is handed on before its index is chosen", () => {
@@ -92,7 +94,7 @@ describe("duplicate_index", () => {
 
         const handedOn = read({ hasFilter: false, table: "feedback", terminal: undefined });
 
-        expect(duplicateIndex.run({ queries: [handedOn], schema: prefixSchema() })).toHaveLength(0);
+        expect(duplicateIndex.run({ findReads: [], queries: [handedOn], schema: prefixSchema() })).toHaveLength(0);
     });
 
     it("keeps an unread prefix index whose exact twin is read in order", () => {
@@ -106,17 +108,89 @@ describe("duplicate_index", () => {
                     .index("by_status_v2", ["status"]),
             }),
         );
-        const findings = duplicateIndex.run({ queries: [throughIndex("by_status_v2", "take")], schema });
+        const findings = duplicateIndex.run({ findReads: [], queries: [throughIndex("by_status_v2", "take")], schema });
 
         // Only the twin is reported, and it points at `by_status`, which must therefore survive.
         expect(findings).toHaveLength(1);
         expect(findings[0]?.metadata).toMatchObject({ coveredBy: { name: "by_status" }, index: "by_status_v2" });
     });
 
+    describe("reads that name no index", () => {
+        const find = (over: Partial<AdvisorFindRead> = {}): AdvisorFindRead => {
+            return { creationOrdered: true, file: "feedback", line: 3, pinned: ["status"], table: "feedback", ...over };
+        };
+        const run = (findReads: AdvisorFindRead[], schema = prefixSchema()) => duplicateIndex.run({ findReads, queries: [], schema });
+
+        it("keeps a prefix index a creation-ordered read pins every column of", () => {
+            expect.assertions(2);
+
+            // `where: { status }` sorted by creation time walks `(status, _creationTime, id)`; the longer index sorts every match.
+            expect(run([find()])).toHaveLength(0);
+            expect(run([find({ table: "" })])).toHaveLength(0);
+        });
+
+        it("still flags the prefix when the read sorts by another column or pins less", () => {
+            expect.assertions(2);
+
+            expect(run([find({ creationOrdered: false })])).toHaveLength(1);
+            // `where: { status: { in: [...] } }` pins nothing, and an `in` sorts on either index.
+            expect(run([find({ pinned: [] })])).toHaveLength(1);
+        });
+
+        it("keeps every prefix on a table whose where cannot be read", () => {
+            expect.assertions(1);
+
+            expect(run([find({ pinned: undefined })])).toHaveLength(0);
+        });
+
+        it("keeps a prefix index leading with a keyed many relation's foreign key but not on a many-to-many join table", () => {
+            expect.assertions(3);
+
+            const keyed = fromServerSchema(
+                defineSchema({
+                    comments: defineTable({ createdAt: v.number(), feedbackId: v.id("feedback") })
+                        .index("by_feedback", ["feedbackId"])
+                        .index("by_feedback_created", ["feedbackId", "createdAt"]),
+                    feedback: defineTable({ title: v.string() }).relations((r) => {
+                        return { comments: r.many("comments", { field: "feedbackId" }) };
+                    }),
+                }),
+            );
+            const through = fromServerSchema(
+                defineSchema({
+                    post_tags: defineTable({ postId: v.id("posts"), tagId: v.id("tags") })
+                        .index("byPost", ["postId"])
+                        .index("byPair", ["postId", "tagId"], { unique: true }),
+                    posts: defineTable({ title: v.string() }).relations((r) => {
+                        return { tags: r.many("tags", { through: { from: "postId", table: "post_tags", to: "tagId" } }) };
+                    }),
+                    tags: defineTable({ label: v.string() }),
+                }),
+            );
+
+            const filtered = fromServerSchema(
+                defineSchema({
+                    comments: defineTable({ createdAt: v.number(), feedbackId: v.id("feedback"), status: v.string() })
+                        .index("by_feedback_status", ["feedbackId", "status"])
+                        .index("by_feedback_status_created", ["feedbackId", "status", "createdAt"]),
+                    feedback: defineTable({ title: v.string() }).relations((r) => {
+                        return { comments: r.many("comments", { field: "feedbackId" }) };
+                    }),
+                }),
+            );
+
+            // A capped `with: { comments: { limit } }` reads one parent's comments by equality, in creation order,
+            // ANDed with the relation's own `where`, so `{ where: { status } }` walks `by_feedback_status`.
+            expect(run([], keyed)).toHaveLength(0);
+            expect(run([], filtered)).toHaveLength(0);
+            expect(run([], through)).toHaveLength(1);
+        });
+    });
+
     it("ignores ordered reads of a same-named index on another table", () => {
         expect.assertions(1);
 
-        expect(duplicateIndex.run({ queries: [throughIndex("by_status", "take", "tickets")], schema: prefixSchema() })).toHaveLength(1);
+        expect(duplicateIndex.run({ findReads: [], queries: [throughIndex("by_status", "take", "tickets")], schema: prefixSchema() })).toHaveLength(1);
     });
 
     it("flags an exact duplicate even when a longer index covers it and ordered reads use it", () => {
@@ -130,7 +204,7 @@ describe("duplicate_index", () => {
                     .index("by_status_copy", ["status"]),
             }),
         );
-        const findings = duplicateIndex.run({ queries: [throughIndex("by_status", "take"), throughIndex("by_status_copy", "take")], schema });
+        const findings = duplicateIndex.run({ findReads: [], queries: [throughIndex("by_status", "take"), throughIndex("by_status_copy", "take")], schema });
 
         expect(findings).toHaveLength(1);
         expect(findings[0]?.metadata).toMatchObject({ coveredBy: { name: "by_status" }, index: "by_status_copy" });
@@ -173,7 +247,7 @@ describe("duplicate_index", () => {
                 .index("byEmailTenant", ["email", "tenant"]),
         });
 
-        expect(duplicateIndex.run({ queries: [], schema: fromServerSchema(schema) })).toHaveLength(0);
+        expect(duplicateIndex.run({ findReads: [], queries: [], schema: fromServerSchema(schema) })).toHaveLength(0);
     });
 
     it("passes for disjoint indexes", () => {
@@ -483,7 +557,7 @@ describe("runAdvisor with the full static set", () => {
             ],
         };
 
-        const findings = runAdvisor({ queries: [], schema }, { source: "static" });
+        const findings = runAdvisor({ findReads: [], queries: [], schema }, { source: "static" });
         const names = findings.map((finding) => finding.name);
 
         // index_references_unknown_field (byGhost), duplicate_index (byAuthor, which no read uses),

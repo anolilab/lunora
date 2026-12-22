@@ -10,7 +10,7 @@ import { formatAdvisories, lintSchema, toAdvisorContext } from "../src/advisor";
 import { errorAdvisoryNames } from "../src/blocking";
 import discoverSchema from "../src/discover/schema";
 import { runCodegen } from "../src/index";
-import type { QueryReadIR } from "../src/ir";
+import type { FindReadIR, QueryReadIR } from "../src/ir";
 import emittedAdvisories from "./emitted-advisories";
 
 /** Build a `SchemaIR` from in-memory schema source (no disk). */
@@ -63,7 +63,7 @@ describe("lintSchema (codegen → advisor)", () => {
     });
 
     it("treats omitted reads as unknown, so a prefix index that may be read in order is kept", () => {
-        expect.assertions(2);
+        expect.assertions(4);
 
         const schema = irFrom(`
             import { defineSchema, defineTable, v } from "@lunora/server";
@@ -74,10 +74,13 @@ describe("lintSchema (codegen → advisor)", () => {
                     .index("by_status_upvotes", ["status", "upvoteCount"]),
             });
         `);
-        const names = (queries?: QueryReadIR[]) => lintSchema({ queries, schema }).map((finding) => finding.name);
+        const names = (queries?: QueryReadIR[], findReads?: FindReadIR[]) => lintSchema({ findReads, queries, schema }).map((finding) => finding.name);
 
         expect(names()).not.toContain("duplicate_index");
-        expect(names([])).toContain("duplicate_index");
+        expect(names([])).not.toContain("duplicate_index");
+        expect(names([], [])).toContain("duplicate_index");
+        // `findMany({ where: { status } })` walks `by_status` in creation order.
+        expect(names([], [{ creationOrdered: true, file: "feedback", line: 1, pinned: ["status"], table: "feedback" }])).not.toContain("duplicate_index");
     });
 
     /**

@@ -3,7 +3,7 @@ import { defineSchema, defineTable } from "@lunora/server";
 import { v } from "@lunora/values";
 import { describe, test } from "vitest";
 
-import type { AdvisorQueryRead, Lint } from "../src";
+import type { AdvisorFindRead, AdvisorQueryRead, Lint } from "../src";
 import { ALL_LINTS, fromServerSchema, runAdvisor, STATIC_LINTS } from "../src";
 
 /*
@@ -108,9 +108,12 @@ const small = { schema: buildSchema(5) };
 const medium = { schema: buildSchema(25) };
 const large = { schema: buildSchema(100) };
 
-/** `large` plus one ordered and one `.unique()` read per table, so `duplicate_index` also pays for indexing the reads. */
+/** `large` plus an ordered, a `.unique()` and a `findMany` read per table, so `duplicate_index` also pays for indexing the reads. */
 const largeWithReads = {
     ...large,
+    findReads: large.schema.tables.map((table): AdvisorFindRead => {
+        return { creationOrdered: true, file: table.name, line: 2, pinned: [...(table.indexes[0]?.fields ?? [])], table: table.name };
+    }),
     queries: large.schema.tables.flatMap((table): AdvisorQueryRead[] =>
         ["take", "unique"].map((terminal) => {
             return {

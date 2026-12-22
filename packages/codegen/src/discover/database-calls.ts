@@ -28,7 +28,7 @@ const isDatabaseAccessor = (receiver: TsNode): boolean =>
  * no options object, so both are excluded.
  *
  * A read method missing from this set is INVISIBLE to every feeder that reads
- * through `readTargetOf` — the soft-delete and relation-load analyses — so adding
+ * through `readTargetOf` — the soft-delete, relation-load and find-read analyses — so adding
  * one to the facade means adding it here in the same change. `explain` is left out on purpose: it takes
  * no `with`/`select` and returns a plan rather than rows, so neither analysis has anything to learn from it.
  */

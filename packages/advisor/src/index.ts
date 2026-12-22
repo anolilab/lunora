@@ -160,6 +160,7 @@ export type { AdvisorCron } from "./crons";
 export { dedupeCacheKeys } from "./dedupe-cache-keys";
 export type { AdvisorExportSink } from "./export-sinks";
 export type { AdvisorFailOpenGuard } from "./fail-open-guards";
+export type { AdvisorFindRead } from "./find-reads";
 export type { AdvisorFlagRead } from "./flag-reads";
 export type { AdvisorFlagSecurityDefault } from "./flag-security-defaults";
 export type { AdvisorGeoIndexUsage } from "./geo-index-usages";

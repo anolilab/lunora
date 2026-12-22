@@ -34,6 +34,7 @@ import type {
     CronJobIR,
     DeclarationSiteIR,
     FailOpenGuardIR,
+    FindReadIR,
     FlagReadIR,
     FlagSecurityDefaultIR,
     HttpActionGuardIR,
@@ -246,6 +247,7 @@ interface LintSchemaOptions {
     cronTargets?: ReadonlyArray<string>;
     exportSinks?: ReadonlyArray<AdvisorExportSink>;
     failOpenGuards?: ReadonlyArray<FailOpenGuardIR>;
+    findReads?: ReadonlyArray<FindReadIR>;
     flagReads?: ReadonlyArray<FlagReadIR>;
     flagSecurityDefaults?: ReadonlyArray<FlagSecurityDefaultIR>;
     geoIndexUsages?: ReadonlyArray<AdvisorGeoIndexUsage>;
@@ -339,7 +341,7 @@ const toAdvisorContext = (options: LintSchemaOptions): LintContext => {
  * `workflow_unknown_target` / duplicate-step-name lints; non-deterministic
  * calls inside query/mutation handlers feed the `nondeterministic_query_mutation` lint
  * (all default empty for callers that don't analyze functions/containers/workflows,
- * except `queries`, which stays absent so `duplicate_index` treats unknown reads as unknown).
+ * except `queries` and `findReads`, which stay absent so `duplicate_index` treats unknown reads as unknown).
  * The IR types are structurally identical to the advisor's evidence types so they
  * pass straight through without conversion. Returns the findings; surfacing them
  * (console, error overlay, studio Advisors table) is the caller's choice.

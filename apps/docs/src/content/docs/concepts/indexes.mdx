@@ -104,9 +104,12 @@ at build time and surface these in the Studio:
   a foreign-key column named `_id` is exempt.)
 - **`empty_index`** (warn) and **`duplicate_index`** (info) catch indexes that
   narrow nothing or duplicate another. A prefix of a longer index counts only
-  when every read through it is a `.unique()`: `["status"]` returns a status by
-  creation time and `["status", "upvoteCount"]` by votes, so ordered reads need
-  both.
+  when no read needs its order: `["status"]` returns a status by creation time
+  and `["status", "upvoteCount"]` by votes. A `.withIndex()` read through the
+  prefix keeps it unless it ends in `.unique()`. So does a `findMany`,
+  `findFirst`, `exists` or `upsert` that pins every prefix column and sorts by
+  creation time, and a `many` relation keyed on its leading column: they walk the
+  prefix in order, where the longer index sorts every match.
 
 At runtime, **`index_utilization`** flags a dead index (zero recorded reads) and
 a hot unindexed scan (a table full-scanned many times with no index).

@@ -558,6 +558,7 @@ interface LintSchemaOptions {
     cronTargets?: ReadonlyArray<string>;
     exportSinks?: ReadonlyArray<AdvisorExportSink>;
     failOpenGuards?: ReadonlyArray<FailOpenGuardIR>;
+    findReads?: ReadonlyArray<FindReadIR>;
     flagReads?: ReadonlyArray<FlagReadIR>;
     flagSecurityDefaults?: ReadonlyArray<FlagSecurityDefaultIR>;
     geoIndexUsages?: ReadonlyArray<AdvisorGeoIndexUsage>;
@@ -2977,6 +2978,18 @@ interface FailOpenGuardIR {
     limitName: string;
     line: number;
     scope: CallSiteScope;
+}
+```
+
+### `FindReadIR` (interface)
+
+```ts
+interface FindReadIR {
+    creationOrdered?: boolean;
+    file: string;
+    line: number;
+    pinned?: string[];
+    table: string;
 }
 ```
 

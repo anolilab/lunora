@@ -211,6 +211,38 @@ export interface QueryReadIR {
 }
 
 /**
+ * A `ctx.db.<table>.findMany(...)` / `findFirst(...)` / `findFirstOrThrow(...)`
+ * read, or a facade `exists(where)` / `upsert({ target })` (both look their row up
+ * with `findFirst`), reduced to what decides which index can serve its sort.
+ * These reads name no index: SQLite picks one, and the store always ends them in
+ * an explicit `ORDER BY` (creation order unless `orderBy` says otherwise), so an
+ * index matters to the read's cost, never to its result. `findUnique` is left
+ * out: it matches at most one row, so no index changes its cost.
+ */
+export interface FindReadIR {
+    /**
+     * True when the effective order is creation order: no `orderBy`, or every key
+     * it names is equality-pinned (the store drops those) or `_creationTime`.
+     * `undefined` when `orderBy` is not a literal the feeder can read.
+     */
+    creationOrdered?: boolean;
+    /** Source file relative to `<projectRoot>/lunora/`, without extension. */
+    file: string;
+    /** 1-based line of the read call. */
+    line: number;
+
+    /**
+     * The fields the `where` pins by equality: a bare value or a lone `{ eq }`,
+     * as the store reads them. A value the feeder cannot see into (an identifier,
+     * a call) counts as pinned. `undefined` when the `where` cannot be read: not
+     * an object literal, a spread or computed key, or an `AND`/`OR`/`NOT`.
+     */
+    pinned?: string[];
+    /** The read table, or `""` when the table-arg form's argument is not a string literal. */
+    table: string;
+}
+
+/**
  * A `ctx.authApi.<method>(...)` call discovered in a function body, attributed
  * to the exported function (and its file = api namespace) that performs it.
  * Structurally identical to `AdvisorAuthApiCall` so it passes straight through
