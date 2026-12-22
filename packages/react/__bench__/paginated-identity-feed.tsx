@@ -1,5 +1,5 @@
-import type { ReactElement } from "react";
-import { memo, useState } from "react";
+import type { ReactElement, Ref } from "react";
+import { memo, useImperativeHandle, useState } from "react";
 
 import { usePaginatedQuery } from "../src/use-paginated-query";
 
@@ -18,18 +18,21 @@ const List = memo(({ items }: { items: ReadonlyArray<string> }): ReactElement =>
     </ul>
 ));
 
-/** A feed that hands `results` to a memoised list. The bench drives it from outside the tree through `handle`. */
-const Feed = ({ handle, numItems }: { handle: FeedHandle; numItems: number }): ReactElement => {
+/** A feed that hands `results` to a memoised list. The bench drives it from outside the tree through the ref. */
+const Feed = ({ handleRef, numItems }: { handleRef: Ref<FeedHandle>; numItems: number }): ReactElement => {
     const [, setTick] = useState(0);
     const { loadMore, results } = usePaginatedQuery({ __lunoraRef: "messages:list" }, { channelId: "general" }, { initialNumItems: numItems });
+    const loaded = results.length;
 
-    /* eslint-disable no-param-reassign -- the bench's handle is written on every render, the way a ref would be */
-    handle.loaded = results.length;
-    handle.loadMore = loadMore;
-    handle.rerender = () => {
-        setTick((tick) => tick + 1);
-    };
-    /* eslint-enable no-param-reassign */
+    useImperativeHandle(handleRef, () => {
+        return {
+            loaded,
+            loadMore,
+            rerender: () => {
+                setTick((tick) => tick + 1);
+            },
+        };
+    });
 
     return <List items={results as string[]} />;
 };
