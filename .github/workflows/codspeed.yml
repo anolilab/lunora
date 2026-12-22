@@ -8,9 +8,16 @@
         "branches": ["main", "alpha", "next", "beta"]
     "workflow_dispatch": # yamllint disable-line rule:empty-values
 
+# A branch-head run takes 45-60 minutes and merges land faster than that, so
+# cancelling in-progress runs on push meant almost no alpha run ever finished
+# and PRs were compared against a weeks-old baseline. Pushes and dispatches
+# therefore let the running run finish; GitHub keeps at most one more pending
+# per group and cancels an older pending run when a newer one arrives, so the
+# queue stays at one and the next baseline is always the newest head. A PR's
+# own superseded runs are worthless, so those still cancel.
 "concurrency":
     "group": "${{ github.workflow }}-${{ github.ref }}"
-    "cancel-in-progress": true
+    "cancel-in-progress": "${{ github.event_name == 'pull_request' }}"
 
 "permissions":
     "contents": "read" # to fetch code (actions/checkout)
