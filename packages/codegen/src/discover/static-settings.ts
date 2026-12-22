@@ -1,19 +1,30 @@
-import type { ObjectLiteralExpression, SpreadAssignment, Type } from "ts-morph";
+import type { ObjectLiteralExpression, SpreadAssignment, Symbol as TsSymbol, Type } from "ts-morph";
 import { Node } from "ts-morph";
 
 import { diagnosticAt } from "../diagnostics";
 import { propertyKeyName } from "./ast";
 
 /** Every property a type can carry: `T | undefined` reads as `T`, a union as all of its members' keys. */
-const typePropertyNames = (type: Type): string[] => {
+const typeProperties = (type: Type): TsSymbol[] => {
     const nonNullable = type.getNonNullableType();
     const members = nonNullable.isUnion() ? nonNullable.getUnionTypes() : [nonNullable];
 
-    return members.flatMap((member) =>
-        member
-            .getApparentType()
-            .getProperties()
-            .map((symbol) => symbol.getName()),
+    return members.flatMap((member) => member.getApparentType().getProperties());
+};
+
+const typePropertyNames = (type: Type): string[] => typeProperties(type).map((symbol) => symbol.getName());
+
+/** A class method or accessor lives on the prototype, which an object spread does not copy. */
+const isPrototypeMember = (symbol: TsSymbol): boolean => {
+    const declarations = symbol.getDeclarations();
+
+    return (
+        declarations.length > 0 &&
+        declarations.every(
+            (declaration) =>
+                (Node.isMethodDeclaration(declaration) || Node.isGetAccessorDeclaration(declaration) || Node.isSetAccessorDeclaration(declaration)) &&
+                (Node.isClassDeclaration(declaration.getParent()) || Node.isClassExpression(declaration.getParent())),
+        )
     );
 };
 
@@ -25,7 +36,11 @@ const settingsInSpread = (spread: SpreadAssignment, settings: ReadonlyArray<stri
         return [...settings];
     }
 
-    const names = new Set(typePropertyNames(type));
+    const names = new Set(
+        typeProperties(type)
+            .filter((symbol) => !isPrototypeMember(symbol))
+            .map((symbol) => symbol.getName()),
+    );
 
     return settings.filter((setting) => names.has(setting));
 };

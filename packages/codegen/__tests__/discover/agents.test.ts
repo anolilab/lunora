@@ -322,6 +322,35 @@ describe("discover/agents", () => {
         expect(discoverAgents(newProject(), workdir)).toHaveLength(1);
     });
 
+    it("keeps a spread whose only matching member is a class getter, which a spread does not copy", () => {
+        expect.assertions(2);
+
+        writeAgents(`
+            import { defineAgent } from "@lunora/agent";
+            class Defaults {
+                name = "support";
+            }
+            const base = new Defaults();
+            export const support = defineAgent({ ...base, model: "m" });
+        `);
+
+        expect(() => discoverAgents(newProject(), workdir)).toThrow("this spread can set `name`");
+
+        writeAgents(`
+            import { defineAgent } from "@lunora/agent";
+            class Defaults {
+                instructions = "Help.";
+                get name(): string {
+                    return "ignored";
+                }
+            }
+            const base = new Defaults();
+            export const support = defineAgent({ ...base, model: "m" });
+        `);
+
+        expect(discoverAgents(newProject(), workdir)).toHaveLength(1);
+    });
+
     it("lifts the publicRun opt-in into IR only when the literal is true", () => {
         expect.assertions(2);
 
