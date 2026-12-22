@@ -1581,6 +1581,166 @@ describe("reconcileWranglerBindings", () => {
 
             expect(readConfig().containers[0].instance_type).toEqual({ memory_mib: 4096, vcpu: 1 });
         });
+
+        const REGISTRY_V1 = { ...TRANSCODER, image: { kind: "registry" as const, reference: "docker.io/acme/transcoder:v1" } };
+
+        /** A config whose only drift can come from its `containers[]` entry, given as raw JSONC. */
+        const writeContainerEntry = (entry: string): void => {
+            writeFileSync(
+                join(root, "wrangler.jsonc"),
+                `{
+    "name": "lunora-app",
+    "compatibility_date": "2026-04-07",
+    "observability": { "enabled": true },
+    "upload_source_maps": true,
+    "durable_objects": {
+        "bindings": [
+            { "name": "SHARD", "class_name": "ShardDO" },
+            { "name": "CONTAINER_TRANSCODER", "class_name": "TranscoderContainer" },
+        ],
+    },
+    "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ShardDO", "TranscoderContainer"] }],
+    "containers": [
+        ${entry},
+    ],
+}
+`,
+                "utf8",
+            );
+        };
+
+        it("retunes an existing entry's max_instances, and a second run is a no-op", () => {
+            expect.assertions(5);
+
+            reconcileWranglerBindings(root, baseInferred({ containers: [TRANSCODER] }));
+
+            const raised = baseInferred({ containers: [{ ...TRANSCODER, maxInstances: 20 }] });
+            const result = reconcileWranglerBindings(root, raised);
+
+            expect(result.updated).toStrictEqual(["containers/TranscoderContainer.max_instances"]);
+            expect(result.added).toStrictEqual([]);
+            expect(readConfig().containers[0].max_instances).toBe(20);
+
+            const second = reconcileWranglerBindings(root, raised);
+
+            expect(second.changed).toBe(false);
+            expect(second.updated).toStrictEqual([]);
+        });
+
+        it("retunes an existing entry's image tag", () => {
+            expect.assertions(2);
+
+            reconcileWranglerBindings(root, baseInferred({ containers: [REGISTRY_V1] }));
+
+            const result = reconcileWranglerBindings(
+                root,
+                baseInferred({ containers: [{ ...REGISTRY_V1, image: { kind: "registry", reference: "docker.io/acme/transcoder:v2" } }] }),
+            );
+
+            expect(result.updated).toStrictEqual(["containers/TranscoderContainer.image"]);
+            expect(readConfig().containers[0].image).toBe("docker.io/acme/transcoder:v2");
+        });
+
+        it("keeps a hand-added key and the comments of an entry it retunes", () => {
+            expect.assertions(1);
+
+            const entry = (maxInstances: number): string => `{
+            "class_name": "TranscoderContainer",
+            "image": "docker.io/acme/transcoder:v1",
+            "instance_type": "standard-1",
+            // agreed with finance
+            "max_instances": ${String(maxInstances)}, // hard cap
+            "constraints": { "regions": ["WEUR"] }, // EU customers only
+        }`;
+
+            writeContainerEntry(entry(5));
+
+            reconcileWranglerBindings(root, baseInferred({ containers: [{ ...REGISTRY_V1, maxInstances: 20 }] }));
+
+            expect(readFileSync(join(root, "wrangler.jsonc"), "utf8")).toContain(entry(20));
+        });
+
+        it("keeps a setting the definition no longer declares, and warns", () => {
+            expect.assertions(3);
+
+            reconcileWranglerBindings(root, baseInferred({ containers: [{ ...TRANSCODER, buildArgs: { NODE_ENV: "production" } }] }));
+
+            const result = reconcileWranglerBindings(root, baseInferred({ containers: [{ ...TRANSCODER, instanceType: undefined, maxInstances: undefined }] }));
+
+            expect(result.changed).toBe(false);
+            expect(result.warnings.filter((line) => line.includes("does not declare it")).map((line) => line.split(" ")[0])).toStrictEqual([
+                "containers/TranscoderContainer.image_vars",
+                "containers/TranscoderContainer.instance_type",
+                "containers/TranscoderContainer.max_instances",
+            ]);
+            expect(readConfig().containers[0]).toMatchObject({ image_vars: { NODE_ENV: "production" }, instance_type: "standard-1", max_instances: 5 });
+        });
+
+        it("warns on a name change instead of writing it — a new name is a new container application", () => {
+            expect.assertions(4);
+
+            reconcileWranglerBindings(root, baseInferred({ containers: [{ ...TRANSCODER, name: "transcoder-v1" }] }));
+
+            const renamed = reconcileWranglerBindings(root, baseInferred({ containers: [{ ...TRANSCODER, name: "transcoder-v2" }] }));
+
+            expect(renamed.changed).toBe(false);
+            expect(renamed.warnings.join(" ")).toContain(
+                'containers/TranscoderContainer.name is "transcoder-v1" in wrangler.jsonc but defineContainer "transcoder" declares "transcoder-v2"',
+            );
+            expect(readConfig().containers[0].name).toBe("transcoder-v1");
+
+            writeContainerEntry(
+                `{ "class_name": "TranscoderContainer", "image": "docker.io/acme/transcoder:v1", "instance_type": "standard-1", "max_instances": 5 }`,
+            );
+
+            // An entry without a name is deployed under wrangler's derived one, so adding a name renames it too.
+            expect(reconcileWranglerBindings(root, baseInferred({ containers: [{ ...REGISTRY_V1, name: "transcoder" }] })).warnings.join(" ")).toContain(
+                "containers/TranscoderContainer.name is not set in wrangler.jsonc",
+            );
+        });
+
+        it("drops the Dockerfile build settings when the image becomes a registry reference, and restores them on the way back", () => {
+            expect.assertions(5);
+
+            const built = baseInferred({ containers: [{ ...TRANSCODER, buildArgs: { NODE_ENV: "production" } }] });
+            const pulled = baseInferred({ containers: [{ ...REGISTRY_V1, buildArgs: { NODE_ENV: "production" } }] });
+
+            reconcileWranglerBindings(root, built);
+
+            const before = readConfig().containers;
+            const result = reconcileWranglerBindings(root, pulled);
+
+            expect(result.updated).toStrictEqual([
+                "containers/TranscoderContainer.image",
+                "containers/TranscoderContainer.image_build_context (removed)",
+                "containers/TranscoderContainer.image_vars (removed)",
+            ]);
+            expect(readConfig().containers).toStrictEqual([
+                { class_name: "TranscoderContainer", image: "docker.io/acme/transcoder:v1", instance_type: "standard-1", max_instances: 5 },
+            ]);
+            expect(result.warnings.join(" ")).not.toContain("TranscoderContainer");
+            expect(reconcileWranglerBindings(root, pulled).changed).toBe(false);
+
+            reconcileWranglerBindings(root, built);
+
+            expect(readConfig().containers).toStrictEqual(before);
+        });
+
+        it("compares a custom instance_type by value, not key order", () => {
+            expect.assertions(2);
+
+            writeContainerEntry(
+                `{ "class_name": "TranscoderContainer", "image": "docker.io/acme/transcoder:v1", "instance_type": { "vcpu": 1, "memory_mib": 4096 }, "max_instances": 5 }`,
+            );
+
+            expect(
+                reconcileWranglerBindings(root, baseInferred({ containers: [{ ...REGISTRY_V1, instanceType: { memoryMib: 4096, vcpu: 1 } }] })).changed,
+            ).toBe(false);
+
+            reconcileWranglerBindings(root, baseInferred({ containers: [{ ...REGISTRY_V1, instanceType: { memoryMib: 8192, vcpu: 1 } }] }));
+
+            expect(readConfig().containers[0].instance_type).toStrictEqual({ memory_mib: 8192, vcpu: 1 });
+        });
     });
 
     describe("workflows", () => {

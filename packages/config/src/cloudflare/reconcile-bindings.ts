@@ -16,6 +16,7 @@
  */
 import { createRequire } from "node:module";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import type { DefaultScheduledContainerIR, DurableObjectScheduledContainerIR } from "@lunora/codegen";
 import { containerBuildTag } from "@lunora/container";
@@ -611,9 +612,83 @@ const containerEntryFor = (container: InferredContainer): Record<string, unknown
     return entry;
 };
 
+/** The `containers[]` keys {@link containerEntryFor} can write, beyond the class and policy that identify an entry. */
+const CONTAINER_SETTING_KEYS = [
+    "image",
+    "image_build_context",
+    "image_vars",
+    "images",
+    "instance_type",
+    "max_instances",
+    "name",
+    "rollout_step_percentage",
+    "rollout_active_grace_period",
+] as const;
+
+/** The settings wrangler reads only when it builds `image` from a Dockerfile. */
+const DOCKERFILE_ONLY_KEYS: ReadonlySet<string> = new Set(["image_build_context", "image_vars"]);
+
 /**
- * Add any missing `containers[]` entries (matched by `class_name`). The Durable
- * Object bindings + migration classes for containers ride through
+ * Bring the EXISTING `containers[index]` entry in line with the
+ * `defineContainer` export that generates its class. As for workflow exports
+ * ({@link retuneWorkflowExports}), a declared key that differs is written at its
+ * own path, and one the export does not declare is kept and reported.
+ *
+ * Two exceptions:
+ *
+ * - `name` is how wrangler finds the deployed container application, so writing
+ * a new one would create a second application beside the running one. A
+ * difference is reported instead.
+ * - {@link DOCKERFILE_ONLY_KEYS} left over once the image is no longer a
+ * Dockerfile are removed: wrangler ignores them for an image reference, so
+ * nothing set by hand is lost, and they would describe a build that is gone.
+ */
+const retuneContainer = (
+    text: string,
+    index: number,
+    entry: NonNullable<WranglerShape["containers"]>[number],
+    container: InferredContainer,
+): { text: string; updated: string[]; warnings: string[] } => {
+    const declared = containerEntryFor(container);
+    const isImageReference = container.schedulingPolicy === undefined && container.image.kind !== "dockerfile";
+    const updated: string[] = [];
+    const warnings: string[] = [];
+    let nextText = text;
+
+    for (const key of CONTAINER_SETTING_KEYS) {
+        const value = declared[key];
+        const current = settingLeaf(entry, [key]);
+        const label = `containers/${container.className}.${key}`;
+
+        // Structural, so a hand-reordered `instance_type` or `image_vars` object is not a change.
+        if (isDeepStrictEqual(current, value)) {
+            continue;
+        }
+
+        if (value === undefined && isImageReference && DOCKERFILE_ONLY_KEYS.has(key)) {
+            nextText = applyModify(nextText, ["containers", index, key], undefined);
+            updated.push(`${label} (removed)`);
+        } else if (value === undefined) {
+            warnings.push(
+                `${label} is set in wrangler.jsonc but defineContainer "${container.exportName}" does not declare it — reconcile leaves it in place. Remove it by hand if it was dropped from the definition.`,
+            );
+        } else if (key === "name") {
+            warnings.push(
+                `${label} is ${current === undefined ? "not set" : JSON.stringify(current)} in wrangler.jsonc but defineContainer "${container.exportName}" declares ${JSON.stringify(value)} — the name identifies the container application, so a new one creates a second application and leaves the old one running. Change the declaration to match, or rename the entry by hand and delete the old application.`,
+            );
+        } else {
+            nextText = applyModify(nextText, ["containers", index, key], value);
+            updated.push(label);
+        }
+    }
+
+    return { text: nextText, updated, warnings };
+};
+
+/**
+ * Add any missing `containers[]` entries (matched by `class_name`) and bring the
+ * existing ones in line with their declaration ({@link retuneContainer}). The
+ * Durable Object bindings + migration classes for containers ride through
  * `reconcileDurableObjects` with the built-in DOs; `observability` is handled
  * unconditionally by `reconcileObservability` (not just for containers). Pure.
  */
@@ -646,14 +721,11 @@ const reconcileContainers = (text: string, parsed: WranglerShape, containers: Re
             continue;
         }
 
-        // Named images are the part of a `durable_object` entry the app keeps
-        // editing, and a missing one fails `start({ image })` at runtime.
-        const images = container.schedulingPolicy === "durable_object" ? durableObjectContainerEntryFor(container).images : undefined;
+        const retune = retuneContainer(nextText, index, entry, container);
 
-        if (images !== undefined && JSON.stringify(entry.images) !== JSON.stringify(images)) {
-            nextText = applyModify(nextText, ["containers", index, "images"], images);
-            updated.push(`containers/${container.className}.images`);
-        }
+        nextText = retune.text;
+        updated.push(...retune.updated);
+        warnings.push(...retune.warnings);
     }
 
     return { added: missing.map((container) => `containers/${container.className}`), text: nextText, updated, warnings };
