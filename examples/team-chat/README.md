@@ -164,4 +164,3 @@ enough. Joining also does not check that the channel exists in the root
 an unknown name grants access to nothing, and `messages.send` already accepts any
 channel id a signed-in caller names. For write limits, add `.use(rateLimit(...))`
 from `@lunora/ratelimit` to `messages.send`.
-
