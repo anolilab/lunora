@@ -315,4 +315,18 @@ describe("useSchemaExplorer shard switch", () => {
 
         expect(result.current.tables?.map((table) => table.name)).toStrictEqual(["b_only"]);
     });
+
+    it("shows a deep-linked table expanded, without a click to leave the diagram", async () => {
+        expect.assertions(1);
+
+        render(
+            <LunoraProvider client={createClient().asClient}>
+                <SchemaViewer initialTable="messages" />
+            </LunoraProvider>,
+        );
+
+        const list = await screen.findByTestId("sc-indexes-messages");
+
+        expect(list.textContent).toContain("by_author");
+    });
 });
