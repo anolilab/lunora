@@ -65,6 +65,7 @@ public final class ConformanceTest {
         pokeSequenceMaterialisesRows();
         pokePartsDoNotApplyBeforePokeEnd();
         resetPokeReplacesShapeMembership();
+        shapeDeletesKeepSurvivorOrder();
         pendingPokeBuffersAreBounded();
         concurrentSubscribeAndHandleFrame();
         shapePokeWithUndecodableRowIsRefusedWhole();
@@ -1397,6 +1398,78 @@ public final class ConformanceTest {
                 canonical(delivered.get(delivered.size() - 1))
                         .equals(canonical(shape.get("resetExpectedRows"))),
                 "a reset poke replaces the shape's membership rather than merging into it");
+    }
+
+    /**
+     * A view keeps insertion order across deletes: survivors stay put, an absent key's delete is a
+     * no-op, and a key deleted then set again in one poke moves to the end.
+     */
+    private static void shapeDeletesKeepSurvivorOrder() {
+        Client client = new Client("https://app.example", null);
+
+        client.attachSocket(frame -> {}, null);
+
+        List<List<Object>> delivered = new ArrayList<>();
+
+        client.subscribeShape("s", null, delivered::add, null);
+
+        shapePoke(client, "p1", 1, "upsert:a", "upsert:b", "upsert:c", "upsert:d");
+        check(rowIds(delivered).equals(List.of("a", "b", "c", "d")), "seed order");
+
+        shapePoke(client, "p2", 2, "delete:b", "delete:zzz", "delete:d");
+        check(
+                rowIds(delivered).equals(List.of("a", "c")),
+                "survivors keep their order after deletes");
+
+        shapePoke(client, "p3", 3, "delete:a", "upsert:c", "upsert:a", "upsert:e");
+        check(
+                rowIds(delivered).equals(List.of("c", "a", "e")),
+                "a key deleted and set again in one poke moves to the end");
+    }
+
+    private static void shapePoke(
+            Client client, String pokeId, int checkpoint, String... operations) {
+        List<Object> patch = new ArrayList<>();
+
+        for (String operation : operations) {
+            String[] parts = operation.split(":", 2);
+            Map<String, Object> op = new LinkedHashMap<>();
+
+            op.put("op", parts[0]);
+            op.put("key", parts[1]);
+
+            if ("upsert".equals(parts[0])) {
+                op.put("value", Map.of("_id", parts[1]));
+            }
+
+            patch.add(op);
+        }
+
+        client.handleFrame(Json.write(Map.of("type", "pokeStart", "pokeId", pokeId)));
+        client.handleFrame(
+                Json.write(
+                        Map.of(
+                                "type",
+                                "pokePart",
+                                "pokeId",
+                                pokeId,
+                                "shapeId",
+                                "shape_1",
+                                "rowsPatch",
+                                patch)));
+        client.handleFrame(
+                Json.write(Map.of("type", "pokeEnd", "pokeId", pokeId, "checkpoint", checkpoint)));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Object> rowIds(List<List<Object>> delivered) {
+        List<Object> ids = new ArrayList<>();
+
+        for (Object row : delivered.get(delivered.size() - 1)) {
+            ids.add(((Map<String, Object>) row).get("_id"));
+        }
+
+        return ids;
     }
 
     /**

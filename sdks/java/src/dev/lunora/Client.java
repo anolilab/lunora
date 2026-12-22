@@ -481,7 +481,6 @@ public final class Client {
         final Object args;
 
         final Map<String, Object> rows = new LinkedHashMap<>();
-        final List<String> order = new ArrayList<>();
         final Consumer<List<Object>> onRows;
         final Consumer<SubscriptionError> onError;
         Object checkpoint;
@@ -657,7 +656,6 @@ public final class Client {
 
         for (Shape shape : shapes.values()) {
             shape.rows.clear();
-            shape.order.clear();
             shape.checkpoint = null;
             shape.epoch = null;
 
@@ -2902,7 +2900,6 @@ public final class Client {
 
                 if (!buffer.resets.contains(entry.getKey()) && (epochForked || baseDiverged)) {
                     shape.rows.clear();
-                    shape.order.clear();
                     shape.checkpoint = null;
                     shape.epoch = null;
 
@@ -2964,16 +2961,13 @@ public final class Client {
                 // down is never removed.
                 if (buffer.resets.contains(entry.getKey())) {
                     shape.rows.clear();
-                    shape.order.clear();
                 }
 
                 for (Map<String, Object> operation : entry.getValue()) {
                     String key = String.valueOf(operation.get("key"));
 
                     if ("delete".equals(operation.get("op"))) {
-                        if (shape.rows.remove(key) != null) {
-                            shape.order.remove(key);
-                        }
+                        shape.rows.remove(key);
 
                         continue;
                     }
@@ -2982,10 +2976,6 @@ public final class Client {
                     // existing row.
                     if (!decoded.containsKey(operation)) {
                         continue;
-                    }
-
-                    if (!shape.rows.containsKey(key)) {
-                        shape.order.add(key);
                     }
 
                     shape.rows.put(key, decoded.get(operation));
@@ -3000,11 +2990,10 @@ public final class Client {
                 }
 
                 if (shape.onRows != null) {
-                    List<Object> rows = new ArrayList<>();
-
-                    for (String key : shape.order) {
-                        rows.add(shape.rows.get(key));
-                    }
+                    // A LinkedHashMap iterates in insertion order and keeps a re-put key in
+                    // place, which is the view's order; a parallel key list would make every
+                    // delete a linear scan.
+                    List<Object> rows = new ArrayList<>(shape.rows.values());
 
                     deliveries.add(new Delivery(shape.onRows, rows));
                 }
