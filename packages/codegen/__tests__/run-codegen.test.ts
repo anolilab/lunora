@@ -4702,7 +4702,7 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
         });
 
         it("reports nullability separately from insert-optionality", () => {
-            expect.assertions(3);
+            expect.assertions(4);
 
             const output = emitShard({
                 schema: {
@@ -4716,6 +4716,8 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
                             shape: {
                                 // `.nullable()` — may hold null.
                                 note: { column: { notNull: false }, kind: "string" },
+                                // The optional wrapper's own `.nullable()`.
+                                summary: { column: { notNull: false }, inner: { kind: "string" }, kind: "optional" },
                                 // `.default(...)` — omittable on INSERT, but NOT nullable.
                                 slug: { column: { hasDefault: true, notNull: true }, kind: "string" },
                             },
@@ -4730,6 +4732,7 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
             const columns = columnsOf(output, "posts");
 
             expect(columns.get("note")).toHaveProperty("nullable", true);
+            expect(columns.get("summary")).toHaveProperty("nullable", true);
             // The distinction the studio's row editor needs: a defaulted column is
             // optional on insert and must NOT be offered a control that writes null.
             expect(columns.get("slug")).toHaveProperty("optional", true);

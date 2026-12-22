@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import { CodegenDiagnosticError } from "../../src/diagnostics";
 import discoverSchema from "../../src/discover/schema";
 import { emitDataModel, emitServer } from "../../src/emit";
+import { renderArgsType } from "../../src/emit/shared";
 import { runtimeTableToIR } from "../../src/resolve-package-extension";
 
 /**
@@ -383,6 +384,31 @@ describe("discoverSchema", () => {
         expect(dataModel).toContain("    body?: string;");
         expect(dataModel).toContain("    outer?: string | null;");
         expect(dataModel).toContain("    inner?: string | null;");
+    });
+
+    it("keeps the `| null` of a `v.optional(...).nullable()` column in insert types and argument types", () => {
+        expect.assertions(4);
+
+        const { project, schemaPath } = projectWith(`
+            import { defineSchema, defineTable, v } from "@lunora/server";
+
+            export const schema = defineSchema({
+                notes: defineTable({
+                    outer: v.optional(v.string()).nullable(),
+                    both: v.optional(v.string().nullable()).nullable(),
+                }),
+            });
+        `);
+
+        const schema = discoverSchema(project, schemaPath);
+        const [notes] = schema.tables;
+        const dataModel = emitDataModel(schema);
+
+        // Doc_notes and Insert_notes each render both columns, with a single `| null`.
+        expect(dataModel.match(/^ {4}outer\?: string \| null;$/gmu)).toHaveLength(2);
+        expect(dataModel.match(/^ {4}both\?: string \| null;$/gmu)).toHaveLength(2);
+        expect(dataModel).not.toContain("null | null");
+        expect(renderArgsType(notes?.shape ?? {})).toBe("{ outer?: string | null; both?: string | null }");
     });
 
     it("emits a per-table GeoIndexName union and threads it into the facade", () => {

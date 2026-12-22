@@ -26,9 +26,6 @@ const pathParameterNames = (path: string): string[] => [...path.matchAll(ROUTE_P
  */
 const toOpenApiPath = (path: string): string => path.replaceAll(ROUTE_PARAM_RE, "{$1}");
 
-/** Unwrap a `v.optional(inner)` validator to its inner validator for parameter schemas. */
-const unwrapOptional = (validator: ValidatorIR): ValidatorIR => (validator.kind === "optional" ? (validator.inner ?? validator) : validator);
-
 /** An OpenAPI parameter object built from one declared validator. */
 interface OpenApiParameter {
     description?: string;
@@ -44,20 +41,16 @@ const buildParameters = (route: HttpRouteIR): OpenApiParameter[] => {
     const parameters: OpenApiParameter[] = [];
 
     for (const [name, validator] of Object.entries(route.searchParams)) {
-        const inner = unwrapOptional(validator);
-
         parameters.push({
             description: `Query parameter \`${name}\``,
             in: "query",
             name,
             required: !acceptsAbsentIr(validator, "input"),
-            schema: validatorIrToJsonSchema(inner, "input"),
+            schema: validatorIrToJsonSchema(validator, "input"),
         });
     }
 
     for (const [name, validator] of Object.entries(route.params)) {
-        const inner = unwrapOptional(validator);
-
         parameters.push({
             description: `Path parameter \`${name}\``,
             // A path param the template doesn't name is still surfaced (OpenAPI
@@ -66,7 +59,7 @@ const buildParameters = (route: HttpRouteIR): OpenApiParameter[] => {
             in: declaredPathNames.has(name) ? "path" : "query",
             name,
             required: declaredPathNames.has(name) ? true : !acceptsAbsentIr(validator, "input"),
-            schema: validatorIrToJsonSchema(inner, "input"),
+            schema: validatorIrToJsonSchema(validator, "input"),
         });
     }
 
@@ -255,12 +248,16 @@ const restOperation = (definition: FunctionIR, tag: string): { method: "get" | "
         operationId: `rest_${sanitizeNamespace(path)}`,
         responses: {
             "200": {
-                content: {
-                    "application/json": {
-                        schema: { description: "Procedure result. The shape is TS-inferred from the return type; best-effort — any JSON." },
-                    },
-                },
-                description: "Successful result (TypeScript-inferred return shape, documented best-effort).",
+                ...(definition.output
+                    ? successResponse(definition.output)
+                    : {
+                          content: {
+                              "application/json": {
+                                  schema: { description: "Procedure result. The shape is TS-inferred from the return type; best-effort — any JSON." },
+                              },
+                          },
+                          description: "Successful result (TypeScript-inferred return shape, documented best-effort).",
+                      }),
                 ...cacheResponseHeaders(definition.expose?.cache, isQuery ? "get" : "post"),
             },
             default: { $ref: ERROR_COMPONENT_REF },
@@ -273,14 +270,12 @@ const restOperation = (definition: FunctionIR, tag: string): { method: "get" | "
     if (isQuery) {
         // A query's args ride the query string; each becomes a query parameter, required unless the arg may be absent.
         const parameters = Object.entries(definition.args).map(([name, validator]) => {
-            const inner = unwrapOptional(validator);
-
             return {
                 description: `Argument \`${name}\` (JSON-encoded for non-string values).`,
                 in: "query" as const,
                 name,
                 required: !acceptsAbsentIr(validator, "input"),
-                schema: validatorIrToJsonSchema(inner, "input"),
+                schema: validatorIrToJsonSchema(validator, "input"),
             };
         });
 
