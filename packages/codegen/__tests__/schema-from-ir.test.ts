@@ -45,6 +45,10 @@ describe("schemaFromIr", () => {
         ["-9_007_199_254_740_993n", -9_007_199_254_740_993n],
         ["0xffn", 255n],
         ["-0x1_0n", -16n],
+        ["1_000", 1000],
+        ["-1_000.5", -1000.5],
+        ["0x10", 16],
+        ["-0x10", -16],
         ['"5n"', "5n"],
     ])("reads the literal %s as its runtime value", (source, expected) => {
         expect.assertions(1);
