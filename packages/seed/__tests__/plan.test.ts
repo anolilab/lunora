@@ -1,5 +1,6 @@
 import { defineSchema, defineTable } from "@lunora/server";
 import { v } from "@lunora/values";
+import { stableWireKey } from "@lunora/wire";
 import { describe, expect, it } from "vitest";
 
 import { copycat } from "../src/copycat";
@@ -427,7 +428,7 @@ describe("seedPlan — unique columns beyond enums and strings", () => {
     const rowsOf = (shape: Parameters<typeof defineTable>[0], count: number): ReadonlyArray<Record<string, unknown>> =>
         seedPlan(defineSchema({ t: defineTable(shape) }), { counts: { t: count }, now: 1_700_000_000_000, seed: 3 }).find((entry) => entry.table === "t")!.rows;
 
-    const distinct = (rows: ReadonlyArray<Record<string, unknown>>, column: string): number => new Set(rows.map((row) => JSON.stringify(row[column]))).size;
+    const distinct = (rows: ReadonlyArray<Record<string, unknown>>, column: string): number => new Set(rows.map((row) => stableWireKey(row[column]))).size;
 
     it("deals a declared numeric range without replacement and stays inside it", () => {
         expect.hasAssertions();
@@ -587,7 +588,7 @@ describe("seedPlan — unique columns beyond enums and strings", () => {
         // plain spelling seeded values the column's own validator rejects.
         const bounded = v.bigint().check(() => true, { schema: { maximum: 5, minimum: 1 } });
 
-        expect(rowsOf({ b: bounded }, 20).every((row) => (row.b as number) >= 1 && (row.b as number) <= 5)).toBe(true);
+        expect(rowsOf({ b: bounded }, 20).every((row) => (row.b as bigint) >= 1n && (row.b as bigint) <= 5n)).toBe(true);
     });
 
     it("seeds v.timestamp() and its .unique() twin into the same era", () => {

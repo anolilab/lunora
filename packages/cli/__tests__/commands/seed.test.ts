@@ -2,6 +2,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { v } from "@lunora/values";
+import { decodeWire } from "@lunora/wire";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { StreamingFetchLike } from "../../src/commands/data-transfer";
@@ -162,6 +164,79 @@ export default defineSchema({
         // draw repeats a parent in most runs, and a repeat fails both checks whichever pair the planner picks.
         expect(linked("authorId")).toStrictEqual(parents("authors"));
         expect(linked("bookId")).toStrictEqual(parents("books"));
+    });
+
+    it("writes bigint and bytes cells in the export's wire form, which decodes to values the columns accept", async () => {
+        expect.assertions(3);
+
+        mkdirSync(join(workDir, "lunora"), { recursive: true });
+        writeFileSync(
+            join(workDir, "lunora", "schema.ts"),
+            `import { defineSchema, defineTable } from "@lunora/server";
+import { v } from "@lunora/values";
+
+export default defineSchema({
+    readings: defineTable({ amount: v.bigint(), blobs: v.array(v.bytes()), place: v.geoPoint() }),
+});
+`,
+            "utf8",
+        );
+        vi.spyOn(process.stdout, "write").mockReturnValue(true);
+
+        const { ndjson } = await runSeedCommand({ count: 5, cwd: workDir, dryRun: true, logger: silentLogger() });
+        const documents = ndjson
+            .split("\n")
+            .filter((line) => line.trim().length > 0 && !line.startsWith('{"end"'))
+            .map((line) => (JSON.parse(line) as { doc: Record<string, unknown> }).doc);
+        const reading = v.object({ amount: v.bigint(), blobs: v.array(v.bytes()), place: v.geoPoint() });
+
+        expect(documents).toHaveLength(5);
+        expect(documents[0]!.amount).toStrictEqual(["$lunora.wire$", "bigint", expect.stringMatching(/^\d+$/u)]);
+        expect(documents.map((document) => reading.safeParse(decodeWire(document))).filter((parsed) => !parsed.ok)).toStrictEqual([]);
+    });
+
+    describe("closed domains read from the schema source", () => {
+        const seedColumn = async (column: string, count: number): Promise<unknown[]> => {
+            mkdirSync(join(workDir, "lunora"), { recursive: true });
+            writeFileSync(
+                join(workDir, "lunora", "schema.ts"),
+                `import { defineSchema, defineTable } from "@lunora/server";
+import { v } from "@lunora/values";
+
+export default defineSchema({ t: defineTable({ c: ${column} }) });
+`,
+                "utf8",
+            );
+            vi.spyOn(process.stdout, "write").mockReturnValue(true);
+
+            const { ndjson } = await runSeedCommand({ count, cwd: workDir, dryRun: true, logger: silentLogger() });
+
+            return ndjson
+                .split("\n")
+                .filter((line) => line.trim().length > 0 && !line.startsWith('{"end"'))
+                .map((line) => decodeWire((JSON.parse(line) as { doc: Record<string, unknown> }).doc.c));
+        };
+
+        it.each([
+            ["v.boolean().unique()", [false, true]],
+            ["v.boolean().nullable().unique()", [false, true, null]],
+            ['v.union(v.literal("a"), v.literal("b"), v.null()).unique()', ["a", "b", null]],
+            ["v.union(v.literal(1n), v.literal(-2_000n)).unique()", [1n, -2000n]],
+            ["v.array(v.boolean()).unique()", [[], [false], [true]]],
+        ])("deals %s each declared value once", async (column, expected: unknown[]) => {
+            expect.assertions(2);
+
+            const values = await seedColumn(column, expected.length);
+
+            expect(values).toHaveLength(expected.length);
+            expect(values).toStrictEqual(expect.arrayContaining(expected));
+        });
+
+        it("refuses more rows than a unique boolean has values, naming the column", async () => {
+            expect.assertions(1);
+
+            await expect(seedColumn("v.boolean().unique()", 3)).rejects.toThrow(/unique column "c" has only 2 possible values/u);
+        });
     });
 
     it("rejects an unknown --table", async () => {

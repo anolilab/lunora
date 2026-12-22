@@ -22,6 +22,7 @@ import { existsSync } from "node:fs";
 import { discoverSchema, schemaFromIr } from "@lunora/codegen";
 import { LunoraError } from "@lunora/errors";
 import type { TablePlan } from "@lunora/seed";
+import { encodeWire } from "@lunora/wire";
 import { Project } from "ts-morph";
 
 import join from "../path";
@@ -77,25 +78,6 @@ interface SeedResponse {
     readonly status: number;
 }
 
-/**
- * Make a generated row JSON-safe: a `v.bigint` cell becomes a number (the
- * generator's range is small and safe) and a `v.bytes` `ArrayBuffer` becomes a
- * byte array. Mirrors the `lunora seed` CLI's NDJSON serialization so both
- * adapters hand the writer the same wire shape. Every other generated value is
- * already JSON-native.
- */
-const jsonReplacer = (_key: string, value: unknown): unknown => {
-    if (typeof value === "bigint") {
-        return Number(value);
-    }
-
-    if (value instanceof ArrayBuffer) {
-        return [...new Uint8Array(value)];
-    }
-
-    return value;
-};
-
 /** Clamp a requested count to a positive integer within the safety bound. */
 const clampCount = (count: number | undefined): number => {
     if (typeof count !== "number" || !Number.isFinite(count)) {
@@ -108,7 +90,7 @@ const clampCount = (count: number | undefined): number => {
 /**
  * Handle a generate-rows request: statically lift the schema, generate `count`
  * rows for `table` (linking foreign keys to the supplied existing ids rather
- * than fabricating parents), and return them JSON-safe for the client to insert.
+ * than fabricating parents), and return them wire-encoded for the client to insert.
  *
  * Only the requested table's rows are ever returned, so a foreign key with no
  * `existingIds` to resolve against is answered with `409
@@ -192,11 +174,9 @@ const handleSeedRequest = async (request: SeedRequest): Promise<SeedResponse> =>
     }
 
     const rows = plan.find((entry) => entry.table === table)?.rows ?? [];
-    // Round-trip through the replacer so bigint/ArrayBuffer cells survive the
-    // host's own `JSON.stringify` of the response body.
-    const jsonSafeRows = JSON.parse(JSON.stringify(rows, jsonReplacer)) as ReadonlyArray<Record<string, unknown>>;
 
-    return { body: { ok: true, rows: jsonSafeRows }, status: 200 };
+    // The studio client `decodeWire`s the reply, so a bigint or bytes cell arrives as the column's own type.
+    return { body: { ok: true, rows: encodeWire(rows) }, status: 200 };
 };
 
 export type { SeedRequest, SeedRequestBody, SeedResponse };

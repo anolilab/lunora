@@ -73,8 +73,8 @@ describe("generateValue — a one-sided bound outside the default window", () =>
     /** Enough rows that a range wide enough to vary is visibly not a single pinned value. */
     const ROWS = 40;
 
-    const seedColumn = (validator: Validator, field: string): ReadonlyArray<number> =>
-        Array.from({ length: ROWS }, (_unused, index) => generateValue(validator, field, [field, index], NOW) as number);
+    const seedColumn = (validator: Validator, field: string): ReadonlyArray<bigint | number> =>
+        Array.from({ length: ROWS }, (_unused, index) => generateValue(validator, field, [field, index], NOW) as bigint | number);
 
     it.each([
         ["a bigint capped below the default floor", v.bigint(), { maximum: -1 }, Number.NEGATIVE_INFINITY, -1],
@@ -90,7 +90,7 @@ describe("generateValue — a one-sided bound outside the default window", () =>
         // was told to stay under, for every row.
         const values = seedColumn(withConstraints(base, constraints), "amount");
 
-        expect(values.filter((value) => !Number.isInteger(value) || value < min || value > max)).toStrictEqual([]);
+        expect(values.filter((value) => !Number.isInteger(Number(value)) || value < min || value > max)).toStrictEqual([]);
         expect(new Set(values).size).toBeGreaterThan(1);
     });
 
@@ -129,48 +129,42 @@ describe("generateValue — record key validator", () => {
     });
 });
 
-describe("generateValue — bigint wire representation", () => {
-    it("emits a plain number (not BigInt) so the value is JSON-serialisable", () => {
-        expect.hasAssertions();
+describe("generateValue — native bigint and bytes values", () => {
+    it("emits a bigint inside the default range", () => {
+        expect.assertions(3);
 
-        const value = generateValue(v.bigint(), "count", "test-input", NOW);
+        const value = generateValue(v.bigint(), "count", "test-input", NOW) as bigint;
 
-        expect(typeof value).toBe("number");
-        // Must be an integer and within the safe integer range.
-        expect(Number.isInteger(value)).toBe(true);
-        expect(value as number).toBeGreaterThanOrEqual(0);
-        expect(value as number).toBeLessThanOrEqual(1_000_000);
-        // Must not throw in JSON.stringify (BigInt would throw).
-        expect(() => JSON.stringify(value)).not.toThrow();
+        expect(value).toBeTypeOf("bigint");
+        expect(value).toBeGreaterThanOrEqual(0n);
+        expect(value).toBeLessThanOrEqual(1_000_000n);
+    });
+
+    it("emits an ArrayBuffer of eight bytes", () => {
+        expect.assertions(2);
+
+        const value = generateValue(v.bytes(), "data", "test-input", NOW) as ArrayBuffer;
+
+        expect(value).toBeInstanceOf(ArrayBuffer);
+        expect(value.byteLength).toBe(8);
+    });
+
+    it("turns the integers of a bigint column's JSON Schema enum into bigints", () => {
+        expect.assertions(1);
+
+        const value = generateValue(withConstraints(v.bigint(), { enum: [3, 7] }), "tier", "test-input", NOW);
+
+        expect([3n, 7n]).toContain(value);
     });
 });
 
-describe("generateValue — bytes wire representation", () => {
-    it("emits a number[] that survives JSON round-trip without a custom replacer", () => {
-        expect.hasAssertions();
+describe("generateValue — a kind it has no generator for", () => {
+    it("refuses by name instead of seeding a word", () => {
+        expect.assertions(1);
 
-        const value = generateValue(v.bytes(), "data", "test-input", NOW);
+        const unknownKind = { ...v.string(), kind: "polygon" } as unknown as Validator;
 
-        expect(Array.isArray(value)).toBe(true);
-        expect((value as number[]).every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255)).toBe(true);
-
-        // Must survive JSON.stringify/parse without any custom replacer. The
-        // JSON round-trip is the property under test (the wire path), so
-        // structuredClone is deliberately not used here.
-        // eslint-disable-next-line unicorn/prefer-structured-clone -- asserting JSON-wire survival, not deep-cloning
-        const roundTripped = JSON.parse(JSON.stringify(value)) as unknown;
-
-        expect(roundTripped).toEqual(value);
-    });
-
-    it("produces a revivable ArrayBuffer via Uint8Array.from for the testing adapter", () => {
-        expect.hasAssertions();
-
-        const value = generateValue(v.bytes(), "payload", "test-input", NOW) as number[];
-        const { buffer } = Uint8Array.from(value);
-
-        expect(buffer).toBeInstanceOf(ArrayBuffer);
-        expect(new Uint8Array(buffer)).toHaveLength(value.length);
+        expect(() => generateValue(unknownKind, "area", "input", NOW)).toThrow(/column "area" is a v\.polygon\(\) column/u);
     });
 });
 

@@ -127,6 +127,8 @@ lunora seed --seed 42 --now 1750000000000  # byte-identical run (pin both)
 lunora seed --dry-run                    # print NDJSON, write nothing
 ```
 
+Generated rows hold native values (a `bigint` for `v.bigint()`, an `ArrayBuffer` for `v.bytes()`); the CLI writes them in the same wire form as `lunora export`. To send `seedPlan` rows as JSON yourself, encode them with `encodeWire` from `@lunora/wire`.
+
 Also: `--allow-orphans` (let a required foreign key with no parent row take a dangling id instead of failing), `--batch-size` (rows per HTTP request, default 500), `--url` (worker URL, default `http://localhost:8787`), `--prod` (target production: takes `--url`, or else the worker URL that `lunora link` recorded for production), `--token` / `LUNORA_ADMIN_TOKEN` (admin bearer; prefer the env var), `--yes` (skip the non-local confirmation prompt). To start from empty local data, stop `lunora dev`, run `lunora reset`, start `lunora dev` again, then run `lunora seed`.
 
 ## Limitations

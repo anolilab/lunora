@@ -82,6 +82,7 @@
         "@lunora/container": "^1.0.0-alpha.118",
         "@lunora/errors": ">=1.0.0-alpha.51 <2.0.0-0",
         "@lunora/seed": "^1.0.0-alpha.286",
+        "@lunora/wire": "^1.0.0-alpha.10",
         "@visulima/colorize": "catalog:cli",
         "@visulima/find-ai-runner": "catalog:cli",
         "@visulima/fs": "catalog:cli",

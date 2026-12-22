@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { discoverSchema, schemaFromIr } from "@lunora/codegen";
 import { resolveSchemaDirectory } from "@lunora/config";
 import { seedPlan } from "@lunora/seed";
+import { encodeWire } from "@lunora/wire";
 import { join } from "@visulima/path";
 import { Project } from "ts-morph";
 
@@ -67,24 +68,6 @@ interface SeedCommandResult extends CommandResult<SeedCommandData> {
     /** The generated NDJSON (empty when the run failed before planning). */
     ndjson: string;
 }
-
-/**
- * JSON replacer that keeps seeded `v.bigint` / `v.bytes` values serializable:
- * a bigint becomes a number (the generator's range is small and safe) and an
- * `ArrayBuffer` becomes a byte array. Every other generated value is already
- * JSON-native (string / number / boolean / null / nested object / array).
- */
-const ndjsonReplacer = (_key: string, value: unknown): unknown => {
-    if (typeof value === "bigint") {
-        return Number(value);
-    }
-
-    if (value instanceof ArrayBuffer) {
-        return [...new Uint8Array(value)];
-    }
-
-    return value;
-};
 
 /**
  * A non-inserting failure result: no rows, and therefore no `data` — an empty
@@ -251,13 +234,15 @@ const confirmRemoteSeedTarget = async (
  * Turn a seed plan into the NDJSON lines it inserts (or prints). Separated from
  * the orchestration because it is the one pure step — schema in, rows out — and
  * `runSeedCommand` reads better as a sequence of decisions without it.
+ *
+ * Each document is wire-encoded, the form `lunora export` writes and the import endpoint decodes.
  */
 const generateSeedRows = (plan: ReturnType<typeof seedPlan>): { lines: string[]; ndjson: string } => {
     const lines: string[] = [];
 
     for (const { rows, table } of plan) {
         for (const row of rows) {
-            lines.push(JSON.stringify({ doc: row, table }, ndjsonReplacer));
+            lines.push(JSON.stringify({ doc: encodeWire(row), table }));
         }
     }
 

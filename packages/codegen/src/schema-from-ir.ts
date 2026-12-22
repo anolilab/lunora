@@ -37,10 +37,13 @@ interface SyntheticValidator {
     kind: string;
 }
 
+/** A number or bigint literal's source text: an optional sign, the digits in any base with or without separators, then the bigint suffix. */
+const NUMERIC_LITERAL = /^(-?)(\d(?:[\w.]|e[+-])*?)(n?)$/iu;
+
 /**
  * Parse a `v.literal(...)` value from the IR's verbatim source text. Handles
- * JSON-native literals (numbers, booleans, double-quoted strings) and
- * single-quoted string literals; anything else (template/computed literals)
+ * JSON-native literals (numbers, booleans, double-quoted strings), bigints, numbers
+ * JSON cannot read and single-quoted string literals; anything else (template/computed literals)
  * falls through to the trimmed source text. Literals only feed `copycat.oneOf`
  * over union members, so an imperfect parse still yields a deterministic value.
  */
@@ -49,6 +52,15 @@ const parseLiteral = (text: string): unknown => {
         return JSON.parse(text);
     } catch {
         const trimmed = text.trim();
+        const [, sign, digits, suffix] = NUMERIC_LITERAL.exec(trimmed) ?? [];
+
+        if (digits !== undefined) {
+            // The sign is applied afterwards: `BigInt("-0x1f")` throws and `Number("-0x1f")` is NaN.
+            const plain = digits.replaceAll("_", "");
+            const magnitude = suffix === "n" ? BigInt(plain) : Number(plain);
+
+            return sign === "-" ? -magnitude : magnitude;
+        }
 
         // A single-quoted string literal (`'admin'`) isn't valid JSON; strip the quotes.
         if (trimmed.length >= 2 && (trimmed.startsWith("'") || trimmed.startsWith('"')) && trimmed.at(-1) === trimmed[0]) {

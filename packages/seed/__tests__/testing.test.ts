@@ -44,4 +44,26 @@ describe("seed (testing adapter)", () => {
 
         expect(posts.every((post) => userIds.has(post.authorId as string))).toBe(true);
     });
+
+    it("inserts native values, nested ones included, through the harness's own validation", async () => {
+        expect.assertions(3);
+
+        const nativeSchema = defineSchema({
+            readings: defineTable({
+                amount: v.bigint(),
+                history: v.array(v.object({ delta: v.bigint(), raw: v.bytes() })).min(1),
+                place: v.geoPoint(),
+            }),
+        });
+
+        harness = lunoraTest(nativeSchema);
+        await seed(harness, nativeSchema, { counts: { readings: 3 } });
+
+        const readings = await harness.run((context) => context.db.query("readings").collect());
+        const [first] = readings as unknown as { amount: bigint; history: { delta: bigint }[] }[];
+
+        expect(readings).toHaveLength(3);
+        expect(first!.amount).toBeTypeOf("bigint");
+        expect(first!.history[0]!.delta).toBeTypeOf("bigint");
+    });
 });

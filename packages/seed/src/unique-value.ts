@@ -80,6 +80,15 @@ const TIMESTAMP_STEP_MS = 60_000;
 /** Bytes columns are 8 bytes wide; the first four carry the index, so the capacity is the range of a uint32. */
 const BYTES_CAPACITY = 2 ** 32;
 
+/** Micro-degrees around the globe: how many distinct longitudes a unique `v.geoPoint()` column deals. */
+const LONGITUDE_STEPS = 360_000_000;
+
+/**
+ * Micro-degrees between two consecutive rows' longitudes. Coprime with {@link LONGITUDE_STEPS}, so every
+ * index below it lands on its own longitude, and large enough that a small batch still spreads over the globe.
+ */
+const LONGITUDE_STRIDE = 22_249_223;
+
 /**
  * Deterministically shuffle a finite domain so dealt values aren't simply the
  * declaration order. Hashed per (table, column); variance across seeds comes
@@ -394,8 +403,14 @@ const stringDeal = (constraints: Constraints, table: string, column: string): Un
  */
 const planUniqueFkDeal = (pool: ReadonlyArray<string>, table: string, column: string): UniqueDeal => domainDeal(pool, table, column);
 
+/**
+ * Whether the column accepts `value`, `.check()` refinements included. A validator `@lunora/codegen`'s
+ * `schemaFromIr` read from source has no parser and its refinements are unknown, so its domain is taken as declared.
+ */
+const accepts = (validator: Validator, value: unknown): boolean => (validator as Partial<Validator>).safeParse?.(value).ok ?? true;
+
 /** The members of a finite domain that the validator accepts; a `.check()` refinement can rule some out. */
-const acceptedBy = (validator: Validator, domain: ReadonlyArray<unknown>): ReadonlyArray<unknown> => domain.filter((value) => validator.safeParse(value).ok);
+const acceptedBy = (validator: Validator, domain: ReadonlyArray<unknown>): ReadonlyArray<unknown> => domain.filter((value) => accepts(validator, value));
 
 /**
  * Add `null` to a closed domain when the column is `.nullable()`: a SQL NULL is one more value the
@@ -556,7 +571,7 @@ const arrayValuesDeal = (field: FieldSpec, constraints: Constraints, table: stri
         valueAt: (index) => {
             const value = arrayAt(domain, shortest, index % count);
 
-            if (!field.validator.safeParse(value).ok) {
+            if (!accepts(field.validator, value)) {
                 refuse(
                     table,
                     field.name,
@@ -638,7 +653,9 @@ const planUniqueDeal = (field: FieldSpec, options: UniqueDealOptions): UniqueDea
         }
 
         case "bigint": {
-            return boundedNumeric(constraints, BIGINT_RANGE, field.name);
+            const { capacity, valueAt } = boundedNumeric(constraints, BIGINT_RANGE, field.name);
+
+            return { capacity, valueAt: (index, generate) => BigInt(valueAt(index, generate) as number) };
         }
 
         case "boolean": {
@@ -646,24 +663,37 @@ const planUniqueDeal = (field: FieldSpec, options: UniqueDealOptions): UniqueDea
         }
 
         case "bytes": {
-            // Mirrors the generator's 8-byte plain-number array: the first four
-            // bytes carry the index, the rest stay hashed so the value still
-            // looks like data rather than a counter.
+            // Mirrors the generator's 8-byte buffer: the first four bytes carry
+            // the index, the rest stay hashed so the value still looks like data
+            // rather than a counter.
             return {
                 capacity: BYTES_CAPACITY,
-                valueAt: (index) => [
-                    Math.floor(index / 16_777_216) % 256,
-                    Math.floor(index / 65_536) % 256,
-                    Math.floor(index / 256) % 256,
-                    index % 256,
-                    ...Array.from({ length: 4 }, (_, offset) => copycat.int([table, field.name, "unique-bytes", offset], { max: 255, min: 0 })),
-                ],
+                valueAt: (index) =>
+                    Uint8Array.of(
+                        Math.floor(index / 16_777_216) % 256,
+                        Math.floor(index / 65_536) % 256,
+                        Math.floor(index / 256) % 256,
+                        index % 256,
+                        ...Array.from({ length: 4 }, (_, offset) => copycat.int([table, field.name, "unique-bytes", offset], { max: 255, min: 0 })),
+                    ).buffer,
             };
         }
 
         case "date":
         case "timestamp": {
             return temporalDeal(now);
+        }
+
+        case "geoPoint": {
+            // The longitude carries the index; the latitude stays generated.
+            return {
+                capacity: LONGITUDE_STEPS,
+                valueAt: (index, generate) => {
+                    const { lat } = generate() as { lat: number };
+
+                    return { lat, lng: (((index * LONGITUDE_STRIDE) % LONGITUDE_STEPS) - LONGITUDE_STEPS / 2) / 1_000_000 };
+                },
+            };
         }
 
         case "literal": {
