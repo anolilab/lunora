@@ -11,12 +11,20 @@
     const context = useAuthUI();
     const t = context.localization;
     const enabled = isFlowEnabled(context, "twoFactor", "TwoFactorSetupCard");
-    const { actions, state: flow } = controllerStore(createTwoFactorSetupController);
+    const { actions, state: flow } = controllerStore((context_) => createTwoFactorSetupController(context_, { autoLoad: enabled }));
     const secret = $derived(totpSecret($flow.totpUri));
 </script>
 
 {#if enabled}
-    {#if $flow.step === "enabled"}
+    {#if $flow.step === "loading"}
+        <AuthCard title={t.twoFactorSetup}>
+            <p class="lunora-auth-card__description" role="status">{t.loading}</p>
+        </AuthCard>
+    {:else if $flow.step === "ineligible"}
+        <AuthCard title={t.twoFactorSetup}>
+            <p class="lunora-auth-note">{t.twoFactorNeedsPassword}</p>
+        </AuthCard>
+    {:else if $flow.step === "enabled"}
         <AuthCard title={t.twoFactorSetup}>
             <FormBanner error={$flow.error} success={t.twoFactorEnabled} />
             <form

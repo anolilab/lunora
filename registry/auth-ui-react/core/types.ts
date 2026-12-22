@@ -34,6 +34,8 @@ interface AuthUser {
      */
     image?: string | null;
     name?: string;
+    /** From the `twoFactor` plugin; absent when the server does not run it. */
+    twoFactorEnabled?: boolean | null;
 }
 
 /** One active session row, as `listSessions` returns it. */

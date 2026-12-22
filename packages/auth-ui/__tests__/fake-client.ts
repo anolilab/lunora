@@ -7,7 +7,7 @@
  */
 import { vi } from "vitest";
 
-import type { AuthClient, AuthResponse } from "../src/core";
+import type { AuthClient, AuthResponse, AuthUser } from "../src/core";
 import { registerAuthClientPlugins } from "../src/core";
 
 const ok = <T>(data: T = null as T): Promise<AuthResponse<T>> => Promise.resolve({ data, error: null });
@@ -48,6 +48,25 @@ const pluginClient = (): FakeClient => {
     return { client, signInEmail: bare.signInEmail };
 };
 
+/** A signed-in account with the `twoFactor` plugin, and the sign-in methods it is linked to. */
+const accountClient = (user: AuthUser, providerIds: ReadonlyArray<string> = ["credential"]): AuthClient => {
+    const client = {
+        getSession: vi.fn(() => ok({ user })),
+        listAccounts: vi.fn(() =>
+            ok(
+                providerIds.map((providerId) => {
+                    return { providerId };
+                }),
+            ),
+        ),
+        twoFactor: { disable: vi.fn(() => ok({ status: true })) },
+    } as unknown as AuthClient;
+
+    registerAuthClientPlugins(client, { twoFactor: true });
+
+    return client;
+};
+
 /** The router bridge every provider requires. */
 const fakeNav = (): { navigate: (to: string) => void; replace: (to: string) => void } => {
     return {
@@ -57,4 +76,4 @@ const fakeNav = (): { navigate: (to: string) => void; replace: (to: string) => v
 };
 
 export type { FakeClient };
-export { bareClient, fakeNav, ok, pluginClient };
+export { accountClient, bareClient, fakeNav, ok, pluginClient };

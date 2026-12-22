@@ -4,7 +4,7 @@
  * only place flow logic lives.
  */
 export type { AccountsActions, AccountsController } from "./accounts";
-export { createAccountsController, linkableProviders, NON_SOCIAL_PROVIDERS } from "./accounts";
+export { createAccountsController, hasPassword, linkableProviders, NON_SOCIAL_PROVIDERS } from "./accounts";
 export type { ActiveMemberActions, ActiveMemberController, ActiveMemberState } from "./active-member";
 export { createActiveMemberController } from "./active-member";
 export type { AdminUsersActions, AdminUsersController, AdminUsersOptions, AdminUsersState } from "./admin-users";
@@ -124,7 +124,7 @@ export type { ThemeMode, ThemeModeActions, ThemeModeController, ThemeModeOptions
 export { createThemeModeController, THEME_MODES, THEME_STORAGE_KEY } from "./theme-mode";
 export type { Toast, ToastState } from "./toast";
 export { dismissToast, getToasts, pushToast, resetToasts, subscribeToasts, TOAST_DURATION_MS } from "./toast";
-export type { TwoFactorSetupActions, TwoFactorSetupController, TwoFactorSetupState } from "./two-factor-setup";
+export type { TwoFactorSetupActions, TwoFactorSetupController, TwoFactorSetupOptions, TwoFactorSetupState } from "./two-factor-setup";
 export { createTwoFactorSetupController, totpSecret } from "./two-factor-setup";
 export type { TwoFactorField, TwoFactorVerifyOptions } from "./two-factor-verify";
 export { createTwoFactorVerifyController } from "./two-factor-verify";

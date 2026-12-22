@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import type { AuthClient, AuthResponse, ControllerContext } from "../../src/core";
+import type { AuthClient, AuthResponse, AuthUser, ControllerContext, SessionData, TwoFactorSetupController, TwoFactorSetupState } from "../../src/core";
 import { createMembersController, createOrganizationsController, createTwoFactorSetupController, resolveContext } from "../../src/core";
 
 const ok = <T>(data: T = null as T): Promise<AuthResponse<T>> => Promise.resolve({ data, error: null });
@@ -172,6 +172,132 @@ describe("createTwoFactorSetupController", () => {
 
         expect(client.twoFactor.disable as ReturnType<typeof vi.fn>).not.toHaveBeenCalled();
         expect(controller.getState().password.error).toBeDefined();
+    });
+
+    describe("the step it opens on", () => {
+        const accountClient = (user: AuthUser, providerIds: ReadonlyArray<string> = ["credential"]): AuthClient =>
+            stubClient({
+                getSession: vi.fn(() => ok({ user })),
+                listAccounts: vi.fn(() =>
+                    ok(
+                        providerIds.map((providerId) => {
+                            return { providerId };
+                        }),
+                    ),
+                ),
+            });
+
+        /** Resolves once the controller has left `loading`. */
+        const settled = async (controller: TwoFactorSetupController): Promise<TwoFactorSetupState> =>
+            new Promise((resolve) => {
+                const stop = controller.subscribe(() => {
+                    if (controller.getState().step !== "loading") {
+                        stop();
+                        resolve(controller.getState());
+                    }
+                });
+            });
+
+        it("opens on enabled for a user whose session says 2FA is on, and lets them disable it", async () => {
+            expect.assertions(4);
+
+            const client = accountClient({ email: "a@b.co", twoFactorEnabled: true });
+            const controller = createTwoFactorSetupController(makeContext(client));
+
+            expect(controller.getState().step).toBe("loading");
+
+            await expect(settled(controller)).resolves.toMatchObject({ step: "enabled" });
+
+            controller.actions.setPassword("secret1234");
+            await controller.actions.disable();
+
+            expect(client.twoFactor.disable as ReturnType<typeof vi.fn>).toHaveBeenCalledWith({ password: "secret1234" });
+            expect(controller.getState().step).toBe("start");
+        });
+
+        it("resets an enrolled user to enabled, never to the enrolment form", async () => {
+            expect.assertions(2);
+
+            const controller = createTwoFactorSetupController(makeContext(accountClient({ twoFactorEnabled: true })));
+
+            await settled(controller);
+            controller.actions.setPassword("secret1234");
+            controller.actions.reset();
+
+            expect(controller.getState().step).toBe("enabled");
+            expect(controller.getState().password.value).toBe("");
+        });
+
+        it("resets to enabled after enrolling in the same mount", async () => {
+            expect.assertions(1);
+
+            const controller = createTwoFactorSetupController(makeContext(accountClient({ twoFactorEnabled: false })));
+
+            await settled(controller);
+            controller.actions.setPassword("secret1234");
+            await controller.actions.enable();
+            controller.actions.setCode("123456");
+            await controller.actions.verify();
+            controller.actions.reset();
+
+            expect(controller.getState().step).toBe("enabled");
+        });
+
+        it("says an account without a password needs one, instead of offering a form it cannot submit", async () => {
+            expect.assertions(1);
+
+            const controller = createTwoFactorSetupController(makeContext(accountClient({ twoFactorEnabled: false }, ["github"])));
+
+            await expect(settled(controller)).resolves.toMatchObject({ step: "ineligible" });
+        });
+
+        it("reports a failed session read and falls back to the start step", async () => {
+            expect.assertions(3);
+
+            const onError = vi.fn();
+            const client = stubClient({
+                getSession: vi.fn(() => Promise.resolve({ data: null, error: { message: "offline" } })),
+                listAccounts: vi.fn(() => ok([{ providerId: "credential" }])),
+            });
+            const controller = createTwoFactorSetupController({ ...makeContext(client), onError });
+
+            await expect(settled(controller)).resolves.toMatchObject({ step: "start" });
+            expect(controller.getState().error).toBeUndefined();
+            expect(onError).toHaveBeenCalledTimes(1);
+        });
+
+        it("does not let a slow session read overrule a disable that already succeeded", async () => {
+            expect.assertions(1);
+
+            const session = Promise.withResolvers<AuthResponse<SessionData>>();
+            const client = stubClient({ getSession: vi.fn(() => session.promise), listAccounts: vi.fn(() => ok([{ providerId: "credential" }])) });
+            const controller = createTwoFactorSetupController(makeContext(client));
+
+            controller.actions.setPassword("secret1234");
+            await controller.actions.disable();
+
+            session.resolve({ data: { user: { twoFactorEnabled: true } }, error: null });
+            await session.promise;
+            await flush();
+            await flush();
+            controller.actions.reset();
+
+            expect(controller.getState().step).toBe("start");
+        });
+
+        it("reads the session once, not per keystroke", async () => {
+            expect.assertions(1);
+
+            const client = accountClient({ twoFactorEnabled: true });
+            const controller = createTwoFactorSetupController(makeContext(client));
+
+            await settled(controller);
+            controller.actions.setPassword("s");
+            controller.actions.setPassword("se");
+            await flush();
+
+            expect(client.getSession as ReturnType<typeof vi.fn>).toHaveBeenCalledTimes(1);
+        });
     });
 
     it("disables and resets to the start step", async () => {

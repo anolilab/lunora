@@ -68,7 +68,7 @@ describe("twoFactorSetupCard", () => {
         const client = stubClient();
         renderWith(client, <TwoFactorSetupCard />);
 
-        fireEvent.change(screen.getByLabelText("Password"), { target: { value: "secret1234" } });
+        fireEvent.change(await screen.findByLabelText("Password"), { target: { value: "secret1234" } });
         fireEvent.click(screen.getByRole("button", { name: "Enable 2FA" }));
 
         await waitFor(() => {

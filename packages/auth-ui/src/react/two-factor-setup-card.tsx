@@ -2,7 +2,6 @@
 
 import type { ReactElement } from "react";
 
-import { createAccountsController } from "../core/accounts";
 import { isFlowEnabled } from "../core/flow-gate";
 import { createTwoFactorSetupController, totpSecret } from "../core/two-factor-setup";
 import { onSubmit } from "./on-submit";
@@ -11,32 +10,27 @@ import { useAuthUI } from "./provider";
 import { useController } from "./use-controller";
 
 const TwoFactorSetupCard = (): ReactElement | null => {
-    // Enrolment needs the account's password, which an OAuth-only user does not
-    // have. A `credential` row in the linked accounts is what says they do.
-    const [accounts] = useController(createAccountsController);
     const context = useAuthUI();
     const { localization: t } = context;
-    const [state, actions] = useController(createTwoFactorSetupController);
+    const enabled = isFlowEnabled(context, "twoFactor", "TwoFactorSetupCard");
+    const [state, actions] = useController((context_) => createTwoFactorSetupController(context_, { autoLoad: enabled }), [enabled]);
     const pending = state.status === "submitting";
 
-    if (!isFlowEnabled(context, "twoFactor", "TwoFactorSetupCard")) {
+    if (!enabled) {
         return null;
     }
 
-    /*
-     * An OAuth-only account has no password, and enrolment requires one. The
-     * card stays visible and explains that, rather than vanishing: a security
-     * setting that is simply absent reads as "this app doesn't support 2FA",
-     * which sends people looking for a setting that is right there.
-     *
-     * Only a *successful* read that found no credential row counts. While it is
-     * loading, or if it failed, the card behaves as before — same rule as the
-     * flow gate: don't hide something you cannot reason about.
-     */
-    const knowsAccounts = !accounts.loading && accounts.error === undefined && accounts.status === "success";
-    const missingPassword = knowsAccounts && !accounts.items.some((account) => account.providerId === "credential");
+    if (state.step === "loading") {
+        return (
+            <AuthCard title={t.twoFactorSetup}>
+                <p className="lunora-auth-card__description" role="status">
+                    {t.loading}
+                </p>
+            </AuthCard>
+        );
+    }
 
-    if (missingPassword) {
+    if (state.step === "ineligible") {
         return (
             <AuthCard title={t.twoFactorSetup}>
                 <p className="lunora-auth-note">{t.twoFactorNeedsPassword}</p>

@@ -35,6 +35,12 @@ interface AccountsActions {
 
 type AccountsController = Controller<ResourceState<AuthAccount>, AccountsActions>;
 
+/**
+ * Whether the user has a password at all: an account created through OAuth has
+ * no `credential` row, so every flow that asks for "your password" is closed to it.
+ */
+const hasPassword = (accounts: ReadonlyArray<AuthAccount>): boolean => accounts.some((account) => account.providerId === "credential");
+
 /** Providers already linked, so a view can render the rest as "available to link". */
 const linkedProviderIds = (accounts: ReadonlyArray<AuthAccount>): ReadonlyArray<string> =>
     accounts.map((account) => account.providerId).filter((id): id is string => id !== undefined && !NON_SOCIAL_PROVIDERS.has(id));
@@ -96,4 +102,4 @@ const createAccountsController = (context: ControllerContext, options: { autoLoa
 };
 
 export type { AccountsActions, AccountsController };
-export { createAccountsController, linkableProviders, NON_SOCIAL_PROVIDERS };
+export { createAccountsController, hasPassword, linkableProviders, NON_SOCIAL_PROVIDERS };
