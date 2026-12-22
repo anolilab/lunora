@@ -7,8 +7,8 @@ import restDispatch from "../../src/lib/rest-dispatch";
 const operation = { httpPath: "/api/health", method: "GET" };
 
 /** A fetch stub resolving with a JSON body; records its call for assertions. */
-const stubFetch = (): ReturnType<typeof vi.fn> => {
-    const stub = vi.fn<() => Promise<{ text: () => Promise<string> }>>().mockResolvedValue({ text: async () => JSON.stringify({ ok: true }) });
+const stubFetch = (status = 200): ReturnType<typeof vi.fn> => {
+    const stub = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ ok: status === 200 }, { status }));
 
     vi.stubGlobal("fetch", stub);
 
@@ -28,7 +28,15 @@ describe("restDispatch", () => {
         const value = await restDispatch(operation, {}, "http://127.0.0.1:8787", "secret");
 
         expect(stub).toHaveBeenCalledWith("http://127.0.0.1:8787/api/health", expect.anything());
-        expect(value).toStrictEqual({ ok: true });
+        expect(value).toStrictEqual({ body: { ok: true }, ok: true, status: 200 });
+    });
+
+    it("reports the HTTP status of a refused request alongside its body", async () => {
+        expect.assertions(1);
+
+        stubFetch(404);
+
+        await expect(restDispatch(operation, {}, "http://127.0.0.1:8787", "secret")).resolves.toStrictEqual({ body: { ok: false }, ok: false, status: 404 });
     });
 
     it("sends the admin bearer alongside the content-type when a token is set", async () => {

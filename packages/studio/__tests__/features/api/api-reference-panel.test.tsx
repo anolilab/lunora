@@ -1,7 +1,7 @@
 import { LunoraProvider } from "@lunora/react";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement } from "react";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import ApiReferencePanel from "../../../src/features/api/api-reference-panel";
 import type { MockClientHooks } from "../../mock-client";
@@ -33,6 +33,66 @@ const SPEC_WITH_RESPONSE: Record<string, unknown> = {
             },
         },
     },
+};
+
+/** Codegen's shape for `GET /users/:id` declared on the app's `httpRouter()`. */
+const SPEC_WITH_PARAMETERS: Record<string, unknown> = {
+    info: { title: "Lunora API", version: "1.0.0" },
+    openapi: "3.1.0",
+    paths: {
+        "/users/{id}": {
+            get: {
+                operationId: "get_users",
+                parameters: [
+                    { in: "query", name: "limit", required: false, schema: { type: "number" } },
+                    { in: "query", name: "tag", required: false, schema: { items: { type: "string" }, type: "array" } },
+                    { in: "path", name: "id", required: true, schema: { type: "string" } },
+                ],
+                summary: "GET /users/:id",
+                tags: ["users"],
+            },
+        },
+    },
+};
+
+/** Codegen's shape for a query exposed with `.expose({ rest: true })`: its arguments are JSON in the query string. */
+const SPEC_WITH_EXPOSED_QUERY: Record<string, unknown> = {
+    info: { title: "Lunora API", version: "1.0.0" },
+    openapi: "3.1.0",
+    paths: {
+        "/_lunora/rest/users/find": {
+            get: {
+                operationId: "rest_users_find",
+                parameters: [
+                    { in: "query", name: "ids", required: true, schema: { items: { type: "string" }, type: "array" } },
+                    { in: "query", name: "name", required: true, schema: { type: "string" } },
+                    { in: "query", name: "zip", required: true, schema: { type: "string" } },
+                ],
+                summary: "GET /_lunora/rest/users/find",
+                tags: ["users"],
+                "x-lunora-function-kind": "query",
+            },
+        },
+    },
+};
+
+const stubFetch = (response: Response): ReturnType<typeof vi.fn> => {
+    const stub = vi.fn<typeof fetch>().mockResolvedValue(response);
+
+    vi.stubGlobal("fetch", stub);
+
+    return stub;
+};
+
+/** Mount `spec`, type `args` into the console and press Send. */
+const sendWithArgs = async (spec: unknown, args: Record<string, unknown>): Promise<void> => {
+    // eslint-disable-next-line @typescript-eslint/no-use-before-define -- called from the tests, once the module has loaded
+    render(renderPanel(createMockClient(), spec));
+
+    fireEvent.change(await screen.findByTestId("api-try-args"), { target: { value: JSON.stringify(args) } });
+    fireEvent.click(screen.getByTestId("api-try-send"));
+
+    await screen.findByTestId("api-response-tab-live");
 };
 
 const EMPTY_SPEC: Record<string, unknown> = { info: { title: "Lunora API", version: "0.0.0" }, openapi: "3.1.0", paths: {} };
@@ -171,5 +231,102 @@ describe("apiReferencePanel", () => {
         });
 
         expect(mock.fetchOpenApi).toHaveBeenCalledTimes(1);
+    });
+
+    describe("rest console", () => {
+        afterEach(() => {
+            vi.unstubAllGlobals();
+        });
+
+        it("lists a route's path and query parameters as its arguments", async () => {
+            expect.assertions(2);
+
+            render(renderPanel(createMockClient(), SPEC_WITH_PARAMETERS));
+
+            const table = await screen.findByTestId("api-operation-args");
+
+            expect(table.textContent).toContain("id*");
+            expect(table.textContent).toContain("limit?");
+        });
+
+        it("fills the path and the query string from the arguments", async () => {
+            expect.assertions(2);
+
+            const stub = stubFetch(Response.json({ id: "a/b" }));
+
+            await sendWithArgs(SPEC_WITH_PARAMETERS, { id: "a/b", limit: 5, tag: ["x", "y"] });
+
+            const url = "http://127.0.0.1:8787/users/a%2Fb?limit=5&tag=x&tag=y";
+
+            expect(stub).toHaveBeenCalledWith(url, expect.objectContaining({ body: undefined, method: "GET" }));
+            // No `servers` entry in the spec, so the sample is origin-relative.
+            expect(screen.getByTestId("api-sample-source").textContent).toBe('curl -X GET "/users/a%2Fb?limit=5&tag=x&tag=y"');
+        });
+
+        it("keeps path parameters out of the JSON body", async () => {
+            expect.assertions(2);
+
+            const stub = stubFetch(Response.json({}));
+            const spec = {
+                openapi: "3.1.0",
+                paths: {
+                    "/users/{id}": {
+                        patch: {
+                            operationId: "patch_users",
+                            parameters: [{ in: "path", name: "id", required: true, schema: { type: "string" } }],
+                            requestBody: { content: { "application/json": { schema: { properties: { name: { type: "string" } }, type: "object" } } } },
+                        },
+                    },
+                },
+            };
+
+            await sendWithArgs(spec, { id: "u1", name: "O'Hara" });
+
+            expect(stub).toHaveBeenCalledWith("http://127.0.0.1:8787/users/u1", expect.objectContaining({ body: '{"name":"O\'Hara"}', method: "PATCH" }));
+            // The sample quotes the body for a POSIX shell, where a bare apostrophe would end it.
+            expect(screen.getByTestId("api-sample-source").textContent).toContain(String.raw`O'\''Hara`);
+        });
+
+        it("encodes an exposed query's arguments the way its endpoint decodes them", async () => {
+            expect.assertions(1);
+
+            const stub = stubFetch(Response.json([]));
+
+            await sendWithArgs(SPEC_WITH_EXPOSED_QUERY, { ids: ["a", "b"], name: "ada", zip: "12345" });
+
+            const { searchParams } = new URL(String(stub.mock.calls[0]?.[0]));
+
+            // 12345 unquoted would come back as a number, so a string that reads as JSON travels quoted.
+            expect([...searchParams.entries()]).toStrictEqual([
+                ["ids", '["a","b"]'],
+                ["name", "ada"],
+                ["zip", '"12345"'],
+            ]);
+        });
+
+        it("refuses to send while a path parameter is blank", async () => {
+            expect.assertions(2);
+
+            const stub = stubFetch(Response.json({}));
+
+            await sendWithArgs(SPEC_WITH_PARAMETERS, { id: "" });
+
+            expect(screen.getByTestId("api-response-error").textContent).toContain("id");
+            expect(stub).not.toHaveBeenCalled();
+        });
+
+        it("shows a refused request under its own status, not as a success", async () => {
+            expect.assertions(3);
+
+            stubFetch(Response.json({ error: { code: "NOT_FOUND" } }, { status: 404 }));
+
+            await sendWithArgs(SPEC_WITH_PARAMETERS, { id: "missing" });
+
+            const tab = screen.getByTestId("api-response-tab-live");
+
+            expect(tab.textContent).toContain("404");
+            expect(tab.className).toContain("text-red-600");
+            expect(screen.getByTestId("api-response-body").textContent).toContain("NOT_FOUND");
+        });
     });
 });

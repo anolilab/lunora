@@ -25,7 +25,7 @@ interface ResponseTab {
     readonly durationMs: null | number;
     /** Tab identity — a documented status string, or {@link LIVE_TAB}. */
     readonly id: string;
-    /** Short tab label (the status, or "Live"). */
+    /** Short tab label (the status, or "Live" with the reply's HTTP status when it has one). */
     readonly label: string;
     /** Whether this tab carries the live run result (vs. a documented example). */
     readonly live: boolean;
@@ -36,10 +36,10 @@ interface ResponseTab {
 /** A documented response's example body, derived from its JSON schema (empty when it has none). */
 const exampleBody = (response: ApiResponse): string => (response.schema === undefined ? "" : JSON.stringify(exampleForSchema(response.schema), undefined, 2));
 
-/** The live run's body — the error text on failure, the pretty-printed value on success. */
-const liveBody = (error: null | string, response: unknown, failed: boolean): string => {
-    if (failed) {
-        return error ?? "";
+/** The live run's body — the error text when no reply came back, else the pretty-printed reply (a refused request has one too). */
+const liveBody = (error: null | string, response: unknown): string => {
+    if (error !== null) {
+        return error;
     }
 
     return response === undefined ? "" : JSON.stringify(response, jsonRowReplacer, 2);
@@ -87,6 +87,7 @@ const buildTabs = ({
     durationMs,
     error,
     failed,
+    httpStatus,
     operation,
     ran,
     response,
@@ -95,6 +96,7 @@ const buildTabs = ({
     durationMs: null | number;
     error: null | string;
     failed: boolean;
+    httpStatus: null | number;
     operation: ApiOperation;
     ran: boolean;
     response: unknown;
@@ -108,14 +110,15 @@ const buildTabs = ({
         return documented;
     }
 
-    // The live result reads as 2xx on success / "error" on failure so it picks up the same tone helpers.
+    // Without an HTTP status the result reads as 2xx on success / "error" on failure so it picks up the same tone helpers.
+    const unnumberedStatus = failed ? "error" : "200";
     const live: ResponseTab = {
-        body: liveBody(error, response, failed),
+        body: liveBody(error, response),
         durationMs,
         id: LIVE_TAB,
-        label: t("Live"),
+        label: httpStatus === null ? t("Live") : `${t("Live")} ${String(httpStatus)}`,
         live: true,
-        status: failed ? "error" : "200",
+        status: httpStatus === null ? unnumberedStatus : String(httpStatus),
     };
 
     return [live, ...documented];
@@ -136,14 +139,14 @@ const buildTabs = ({
  */
 const ResponsePanel = (): ReactElement => {
     const t = useT();
-    const { durationMs, error, operation, response, status } = useOperationRun();
+    const { durationMs, error, httpStatus, operation, response, status } = useOperationRun();
 
     const running = status === "running";
     const failed = status === "error";
     const ran = status === "success" || failed;
 
     // Documented example tabs, in declared order, plus the live tab once a run lands.
-    const tabs = buildTabs({ durationMs, error, failed, operation, ran, response, t });
+    const tabs = buildTabs({ durationMs, error, failed, httpStatus, operation, ran, response, t });
 
     // Default selection: the live tab once a run has landed, otherwise a 2xx example (else the first tab).
     const defaultId = ran ? LIVE_TAB : (tabs.find((tab) => tab.status.startsWith("2"))?.id ?? tabs[0]?.id ?? "");
@@ -167,7 +170,7 @@ const ResponsePanel = (): ReactElement => {
     };
 
     const liveDurationMs = active?.live === true ? active.durationMs : null;
-    const showError = active?.live === true && active.status === "error";
+    const showError = active?.live === true && error !== null;
 
     return (
         <div className="flex min-h-0 flex-col rounded-xl border border-border bg-card" data-testid="api-response-panel">

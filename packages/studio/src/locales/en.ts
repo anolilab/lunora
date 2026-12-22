@@ -377,6 +377,7 @@ const MESSAGE_IDS = [
     "line {line}: column “{column}” must be an ISO-8601 date or epoch milliseconds of at least 11 digits, got “{value}”.",
     "List",
     "Live",
+    "Fill in the path parameters before sending: {names}",
     "Live — changes stream in automatically",
     "Live unavailable",
     "Live unavailable: {liveError}",

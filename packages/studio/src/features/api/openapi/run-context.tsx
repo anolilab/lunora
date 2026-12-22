@@ -7,6 +7,7 @@ import { useT } from "../../../i18n/i18n-context";
 import { adminRef, callOptions, dispatchByKind, errorMessage, fireAndForget } from "../../../lib/internal";
 import restDispatch from "../../../lib/rest-dispatch";
 import type { ApiOperation } from "./openapi-model";
+import buildRestRequest from "./rest-request";
 import { exampleForSchema } from "./schema-view";
 
 /** Terminal/transient states of a single try-it invocation. */
@@ -20,6 +21,8 @@ interface OperationRun {
     argsText: string;
     durationMs: null | number;
     error: null | string;
+    /** The live reply's HTTP status; `null` before one lands and for an RPC op, whose client reports none. */
+    httpStatus: null | number;
     operation: ApiOperation;
     response: unknown;
     send: () => void;
@@ -73,6 +76,15 @@ const OperationRunProvider = ({ children, operation }: OperationRunProviderProps
     const [response, setResponse] = useState<unknown>(undefined);
     const [error, setError] = useState<null | string>(null);
     const [durationMs, setDurationMs] = useState<null | number>(null);
+    const [httpStatus, setHttpStatus] = useState<null | number>(null);
+
+    const refuse = (message: string): void => {
+        setStatus("error");
+        setResponse(undefined);
+        setDurationMs(null);
+        setHttpStatus(null);
+        setError(message);
+    };
 
     const send = async (): Promise<void> => {
         let parsedArgs: unknown;
@@ -80,26 +92,39 @@ const OperationRunProvider = ({ children, operation }: OperationRunProviderProps
         try {
             parsedArgs = argsText.trim() === "" ? {} : JSON.parse(argsText);
         } catch (parseError) {
-            setStatus("error");
-            setResponse(undefined);
-            setDurationMs(null);
-            setError(t("Invalid JSON args: {message}", { message: errorMessage(parseError) }));
+            refuse(t("Invalid JSON args: {message}", { message: errorMessage(parseError) }));
+
+            return;
+        }
+
+        const request = buildRestRequest(operation, parsedArgs);
+
+        if (request.missing.length > 0) {
+            refuse(t("Fill in the path parameters before sending: {names}", { names: request.missing.join(", ") }));
 
             return;
         }
 
         setStatus("running");
         setError(null);
+        setHttpStatus(null);
         const startedAt = performance.now();
 
         try {
-            const value: unknown = await (operation.functionPath === undefined
-                ? restDispatch(operation, parsedArgs, client.url, client.getAuthToken())
-                : dispatchByKind(client, operation.kind, adminRef(operation.functionPath), parsedArgs, callOptions(shardKey)));
+            let ok = true;
 
-            setResponse(value);
+            if (operation.functionPath === undefined) {
+                const reply = await restDispatch({ httpPath: request.path, method: operation.method }, request.body, client.url, client.getAuthToken());
+
+                ok = reply.ok;
+                setResponse(reply.body);
+                setHttpStatus(reply.status);
+            } else {
+                setResponse(await dispatchByKind(client, operation.kind, adminRef(operation.functionPath), parsedArgs, callOptions(shardKey)));
+            }
+
             setDurationMs(Math.round(performance.now() - startedAt));
-            setStatus("success");
+            setStatus(ok ? "success" : "error");
         } catch (runError) {
             setResponse(undefined);
             setDurationMs(Math.round(performance.now() - startedAt));
@@ -112,7 +137,7 @@ const OperationRunProvider = ({ children, operation }: OperationRunProviderProps
         fireAndForget(send());
     };
 
-    const value = { argsText, durationMs, error, operation, response, send: onSend, setArgsText, setShardKey, shardKey, status };
+    const value = { argsText, durationMs, error, httpStatus, operation, response, send: onSend, setArgsText, setShardKey, shardKey, status };
 
     return <OperationRunContext value={value}>{children}</OperationRunContext>;
 };
