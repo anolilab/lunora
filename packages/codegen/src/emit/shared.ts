@@ -279,6 +279,13 @@ type TypeSide = "input" | "output";
  */
 const fromType = (validator: ValidatorIR, side: TypeSide): string => (side === "input" ? validator.inputTsType : undefined) ?? validator.tsType ?? "unknown";
 
+/** Append `| null` for `.nullable()`, unless a wrapped validator already rendered it. */
+const widenNullable = (validator: ValidatorIR, type: string): string => {
+    const renderedByInner = validator.kind === "optional" && validator.inner?.column?.notNull === false;
+
+    return validator.column?.notNull === false && !renderedByInner ? `${type} | null` : type;
+};
+
 /**
  * Map a {@link ValidatorIR} to its TS type.
  *
@@ -289,7 +296,14 @@ const fromType = (validator: ValidatorIR, side: TypeSide): string => (side === "
  */
 const validatorToType = (validator: ValidatorIR, side: TypeSide): string =>
     // eslint-disable-next-line @typescript-eslint/no-use-before-define -- mutual recursion: kindToType re-enters validatorToType for nested validators
-    validator.column?.notNull === false ? `${kindToType(validator, side)} | null` : kindToType(validator, side);
+    widenNullable(validator, kindToType(validator, side));
+
+/**
+ * The type of the value a `v.optional(...)` wraps, for rendering under a `key?:`.
+ * The wrapper's own `.nullable()` sits on its column meta, not on the inner one.
+ */
+const optionalValueToType = (validator: ValidatorIR, side: TypeSide): string =>
+    widenNullable(validator, validator.inner ? validatorToType(validator.inner, side) : "unknown");
 
 /** The TS type of a {@link ValidatorIR}'s kind, before {@link validatorToType}'s `.nullable()` widening. */
 const kindToType = (validator: ValidatorIR, side: TypeSide): string => {
@@ -374,9 +388,7 @@ const renderShapeEntry = (key: string, validator: ValidatorIR, side: TypeSide): 
 
     if (validator.kind === "optional") {
         // Emit `key?: Inner` rather than `key?: Inner | undefined`.
-        const inner = validator.inner ? validatorToType(validator.inner, side) : "unknown";
-
-        return `${propertyKey}?: ${inner}`;
+        return `${propertyKey}?: ${optionalValueToType(validator, side)}`;
     }
 
     // `v.any()`, a `v.union(...)` with an `any`/optional member, and a `v.from(...)`
@@ -428,8 +440,7 @@ const renderInsertInterface = (table: TableIR): string => {
 
     const fields = Object.entries(table.shape)
         .map(([fieldName, validator]) => {
-            const inner = unwrapOptional(validator);
-            const type = validatorToType(inner, "input");
+            const type = validator.kind === "optional" ? optionalValueToType(validator, "input") : validatorToType(validator, "input");
             const propertyKey = renderPropertyKey(fieldName);
 
             return isOptionalOnInsert(validator) ? `    ${propertyKey}?: ${type};` : `    ${propertyKey}: ${type};`;
@@ -449,6 +460,7 @@ export {
     isOptionalOnInsert,
     isSensitiveFunction,
     jurisdictionLiteral,
+    optionalValueToType,
     pascalCase,
     renderArgsType,
     renderInsertInterface,

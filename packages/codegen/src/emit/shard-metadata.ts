@@ -312,7 +312,7 @@ const buildColumn = (field: string, validator: ValidatorIR, onDeleteByField: Rea
 
     // `.nullable()` flips `notNull` off. Absent column metadata means the field
     // carries no modifiers at all, which is not-null.
-    if (resolved.column?.notNull === false || nullableScalar !== undefined) {
+    if (validator.column?.notNull === false || resolved.column?.notNull === false || nullableScalar !== undefined) {
         column.nullable = true;
     }
 

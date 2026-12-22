@@ -121,6 +121,22 @@ describe("emitOpenApi", () => {
         expect(operation.responses.default.$ref).toBe("#/components/responses/LunoraError");
     });
 
+    it("documents `null` for a parameter whose `v.optional(...)` is `.nullable()`", () => {
+        expect.assertions(2);
+
+        const nullable = { column: { notNull: false }, inner: { kind: "string" }, kind: "optional" };
+        const document = JSON.parse(
+            emitOpenApi({
+                functions: [makeFunction({ args: { cursor: nullable }, expose: { rest: true } })],
+                httpRoutes: [makeRoute({ searchParams: { cursor: nullable } })],
+            }),
+        );
+        const expected = { anyOf: [{ type: "string" }, { type: "null" }] };
+
+        expect(document.paths["/api/todos"].get.parameters[0].schema).toStrictEqual(expected);
+        expect(document.paths["/_lunora/rest/messages/list"].get.parameters[0].schema).toStrictEqual(expected);
+    });
+
     it("converts a :param path to an OpenAPI {param} template with a required path parameter and a requestBody", () => {
         expect.assertions(4);
 

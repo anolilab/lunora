@@ -1,6 +1,6 @@
 import type { SchemaIR } from "../ir";
 import { rebaseRelativeQualifiers, relocateUserRelativeImports } from "./qualifiers";
-import { assertIdentifier, GENERATED_HEADER, renderInsertInterface, renderPropertyKey, validatorToType } from "./shared";
+import { assertIdentifier, GENERATED_HEADER, optionalValueToType, renderInsertInterface, renderPropertyKey, validatorToType } from "./shared";
 
 /**
  * Lunora-relative path of the module column validators are read from. Schema
@@ -32,15 +32,9 @@ const emitDataModel = (schema: SchemaIR): string => {
                     const propertyKey = renderPropertyKey(fieldName);
 
                     if (validator.kind === "optional") {
-                        const inner = validator.inner ? validatorToType(validator.inner, "output") : "unknown";
-
                         // Shard and `.global()` tables alike: the global row decode (`decodeGlobalRow`
                         // in @lunora/sql-store) drops a NULL column unless the validator admits null.
-                        // An inner `.nullable()` already renders its `| null` in `inner`; the optional's
-                        // own `.nullable()` sits on its column meta and widens here.
-                        const type = validator.column?.notNull === false ? `${inner} | null` : inner;
-
-                        return `    ${propertyKey}?: ${type};`;
+                        return `    ${propertyKey}?: ${optionalValueToType(validator, "output")};`;
                     }
 
                     return `    ${propertyKey}: ${validatorToType(validator, "output")};`;
