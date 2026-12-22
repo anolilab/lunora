@@ -1,5 +1,5 @@
 import type { SocketAttachment, SubscriptionEnvelope } from "@lunora/shard-engine";
-import { describe, test } from "vitest";
+import { afterAll, describe, test, vi } from "vitest";
 
 import type { ShardDOState, SubscriptionOutcome } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
@@ -15,7 +15,19 @@ import { ShardDO } from "../src/shard-do";
  *
  * The handler is an in-memory 50-row build (no SQL): the point is the number of
  * times it runs, not the storage engine behind it.
+ *
+ * `Date` is frozen for the whole file, so every write lands at the same instant.
+ * A socket with a user identity is dropped as stale 60s after the fan-out first
+ * sees it, and under CodSpeed's instrumentation (50-100x slower) a minute of wall
+ * clock passes while this file runs, which would close some or all of a shard's
+ * sockets before its measured call, by a share that depends on the runner's speed.
+ * Frozen, each measured write reaches all N sockets.
  */
+vi.useFakeTimers({ now: new Date("2026-01-01T00:00:00Z"), toFake: ["Date"] });
+
+afterAll(() => {
+    vi.useRealTimers();
+});
 
 interface FakeWebSocket {
     attachment: SocketAttachment | undefined;
