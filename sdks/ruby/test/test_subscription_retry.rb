@@ -67,6 +67,7 @@ class TestSubscriptionRetry < Minitest::Test
   end
 
   def test_a_cold_retry_is_sent_once_at_the_hint
+    ConformanceManifest.covers("subscription_retry_hint_resubscribes_once")
     client, sent = subscribed_client
 
     t0 = Lunora.monotonic_now
