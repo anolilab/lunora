@@ -416,7 +416,7 @@ interface AuthAdmin {
     unlinkAccount: (input: { accountId: string; userId: string }) => Promise<void>;
     /** Change a member's role. */
     updateMemberRole: (input: { memberId: string; role: string | string[] }) => Promise<AuthMember>;
-    /** Update an organization's name/slug/logo/metadata. */
+    /** Update an organization's name/slug/logo/metadata. An empty `logo` clears it. */
     updateOrganization: (input: {
         logo?: string;
         metadata?: Record<string, unknown>;
@@ -1344,7 +1344,8 @@ const createAuthAdmin = (auth: LunoraAuth, options: CreateAuthAdminOptions = {})
                 }
 
                 if (logo !== undefined) {
-                    update["logo"] = logo === "" ? undefined : logo;
+                    // eslint-disable-next-line unicorn/no-null -- better-auth skips an `undefined` field, so only `null` clears the column
+                    update["logo"] = logo === "" ? null : logo;
                 }
 
                 if (metadata !== undefined) {

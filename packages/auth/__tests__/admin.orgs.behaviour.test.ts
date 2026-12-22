@@ -284,6 +284,20 @@ describe("createAuthAdmin — organizations", () => {
         expect(synthesized.id).toBe("nonexistent-org-id");
     });
 
+    it("updateOrganization clears the logo when it is given as an empty string", async () => {
+        expect.assertions(2);
+
+        const org = await adminApi.createOrganization({ logo: "https://example.com/logo.png", name: "Logo Co" });
+
+        await adminApi.updateOrganization({ name: "Logo Company", organizationId: org.id });
+
+        expect(database["organization"]).toMatchObject([{ logo: "https://example.com/logo.png", name: "Logo Company" }]);
+
+        await adminApi.updateOrganization({ logo: "", organizationId: org.id });
+
+        expect(database["organization"]).toMatchObject([{ logo: null, name: "Logo Company" }]);
+    });
+
     it("listOrganizations / listMembers / listInvitations return what was seeded, respecting limit", async () => {
         expect.assertions(6);
 
