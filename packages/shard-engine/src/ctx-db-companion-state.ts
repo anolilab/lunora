@@ -4,10 +4,10 @@
  *
  * A companion is derived from its source table: one full scan rebuilds it, and
  * from then on every row write keeps it in step. This table records, per
- * companion, the signature of the definition it was last rebuilt from. A matching signature means "built from this definition and maintained
- * ever since", so the companion is trusted; anything else rebuilds it. Codegen
- * builds a ctx-db per dispatch, so a per-instance memo alone would rescan the
- * table on every request.
+ * companion, the signature of the definition it was last rebuilt from. A matching
+ * signature means "built from this definition and maintained ever since", so the
+ * companion is trusted; anything else rebuilds it. Codegen builds a ctx-db per
+ * dispatch, so a per-instance memo alone would rescan the table on every request.
  *
  * **Invariant: every write to a source table goes through the ctx-db writer**,
  * whose write paths run the ensure hook before the row write and the companion
