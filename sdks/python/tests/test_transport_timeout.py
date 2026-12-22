@@ -20,7 +20,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from lunora.client import _NO_REDIRECT_OPENER, LunoraClient, _urllib_post
+from lunora.client import _NO_REDIRECT_OPENER, _PROXIES, LunoraClient, _urllib_post
 
 # Well under DEFAULT_HTTP_TIMEOUT so the test proves the override works, and
 # short enough that it does not slow the suite down.
@@ -120,8 +120,10 @@ class TestDefaultTransportTimeout(unittest.TestCase):
         # The opener, not `urllib.request.urlopen`: the poster drives its own
         # opener so that redirects are refused rather than followed with the
         # bearer token attached, and patching the module function would leave the
-        # real request to run.
-        with patch.object(_NO_REDIRECT_OPENER, "open", side_effect=raise_http_error):
+        # real request to run. Only a proxied host goes through the opener (the
+        # rest reuse a connection, see test_transport_reuse), so claim a proxy.
+        proxied = patch.dict(_PROXIES, {"http": "http://proxy.invalid:3128"}), patch("urllib.request.proxy_bypass", return_value=False)
+        with proxied[0], proxied[1], patch.object(_NO_REDIRECT_OPENER, "open", side_effect=raise_http_error):
             status, body = _urllib_post("http://app.example/_lunora/rpc", {}, b"{}")
 
         self.assertEqual(status, 502)

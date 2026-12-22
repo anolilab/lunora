@@ -44,7 +44,7 @@ async def main():
         identity=user_id,  # who the bearer belongs to, required with it
         ws_token=lambda: session_token(),  # session credential, sent in `connect`; never in the URL
         ws_ticket=lambda: mint_ticket(),  # admin ticket for `?token=` (POST /_lunora/admin/ws-token)
-        timeout=30,  # seconds; the default transport's `urlopen` timeout, raise for slow actions
+        timeout=30,  # seconds; the default transport's connect and read timeout, raise for slow actions
         # client_id is minted per instance when omitted. Pin a stable per-device
         # one only when the offline queue is durable — a replayed write is
         # namespaced server-side under the id that issued it.
@@ -260,6 +260,14 @@ How a replayed write settles, on the single-call and the batch path alike:
   `LunoraError`; every failure of those three is a `LunoraError`.
 - A flush that is interrupted by an unexpected exception puts every drained write
   it had not settled back at the front of the queue, in order.
+
+The default transport keeps one connection alive per executor thread between
+calls, closed when its thread ends or by `client.close()`. A call that fails on a
+reused connection is sent again on a fresh one only when running it twice is
+harmless: its write never completed, it is a `query`, or it carries a mutation id,
+which the shard deduplicates on. An action, or a mutation sent without an id,
+raises instead, since it may have run. A request that goes through a proxy uses
+`urllib`'s opener, one connection per call.
 
 `client.close()` also ends every `watch()` loop and makes `connect_and_run`
 return. A subscription or shape callback that raises is isolated: the others

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import gc
 import json
 import os
 import sys
@@ -22,6 +23,7 @@ import threading
 import types
 import unittest
 import unittest.mock
+import weakref
 from typing import Optional
 from urllib.parse import parse_qs, urlsplit
 
@@ -1107,6 +1109,49 @@ class TestConnectAndRun(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(run, TIMEOUT)
 
         self.assertTrue(all(handle.cancelled for _deadline, _callback, handle in clock.timers))
+
+    async def test_a_long_lived_socket_holds_only_its_pending_timers(self):
+        """A timer that has fired is let go, so a socket that lives through many retry hints does not grow with them."""
+
+        socket = _FakeSocket()
+        self._install(socket)
+        clock = _FakeClock()
+        patcher = unittest.mock.patch("lunora.client.time", types.SimpleNamespace(monotonic=clock.monotonic))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        armed: list = []
+
+        def call_later(delay: float, callback) -> _FakeHandle:
+            handle = clock.call_later(delay, callback)
+            armed.append(weakref.ref(handle))
+            return handle
+
+        client = LunoraClient("https://app.example", client_id="client-test")
+        client._call_later = call_later
+        client.subscribe("messages:list", {"channel": "general"}, lambda _value: None, lambda _error: None)
+        run = asyncio.ensure_future(client.connect_and_run())
+        await asyncio.wait_for(socket.sent_at_least(2).wait(), TIMEOUT)
+
+        hints = 40
+        # Each cycle is answered the way a server answers it, so no pacing slot stays open across cycles.
+        socket.inbound.put_nowait(json.dumps(RETRY["seedFrame"]))
+        for _ in range(hints):
+            sent, delays = len(socket.sent), len(clock.delays)
+            socket.inbound.put_nowait(json.dumps(RETRY["hintFrame"]))
+            await _wait_for(lambda delays=delays: RETRY["retryAfterMs"] / 1000 in clock.delays[delays:])
+            clock.advance(RETRY["retryAfterMs"] / 1000)
+            await _wait_for(lambda sent=sent: len(socket.sent) == sent + 1)
+            socket.inbound.put_nowait(json.dumps(RETRY["seedFrame"]))
+
+        gc.collect()
+        pending = {id(handle) for _when, _callback, handle in clock.timers}
+        held = [ref() for ref in armed if ref() is not None and id(ref()) not in pending]
+
+        self.assertGreaterEqual(len(armed), hints, "each hint armed a timer")
+        self.assertEqual(len(held), 0, "a fired timer must not stay referenced for the life of the socket")
+
+        socket.close()
+        await asyncio.wait_for(run, TIMEOUT)
 
     async def test_a_slow_error_callback_does_not_postpone_the_retry(self):
         """The retry fires at the deadline the error frame recorded, not a full hint after its callbacks return."""
