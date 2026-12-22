@@ -60,6 +60,7 @@
  * chunks — each by generation. A session whose commit began is never swept, and
  * no sweep deletes state it cannot read.
  */
+import { toErrorBody } from "@lunora/errors";
 import type { ImportManifest, ImportStepResult } from "@lunora/shard-engine";
 
 import type { WorkerOptions } from "./create-worker";
@@ -746,7 +747,9 @@ const abortImport = async (context: ImportSessionContext, session: string): Prom
 
 /**
  * A replace in one request: stage under a fresh session, then commit — or, on a
- * refusal, abort, so nothing is written. Answers the import endpoint's shape.
+ * refusal, abort, so nothing is written. Answers the import endpoint's shape,
+ * plus the session when the commit began and did not finish: only a commit of
+ * that session completes it.
  */
 const replaceImport = async (
     request: Request,
@@ -759,6 +762,8 @@ const replaceImport = async (
     failed: ImportShardFailure[];
     inserted: Record<string, number>;
     received: number;
+    session?: string;
+    status?: "partial";
     warnings?: string[];
 }> => {
     const session = `once-${crypto.randomUUID()}`;
@@ -782,14 +787,39 @@ const replaceImport = async (
         return { ...refused, errors: staged.errors, failed: staged.failed };
     }
 
-    const outcome = await commitImport(context, session);
+    let outcome: CommitImportResult;
 
-    if (outcome.status === "refused") {
-        await abortImport(context, session).catch(() => undefined);
+    try {
+        outcome = await commitImport(context, session);
+    } catch (error) {
+        // Only a session that began committing holds replaced data and can be committed again. One whose state cannot be
+        // read might, so it is reported as one that did.
+        const began = await readManifest(context, session).then(
+            (manifest) => manifest?.state === "committing" || manifest?.state === "committed",
+            () => true,
+        );
+
+        if (!began) {
+            await abortImport(context, session).catch(() => undefined);
+
+            throw error;
+        }
+
+        const { body } = toErrorBody(error, { fallbackCode: "INTERNAL", redactedMessage: "the import commit failed" });
+
+        outcome = { errors: [{ code: body.code, line: 0, message: body.message, table: "" }], failed: [], session, status: "partial" };
     }
 
     if (outcome.status !== "committed") {
-        return { ...refused, errors: outcome.errors, failed: outcome.failed };
+        const stopped = { ...refused, errors: outcome.errors, failed: outcome.failed };
+
+        if (outcome.status === "partial") {
+            return { ...stopped, session, status: "partial" };
+        }
+
+        await abortImport(context, session).catch(() => undefined);
+
+        return stopped;
     }
 
     const warnings = [...(staged.warnings ?? []), ...(outcome.warnings ?? [])];

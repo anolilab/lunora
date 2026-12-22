@@ -57,6 +57,10 @@ interface ImportResponse {
     failed: ReadonlyArray<ImportShardFailure>;
     inserted: Record<string, number>;
     received: number;
+    /** Replace mode only, with `status`: the session to send to `/import/commit` to finish the replace. */
+    session?: string;
+    /** Replace mode only: the commit stopped after it began, so some of the data may already be replaced. */
+    status?: "partial";
     warnings?: ReadonlyArray<string>;
 }
 
@@ -548,6 +552,10 @@ const buildDataMovementAdminRoutes = (deps: DataMovementAdminRouteDeps): Record<
         }
 
         const replaced = await importSession.replace(request, forwardedHeaders, replaceTables, authSectionGate(request));
+
+        if (replaced.status === "partial") {
+            return Response.json(replaced, { status: 502 });
+        }
 
         return Response.json(replaced, { headers: { "content-type": "application/json" }, status: replaced.failed.length > 0 ? 207 : 200 });
     };

@@ -391,6 +391,100 @@ describe("admin import — single-request replace", () => {
         await expect(texts("c1")).resolves.toStrictEqual({ m1: "edited since", m2: "created since" });
     });
 
+    it("answers a commit that lost a shard part-way with its session, and that session can be committed again", async () => {
+        expect.assertions(5);
+
+        await seed();
+
+        const worker = workerWith();
+
+        // c2 answers the dry run, then is unreachable for the real swap.
+        cluster.hooks.refuse = (key, functionPath, args) => key === "c2" && functionPath.endsWith(":importCommit") && args["dryRun"] === false;
+
+        const response = await postImport(worker, "?mode=replace&tables=messages", [
+            message("m1", "c1", "as snapshotted"),
+            message("m4", "c2", "deleted since"),
+        ]);
+        const body: { session: string } = await response.json();
+
+        expect(response.status).toBe(502);
+        expect(body).toMatchObject({ failed: [{ shardKey: "c2" }], session: expect.stringMatching(/^once-/u), status: "partial" });
+        await expect(texts("c1")).resolves.toStrictEqual({ m1: "as snapshotted" });
+
+        cluster.hooks.refuse = undefined;
+
+        const retried = await postSession(worker, "commit", body.session);
+
+        expect(retried.status).toBe(200);
+        await expect(texts("c2")).resolves.toStrictEqual({ m4: "deleted since" });
+    });
+
+    it.each([
+        [
+            "reports errors",
+            () =>
+                Promise.resolve({
+                    conflicts: 0,
+                    deleted: {},
+                    errors: [{ code: "GLOBAL_WRITE_FAILED", line: 0, message: "no", table: "profiles" }],
+                    inserted: {},
+                }),
+        ],
+        ["throws", () => Promise.reject(new Error("D1 batch failed"))],
+    ])("answers with the session when the global plane %s after the shards were replaced", async (_label, commit) => {
+        expect.assertions(4);
+
+        await seed();
+
+        const globals = memoryGlobalStaging();
+
+        vi.mocked(globals.staging.commit).mockImplementationOnce(commit);
+
+        const worker = workerWith({ importGlobalsStaging: globals.staging });
+        const response = await postImport(worker, "?mode=replace", [
+            message("m1", "c1", "as snapshotted"),
+            { doc: { _id: "p1", userId: "u1" }, table: "profiles" },
+        ]);
+        const body: { session: string } = await response.json();
+
+        expect(response.status).toBe(502);
+        expect(body).toMatchObject({ errors: [{ line: 0 }], session: expect.stringMatching(/^once-/u), status: "partial" });
+
+        const retried = await postSession(worker, "commit", body.session);
+
+        expect(retried.status).toBe(200);
+        expect([...globals.table.keys()]).toStrictEqual(["p1"]);
+    });
+
+    it("drops what it staged when the commit fails before it begins", async () => {
+        expect.assertions(3);
+
+        await seed();
+
+        cluster.hooks.refuse = (_key, functionPath, args) => functionPath.endsWith(":importManifest") && args["state"] === "committing";
+
+        const response = await postImport(workerWith(), "?mode=replace&tables=messages", [message("m1", "c1", "as snapshotted")]);
+
+        expect(response.ok).toBe(false);
+        expect(stagedRows("c1")).toBe(0);
+        await expect(texts("c1")).resolves.toStrictEqual({ m1: "edited since", m2: "created since" });
+    });
+
+    it("offers no session to commit when the commit never began and its staging could not be dropped", async () => {
+        expect.assertions(3);
+
+        await seed();
+
+        cluster.hooks.refuse = (_key, functionPath, args) =>
+            functionPath.endsWith(":importAbort") || (functionPath.endsWith(":importManifest") && args["state"] === "committing");
+
+        const response = await postImport(workerWith(), "?mode=replace&tables=messages", [message("m1", "c1", "as snapshotted")]);
+
+        expect(response.ok).toBe(false);
+        await expect(response.json()).resolves.not.toHaveProperty("session");
+        await expect(texts("c1")).resolves.toStrictEqual({ m1: "edited since", m2: "created since" });
+    });
+
     it("writes nothing when a line is refused before the fan-out", async () => {
         expect.assertions(3);
 

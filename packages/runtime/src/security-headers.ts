@@ -129,6 +129,8 @@ const DEFAULT_CORS_HEADERS = [
     // unprompted; without it a cross-origin resume fails at the preflight.
     "Last-Event-ID",
     "X-D1-Bookmark",
+    // A mutation's change-feed baseline, sent once a live query on its shard has a cursor.
+    "X-Lunora-Base-Seq",
     "X-Lunora-Client-Id",
     // A direct mutation's position in its client's ordering stream; sent cross-origin like the client id.
     "X-Lunora-Client-Order",

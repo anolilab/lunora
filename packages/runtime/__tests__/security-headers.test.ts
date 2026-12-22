@@ -480,6 +480,24 @@ describe("handleCorsPreflight", () => {
         expect(allowHeaders).toContain("x-lunora-client-order,");
     });
 
+    it("admits the change-feed baseline a cross-origin mutation sends once a live query has a cursor", () => {
+        expect.hasAssertions();
+
+        const response = handleCorsPreflight(
+            httpsRequest({
+                method: "OPTIONS",
+                headers: {
+                    origin: "https://app.example.com",
+                    "access-control-request-method": "POST",
+                    "access-control-request-headers": "content-type, x-lunora-base-seq, x-lunora-client-id, x-lunora-mutation-id",
+                },
+            }),
+            cors,
+        );
+
+        expect((response?.headers.get("access-control-allow-headers") ?? "").toLowerCase()).toContain("x-lunora-base-seq");
+    });
+
     it("ignores non-preflight OPTIONS and disabled CORS", () => {
         expect.hasAssertions();
 

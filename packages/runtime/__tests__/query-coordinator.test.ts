@@ -1,3 +1,5 @@
+import type { ShardDOState } from "@lunora/do";
+import { ShardDO } from "@lunora/do";
 import { describe, expect, it, vi } from "vitest";
 
 import { LunoraError } from "../src/errors";
@@ -160,6 +162,66 @@ describe("createQueryCoordinator", () => {
         expect(spy.calls.every((c) => c.body.args.q === "hello")).toBe(true);
         expect(spy.calls.every((c) => c.headers.authorization === "Bearer x")).toBe(true);
         expect(spy.calls.every((c) => c.headers.cookie === "k=v")).toBe(true);
+    });
+});
+
+/** Answers every query with its own fixed value, through the real dispatch envelope. */
+class FixedAnswerShard extends ShardDO {
+    readonly #answer: unknown;
+
+    public constructor(answer: unknown) {
+        const state: ShardDOState = { acceptWebSocket() {}, getWebSockets: () => [], storage: { sql: undefined as never } };
+
+        super(state, {});
+        this.#answer = answer;
+    }
+
+    public override async handleRpc(): Promise<unknown> {
+        return this.#answer;
+    }
+}
+
+describe("fan-out of an app query over real shards", () => {
+    const rowsA = [{ id: "a1", score: 1 }];
+    const rowsB = [{ id: "b1", score: 2 }];
+
+    it.each<[FanOutRequest["fanOut"]["merge"], [unknown, unknown], unknown]>([
+        [{ kind: "concat" }, [rowsA, rowsB], [...rowsA, ...rowsB]],
+        [{ by: "score", k: 1, kind: "topK" }, [rowsA, rowsB], rowsB],
+        [{ kind: "sum" }, [3, 5], 8],
+        [{ kind: "min" }, [3, 5], 3],
+        [{ kind: "max" }, [3, 5], 5],
+        [{ kind: "first" }, [rowsA, rowsB], rowsA],
+        [{ kind: "groupBy" }, [[{ key: { tag: "x" }, value: 1 }], [{ key: { tag: "x" }, value: 2 }]], [{ key: { tag: "x" }, value: 3 }]],
+        [
+            { kind: "rank" },
+            [
+                { before: 1, total: 4 },
+                { before: 2, total: 3 },
+            ],
+            { position: 4, total: 7 },
+        ],
+    ])("merges what each shard's query returned: %o", async (merge, [a, b], expected) => {
+        expect.assertions(1);
+
+        const shards = new Map([
+            ["a", new FixedAnswerShard(a)],
+            ["b", new FixedAnswerShard(b)],
+        ]);
+        const namespace: ShardNamespaceLike = {
+            get: (id) => {
+                return { fetch: async (request: Request) => shards.get(id as string)!.fetch(request) };
+            },
+            idFromName: (name) => name,
+        };
+        const coordinator = createQueryCoordinator({ registry: createStaticShardRegistry({ messages: ["a", "b"] }) });
+
+        await expect(coordinator.fanOut(namespace, buildRequest({ fanOut: { merge, table: "messages" } }))).resolves.toEqual({
+            data: expected,
+            errors: [],
+            failed: 0,
+            ok: 2,
+        });
     });
 });
 
