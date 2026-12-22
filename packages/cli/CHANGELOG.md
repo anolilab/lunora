@@ -1,3 +1,7 @@
+## @lunora/cli [1.0.0-alpha.561](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.560...@lunora/cli@1.0.0-alpha.561) (2026-12-22)
+
+- fix: close the review findings left open on service identity and named databases (#2079)
+
 ## @lunora/cli [1.0.0-alpha.560](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.559...@lunora/cli@1.0.0-alpha.560) (2026-12-22)
 
 - release every package

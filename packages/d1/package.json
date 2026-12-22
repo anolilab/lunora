@@ -1,6 +1,6 @@
 {
     "name": "@lunora/d1",
-    "version": "1.0.0-alpha.250",
+    "version": "1.0.0-alpha.251",
     "description": "D1 adapter for Lunora .global() tables, wrapping the Sessions API for read-your-writes",
     "keywords": [
         "cloudflare",
@@ -68,9 +68,9 @@
     },
     "dependencies": {
         "@lunora/errors": ">=1.0.0-alpha.89 <2.0.0-0",
-        "@lunora/platform": "^1.0.0-alpha.96",
+        "@lunora/platform": "^1.0.0-alpha.97",
         "@lunora/shard-engine": "^1.0.0-alpha.248",
-        "@lunora/sql-store": "^1.0.0-alpha.268",
+        "@lunora/sql-store": "^1.0.0-alpha.269",
         "@lunora/wire": "^1.0.0-alpha.10",
         "drizzle-orm": "catalog:drizzle"
     },

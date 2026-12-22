@@ -1,3 +1,7 @@
+## @lunora/platform [1.0.0-alpha.97](https://github.com/anolilab/lunora/compare/@lunora/platform@1.0.0-alpha.96...@lunora/platform@1.0.0-alpha.97) (2026-12-22)
+
+- fix: close the review findings left open on service identity and named databases (#2079)
+
 ## @lunora/platform [1.0.0-alpha.96](https://github.com/anolilab/lunora/compare/@lunora/platform@1.0.0-alpha.95...@lunora/platform@1.0.0-alpha.96) (2026-12-22)
 
 - release every package
