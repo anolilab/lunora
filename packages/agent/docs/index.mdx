@@ -596,7 +596,8 @@ Each returns an `AgentToolDefinition` you drop into the `tools` map:
   retried step reuses the same child run (idempotent). Options: `name` (child
   export name → `AGENT_<NAME>` binding), `description`, `maxPolls` (default 600),
   `pollIntervalMs` (default 500) — together a **five-minute** wall-clock budget,
-  past which the child is terminated and the parent is told it did not finish.
+  past which the child is terminated, its thread is marked `"cancelled"` and the
+  parent is told it did not finish.
   The child thread inherits the parent run's `owner`, so it stays under the same
   row-level security (RLS) scope. A child that runs out of turns reports its turn cap rather than
   returning an empty answer.
