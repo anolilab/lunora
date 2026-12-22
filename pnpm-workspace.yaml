@@ -106,6 +106,9 @@ overrides:
   # ---------------------------------------------------------------------------
   # html-minifier-next / svgo resolve css-what 7; 8.1.0 patches the selector-parsing DoS.
   css-what@<8.1.0: ^8.1.0
+  # css-select 6 (via svgo) and htmlparser2 10 (via html-to-text and eslint-plugin-html) take domutils 3.
+  # GHSA-42h4-gpjh-8xhf, GHSA-qx47-vpjg-465w and GHSA-pvqx-4ghw-x6gp are fixed only in 4.1.0.
+  domutils@<4.1.0: ^4.1.2
   # @anolilab/eslint-config pins eslint-plugin-import-x 4.16.2, which imports `makeRe`, an export
   # minimatch 11 removed. 4.20.4 no longer does, so the minimatch rule below can apply.
   eslint-plugin-import-x@<4.20.4: ^4.20.4
