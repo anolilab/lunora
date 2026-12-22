@@ -10,6 +10,7 @@ import { coerceArgs } from "./function-args";
 import type { FunctionKind, FunctionRoute, FunctionTools } from "./function-tools";
 import { functionToolsFromOpenRpc, isWrite } from "./function-tools";
 import loadMcpSdk from "./sdk";
+import readShardKey from "./shard-key";
 import { errorFromThrown, errorResult, jsonResultReplacer, ok, okStructured } from "./tool-result";
 import type { ToolResult } from "./tool-types";
 import { readArgumentsBag } from "./tools";
@@ -85,10 +86,6 @@ interface FunctionMcpServerOptions {
 const reference = (path: string): FunctionReference => {
     return { __lunoraRef: path };
 };
-
-/** An empty shard key is the unsharded default, so it is coerced to `undefined` rather than forwarded. */
-const shardKeyOf = (input: Record<string, unknown>): string | undefined =>
-    typeof input["shardKey"] === "string" && input["shardKey"].length > 0 ? input["shardKey"] : undefined;
 
 /**
  * Shape a function's result for the wire. A declared object output is returned
@@ -329,7 +326,7 @@ const callFunctionTool = async (
 
     try {
         const rawArgs = readArgumentsBag(input["args"]);
-        const shardKey = shardKeyOf(input);
+        const shardKey = readShardKey(input);
 
         if (route.kind === "query") {
             return resultOf(route, await client.query(reference(route.path), coerceArgs(route.argsSchema, rawArgs), { shardKey, signal: context.signal }));

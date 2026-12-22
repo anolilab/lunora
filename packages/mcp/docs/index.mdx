@@ -171,9 +171,16 @@ The three run-tools share one base input schema:
   defaults, and a JSON-stringified object (which models commonly emit) is
   parsed. Anything else — an array, a number, a boolean, a string that isn't a
   JSON object — is **rejected** with a `BAD_REQUEST` `isError` result naming the
-  actual mistake, not coerced to `{}`.
+  actual mistake, not coerced to `{}`. JSON has no bigint or bytes, so write one
+  wire-tagged, at any depth: `["$lunora.wire$","bigint","42"]` for `v.bigint()`,
+  `["$lunora.wire$","bytes","AQID"]` (canonical padded base64) for `v.bytes()`.
+  A malformed tag is a `BAD_REQUEST` too, before a write is proposed. A proposal
+  shows the tagged form as sent, and the confirmed call runs the decoded value.
 - `shardKey` (string): an optional shard key when the function is
-  [`.shardBy()`](/docs/concepts/sharding)-partitioned.
+  [`.shardBy()`](/docs/concepts/sharding)-partitioned. Omitted, `null` or `""`
+  means the default shard. Any other non-string is **rejected** with a
+  `BAD_REQUEST` result rather than answered from the default shard; a write is
+  refused before it is proposed. The observability tools apply the same rule.
 
 The two **write** tools take three more fields — `confirmed`, `actionDigest` and
 `idempotencyKey` — which drive the digest handshake below. They are ignored when the

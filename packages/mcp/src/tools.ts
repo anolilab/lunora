@@ -7,6 +7,7 @@ import { decodeWire, encodeWire } from "@lunora/wire";
 import { callErrorTool, ERROR_TOOL_DEFINITIONS, ERROR_TOOL_NAMES } from "./error-tools";
 import { callObservabilityTool, OBSERVABILITY_TOOL_DEFINITIONS, OBSERVABILITY_TOOL_NAMES } from "./observability-tools";
 import { callRowReadTool, ROW_READ_TOOL_DEFINITIONS, ROW_READ_TOOL_NAMES } from "./row-read-tools";
+import readShardKey from "./shard-key";
 import { errorFromThrown, errorResult, ok } from "./tool-result";
 import type { ToolDefinition, ToolInputSchema, ToolResult } from "./tool-types";
 import type { HumanApproval } from "./write-confirmation";
@@ -30,7 +31,11 @@ import { confirmWrite, readConfirmation, WRITE_CONFIRMATION_PROPERTIES } from ".
 
 const RUN_INPUT_SCHEMA: ToolInputSchema = {
     properties: {
-        args: { description: "Arguments object passed to the function", type: "object" },
+        args: {
+            description:
+                'Arguments object passed to the function. A bigint or bytes value goes wire-tagged, at any depth: ["$lunora.wire$","bigint","42"], or ["$lunora.wire$","bytes","AQID"] with canonical padded base64.',
+            type: "object",
+        },
         functionPath: { description: 'Function reference, e.g. "messages:send"', type: "string" },
         shardKey: { description: "Optional shard key when the function is .shardBy()-partitioned", type: "string" },
     },
@@ -213,17 +218,28 @@ const readArgumentsBag = (raw: unknown): Record<string, unknown> => {
     return raw;
 };
 
-/** Coerce an MCP `arguments` bag into the `(fn, args, shardKey)` triple the run-tools share. */
-const readRunArguments = (input: Record<string, unknown>): { args: Record<string, unknown>; functionPath: string; shardKey: string | undefined } => {
+/** One run-tool call, read from its MCP `arguments` bag. */
+interface RunArguments {
+    /** The arguments as sent. A write's proposal and digest use these: a bigint or ArrayBuffer cannot be canonicalised or shown. */
+    args: Record<string, unknown>;
+    /** The same arguments with their wire tags decoded, as the function receives them. */
+    decodedArgs: Record<string, unknown>;
+    functionPath: string;
+    shardKey: string | undefined;
+}
+
+const readRunArguments = (input: Record<string, unknown>): RunArguments => {
     const functionPath = readFunctionPath(input);
-
     const args = readArgumentsBag(input.args);
-    // Treat an empty/blank shardKey as absent: forwarding `shardKey: ""` would
-    // resolve a different (empty-string) shard than the unsharded default the
-    // caller intends, so coalesce it to `undefined`.
-    const shardKey = typeof input.shardKey === "string" && input.shardKey.length > 0 ? input.shardKey : undefined;
+    let decodedArgs: Record<string, unknown>;
 
-    return { args, functionPath, shardKey };
+    try {
+        decodedArgs = decodeWire(args) as Record<string, unknown>;
+    } catch {
+        throw new LunoraError("BAD_REQUEST", '"args" holds a value that is not valid wire encoding');
+    }
+
+    return { args, decodedArgs, functionPath, shardKey: readShardKey(input) };
 };
 
 const reference = (functionPath: string): FunctionReference => {
@@ -365,11 +381,11 @@ const callReadOnlyTool = async (client: LunoraAdminClient, name: string, input: 
             return ok(await client.listGlobalTables());
         }
         case "lunora_run_query": {
-            const { args, functionPath, shardKey } = readRunArguments(input);
+            const { decodedArgs, functionPath, shardKey } = readRunArguments(input);
 
             await assertRunnable(client, functionPath, "query");
 
-            return ok(await client.query(reference(functionPath), args, { shardKey }));
+            return ok(await client.query(reference(functionPath), decodedArgs, { shardKey }));
         }
         default: {
             throw new LunoraError("INTERNAL", `unknown read-only tool: ${name}`);
@@ -391,7 +407,7 @@ const callWriteTool = async (client: LunoraAdminClient, name: string, input: Rec
     }
 
     const kind = name === "lunora_run_action" ? "action" : "mutation";
-    const { args, functionPath, shardKey } = readRunArguments(input);
+    const { args, decodedArgs, functionPath, shardKey } = readRunArguments(input);
 
     // Read fresh: a redeploy within the cache window may have marked an argument sensitive, and
     // the proposal built below must mask it. Writes are rare and confirmed by a person, so the
@@ -412,7 +428,9 @@ const callWriteTool = async (client: LunoraAdminClient, name: string, input: Rec
     // A tool call wants its answer now, so a mutation is never queued for later. That also keeps
     // an argument that became sensitive after the cached descriptor was read from reaching an
     // offline queue: the descriptor decides how the call is MASKED, not whether it may be stored.
-    return ok(kind === "action" ? await client.action(target, args, { shardKey }) : await client.mutation(target, args, { onlineOnly: true, shardKey }));
+    return ok(
+        kind === "action" ? await client.action(target, decodedArgs, { shardKey }) : await client.mutation(target, decodedArgs, { onlineOnly: true, shardKey }),
+    );
 };
 
 /** The opt-in flags `toolDefinitions` and `callTool` accept, by name. */

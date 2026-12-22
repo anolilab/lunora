@@ -214,7 +214,9 @@ reading the text block). All but `lunora_get_migration_status` take a `limit`
 clamped server-side; migration status takes only `shardKey` and returns every
 migration, because truncating that list would hide the pending one. Each also
 takes an optional `shardKey` — on a `.shardBy()`-partitioned deployment these
-reads are **per-shard**, not deployment-wide.
+reads are **per-shard**, not deployment-wide. A `shardKey` that is not a string is
+refused with `BAD_REQUEST`, here and on the run tools, rather than read as the
+default shard; omitted, `null` or `""` means the default shard.
 
 ### Raw row reads (privileged)
 
@@ -232,6 +234,12 @@ observability does not enable it. It takes `table` and `id`, and optionally `dep
 - `path` — the function path (e.g. `"messages:send"`)
 - `kind` — `"query"`, `"mutation"`, or `"action"`
 - `args` — an array of argument descriptors (`name`, `kind`, `optional`, and optionally `element` or `table`)
+
+The run tools take `args` as JSON, which has no bigint or bytes. Write one wire-tagged,
+at any depth: `["$lunora.wire$","bigint","42"]` for `v.bigint()` and
+`["$lunora.wire$","bytes","AQID"]` (canonical padded base64) for `v.bytes()`. A malformed
+tag is refused with `BAD_REQUEST`, before a write is proposed. The per-function server
+takes the untagged string instead, because it decodes by the function's schema.
 
 ## Install
 

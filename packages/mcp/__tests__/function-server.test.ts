@@ -73,6 +73,16 @@ describe("callFunctionTool — queries", () => {
         expect(result.structuredContent).toEqual({ result: ["a", "b"] });
     });
 
+    it("refuses a shardKey of the wrong type instead of reading the default shard", async () => {
+        expect.assertions(2);
+
+        const { client, query } = mockClient();
+        const result = await callFunctionTool(client, routesFor(false), "counter_get", { shardKey: 42 }, false);
+
+        expect(result.content[0]?.text).toContain("shardKey");
+        expect(query).not.toHaveBeenCalled();
+    });
+
     it("turns a thrown client error into an error result rather than rejecting", async () => {
         expect.assertions(1);
 
@@ -128,6 +138,17 @@ describe("callFunctionTool — writes", () => {
         await callFunctionTool(client, routes, "messages_send", { args, actionDigest: proposal.actionDigest, confirmed: true }, true);
 
         expect(mutation).toHaveBeenCalledWith({ __lunoraRef: "messages:send" }, args, { onlineOnly: true, shardKey: undefined });
+    });
+
+    it("refuses a shardKey of the wrong type before proposing the write", async () => {
+        expect.assertions(3);
+
+        const { client, mutation } = mockClient();
+        const result = await callFunctionTool(client, routesFor(true), "messages_send", { args: { text: "hi" }, shardKey: 42 }, true);
+
+        expect(result.content[0]?.text).toContain("shardKey");
+        expect(result.content[0]?.text).not.toContain("actionDigest");
+        expect(mutation).not.toHaveBeenCalled();
     });
 
     it("refuses a confirmation whose arguments changed since the proposal", async () => {
