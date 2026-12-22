@@ -1,0 +1,4332 @@
+{
+    "$comment": "Differential replay: each case is a run of `steps` driven through ONE fresh client whose socket is attached before the first step, and `expect` is what the reference client (`@lunora/client`, asserted in packages/client/__tests__/frame-replay-conformance.test.ts) observably did: `events` is every callback, in order, as `{id, value}` (the wire form of a query's delivered value, so encode(received) == value), `{id, rows}` (a shape's published rows; by `_id` alone when the case sets `compareRowsBy: \"_id\"`) or `{id, error}` (the code an error listener received); `sent` is every frame whose `type` is in `subscriptionFrameTypes` that the client sent, in order, across every socket. Steps: `subscribe` ({functionPath, args}) and `subscribeShape` ({name, args}) register a subscription with a value or rows listener and an error listener (the id is the one the port mints: `sub_N` and `shape_N`, counted apart); `unsubscribe` / `unsubscribeShape` name the id to drop; `frame` is a server frame delivered through the port's frame handler; `generatedPoke` stands for three frames, pokeStart ({pokeId, epoch?}), one pokePart ({pokeId, shapeId, rowsPatch, reset?}) and pokeEnd ({pokeId, checkpoint?, epoch?}), whose rowsPatch expands each `ops` entry in order over `from`..`to` by `step` (default 1) to rows keyed `m<i>`: a delete is {op, key, table: \"messages\"}, an insert or update adds value {_id: key, n: i} plus `text` when given; `elapse` is milliseconds after which the port fires the subscription retries that are due (the pulled-deadline call, given a time at least that far past the step); `reconnect` is the socket closing with no close frame, a new socket attaching and every registered subscription being resent. Every case asserts behaviour all eight sdks/* ports share with the reference, so a port that differs is wrong. What the ports deliberately do otherwise (sdks/README.md) is left out: an identical repeated `data` frame, which the reference publishes once and the ports twice, and the code for an undecodable `data` payload. So is one place the reference contradicts protocol/README.md 5.3: a poke left open when its socket dropped is kept by the reference, where the README says it is discarded.",
+    "subscriptionFrameTypes": ["subscribe", "unsubscribe", "shape_subscribe", "shape_unsubscribe"],
+    "cases": [
+        {
+            "name": "stale-seed-is-dropped",
+            "$comment": "Two seeds of one subscription in flight (a re-sent subscribe), the older landing last: same epoch, lower cursor, while a value is held. It answers nothing and is dropped whole, so neither the value nor the resume cursor rolls back.",
+            "steps": [
+                {
+                    "subscribe": {
+                        "functionPath": "messages:list",
+                        "args": {
+                            "channel": "general"
+                        }
+                    }
+                },
+                {
+                    "frame": {
+                        "id": "sub_1",
+                        "type": "data",
+                        "data": {
+                            "n": 2
+                        },
+                        "cursor": 12,
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "id": "sub_1",
+                        "type": "data",
+                        "data": {
+                            "n": 1
+                        },
+                        "cursor": 10,
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "reconnect": true
+                }
+            ],
+            "expect": {
+                "events": [
+                    {
+                        "id": "sub_1",
+                        "value": {
+                            "n": 2
+                        }
+                    }
+                ],
+                "sent": [
+                    {
+                        "id": "sub_1",
+                        "query": {
+                            "args": {
+                                "channel": "general"
+                            },
+                            "functionPath": "messages:list",
+                            "table": "messages:list"
+                        },
+                        "type": "subscribe"
+                    },
+                    {
+                        "id": "sub_1",
+                        "query": {
+                            "args": {
+                                "channel": "general"
+                            },
+                            "functionPath": "messages:list",
+                            "table": "messages:list",
+                            "sinceSeq": 12,
+                            "sinceEpoch": "e1"
+                        },
+                        "type": "subscribe"
+                    }
+                ]
+            }
+        },
+        {
+            "name": "lower-cursor-on-another-epoch-applies",
+            "$comment": "Cursors are only comparable within one epoch: a lower cursor on a new epoch is a fresh history and applies.",
+            "steps": [
+                {
+                    "subscribe": {
+                        "functionPath": "messages:list",
+                        "args": {
+                            "channel": "general"
+                        }
+                    }
+                },
+                {
+                    "frame": {
+                        "id": "sub_1",
+                        "type": "data",
+                        "data": {
+                            "n": 2
+                        },
+                        "cursor": 12,
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "id": "sub_1",
+                        "type": "data",
+                        "data": {
+                            "n": 1
+                        },
+                        "cursor": 10,
+                        "epoch": "e2"
+                    }
+                },
+                {
+                    "reconnect": true
+                }
+            ],
+            "expect": {
+                "events": [
+                    {
+                        "id": "sub_1",
+                        "value": {
+                            "n": 2
+                        }
+                    },
+                    {
+                        "id": "sub_1",
+                        "value": {
+                            "n": 1
+                        }
+                    }
+                ],
+                "sent": [
+                    {
+                        "id": "sub_1",
+                        "query": {
+                            "args": {
+                                "channel": "general"
+                            },
+                            "functionPath": "messages:list",
+                            "table": "messages:list"
+                        },
+                        "type": "subscribe"
+                    },
+                    {
+                        "id": "sub_1",
+                        "query": {
+                            "args": {
+                                "channel": "general"
+                            },
+                            "functionPath": "messages:list",
+                            "table": "messages:list",
+                            "sinceSeq": 10,
+                            "sinceEpoch": "e2"
+                        },
+                        "type": "subscribe"
+                    }
+                ]
+            }
+        },
+        {
+            "name": "lower-cursor-without-epoch-applies",
+            "$comment": "A frame that names no epoch cannot be shown to be older, so it applies; the held epoch stays.",
+            "steps": [
+                {
+                    "subscribe": {
+                        "functionPath": "messages:list",
+                        "args": {
+                            "channel": "general"
+                        }
+                    }
+                },
+                {
+                    "frame": {
+                        "id": "sub_1",
+                        "type": "data",
+                        "data": {
+                            "n": 2
+                        },
+                        "cursor": 12,
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "id": "sub_1",
+                        "type": "data",
+                        "data": {
+                            "n": 1
+                        },
+                        "cursor": 10
+                    }
+                },
+                {
+                    "reconnect": true
+                }
+            ],
+            "expect": {
+                "events": [
+                    {
+                        "id": "sub_1",
+                        "value": {
+                            "n": 2
+                        }
+                    },
+                    {
+                        "id": "sub_1",
+                        "value": {
+                            "n": 1
+                        }
+                    }
+                ],
+                "sent": [
+                    {
+                        "id": "sub_1",
+                        "query": {
+                            "args": {
+                                "channel": "general"
+                            },
+                            "functionPath": "messages:list",
+                            "table": "messages:list"
+                        },
+                        "type": "subscribe"
+                    },
+                    {
+                        "id": "sub_1",
+                        "query": {
+                            "args": {
+                                "channel": "general"
+                            },
+                            "functionPath": "messages:list",
+                            "table": "messages:list",
+                            "sinceSeq": 10,
+                            "sinceEpoch": "e1"
+                        },
+                        "type": "subscribe"
+                    }
+                ]
+            }
+        },
+        {
+            "name": "same-cursor-applies",
+            "$comment": "A seed at the held cursor is not older: it applies and publishes its value.",
+            "steps": [
+                {
+                    "subscribe": {
+                        "functionPath": "messages:list",
+                        "args": {
+                            "channel": "general"
+                        }
+                    }
+                },
+                {
+                    "frame": {
+                        "id": "sub_1",
+                        "type": "data",
+                        "data": {
+                            "n": 1
+                        },
+                        "cursor": 12,
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "id": "sub_1",
+                        "type": "data",
+                        "data": {
+                            "n": 3
+                        },
+                        "cursor": 12,
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "reconnect": true
+                }
+            ],
+            "expect": {
+                "events": [
+                    {
+                        "id": "sub_1",
+                        "value": {
+                            "n": 1
+                        }
+                    },
+                    {
+                        "id": "sub_1",
+                        "value": {
+                            "n": 3
+                        }
+                    }
+                ],
+                "sent": [
+                    {
+                        "id": "sub_1",
+                        "query": {
+                            "args": {
+                                "channel": "general"
+                            },
+                            "functionPath": "messages:list",
+                            "table": "messages:list"
+                        },
+                        "type": "subscribe"
+                    },
+                    {
+                        "id": "sub_1",
+                        "query": {
+                            "args": {
+                                "channel": "general"
+                            },
+                            "functionPath": "messages:list",
+                            "table": "messages:list",
+                            "sinceSeq": 12,
+                            "sinceEpoch": "e1"
+                        },
+                        "type": "subscribe"
+                    }
+                ]
+            }
+        },
+        {
+            "name": "stale-seed-leaves-a-pending-retry-armed",
+            "$comment": "A stale seed answers nothing, so the re-subscribe a retry hint scheduled still goes out, cold, once the hint has elapsed (`elapse` is milliseconds after the previous step).",
+            "steps": [
+                {
+                    "subscribe": {
+                        "functionPath": "messages:list",
+                        "args": {
+                            "channel": "general"
+                        }
+                    }
+                },
+                {
+                    "frame": {
+                        "id": "sub_1",
+                        "type": "data",
+                        "data": {
+                            "n": 2
+                        },
+                        "cursor": 12,
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "id": "sub_1",
+                        "type": "error",
+                        "error": {
+                            "code": "SUBSCRIPTION_REFRESH_FAILED",
+                            "message": "refresh failed",
+                            "retryAfterMs": 5000
+                        }
+                    }
+                },
+                {
+                    "frame": {
+                        "id": "sub_1",
+                        "type": "data",
+                        "data": {
+                            "n": 1
+                        },
+                        "cursor": 10,
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "elapse": 5000
+                }
+            ],
+            "expect": {
+                "events": [
+                    {
+                        "id": "sub_1",
+                        "value": {
+                            "n": 2
+                        }
+                    },
+                    {
+                        "error": "SUBSCRIPTION_REFRESH_FAILED",
+                        "id": "sub_1"
+                    }
+                ],
+                "sent": [
+                    {
+                        "id": "sub_1",
+                        "query": {
+                            "args": {
+                                "channel": "general"
+                            },
+                            "functionPath": "messages:list",
+                            "table": "messages:list"
+                        },
+                        "type": "subscribe"
+                    },
+                    {
+                        "id": "sub_1",
+                        "query": {
+                            "args": {
+                                "channel": "general"
+                            },
+                            "functionPath": "messages:list",
+                            "table": "messages:list"
+                        },
+                        "type": "subscribe"
+                    }
+                ]
+            }
+        },
+        {
+            "name": "resume-and-settled-move-the-cursor-silently",
+            "$comment": "`resume` and `settled` publish nothing and set the resume cursor to the frame's own, lower or not.",
+            "steps": [
+                {
+                    "subscribe": {
+                        "functionPath": "messages:list",
+                        "args": {
+                            "channel": "general"
+                        }
+                    }
+                },
+                {
+                    "frame": {
+                        "id": "sub_1",
+                        "type": "data",
+                        "data": {
+                            "n": 1
+                        },
+                        "cursor": 5,
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "id": "sub_1",
+                        "type": "resume",
+                        "cursor": 8,
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "id": "sub_1",
+                        "type": "settled",
+                        "cursor": 9
+                    }
+                },
+                {
+                    "reconnect": true
+                }
+            ],
+            "expect": {
+                "events": [
+                    {
+                        "id": "sub_1",
+                        "value": {
+                            "n": 1
+                        }
+                    }
+                ],
+                "sent": [
+                    {
+                        "id": "sub_1",
+                        "query": {
+                            "args": {
+                                "channel": "general"
+                            },
+                            "functionPath": "messages:list",
+                            "table": "messages:list"
+                        },
+                        "type": "subscribe"
+                    },
+                    {
+                        "id": "sub_1",
+                        "query": {
+                            "args": {
+                                "channel": "general"
+                            },
+                            "functionPath": "messages:list",
+                            "table": "messages:list",
+                            "sinceSeq": 9,
+                            "sinceEpoch": "e1"
+                        },
+                        "type": "subscribe"
+                    }
+                ]
+            }
+        },
+        {
+            "name": "error-keeps-the-registration",
+            "$comment": "An error without a retry hint reaches the error listener; the subscription keeps its value and cursor, a later data frame publishes, and the reconnect resumes from it.",
+            "steps": [
+                {
+                    "subscribe": {
+                        "functionPath": "messages:list",
+                        "args": {
+                            "channel": "general"
+                        }
+                    }
+                },
+                {
+                    "frame": {
+                        "id": "sub_1",
+                        "type": "data",
+                        "data": {
+                            "n": 1
+                        },
+                        "cursor": 5,
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "id": "sub_1",
+                        "type": "error",
+                        "error": {
+                            "code": "FORBIDDEN_SHARD",
+                            "message": "nope"
+                        }
+                    }
+                },
+                {
+                    "frame": {
+                        "id": "sub_1",
+                        "type": "data",
+                        "data": {
+                            "n": 2
+                        },
+                        "cursor": 6,
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "reconnect": true
+                }
+            ],
+            "expect": {
+                "events": [
+                    {
+                        "id": "sub_1",
+                        "value": {
+                            "n": 1
+                        }
+                    },
+                    {
+                        "error": "FORBIDDEN_SHARD",
+                        "id": "sub_1"
+                    },
+                    {
+                        "id": "sub_1",
+                        "value": {
+                            "n": 2
+                        }
+                    }
+                ],
+                "sent": [
+                    {
+                        "id": "sub_1",
+                        "query": {
+                            "args": {
+                                "channel": "general"
+                            },
+                            "functionPath": "messages:list",
+                            "table": "messages:list"
+                        },
+                        "type": "subscribe"
+                    },
+                    {
+                        "id": "sub_1",
+                        "query": {
+                            "args": {
+                                "channel": "general"
+                            },
+                            "functionPath": "messages:list",
+                            "table": "messages:list",
+                            "sinceSeq": 6,
+                            "sinceEpoch": "e1"
+                        },
+                        "type": "subscribe"
+                    }
+                ]
+            }
+        },
+        {
+            "name": "frames-after-unsubscribe-are-ignored",
+            "$comment": "Unsubscribing sends `unsubscribe` at once; whatever the server had already sent for the id reaches nobody.",
+            "steps": [
+                {
+                    "subscribe": {
+                        "functionPath": "messages:list",
+                        "args": {
+                            "channel": "general"
+                        }
+                    }
+                },
+                {
+                    "frame": {
+                        "id": "sub_1",
+                        "type": "data",
+                        "data": {
+                            "n": 1
+                        },
+                        "cursor": 5,
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "unsubscribe": "sub_1"
+                },
+                {
+                    "frame": {
+                        "id": "sub_1",
+                        "type": "data",
+                        "data": {
+                            "n": 2
+                        },
+                        "cursor": 6,
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "id": "sub_1",
+                        "type": "error",
+                        "error": {
+                            "code": "FORBIDDEN_SHARD",
+                            "message": "nope"
+                        }
+                    }
+                },
+                {
+                    "frame": {
+                        "id": "sub_1",
+                        "type": "resume",
+                        "cursor": 7,
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "id": "sub_1",
+                        "type": "complete"
+                    }
+                },
+                {
+                    "reconnect": true
+                }
+            ],
+            "expect": {
+                "events": [
+                    {
+                        "id": "sub_1",
+                        "value": {
+                            "n": 1
+                        }
+                    }
+                ],
+                "sent": [
+                    {
+                        "id": "sub_1",
+                        "query": {
+                            "args": {
+                                "channel": "general"
+                            },
+                            "functionPath": "messages:list",
+                            "table": "messages:list"
+                        },
+                        "type": "subscribe"
+                    },
+                    {
+                        "id": "sub_1",
+                        "type": "unsubscribe"
+                    }
+                ]
+            }
+        },
+        {
+            "name": "resubscribe-after-unsubscribe-gets-a-new-id",
+            "$comment": "A query subscribed again after its unsubscribe is a new subscription with a new id, sent cold; a late frame for the old id does not reach it.",
+            "steps": [
+                {
+                    "subscribe": {
+                        "functionPath": "messages:list",
+                        "args": {
+                            "channel": "general"
+                        }
+                    }
+                },
+                {
+                    "frame": {
+                        "id": "sub_1",
+                        "type": "data",
+                        "data": {
+                            "n": 1
+                        },
+                        "cursor": 5,
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "unsubscribe": "sub_1"
+                },
+                {
+                    "subscribe": {
+                        "functionPath": "messages:list",
+                        "args": {
+                            "channel": "general"
+                        }
+                    }
+                },
+                {
+                    "frame": {
+                        "id": "sub_1",
+                        "type": "data",
+                        "data": {
+                            "n": 9
+                        },
+                        "cursor": 6,
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "id": "sub_2",
+                        "type": "data",
+                        "data": {
+                            "n": 2
+                        },
+                        "cursor": 6,
+                        "epoch": "e1"
+                    }
+                }
+            ],
+            "expect": {
+                "events": [
+                    {
+                        "id": "sub_1",
+                        "value": {
+                            "n": 1
+                        }
+                    },
+                    {
+                        "id": "sub_2",
+                        "value": {
+                            "n": 2
+                        }
+                    }
+                ],
+                "sent": [
+                    {
+                        "id": "sub_1",
+                        "query": {
+                            "args": {
+                                "channel": "general"
+                            },
+                            "functionPath": "messages:list",
+                            "table": "messages:list"
+                        },
+                        "type": "subscribe"
+                    },
+                    {
+                        "id": "sub_1",
+                        "type": "unsubscribe"
+                    },
+                    {
+                        "id": "sub_2",
+                        "query": {
+                            "args": {
+                                "channel": "general"
+                            },
+                            "functionPath": "messages:list",
+                            "table": "messages:list"
+                        },
+                        "type": "subscribe"
+                    }
+                ]
+            }
+        },
+        {
+            "name": "shape-updates-deletes-and-inserts-keep-order",
+            "$comment": "Ops apply in order: an update of a held key keeps its place, a new key is appended (an update of an absent key included), a delete of an absent key is a no-op.",
+            "steps": [
+                {
+                    "subscribeShape": {
+                        "name": "roomMessages",
+                        "args": {
+                            "room": "general"
+                        }
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeStart",
+                        "pokeId": "p1",
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokePart",
+                        "pokeId": "p1",
+                        "shapeId": "shape_1",
+                        "rowsPatch": [
+                            {
+                                "op": "insert",
+                                "key": "m1",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m1",
+                                    "text": "one"
+                                }
+                            },
+                            {
+                                "op": "insert",
+                                "key": "m2",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m2",
+                                    "text": "two"
+                                }
+                            },
+                            {
+                                "op": "insert",
+                                "key": "m3",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m3",
+                                    "text": "three"
+                                }
+                            }
+                        ],
+                        "reset": true
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeEnd",
+                        "pokeId": "p1",
+                        "checkpoint": 5,
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeStart",
+                        "pokeId": "p2",
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokePart",
+                        "pokeId": "p2",
+                        "shapeId": "shape_1",
+                        "rowsPatch": [
+                            {
+                                "op": "update",
+                                "key": "m2",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m2",
+                                    "text": "TWO"
+                                }
+                            },
+                            {
+                                "op": "delete",
+                                "key": "m1",
+                                "table": "messages"
+                            },
+                            {
+                                "op": "insert",
+                                "key": "m4",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m4",
+                                    "text": "four"
+                                }
+                            },
+                            {
+                                "op": "delete",
+                                "key": "m9",
+                                "table": "messages"
+                            },
+                            {
+                                "op": "update",
+                                "key": "m7",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m7",
+                                    "text": "seven"
+                                }
+                            }
+                        ]
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeEnd",
+                        "pokeId": "p2",
+                        "checkpoint": 6,
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "reconnect": true
+                }
+            ],
+            "expect": {
+                "events": [
+                    {
+                        "id": "shape_1",
+                        "rows": [
+                            {
+                                "_id": "m1",
+                                "text": "one"
+                            },
+                            {
+                                "_id": "m2",
+                                "text": "two"
+                            },
+                            {
+                                "_id": "m3",
+                                "text": "three"
+                            }
+                        ]
+                    },
+                    {
+                        "id": "shape_1",
+                        "rows": [
+                            {
+                                "_id": "m2",
+                                "text": "TWO"
+                            },
+                            {
+                                "_id": "m3",
+                                "text": "three"
+                            },
+                            {
+                                "_id": "m4",
+                                "text": "four"
+                            },
+                            {
+                                "_id": "m7",
+                                "text": "seven"
+                            }
+                        ]
+                    }
+                ],
+                "sent": [
+                    {
+                        "id": "shape_1",
+                        "shape": {
+                            "name": "roomMessages",
+                            "args": {
+                                "room": "general"
+                            }
+                        },
+                        "type": "shape_subscribe"
+                    },
+                    {
+                        "id": "shape_1",
+                        "shape": {
+                            "name": "roomMessages",
+                            "args": {
+                                "room": "general"
+                            }
+                        },
+                        "type": "shape_subscribe",
+                        "sinceCheckpoint": 6,
+                        "sinceEpoch": "e1"
+                    }
+                ]
+            }
+        },
+        {
+            "name": "shape-delete-then-reinsert-moves-to-the-end",
+            "$comment": "A key deleted and set again in one poke is a new member and goes last; a later upsert of a held key leaves it in place.",
+            "steps": [
+                {
+                    "subscribeShape": {
+                        "name": "roomMessages",
+                        "args": {
+                            "room": "general"
+                        }
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeStart",
+                        "pokeId": "p1",
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokePart",
+                        "pokeId": "p1",
+                        "shapeId": "shape_1",
+                        "rowsPatch": [
+                            {
+                                "op": "insert",
+                                "key": "m1",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m1",
+                                    "text": "one"
+                                }
+                            },
+                            {
+                                "op": "insert",
+                                "key": "m2",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m2",
+                                    "text": "two"
+                                }
+                            },
+                            {
+                                "op": "insert",
+                                "key": "m3",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m3",
+                                    "text": "three"
+                                }
+                            }
+                        ],
+                        "reset": true
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeEnd",
+                        "pokeId": "p1",
+                        "checkpoint": 5,
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeStart",
+                        "pokeId": "p2",
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokePart",
+                        "pokeId": "p2",
+                        "shapeId": "shape_1",
+                        "rowsPatch": [
+                            {
+                                "op": "delete",
+                                "key": "m1",
+                                "table": "messages"
+                            },
+                            {
+                                "op": "insert",
+                                "key": "m1",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m1",
+                                    "text": "ONE"
+                                }
+                            }
+                        ]
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeEnd",
+                        "pokeId": "p2",
+                        "checkpoint": 6,
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeStart",
+                        "pokeId": "p3",
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokePart",
+                        "pokeId": "p3",
+                        "shapeId": "shape_1",
+                        "rowsPatch": [
+                            {
+                                "op": "insert",
+                                "key": "m2",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m2",
+                                    "text": "TWO"
+                                }
+                            }
+                        ]
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeEnd",
+                        "pokeId": "p3",
+                        "checkpoint": 7,
+                        "epoch": "e1"
+                    }
+                }
+            ],
+            "expect": {
+                "events": [
+                    {
+                        "id": "shape_1",
+                        "rows": [
+                            {
+                                "_id": "m1",
+                                "text": "one"
+                            },
+                            {
+                                "_id": "m2",
+                                "text": "two"
+                            },
+                            {
+                                "_id": "m3",
+                                "text": "three"
+                            }
+                        ]
+                    },
+                    {
+                        "id": "shape_1",
+                        "rows": [
+                            {
+                                "_id": "m2",
+                                "text": "two"
+                            },
+                            {
+                                "_id": "m3",
+                                "text": "three"
+                            },
+                            {
+                                "_id": "m1",
+                                "text": "ONE"
+                            }
+                        ]
+                    },
+                    {
+                        "id": "shape_1",
+                        "rows": [
+                            {
+                                "_id": "m2",
+                                "text": "TWO"
+                            },
+                            {
+                                "_id": "m3",
+                                "text": "three"
+                            },
+                            {
+                                "_id": "m1",
+                                "text": "ONE"
+                            }
+                        ]
+                    }
+                ],
+                "sent": [
+                    {
+                        "id": "shape_1",
+                        "shape": {
+                            "name": "roomMessages",
+                            "args": {
+                                "room": "general"
+                            }
+                        },
+                        "type": "shape_subscribe"
+                    }
+                ]
+            }
+        },
+        {
+            "name": "shape-valueless-upsert-is-a-no-op",
+            "$comment": "An insert or update with no value is a membership signal only: the view is unchanged, and the applied poke still publishes it.",
+            "steps": [
+                {
+                    "subscribeShape": {
+                        "name": "roomMessages",
+                        "args": {
+                            "room": "general"
+                        }
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeStart",
+                        "pokeId": "p1",
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokePart",
+                        "pokeId": "p1",
+                        "shapeId": "shape_1",
+                        "rowsPatch": [
+                            {
+                                "op": "insert",
+                                "key": "m1",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m1",
+                                    "text": "one"
+                                }
+                            },
+                            {
+                                "op": "insert",
+                                "key": "m2",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m2",
+                                    "text": "two"
+                                }
+                            },
+                            {
+                                "op": "insert",
+                                "key": "m3",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m3",
+                                    "text": "three"
+                                }
+                            }
+                        ],
+                        "reset": true
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeEnd",
+                        "pokeId": "p1",
+                        "checkpoint": 5,
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeStart",
+                        "pokeId": "p2",
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokePart",
+                        "pokeId": "p2",
+                        "shapeId": "shape_1",
+                        "rowsPatch": [
+                            {
+                                "op": "update",
+                                "key": "m2",
+                                "table": "messages"
+                            },
+                            {
+                                "op": "insert",
+                                "key": "m8",
+                                "table": "messages"
+                            }
+                        ]
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeEnd",
+                        "pokeId": "p2",
+                        "checkpoint": 6,
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "reconnect": true
+                }
+            ],
+            "expect": {
+                "events": [
+                    {
+                        "id": "shape_1",
+                        "rows": [
+                            {
+                                "_id": "m1",
+                                "text": "one"
+                            },
+                            {
+                                "_id": "m2",
+                                "text": "two"
+                            },
+                            {
+                                "_id": "m3",
+                                "text": "three"
+                            }
+                        ]
+                    },
+                    {
+                        "id": "shape_1",
+                        "rows": [
+                            {
+                                "_id": "m1",
+                                "text": "one"
+                            },
+                            {
+                                "_id": "m2",
+                                "text": "two"
+                            },
+                            {
+                                "_id": "m3",
+                                "text": "three"
+                            }
+                        ]
+                    }
+                ],
+                "sent": [
+                    {
+                        "id": "shape_1",
+                        "shape": {
+                            "name": "roomMessages",
+                            "args": {
+                                "room": "general"
+                            }
+                        },
+                        "type": "shape_subscribe"
+                    },
+                    {
+                        "id": "shape_1",
+                        "shape": {
+                            "name": "roomMessages",
+                            "args": {
+                                "room": "general"
+                            }
+                        },
+                        "type": "shape_subscribe",
+                        "sinceCheckpoint": 6,
+                        "sinceEpoch": "e1"
+                    }
+                ]
+            }
+        },
+        {
+            "name": "shape-orphan-and-repeated-poke-frames-are-ignored",
+            "$comment": "A second pokeEnd for a finished poke, and a part or end for a poke never started, find no buffer: nothing applies or publishes.",
+            "steps": [
+                {
+                    "subscribeShape": {
+                        "name": "roomMessages",
+                        "args": {
+                            "room": "general"
+                        }
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeStart",
+                        "pokeId": "p1",
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokePart",
+                        "pokeId": "p1",
+                        "shapeId": "shape_1",
+                        "rowsPatch": [
+                            {
+                                "op": "insert",
+                                "key": "m1",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m1",
+                                    "text": "one"
+                                }
+                            },
+                            {
+                                "op": "insert",
+                                "key": "m2",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m2",
+                                    "text": "two"
+                                }
+                            },
+                            {
+                                "op": "insert",
+                                "key": "m3",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m3",
+                                    "text": "three"
+                                }
+                            }
+                        ],
+                        "reset": true
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeEnd",
+                        "pokeId": "p1",
+                        "checkpoint": 5,
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeEnd",
+                        "pokeId": "p1",
+                        "checkpoint": 5,
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokePart",
+                        "pokeId": "p9",
+                        "shapeId": "shape_1",
+                        "rowsPatch": [
+                            {
+                                "op": "insert",
+                                "key": "m9",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m9",
+                                    "text": "nine"
+                                }
+                            }
+                        ]
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeEnd",
+                        "pokeId": "p9",
+                        "checkpoint": 8,
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "reconnect": true
+                }
+            ],
+            "expect": {
+                "events": [
+                    {
+                        "id": "shape_1",
+                        "rows": [
+                            {
+                                "_id": "m1",
+                                "text": "one"
+                            },
+                            {
+                                "_id": "m2",
+                                "text": "two"
+                            },
+                            {
+                                "_id": "m3",
+                                "text": "three"
+                            }
+                        ]
+                    }
+                ],
+                "sent": [
+                    {
+                        "id": "shape_1",
+                        "shape": {
+                            "name": "roomMessages",
+                            "args": {
+                                "room": "general"
+                            }
+                        },
+                        "type": "shape_subscribe"
+                    },
+                    {
+                        "id": "shape_1",
+                        "shape": {
+                            "name": "roomMessages",
+                            "args": {
+                                "room": "general"
+                            }
+                        },
+                        "type": "shape_subscribe",
+                        "sinceCheckpoint": 5,
+                        "sinceEpoch": "e1"
+                    }
+                ]
+            }
+        },
+        {
+            "name": "shape-restarted-poke-replaces-its-buffer",
+            "$comment": "A pokeStart for a poke still open starts it over: the parts buffered before it are discarded.",
+            "steps": [
+                {
+                    "subscribeShape": {
+                        "name": "roomMessages",
+                        "args": {
+                            "room": "general"
+                        }
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeStart",
+                        "pokeId": "p1",
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokePart",
+                        "pokeId": "p1",
+                        "shapeId": "shape_1",
+                        "rowsPatch": [
+                            {
+                                "op": "insert",
+                                "key": "m1",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m1",
+                                    "text": "one"
+                                }
+                            },
+                            {
+                                "op": "insert",
+                                "key": "m2",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m2",
+                                    "text": "two"
+                                }
+                            },
+                            {
+                                "op": "insert",
+                                "key": "m3",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m3",
+                                    "text": "three"
+                                }
+                            }
+                        ],
+                        "reset": true
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeEnd",
+                        "pokeId": "p1",
+                        "checkpoint": 5,
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeStart",
+                        "pokeId": "p2",
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokePart",
+                        "pokeId": "p2",
+                        "shapeId": "shape_1",
+                        "rowsPatch": [
+                            {
+                                "op": "insert",
+                                "key": "m4",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m4",
+                                    "text": "four"
+                                }
+                            }
+                        ]
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeStart",
+                        "pokeId": "p2",
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokePart",
+                        "pokeId": "p2",
+                        "shapeId": "shape_1",
+                        "rowsPatch": [
+                            {
+                                "op": "insert",
+                                "key": "m5",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m5",
+                                    "text": "five"
+                                }
+                            }
+                        ]
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeEnd",
+                        "pokeId": "p2",
+                        "checkpoint": 6,
+                        "epoch": "e1"
+                    }
+                }
+            ],
+            "expect": {
+                "events": [
+                    {
+                        "id": "shape_1",
+                        "rows": [
+                            {
+                                "_id": "m1",
+                                "text": "one"
+                            },
+                            {
+                                "_id": "m2",
+                                "text": "two"
+                            },
+                            {
+                                "_id": "m3",
+                                "text": "three"
+                            }
+                        ]
+                    },
+                    {
+                        "id": "shape_1",
+                        "rows": [
+                            {
+                                "_id": "m1",
+                                "text": "one"
+                            },
+                            {
+                                "_id": "m2",
+                                "text": "two"
+                            },
+                            {
+                                "_id": "m3",
+                                "text": "three"
+                            },
+                            {
+                                "_id": "m5",
+                                "text": "five"
+                            }
+                        ]
+                    }
+                ],
+                "sent": [
+                    {
+                        "id": "shape_1",
+                        "shape": {
+                            "name": "roomMessages",
+                            "args": {
+                                "room": "general"
+                            }
+                        },
+                        "type": "shape_subscribe"
+                    }
+                ]
+            }
+        },
+        {
+            "name": "shape-interleaved-pokes-apply-at-their-own-end",
+            "$comment": "Two pokes open at once are buffered apart and each applies at its own pokeEnd, in the order the ends arrive.",
+            "steps": [
+                {
+                    "subscribeShape": {
+                        "name": "roomMessages",
+                        "args": {
+                            "room": "general"
+                        }
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeStart",
+                        "pokeId": "p1",
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokePart",
+                        "pokeId": "p1",
+                        "shapeId": "shape_1",
+                        "rowsPatch": [
+                            {
+                                "op": "insert",
+                                "key": "m1",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m1",
+                                    "text": "one"
+                                }
+                            },
+                            {
+                                "op": "insert",
+                                "key": "m2",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m2",
+                                    "text": "two"
+                                }
+                            },
+                            {
+                                "op": "insert",
+                                "key": "m3",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m3",
+                                    "text": "three"
+                                }
+                            }
+                        ],
+                        "reset": true
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeEnd",
+                        "pokeId": "p1",
+                        "checkpoint": 5,
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeStart",
+                        "pokeId": "p2",
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeStart",
+                        "pokeId": "p3",
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokePart",
+                        "pokeId": "p3",
+                        "shapeId": "shape_1",
+                        "rowsPatch": [
+                            {
+                                "op": "insert",
+                                "key": "m5",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m5",
+                                    "text": "five"
+                                }
+                            }
+                        ]
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokePart",
+                        "pokeId": "p2",
+                        "shapeId": "shape_1",
+                        "rowsPatch": [
+                            {
+                                "op": "insert",
+                                "key": "m4",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m4",
+                                    "text": "four"
+                                }
+                            }
+                        ]
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeEnd",
+                        "pokeId": "p3",
+                        "checkpoint": 7,
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeEnd",
+                        "pokeId": "p2",
+                        "checkpoint": 6,
+                        "epoch": "e1"
+                    }
+                }
+            ],
+            "expect": {
+                "events": [
+                    {
+                        "id": "shape_1",
+                        "rows": [
+                            {
+                                "_id": "m1",
+                                "text": "one"
+                            },
+                            {
+                                "_id": "m2",
+                                "text": "two"
+                            },
+                            {
+                                "_id": "m3",
+                                "text": "three"
+                            }
+                        ]
+                    },
+                    {
+                        "id": "shape_1",
+                        "rows": [
+                            {
+                                "_id": "m1",
+                                "text": "one"
+                            },
+                            {
+                                "_id": "m2",
+                                "text": "two"
+                            },
+                            {
+                                "_id": "m3",
+                                "text": "three"
+                            },
+                            {
+                                "_id": "m5",
+                                "text": "five"
+                            }
+                        ]
+                    },
+                    {
+                        "id": "shape_1",
+                        "rows": [
+                            {
+                                "_id": "m1",
+                                "text": "one"
+                            },
+                            {
+                                "_id": "m2",
+                                "text": "two"
+                            },
+                            {
+                                "_id": "m3",
+                                "text": "three"
+                            },
+                            {
+                                "_id": "m5",
+                                "text": "five"
+                            },
+                            {
+                                "_id": "m4",
+                                "text": "four"
+                            }
+                        ]
+                    }
+                ],
+                "sent": [
+                    {
+                        "id": "shape_1",
+                        "shape": {
+                            "name": "roomMessages",
+                            "args": {
+                                "room": "general"
+                            }
+                        },
+                        "type": "shape_subscribe"
+                    }
+                ]
+            }
+        },
+        {
+            "name": "shape-poke-after-unsubscribe-is-ignored",
+            "$comment": "Unsubscribing a shape sends `shape_unsubscribe`; a poke for it afterwards, even one already open, publishes nothing.",
+            "steps": [
+                {
+                    "subscribeShape": {
+                        "name": "roomMessages",
+                        "args": {
+                            "room": "general"
+                        }
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeStart",
+                        "pokeId": "p1",
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokePart",
+                        "pokeId": "p1",
+                        "shapeId": "shape_1",
+                        "rowsPatch": [
+                            {
+                                "op": "insert",
+                                "key": "m1",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m1",
+                                    "text": "one"
+                                }
+                            },
+                            {
+                                "op": "insert",
+                                "key": "m2",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m2",
+                                    "text": "two"
+                                }
+                            },
+                            {
+                                "op": "insert",
+                                "key": "m3",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m3",
+                                    "text": "three"
+                                }
+                            }
+                        ],
+                        "reset": true
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeEnd",
+                        "pokeId": "p1",
+                        "checkpoint": 5,
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeStart",
+                        "pokeId": "p2",
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokePart",
+                        "pokeId": "p2",
+                        "shapeId": "shape_1",
+                        "rowsPatch": [
+                            {
+                                "op": "insert",
+                                "key": "m4",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m4",
+                                    "text": "four"
+                                }
+                            }
+                        ]
+                    }
+                },
+                {
+                    "unsubscribeShape": "shape_1"
+                },
+                {
+                    "frame": {
+                        "type": "pokeEnd",
+                        "pokeId": "p2",
+                        "checkpoint": 6,
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeStart",
+                        "pokeId": "p3",
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokePart",
+                        "pokeId": "p3",
+                        "shapeId": "shape_1",
+                        "rowsPatch": [
+                            {
+                                "op": "insert",
+                                "key": "m5",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m5",
+                                    "text": "five"
+                                }
+                            }
+                        ]
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeEnd",
+                        "pokeId": "p3",
+                        "checkpoint": 7,
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "reconnect": true
+                }
+            ],
+            "expect": {
+                "events": [
+                    {
+                        "id": "shape_1",
+                        "rows": [
+                            {
+                                "_id": "m1",
+                                "text": "one"
+                            },
+                            {
+                                "_id": "m2",
+                                "text": "two"
+                            },
+                            {
+                                "_id": "m3",
+                                "text": "three"
+                            }
+                        ]
+                    }
+                ],
+                "sent": [
+                    {
+                        "id": "shape_1",
+                        "shape": {
+                            "name": "roomMessages",
+                            "args": {
+                                "room": "general"
+                            }
+                        },
+                        "type": "shape_subscribe"
+                    },
+                    {
+                        "id": "shape_1",
+                        "type": "shape_unsubscribe"
+                    }
+                ]
+            }
+        },
+        {
+            "name": "shape-epoch-fork-reseeds-cold",
+            "$comment": "A non-reset poke on another epoch cannot splice onto the view: it is dropped, the listeners hear [], a cold shape_subscribe goes out, and the reset that answers it starts the new history.",
+            "steps": [
+                {
+                    "subscribeShape": {
+                        "name": "roomMessages",
+                        "args": {
+                            "room": "general"
+                        }
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeStart",
+                        "pokeId": "p1",
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokePart",
+                        "pokeId": "p1",
+                        "shapeId": "shape_1",
+                        "rowsPatch": [
+                            {
+                                "op": "insert",
+                                "key": "m1",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m1",
+                                    "text": "one"
+                                }
+                            },
+                            {
+                                "op": "insert",
+                                "key": "m2",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m2",
+                                    "text": "two"
+                                }
+                            },
+                            {
+                                "op": "insert",
+                                "key": "m3",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m3",
+                                    "text": "three"
+                                }
+                            }
+                        ],
+                        "reset": true
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeEnd",
+                        "pokeId": "p1",
+                        "checkpoint": 5,
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeStart",
+                        "pokeId": "p2",
+                        "epoch": "e2"
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokePart",
+                        "pokeId": "p2",
+                        "shapeId": "shape_1",
+                        "rowsPatch": [
+                            {
+                                "op": "insert",
+                                "key": "m4",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m4",
+                                    "text": "four"
+                                }
+                            }
+                        ]
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeEnd",
+                        "pokeId": "p2",
+                        "checkpoint": 3,
+                        "epoch": "e2"
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeStart",
+                        "pokeId": "p3",
+                        "epoch": "e2"
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokePart",
+                        "pokeId": "p3",
+                        "shapeId": "shape_1",
+                        "rowsPatch": [
+                            {
+                                "op": "insert",
+                                "key": "m9",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m9",
+                                    "text": "nine"
+                                }
+                            }
+                        ],
+                        "reset": true
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeEnd",
+                        "pokeId": "p3",
+                        "checkpoint": 1,
+                        "epoch": "e2"
+                    }
+                },
+                {
+                    "reconnect": true
+                }
+            ],
+            "expect": {
+                "events": [
+                    {
+                        "id": "shape_1",
+                        "rows": [
+                            {
+                                "_id": "m1",
+                                "text": "one"
+                            },
+                            {
+                                "_id": "m2",
+                                "text": "two"
+                            },
+                            {
+                                "_id": "m3",
+                                "text": "three"
+                            }
+                        ]
+                    },
+                    {
+                        "id": "shape_1",
+                        "rows": []
+                    },
+                    {
+                        "id": "shape_1",
+                        "rows": [
+                            {
+                                "_id": "m9",
+                                "text": "nine"
+                            }
+                        ]
+                    }
+                ],
+                "sent": [
+                    {
+                        "id": "shape_1",
+                        "shape": {
+                            "name": "roomMessages",
+                            "args": {
+                                "room": "general"
+                            }
+                        },
+                        "type": "shape_subscribe"
+                    },
+                    {
+                        "id": "shape_1",
+                        "shape": {
+                            "name": "roomMessages",
+                            "args": {
+                                "room": "general"
+                            }
+                        },
+                        "type": "shape_subscribe"
+                    },
+                    {
+                        "id": "shape_1",
+                        "shape": {
+                            "name": "roomMessages",
+                            "args": {
+                                "room": "general"
+                            }
+                        },
+                        "type": "shape_subscribe",
+                        "sinceCheckpoint": 1,
+                        "sinceEpoch": "e2"
+                    }
+                ]
+            }
+        },
+        {
+            "name": "shape-error-keeps-the-registration",
+            "$comment": "An error without a retry hint reaches the shape's error listener and leaves the view, its checkpoint and the registration in place.",
+            "steps": [
+                {
+                    "subscribeShape": {
+                        "name": "roomMessages",
+                        "args": {
+                            "room": "general"
+                        }
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeStart",
+                        "pokeId": "p1",
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokePart",
+                        "pokeId": "p1",
+                        "shapeId": "shape_1",
+                        "rowsPatch": [
+                            {
+                                "op": "insert",
+                                "key": "m1",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m1",
+                                    "text": "one"
+                                }
+                            },
+                            {
+                                "op": "insert",
+                                "key": "m2",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m2",
+                                    "text": "two"
+                                }
+                            },
+                            {
+                                "op": "insert",
+                                "key": "m3",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m3",
+                                    "text": "three"
+                                }
+                            }
+                        ],
+                        "reset": true
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeEnd",
+                        "pokeId": "p1",
+                        "checkpoint": 5,
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "id": "shape_1",
+                        "type": "error",
+                        "error": {
+                            "code": "FORBIDDEN_SHARD",
+                            "message": "nope"
+                        }
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeStart",
+                        "pokeId": "p2",
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokePart",
+                        "pokeId": "p2",
+                        "shapeId": "shape_1",
+                        "rowsPatch": [
+                            {
+                                "op": "insert",
+                                "key": "m4",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m4",
+                                    "text": "four"
+                                }
+                            }
+                        ],
+                        "baseCheckpoint": 5
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeEnd",
+                        "pokeId": "p2",
+                        "checkpoint": 6,
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "reconnect": true
+                }
+            ],
+            "expect": {
+                "events": [
+                    {
+                        "id": "shape_1",
+                        "rows": [
+                            {
+                                "_id": "m1",
+                                "text": "one"
+                            },
+                            {
+                                "_id": "m2",
+                                "text": "two"
+                            },
+                            {
+                                "_id": "m3",
+                                "text": "three"
+                            }
+                        ]
+                    },
+                    {
+                        "error": "FORBIDDEN_SHARD",
+                        "id": "shape_1"
+                    },
+                    {
+                        "id": "shape_1",
+                        "rows": [
+                            {
+                                "_id": "m1",
+                                "text": "one"
+                            },
+                            {
+                                "_id": "m2",
+                                "text": "two"
+                            },
+                            {
+                                "_id": "m3",
+                                "text": "three"
+                            },
+                            {
+                                "_id": "m4",
+                                "text": "four"
+                            }
+                        ]
+                    }
+                ],
+                "sent": [
+                    {
+                        "id": "shape_1",
+                        "shape": {
+                            "name": "roomMessages",
+                            "args": {
+                                "room": "general"
+                            }
+                        },
+                        "type": "shape_subscribe"
+                    },
+                    {
+                        "id": "shape_1",
+                        "shape": {
+                            "name": "roomMessages",
+                            "args": {
+                                "room": "general"
+                            }
+                        },
+                        "type": "shape_subscribe",
+                        "sinceCheckpoint": 6,
+                        "sinceEpoch": "e1"
+                    }
+                ]
+            }
+        },
+        {
+            "name": "shape-undecodable-row-wins-over-a-diverged-base",
+            "$comment": "A poke whose part carries a row the codec refuses is refused whole for that shape before its base is compared: the error listener hears WIRE_DECODE_FAILED, the view and checkpoint stay, nothing re-seeds.",
+            "steps": [
+                {
+                    "subscribeShape": {
+                        "name": "roomMessages",
+                        "args": {
+                            "room": "general"
+                        }
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeStart",
+                        "pokeId": "p1",
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokePart",
+                        "pokeId": "p1",
+                        "shapeId": "shape_1",
+                        "rowsPatch": [
+                            {
+                                "op": "insert",
+                                "key": "m1",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m1",
+                                    "text": "one"
+                                }
+                            },
+                            {
+                                "op": "insert",
+                                "key": "m2",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m2",
+                                    "text": "two"
+                                }
+                            },
+                            {
+                                "op": "insert",
+                                "key": "m3",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m3",
+                                    "text": "three"
+                                }
+                            }
+                        ],
+                        "reset": true
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeEnd",
+                        "pokeId": "p1",
+                        "checkpoint": 5,
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeStart",
+                        "pokeId": "p2",
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokePart",
+                        "pokeId": "p2",
+                        "shapeId": "shape_1",
+                        "rowsPatch": [
+                            {
+                                "op": "insert",
+                                "key": "m4",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m4",
+                                    "text": "four"
+                                }
+                            },
+                            {
+                                "op": "insert",
+                                "key": "m5",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m5",
+                                    "n": ["$lunora.wire$", "bigint", "x"]
+                                }
+                            }
+                        ],
+                        "baseCheckpoint": 4
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeEnd",
+                        "pokeId": "p2",
+                        "checkpoint": 9,
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "reconnect": true
+                }
+            ],
+            "expect": {
+                "events": [
+                    {
+                        "id": "shape_1",
+                        "rows": [
+                            {
+                                "_id": "m1",
+                                "text": "one"
+                            },
+                            {
+                                "_id": "m2",
+                                "text": "two"
+                            },
+                            {
+                                "_id": "m3",
+                                "text": "three"
+                            }
+                        ]
+                    },
+                    {
+                        "error": "WIRE_DECODE_FAILED",
+                        "id": "shape_1"
+                    }
+                ],
+                "sent": [
+                    {
+                        "id": "shape_1",
+                        "shape": {
+                            "name": "roomMessages",
+                            "args": {
+                                "room": "general"
+                            }
+                        },
+                        "type": "shape_subscribe"
+                    },
+                    {
+                        "id": "shape_1",
+                        "shape": {
+                            "name": "roomMessages",
+                            "args": {
+                                "room": "general"
+                            }
+                        },
+                        "type": "shape_subscribe",
+                        "sinceCheckpoint": 5,
+                        "sinceEpoch": "e1"
+                    }
+                ]
+            }
+        },
+        {
+            "name": "shape-two-shapes-in-one-poke-publish-in-part-order",
+            "$comment": "One poke carrying parts for two shapes applies both at its end and publishes each once, in the order the parts arrived.",
+            "steps": [
+                {
+                    "subscribeShape": {
+                        "name": "roomMessages",
+                        "args": {
+                            "room": "general"
+                        }
+                    }
+                },
+                {
+                    "subscribeShape": {
+                        "name": "roomMessages",
+                        "args": {
+                            "room": "random"
+                        }
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeStart",
+                        "pokeId": "p1",
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokePart",
+                        "pokeId": "p1",
+                        "shapeId": "shape_2",
+                        "rowsPatch": [
+                            {
+                                "op": "insert",
+                                "key": "r1",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "r1",
+                                    "text": "one"
+                                }
+                            }
+                        ],
+                        "reset": true
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokePart",
+                        "pokeId": "p1",
+                        "shapeId": "shape_1",
+                        "rowsPatch": [
+                            {
+                                "op": "insert",
+                                "key": "m1",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m1",
+                                    "text": "one"
+                                }
+                            }
+                        ],
+                        "reset": true
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeEnd",
+                        "pokeId": "p1",
+                        "checkpoint": 5,
+                        "epoch": "e1"
+                    }
+                }
+            ],
+            "expect": {
+                "events": [
+                    {
+                        "id": "shape_2",
+                        "rows": [
+                            {
+                                "_id": "r1",
+                                "text": "one"
+                            }
+                        ]
+                    },
+                    {
+                        "id": "shape_1",
+                        "rows": [
+                            {
+                                "_id": "m1",
+                                "text": "one"
+                            }
+                        ]
+                    }
+                ],
+                "sent": [
+                    {
+                        "id": "shape_1",
+                        "shape": {
+                            "name": "roomMessages",
+                            "args": {
+                                "room": "general"
+                            }
+                        },
+                        "type": "shape_subscribe"
+                    },
+                    {
+                        "id": "shape_2",
+                        "shape": {
+                            "name": "roomMessages",
+                            "args": {
+                                "room": "random"
+                            }
+                        },
+                        "type": "shape_subscribe"
+                    }
+                ]
+            }
+        },
+        {
+            "name": "shape-large-poke",
+            "$comment": "A 1000-row seed, then one poke that deletes every even row, updates every third odd one in place, and deletes and re-inserts the first fifty odd ones, which move to the end. Rows are compared by `_id`, in order (`compareRowsBy`), so the expectation stays readable.",
+            "compareRowsBy": "_id",
+            "steps": [
+                {
+                    "subscribeShape": {
+                        "name": "roomMessages",
+                        "args": {
+                            "room": "general"
+                        }
+                    }
+                },
+                {
+                    "generatedPoke": {
+                        "pokeId": "p1",
+                        "shapeId": "shape_1",
+                        "reset": true,
+                        "checkpoint": 5,
+                        "epoch": "e1",
+                        "ops": [
+                            {
+                                "op": "insert",
+                                "from": 1,
+                                "to": 1000
+                            }
+                        ]
+                    }
+                },
+                {
+                    "generatedPoke": {
+                        "pokeId": "p2",
+                        "shapeId": "shape_1",
+                        "checkpoint": 6,
+                        "epoch": "e1",
+                        "ops": [
+                            {
+                                "op": "delete",
+                                "from": 2,
+                                "to": 1000,
+                                "step": 2
+                            },
+                            {
+                                "op": "update",
+                                "from": 1,
+                                "to": 999,
+                                "step": 6,
+                                "text": "u"
+                            },
+                            {
+                                "op": "delete",
+                                "from": 1,
+                                "to": 99,
+                                "step": 2
+                            },
+                            {
+                                "op": "insert",
+                                "from": 1,
+                                "to": 99,
+                                "step": 2,
+                                "text": "again"
+                            }
+                        ]
+                    }
+                },
+                {
+                    "reconnect": true
+                }
+            ],
+            "expect": {
+                "events": [
+                    {
+                        "id": "shape_1",
+                        "rows": [
+                            "m1",
+                            "m2",
+                            "m3",
+                            "m4",
+                            "m5",
+                            "m6",
+                            "m7",
+                            "m8",
+                            "m9",
+                            "m10",
+                            "m11",
+                            "m12",
+                            "m13",
+                            "m14",
+                            "m15",
+                            "m16",
+                            "m17",
+                            "m18",
+                            "m19",
+                            "m20",
+                            "m21",
+                            "m22",
+                            "m23",
+                            "m24",
+                            "m25",
+                            "m26",
+                            "m27",
+                            "m28",
+                            "m29",
+                            "m30",
+                            "m31",
+                            "m32",
+                            "m33",
+                            "m34",
+                            "m35",
+                            "m36",
+                            "m37",
+                            "m38",
+                            "m39",
+                            "m40",
+                            "m41",
+                            "m42",
+                            "m43",
+                            "m44",
+                            "m45",
+                            "m46",
+                            "m47",
+                            "m48",
+                            "m49",
+                            "m50",
+                            "m51",
+                            "m52",
+                            "m53",
+                            "m54",
+                            "m55",
+                            "m56",
+                            "m57",
+                            "m58",
+                            "m59",
+                            "m60",
+                            "m61",
+                            "m62",
+                            "m63",
+                            "m64",
+                            "m65",
+                            "m66",
+                            "m67",
+                            "m68",
+                            "m69",
+                            "m70",
+                            "m71",
+                            "m72",
+                            "m73",
+                            "m74",
+                            "m75",
+                            "m76",
+                            "m77",
+                            "m78",
+                            "m79",
+                            "m80",
+                            "m81",
+                            "m82",
+                            "m83",
+                            "m84",
+                            "m85",
+                            "m86",
+                            "m87",
+                            "m88",
+                            "m89",
+                            "m90",
+                            "m91",
+                            "m92",
+                            "m93",
+                            "m94",
+                            "m95",
+                            "m96",
+                            "m97",
+                            "m98",
+                            "m99",
+                            "m100",
+                            "m101",
+                            "m102",
+                            "m103",
+                            "m104",
+                            "m105",
+                            "m106",
+                            "m107",
+                            "m108",
+                            "m109",
+                            "m110",
+                            "m111",
+                            "m112",
+                            "m113",
+                            "m114",
+                            "m115",
+                            "m116",
+                            "m117",
+                            "m118",
+                            "m119",
+                            "m120",
+                            "m121",
+                            "m122",
+                            "m123",
+                            "m124",
+                            "m125",
+                            "m126",
+                            "m127",
+                            "m128",
+                            "m129",
+                            "m130",
+                            "m131",
+                            "m132",
+                            "m133",
+                            "m134",
+                            "m135",
+                            "m136",
+                            "m137",
+                            "m138",
+                            "m139",
+                            "m140",
+                            "m141",
+                            "m142",
+                            "m143",
+                            "m144",
+                            "m145",
+                            "m146",
+                            "m147",
+                            "m148",
+                            "m149",
+                            "m150",
+                            "m151",
+                            "m152",
+                            "m153",
+                            "m154",
+                            "m155",
+                            "m156",
+                            "m157",
+                            "m158",
+                            "m159",
+                            "m160",
+                            "m161",
+                            "m162",
+                            "m163",
+                            "m164",
+                            "m165",
+                            "m166",
+                            "m167",
+                            "m168",
+                            "m169",
+                            "m170",
+                            "m171",
+                            "m172",
+                            "m173",
+                            "m174",
+                            "m175",
+                            "m176",
+                            "m177",
+                            "m178",
+                            "m179",
+                            "m180",
+                            "m181",
+                            "m182",
+                            "m183",
+                            "m184",
+                            "m185",
+                            "m186",
+                            "m187",
+                            "m188",
+                            "m189",
+                            "m190",
+                            "m191",
+                            "m192",
+                            "m193",
+                            "m194",
+                            "m195",
+                            "m196",
+                            "m197",
+                            "m198",
+                            "m199",
+                            "m200",
+                            "m201",
+                            "m202",
+                            "m203",
+                            "m204",
+                            "m205",
+                            "m206",
+                            "m207",
+                            "m208",
+                            "m209",
+                            "m210",
+                            "m211",
+                            "m212",
+                            "m213",
+                            "m214",
+                            "m215",
+                            "m216",
+                            "m217",
+                            "m218",
+                            "m219",
+                            "m220",
+                            "m221",
+                            "m222",
+                            "m223",
+                            "m224",
+                            "m225",
+                            "m226",
+                            "m227",
+                            "m228",
+                            "m229",
+                            "m230",
+                            "m231",
+                            "m232",
+                            "m233",
+                            "m234",
+                            "m235",
+                            "m236",
+                            "m237",
+                            "m238",
+                            "m239",
+                            "m240",
+                            "m241",
+                            "m242",
+                            "m243",
+                            "m244",
+                            "m245",
+                            "m246",
+                            "m247",
+                            "m248",
+                            "m249",
+                            "m250",
+                            "m251",
+                            "m252",
+                            "m253",
+                            "m254",
+                            "m255",
+                            "m256",
+                            "m257",
+                            "m258",
+                            "m259",
+                            "m260",
+                            "m261",
+                            "m262",
+                            "m263",
+                            "m264",
+                            "m265",
+                            "m266",
+                            "m267",
+                            "m268",
+                            "m269",
+                            "m270",
+                            "m271",
+                            "m272",
+                            "m273",
+                            "m274",
+                            "m275",
+                            "m276",
+                            "m277",
+                            "m278",
+                            "m279",
+                            "m280",
+                            "m281",
+                            "m282",
+                            "m283",
+                            "m284",
+                            "m285",
+                            "m286",
+                            "m287",
+                            "m288",
+                            "m289",
+                            "m290",
+                            "m291",
+                            "m292",
+                            "m293",
+                            "m294",
+                            "m295",
+                            "m296",
+                            "m297",
+                            "m298",
+                            "m299",
+                            "m300",
+                            "m301",
+                            "m302",
+                            "m303",
+                            "m304",
+                            "m305",
+                            "m306",
+                            "m307",
+                            "m308",
+                            "m309",
+                            "m310",
+                            "m311",
+                            "m312",
+                            "m313",
+                            "m314",
+                            "m315",
+                            "m316",
+                            "m317",
+                            "m318",
+                            "m319",
+                            "m320",
+                            "m321",
+                            "m322",
+                            "m323",
+                            "m324",
+                            "m325",
+                            "m326",
+                            "m327",
+                            "m328",
+                            "m329",
+                            "m330",
+                            "m331",
+                            "m332",
+                            "m333",
+                            "m334",
+                            "m335",
+                            "m336",
+                            "m337",
+                            "m338",
+                            "m339",
+                            "m340",
+                            "m341",
+                            "m342",
+                            "m343",
+                            "m344",
+                            "m345",
+                            "m346",
+                            "m347",
+                            "m348",
+                            "m349",
+                            "m350",
+                            "m351",
+                            "m352",
+                            "m353",
+                            "m354",
+                            "m355",
+                            "m356",
+                            "m357",
+                            "m358",
+                            "m359",
+                            "m360",
+                            "m361",
+                            "m362",
+                            "m363",
+                            "m364",
+                            "m365",
+                            "m366",
+                            "m367",
+                            "m368",
+                            "m369",
+                            "m370",
+                            "m371",
+                            "m372",
+                            "m373",
+                            "m374",
+                            "m375",
+                            "m376",
+                            "m377",
+                            "m378",
+                            "m379",
+                            "m380",
+                            "m381",
+                            "m382",
+                            "m383",
+                            "m384",
+                            "m385",
+                            "m386",
+                            "m387",
+                            "m388",
+                            "m389",
+                            "m390",
+                            "m391",
+                            "m392",
+                            "m393",
+                            "m394",
+                            "m395",
+                            "m396",
+                            "m397",
+                            "m398",
+                            "m399",
+                            "m400",
+                            "m401",
+                            "m402",
+                            "m403",
+                            "m404",
+                            "m405",
+                            "m406",
+                            "m407",
+                            "m408",
+                            "m409",
+                            "m410",
+                            "m411",
+                            "m412",
+                            "m413",
+                            "m414",
+                            "m415",
+                            "m416",
+                            "m417",
+                            "m418",
+                            "m419",
+                            "m420",
+                            "m421",
+                            "m422",
+                            "m423",
+                            "m424",
+                            "m425",
+                            "m426",
+                            "m427",
+                            "m428",
+                            "m429",
+                            "m430",
+                            "m431",
+                            "m432",
+                            "m433",
+                            "m434",
+                            "m435",
+                            "m436",
+                            "m437",
+                            "m438",
+                            "m439",
+                            "m440",
+                            "m441",
+                            "m442",
+                            "m443",
+                            "m444",
+                            "m445",
+                            "m446",
+                            "m447",
+                            "m448",
+                            "m449",
+                            "m450",
+                            "m451",
+                            "m452",
+                            "m453",
+                            "m454",
+                            "m455",
+                            "m456",
+                            "m457",
+                            "m458",
+                            "m459",
+                            "m460",
+                            "m461",
+                            "m462",
+                            "m463",
+                            "m464",
+                            "m465",
+                            "m466",
+                            "m467",
+                            "m468",
+                            "m469",
+                            "m470",
+                            "m471",
+                            "m472",
+                            "m473",
+                            "m474",
+                            "m475",
+                            "m476",
+                            "m477",
+                            "m478",
+                            "m479",
+                            "m480",
+                            "m481",
+                            "m482",
+                            "m483",
+                            "m484",
+                            "m485",
+                            "m486",
+                            "m487",
+                            "m488",
+                            "m489",
+                            "m490",
+                            "m491",
+                            "m492",
+                            "m493",
+                            "m494",
+                            "m495",
+                            "m496",
+                            "m497",
+                            "m498",
+                            "m499",
+                            "m500",
+                            "m501",
+                            "m502",
+                            "m503",
+                            "m504",
+                            "m505",
+                            "m506",
+                            "m507",
+                            "m508",
+                            "m509",
+                            "m510",
+                            "m511",
+                            "m512",
+                            "m513",
+                            "m514",
+                            "m515",
+                            "m516",
+                            "m517",
+                            "m518",
+                            "m519",
+                            "m520",
+                            "m521",
+                            "m522",
+                            "m523",
+                            "m524",
+                            "m525",
+                            "m526",
+                            "m527",
+                            "m528",
+                            "m529",
+                            "m530",
+                            "m531",
+                            "m532",
+                            "m533",
+                            "m534",
+                            "m535",
+                            "m536",
+                            "m537",
+                            "m538",
+                            "m539",
+                            "m540",
+                            "m541",
+                            "m542",
+                            "m543",
+                            "m544",
+                            "m545",
+                            "m546",
+                            "m547",
+                            "m548",
+                            "m549",
+                            "m550",
+                            "m551",
+                            "m552",
+                            "m553",
+                            "m554",
+                            "m555",
+                            "m556",
+                            "m557",
+                            "m558",
+                            "m559",
+                            "m560",
+                            "m561",
+                            "m562",
+                            "m563",
+                            "m564",
+                            "m565",
+                            "m566",
+                            "m567",
+                            "m568",
+                            "m569",
+                            "m570",
+                            "m571",
+                            "m572",
+                            "m573",
+                            "m574",
+                            "m575",
+                            "m576",
+                            "m577",
+                            "m578",
+                            "m579",
+                            "m580",
+                            "m581",
+                            "m582",
+                            "m583",
+                            "m584",
+                            "m585",
+                            "m586",
+                            "m587",
+                            "m588",
+                            "m589",
+                            "m590",
+                            "m591",
+                            "m592",
+                            "m593",
+                            "m594",
+                            "m595",
+                            "m596",
+                            "m597",
+                            "m598",
+                            "m599",
+                            "m600",
+                            "m601",
+                            "m602",
+                            "m603",
+                            "m604",
+                            "m605",
+                            "m606",
+                            "m607",
+                            "m608",
+                            "m609",
+                            "m610",
+                            "m611",
+                            "m612",
+                            "m613",
+                            "m614",
+                            "m615",
+                            "m616",
+                            "m617",
+                            "m618",
+                            "m619",
+                            "m620",
+                            "m621",
+                            "m622",
+                            "m623",
+                            "m624",
+                            "m625",
+                            "m626",
+                            "m627",
+                            "m628",
+                            "m629",
+                            "m630",
+                            "m631",
+                            "m632",
+                            "m633",
+                            "m634",
+                            "m635",
+                            "m636",
+                            "m637",
+                            "m638",
+                            "m639",
+                            "m640",
+                            "m641",
+                            "m642",
+                            "m643",
+                            "m644",
+                            "m645",
+                            "m646",
+                            "m647",
+                            "m648",
+                            "m649",
+                            "m650",
+                            "m651",
+                            "m652",
+                            "m653",
+                            "m654",
+                            "m655",
+                            "m656",
+                            "m657",
+                            "m658",
+                            "m659",
+                            "m660",
+                            "m661",
+                            "m662",
+                            "m663",
+                            "m664",
+                            "m665",
+                            "m666",
+                            "m667",
+                            "m668",
+                            "m669",
+                            "m670",
+                            "m671",
+                            "m672",
+                            "m673",
+                            "m674",
+                            "m675",
+                            "m676",
+                            "m677",
+                            "m678",
+                            "m679",
+                            "m680",
+                            "m681",
+                            "m682",
+                            "m683",
+                            "m684",
+                            "m685",
+                            "m686",
+                            "m687",
+                            "m688",
+                            "m689",
+                            "m690",
+                            "m691",
+                            "m692",
+                            "m693",
+                            "m694",
+                            "m695",
+                            "m696",
+                            "m697",
+                            "m698",
+                            "m699",
+                            "m700",
+                            "m701",
+                            "m702",
+                            "m703",
+                            "m704",
+                            "m705",
+                            "m706",
+                            "m707",
+                            "m708",
+                            "m709",
+                            "m710",
+                            "m711",
+                            "m712",
+                            "m713",
+                            "m714",
+                            "m715",
+                            "m716",
+                            "m717",
+                            "m718",
+                            "m719",
+                            "m720",
+                            "m721",
+                            "m722",
+                            "m723",
+                            "m724",
+                            "m725",
+                            "m726",
+                            "m727",
+                            "m728",
+                            "m729",
+                            "m730",
+                            "m731",
+                            "m732",
+                            "m733",
+                            "m734",
+                            "m735",
+                            "m736",
+                            "m737",
+                            "m738",
+                            "m739",
+                            "m740",
+                            "m741",
+                            "m742",
+                            "m743",
+                            "m744",
+                            "m745",
+                            "m746",
+                            "m747",
+                            "m748",
+                            "m749",
+                            "m750",
+                            "m751",
+                            "m752",
+                            "m753",
+                            "m754",
+                            "m755",
+                            "m756",
+                            "m757",
+                            "m758",
+                            "m759",
+                            "m760",
+                            "m761",
+                            "m762",
+                            "m763",
+                            "m764",
+                            "m765",
+                            "m766",
+                            "m767",
+                            "m768",
+                            "m769",
+                            "m770",
+                            "m771",
+                            "m772",
+                            "m773",
+                            "m774",
+                            "m775",
+                            "m776",
+                            "m777",
+                            "m778",
+                            "m779",
+                            "m780",
+                            "m781",
+                            "m782",
+                            "m783",
+                            "m784",
+                            "m785",
+                            "m786",
+                            "m787",
+                            "m788",
+                            "m789",
+                            "m790",
+                            "m791",
+                            "m792",
+                            "m793",
+                            "m794",
+                            "m795",
+                            "m796",
+                            "m797",
+                            "m798",
+                            "m799",
+                            "m800",
+                            "m801",
+                            "m802",
+                            "m803",
+                            "m804",
+                            "m805",
+                            "m806",
+                            "m807",
+                            "m808",
+                            "m809",
+                            "m810",
+                            "m811",
+                            "m812",
+                            "m813",
+                            "m814",
+                            "m815",
+                            "m816",
+                            "m817",
+                            "m818",
+                            "m819",
+                            "m820",
+                            "m821",
+                            "m822",
+                            "m823",
+                            "m824",
+                            "m825",
+                            "m826",
+                            "m827",
+                            "m828",
+                            "m829",
+                            "m830",
+                            "m831",
+                            "m832",
+                            "m833",
+                            "m834",
+                            "m835",
+                            "m836",
+                            "m837",
+                            "m838",
+                            "m839",
+                            "m840",
+                            "m841",
+                            "m842",
+                            "m843",
+                            "m844",
+                            "m845",
+                            "m846",
+                            "m847",
+                            "m848",
+                            "m849",
+                            "m850",
+                            "m851",
+                            "m852",
+                            "m853",
+                            "m854",
+                            "m855",
+                            "m856",
+                            "m857",
+                            "m858",
+                            "m859",
+                            "m860",
+                            "m861",
+                            "m862",
+                            "m863",
+                            "m864",
+                            "m865",
+                            "m866",
+                            "m867",
+                            "m868",
+                            "m869",
+                            "m870",
+                            "m871",
+                            "m872",
+                            "m873",
+                            "m874",
+                            "m875",
+                            "m876",
+                            "m877",
+                            "m878",
+                            "m879",
+                            "m880",
+                            "m881",
+                            "m882",
+                            "m883",
+                            "m884",
+                            "m885",
+                            "m886",
+                            "m887",
+                            "m888",
+                            "m889",
+                            "m890",
+                            "m891",
+                            "m892",
+                            "m893",
+                            "m894",
+                            "m895",
+                            "m896",
+                            "m897",
+                            "m898",
+                            "m899",
+                            "m900",
+                            "m901",
+                            "m902",
+                            "m903",
+                            "m904",
+                            "m905",
+                            "m906",
+                            "m907",
+                            "m908",
+                            "m909",
+                            "m910",
+                            "m911",
+                            "m912",
+                            "m913",
+                            "m914",
+                            "m915",
+                            "m916",
+                            "m917",
+                            "m918",
+                            "m919",
+                            "m920",
+                            "m921",
+                            "m922",
+                            "m923",
+                            "m924",
+                            "m925",
+                            "m926",
+                            "m927",
+                            "m928",
+                            "m929",
+                            "m930",
+                            "m931",
+                            "m932",
+                            "m933",
+                            "m934",
+                            "m935",
+                            "m936",
+                            "m937",
+                            "m938",
+                            "m939",
+                            "m940",
+                            "m941",
+                            "m942",
+                            "m943",
+                            "m944",
+                            "m945",
+                            "m946",
+                            "m947",
+                            "m948",
+                            "m949",
+                            "m950",
+                            "m951",
+                            "m952",
+                            "m953",
+                            "m954",
+                            "m955",
+                            "m956",
+                            "m957",
+                            "m958",
+                            "m959",
+                            "m960",
+                            "m961",
+                            "m962",
+                            "m963",
+                            "m964",
+                            "m965",
+                            "m966",
+                            "m967",
+                            "m968",
+                            "m969",
+                            "m970",
+                            "m971",
+                            "m972",
+                            "m973",
+                            "m974",
+                            "m975",
+                            "m976",
+                            "m977",
+                            "m978",
+                            "m979",
+                            "m980",
+                            "m981",
+                            "m982",
+                            "m983",
+                            "m984",
+                            "m985",
+                            "m986",
+                            "m987",
+                            "m988",
+                            "m989",
+                            "m990",
+                            "m991",
+                            "m992",
+                            "m993",
+                            "m994",
+                            "m995",
+                            "m996",
+                            "m997",
+                            "m998",
+                            "m999",
+                            "m1000"
+                        ]
+                    },
+                    {
+                        "id": "shape_1",
+                        "rows": [
+                            "m101",
+                            "m103",
+                            "m105",
+                            "m107",
+                            "m109",
+                            "m111",
+                            "m113",
+                            "m115",
+                            "m117",
+                            "m119",
+                            "m121",
+                            "m123",
+                            "m125",
+                            "m127",
+                            "m129",
+                            "m131",
+                            "m133",
+                            "m135",
+                            "m137",
+                            "m139",
+                            "m141",
+                            "m143",
+                            "m145",
+                            "m147",
+                            "m149",
+                            "m151",
+                            "m153",
+                            "m155",
+                            "m157",
+                            "m159",
+                            "m161",
+                            "m163",
+                            "m165",
+                            "m167",
+                            "m169",
+                            "m171",
+                            "m173",
+                            "m175",
+                            "m177",
+                            "m179",
+                            "m181",
+                            "m183",
+                            "m185",
+                            "m187",
+                            "m189",
+                            "m191",
+                            "m193",
+                            "m195",
+                            "m197",
+                            "m199",
+                            "m201",
+                            "m203",
+                            "m205",
+                            "m207",
+                            "m209",
+                            "m211",
+                            "m213",
+                            "m215",
+                            "m217",
+                            "m219",
+                            "m221",
+                            "m223",
+                            "m225",
+                            "m227",
+                            "m229",
+                            "m231",
+                            "m233",
+                            "m235",
+                            "m237",
+                            "m239",
+                            "m241",
+                            "m243",
+                            "m245",
+                            "m247",
+                            "m249",
+                            "m251",
+                            "m253",
+                            "m255",
+                            "m257",
+                            "m259",
+                            "m261",
+                            "m263",
+                            "m265",
+                            "m267",
+                            "m269",
+                            "m271",
+                            "m273",
+                            "m275",
+                            "m277",
+                            "m279",
+                            "m281",
+                            "m283",
+                            "m285",
+                            "m287",
+                            "m289",
+                            "m291",
+                            "m293",
+                            "m295",
+                            "m297",
+                            "m299",
+                            "m301",
+                            "m303",
+                            "m305",
+                            "m307",
+                            "m309",
+                            "m311",
+                            "m313",
+                            "m315",
+                            "m317",
+                            "m319",
+                            "m321",
+                            "m323",
+                            "m325",
+                            "m327",
+                            "m329",
+                            "m331",
+                            "m333",
+                            "m335",
+                            "m337",
+                            "m339",
+                            "m341",
+                            "m343",
+                            "m345",
+                            "m347",
+                            "m349",
+                            "m351",
+                            "m353",
+                            "m355",
+                            "m357",
+                            "m359",
+                            "m361",
+                            "m363",
+                            "m365",
+                            "m367",
+                            "m369",
+                            "m371",
+                            "m373",
+                            "m375",
+                            "m377",
+                            "m379",
+                            "m381",
+                            "m383",
+                            "m385",
+                            "m387",
+                            "m389",
+                            "m391",
+                            "m393",
+                            "m395",
+                            "m397",
+                            "m399",
+                            "m401",
+                            "m403",
+                            "m405",
+                            "m407",
+                            "m409",
+                            "m411",
+                            "m413",
+                            "m415",
+                            "m417",
+                            "m419",
+                            "m421",
+                            "m423",
+                            "m425",
+                            "m427",
+                            "m429",
+                            "m431",
+                            "m433",
+                            "m435",
+                            "m437",
+                            "m439",
+                            "m441",
+                            "m443",
+                            "m445",
+                            "m447",
+                            "m449",
+                            "m451",
+                            "m453",
+                            "m455",
+                            "m457",
+                            "m459",
+                            "m461",
+                            "m463",
+                            "m465",
+                            "m467",
+                            "m469",
+                            "m471",
+                            "m473",
+                            "m475",
+                            "m477",
+                            "m479",
+                            "m481",
+                            "m483",
+                            "m485",
+                            "m487",
+                            "m489",
+                            "m491",
+                            "m493",
+                            "m495",
+                            "m497",
+                            "m499",
+                            "m501",
+                            "m503",
+                            "m505",
+                            "m507",
+                            "m509",
+                            "m511",
+                            "m513",
+                            "m515",
+                            "m517",
+                            "m519",
+                            "m521",
+                            "m523",
+                            "m525",
+                            "m527",
+                            "m529",
+                            "m531",
+                            "m533",
+                            "m535",
+                            "m537",
+                            "m539",
+                            "m541",
+                            "m543",
+                            "m545",
+                            "m547",
+                            "m549",
+                            "m551",
+                            "m553",
+                            "m555",
+                            "m557",
+                            "m559",
+                            "m561",
+                            "m563",
+                            "m565",
+                            "m567",
+                            "m569",
+                            "m571",
+                            "m573",
+                            "m575",
+                            "m577",
+                            "m579",
+                            "m581",
+                            "m583",
+                            "m585",
+                            "m587",
+                            "m589",
+                            "m591",
+                            "m593",
+                            "m595",
+                            "m597",
+                            "m599",
+                            "m601",
+                            "m603",
+                            "m605",
+                            "m607",
+                            "m609",
+                            "m611",
+                            "m613",
+                            "m615",
+                            "m617",
+                            "m619",
+                            "m621",
+                            "m623",
+                            "m625",
+                            "m627",
+                            "m629",
+                            "m631",
+                            "m633",
+                            "m635",
+                            "m637",
+                            "m639",
+                            "m641",
+                            "m643",
+                            "m645",
+                            "m647",
+                            "m649",
+                            "m651",
+                            "m653",
+                            "m655",
+                            "m657",
+                            "m659",
+                            "m661",
+                            "m663",
+                            "m665",
+                            "m667",
+                            "m669",
+                            "m671",
+                            "m673",
+                            "m675",
+                            "m677",
+                            "m679",
+                            "m681",
+                            "m683",
+                            "m685",
+                            "m687",
+                            "m689",
+                            "m691",
+                            "m693",
+                            "m695",
+                            "m697",
+                            "m699",
+                            "m701",
+                            "m703",
+                            "m705",
+                            "m707",
+                            "m709",
+                            "m711",
+                            "m713",
+                            "m715",
+                            "m717",
+                            "m719",
+                            "m721",
+                            "m723",
+                            "m725",
+                            "m727",
+                            "m729",
+                            "m731",
+                            "m733",
+                            "m735",
+                            "m737",
+                            "m739",
+                            "m741",
+                            "m743",
+                            "m745",
+                            "m747",
+                            "m749",
+                            "m751",
+                            "m753",
+                            "m755",
+                            "m757",
+                            "m759",
+                            "m761",
+                            "m763",
+                            "m765",
+                            "m767",
+                            "m769",
+                            "m771",
+                            "m773",
+                            "m775",
+                            "m777",
+                            "m779",
+                            "m781",
+                            "m783",
+                            "m785",
+                            "m787",
+                            "m789",
+                            "m791",
+                            "m793",
+                            "m795",
+                            "m797",
+                            "m799",
+                            "m801",
+                            "m803",
+                            "m805",
+                            "m807",
+                            "m809",
+                            "m811",
+                            "m813",
+                            "m815",
+                            "m817",
+                            "m819",
+                            "m821",
+                            "m823",
+                            "m825",
+                            "m827",
+                            "m829",
+                            "m831",
+                            "m833",
+                            "m835",
+                            "m837",
+                            "m839",
+                            "m841",
+                            "m843",
+                            "m845",
+                            "m847",
+                            "m849",
+                            "m851",
+                            "m853",
+                            "m855",
+                            "m857",
+                            "m859",
+                            "m861",
+                            "m863",
+                            "m865",
+                            "m867",
+                            "m869",
+                            "m871",
+                            "m873",
+                            "m875",
+                            "m877",
+                            "m879",
+                            "m881",
+                            "m883",
+                            "m885",
+                            "m887",
+                            "m889",
+                            "m891",
+                            "m893",
+                            "m895",
+                            "m897",
+                            "m899",
+                            "m901",
+                            "m903",
+                            "m905",
+                            "m907",
+                            "m909",
+                            "m911",
+                            "m913",
+                            "m915",
+                            "m917",
+                            "m919",
+                            "m921",
+                            "m923",
+                            "m925",
+                            "m927",
+                            "m929",
+                            "m931",
+                            "m933",
+                            "m935",
+                            "m937",
+                            "m939",
+                            "m941",
+                            "m943",
+                            "m945",
+                            "m947",
+                            "m949",
+                            "m951",
+                            "m953",
+                            "m955",
+                            "m957",
+                            "m959",
+                            "m961",
+                            "m963",
+                            "m965",
+                            "m967",
+                            "m969",
+                            "m971",
+                            "m973",
+                            "m975",
+                            "m977",
+                            "m979",
+                            "m981",
+                            "m983",
+                            "m985",
+                            "m987",
+                            "m989",
+                            "m991",
+                            "m993",
+                            "m995",
+                            "m997",
+                            "m999",
+                            "m1",
+                            "m3",
+                            "m5",
+                            "m7",
+                            "m9",
+                            "m11",
+                            "m13",
+                            "m15",
+                            "m17",
+                            "m19",
+                            "m21",
+                            "m23",
+                            "m25",
+                            "m27",
+                            "m29",
+                            "m31",
+                            "m33",
+                            "m35",
+                            "m37",
+                            "m39",
+                            "m41",
+                            "m43",
+                            "m45",
+                            "m47",
+                            "m49",
+                            "m51",
+                            "m53",
+                            "m55",
+                            "m57",
+                            "m59",
+                            "m61",
+                            "m63",
+                            "m65",
+                            "m67",
+                            "m69",
+                            "m71",
+                            "m73",
+                            "m75",
+                            "m77",
+                            "m79",
+                            "m81",
+                            "m83",
+                            "m85",
+                            "m87",
+                            "m89",
+                            "m91",
+                            "m93",
+                            "m95",
+                            "m97",
+                            "m99"
+                        ]
+                    }
+                ],
+                "sent": [
+                    {
+                        "id": "shape_1",
+                        "shape": {
+                            "name": "roomMessages",
+                            "args": {
+                                "room": "general"
+                            }
+                        },
+                        "type": "shape_subscribe"
+                    },
+                    {
+                        "id": "shape_1",
+                        "shape": {
+                            "name": "roomMessages",
+                            "args": {
+                                "room": "general"
+                            }
+                        },
+                        "type": "shape_subscribe",
+                        "sinceCheckpoint": 6,
+                        "sinceEpoch": "e1"
+                    }
+                ]
+            }
+        }
+    ]
+}
