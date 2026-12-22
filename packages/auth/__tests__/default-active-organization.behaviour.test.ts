@@ -107,6 +107,24 @@ describe(defaultActiveOrganization, () => {
         expect(session.activeOrganizationId).toBe(second.id);
     });
 
+    it("keeps the recently active organization of a user with more than 100 memberships", async () => {
+        expect.assertions(1);
+
+        const userId = await signUp("everywhere@example.com");
+
+        database["member"] = Array.from({ length: 101 }, (_, index) => {
+            return { createdAt: new Date(index), id: `m${String(index)}`, organizationId: `org${String(index)}`, role: "member", userId };
+        });
+
+        const earlier = await signIn("everywhere@example.com");
+
+        earlier.activeOrganizationId = "org100";
+
+        const session = await signIn("everywhere@example.com");
+
+        expect(session.activeOrganizationId).toBe("org100");
+    });
+
     it("falls back to the first organization joined when no earlier session names a current one", async () => {
         expect.assertions(1);
 

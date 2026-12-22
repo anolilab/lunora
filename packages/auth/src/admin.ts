@@ -5,6 +5,7 @@ import { SENSITIVE_FIELDS } from "../../../shared/identity-claims";
 import { apiKeyStorage } from "./api-key-storage";
 import { CANONICAL_EMAIL_FIELD, canonicalEmail, canonicalHolders } from "./canonical-email";
 import type { LunoraAuth } from "./create-auth";
+import findAll from "./find-all";
 // Aliased: this module exposes methods of the same names, and a method body
 // calling an identically-named import is a needless double-take.
 import { createSignUpInvitation as issueSignUpInvitation, INVITATION_MODEL, isUsableInvitation } from "./invite-only";
@@ -664,7 +665,7 @@ const demoteOwner = async (
     let keepsOwner: boolean;
 
     try {
-        const roster = await context_.adapter.findMany<{ id?: string; role?: string }>({
+        const roster = await findAll<{ id?: string; role?: string }>(context_.adapter, {
             model: "member",
             where: [{ field: "organizationId", value: member.organizationId }],
         });
@@ -741,7 +742,7 @@ const deleteExisting = async (
  * not one of them.
  */
 const removeUserMemberships = async (context_: AuthContext, userId: string): Promise<void> => {
-    const memberships = await context_.adapter.findMany<{ id?: string; organizationId?: string; role?: string }>({
+    const memberships = await findAll<{ id?: string; organizationId?: string; role?: string }>(context_.adapter, {
         model: "member",
         where: [{ field: "userId", value: userId }],
     });
@@ -785,7 +786,7 @@ const removeUserMemberships = async (context_: AuthContext, userId: string): Pro
  * so another organization's memberships are left alone.
  */
 const deleteOrganizationTeamMemberships = async (context_: Awaited<LunoraAuth["$context"]>, organizationId: string, userId: string): Promise<void> => {
-    const teams = await context_.adapter.findMany<{ id: string }>({
+    const teams = await findAll<{ id: string }>(context_.adapter, {
         model: "team",
         where: [{ field: "organizationId", value: organizationId }],
     });
@@ -1172,7 +1173,7 @@ const createAuthAdmin = (auth: LunoraAuth, options: CreateAuthAdminOptions = {})
 
                 // FK cascade may be off (D1), so unwind teams → team members explicitly.
                 if (tables["team"]) {
-                    const teams = await context_.adapter.findMany<{ id: string }>({
+                    const teams = await findAll<{ id: string }>(context_.adapter, {
                         model: "team",
                         where: [{ field: "organizationId", value: organizationId }],
                     });
@@ -1204,11 +1205,11 @@ const createAuthAdmin = (auth: LunoraAuth, options: CreateAuthAdminOptions = {})
                 let resolvedInviter = inviterId;
 
                 if (resolvedInviter === undefined || resolvedInviter === "") {
-                    const members = await context_.adapter.findMany<{ role?: string; userId?: string }>({
+                    const members = await findAll<{ role?: string; userId?: string }>(context_.adapter, {
                         model: "member",
                         where: [{ field: "organizationId", value: organizationId }],
                     });
-                    const owner = members.find((member) => typeof member.role === "string" && member.role.includes("owner"));
+                    const owner = members.find((member) => isOwnerRole(member.role));
 
                     resolvedInviter = (owner ?? members[0])?.userId;
                 }
@@ -1619,7 +1620,7 @@ const createAuthAdmin = (auth: LunoraAuth, options: CreateAuthAdminOptions = {})
 
         listAccounts: ({ userId }) =>
             withContext(async (context_) => {
-                const rows = await context_.adapter.findMany<Record<string, unknown>>({ model: "account", where: [{ field: "userId", value: userId }] });
+                const rows = await findAll<Record<string, unknown>>(context_.adapter, { model: "account", where: [{ field: "userId", value: userId }] });
 
                 return rows.map((row) => normalizeRow(row) as AuthAccount);
             }),
@@ -1684,7 +1685,7 @@ const createAuthAdmin = (auth: LunoraAuth, options: CreateAuthAdminOptions = {})
 
         listApiKeys: ({ userId }) =>
             withContext(async (context_) => {
-                const rows = await context_.adapter.findMany<Record<string, unknown>>({ model: "apikey", where: [{ field: "referenceId", value: userId }] });
+                const rows = await findAll<Record<string, unknown>>(context_.adapter, { model: "apikey", where: [{ field: "referenceId", value: userId }] });
 
                 // `key` is the stored hash; it never leaves the server.
                 return rows.map((row) => {
@@ -1698,7 +1699,7 @@ const createAuthAdmin = (auth: LunoraAuth, options: CreateAuthAdminOptions = {})
 
         listPasskeys: ({ userId }) =>
             withContext(async (context_) => {
-                const rows = await context_.adapter.findMany<Record<string, unknown>>({ model: "passkey", where: [{ field: "userId", value: userId }] });
+                const rows = await findAll<Record<string, unknown>>(context_.adapter, { model: "passkey", where: [{ field: "userId", value: userId }] });
 
                 return rows.map((row) => normalizeRow(row) as AuthPasskey);
             }),

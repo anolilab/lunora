@@ -26,6 +26,8 @@
 import { getCurrentAdapter } from "@better-auth/core/context";
 import type { BetterAuthPlugin, GenericEndpointContext } from "better-auth";
 
+import findAll from "./find-all";
+
 const DEFAULT_ACTIVE_ORGANIZATION_ID = "lunora-default-active-organization";
 const LAST_ACTIVE_ORGANIZATION_FIELD = "lastActiveOrganizationId";
 
@@ -53,7 +55,7 @@ interface RememberTarget {
 type ListSessions = (userId: string) => Promise<SessionRow[]>;
 
 const chooseOrganization = async (adapter: Adapter, listSessions: ListSessions, userId: string, current: string | undefined): Promise<string | undefined> => {
-    const memberships = await adapter.findMany<MembershipRow>({
+    const memberships = await findAll<MembershipRow>(adapter, {
         model: "member",
         sortBy: { direction: "asc", field: "createdAt" },
         where: [{ field: "userId", value: userId }],
