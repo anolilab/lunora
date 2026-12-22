@@ -108,7 +108,7 @@ const headerRecord = (headers: Headers): Record<string, string> => {
  * is registered with it so workerd keeps it alive past the response — otherwise
  * work not awaited into the response and not registered via `ctx.waitUntil` is
  * cancelled when the request ends, so an async sink (e.g. inserting into
- * `@lunora/payment`'s durable `events` table) frequently never runs. When
+ * `@lunora/payment`'s durable `payment_events` table) frequently never runs. When
  * `waitUntil` is absent (e.g. a non-Workers test, or a rail with no platform
  * execution context reaching the middleware), the promise floats exactly as
  * before.

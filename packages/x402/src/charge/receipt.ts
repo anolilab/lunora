@@ -8,7 +8,7 @@
  * `@lunora/x402` never imports `@lunora/payment` and is not a `PaymentAdapter` —
  * the host decides where each receipt goes (a durable table, a log line, a
  * metrics counter). See {@link toPaymentEventRow} for a zero-import bridge to
- * `@lunora/payment`'s durable `events` table.
+ * `@lunora/payment`'s durable `payment_events` table.
  *
  * The sink is best-effort telemetry: it runs only AFTER settlement succeeds, it
  * is not awaited into the paid response, and any error it throws is swallowed — a
@@ -71,7 +71,7 @@ export const toReceipt = (settlement: ProcessSettleSuccessResponse, context: { r
 };
 
 /**
- * A row for `@lunora/payment`'s durable `events` table. Deliberately a plain
+ * A row for `@lunora/payment`'s durable `payment_events` table. Deliberately a plain
  * structural type — building one imports nothing from `@lunora/payment`, so the
  * rails stay decoupled.
  */
@@ -87,21 +87,42 @@ export interface PaymentEventRow {
 }
 
 /**
- * Shape a receipt as a row for `@lunora/payment`'s durable `events` table, so a
- * settled x402 payment shows in Studio's Payments panel (its recent-events card)
- * with ZERO coupling: this returns a plain object matching that table's
- * documented column contract (`provider` / `providerEventId` / `type` /
- * `processedAt`, unique on `(provider, providerEventId)`) and imports nothing
- * from `@lunora/payment`. Insert it from a mutation ctx:
+ * Shape a receipt as a row for `@lunora/payment`'s durable `payment_events` table,
+ * so a settled x402 payment shows in Studio's Payments panel (its recent-events
+ * card) with ZERO coupling: this returns a plain object matching that table's
+ * columns (`provider` / `providerEventId` / `type` / `processedAt`, unique on
+ * `(provider, providerEventId)`) and imports nothing from `@lunora/payment`.
+ *
+ * `onReceipt` is handed the receipt and no `ctx`, and runs in the Worker, so it
+ * reaches the shard through `createShardClient`. Insert from an internal mutation:
+ * a public one would let any client forge revenue.
  *
  * ```ts
- * onReceipt: (receipt) => ctx.db.insert("events", toPaymentEventRow(receipt)),
+ * // lunora/x402.ts
+ * import { internalMutation, v } from "./_generated/server";
+ *
+ * export const recordSettlement = internalMutation
+ *     .input({ processedAt: v.number(), provider: v.literal("x402"), providerEventId: v.string(), type: v.literal("x402.settled") })
+ *     .mutation(async ({ args, ctx }) => {
+ *         await ctx.db.payment_events.insert(args);
+ *     });
+ *
+ * // where the charge config is built
+ * import { createShardClient } from "@lunora/runtime";
+ * import { env } from "cloudflare:workers";
+ *
+ * import { internal } from "./_generated/internal";
+ *
+ * onReceipt: async (receipt) => {
+ *     await createShardClient(env.SHARD, { env, shardKey: "__root__" }).call(internal.x402.recordSettlement, toPaymentEventRow(receipt));
+ * },
  * ```
  *
  * The source of truth for the column contract is `@lunora/payment`'s `events`
- * table (`packages/payment/src/schema.ts`). Amount / from / to / resource are
- * intentionally not on this row — that card renders none of them; read them off
- * the {@link X402Receipt} (e.g. into your own revenue table) if you need them.
+ * table, merged into an app as `payment_events` (`packages/payment/src/schema.ts`).
+ * Amount / from / to / resource are intentionally not on this row — that card
+ * renders none of them; read them off the {@link X402Receipt} (e.g. into your own
+ * revenue table) if you need them.
  */
 export const toPaymentEventRow = (receipt: X402Receipt): PaymentEventRow => {
     return {

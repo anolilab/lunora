@@ -400,6 +400,25 @@ describe("autumn adapter", () => {
         expect(action.type).toBe("subscription.canceled");
     });
 
+    it.each([
+        { expected: "payment.captured", invoiceStatus: "paid", title: "books a paid auto top-up as a captured payment" },
+        // Invoice mode: the credits are granted before any money has arrived.
+        { expected: "unhandled", invoiceStatus: "open", title: "does not book an auto top-up whose invoice is still open" },
+        { expected: "unhandled", invoiceStatus: undefined, title: "does not book an auto top-up that states no invoice status" },
+    ])("$title", async ({ expected, invoiceStatus }) => {
+        expect.assertions(1);
+
+        const adapter = createAutumnAdapter({ client: () => makeClient(), webhookSecret: SECRET });
+        const payload = JSON.stringify({
+            data: { customer_id: "user_1", invoice: { currency: "usd", status: invoiceStatus, stripe_id: "in_1", total: 1000 } },
+            type: "billing.auto_topup_succeeded",
+        });
+        const timestamp = String(Math.floor(Date.now() / 1000));
+        const action = await adapter.parseWebhook({ headers: headersFor("msg_topup", timestamp, sign("msg_topup", timestamp, payload)), payload });
+
+        expect(action.type).toBe(expected);
+    });
+
     it("leaves event names outside Autumn's webhook catalog unhandled", async () => {
         expect.assertions(1);
 

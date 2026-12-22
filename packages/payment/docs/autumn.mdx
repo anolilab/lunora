@@ -415,8 +415,10 @@ dashboard-configured; the events it can emit include
 `balances.usage_alert_triggered`, and `billing.auto_topup_succeeded`
 ([webhooks docs](https://docs.useautumn.com/documentation/webhooks)). The adapter
 maps `customer.products.updated` and `billing.updated` to subscription
-transitions and `billing.auto_topup_succeeded` to a captured payment; the rest
-are verified and recorded as `unhandled`.
+transitions and `billing.auto_topup_succeeded` to a captured payment when its
+`invoice.status` is `paid`; the rest are verified and recorded as `unhandled`.
+An invoice-mode top-up grants credits while its invoice is still `open`, so it
+books no payment, and neither does a top-up that states no status.
 
 ### The signature scheme
 

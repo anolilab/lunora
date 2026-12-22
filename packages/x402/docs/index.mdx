@@ -213,7 +213,7 @@ app decides it owes is paid out of band, keyed on the transaction in the receipt
 `onReceipt` is an opt-in, one-way telemetry sink fired once per settled
 payment: best-effort, never blocking the paid response. Use it (with
 `toPaymentEventRow`) to mirror x402 revenue into a durable table or
-`@lunora/payment`'s `events` table so it surfaces in Studio. On Workers, the
+`@lunora/payment`'s `payment_events` table so it surfaces in Studio. On Workers, the
 request's `ctx.waitUntil` has to reach the gate's `deps.waitUntil` so the sink is
 registered with it and survives past the response; otherwise workerd cancels the
 in-flight sink promise at isolate teardown once the response returns, before an
@@ -223,6 +223,45 @@ long as it can see the execution context — `withX402` reads it off the action
 `createPaidMcpServer`'s `fetchHandler` takes it as its third argument, so mount
 it as `export default { fetch: mcp.fetchHandler }` rather than calling it with a
 bare `Request`.
+
+The sink is handed the receipt and no `ctx`, so it writes to the store through
+[`createShardClient`](/docs/packages/runtime). With
+`.extend(paymentExtension)` in the schema, add an internal mutation (a public one
+would let any client forge revenue):
+
+```ts
+// lunora/x402.ts
+import { internalMutation, v } from "./_generated/server";
+
+export const recordSettlement = internalMutation
+    .input({ processedAt: v.number(), provider: v.literal("x402"), providerEventId: v.string(), type: v.literal("x402.settled") })
+    .mutation(async ({ args, ctx }) => {
+        await ctx.db.payment_events.insert(args);
+    });
+```
+
+Then call it from the charge config:
+
+```ts
+import { createShardClient } from "@lunora/runtime";
+import type { X402ChargeConfig } from "@lunora/x402/charge";
+import { toPaymentEventRow } from "@lunora/x402/charge";
+import { env } from "cloudflare:workers";
+
+import { internal } from "./_generated/internal";
+
+// Type the binding as `SHARD: ShardNamespaceLike` (exported by `@lunora/runtime`).
+const config = {
+    facilitator: { url: "https://facilitator.example/x402" },
+    network: "base",
+    price: "$0.05",
+    recipient: { evm: env.PAYOUT },
+    onReceipt: async (receipt) => {
+        // `__root__` is the default shard; use your `defaultShardKey` if you set one.
+        await createShardClient(env.SHARD, { env, shardKey: "__root__" }).call(internal.x402.recordSettlement, toPaymentEventRow(receipt));
+    },
+} satisfies X402ChargeConfig;
+```
 
 ## The pay rail: buy a resource
 
@@ -481,4 +520,4 @@ Converts a USD amount to atomic stablecoin units exactly. `decimals` defaults to
 
 **Type:** `(receipt: X402Receipt) => PaymentEventRow`
 
-Maps a receipt to a row for the `@lunora/payment` events table. See [Receipts](#receipts).
+Maps a receipt to a row for the `@lunora/payment` `payment_events` table. See [Receipts](#receipts).
