@@ -14042,7 +14042,7 @@ abstract class ShardDO {
     }
 
     /**
-     * `__lunora_admin__:rebuildCompanions` — forget every aggregate/rank
+     * `__lunora_admin__:rebuildCompanions` — forget every aggregate/rank/geohash
      * companion's durable rebuild marker, so each one is rebuilt from its source
      * table on its next touch. The way out of a companion that drifted while
      * nothing maintained it: a `wrangler rollback` to a build that predates the
