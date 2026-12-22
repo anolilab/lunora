@@ -163,14 +163,14 @@ export const TableEditor = ({ canGenerateRows = false, editable = false, initial
         // react-doctor-disable-next-line react-doctor/exhaustive-deps -- `tier` and `tableParameter` ARE `view.tier` / `view.table`, destructured above and listed in the deps
     }, [globalTableNames, navigate, tableParameter, tier]);
 
-    // Switch tier via the schema dropdown: write `?schema=…` and clear `?table` (the
-    // other tier lists different tables). `schema` is omitted for the shard default
+    // Switch tier via the schema dropdown: write `?schema=…` and clear `?table` with
+    // its filters, sort and search (the other tier lists different tables). `schema` is omitted for the shard default
     // so the URL stays clean (`/data` rather than `/data?schema=shard`).
     const selectTier = (next: StorageTier): void => {
         fireAndForget(
             navigate({
                 search: (previous: Record<string, unknown>) => {
-                    return { ...previous, schema: next === "global" ? "global" : undefined, table: undefined };
+                    return { schema: next === "global" ? "global" : undefined, shard: previous["shard"] };
                 },
                 to: "/data",
             }),
@@ -201,12 +201,13 @@ export const TableEditor = ({ canGenerateRows = false, editable = false, initial
     };
 
     // Follow a shard-row `v.id` ref whose target is a `.global()` table: switch to
-    // the global tier and open that table — one URL push records both.
+    // the global tier and open that table — one URL push records both, without the
+    // shard table's filters, sort and search.
     const onNavigateToGlobal = (table: string): void => {
         fireAndForget(
             navigate({
                 search: (previous: Record<string, unknown>) => {
-                    return { ...previous, schema: "global", table };
+                    return { schema: "global", shard: previous["shard"], table };
                 },
                 to: "/data",
             }),

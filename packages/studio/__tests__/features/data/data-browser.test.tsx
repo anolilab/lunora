@@ -6,7 +6,7 @@ import { encodeWire } from "@lunora/wire";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { useState } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import type { DataBrowserProps } from "../../../src/features/data/data-browser";
 import { DataBrowser } from "../../../src/features/data/data-browser";
@@ -1223,6 +1223,256 @@ describe("dataBrowser — editable", () => {
         const call = mock.query.mock.calls.find((c) => c[0].__lunoraRef === ADMIN_FUNCTIONS.writeRow) as [unknown, Record<string, unknown>, unknown];
 
         expect(call[1]).toMatchObject({ doc: { text: "edited" }, id: "m1", op: "patch", table: "messages" });
+    });
+
+    describe("inline editing by declared type", () => {
+        /** A one-row `items` table holding one cell of each kind the grid must keep apart. */
+        const createTypedClient = (): MockClientHooks =>
+            createMockClient({
+                query: (reference): unknown => {
+                    if (reference === ADMIN_FUNCTIONS.listTables) {
+                        return [{ name: "items", rowCount: 1 }];
+                    }
+
+                    if (reference === ADMIN_FUNCTIONS.describeTables) {
+                        return {
+                            columnsByTable: {
+                                items: [
+                                    { name: "note", nullable: true, optional: false, type: "string" },
+                                    { name: "score", nullable: true, optional: false, type: "number" },
+                                    { name: "done", nullable: true, optional: false, type: "boolean" },
+                                    { name: "cents", optional: false, type: "bigint" },
+                                    { name: "mixed", optional: false, type: "union" },
+                                    { name: "tags", optional: false, type: "array" },
+                                ],
+                            },
+                        };
+                    }
+
+                    if (reference === ADMIN_FUNCTIONS.writeRow) {
+                        return { id: "i1", op: "patch" };
+                    }
+
+                    return {
+                        columns: ["__id__", "note", "score", "done", "cents", "mixed", "tags"],
+                        rows: [{ __id__: "i1", cents: 5n, done: null, mixed: 1, note: null, score: null, tags: ["a"] }],
+                        total: 1,
+                    };
+                },
+            });
+
+        const openItems = async (mock: MockClientHooks): Promise<void> => {
+            render(renderBrowser(mock, { editable: true, pageSize: 10 }));
+
+            fireEvent.click(await screen.findByTestId("db-table-items"));
+            await screen.findByTestId("db-page");
+            // The declared types arrive in a read of their own.
+            await screen.findByTestId("db-type-score");
+        };
+
+        const typeInCell = (column: string, value: string): void => {
+            fireEvent.doubleClick(screen.getByTestId(`db-cell-i1-${column}`));
+
+            const input = screen.getByTestId(`db-cell-input-i1-${column}`);
+
+            fireEvent.change(input, { target: { value } });
+            fireEvent.keyDown(input, { key: "Enter" });
+        };
+
+        const committedDocument = async (mock: MockClientHooks): Promise<unknown> => {
+            fireEvent.click(await screen.findByTestId("db-staged-commit"));
+
+            return waitFor(() => {
+                const call = mock.query.mock.calls.find((c) => c[0].__lunoraRef === ADMIN_FUNCTIONS.writeRow);
+
+                if (call === undefined) {
+                    throw new Error("writeRow not called yet");
+                }
+
+                return (call[1] as { doc: unknown }).doc;
+            });
+        };
+
+        it("stages nothing when a cell is opened and left unchanged", async () => {
+            expect.assertions(2);
+
+            await openItems(createTypedClient());
+
+            fireEvent.doubleClick(screen.getByTestId("db-cell-i1-note"));
+            fireEvent.blur(screen.getByTestId("db-cell-input-i1-note"));
+
+            expect(screen.queryByTestId("db-cell-input-i1-note")).toBeNull();
+            expect(screen.queryByTestId("db-staged")).toBeNull();
+        });
+
+        it("commits typed text as the type each column declares", async () => {
+            expect.assertions(1);
+
+            const mock = createTypedClient();
+
+            await openItems(mock);
+
+            typeInCell("score", "42");
+            typeInCell("done", "true");
+            typeInCell("cents", "9007199254740993");
+            typeInCell("mixed", "2");
+
+            await expect(committedDocument(mock)).resolves.toStrictEqual({ cents: 9_007_199_254_740_993n, done: true, mixed: 2, score: 42 });
+        });
+
+        it("opens the row editor for an array cell instead of a text box", async () => {
+            expect.assertions(2);
+
+            await openItems(createTypedClient());
+
+            fireEvent.doubleClick(screen.getByTestId("db-cell-i1-tags"));
+
+            expect(screen.queryByTestId("db-cell-input-i1-tags")).toBeNull();
+            expect(screen.getByTestId("db-editor")).toBeDefined();
+        });
+
+        it("skips a pasted value that cannot be a bigint or an array", async () => {
+            expect.assertions(3);
+
+            await openItems(createTypedClient());
+
+            pasteIntoGrid("ignored\tn1\t7\ttrue\tten\t2\ta,b");
+
+            const staged = await screen.findByTestId("db-staged-list");
+
+            expect(within(staged).getAllByRole("listitem")).toHaveLength(4);
+            expect(staged.textContent).not.toContain("ten");
+            // The primary key, the bigint and the array.
+            expect(screen.getByTestId("db-paste-skipped").textContent).toContain("3");
+        });
+    });
+
+    it("leaves the arrow keys and paste to an open cell editor", async () => {
+        expect.assertions(4);
+
+        await openMessages(createEditableClient());
+
+        fireEvent.doubleClick(screen.getByTestId("db-cell-m1-text"));
+
+        const input = screen.getByTestId("db-cell-input-m1-text");
+
+        // `fireEvent` returns false once a handler prevented the default action.
+        expect(fireEvent.keyDown(input, { key: "ArrowLeft" })).toBe(true);
+        expect(fireEvent.paste(input, { clipboardData: { getData: () => "x\ty" } })).toBe(true);
+        expect(screen.queryByTestId("db-staged")).toBeNull();
+        expect(screen.getByTestId("db-cell-input-m1-text")).toBe(input);
+    });
+
+    it("lets Enter activate a focused button inside the grid", async () => {
+        expect.assertions(2);
+
+        await openMessages(createEditableClient());
+
+        const grid = screen.getByTestId("db-scroll");
+
+        fireEvent.keyDown(grid, { key: "ArrowRight" });
+
+        expect(fireEvent.keyDown(screen.getByTestId("db-sort-text"), { key: "Enter" })).toBe(true);
+        expect(screen.queryByTestId("db-cell-input-m1-text")).toBeNull();
+    });
+
+    it("opens the cell editor with Enter only when the browser is editable", async () => {
+        expect.assertions(2);
+
+        const pressEnterOnText = (): void => {
+            const grid = screen.getByTestId("db-scroll");
+
+            fireEvent.keyDown(grid, { key: "ArrowRight" });
+            fireEvent.keyDown(grid, { key: "Enter" });
+        };
+
+        const { unmount } = render(renderBrowser(createEditableClient(), { pageSize: 2 }));
+
+        fireEvent.click(await screen.findByTestId("db-table-messages"));
+        await screen.findByTestId("db-page");
+        pressEnterOnText();
+
+        expect(screen.queryByTestId("db-cell-input-m1-text")).toBeNull();
+
+        unmount();
+        await openMessages(createEditableClient());
+        pressEnterOnText();
+
+        expect(screen.getByTestId("db-cell-input-m1-text")).toBeDefined();
+    });
+
+    it("keeps the generate-rows dialog open to show what was inserted", async () => {
+        expect.assertions(1);
+
+        const mock = createMockClient({
+            query: (reference): unknown => {
+                if (reference === ADMIN_FUNCTIONS.listTables) {
+                    return TABLES;
+                }
+
+                if (reference === ADMIN_FUNCTIONS.describeTable) {
+                    return { columns: [{ name: "text", optional: false, type: "string" }] };
+                }
+
+                if (reference === ADMIN_FUNCTIONS.importShard) {
+                    return { conflicts: 4, errors: [], inserted: { messages: 6 } };
+                }
+
+                return { columns: ["__id__", "text"], rows: MESSAGE_ROWS, total: MESSAGE_ROWS.length };
+            },
+        });
+
+        onTestFinished(() => {
+            vi.unstubAllGlobals();
+        });
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(async () => Response.json({ ok: true, rows: [{ text: "seeded" }] })),
+        );
+
+        render(
+            <LunoraProvider client={mock.asClient}>
+                <DataBrowser canGenerateRows editable tableParam="messages" />
+            </LunoraProvider>,
+        );
+
+        fireEvent.click(await screen.findByTestId("db-generate-rows"));
+        fireEvent.click(await screen.findByTestId("gen-rows-generate"));
+
+        const success = await screen.findByTestId("gen-rows-success");
+
+        expect(success.textContent).toBe("Inserted 6 of 10 rows — 4 skipped as id conflicts.");
+    });
+
+    it("shows why the generate-rows dialog could not load the table's columns", async () => {
+        expect.assertions(2);
+
+        const mock = createMockClient({
+            query: (reference): unknown => {
+                if (reference === ADMIN_FUNCTIONS.listTables) {
+                    return TABLES;
+                }
+
+                if (reference === ADMIN_FUNCTIONS.describeTable) {
+                    throw new Error("describe failed");
+                }
+
+                return { columns: ["__id__", "text"], rows: MESSAGE_ROWS, total: MESSAGE_ROWS.length };
+            },
+        });
+
+        render(
+            <LunoraProvider client={mock.asClient}>
+                <DataBrowser canGenerateRows editable tableParam="messages" />
+            </LunoraProvider>,
+        );
+
+        fireEvent.click(await screen.findByTestId("db-generate-rows"));
+
+        const error = await screen.findByTestId("gen-rows-error");
+
+        expect(error.textContent).toBe("describe failed");
+        expect(screen.getByTestId<HTMLButtonElement>("gen-rows-generate").disabled).toBe(true);
     });
 
     it("drops each row from the staged buffer as its own patch lands, so a mid-batch failure leaves only the unwritten ones", async () => {

@@ -69,7 +69,9 @@ interface SchemaExplorer {
 const useSchemaExplorer = ({ initialShardKey, initialTable }: { initialShardKey?: string; initialTable?: string }): SchemaExplorer => {
     const client = useStudioClient();
     const shardScope = useShardScope();
-    const [view, setView] = useState<SchemaView>("graph");
+    const [chosenView, setView] = useState<SchemaView | undefined>(undefined);
+    // A deep-linked table opens expanded, and only the list renders an expanded table.
+    const view = chosenView ?? (initialTable === undefined ? "graph" : "list");
     const { queryShardKey, setShardKey, shardKey } = useShardKey(initialShardKey);
     const [tableFilter, setTableFilter] = useState<string>("");
     const [tables, setTables] = useState<TableInfo[] | null>(null);

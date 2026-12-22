@@ -321,4 +321,48 @@ describe("tableEditor", () => {
         expect(schemaParam(router)).toBe("global");
         expect(tableParam(router)).toBe("organizations");
     });
+
+    it("drops the shard table's filters, sort and search when following a ref into a global table", async () => {
+        expect.assertions(2);
+
+        const filters = encodeURIComponent(JSON.stringify([{ column: "channel", operator: "eq", value: "c1" }]));
+        const { router, ui } = renderEditor(createCrossTierClient(), `/data?table=messages&shard=s1&search=c&order=channel:desc&filters=${filters}`);
+
+        render(ui);
+
+        fireEvent.click(await screen.findByTestId("db-ref-channel"));
+        await screen.findByTestId("gdb-page");
+
+        const defined = Object.fromEntries(Object.entries(router.state.location.search).filter(([, value]) => value !== undefined));
+
+        expect(defined).toStrictEqual({ schema: "global", shard: "s1", table: "channels" });
+
+        // One jump is one history entry: a link carrying the old filters would be
+        // rewritten by the global browser, and Back would land on that link instead.
+        router.history.back();
+
+        await waitFor(() => {
+            if (tableParam(router) === "channels" && router.state.location.search["search"] === undefined) {
+                throw new Error("still on the first global entry");
+            }
+        });
+
+        expect(tableParam(router)).toBe("messages");
+    });
+
+    it("drops the open table's filters, sort and search when the tier is switched", async () => {
+        expect.assertions(1);
+
+        const { router, ui } = renderEditor(createEditorClient(), "/data?table=messages&shard=s1&search=c&order=text:desc");
+
+        render(ui);
+
+        await screen.findByTestId("db-page");
+        fireEvent.change(screen.getByTestId("table-editor-schema"), { target: { value: "global" } });
+        await screen.findByTestId("lunora-global-data-browser");
+
+        const defined = Object.fromEntries(Object.entries(router.state.location.search).filter(([, value]) => value !== undefined));
+
+        expect(defined).toStrictEqual({ schema: "global", shard: "s1" });
+    });
 });

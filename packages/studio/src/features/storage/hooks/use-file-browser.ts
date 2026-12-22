@@ -2,6 +2,7 @@ import type { StorageListPage, StorageObject } from "@lunora/client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAutoRefresh } from "../../../hooks/use-auto-refresh";
+import useMirroredRef from "../../../hooks/use-mirrored-ref";
 import useStudioClient from "../../../hooks/use-studio-client";
 import type { DanglingReference, DanglingReferenceResult, StorageReference, StorageReferenceResult } from "../../../lib/admin";
 import { ADMIN_FUNCTIONS } from "../../../lib/admin";
@@ -191,6 +192,8 @@ const useFileBrowser = ({ initialPrefix, pageSize }: UseFileBrowserOptions): Fil
     // The loaded prefix (drives deriveEntries + name-slicing) vs. the draft the
     // input edits live — kept apart so typing never garbles the loaded rows.
     const [prefix, setPrefix] = useState<string>(initialPrefix ?? "");
+    // The folder on screen when a write finishes, which may not be the one it started in.
+    const prefixRef = useMirroredRef(prefix);
     const [draftPrefix, setDraftPrefix] = useState<string>(initialPrefix ?? "");
     // Share-link lifetime (seconds) applied by the per-row "Copy URL" action.
     const [expiry, setExpiry] = useState<number>(DEFAULT_SHARE_LIFETIME);
@@ -486,7 +489,7 @@ const useFileBrowser = ({ initialPrefix, pageSize }: UseFileBrowserOptions): Fil
                     await write();
 
                     if (epoch === bucketEpoch.current) {
-                        await list(prefix, undefined, false);
+                        await list(prefixRef.current, undefined, false);
                     }
                 } catch (error_) {
                     setError(errorMessage(error_));
@@ -597,6 +600,9 @@ const useFileBrowser = ({ initialPrefix, pageSize }: UseFileBrowserOptions): Fil
         setDanglingReferences(undefined);
         // react-doctor-disable-next-line react-doctor/no-chain-state-updates -- invalidating the orphan result is one logical reset split across two pieces of state; merging them would mean a wider state object for no behavioural gain
         setDanglingTruncated(false);
+        // The invalidated check no longer clears its own busy flag.
+        // react-doctor-disable-next-line react-doctor/no-chain-state-updates -- same reset as the two lines above
+        setDanglingBusy(false);
     }, [referenceShard]);
 
     // Enumerate the bucket's live keys (bounded by ORPHAN_LIVE_KEY_CAP), then ask
@@ -670,6 +676,7 @@ const useFileBrowser = ({ initialPrefix, pageSize }: UseFileBrowserOptions): Fil
         // (the shard-change effect only clears it on `referenceShard`, not bucket).
         setDanglingReferences(undefined);
         setDanglingTruncated(false);
+        setDanglingBusy(false);
         clearSelection();
     };
 

@@ -57,4 +57,40 @@ describe("formatSql", () => {
 
         expect(formatSql("select * from a left join b on a.id = b.id group by a.id")).toBe("SELECT *\nFROM a\nLEFT JOIN b ON a.id = b.id\nGROUP BY a.id");
     });
+
+    it("keeps the code after a line comment out of the comment", () => {
+        expect.assertions(1);
+
+        expect(formatSql("select * from users where active = 1 -- active only\nand age > 18")).toBe(
+            "SELECT *\nFROM users\nWHERE active = 1 -- active only\nAND age > 18",
+        );
+    });
+
+    it("keeps a leading line comment on its own line, and a trailing one last", () => {
+        expect.assertions(2);
+
+        expect(formatSql("-- who is here from\n-- the start\nselect 1")).toBe("-- who is here from\n-- the start\nSELECT 1");
+        expect(formatSql("select 1 -- from here\n")).toBe("SELECT 1 -- from here");
+    });
+
+    it("leaves block comments and quoted identifiers as written", () => {
+        expect.assertions(2);
+
+        expect(formatSql("select /* from  where */ id from t")).toBe("SELECT /* from  where */ id\nFROM t");
+        expect(formatSql('select "from", `order  by`, [limit] from "group"')).toBe('SELECT "from", `order  by`, [limit]\nFROM "group"');
+    });
+
+    it("does not read a comment marker inside a string literal as a comment", () => {
+        expect.assertions(1);
+
+        expect(formatSql("select '-- x' from t")).toBe("SELECT '-- x'\nFROM t");
+    });
+
+    it("is idempotent for a query with comments", () => {
+        expect.assertions(1);
+
+        const once = formatSql("-- a\nselect id -- b\nfrom t /* c */ where x = 1 -- d");
+
+        expect(formatSql(once)).toBe(once);
+    });
 });

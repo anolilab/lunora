@@ -117,4 +117,11 @@ describe("coerceCellValue", () => {
 
         expect(coerceCellValue("42", 1)).toBe(42);
     });
+
+    it("keeps a bigint cell a bigint, and text that is not a whole number as typed", () => {
+        expect.assertions(2);
+
+        expect(coerceCellValue("9007199254740993", 1n)).toBe(9_007_199_254_740_993n);
+        expect(coerceCellValue("1.5", 1n)).toBe("1.5");
+    });
 });

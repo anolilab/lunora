@@ -103,6 +103,11 @@ const useStagedEdits = (): StagedEditsModel => {
     return { clear, count, drop, stage, staged, stagedValue };
 };
 
+const WHOLE_NUMBER = /^-?\d+$/u;
+
+/** `raw` as a `bigint`, or `undefined` when it is not a whole number. */
+const parseBigint = (raw: string): bigint | undefined => (WHOLE_NUMBER.test(raw.trim()) ? BigInt(raw.trim()) : undefined);
+
 /**
  * Coerce an edited cell's raw input text back to the original value's type, so a
  * numeric column stays numeric and a boolean stays boolean. Unparseable numbers
@@ -114,6 +119,10 @@ const coerceCellValue = (raw: string, original: unknown): unknown => {
         const parsed = Number(raw);
 
         return raw.trim() === "" || Number.isNaN(parsed) ? raw : parsed;
+    }
+
+    if (typeof original === "bigint") {
+        return parseBigint(raw) ?? raw;
     }
 
     if (typeof original === "boolean") {
@@ -187,5 +196,5 @@ const StagedDiffPanel = ({ changes, committing, onCommit, onDiscard }: StagedDif
     );
 };
 
-export { coerceCellValue, StagedDiffPanel, useStagedEdits };
+export { coerceCellValue, parseBigint, StagedDiffPanel, useStagedEdits };
 export type { StagedChange, StagedEdits, StagedEditsModel };

@@ -343,4 +343,35 @@ describe("pitrPanel", () => {
         // room-a's nearest bookmark is not a bookmark of room-b.
         expect(screen.queryByTestId("pitr-preview-bookmark")).toBeNull();
     });
+
+    it("sends a restore and its undo as online-only, so neither can be replayed later from the offline queue", async () => {
+        expect.assertions(2);
+
+        const mock = createMockClient({
+            mutation: (): unknown => ({ restarted: false, restoredTo: "bm-target", undoBookmark: "bm-undo" }) satisfies PitrRestoreResult,
+            query: (): unknown => ({ current: "bm-current" }) satisfies PitrBookmarkResult,
+        });
+
+        render(renderPanel(mock, "shard-a"));
+
+        await screen.findByTestId("pitr-current");
+
+        fireEvent.change(screen.getByTestId("pitr-bookmark"), { target: { value: "bm-target" } });
+        fireEvent.click(screen.getByTestId("pitr-restore"));
+        fireEvent.click(screen.getByTestId("pitr-restore-confirm"));
+
+        await screen.findByTestId("pitr-result");
+
+        fireEvent.click(screen.getByTestId("pitr-undo"));
+        fireEvent.click(screen.getByTestId("pitr-undo-confirm"));
+
+        await waitFor(() => {
+            if (mock.mutation.mock.calls.length < 2) {
+                throw new Error("undo not sent yet");
+            }
+        });
+
+        expect(mock.mutation.mock.calls[0]?.[2]).toStrictEqual({ onlineOnly: true, shardKey: "shard-a" });
+        expect(mock.mutation.mock.calls[1]?.[2]).toStrictEqual({ onlineOnly: true, shardKey: "shard-a" });
+    });
 });

@@ -59,7 +59,7 @@ interface UseGenerateRowsModel {
     closeDialog: () => void;
     /** Column metadata for the selected table, fetched on demand. `undefined` until loaded. */
     columnMeta: ReadonlyArray<ColumnMeta> | undefined;
-    /** Error from the most recent load or insert attempt. `undefined` when none. */
+    /** Why the column metadata could not be loaded. `undefined` when it could; an insert reports through its own outcome. */
     error: string | undefined;
     /** FK pools: ref table name → array of sampled row ids. */
     fkPools: Readonly<Record<string, ReadonlyArray<string>>>;
@@ -70,7 +70,7 @@ interface UseGenerateRowsModel {
      * counts — never assume every requested row landed just because `error` is
      * `undefined` (see `composeInsertOutcome`).
      */
-    insertBatch: (rows: ReadonlyArray<Record<string, unknown>>, onDone: () => void) => Promise<InsertBatchOutcome>;
+    insertBatch: (rows: ReadonlyArray<Record<string, unknown>>) => Promise<InsertBatchOutcome>;
     /** True while fetching column meta / FK pools or inserting rows. */
     loading: boolean;
     /** Whether the dialog is currently open. */
@@ -201,7 +201,7 @@ const useGenerateRows = (onRefresh: () => void): UseGenerateRowsModel => {
         setError(undefined);
     };
 
-    const insertBatch = async (rows: ReadonlyArray<Record<string, unknown>>, onDone: () => void): Promise<InsertBatchOutcome> => {
+    const insertBatch = async (rows: ReadonlyArray<Record<string, unknown>>): Promise<InsertBatchOutcome> => {
         if (table === undefined || shardKey === undefined) {
             return { conflicts: 0, error: "No table selected.", inserted: 0 };
         }
@@ -223,7 +223,6 @@ const useGenerateRows = (onRefresh: () => void): UseGenerateRowsModel => {
                 return outcome;
             }
 
-            onDone();
             onRefresh();
 
             return outcome;

@@ -46,11 +46,29 @@ const SQL_NEWLINE_CLAUSES: ReadonlyArray<string> = [
 ];
 
 /**
- * A sentinel that brackets stashed string literals while {@link formatSql}
+ * A sentinel that brackets stashed verbatim text while {@link formatSql}
  * rewrites keywords/whitespace. NUL can't appear in user-typed SQL, so it never
  * collides with a real token (e.g. a numeric literal like `5`).
  */
 const SENTINEL = String.fromCodePoint(0);
+
+/**
+ * Everything the formatter must not rewrite: string literals, quoted identifiers
+ * (`"…"`, backticks, `[…]`), block comments, and line comments. A line comment
+ * takes the whitespace after it along, because its newline is what ends it.
+ */
+const VERBATIM_RE = new RegExp(
+    [
+        String.raw`'(?:[^']|'')*'`,
+        String.raw`"(?:[^"]|"")*"`,
+        "`(?:[^`]|``)*`",
+        String.raw`\[[^\]]*\]`,
+        String.raw`/\*[\s\S]*?(?:\*/|$)`,
+        String.raw`(--[^\n]*)\s*`,
+    ].join("|"),
+    "gu",
+);
+
 /** Matches a stashed-literal placeholder (NUL-index-NUL) on restore. */
 const RESTORE_RE = new RegExp(`${SENTINEL}${String.raw`(\d+)`}${SENTINEL}`, "gu");
 
@@ -74,17 +92,21 @@ const CLAUSE_PATTERNS: ReadonlyArray<{ pattern: RegExp; replacement: string }> =
  * A small, pragmatic SQL pretty-printer for the read-only SELECT / WITH / EXPLAIN
  * the editor allows. It upper-cases known keywords (whole-word, case-insensitive),
  * collapses runs of whitespace, and breaks a new line before each major clause. It
- * is intentionally not a full SQL parser — string literals are preserved verbatim
- * and only reasonable read queries are expected. Idempotent: formatting an already
+ * is intentionally not a full SQL parser — string literals, quoted identifiers and
+ * comments are preserved verbatim and only reasonable read queries are expected. Idempotent: formatting an already
  * formatted query yields the same string.
  */
 const formatSql = (sql: string): string => {
-    // Preserve single-quoted string literals (incl. '' escapes) by stashing them
-    // behind NUL-delimited placeholders so keyword/whitespace rewriting never
-    // touches their contents.
+    // Stash the verbatim text behind NUL-delimited placeholders so
+    // keyword/whitespace rewriting never touches it.
     const literals: string[] = [];
-    const withPlaceholders = sql.replaceAll(/'(?:[^']|'')*'/gu, (match) => {
-        literals.push(match);
+    const withPlaceholders = sql.replaceAll(VERBATIM_RE, (match: string, lineComment: string | undefined, offset: number) => {
+        if (lineComment === undefined) {
+            literals.push(match);
+        } else {
+            // Without its newline the comment would swallow the code after it.
+            literals.push(`${lineComment.trimEnd()}${offset + match.length < sql.length ? "\n" : ""}`);
+        }
 
         return `${SENTINEL}${(literals.length - 1).toString()}${SENTINEL}`;
     });
@@ -102,7 +124,7 @@ const formatSql = (sql: string): string => {
         out = out.replaceAll(pattern, replacement);
     }
 
-    // Restore the stashed string literals.
+    // Restore the stashed text.
     out = out.replaceAll(RESTORE_RE, (_match, index: string) => literals[Number(index)] ?? "");
 
     return out;

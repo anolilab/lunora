@@ -23,7 +23,6 @@ import { CellDetailDialog } from "./grid-features";
 import { useBackRelations } from "./hooks/use-back-relations";
 import { useDataBrowser } from "./hooks/use-data-browser";
 import { useDataViewPreferences } from "./hooks/use-data-view-preferences";
-import type { InsertBatchOutcome } from "./hooks/use-generate-rows";
 import { useGenerateRows } from "./hooks/use-generate-rows";
 import { useRowInspection } from "./hooks/use-row-inspection";
 import { RowDetailDrawer } from "./row-detail";
@@ -447,6 +446,7 @@ export const DataBrowser = ({
     const {
         closeDialog: closeGenerateDialog,
         columnMeta,
+        error: generateLoadError,
         fkPools,
         insertBatch,
         open: generateOpen,
@@ -458,8 +458,6 @@ export const DataBrowser = ({
             openGenerateDialog(selectedTable, shardKey);
         }
     };
-
-    const onInsertGeneratedRows = (rows: ReadonlyArray<Record<string, unknown>>): Promise<InsertBatchOutcome> => insertBatch(rows, closeGenerateDialog);
 
     // Bulk-patch dialog. Purely open/closed state — the browser model owns the
     // predicate and the drain loop, so the dialog only has to hand back the
@@ -660,12 +658,13 @@ export const DataBrowser = ({
                 />
             )}
 
-            {generateOpen && selectedTable !== null && columnMeta !== undefined && (
+            {generateOpen && selectedTable !== null && (columnMeta !== undefined || generateLoadError !== undefined) && (
                 <GenerateRowsDialog
-                    columns={columnMeta}
+                    columns={columnMeta ?? []}
                     fkPools={fkPools}
+                    loadError={generateLoadError}
                     onClose={closeGenerateDialog}
-                    onInsertRows={onInsertGeneratedRows}
+                    onInsertRows={insertBatch}
                     table={selectedTable}
                 />
             )}

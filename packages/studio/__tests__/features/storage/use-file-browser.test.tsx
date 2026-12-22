@@ -211,3 +211,119 @@ describe("useFileBrowser bucket switch during a write", () => {
         expect(mock.deleteStorageObject.mock.calls).toStrictEqual([["beta-only.txt", { bucket: "beta" }]]);
     });
 });
+
+describe("useFileBrowser navigation during a write", () => {
+    it("reloads the folder on screen, not the one the upload started in", async () => {
+        expect.assertions(2);
+
+        const mock = createMockClient({
+            listStorageObjects: (options): StorageListPage => {
+                return { objects: [{ etag: "e", key: `${options.prefix ?? ""}here.txt`, size: 1 }] };
+            },
+        });
+        let finishUpload: () => void = () => {};
+
+        mock.uploadStorageObject.mockImplementation(
+            // eslint-disable-next-line @typescript-eslint/no-misused-promises -- test mock returns a deferred promise by design
+            async () =>
+                new Promise((resolve) => {
+                    finishUpload = () => {
+                        resolve({ key: "big.bin" });
+                    };
+                }),
+        );
+
+        const { result } = renderHook(() => useFileBrowser({ pageSize: 50 }), { wrapper: wrapperFor(mock) });
+
+        await waitFor(() => {
+            if (result.current.files[0]?.key !== "here.txt") {
+                throw new Error("root not listed yet");
+            }
+        });
+
+        act(() => {
+            result.current.onFile(new File(["hi"], "big.bin"));
+        });
+        await waitFor(() => {
+            if (mock.uploadStorageObject.mock.calls.length === 0) {
+                throw new Error("upload not sent yet");
+            }
+        });
+        act(() => {
+            result.current.navigate("docs/");
+        });
+        await waitFor(() => {
+            if (result.current.files[0]?.key !== "docs/here.txt") {
+                throw new Error("docs/ not listed yet");
+            }
+        });
+
+        await act(async () => {
+            finishUpload();
+            await drainMicrotasks();
+        });
+
+        expect(result.current.prefix).toBe("docs/");
+        expect(result.current.files.map((file) => file.key)).toStrictEqual(["docs/here.txt"]);
+    });
+});
+
+describe("useFileBrowser scope change during the orphan check", () => {
+    /** A browser whose orphan check never gets an answer, so only the scope change can end it. */
+    const startCheck = async (): Promise<{ current: ReturnType<typeof useFileBrowser> }> => {
+        const mock = createMockClient({
+            listStorageBuckets: () => ["alpha", "beta"],
+            listStorageObjects: (): StorageListPage => {
+                return { objects: [{ etag: "k1", key: "live.png", size: 10 }] };
+            },
+            query: (reference): unknown =>
+                reference === ADMIN_FUNCTIONS.storageOrphans ? new Promise(() => {}) : { references: {}, storageColumns: { users: ["avatar"] } },
+        });
+
+        const { result } = renderHook(() => useFileBrowser({ pageSize: 50 }), { wrapper: wrapperFor(mock) });
+
+        await waitFor(() => {
+            if (result.current.bucket !== "alpha") {
+                throw new Error("bucket not selected yet");
+            }
+        });
+        act(() => {
+            result.current.checkOrphans();
+        });
+        await waitFor(() => {
+            if (!mock.query.mock.calls.some((call) => call[0].__lunoraRef === ADMIN_FUNCTIONS.storageOrphans)) {
+                throw new Error("orphan check not sent yet");
+            }
+        });
+
+        return result;
+    };
+
+    it("ends the busy state when the bucket is switched", async () => {
+        expect.assertions(2);
+
+        const result = await startCheck();
+
+        expect(result.current.danglingBusy).toBe(true);
+
+        act(() => {
+            result.current.selectBucket("beta");
+        });
+
+        expect(result.current.danglingBusy).toBe(false);
+    });
+
+    it("ends the busy state when the reference shard is changed", async () => {
+        expect.assertions(2);
+
+        const result = await startCheck();
+
+        expect(result.current.danglingBusy).toBe(true);
+
+        act(() => {
+            result.current.setReferenceShard("shard-b");
+        });
+
+        expect(result.current.danglingBusy).toBe(false);
+    });
+});
