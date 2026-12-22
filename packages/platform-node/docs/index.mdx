@@ -765,8 +765,9 @@ const timer = setInterval(() => {
 }, 1000);
 ```
 
-`poll()` returns how many runs it resumed. Clear the interval and wait for a poll
-in flight before you close the database.
+`poll()` returns how many due runs it handed to the engine, including one that
+another process is resuming at that moment. Clear the interval and wait for a
+poll in flight before you close the database.
 
 A `waitForEvent` that times out rejects with an error named
 `WorkflowTimeoutError`. Without a `timeout` it waits forever here, where

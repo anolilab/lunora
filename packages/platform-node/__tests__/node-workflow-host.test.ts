@@ -1201,6 +1201,139 @@ describe.each(STORES)("createNodeWorkflowHost — $name", ({ make: freshStore })
         expect(run?.history[1]).toMatchObject({ output: 2 });
     });
 
+    it("keeps a step apart from one of the same name inside a memoized step", async () => {
+        expect.hasAssertions();
+
+        const counts: string[] = [];
+        const nested = defineWorkflow<Record<string, never>, string[]>({
+            handler: async (ctx) => {
+                const outer = await ctx.step.do("outer", async () =>
+                    ctx.step.do("item", async ({ step }) => {
+                        counts.push(`nested ${String(step.count)}`);
+
+                        return "from outer";
+                    }),
+                );
+                const item = await ctx.step.do("item", async ({ step }) => {
+                    counts.push(`body ${String(step.count)}`);
+
+                    return "from body";
+                });
+
+                await ctx.step.sleep("wait", 5);
+
+                return [outer, item];
+            },
+        });
+
+        const host = createNodeWorkflowHost({ store: freshStore(), workflows: { nested } });
+        const instance = await host.bindings.nested.create({});
+
+        elapse(15);
+        await instance.resume();
+
+        await expect(instance.status()).resolves.toMatchObject({ output: ["from outer", "from body"], status: "complete" });
+        expect(counts).toStrictEqual(["nested 1", "body 1"]);
+    });
+
+    it("waits out a sleep named like one inside a memoized step", async () => {
+        expect.hasAssertions();
+
+        const nested = defineWorkflow<Record<string, never>, string>({
+            handler: async (ctx) => {
+                await ctx.step.do("outer", async () => {
+                    await ctx.step.sleep("wait", 5);
+                });
+                await ctx.step.sleep("between", 5);
+                await ctx.step.sleep("wait", "1 hour");
+
+                return "done";
+            },
+        });
+
+        const host = createNodeWorkflowHost({ store: freshStore(), workflows: { nested } });
+        const instance = await host.bindings.nested.create({});
+
+        // Wakes the nested sleep, then "between", whose activation is the first to replay "outer" from history.
+        elapse(1000);
+        await instance.resume();
+        elapse(2000);
+        await instance.resume();
+
+        await expect(instance.status()).resolves.toMatchObject({ status: "waiting" });
+
+        elapse(2 * 3_600_000);
+        await instance.resume();
+
+        await expect(instance.status()).resolves.toMatchObject({ output: "done", status: "complete" });
+    });
+
+    it("does not answer a waitForEvent with the event a memoized step received under that name", async () => {
+        expect.hasAssertions();
+
+        const nested = defineWorkflow<Record<string, never>>({
+            handler: async (ctx) => {
+                await ctx.step.do("review", async () => {
+                    await ctx.step.waitForEvent("approval", { type: "reviewed" });
+                });
+                await ctx.step.sleep("between", 5);
+
+                const { payload } = await ctx.step.waitForEvent("approval", { type: "approved" });
+
+                return payload;
+            },
+        });
+
+        const host = createNodeWorkflowHost({ store: freshStore(), workflows: { nested } });
+        const instance = await host.bindings.nested.create({});
+
+        await instance.sendEvent({ payload: "reviewer", type: "reviewed" });
+        elapse(15);
+        await instance.resume();
+
+        await expect(instance.status()).resolves.toMatchObject({ status: "waiting" });
+
+        await instance.sendEvent({ payload: "approver", type: "approved" });
+
+        await expect(instance.status()).resolves.toMatchObject({ output: "approver", status: "complete" });
+    });
+
+    it("runs a rollback handler's step though a memoized step ran one of that name", async () => {
+        expect.hasAssertions();
+
+        const refunds: string[] = [];
+        const saga = defineWorkflow<Record<string, never>, string>({
+            handler: async (ctx) => {
+                await ctx.step.do(
+                    "charge",
+                    async () =>
+                        ctx.step.do("refund", async () => {
+                            refunds.push("of the old charge");
+                        }),
+                    {
+                        rollback: async () => {
+                            await ctx.step.do("refund", async () => {
+                                refunds.push("of the new charge");
+                            });
+                        },
+                    },
+                );
+                await ctx.step.sleep("wait", 5);
+
+                throw new Error("out of stock");
+            },
+        });
+
+        const host = createNodeWorkflowHost({ store: freshStore(), workflows: { saga } });
+        const instance = await host.bindings.saga.create({});
+
+        elapse(15);
+        await instance.resume();
+
+        await expect(instance.status()).resolves.toMatchObject({ error: { message: "out of stock" }, status: "errored" });
+        expect(refunds).toStrictEqual(["of the old charge", "of the new charge"]);
+    });
+
     it("does not let the body observe a suspension", async () => {
         expect.hasAssertions();
 

@@ -61,6 +61,8 @@
  * - The engine holds one pending suspension per run. When concurrent branches of
  * one body suspend, the first suspends the run and the others are reached again
  * on its next activation, so their sleeps start counting then.
+ * - A step callback that races `step.sleep` against other work is given up when the
+ * run suspends, so that other work may run again on resume.
  *
  * `store` is required rather than defaulted, because the only default available
  * is the engine's in-process `MemoryStore` and a host that silently loses every
@@ -406,6 +408,16 @@ const mapStatus = (status: RunStatus): WorkflowInstanceStatus => {
  * against a sleep), that outcome wins. Once the activation has ended, an
  * abandoned branch of the body can start nothing more.
  *
+ * A step whose callback sleeps is not waited for, since it may be waiting on that
+ * sleep. A callback that races the sleep against other work looks the same, so
+ * that work may run again on resume.
+ *
+ * # Names are scoped to where the call was made
+ *
+ * A memoized step replays without running its callback, so the calls inside it
+ * are missing from the replay. Counted together with the body's, they would shift
+ * every later use of a name onto another step's id, and its stored output.
+ *
  * # Retries and rollbacks are emulated here
  *
  * The engine offers one durable primitive — `ctx.step(id, fn)`, memoized by id —
@@ -433,45 +445,65 @@ const mapStatus = (status: RunStatus): WorkflowInstanceStatus => {
  * `unsupported` in `NODE_CAPABILITIES`'s `workflows` note for that reason.
  */
 const runActivation = async (context: RunContext, body: (step: WorkflowStepLike) => Promise<unknown>): Promise<unknown> => {
+    /** Where step calls are made from: the body, a step's callback, or the rollback handlers. Each numbers its own calls. */
+    interface CallScope {
+        doCounts: Map<string, number>;
+        engineCounts: Map<string, number>;
+        /** Prefixes the engine ids of the calls made here. Absent for the body, whose ids are the bare names. */
+        engineId?: string;
+        inRollback: boolean;
+        /** The running step this scope is the callback of. */
+        step?: RunningStep;
+    }
+
     /** A step whose callback is running. `release` ends the wait for it: it settled, or it cannot settle in this activation. */
     interface RunningStep {
-        parent: RunningStep | undefined;
+        calledFrom: CallScope;
         release: () => void;
         released: Promise<unknown>;
     }
 
+    const createScope = (scope: Omit<CallScope, "doCounts" | "engineCounts">): CallScope => {
+        return { ...scope, doCounts: new Map(), engineCounts: new Map() };
+    };
+
     const compensations: Compensation[] = [];
-    const engineIds = new Map<string, number>();
-    const doCounts = new Map<string, number>();
     const running = new Set<RunningStep>();
     const suspension = Promise.withResolvers<unknown>();
 
+    const bodyScope = createScope({ inRollback: false });
+
     /**
-     * What a step call was made from: a step's callback, a rollback handler, or
-     * (`undefined`) the body. One per activation rather than per module, because a
-     * callback that creates a child runs the child's activation inside itself.
+     * The scope of the current call, unset in the body. One per activation rather
+     * than per module, because a callback that creates a child runs the child's
+     * activation inside itself.
      */
-    const caller = new AsyncLocalStorage<RunningStep | "rollback">();
+    const caller = new AsyncLocalStorage<CallScope>();
+
+    const currentScope = (): CallScope => caller.getStore() ?? bodyScope;
 
     let ended = false;
 
     /** Whether an abandoned branch is calling after the activation ended. A rollback handler may still use steps. */
-    const isAbandoned = (): boolean => ended && caller.getStore() !== "rollback";
+    const isAbandoned = (): boolean => ended && !currentScope().inRollback;
 
     /**
-     * The engine id for this use of `name`. The engine refuses a repeated id, so
-     * repeats carry their occurrence; the first use stays bare, which is the id
-     * stored runs already have. One count across `do`, `sleep` and `waitForEvent`,
-     * because the engine keeps their ids in one namespace.
+     * The engine id for this use of `name` in `scope`. The engine refuses a
+     * repeated id, so repeats carry their occurrence; the body's first use stays
+     * bare, which is the id stored runs already have. A nested call always carries
+     * its scope, marked by `>` so that it cannot read as an occurrence. One count
+     * across `do`, `sleep` and `waitForEvent`, because the engine keeps their ids
+     * in one namespace.
      */
-    const engineIdOf = (name: string): string => {
+    const engineIdOf = (name: string, scope: CallScope): string => {
         if (name.includes(REPEAT_SEPARATOR)) {
             throw new LunoraError("VALIDATION_ERROR", `@lunora/platform-node: step name ${JSON.stringify(name)} contains a control character`);
         }
 
-        const occurrence = nextOccurrence(engineIds, name);
+        const occurrence = nextOccurrence(scope.engineCounts, name);
+        const local = occurrence === 1 ? name : `${name}${REPEAT_SEPARATOR}${String(occurrence)}`;
 
-        return occurrence === 1 ? name : `${name}${REPEAT_SEPARATOR}${String(occurrence)}`;
+        return scope.engineId === undefined ? local : `${scope.engineId}${REPEAT_SEPARATOR}>${local}`;
     };
 
     /** Make an engine call that may suspend the run, keeping the suspension away from the body. */
@@ -483,15 +515,15 @@ const runActivation = async (context: RunContext, body: (step: WorkflowStepLike)
         try {
             return await call();
         } catch (error) {
-            const from = caller.getStore();
+            const scope = currentScope();
 
             // Nothing resumes an unwind, so a rollback handler has to see this fail rather than wait forever.
-            if (!isSuspendSignal(error) || from === "rollback") {
+            if (!isSuspendSignal(error) || scope.inRollback) {
                 throw error;
             }
 
             // A callback that sleeps cannot settle in this activation, nor can the steps around it.
-            for (let step = from; step !== undefined; step = step.parent) {
+            for (let { step } = scope; step !== undefined; step = step.calledFrom.step) {
                 step.release();
             }
 
@@ -551,8 +583,9 @@ const runActivation = async (context: RunContext, body: (step: WorkflowStepLike)
             const limit = Math.max(1, Math.trunc(declaredLimit));
             const configuredDelay = config.retries?.delay;
             const baseDelay = configuredDelay === undefined || typeof configuredDelay === "function" ? 0 : toMs(configuredDelay);
-            const engineId = engineIdOf(name);
-            const count = nextOccurrence(doCounts, name);
+            const scope = currentScope();
+            const engineId = engineIdOf(name, scope);
+            const count = nextOccurrence(scope.doCounts, name);
 
             // Pushed before anything is awaited, so concurrent steps keep their
             // declaration order whatever order they settle in.
@@ -565,10 +598,9 @@ const runActivation = async (context: RunContext, body: (step: WorkflowStepLike)
                 compensations.push(compensation);
             }
 
-            const from = caller.getStore();
             const { promise: released, resolve } = Promise.withResolvers<undefined>();
             const runningStep: RunningStep = {
-                parent: from === "rollback" ? undefined : from,
+                calledFrom: scope,
                 release: () => {
                     running.delete(runningStep);
                     resolve(undefined);
@@ -612,8 +644,7 @@ const runActivation = async (context: RunContext, body: (step: WorkflowStepLike)
 
             try {
                 const output = await context.step(engineId, async () =>
-                    // Steps a rollback handler starts keep its marker: they too run after the activation ended.
-                    from === "rollback" ? attemptUntilDone() : caller.run(runningStep, attemptUntilDone),
+                    caller.run(createScope({ engineId, inRollback: scope.inRollback, step: runningStep }), attemptUntilDone),
                 );
 
                 if (compensation !== undefined) {
@@ -627,7 +658,7 @@ const runActivation = async (context: RunContext, body: (step: WorkflowStepLike)
         },
         sleep: async (name, duration) => {
             const ms = toMs(duration);
-            const engineId = engineIdOf(name);
+            const engineId = engineIdOf(name, currentScope());
 
             if (ms === 0) {
                 return;
@@ -644,7 +675,7 @@ const runActivation = async (context: RunContext, body: (step: WorkflowStepLike)
                 throw new LunoraError("VALIDATION_ERROR", `@lunora/platform-node: step.sleepUntil("${name}") needs a valid timestamp`);
             }
 
-            const engineId = engineIdOf(name);
+            const engineId = engineIdOf(name, currentScope());
             const ms = Math.max(0, target - Date.now());
 
             if (ms === 0) {
@@ -661,7 +692,7 @@ const runActivation = async (context: RunContext, body: (step: WorkflowStepLike)
                 );
             }
 
-            const engineId = engineIdOf(name);
+            const engineId = engineIdOf(name, currentScope());
             const timeout = options.timeout === undefined ? undefined : toMs(options.timeout);
             const delivered = await suspendable(async () => context.waitForEvent(engineId, options.type, { timeout }));
 
@@ -696,7 +727,8 @@ const runActivation = async (context: RunContext, body: (step: WorkflowStepLike)
         return settled.output;
     }
 
-    await caller.run("rollback", async () => compensate(compensations, settled.error));
+    // An id that starts with the separator is one no name in the body can produce.
+    await caller.run(createScope({ engineId: `${REPEAT_SEPARATOR}rollback`, inRollback: true }), async () => compensate(compensations, settled.error));
 
     throw settled.error;
 };
@@ -727,10 +759,12 @@ interface NodeWorkflowHost<Workflows extends Record<string, { isLunoraWorkflow: 
     readonly env: Record<string, unknown>;
 
     /**
-     * Resume every run whose sleep or wait timeout is due, and return how many
-     * were resumed. Nothing here runs on a timer, so without a caller a run never
-     * wakes. A run that fails records that in its own status; one that could not be
-     * resumed at all stays due for the next poll and is logged once.
+     * Resume every run whose sleep or wait timeout is due, and return how many due
+     * runs were handed to the engine. That includes a run another process is
+     * resuming at that moment, which the engine does not tell apart. Nothing here
+     * runs on a timer, so without a caller a run never wakes. A run that fails
+     * records that in its own status; one that could not be resumed at all is not
+     * counted, stays due for the next poll and is logged once.
      */
     poll: (now?: number) => Promise<number>;
     /** The underlying visulima runtime, for tests and direct inspection. */
@@ -1064,7 +1098,7 @@ const createNodeWorkflowHost = <Workflows extends Record<string, { isLunoraWorkf
 
     const poll = async (now = Date.now()): Promise<number> => {
         const swept = new Set<string>();
-        let resumed = 0;
+        let handedOver = 0;
 
         for (;;) {
             // Runs that could not be resumed stay due and come back first in every page, so each page has to have room beyond them.
@@ -1081,7 +1115,7 @@ const createNodeWorkflowHost = <Workflows extends Record<string, { isLunoraWorkf
                 const stored = result.status === "failed" ? await store.load(result.runId) : undefined;
 
                 if (stored === undefined || stored.status === "failed") {
-                    resumed += 1;
+                    handedOver += 1;
                 } else if (!reportedStuck.has(result.runId)) {
                     reportedStuck.add(result.runId);
                     // eslint-disable-next-line no-console -- the run stays due and its status stays `waiting`, so the log is the only record of why
@@ -1090,7 +1124,7 @@ const createNodeWorkflowHost = <Workflows extends Record<string, { isLunoraWorkf
             }
 
             if (page.length < limit || fresh.length === 0) {
-                return resumed;
+                return handedOver;
             }
         }
     };
