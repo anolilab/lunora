@@ -167,4 +167,19 @@ describe("createOrganizationSettingsController", () => {
         expect(controller.getState().fields.name.error).toBeDefined();
         expect(client.organization.update).not.toHaveBeenCalled();
     });
+
+    it("neither requires nor sends a slug the card does not show", async () => {
+        expect.assertions(1);
+
+        const client = stubClient();
+        const controller = createOrganizationSettingsController(
+            resolveContext({ authClient: client, nav: { navigate: vi.fn(), replace: vi.fn() }, organization: { showSlug: false } }),
+            { autoLoad: false },
+        );
+
+        controller.actions.setField("name", "Beta");
+        await controller.actions.submit();
+
+        expect(client.organization.update).toHaveBeenCalledWith({ data: { logo: undefined, name: "Beta", slug: undefined }, organizationId: undefined });
+    });
 });

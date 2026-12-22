@@ -17,7 +17,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { AuthClient } from "../../src/core";
 import { registerAuthClientPlugins } from "../../src/core";
-import { AcceptInvitationCard, AuthUIProvider, VerifyEmailCard } from "../../src/react";
+import { AcceptInvitationCard, AuthUIProvider, TwoFactorSetupCard, VerifyEmailCard } from "../../src/react";
 import { fakeNav } from "../fake-client";
 
 /** Nothing settles, so every render below is the first paint. */
@@ -66,6 +66,24 @@ describe("server markup matches the hydrating client", () => {
         expect(server).not.toContain("lunora-auth-banner--error");
         expect(server).toContain("Verifying your email");
         expect(server).toBe(onClient(tree(<VerifyEmailCard />), "/auth/verify-email?token=abc"));
+    });
+
+    it("two-factor setup renders the loading note on the server, without asking for a session", () => {
+        const getSession = vi.fn(() => pending);
+        const client = { getSession, listAccounts: () => pending } as unknown as AuthClient;
+
+        registerAuthClientPlugins(client, { twoFactor: true });
+
+        const card = (
+            <AuthUIProvider authClient={client} discover={false} nav={fakeNav()}>
+                <TwoFactorSetupCard />
+            </AuthUIProvider>
+        );
+        const server = onServer(card);
+
+        expect(getSession).not.toHaveBeenCalled();
+        expect(server).toContain("Loading");
+        expect(server).toBe(onClient(card, "/settings"));
     });
 
     it("accept-invitation renders the skeleton on the server, not the missing-invitation error", () => {

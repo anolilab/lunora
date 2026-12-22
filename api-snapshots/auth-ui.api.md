@@ -1493,6 +1493,62 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
+### `ImpersonationActions` (interface)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
+### `ImpersonationBannerComponent` (class)
+
+```ts
+@Component({
+    changeDetection: ChangeDetectionStrategy.OnPush,
+    imports: [FormBannerComponent],
+    selector: "lunora-impersonation-banner",
+    standalone: true,
+    template: `
+        @if (label() !== undefined) {
+            <div class="lunora-auth-impersonation" [attr.style]="themeStyle">
+                <p class="lunora-auth-impersonation__label" role="status">{{ label() }}</p>
+                <button
+                    class="lunora-auth-button lunora-auth-button--secondary"
+                    type="button"
+                    [disabled]="state().status === 'submitting'"
+                    (click)="actions.stop()"
+                >
+                    {{ t.adminStopImpersonating }}
+                </button>
+                <lunora-auth-banner [error]="state().error" />
+            </div>
+        }
+    `,
+})
+class ImpersonationBannerComponent {
+    private readonly context = injectAuthUIContext();
+    private readonly enabled = computed(() => isFlowEnabled(this.context(), "admin", "ImpersonationBanner"));
+    protected readonly t = this.context().localization;
+    protected readonly themeStyle = serializeThemeVariables(this.context().themeVariables);
+    private readonly bridge = controllerSignal((context) => createImpersonationController(context, { autoLoad: this.enabled() }), { context: this.context });
+    protected readonly state: Signal<ImpersonationState> = this.bridge.state;
+    protected readonly actions: ImpersonationActions = this.bridge.actions;
+    protected readonly label = computed(() => {
+        const { user } = this.state();
+        return user === undefined ? undefined : impersonationLabel(user, this.t);
+    });
+}
+```
+
+### `ImpersonationController` (type)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
+### `ImpersonationOptions` (interface)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
+### `ImpersonationState` (interface)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
 ### `LAST_LOGIN_METHOD_COOKIE` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -1992,13 +2048,15 @@ class OrganizationLogoCardComponent implements OnInit {
                             (changed)="actions.setField('name', $event)"
                             (blurred)="actions.blur('name')"
                         />
-                        <lunora-auth-field
-                            [field]="state().fields.slug"
-                            [label]="t.organizationSlug"
-                            name="organizationSlug"
-                            (changed)="actions.setField('slug', $event)"
-                            (blurred)="actions.blur('slug')"
-                        />
+                        @if (context().organization.showSlug) {
+                            <lunora-auth-field
+                                [field]="state().fields.slug"
+                                [label]="t.organizationSlug"
+                                name="organizationSlug"
+                                (changed)="actions.setField('slug', $event)"
+                                (blurred)="actions.blur('slug')"
+                            />
+                        }
                         <lunora-auth-field
                             [field]="state().fields.logo"
                             [label]="t.organizationLogo"
@@ -2015,7 +2073,7 @@ class OrganizationLogoCardComponent implements OnInit {
 })
 class OrganizationSettingsCardComponent implements OnInit {
     readonly organizationId = input<string>();
-    private readonly context = injectAuthUIContext();
+    protected readonly context = injectAuthUIContext();
     private readonly injector = inject(Injector);
     protected readonly enabled = computed(() => isFlowEnabled(this.context(), "organization", "OrganizationSettingsCard"));
     protected readonly t = this.context().localization;
@@ -2077,6 +2135,15 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
                                             class="lunora-auth-link"
                                             type="button"
                                             [disabled]="state().busy"
+                                            [attr.aria-label]="rowActionLabel(t.leaveOrganization, firstLabel(organization.name, organization.slug))"
+                                            (click)="actions.leave(organization.id!)"
+                                        >
+                                            {{ t.leaveOrganization }}
+                                        </button>
+                                        <button
+                                            class="lunora-auth-link"
+                                            type="button"
+                                            [disabled]="state().busy"
                                             [attr.aria-label]="rowActionLabel(t.remove, firstLabel(organization.name, organization.slug))"
                                             (click)="actions.remove(organization.id!)"
                                         >
@@ -2088,23 +2155,34 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
                         }
                     </ul>
                 }
-                <form class="lunora-auth-form" novalidate (submit)="$event.preventDefault(); create()">
-                    <div class="lunora-auth-field">
-                        <label class="lunora-auth-field__label" [attr.for]="uid + '-org-name'">{{ t.organizationName }}</label>
-                        <input class="lunora-auth-field__input" [attr.id]="uid + '-org-name'" [value]="name()" (input)="name.set($any($event.target).value)" />
-                    </div>
-                    <div class="lunora-auth-field">
-                        <label class="lunora-auth-field__label" [attr.for]="uid + '-org-slug'">{{ t.organizationSlug }}</label>
-                        <input
-                            class="lunora-auth-field__input"
-                            [attr.id]="uid + '-org-slug'"
-                            [value]="slug()"
-                            [attr.placeholder]="slugify(name())"
-                            (input)="slug.set($any($event.target).value)"
-                        />
-                    </div>
-                    <lunora-auth-submit-button [pending]="state().busy">{{ t.createOrganization }}</lunora-auth-submit-button>
-                </form>
+                @if (createBlock(); as reason) {
+                    <p class="lunora-auth-note">{{ reason }}</p>
+                } @else {
+                    <form class="lunora-auth-form" novalidate (submit)="$event.preventDefault(); create()">
+                        <div class="lunora-auth-field">
+                            <label class="lunora-auth-field__label" [attr.for]="uid + '-org-name'">{{ t.organizationName }}</label>
+                            <input
+                                class="lunora-auth-field__input"
+                                [attr.id]="uid + '-org-name'"
+                                [value]="name()"
+                                (input)="name.set($any($event.target).value)"
+                            />
+                        </div>
+                        @if (context().organization.showSlug) {
+                            <div class="lunora-auth-field">
+                                <label class="lunora-auth-field__label" [attr.for]="uid + '-org-slug'">{{ t.organizationSlug }}</label>
+                                <input
+                                    class="lunora-auth-field__input"
+                                    [attr.id]="uid + '-org-slug'"
+                                    [value]="slug()"
+                                    [attr.placeholder]="slugify(name())"
+                                    (input)="slug.set($any($event.target).value)"
+                                />
+                            </div>
+                        }
+                        <lunora-auth-submit-button [pending]="state().busy">{{ t.createOrganization }}</lunora-auth-submit-button>
+                    </form>
+                }
             </lunora-auth-card>
         }
     `,
@@ -2113,24 +2191,26 @@ class OrganizationsCardComponent {
     protected readonly firstLabel = firstLabel;
     protected readonly rowActionLabel = rowActionLabel;
     protected readonly uid = nextId("lunora-auth-");
-    private readonly context = injectAuthUIContext();
+    protected readonly context = injectAuthUIContext();
     protected readonly enabled = computed(() => isFlowEnabled(this.context(), "organization", "OrganizationsCard"));
     protected readonly t = this.context().localization;
     private readonly bridge = controllerSignal((context) => createOrganizationsController(context, { autoLoad: this.enabled() }), { context: this.context });
     protected readonly state: Signal<ResourceState<AuthOrganization>> = this.bridge.state;
     protected readonly actions: OrganizationsActions = this.bridge.actions;
+    protected readonly createBlock = computed(() => organizationCreateBlock(this.context(), this.state().items.length));
     protected readonly name = signal("");
     protected readonly slug = signal("");
     protected readonly slugify = slugify;
-    protected create(): void {
+    protected async create(): Promise<void> {
         const name = this.name().trim();
         if (name === "") {
             return;
         }
         const slug = this.slug().trim();
-        void this.actions.create(name, slug === "" ? slugify(name) : slug);
-        this.name.set("");
-        this.slug.set("");
+        if (await this.actions.create(name, slug === "" ? slugify(name) : slug)) {
+            this.name.set("");
+            this.slug.set("");
+        }
     }
 }
 ```
@@ -3232,7 +3312,15 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
     standalone: true,
     template: `
         @if (enabled()) {
-            @if (state().step === "enabled") {
+            @if (state().step === "loading") {
+                <lunora-auth-card [title]="t.twoFactorSetup">
+                    <p class="lunora-auth-card__description" role="status">{{ t.loading }}</p>
+                </lunora-auth-card>
+            } @else if (state().step === "ineligible") {
+                <lunora-auth-card [title]="t.twoFactorSetup">
+                    <p class="lunora-auth-note">{{ t.twoFactorNeedsPassword }}</p>
+                </lunora-auth-card>
+            } @else if (state().step === "enabled") {
                 <lunora-auth-card [title]="t.twoFactorSetup">
                     <lunora-auth-banner [error]="state().error" [success]="t.twoFactorEnabled" />
                     <form class="lunora-auth-form" novalidate (submit)="$event.preventDefault(); actions.disable()">
@@ -3303,7 +3391,7 @@ class TwoFactorSetupCardComponent {
     private readonly context = injectAuthUIContext();
     protected readonly enabled = computed(() => isFlowEnabled(this.context(), "twoFactor", "TwoFactorSetupCard"));
     protected readonly t = this.context().localization;
-    private readonly bridge = controllerSignal(createTwoFactorSetupController, { context: this.context });
+    private readonly bridge = controllerSignal((context) => createTwoFactorSetupController(context, { autoLoad: this.enabled() }), { context: this.context });
     protected readonly state: Signal<TwoFactorSetupState> = this.bridge.state;
     protected readonly actions: TwoFactorSetupActions = this.bridge.actions;
     protected readonly secret = computed(() => totpSecret(this.state().totpUri));
@@ -3311,6 +3399,10 @@ class TwoFactorSetupCardComponent {
 ```
 
 ### `TwoFactorSetupController` (type)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
+### `TwoFactorSetupOptions` (interface)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
@@ -3777,6 +3869,10 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
+### `createImpersonationController` (const)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
 ### `createMagicLinkController` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -3921,6 +4017,14 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
+### `hasPassword` (const)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
+### `impersonationLabel` (const)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
 ### `injectAuthUI` (const)
 
 ```ts
@@ -3964,6 +4068,10 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 ### `notifyError` (const)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
+### `organizationCreateBlock` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
@@ -4214,7 +4322,6 @@ interface AdminUsersActions {
     remove: (userId: string) => Promise<void>;
     setRole: (userId: string, role: string) => Promise<void>;
     setSearch: (value: string) => Promise<void>;
-    stopImpersonating: () => Promise<void>;
     unban: (userId: string) => Promise<void>;
 }
 ```
@@ -4815,6 +4922,7 @@ interface AuthResponse<T = unknown> {
 interface AuthSession {
     createdAt?: string;
     id?: string;
+    impersonatedBy?: string | null;
     ipAddress?: string;
     token?: string;
     userAgent?: string;
@@ -4849,7 +4957,6 @@ interface AuthUIConfig {
     onError?: (error: unknown) => void;
     onSessionChange?: () => void;
     organization?: {
-        roles?: boolean;
         showSlug?: boolean;
         teams?: boolean;
     };
@@ -4872,6 +4979,7 @@ interface AuthUser {
     id?: string;
     image?: string | null;
     name?: string;
+    twoFactorEnabled?: boolean | null;
 }
 ```
 
@@ -5053,7 +5161,6 @@ interface ControllerContext {
         invitationLimit?: number;
         limit?: number;
         membershipLimit?: number;
-        roles: boolean;
         showSlug: boolean;
         teams: boolean;
     };
@@ -5176,7 +5283,6 @@ interface DiscoveredOrganization {
     invitationLimit?: number;
     limit?: number;
     membershipLimit?: number;
-    roles: boolean;
     teams: boolean;
 }
 ```
@@ -5350,6 +5456,39 @@ type ForwardedConfig = {
 };
 ```
 
+### `ImpersonationActions` (interface)
+
+```ts
+interface ImpersonationActions {
+    refetch: () => Promise<void>;
+    stop: () => Promise<void>;
+}
+```
+
+### `ImpersonationController` (type)
+
+```ts
+type ImpersonationController = Controller<ImpersonationState, ImpersonationActions>;
+```
+
+### `ImpersonationOptions` (interface)
+
+```ts
+interface ImpersonationOptions {
+    autoLoad?: boolean;
+}
+```
+
+### `ImpersonationState` (interface)
+
+```ts
+interface ImpersonationState {
+    error?: string;
+    status: FlowStatus;
+    user?: AuthUser;
+}
+```
+
 ### `LAST_LOGIN_METHOD_COOKIE` (const)
 
 ```ts
@@ -5385,6 +5524,7 @@ interface Localization {
     activeBadge: string;
     adminBan: string;
     adminImpersonate: string;
+    adminImpersonating: string;
     adminSearch: string;
     adminStopImpersonating: string;
     adminTitle: string;
@@ -5694,7 +5834,7 @@ interface OrganizationSettingsOptions {
 
 ```ts
 interface OrganizationsActions {
-    create: (name: string, slug: string) => Promise<void>;
+    create: (name: string, slug: string) => Promise<boolean>;
     leave: (organizationId: string) => Promise<void>;
     refetch: () => Promise<void>;
     remove: (organizationId: string) => Promise<void>;
@@ -6170,6 +6310,14 @@ interface TwoFactorSetupActions {
 type TwoFactorSetupController = Controller<TwoFactorSetupState, TwoFactorSetupActions>;
 ```
 
+### `TwoFactorSetupOptions` (interface)
+
+```ts
+interface TwoFactorSetupOptions {
+    autoLoad?: boolean;
+}
+```
+
 ### `TwoFactorSetupState` (interface)
 
 ```ts
@@ -6179,7 +6327,7 @@ interface TwoFactorSetupState {
     error?: string;
     password: FieldState;
     status: FlowStatus;
-    step: "enabled" | "start" | "verify";
+    step: RestingStep | "verify";
     totpUri?: string;
 }
 ```
@@ -6424,6 +6572,12 @@ const createForgotPasswordController: (context: ControllerContext, options?: For
 const createFormController: <TField extends string>(context: ControllerContext, options: FormControllerOptions<TField>) => FormController<TField>;
 ```
 
+### `createImpersonationController` (const)
+
+```ts
+const createImpersonationController: (context: ControllerContext, options?: ImpersonationOptions) => ImpersonationController;
+```
+
 ### `createMagicLinkController` (const)
 
 ```ts
@@ -6565,7 +6719,7 @@ const createThemeModeController: (options?: ThemeModeOptions) => ThemeModeContro
 ### `createTwoFactorSetupController` (const)
 
 ```ts
-const createTwoFactorSetupController: (context: ControllerContext) => TwoFactorSetupController;
+const createTwoFactorSetupController: (context: ControllerContext, options?: TwoFactorSetupOptions) => TwoFactorSetupController;
 ```
 
 ### `createTwoFactorVerifyController` (const)
@@ -6640,6 +6794,18 @@ const firstLabel: (...candidates: ReadonlyArray<string | undefined>) => string |
 const getToasts: () => ReadonlyArray<Toast>;
 ```
 
+### `hasPassword` (const)
+
+```ts
+const hasPassword: (accounts: ReadonlyArray<AuthAccount>) => boolean;
+```
+
+### `impersonationLabel` (const)
+
+```ts
+const impersonationLabel: (user: AuthUser, localization: Localization) => string;
+```
+
 ### `isFlowEnabled` (const)
 
 ```ts
@@ -6680,6 +6846,12 @@ const mapAuthError: (error: unknown, localization: Localization, fallback: strin
 
 ```ts
 const notifyError: (context: ControllerContext, error: unknown, fallback: string) => void;
+```
+
+### `organizationCreateBlock` (const)
+
+```ts
+const organizationCreateBlock: (context: ControllerContext, organizationCount: number) => string | undefined;
 ```
 
 ### `passkeyLabel` (const)
@@ -7488,6 +7660,28 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
+### `ImpersonationActions` (interface)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
+### `ImpersonationBanner` (const)
+
+```ts
+const ImpersonationBanner: () => ReactElement | null;
+```
+
+### `ImpersonationController` (type)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
+### `ImpersonationOptions` (interface)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
+### `ImpersonationState` (interface)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
 ### `LAST_LOGIN_METHOD_COOKIE` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -8019,6 +8213,10 @@ const TwoFactorSetupCard: () => ReactElement | null;
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
+### `TwoFactorSetupOptions` (interface)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
 ### `TwoFactorSetupState` (interface)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -8236,6 +8434,10 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
+### `createImpersonationController` (const)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
 ### `createMagicLinkController` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -8380,6 +8582,14 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
+### `hasPassword` (const)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
+### `impersonationLabel` (const)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
 ### `isFlowEnabled` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -8405,6 +8615,10 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 ### `notifyError` (const)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
+### `organizationCreateBlock` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
@@ -9174,6 +9388,28 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
+### `ImpersonationActions` (interface)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
+### `ImpersonationBanner` (const)
+
+```ts
+const ImpersonationBanner: () => JSX.Element;
+```
+
+### `ImpersonationController` (type)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
+### `ImpersonationOptions` (interface)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
+### `ImpersonationState` (interface)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
 ### `LAST_LOGIN_METHOD_COOKIE` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -9705,6 +9941,10 @@ const TwoFactorSetupCard: () => JSX.Element;
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
+### `TwoFactorSetupOptions` (interface)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
 ### `TwoFactorSetupState` (interface)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -9928,6 +10168,10 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
+### `createImpersonationController` (const)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
 ### `createMagicLinkController` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -10072,6 +10316,14 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
+### `hasPassword` (const)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
+### `impersonationLabel` (const)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
 ### `isFlowEnabled` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -10097,6 +10349,10 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 ### `notifyError` (const)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
+### `organizationCreateBlock` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
@@ -10860,6 +11116,28 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
+### `ImpersonationActions` (interface)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
+### `ImpersonationBanner` (const)
+
+```ts
+const ImpersonationBanner: () => JSX.Element;
+```
+
+### `ImpersonationController` (type)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
+### `ImpersonationOptions` (interface)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
+### `ImpersonationState` (interface)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
 ### `LAST_LOGIN_METHOD_COOKIE` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -11391,6 +11669,10 @@ const TwoFactorSetupCard: () => JSX.Element;
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
+### `TwoFactorSetupOptions` (interface)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
 ### `TwoFactorSetupState` (interface)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -11614,6 +11896,10 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
+### `createImpersonationController` (const)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
 ### `createMagicLinkController` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -11758,6 +12044,14 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
+### `hasPassword` (const)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
+### `impersonationLabel` (const)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
 ### `isFlowEnabled` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -11783,6 +12077,10 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 ### `notifyError` (const)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
+### `organizationCreateBlock` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
@@ -12430,6 +12728,26 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
+### `ImpersonationActions` (interface)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
+### `ImpersonationBanner` (const+type)
+
+Re-exported from `svelte` — signature tracked at its source.
+
+### `ImpersonationController` (type)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
+### `ImpersonationOptions` (interface)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
+### `ImpersonationState` (interface)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
 ### `LAST_LOGIN_METHOD_COOKIE` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -12834,6 +13152,10 @@ Re-exported from `svelte` — signature tracked at its source.
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
+### `TwoFactorSetupOptions` (interface)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
 ### `TwoFactorSetupState` (interface)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -13008,6 +13330,10 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
+### `createImpersonationController` (const)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
 ### `createMagicLinkController` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -13152,6 +13478,14 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
+### `hasPassword` (const)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
+### `impersonationLabel` (const)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
 ### `isFlowEnabled` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -13177,6 +13511,10 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 ### `notifyError` (const)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
+### `organizationCreateBlock` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
@@ -13884,6 +14222,28 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
+### `ImpersonationActions` (interface)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
+### `ImpersonationBanner` (unknown)
+
+```ts
+default as ImpersonationBanner
+```
+
+### `ImpersonationController` (type)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
+### `ImpersonationOptions` (interface)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
+### `ImpersonationState` (interface)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
 ### `LAST_LOGIN_METHOD_COOKIE` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -14340,6 +14700,10 @@ default as TwoFactorSetupCard
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
+### `TwoFactorSetupOptions` (interface)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
 ### `TwoFactorSetupState` (interface)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -14528,6 +14892,10 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
+### `createImpersonationController` (const)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
 ### `createMagicLinkController` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -14672,6 +15040,14 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
+### `hasPassword` (const)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
+### `impersonationLabel` (const)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
 ### `isFlowEnabled` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -14697,6 +15073,10 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 ### `notifyError` (const)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
+### `organizationCreateBlock` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
@@ -14967,6 +15347,12 @@ interface FormBannerProps {
 
 ```ts
 type NoFunction<T> = T extends Function ? never : T;
+```
+
+### `RestingStep` (type)
+
+```ts
+type RestingStep = "enabled" | "loading" | "ineligible" | "start";
 ```
 
 ### `SocialButtonsProps` (interface)

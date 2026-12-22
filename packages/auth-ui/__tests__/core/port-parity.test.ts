@@ -5,6 +5,9 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import { namedValueExportsOf } from "../../../client/__tests__/lib/named-exports";
+import type { AuthClient, ControllerContext } from "../../src/core";
+import * as core from "../../src/core";
+import { fakeNav } from "../fake-client";
 
 /**
  * `core/index.ts` is the framework-agnostic barrel every port (React, Vue,
@@ -287,5 +290,165 @@ describe("last-used badge × SSR safety", () => {
         const unguarded = readers.filter(([, source]) => !POST_MOUNT_PRIMITIVE[port].test(source)).map(([file]) => file.slice(file.lastIndexOf("/") + 1));
 
         expect(unguarded, `${port} reads the last-login cookie during render in: ${unguarded.join(", ")} — that is a hydration mismatch`).toStrictEqual([]);
+    });
+});
+
+/** Imports name a thing without using it, and a comment is not a consumer either. */
+const NOT_CODE_RE = /^import [\s\S]*?;$|\/\*[\s\S]*?\*\/|^[\t ]*\/\/.*$|<!--[\s\S]*?-->/gmu;
+
+/** Where the next component starts in a `.ts`/`.tsx` file; a single-file component is one by itself. */
+const COMPONENT_START_RE = /^(?=(?:export )?const [A-Z]\w* = |@Component\()/mu;
+
+const SCRIPT_FILE_RE = /\.tsx?$/u;
+
+/** Every component of a port as source, so a neighbour in the same file cannot vouch for it. */
+const componentsOf = (port: PortName): string[] =>
+    filesUnder(PORT_DIRS[port]).flatMap((file) => {
+        const code = readFileSync(file, "utf8").replaceAll(NOT_CODE_RE, "");
+
+        return SCRIPT_FILE_RE.test(file) ? code.split(COMPONENT_START_RE) : [code];
+    });
+
+const COMPONENTS: Record<PortName, string[]> = Object.fromEntries(PORT_NAMES.map((port) => [port, componentsOf(port)])) as Record<PortName, string[]>;
+
+const inertContext = (): ControllerContext => core.resolveContext({ authClient: {} as AuthClient, nav: fakeNav() });
+
+/**
+ * `context.organization` is what the server said about organizations. A field one
+ * port ignores is a form that lets a user type something the server will refuse;
+ * five of the six did that with `limit`, `allowUserToCreate` and `showSlug`.
+ */
+const UNREAD_ORGANIZATION_FIELDS: Readonly<Record<string, string>> = {
+    invitationLimit: "discovered, but no core helper turns it into a decision yet: the invite form still learns of it by being refused",
+    membershipLimit: "discovered, but no core helper turns it into a decision yet: the invite form still learns of it by being refused",
+};
+
+const DECLARATION_START_RE = /^(?=const \w+ = )/mu;
+const DECLARATION_NAME_RE = /^const (\w+) = /u;
+
+/** Top-level declarations of `core`, by name. */
+const CORE_DECLARATIONS = new Map(
+    filesUnder(join(AUTH_UI_SRC, "core")).flatMap((file) =>
+        readFileSync(file, "utf8")
+            .replaceAll(NOT_CODE_RE, "")
+            .split(DECLARATION_START_RE)
+            .map((source) => [DECLARATION_NAME_RE.exec(source)?.[1] ?? "", source] as const),
+    ),
+);
+
+/**
+ * The decision helpers that read a field. A controller does not count: it shapes
+ * the request, so mounting one says nothing about what the port shows.
+ */
+const helpersReading = (field: string): string[] =>
+    [...namedValueExportsOf(CORE_INDEX)].filter(
+        (name) =>
+            !CONTROLLER_NAME_RE.test(name) &&
+            name !== "resolveContext" &&
+            new RegExp(String.raw`\borganization\.${field}\b`, "u").test(CORE_DECLARATIONS.get(name) ?? ""),
+    );
+
+const portReadsField = (port: PortName, field: string): boolean => {
+    const readers = [String.raw`organization\.${field}`, ...helpersReading(field)].map((reader) => new RegExp(String.raw`\b${reader}\b`, "u"));
+
+    return COMPONENTS[port].some((source) => readers.some((reader) => reader.test(source)));
+};
+
+describe("context.organization × port parity", () => {
+    const fields = Object.keys(inertContext().organization);
+
+    it.each(fields.filter((field) => !Object.hasOwn(UNREAD_ORGANIZATION_FIELDS, field)))("%s is honoured by every port", (field) => {
+        expect.assertions(1);
+
+        const ignoring = PORT_NAMES.filter((port) => !portReadsField(port, field));
+
+        expect(ignoring, `these ports never read context.organization.${field}, directly or through a core helper: ${ignoring.join(", ")}`).toStrictEqual([]);
+    });
+
+    it("the allow-list carries no entry for a field that is gone or that a port reads", () => {
+        expect.assertions(1);
+
+        const stale = Object.keys(UNREAD_ORGANIZATION_FIELDS).filter(
+            (field) => !fields.includes(field) || PORT_NAMES.some((port) => portReadsField(port, field)),
+        );
+
+        expect(stale).toStrictEqual([]);
+    });
+});
+
+/**
+ * The way back out of every state the UI can put someone in. `leave` and
+ * `stopImpersonating` both sat in core, tested and translated, with no button in
+ * any port, which the "mounted by at least one port" check above cannot see: the
+ * controller was mounted, the action was not.
+ */
+const EXIT_ACTION_RE = /^(?:ban|cancel|delete|deny|disable|leave|reject|remove|revoke|stop|unban|unlink)(?![a-z])/u;
+
+/** Exits that are not a list or card action: a form of their own, or a bare function. */
+const EXIT_EXPORT_RE = /^(?:createDelete\w*Controller|signOut)$/u;
+
+const UNOFFERED_EXITS: Readonly<Record<string, string>> = {
+    "createAdminUsersController.remove": "open gap: no port offers deleting a user from the admin table; they offer ban, which is reversible",
+};
+
+/** Every mountable controller's exit actions, read off the controller itself. */
+const exitActions = (): [controller: string, action: string][] =>
+    controllerExports()
+        .filter((name) => !Object.hasOwn(DELIBERATELY_UNMOUNTED, name))
+        .flatMap((name) => {
+            const create = (core as unknown as Record<string, (context: ControllerContext, options: object) => { actions?: object }>)[name];
+
+            // `createBackupCodesController` returns a handle around a form controller, which has only form actions.
+            return Object.keys(create!(inertContext(), { autoLoad: false }).actions ?? {})
+                .filter((action) => EXIT_ACTION_RE.test(action))
+                .map((action): [string, string] => [name, action]);
+        });
+
+const portsWithoutExit = (controller: string, action: string): PortName[] => {
+    const mounts = new RegExp(String.raw`\b${controller}\b`, "u");
+    const calls = new RegExp(String.raw`\bactions\.${action}\b`, "u");
+
+    return PORT_NAMES.filter((port) => !COMPONENTS[port].some((source) => mounts.test(source) && calls.test(source)));
+};
+
+describe("exit actions × port parity", () => {
+    const exits = exitActions();
+
+    it("read a non-trivial list of exits back out of the controllers", () => {
+        expect.assertions(1);
+
+        expect(exits.length).toBeGreaterThan(15);
+    });
+
+    it.each(exits.filter(([controller, action]) => !Object.hasOwn(UNOFFERED_EXITS, `${controller}.${action}`)))(
+        "%s offers %s in every port",
+        (controller, action) => {
+            expect.assertions(1);
+
+            const missing = portsWithoutExit(controller, action);
+
+            expect(missing, `${controller} has ${action}, but no component mounting it calls it in: ${missing.join(", ")}`).toStrictEqual([]);
+        },
+    );
+
+    it.each([...namedValueExportsOf(CORE_INDEX)].filter((name) => EXIT_EXPORT_RE.test(name)))("%s is used by every port", (name) => {
+        expect.assertions(1);
+
+        const re = new RegExp(String.raw`\b${name}\b`, "u");
+
+        expect(PORT_NAMES.filter((port) => !COMPONENTS[port].some((source) => re.test(source)))).toStrictEqual([]);
+    });
+
+    it("the allow-list carries no entry for an exit that is gone or that every port offers", () => {
+        expect.assertions(1);
+
+        const known = new Set(exits.map(([controller, action]) => `${controller}.${action}`));
+        const stale = Object.keys(UNOFFERED_EXITS).filter((entry) => {
+            const [controller = "", action = ""] = entry.split(".");
+
+            return !known.has(entry) || portsWithoutExit(controller, action).length === 0;
+        });
+
+        expect(stale).toStrictEqual([]);
     });
 });

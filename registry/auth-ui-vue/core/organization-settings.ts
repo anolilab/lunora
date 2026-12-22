@@ -23,13 +23,15 @@ const createOrganizationSettingsController = (
     options: OrganizationSettingsOptions = {},
 ): FormController<OrganizationSettingsField> => {
     const { organizationId } = options;
+    const { showSlug } = context.organization;
 
     return createFormController<OrganizationSettingsField>(context, {
         fallbackError: (localization) => localization.genericError,
         fields: {
             logo: {},
             name: { validate: (value, _values, localization) => required(value, localization.organizationNameRequired) },
-            slug: { validate: (value, _values, localization) => required(value, localization.organizationSlugRequired) },
+            // A rule on a field the card does not render would block the save with no way to satisfy it.
+            slug: showSlug ? { validate: (value, _values, localization) => required(value, localization.organizationSlugRequired) } : {},
         },
         prefill:
             options.autoLoad === false
@@ -46,7 +48,7 @@ const createOrganizationSettingsController = (
 
             assertOk(
                 await context_.authClient.organization.update({
-                    data: { logo: logo === "" ? undefined : logo, name: values.name.trim(), slug: values.slug.trim() },
+                    data: { logo: logo === "" ? undefined : logo, name: values.name.trim(), slug: showSlug ? values.slug.trim() : undefined },
                     organizationId,
                 }),
             );

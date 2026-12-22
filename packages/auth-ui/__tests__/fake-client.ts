@@ -7,7 +7,7 @@
  */
 import { vi } from "vitest";
 
-import type { AuthClient, AuthResponse } from "../src/core";
+import type { AuthClient, AuthResponse, AuthUser } from "../src/core";
 import { registerAuthClientPlugins } from "../src/core";
 
 const ok = <T>(data: T = null as T): Promise<AuthResponse<T>> => Promise.resolve({ data, error: null });
@@ -48,6 +48,80 @@ const pluginClient = (): FakeClient => {
     return { client, signInEmail: bare.signInEmail };
 };
 
+/** A signed-in account with the `twoFactor` plugin, and the sign-in methods it is linked to. */
+const accountClient = (user: AuthUser, providerIds: ReadonlyArray<string> = ["credential"]): AuthClient => {
+    const client = {
+        getSession: vi.fn(() => ok({ user })),
+        listAccounts: vi.fn(() =>
+            ok(
+                providerIds.map((providerId) => {
+                    return { providerId };
+                }),
+            ),
+        ),
+        twoFactor: { disable: vi.fn(() => ok({ status: true })) },
+    } as unknown as AuthClient;
+
+    registerAuthClientPlugins(client, { twoFactor: true });
+
+    return client;
+};
+
+/** The session of a user an admin may be impersonating, with the `admin` plugin. */
+const impersonationClient = (impersonatedBy: string | null): AuthClient => {
+    const client = {
+        admin: { stopImpersonating: vi.fn(() => ok({})) },
+        getSession: vi.fn(() => ok({ session: { impersonatedBy }, user: { email: "ada@x.dev", name: "Ada" } })),
+    } as unknown as AuthClient;
+
+    registerAuthClientPlugins(client, { admin: true });
+
+    return client;
+};
+
+/** A member of one organization, with the `organization` plugin. */
+const organizationClient = (overrides: Partial<Record<string, unknown>> = {}): AuthClient => {
+    const acme = { id: "org-1", name: "Acme", slug: "acme" };
+    const client = {
+        getSession: vi.fn(() => ok({ user: { email: "a@b.co" } })),
+        organization: {
+            create: vi.fn(() => ok({ id: "org-2", name: "New Co" })),
+            delete: vi.fn(() => ok({ status: true })),
+            getFullOrganization: vi.fn(() => ok(acme)),
+            leave: vi.fn(() => ok({ status: true })),
+            list: vi.fn(() => ok([acme])),
+            setActive: vi.fn(() => ok(acme)),
+            update: vi.fn(() => ok(acme)),
+            ...overrides,
+        },
+    } as unknown as AuthClient;
+
+    registerAuthClientPlugins(client, { organization: true });
+
+    return client;
+};
+
+/** Stub `GET {basePath}/ui-config` with a deployment that allows `limit` organizations per user. */
+const stubOrganizationLimit = (limit: number): void => {
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => {
+            return {
+                json: async () => {
+                    return {
+                        emailAndPassword: true,
+                        organization: { allowUserToCreate: true, enabled: true, limit, teams: false },
+                        plugins: ["organization"],
+                        signUp: true,
+                        socialProviders: [],
+                    };
+                },
+                ok: true,
+            };
+        }),
+    );
+};
+
 /** The router bridge every provider requires. */
 const fakeNav = (): { navigate: (to: string) => void; replace: (to: string) => void } => {
     return {
@@ -57,4 +131,4 @@ const fakeNav = (): { navigate: (to: string) => void; replace: (to: string) => v
 };
 
 export type { FakeClient };
-export { bareClient, fakeNav, ok, pluginClient };
+export { accountClient, bareClient, fakeNav, impersonationClient, ok, organizationClient, pluginClient, stubOrganizationLimit };

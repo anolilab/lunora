@@ -8,7 +8,7 @@ const stub = (): AuthClient => ({ getSession: vi.fn() }) as unknown as AuthClien
 const payload = (overrides: Partial<DiscoveredConfig> = {}): DiscoveredConfig => {
     return {
         emailAndPassword: true,
-        organization: { allowUserToCreate: true, enabled: false, roles: false, teams: false },
+        organization: { allowUserToCreate: true, enabled: false, teams: false },
         plugins: [],
         signUp: true,
         socialProviders: [],
@@ -130,13 +130,12 @@ describe("discovered config fields", () => {
         expect(contextFor(stub()).credentials).toBe(true);
     });
 
-    it("carries the organization sub-features teams and roles", () => {
-        expect.assertions(2);
+    it("carries the teams sub-feature", () => {
+        expect.assertions(1);
 
-        const context = contextFor(stub(), payload({ organization: { allowUserToCreate: true, enabled: true, roles: true, teams: true } }));
+        const context = contextFor(stub(), payload({ organization: { allowUserToCreate: true, enabled: true, teams: true } }));
 
         expect(context.organization.teams).toBe(true);
-        expect(context.organization.roles).toBe(true);
     });
 
     it("closes the sign-up gate when the server discloses disableSignUp", () => {

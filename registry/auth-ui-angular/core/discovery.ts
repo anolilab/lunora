@@ -30,7 +30,6 @@ interface DiscoveredOrganization {
     /** Max organizations one user may belong to, when the server sets one. */
     limit?: number;
     membershipLimit?: number;
-    roles: boolean;
     teams: boolean;
 }
 
@@ -152,7 +151,6 @@ const normalize = (raw: DiscoveredPayload): DiscoveredConfig => {
                       invitationLimit: raw.organization.invitationLimit,
                       limit: raw.organization.limit,
                       membershipLimit: raw.organization.membershipLimit,
-                      roles: raw.organization.roles ?? false,
                       teams: raw.organization.teams ?? false,
                   },
         plugins: raw.plugins,

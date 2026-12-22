@@ -32,7 +32,9 @@
             >
                 <FormBanner error={$form.formError} success={$form.successMessage} />
                 <FormField {actions} field="name" fields={$form.fields} label={t.organizationName} name="organizationName" />
-                <FormField {actions} field="slug" fields={$form.fields} label={t.organizationSlug} name="organizationSlug" />
+                {#if context.organization.showSlug}
+                    <FormField {actions} field="slug" fields={$form.fields} label={t.organizationSlug} name="organizationSlug" />
+                {/if}
                 <FormField {actions} field="logo" fields={$form.fields} label={t.organizationLogo} name="organizationLogo" />
                 <SubmitButton pending={$form.status === "submitting"}>{t.saveChanges}</SubmitButton>
             </form>

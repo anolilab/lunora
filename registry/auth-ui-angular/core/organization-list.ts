@@ -9,7 +9,8 @@ import { assertOk } from "./map-error";
 import type { AuthOrganization, Controller } from "./types";
 
 interface OrganizationsActions {
-    create: (name: string, slug: string) => Promise<void>;
+    /** Resolves to whether it was created, so a form keeps what was typed when the server refused. */
+    create: (name: string, slug: string) => Promise<boolean>;
 
     /**
      * Leave an organization you are a member of. Distinct from `remove`,
@@ -24,6 +25,23 @@ interface OrganizationsActions {
 
 type OrganizationsController = Controller<ResourceState<AuthOrganization>, OrganizationsActions>;
 
+/**
+ * Why the user cannot create another organization, or undefined when they can.
+ *
+ * The server enforces both rules and answers with an error; this exists so
+ * nobody fills in a form to be told no. better-auth has no endpoint that reports
+ * either rule, so they are only known once `uiConfig()` discovery answers.
+ */
+const organizationCreateBlock = (context: ControllerContext, organizationCount: number): string | undefined => {
+    const { localization, organization } = context;
+
+    if (organization.limit !== undefined && organizationCount >= organization.limit) {
+        return localization.organizationLimitReached;
+    }
+
+    return organization.allowUserToCreate ? undefined : localization.organizationCreateDisallowed;
+};
+
 const createOrganizationsController = (context: ControllerContext, options: { autoLoad?: boolean } = {}): OrganizationsController => {
     const resource = createResourceController<AuthOrganization>(
         context,
@@ -35,7 +53,7 @@ const createOrganizationsController = (context: ControllerContext, options: { au
 
     return {
         actions: {
-            create: (name: string, slug: string) => resource.mutate(async () => assertOk(await context.authClient.organization.create({ name, slug }))),
+            create: (name: string, slug: string) => resource.mutateOk(async () => assertOk(await context.authClient.organization.create({ name, slug }))),
             leave: (organizationId: string) =>
                 resource.mutate(async () => {
                     assertOk(await context.authClient.organization.leave({ organizationId }));
@@ -54,4 +72,4 @@ const createOrganizationsController = (context: ControllerContext, options: { au
 };
 
 export type { OrganizationsActions, OrganizationsController };
-export { createOrganizationsController };
+export { createOrganizationsController, organizationCreateBlock };

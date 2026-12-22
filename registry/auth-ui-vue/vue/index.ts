@@ -56,6 +56,7 @@ export { default as ErrorToaster } from "./ErrorToaster.vue";
 export { default as Field } from "./Field.vue";
 export { default as ForgotPasswordCard } from "./ForgotPasswordCard.vue";
 export { default as FormBanner } from "./FormBanner.vue";
+export { default as ImpersonationBanner } from "./ImpersonationBanner.vue";
 export { default as LinkedAccountsCard } from "./LinkedAccountsCard.vue";
 export { default as MagicLinkCard } from "./MagicLinkCard.vue";
 // Organization cards.

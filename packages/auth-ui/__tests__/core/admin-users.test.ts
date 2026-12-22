@@ -14,7 +14,6 @@ const stubClient = (listUsers: AuthClient["admin"]["listUsers"]): AuthClient =>
             listUsers,
             removeUser: vi.fn(),
             setRole: vi.fn(),
-            stopImpersonating: vi.fn(),
             unbanUser: vi.fn(),
         },
         getSession: vi.fn(),

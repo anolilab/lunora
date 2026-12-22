@@ -15,12 +15,18 @@ const t = context.value.localization;
 // Computed, not read at setup: `setup()` never re-runs, so a gate resolved here
 // would stay frozen on the pre-discovery answer. See `provider.ts`.
 const enabled = computed(() => isFlowEnabled(context.value, "twoFactor", "TwoFactorSetupCard"));
-const { actions, state } = useController(createTwoFactorSetupController);
+const { actions, state } = useController((context_) => createTwoFactorSetupController(context_, { autoLoad: enabled.value }));
 const secret = computed(() => totpSecret(state.value.totpUri));
 </script>
 
 <template>
-    <AuthCard v-if="enabled && state.step === 'enabled'" :title="t.twoFactorSetup">
+    <AuthCard v-if="enabled && state.step === 'loading'" :title="t.twoFactorSetup">
+        <p class="lunora-auth-card__description" role="status">{{ t.loading }}</p>
+    </AuthCard>
+    <AuthCard v-else-if="enabled && state.step === 'ineligible'" :title="t.twoFactorSetup">
+        <p class="lunora-auth-note">{{ t.twoFactorNeedsPassword }}</p>
+    </AuthCard>
+    <AuthCard v-else-if="enabled && state.step === 'enabled'" :title="t.twoFactorSetup">
         <FormBanner :error="state.error" :success="t.twoFactorEnabled" />
         <form class="lunora-auth-form" novalidate @submit.prevent="actions.disable">
             <Field

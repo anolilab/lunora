@@ -6,7 +6,7 @@
 <script lang="ts">
     import { isFlowEnabled } from "../core/flow-gate";
     import { firstLabel, rowActionLabel, slugify } from "../core/labels";
-    import { createOrganizationsController } from "../core/organization-list";
+    import { createOrganizationsController, organizationCreateBlock } from "../core/organization-list";
     import AuthCard from "./AuthCard.svelte";
     import { useAuthUI } from "./context";
     import { controllerStore } from "./controller-store";
@@ -23,14 +23,17 @@
     let name = $state("");
     let slug = $state("");
 
-    const create = (): void => {
+    const createBlock = $derived(organizationCreateBlock(context, $res.items.length));
+
+    const create = async (): Promise<void> => {
         if (name.trim() === "") {
             return;
         }
 
-        void actions.create(name.trim(), slug.trim() === "" ? slugify(name) : slug.trim());
-        name = "";
-        slug = "";
+        if (await actions.create(name.trim(), slug.trim() === "" ? slugify(name) : slug.trim())) {
+            name = "";
+            slug = "";
+        }
     };
 </script>
 
@@ -61,6 +64,17 @@
                                     {t.switchOrganization}
                                 </button>
                                 <button
+                                    aria-label={rowActionLabel(t.leaveOrganization, firstLabel(organization.name, organization.slug))}
+                                    class="lunora-auth-link"
+                                    disabled={$res.busy}
+                                    onclick={() => {
+                                        void actions.leave(id);
+                                    }}
+                                    type="button"
+                                >
+                                    {t.leaveOrganization}
+                                </button>
+                                <button
                                     aria-label={rowActionLabel(t.remove, firstLabel(organization.name, organization.slug))}
                                     class="lunora-auth-link"
                                     disabled={$res.busy}
@@ -77,23 +91,29 @@
                 {/each}
             </ul>
         {/if}
-        <form
-            class="lunora-auth-form"
-            novalidate
-            onsubmit={(event) => {
-                event.preventDefault();
-                create();
-            }}
-        >
-            <div class="lunora-auth-field">
-                <label class="lunora-auth-field__label" for="{uid}-org-name">{t.organizationName}</label>
-                <input bind:value={name} class="lunora-auth-field__input" id="{uid}-org-name" />
-            </div>
-            <div class="lunora-auth-field">
-                <label class="lunora-auth-field__label" for="{uid}-org-slug">{t.organizationSlug}</label>
-                <input bind:value={slug} class="lunora-auth-field__input" id="{uid}-org-slug" placeholder={slugify(name)} />
-            </div>
-            <SubmitButton pending={$res.busy}>{t.createOrganization}</SubmitButton>
-        </form>
+        {#if createBlock === undefined}
+            <form
+                class="lunora-auth-form"
+                novalidate
+                onsubmit={(event) => {
+                    event.preventDefault();
+                    void create();
+                }}
+            >
+                <div class="lunora-auth-field">
+                    <label class="lunora-auth-field__label" for="{uid}-org-name">{t.organizationName}</label>
+                    <input bind:value={name} class="lunora-auth-field__input" id="{uid}-org-name" />
+                </div>
+                {#if context.organization.showSlug}
+                    <div class="lunora-auth-field">
+                        <label class="lunora-auth-field__label" for="{uid}-org-slug">{t.organizationSlug}</label>
+                        <input bind:value={slug} class="lunora-auth-field__input" id="{uid}-org-slug" placeholder={slugify(name)} />
+                    </div>
+                {/if}
+                <SubmitButton pending={$res.busy}>{t.createOrganization}</SubmitButton>
+            </form>
+        {:else}
+            <p class="lunora-auth-note">{createBlock}</p>
+        {/if}
     </AuthCard>
 {/if}

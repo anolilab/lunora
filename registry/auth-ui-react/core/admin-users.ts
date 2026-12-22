@@ -7,7 +7,7 @@
  * every mutation refetches before the view can act again, and deletion is
  * `remove`, spelled out, rather than folded into a generic list action.
  *
- * Impersonation ends by *navigating*, not by refetching. The whole app is now a
+ * Impersonation starts by *navigating*, not by refetching. The whole app is now a
  * different user, and leaving that to a re-render invites a page where half the
  * components still hold the admin's data.
  *
@@ -41,8 +41,6 @@ interface AdminUsersActions {
     setRole: (userId: string, role: string) => Promise<void>;
     /** Re-query with a new search term. An empty string lists everyone. */
     setSearch: (value: string) => Promise<void>;
-    /** End an impersonation session and return to the admin's own. */
-    stopImpersonating: () => Promise<void>;
     unban: (userId: string) => Promise<void>;
 }
 
@@ -108,24 +106,19 @@ const createAdminUsersController = (context: ControllerContext, options: AdminUs
         }
     };
 
-    /**
-     * Navigate only when the mutation actually ran and succeeded.
-     *
-     * `mutateOk`, not a `state.error` read: `error` is cleared at the start of
-     * every attempt and `mutate` no-ops while one is in flight, so a
-     * double-clicked Impersonate would otherwise navigate away having
-     * impersonated nobody.
-     */
-    const afterSessionSwap = async (run: () => Promise<boolean>): Promise<void> => {
-        if (await run()) {
+    const impersonate = async (userId: string): Promise<void> => {
+        // `mutateOk`, not a `state.error` read: `error` is cleared at the start of
+        // every attempt and `mutate` no-ops while one is in flight, so a
+        // double-clicked Impersonate would otherwise navigate away having
+        // impersonated nobody.
+        if (await resource.mutateOk(async () => assertOk(await context.authClient.admin.impersonateUser({ userId })))) {
             context.onSessionChange?.();
 
             /*
-             * The raw field, not `postAuthDestination`: an admin starting or
-             * leaving an impersonation is not completing a sign-in, and the
-             * admin screen's own `?redirectTo=` belongs to whatever bounced them
-             * there — following it would drop them somewhere unrelated as the
-             * session swaps under them.
+             * The raw field, not `postAuthDestination`: an admin starting an
+             * impersonation is not completing a sign-in, and the admin screen's own
+             * `?redirectTo=` belongs to whatever bounced them there — following it
+             * would drop them somewhere unrelated as the session swaps under them.
              */
             context.nav.navigate(context.redirects.afterSignIn);
         }
@@ -135,8 +128,7 @@ const createAdminUsersController = (context: ControllerContext, options: AdminUs
         actions: {
             ban: (userId: string, reason?: string) =>
                 resource.mutate(async () => assertOk(await context.authClient.admin.banUser({ banReason: reason, userId }))),
-            impersonate: (userId: string) =>
-                afterSessionSwap(async () => resource.mutateOk(async () => assertOk(await context.authClient.admin.impersonateUser({ userId })))),
+            impersonate,
             refetch: resource.refetch,
             remove: (userId: string) => resource.mutate(async () => assertOk(await context.authClient.admin.removeUser({ userId }))),
             setRole: (userId: string, role: string) => resource.mutate(async () => assertOk(await context.authClient.admin.setRole({ role, userId }))),
@@ -160,7 +152,6 @@ const createAdminUsersController = (context: ControllerContext, options: AdminUs
                     }, debounceMs);
                 });
             },
-            stopImpersonating: () => afterSessionSwap(async () => resource.mutateOk(async () => assertOk(await context.authClient.admin.stopImpersonating()))),
             unban: (userId: string) => resource.mutate(async () => assertOk(await context.authClient.admin.unbanUser({ userId }))),
         },
         destroy: () => {

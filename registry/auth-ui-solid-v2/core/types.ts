@@ -34,12 +34,16 @@ interface AuthUser {
      */
     image?: string | null;
     name?: string;
+    /** From the `twoFactor` plugin; absent when the server does not run it. */
+    twoFactorEnabled?: boolean | null;
 }
 
 /** One active session row, as `listSessions` returns it. */
 interface AuthSession {
     createdAt?: string;
     id?: string;
+    /** From the `admin` plugin: the admin acting as this session's user. */
+    impersonatedBy?: string | null;
     ipAddress?: string;
     token?: string;
     userAgent?: string;

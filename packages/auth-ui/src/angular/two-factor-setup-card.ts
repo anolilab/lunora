@@ -1,9 +1,9 @@
 /**
  * Two-factor setup card (security), mirroring the React
- * `two-factor-setup-card.tsx` 1:1: the `start` step collects a password to enable
- * 2FA, `verify` shows the TOTP URI + backup codes and takes the first code, and
- * `enabled` offers a disable form. A single standalone component over the bespoke
- * setup controller.
+ * `two-factor-setup-card.tsx` 1:1: once the session is read, the `start` step
+ * collects a password to enable 2FA, `verify` shows the setup key + backup codes
+ * and takes the first code, and `enabled` offers a disable form. A single
+ * standalone component over the bespoke setup controller.
  */
 import type { Signal } from "@angular/core";
 import { ChangeDetectionStrategy, Component, computed } from "@angular/core";
@@ -22,7 +22,15 @@ import { injectAuthUIContext } from "./provider";
     standalone: true,
     template: `
         @if (enabled()) {
-            @if (state().step === "enabled") {
+            @if (state().step === "loading") {
+                <lunora-auth-card [title]="t.twoFactorSetup">
+                    <p class="lunora-auth-card__description" role="status">{{ t.loading }}</p>
+                </lunora-auth-card>
+            } @else if (state().step === "ineligible") {
+                <lunora-auth-card [title]="t.twoFactorSetup">
+                    <p class="lunora-auth-note">{{ t.twoFactorNeedsPassword }}</p>
+                </lunora-auth-card>
+            } @else if (state().step === "enabled") {
                 <lunora-auth-card [title]="t.twoFactorSetup">
                     <lunora-auth-banner [error]="state().error" [success]="t.twoFactorEnabled" />
                     <form class="lunora-auth-form" novalidate (submit)="$event.preventDefault(); actions.disable()">
@@ -93,7 +101,7 @@ class TwoFactorSetupCardComponent {
     private readonly context = injectAuthUIContext();
     protected readonly enabled = computed(() => isFlowEnabled(this.context(), "twoFactor", "TwoFactorSetupCard"));
     protected readonly t = this.context().localization;
-    private readonly bridge = controllerSignal(createTwoFactorSetupController, { context: this.context });
+    private readonly bridge = controllerSignal((context) => createTwoFactorSetupController(context, { autoLoad: this.enabled() }), { context: this.context });
     protected readonly state: Signal<TwoFactorSetupState> = this.bridge.state;
     protected readonly actions: TwoFactorSetupActions = this.bridge.actions;
     protected readonly secret = computed(() => totpSecret(this.state().totpUri));

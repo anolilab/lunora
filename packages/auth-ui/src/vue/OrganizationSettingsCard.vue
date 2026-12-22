@@ -34,7 +34,14 @@ const { actions, state } = useController((context_) =>
         <form v-else class="lunora-auth-form" novalidate @submit.prevent="actions.submit">
             <FormBanner :error="state.formError" :success="state.successMessage" />
             <FormField :actions="actions" field="name" :fields="state.fields" :label="t.organizationName" name="organizationName" />
-            <FormField :actions="actions" field="slug" :fields="state.fields" :label="t.organizationSlug" name="organizationSlug" />
+            <FormField
+                v-if="context.organization.showSlug"
+                :actions="actions"
+                field="slug"
+                :fields="state.fields"
+                :label="t.organizationSlug"
+                name="organizationSlug"
+            />
             <FormField :actions="actions" field="logo" :fields="state.fields" :label="t.organizationLogo" name="organizationLogo" />
             <SubmitButton :pending="state.status === 'submitting'">{{ t.saveChanges }}</SubmitButton>
         </form>

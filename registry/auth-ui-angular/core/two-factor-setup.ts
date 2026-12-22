@@ -3,11 +3,22 @@
  * verify the first code to activate, and disable. A bespoke multi-step controller
  * over {@link createStore}.
  */
+import { hasPassword } from "./accounts";
+import { isBrowser } from "./browser-location";
 import type { ControllerContext } from "./config";
 import { assertOk, mapAuthError } from "./map-error";
 import { createStore } from "./store";
 import type { Controller, FieldState, FlowStatus } from "./types";
 import { required } from "./validators";
+
+/**
+ * Where the card belongs when no enrolment is under way.
+ *
+ * `ineligible` is an account without a password: enrolment asks for one, so
+ * the card says so rather than vanishing. A security setting that is simply
+ * absent reads as "this app doesn't support 2FA".
+ */
+type RestingStep = "enabled" | "loading" | "ineligible" | "start";
 
 interface TwoFactorSetupState {
     backupCodes: ReadonlyArray<string>;
@@ -15,8 +26,12 @@ interface TwoFactorSetupState {
     error?: string;
     password: FieldState;
     status: FlowStatus;
-    /** `start` collects the password; `verify` shows the QR/URI; `enabled` is done. */
-    step: "enabled" | "start" | "verify";
+
+    /**
+     * `loading` until the session says whether 2FA is already on; `start`
+     * collects the password; `verify` shows the setup key; `enabled` is done.
+     */
+    step: RestingStep | "verify";
     /** The `otpauth://` URI to render as a QR code (verify step). */
     totpUri?: string;
 }
@@ -30,24 +45,68 @@ interface TwoFactorSetupActions {
     verify: () => Promise<void>;
 }
 
+interface TwoFactorSetupOptions {
+    /** Read the session on creation (default true). Off, the card starts at `start`. */
+    autoLoad?: boolean;
+}
+
 type TwoFactorSetupController = Controller<TwoFactorSetupState, TwoFactorSetupActions>;
 
 const emptyField = (): FieldState => {
     return { touched: false, value: "" };
 };
 
-const initialState = (): TwoFactorSetupState => {
+const initialState = (step: RestingStep): TwoFactorSetupState => {
     return {
         backupCodes: [],
         code: emptyField(),
         password: emptyField(),
         status: "idle",
-        step: "start",
+        step,
     };
 };
 
-const createTwoFactorSetupController = (context: ControllerContext): TwoFactorSetupController => {
-    const store = createStore<TwoFactorSetupState>(initialState());
+const createTwoFactorSetupController = (context: ControllerContext, options: TwoFactorSetupOptions = {}): TwoFactorSetupController => {
+    let restingStep: RestingStep = options.autoLoad === false ? "start" : "loading";
+    const store = createStore<TwoFactorSetupState>(initialState(restingStep));
+
+    /**
+     * A read that failed says nothing about the account, so it is reported and
+     * otherwise ignored: the card then opens on `start`, and the server refuses
+     * what does not apply.
+     */
+    const read = async <T>(run: () => Promise<T>): Promise<T | undefined> => {
+        try {
+            return await run();
+        } catch (error) {
+            context.onError?.(error);
+
+            return undefined;
+        }
+    };
+
+    const load = async (): Promise<void> => {
+        const [enrolled, passwordless] = await Promise.all([
+            read(async () => assertOk(await context.authClient.getSession()).data?.user?.twoFactorEnabled === true),
+            read(async () => !hasPassword(assertOk(await context.authClient.listAccounts()).data ?? [])),
+        ]);
+
+        // `verify` or `disable` succeeded meanwhile, and knows better than a
+        // read that started before it.
+        if (restingStep !== "loading") {
+            return;
+        }
+
+        if (enrolled === true) {
+            restingStep = "enabled";
+        } else {
+            restingStep = passwordless === true ? "ineligible" : "start";
+        }
+
+        if (store.get().step === "loading") {
+            store.update({ password: emptyField(), step: restingStep });
+        }
+    };
 
     const fail = (error: unknown, fallback: string): void => {
         context.onError?.(error);
@@ -95,7 +154,8 @@ const createTwoFactorSetupController = (context: ControllerContext): TwoFactorSe
             // The code is spent and the TOTP secret has served its purpose once
             // verified — neither belongs in live state (or a bound DOM input)
             // afterwards. `backupCodes` stay: the user still has to save them.
-            store.update({ code: emptyField(), status: "success", step: "enabled", totpUri: undefined });
+            restingStep = "enabled";
+            store.update({ code: emptyField(), status: "success", step: restingStep, totpUri: undefined });
         } catch (error_) {
             fail(error_, context.localization.twoFactorFailed);
         }
@@ -115,18 +175,25 @@ const createTwoFactorSetupController = (context: ControllerContext): TwoFactorSe
 
         try {
             assertOk(await context.authClient.twoFactor.disable({ password: state.password.value }));
-            store.set(initialState());
+            restingStep = "start";
+            store.set(initialState(restingStep));
         } catch (error_) {
             fail(error_, context.localization.genericError);
         }
     };
+
+    // Off the browser there is no session to read: the server renders `loading`,
+    // which is also what the hydrating client paints first.
+    if (options.autoLoad !== false && isBrowser()) {
+        void load();
+    }
 
     return {
         actions: {
             disable,
             enable,
             reset: () => {
-                store.set(initialState());
+                store.set(initialState(restingStep));
             },
             setCode: (value: string) => {
                 store.update({ code: { ...store.get().code, value }, error: undefined, status: "idle" });
@@ -160,5 +227,5 @@ const totpSecret = (totpUri?: string): string | undefined => {
     return secret === null || secret === "" ? undefined : secret;
 };
 
-export type { TwoFactorSetupActions, TwoFactorSetupController, TwoFactorSetupState };
+export type { TwoFactorSetupActions, TwoFactorSetupController, TwoFactorSetupOptions, TwoFactorSetupState };
 export { createTwoFactorSetupController, totpSecret };

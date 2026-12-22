@@ -14,6 +14,7 @@ const DE_LOCALIZATION: Localization = {
     activeBadge: "Aktiv",
     adminBan: "Sperren",
     adminImpersonate: "Als Benutzer anmelden",
+    adminImpersonating: "Sie sind als {user} angemeldet.",
     adminSearch: "Benutzer nach E-Mail-Adresse suchen",
     adminStopImpersonating: "Zurück zum eigenen Konto",
     adminTitle: "Benutzer",

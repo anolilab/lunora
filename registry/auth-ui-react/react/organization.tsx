@@ -6,7 +6,7 @@ import { useId, useState } from "react";
 import { isFlowEnabled } from "../core/flow-gate";
 import { firstLabel, ROLE_OPTIONS, rowActionLabel, slugify } from "../core/labels";
 import { createMembersController } from "../core/members";
-import { createOrganizationsController } from "../core/organization-list";
+import { createOrganizationsController, organizationCreateBlock } from "../core/organization-list";
 import { createOrganizationSettingsController } from "../core/organization-settings";
 import { FormField } from "./form";
 import { onSubmit } from "./on-submit";
@@ -28,25 +28,17 @@ const OrganizationsCard = (): ReactElement | null => {
         return null;
     }
 
-    /*
-     * The server enforces both of these and answers with an error; the point of
-     * checking here is that a user should not fill in a form to be told no.
-     * `limit` and `allowUserToCreate` come from `uiConfig()` — better-auth has
-     * no endpoint that reports them, so without discovery a UI can only find
-     * out by being refused.
-     */
-    const atLimit = context.organization.limit !== undefined && state.items.length >= context.organization.limit;
-    const cannotCreate = atLimit || !context.organization.allowUserToCreate;
-    const createBlockedReason = atLimit ? t.organizationLimitReached : t.organizationCreateDisallowed;
+    const createBlock = organizationCreateBlock(context, state.items.length);
 
-    const create = (): void => {
-        if (name.trim() === "" || cannotCreate) {
+    const create = async (): Promise<void> => {
+        if (name.trim() === "") {
             return;
         }
 
-        void actions.create(name.trim(), slug.trim() === "" ? slugify(name) : slug.trim());
-        setName("");
-        setSlug("");
+        if (await actions.create(name.trim(), slug.trim() === "" ? slugify(name) : slug.trim())) {
+            setName("");
+            setSlug("");
+        }
     };
 
     const list = ((): ReactElement => {
@@ -87,6 +79,17 @@ const OrganizationsCard = (): ReactElement | null => {
                                             {t.switchOrganization}
                                         </button>
                                         <button
+                                            aria-label={rowActionLabel(t.leaveOrganization, firstLabel(organization.name, organization.slug))}
+                                            className="lunora-auth-link"
+                                            disabled={state.busy}
+                                            onClick={() => {
+                                                void actions.leave(id);
+                                            }}
+                                            type="button"
+                                        >
+                                            {t.leaveOrganization}
+                                        </button>
+                                        <button
                                             aria-label={rowActionLabel(t.remove, firstLabel(organization.name, organization.slug))}
                                             className="lunora-auth-link"
                                             disabled={state.busy}
@@ -111,24 +114,33 @@ const OrganizationsCard = (): ReactElement | null => {
         <AuthCard headingLevel={2} title={t.organizations}>
             <FormBanner error={state.error} />
             {list}
-            {cannotCreate ? <p className="lunora-auth-note">{createBlockedReason}</p> : null}
-            <form className="lunora-auth-form" noValidate onSubmit={onSubmit(create)}>
-                <Field field={{ touched: false, value: name }} label={t.organizationName} name="organizationName" onBlur={() => undefined} onChange={setName} />
-                {/* Optional UI: apps that don't put the slug in a URL treat it
+            {createBlock === undefined ? (
+                <form className="lunora-auth-form" noValidate onSubmit={onSubmit(create)}>
+                    <Field
+                        field={{ touched: false, value: name }}
+                        label={t.organizationName}
+                        name="organizationName"
+                        onBlur={() => undefined}
+                        onChange={setName}
+                    />
+                    {/* Optional UI: apps that don't put the slug in a URL treat it
                     as an implementation detail, and `create` derives one from
                     the name when the field is absent or blank. */}
-                {context.organization.showSlug ? (
-                    <Field
-                        field={{ touched: false, value: slug }}
-                        label={t.organizationSlug}
-                        name="organizationSlug"
-                        onBlur={() => undefined}
-                        onChange={setSlug}
-                        placeholder={slugify(name)}
-                    />
-                ) : null}
-                <SubmitButton pending={state.busy || cannotCreate}>{t.createOrganization}</SubmitButton>
-            </form>
+                    {context.organization.showSlug ? (
+                        <Field
+                            field={{ touched: false, value: slug }}
+                            label={t.organizationSlug}
+                            name="organizationSlug"
+                            onBlur={() => undefined}
+                            onChange={setSlug}
+                            placeholder={slugify(name)}
+                        />
+                    ) : null}
+                    <SubmitButton pending={state.busy}>{t.createOrganization}</SubmitButton>
+                </form>
+            ) : (
+                <p className="lunora-auth-note">{createBlock}</p>
+            )}
         </AuthCard>
     );
 };
@@ -289,7 +301,9 @@ const OrganizationSettingsCard = ({ organizationId }: OrganizationSettingsCardPr
                 <form className="lunora-auth-form" noValidate onSubmit={onSubmit(actions.submit)}>
                     <FormBanner error={state.formError} success={state.successMessage} />
                     <FormField actions={actions} field="name" label={t.organizationName} name="organizationName" state={state} />
-                    <FormField actions={actions} field="slug" label={t.organizationSlug} name="organizationSlug" state={state} />
+                    {context.organization.showSlug ? (
+                        <FormField actions={actions} field="slug" label={t.organizationSlug} name="organizationSlug" state={state} />
+                    ) : null}
                     <FormField actions={actions} field="logo" label={t.organizationLogo} name="organizationLogo" state={state} />
                     <SubmitButton pending={state.status === "submitting"}>{t.saveChanges}</SubmitButton>
                 </form>

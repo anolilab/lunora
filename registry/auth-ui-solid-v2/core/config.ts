@@ -15,6 +15,7 @@ import { derivePluginFlags, FLOW_NAMES } from "./flow-gate";
 import type { Localization } from "./localization";
 import { resolveLocalization } from "./localization";
 import type { PasswordPolicy } from "./password-policy";
+import { announceSessionChange } from "./session-change";
 import type { ThemeTokens } from "./theme";
 import { resolveThemeVariables } from "./theme";
 import type { AnyAuthClient, AuthClient } from "./types";
@@ -197,11 +198,6 @@ interface AuthUIConfig {
     /** Organization UI options. Server-derived sub-features are separate. */
     organization?: {
         /**
-         * Force the custom-roles cards on. Same reasoning as `teams` below.
-         */
-        roles?: boolean;
-
-        /**
          * Show the slug field when creating or editing an organization.
          * Defaults to true. Turn it off for apps that don't put the slug in a
          * URL — it is an implementation detail there, and the create form
@@ -281,7 +277,6 @@ interface ControllerContext {
         /** Max organizations per user, when the server sets one. */
         limit?: number;
         membershipLimit?: number;
-        roles: boolean;
         showSlug: boolean;
         teams: boolean;
     };
@@ -474,6 +469,8 @@ const resolveContext = (config: AuthUIConfig, discovered?: DiscoveredConfig): Co
             const resolved = notifyLunoraSessionChange();
             const { onSessionChange } = config;
 
+            announceSessionChange();
+
             if (onSessionChange !== undefined) {
                 Promise.race([resolved, delay(SESSION_RESOLVE_WAIT_MS)])
                     .then(() => {
@@ -489,7 +486,6 @@ const resolveContext = (config: AuthUIConfig, discovered?: DiscoveredConfig): Co
             invitationLimit: discovered?.organization?.invitationLimit,
             limit: discovered?.organization?.limit,
             membershipLimit: discovered?.organization?.membershipLimit,
-            roles: config.organization?.roles ?? discovered?.organization?.roles ?? false,
             showSlug: config.organization?.showSlug ?? true,
             teams: config.organization?.teams ?? discovered?.organization?.teams ?? false,
         },

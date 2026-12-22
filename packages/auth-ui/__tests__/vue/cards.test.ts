@@ -81,7 +81,7 @@ describe("vue TwoFactorSetupCard", () => {
 
         renderInProvider(TwoFactorSetupCard, fake);
 
-        await fireEvent.update(screen.getByLabelText("Password"), "hunter2hunter2");
+        await fireEvent.update(await screen.findByLabelText("Password"), "hunter2hunter2");
         await fireEvent.submit(screen.getByRole("button", { name: "Enable 2FA" }));
 
         await expect(screen.findByText("JBSWY3DPEHPK3PXP")).resolves.toBeDefined();
