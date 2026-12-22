@@ -2759,7 +2759,10 @@ func (c *Client) applyPoke(frame map[string]any) {
 			shape.order = nil
 		}
 
-		var removed map[string]struct{}
+		// Deleted slots are counted per key and dropped in one pass after the ops: removing each
+		// from the order slice as it goes would scan the slice per delete. A key set again after
+		// its delete is appended, so its stale slots always come before the live one.
+		var stale map[string]int
 
 		for index, operation := range operations {
 			key, _ := operation["key"].(string)
@@ -2769,13 +2772,11 @@ func (c *Client) applyPoke(frame map[string]any) {
 				if _, present := shape.rows[key]; present {
 					delete(shape.rows, key)
 
-					// Tombstoned and compacted once below: removing each key from the order slice
-					// would scan it per delete, quadratic for a poke that empties a view.
-					if removed == nil {
-						removed = map[string]struct{}{}
+					if stale == nil {
+						stale = map[string]int{}
 					}
 
-					removed[key] = struct{}{}
+					stale[key]++
 				}
 
 				continue
@@ -2789,20 +2790,13 @@ func (c *Client) applyPoke(frame map[string]any) {
 			}
 
 			if _, existing := shape.rows[key]; !existing {
-				// A key deleted earlier in this poke and set again belongs at the end, not at its
-				// old slot: drop the tombstoned slots before appending.
-				if _, deleted := removed[key]; deleted {
-					shape.order = dropKeys(shape.order, removed)
-					removed = nil
-				}
-
 				shape.order = append(shape.order, key)
 			}
 
 			shape.rows[key] = value
 		}
 
-		shape.order = dropKeys(shape.order, removed)
+		shape.order = dropStale(shape.order, stale)
 
 		if checkpoint, ok := frame["checkpoint"]; ok {
 			shape.checkpoint = checkpoint
@@ -2875,18 +2869,23 @@ func decodePokeRows(operations []map[string]any) (map[int]any, error) {
 	return decoded, nil
 }
 
-// dropKeys removes every key in drop from keys in one pass, keeping the order of the rest.
-func dropKeys(keys []string, drop map[string]struct{}) []string {
-	if len(drop) == 0 {
+// dropStale drops the first stale[key] slots of each key from keys in one pass, keeping the order of
+// the rest.
+func dropStale(keys []string, stale map[string]int) []string {
+	if len(stale) == 0 {
 		return keys
 	}
 
 	kept := keys[:0]
 
 	for _, key := range keys {
-		if _, gone := drop[key]; !gone {
-			kept = append(kept, key)
+		if count := stale[key]; count > 0 {
+			stale[key] = count - 1
+
+			continue
 		}
+
+		kept = append(kept, key)
 	}
 
 	return kept
