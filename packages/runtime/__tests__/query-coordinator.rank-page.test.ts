@@ -637,6 +637,50 @@ describe("orchestrateRankPage — failures and request forwarding", () => {
         expect([...collected].toSorted((a, b) => a.localeCompare(b))).toEqual(["a1", "a3", "b2", "b4"]);
     });
 
+    it("ends paging when a shard already paged from leaves the registry", async () => {
+        expect.assertions(3);
+
+        const live = { scores: ["a", "b"] };
+        const namespace = createRankPageNamespace({ a: [row("", [10], "a1"), row("", [30], "a3")], b: [row("", [20], "b2")] }, ["asc"]);
+        const coordinator = createQueryCoordinator({ registry: createStaticShardRegistry(live) });
+        const page1 = await coordinator.orchestrateRankPage(namespace, { index: "lb", table: "scores", take: 2 });
+
+        live.scores = ["a"];
+
+        const page2 = await coordinator.orchestrateRankPage(namespace, { cursor: page1.continueCursor, index: "lb", table: "scores", take: 2 });
+
+        expect(ids(page1)).toEqual(["a1", "b2"]);
+        expect(ids(page2)).toEqual(["a3"]);
+        expect(page2.continueCursor).toBeNull();
+    });
+
+    it("resumes a shard that was missing from the registry for one page, without repeating its rows", async () => {
+        expect.assertions(2);
+
+        const live = { scores: ["a", "b"] };
+        const namespace = createRankPageNamespace(
+            { a: [row("", [10], "a1"), row("", [30], "a3"), row("", [40], "a4"), row("", [50], "a5")], b: [row("", [20], "b2"), row("", [60], "b6")] },
+            ["asc"],
+        );
+        const coordinator = createQueryCoordinator({ registry: createStaticShardRegistry(live) });
+        const page1 = await coordinator.orchestrateRankPage(namespace, { index: "lb", table: "scores", take: 2 });
+
+        live.scores = ["a"];
+
+        const page2 = await coordinator.orchestrateRankPage(namespace, { cursor: page1.continueCursor, index: "lb", table: "scores", take: 2 });
+
+        live.scores = ["a", "b"];
+
+        const page3 = await coordinator.orchestrateRankPage(namespace, { cursor: page2.continueCursor, index: "lb", table: "scores", take: 2 });
+
+        expect([page1, page2, page3].map((page) => ids(page))).toEqual([
+            ["a1", "b2"],
+            ["a3", "a4"],
+            ["a5", "b6"],
+        ]);
+        expect(page3.continueCursor).toBeNull();
+    });
+
     it("merges by the shard-echoed directions, not a conflicting request hint", async () => {
         // M2: the shards order by the named index's declared directions and echo
         // them back; the coordinator trusts those over a caller-supplied

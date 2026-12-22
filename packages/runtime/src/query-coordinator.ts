@@ -1026,6 +1026,9 @@ const pickSmallestHead = (slices: ShardSlice[], directions: ReadonlyArray<RankPa
  * (still in `lastConsumedKey`, absent from `slices`). Dropping a failed shard's
  * key would make it restart from row 0 when it recovers on a later page and
  * re-emit rows already delivered on earlier pages → duplicates across the result.
+ * The key of a shard that left the registry is carried for the same reason (another
+ * isolate's cached key list may still name it), but it does not hold the cursor open:
+ * nothing will ask that shard again, so waiting for it would never end.
  * @returns the encoded cursor string, or `null` when all shards are drained.
  */
 const buildNextRankPageCursor = (
@@ -1034,35 +1037,14 @@ const buildNextRankPageCursor = (
     failedShardKeys: ReadonlyArray<string>,
     health: Pick<RankPageCursorState, "dropped" | "failures"> = {},
 ): null | string => {
-    let anyRemaining = failedShardKeys.length > 0;
-    const sliceKeys = new Set<string>();
-
-    for (const slice of slices) {
-        sliceKeys.add(slice.shardKey);
-
-        if (slice.head < slice.rows.length || slice.hasMore) {
-            anyRemaining = true;
-        }
-    }
-
-    // Carry forward every resume key (ok shards + failed prior-paged shards).
-    const perShard: Record<string, RankPageKey> = { ...lastConsumedKey };
-
-    // A prior-paged shard absent from this page's slices failed/timed out, so the
-    // pagination is unresolved even if every ok shard drained — keep paging so it
-    // can be retried (its carried-forward key makes the retry resume, not restart).
-    for (const shardKey of Object.keys(lastConsumedKey)) {
-        if (!sliceKeys.has(shardKey)) {
-            anyRemaining = true;
-        }
-    }
+    const anyRemaining = failedShardKeys.length > 0 || slices.some((slice) => slice.head < slice.rows.length || slice.hasMore);
 
     if (!anyRemaining) {
         // eslint-disable-next-line unicorn/no-null -- RankPageFanOutResult.continueCursor is `null | string`; null is the documented "no further page" cursor on the wire
         return null;
     }
 
-    return encodeRankPageCursor({ ...health, perShard });
+    return encodeRankPageCursor({ ...health, perShard: lastConsumedKey });
 };
 
 /**
