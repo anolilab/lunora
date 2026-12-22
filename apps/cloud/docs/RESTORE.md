@@ -371,7 +371,9 @@ curl -X POST "<worker-url>/_lunora/admin/import/commit" \
 Check each staging answer's `errors` and `failed`; if any is non-empty, abort
 (`/_lunora/admin/import/abort` with the same body) instead of committing. A
 snapshot that fits one request can skip the session: `?mode=replace` without
-`stage` stages and commits in that one call. `?tables=a,b` narrows a replace to
+`stage` stages and commits in that one call. If that commit stops part-way, the
+answer is a 502 with `"status":"partial"` and a `session`: send that session to
+`/import/commit` until it answers 200. `?tables=a,b` narrows a replace to
 those tables; without it every table in the schema is replaced.
 
 If the control-plane D1 is gone, the snapshots are still in R2:
