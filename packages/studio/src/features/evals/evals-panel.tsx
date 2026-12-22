@@ -51,7 +51,7 @@ const EvalCardView = ({ card, onOpenTrace }: EvalCardViewProps): ReactElement =>
                     <Sparkline
                         ariaLabel={t("Score trend for {name}", { name: card.name })}
                         className="h-10 w-full"
-                        series={card.points.map((point) => point.last)}
+                        series={card.points.map((point) => point.sum / point.count)}
                         testId="ev-trend"
                     />
                 ) : (

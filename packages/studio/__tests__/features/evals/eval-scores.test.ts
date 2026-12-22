@@ -89,4 +89,45 @@ describe("eval score extraction", () => {
 
         expect(liveOnly).toMatchObject({ latest: 0.5, max: 0.5, mean: 0.5, min: 0.5, points: [] });
     });
+
+    it("folds the per-label series of one eval into a single summary", () => {
+        expect.assertions(3);
+
+        const series = (label: string, points: MetricHistoryResult["series"][number]["points"]): MetricHistoryResult["series"][number] => {
+            return { attributes: { label }, functionPath: "chat:answer", kind: "gauge", name: "gen_ai.evaluation.tone.score", points };
+        };
+        const trends = extractEvalTrends({
+            series: [
+                series("pass", [
+                    { bucketMs: 0, count: 2, last: 1, max: 1, min: 1, sum: 2 },
+                    { bucketMs: 60_000, count: 3, last: 1, max: 1, min: 1, sum: 3 },
+                ]),
+                series("fail", [{ bucketMs: 60_000, count: 5, last: 0, max: 0, min: 0, sum: 0 }]),
+            ],
+        });
+        const [card] = buildEvalCards([], trends);
+
+        expect(card).toMatchObject({ max: 1, mean: 0.5, min: 0, name: "tone" });
+        expect(card?.points.map((point) => [point.bucketMs, point.count, point.sum])).toStrictEqual([
+            [0, 2, 2],
+            [60_000, 8, 3],
+        ]);
+        // Both labels scored in the newest bucket, and a bucket does not say which came last.
+        expect(card?.latest).toBeUndefined();
+    });
+
+    it("takes the latest score from the live runs when labels share the newest bucket", () => {
+        expect.assertions(1);
+
+        const runs = extractEvalRuns([trace({ spans: [span({ "gen_ai.evaluation.tone.score": 0 })], startTs: 60_500 })]);
+        const point = { bucketMs: 60_000, count: 1 };
+        const trends = extractEvalTrends({
+            series: [
+                { functionPath: "f", kind: "gauge", name: "gen_ai.evaluation.tone.score", points: [{ ...point, last: 1, max: 1, min: 1, sum: 1 }] },
+                { functionPath: "f", kind: "gauge", name: "gen_ai.evaluation.tone.score", points: [{ ...point, last: 0, max: 0, min: 0, sum: 0 }] },
+            ],
+        });
+
+        expect(buildEvalCards(runs, trends)[0]?.latest).toBe(0);
+    });
 });
