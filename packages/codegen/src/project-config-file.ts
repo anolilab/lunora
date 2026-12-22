@@ -52,7 +52,7 @@ import { Node as TsNode, Project, VariableDeclarationKind } from "ts-morph";
 import type { SecurityHeadersOptions } from "../../../shared/security-headers";
 import { parseSecurityHeaders } from "../../../shared/security-headers";
 import type { AcceptedFinding } from "./advisor-accept";
-import { propertyKeyName } from "./discover/property-name";
+import { propertyKeyName, staticPropertyName } from "./discover/property-name";
 import namedOnlyExportsProblem from "./project-config-exports";
 import { findCodegenConfigFile, findProjectConfigFile } from "./project-config-path";
 import type { FieldShape } from "./project-config-shape";
@@ -996,6 +996,16 @@ const readConfigObject = (object: ObjectLiteralExpression, sourceFile: SourceFil
         }
 
         return shadowed;
+    }
+
+    // A computed key this reader cannot resolve (`[appKey]: "billing-api"`) could be any setting. Those that decide who may call
+    // whom are given up on, so a service reads as unreadable instead of as unsigned, and an `incomingCalls` is not dropped.
+    const hasUnresolvedKey = object
+        .getProperties()
+        .some((property) => !TsNode.isSpreadAssignment(property) && staticPropertyName(property.getNameNode()) === undefined);
+
+    if (hasUnresolvedKey) {
+        return Object.fromEntries(["incomingCalls", "serviceApp", "services"].flatMap((key) => Object.entries(SECTIONS.get(key)?.unreadable ?? {})));
     }
 
     let literals: ProjectConfigLiterals = {};
