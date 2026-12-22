@@ -5,12 +5,13 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { ApiOperation } from "../../../../src/features/api/openapi/openapi-model";
 import { OperationRunProvider, useOperationRun } from "../../../../src/features/api/openapi/run-context";
+import type RestDispatch from "../../../../src/lib/rest-dispatch";
 import { createMockClient } from "../../../mock-client";
 
 vi.mock(import("../../../../src/lib/rest-dispatch"), () => {
     return {
-        default: vi.fn<(...args: unknown[]) => Promise<unknown>>(async () => {
-            return { ok: true };
+        default: vi.fn<(...args: unknown[]) => ReturnType<typeof RestDispatch>>(async () => {
+            return { body: { ok: true }, ok: true, status: 200 };
         }),
     };
 });
@@ -24,6 +25,7 @@ const REST_OPERATION: ApiOperation = {
     key: "/api/health",
     method: "GET",
     operationId: "health",
+    parameters: [],
     responses: [],
     summary: "health",
     tags: ["ops"],
@@ -66,9 +68,9 @@ describe("operationRunProvider", () => {
         fireEvent.click(screen.getByRole("button", { name: "send" }));
 
         await expect(screen.findByText("status: success")).resolves.toBeDefined();
-        // The operation, its parsed args, the worker origin, and the admin bearer
+        // The route, its parsed args, the worker origin, and the admin bearer
         // — the console must forward all four, or the request goes to the studio's
         // own server unauthenticated and the SPA fallback answers it with HTML.
-        expect(restDispatch).toHaveBeenCalledWith(REST_OPERATION, {}, "http://127.0.0.1:8787", "mock-admin-token");
+        expect(restDispatch).toHaveBeenCalledWith({ httpPath: "/api/health", method: "GET" }, {}, "http://127.0.0.1:8787", "mock-admin-token");
     });
 });

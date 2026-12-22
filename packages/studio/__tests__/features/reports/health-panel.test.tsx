@@ -239,6 +239,142 @@ describe("healthPanel SLO view", () => {
     });
 });
 
+describe("healthPanel verdict", () => {
+    const HEALTHY_REPLIES: Record<string, unknown> = {
+        [ADMIN_FUNCTIONS.getAuthMetrics]: { ...AUTH, failureRate: 0, failures: 0 },
+        [ADMIN_FUNCTIONS.getFunctionStats]: { functions: [] },
+        [ADMIN_FUNCTIONS.getLogs]: { entries: [] },
+        [ADMIN_FUNCTIONS.getMetrics]: { ...METRICS, errors: 0 },
+        [ADMIN_FUNCTIONS.migrationStatus]: { migrations: MIGRATIONS },
+    };
+
+    /** Every signal healthy, except what `refuse` turns away. */
+    const verdictClient = (
+        refuse: (reference: string, shard: string) => boolean = () => false,
+        schedulerStatus: () => Promise<unknown> = async () => {
+            return { backlog: 0, inFlight: 0, pools: [] };
+        },
+    ): MockClientHooks => {
+        const mock = withConnection(
+            createMockClient({
+                query: (reference, _args, options): unknown => {
+                    if (refuse(reference, (options as undefined | { shardKey?: string })?.shardKey ?? "")) {
+                        throw new Error("ADMIN_FORBIDDEN");
+                    }
+
+                    return HEALTHY_REPLIES[reference];
+                },
+            }),
+        );
+
+        Object.assign(mock.asClient, { schedulerStatus });
+
+        return mock;
+    };
+
+    const status = (): null | string => screen.getByTestId("hl-status").textContent;
+
+    it("reports healthy when every signal was read, with or without a scheduler", async () => {
+        expect.assertions(1);
+
+        const notConfigured = Object.assign(new Error("scheduled endpoints require a schedulerDO"), { code: "SCHEDULER_NOT_CONFIGURED" });
+
+        render(
+            renderPanel(
+                verdictClient(undefined, async () => {
+                    throw notConfigured;
+                }),
+            ),
+        );
+
+        await expect(screen.findByText("All systems healthy")).resolves.toBeDefined();
+    });
+
+    it("does not call the app healthy when nothing could be read", async () => {
+        expect.assertions(3);
+
+        render(
+            renderPanel(
+                verdictClient(
+                    () => true,
+                    async () => {
+                        throw new Error("ADMIN_FORBIDDEN");
+                    },
+                ),
+            ),
+        );
+
+        await screen.findByTestId("hl-metrics-error");
+
+        expect(status()).toBe("Status unknown");
+        expect(screen.getByTestId("hl-requests").textContent).toBe("—");
+        expect(screen.getByTestId("hl-slo-migrations").textContent).toBe("—");
+    });
+
+    it("does not call the app healthy before the first read lands", () => {
+        expect.assertions(2);
+
+        render(renderPanel(verdictClient()));
+
+        expect(status()).toBe("Status unknown");
+        expect(screen.getByTestId("hl-slo-migrations").textContent).toBe("—");
+    });
+
+    it.each([
+        ["auth metrics", ADMIN_FUNCTIONS.getAuthMetrics],
+        ["migrations", ADMIN_FUNCTIONS.migrationStatus],
+    ])("does not call the app healthy when only %s could not be read", async (_label, refused) => {
+        expect.assertions(1);
+
+        render(renderPanel(verdictClient((reference) => reference === refused)));
+
+        await waitFor(() => {
+            if (screen.getByTestId("hl-requests").textContent !== "200") {
+                throw new Error("not loaded");
+            }
+        });
+
+        expect(status()).toBe("Status unknown");
+    });
+
+    it("does not call the app healthy when the scheduler read failed", async () => {
+        expect.assertions(1);
+
+        render(
+            renderPanel(
+                verdictClient(undefined, async () => {
+                    throw new Error("scheduler unreachable");
+                }),
+            ),
+        );
+
+        await waitFor(() => {
+            if (screen.getByTestId("hl-requests").textContent !== "200") {
+                throw new Error("not loaded");
+            }
+        });
+
+        expect(status()).toBe("Status unknown");
+    });
+
+    it("counts the shards that returned no metrics", async () => {
+        expect.assertions(2);
+
+        const mock = verdictClient((reference, shard) => reference === ADMIN_FUNCTIONS.getMetrics && shard === "room-down");
+
+        render(
+            <LunoraProvider client={mock.asClient}>
+                <HealthPanel initialShardKey="room-down" />
+            </LunoraProvider>,
+        );
+
+        const notice = await screen.findByTestId("hl-shards-failed");
+
+        expect(notice.textContent).toContain("1");
+        expect(status()).toBe("Status unknown");
+    });
+});
+
 describe("healthPanel", () => {
     it("counts error-level entries and lists the recent ones", async () => {
         expect.assertions(2);

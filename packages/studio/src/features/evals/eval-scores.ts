@@ -33,10 +33,13 @@ export interface EvalRun {
     traceId: string;
 }
 
+/** One minute of an eval's scores. `last` is absent when several labels scored in that minute: a bucket does not say which came last. */
+export type EvalPoint = Omit<MetricHistoryPoint, "last"> & { last?: number };
+
 /** One eval's durable trend: its per-minute buckets, oldest first. */
 export interface EvalTrend {
     name: string;
-    points: MetricHistoryPoint[];
+    points: EvalPoint[];
 }
 
 /** Everything the panel shows for one eval, live and durable halves joined by name. */
@@ -48,7 +51,7 @@ export interface EvalCard {
     min?: number;
     name: string;
     /** Buckets for the sparkline; empty when only live scores exist. */
-    points: MetricHistoryPoint[];
+    points: EvalPoint[];
     /** Recent individual runs, newest first — each links to its trace. */
     runs: EvalRun[];
 }
@@ -85,19 +88,47 @@ export const extractEvalRuns = (traces: ReadonlyArray<TraceSummary>): EvalRun[] 
     return runs.toSorted((a, b) => b.startTs - a.startTs);
 };
 
-/** Extract the durable trend for every eval that has one. */
+/**
+ * Extract the durable trend for every eval that has one. The verdict label is a
+ * metric attribute, so each label is a series of its own; they fold into one
+ * trend per eval, bucket by bucket.
+ */
 export const extractEvalTrends = (history: MetricHistoryResult | undefined): EvalTrend[] => {
-    const trends: EvalTrend[] = [];
+    const bucketsByName = new Map<string, Map<number, EvalPoint>>();
 
     for (const series of history?.series ?? []) {
         const matched = SCORE_KEY.exec(series.name);
 
-        if (matched) {
-            trends.push({ name: matched[1] as string, points: series.points });
+        if (!matched) {
+            continue;
+        }
+
+        const name = matched[1] as string;
+        const buckets = bucketsByName.get(name) ?? new Map<number, EvalPoint>();
+
+        bucketsByName.set(name, buckets);
+
+        for (const point of series.points) {
+            const existing = buckets.get(point.bucketMs);
+
+            buckets.set(
+                point.bucketMs,
+                existing === undefined
+                    ? point
+                    : {
+                          bucketMs: point.bucketMs,
+                          count: existing.count + point.count,
+                          max: Math.max(existing.max, point.max),
+                          min: Math.min(existing.min, point.min),
+                          sum: existing.sum + point.sum,
+                      },
+            );
         }
     }
 
-    return trends;
+    return [...bucketsByName].map(([name, buckets]) => {
+        return { name, points: [...buckets.values()].toSorted((a, b) => a.bucketMs - b.bucketMs) };
+    });
 };
 
 /**

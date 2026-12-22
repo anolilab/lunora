@@ -87,6 +87,14 @@ const resolveTarget = (httpPath: string, origin: string): string => {
     return resolved.toString();
 };
 
+/** An HTTP reply, whatever its status: a refused request is still an answer to show. */
+interface RestReply {
+    /** The parsed JSON body, or the raw text when it is not JSON. */
+    readonly body: unknown;
+    readonly ok: boolean;
+    readonly status: number;
+}
+
 /**
  * Dispatch a plain REST route (an `httpRouter()` operation, no `functionPath`)
  * to the worker origin with the admin bearer, and parse the response body.
@@ -102,7 +110,7 @@ const resolveTarget = (httpPath: string, origin: string): string => {
  * `operation` is typed structurally (rather than as the API feature's
  * `ApiOperation`) so this stays a `lib` module with no dependency on a feature.
  */
-const restDispatch = async (operation: { httpPath: string; method: string }, args: unknown, origin: string, adminToken: null | string): Promise<unknown> => {
+const restDispatch = async (operation: { httpPath: string; method: string }, args: unknown, origin: string, adminToken: null | string): Promise<RestReply> => {
     const hasBody = operation.method !== "GET" && operation.method !== "HEAD";
     const url = resolveTarget(operation.httpPath, origin);
 
@@ -118,12 +126,15 @@ const restDispatch = async (operation: { httpPath: string; method: string }, arg
     // Read the body once, then parse — a Response stream can't be read twice,
     // so `.json().catch(() => .text())` would throw on a non-JSON body.
     const text = await fetchResponse.text();
+    let body: unknown = text;
 
     try {
-        return JSON.parse(text) as unknown;
+        body = JSON.parse(text) as unknown;
     } catch {
-        return text;
+        // Not JSON: the text is the body.
     }
+
+    return { body, ok: fetchResponse.ok, status: fetchResponse.status };
 };
 
 export default restDispatch;

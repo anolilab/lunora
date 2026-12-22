@@ -9,7 +9,7 @@ import { useClientQuery } from "../../hooks/use-admin-query";
 import { useAutoRefresh } from "../../hooks/use-auto-refresh";
 import useStudioClient from "../../hooks/use-studio-client";
 import { useT } from "../../i18n/i18n-context";
-import { fireAndForget, formatTimestamp } from "../../lib/internal";
+import { errorMessage, fireAndForget, formatTimestamp } from "../../lib/internal";
 import { AuthPager } from "./auth-pager";
 
 /** Sessions per page of the global browser. */
@@ -31,7 +31,8 @@ const AuthSessionsPanel = (): ReactElement => {
     // over `client.listAuthSessions`.
     const [offset, setOffset] = useState<number>(0);
     const sessionsQuery = useClientQuery(["lunora-auth-sessions", SESSION_LIMIT, offset], () => client.listAuthSessions({ limit: SESSION_LIMIT, offset }));
-    const { error } = sessionsQuery;
+    const [revokeError, setRevokeError] = useState<string | undefined>(undefined);
+    const error = sessionsQuery.error ?? revokeError;
     const sessions = sessionsQuery.data?.rows ?? null;
 
     // No subscription channel, so poll to catch new sessions / revokes without a
@@ -42,15 +43,21 @@ const AuthSessionsPanel = (): ReactElement => {
     const onRevoke = (sessionId: string): void => {
         fireAndForget(
             (async (): Promise<void> => {
-                await client.revokeAuthSession({ sessionId });
-                sessionsQuery.refetch();
+                setRevokeError(undefined);
+
+                try {
+                    await client.revokeAuthSession({ sessionId });
+                    sessionsQuery.refetch();
+                } catch (error_) {
+                    setRevokeError(errorMessage(error_));
+                }
             })(),
         );
     };
 
     return (
         <div className="flex flex-col gap-4" data-testid="auth-sessions">
-            {error !== null && (
+            {error !== undefined && (
                 <p className="text-sm text-destructive" data-testid="auth-sessions-error" role="alert">
                     {error}
                 </p>

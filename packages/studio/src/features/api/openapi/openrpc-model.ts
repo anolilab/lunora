@@ -52,6 +52,7 @@ const toOperation = (method: OpenRpcMethod): ApiOperation => {
         kind: method["x-lunora-function-kind"],
         method: "POST",
         operationId: method.name,
+        parameters: [],
         requestSchema: argsSchema,
         responses: [{ description: method.result?.name, schema: method.result?.schema, status: "200" }],
         summary: method.summary ?? method.name,

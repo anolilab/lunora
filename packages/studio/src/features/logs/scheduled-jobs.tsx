@@ -81,7 +81,7 @@ export const ScheduledJobs = ({ cancelJob, loadJobs }: ScheduledJobsProps = {}):
     // The live WebSocket push (left exactly as-is) writes here; it takes
     // precedence over the one-shot read once the first push lands.
     const [liveJobs, setLiveJobs] = useState<ScheduleRecord[] | undefined>(undefined);
-    const [liveError, setLiveError] = useState<string | undefined>(undefined);
+    const [actionError, setActionError] = useState<string | undefined>(undefined);
 
     useEffect(() => {
         if (!livePush) {
@@ -89,7 +89,6 @@ export const ScheduledJobs = ({ cancelJob, loadJobs }: ScheduledJobsProps = {}):
         }
 
         return client.subscribeScheduledJobs((records) => {
-            setLiveError(undefined);
             setLiveJobs(sortByDue(records));
         });
     }, [livePush, client]);
@@ -104,17 +103,21 @@ export const ScheduledJobs = ({ cancelJob, loadJobs }: ScheduledJobsProps = {}):
 
     // The live push wins once it lands; otherwise the polled one-shot read.
     const jobs = liveJobs ?? jobsQuery.data;
-    const error = liveError ?? jobsQuery.error;
+    const error = actionError ?? jobsQuery.error;
 
     const cancel = async (id: string): Promise<void> => {
         if (cancelImpl === undefined) {
             return;
         }
 
-        setLiveError(undefined);
+        setActionError(undefined);
 
         try {
-            await cancelImpl(id);
+            const { cancelled } = await cancelImpl(id);
+
+            if (!cancelled) {
+                setActionError(t("That job was not cancelled: it is no longer in the queue."));
+            }
 
             // When the live WS subscription is active, the server pushes the
             // updated list on cancel — so skip the redundant HTTP refetch.
@@ -122,7 +125,7 @@ export const ScheduledJobs = ({ cancelJob, loadJobs }: ScheduledJobsProps = {}):
                 jobsQuery.refetch();
             }
         } catch (error_) {
-            setLiveError(errorMessage(error_));
+            setActionError(errorMessage(error_));
         }
     };
 

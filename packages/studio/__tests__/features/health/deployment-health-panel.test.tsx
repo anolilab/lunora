@@ -1,7 +1,8 @@
 import { LunoraProvider } from "@lunora/react";
-import { render, screen } from "@testing-library/react";
+import { QueryClient } from "@tanstack/react-query";
+import { act, render, screen } from "@testing-library/react";
 import type { ReactElement } from "react";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { DeploymentHealthProbe, ProbeSnapshot } from "../../../src/features/health/deployment-health-panel";
 import { DeploymentHealthPanel } from "../../../src/features/health/deployment-health-panel";
@@ -174,5 +175,67 @@ describe("deploymentHealthPanel", () => {
         const status = await screen.findByTestId("dh-status");
 
         expect(status.textContent).toBe("Healthy");
+    });
+
+    describe("refreshing", () => {
+        const snapshot = (status: "healthy" | "unhealthy"): ProbeSnapshot => {
+            return {
+                body: { appName: "chat", appVersion: "1.2.3", checks: [], status, timestamp: "2026-07-22T10:00:00.000Z" },
+                ok: status === "healthy",
+                status: status === "healthy" ? 200 : 503,
+            };
+        };
+
+        /** The defaults `StudioApp` gives its QueryClient. */
+        const studioQueryClient = (): QueryClient =>
+            new QueryClient({ defaultOptions: { queries: { gcTime: 5 * 60_000, retry: 0, staleTime: Number.POSITIVE_INFINITY } } });
+
+        afterEach(() => {
+            vi.useRealTimers();
+        });
+
+        it("probes again when the page is reopened", async () => {
+            expect.assertions(1);
+
+            const mock = clientWithToken();
+            const queryClient = studioQueryClient();
+            const page = (probe: DeploymentHealthProbe): ReactElement => (
+                <LunoraProvider client={mock.asClient} queryClient={queryClient}>
+                    <DeploymentHealthPanel probe={probe} />
+                </LunoraProvider>
+            );
+            const { unmount } = render(page(probeWith(snapshot("healthy"), snapshot("healthy"))));
+
+            await screen.findByText("Ready");
+            unmount();
+
+            render(page(probeWith(snapshot("unhealthy"), snapshot("unhealthy"))));
+
+            await expect(screen.findByText("Not ready")).resolves.toBeDefined();
+        });
+
+        it("notices an outage while the page stays open", async () => {
+            expect.assertions(2);
+
+            vi.useFakeTimers();
+
+            let current = snapshot("healthy");
+
+            render(
+                <LunoraProvider client={clientWithToken().asClient} queryClient={studioQueryClient()}>
+                    <DeploymentHealthPanel probe={async () => current} />
+                </LunoraProvider>,
+            );
+
+            await act(async () => vi.advanceTimersByTimeAsync(0));
+
+            expect(screen.getByTestId("dh-status").textContent).toBe("Healthy");
+
+            current = snapshot("unhealthy");
+
+            await act(async () => vi.advanceTimersByTimeAsync(60_000));
+
+            expect(screen.getByTestId("dh-status").textContent).toBe("Unhealthy");
+        });
     });
 });

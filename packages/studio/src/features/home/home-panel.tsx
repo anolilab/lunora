@@ -49,6 +49,9 @@ const cacheFooterText = (t: TFunction, cache: CacheStats | null | undefined): st
     return samples === 0 ? t("no cache traffic yet") : `${Math.round((cache.hits / samples) * 100).toString()}% ${t("cache hit")}`;
 };
 
+/** A count, or an em dash when the read has not landed (or answered without it), never a misleading zero. */
+const formatCount = (count: number | undefined): string => (count === undefined ? "—" : count.toLocaleString());
+
 /** Format a millisecond duration compactly (`24ms`, `1.2s`). */
 const formatMs = (ms: number): string => {
     if (ms < 1000) {
@@ -232,9 +235,9 @@ const AdvisorCard = ({ count, onView, testId, title }: AdvisorCardProps): ReactE
 };
 
 /** A leaderboard of the busiest functions (calls / avg latency / errors). */
-const TopFunctionsCard = ({ functions }: { readonly functions: ReadonlyArray<FunctionCallStat> }): ReactElement => {
+const TopFunctionsCard = ({ functions }: { readonly functions: null | ReadonlyArray<FunctionCallStat> }): ReactElement => {
     const t = useT();
-    const top = [...functions].toSorted((a, b) => b.calls - a.calls).slice(0, 5);
+    const top = [...(functions ?? [])].toSorted((a, b) => b.calls - a.calls).slice(0, 5);
 
     return (
         <Card className="gap-0 py-0" data-testid="home-top-functions">
@@ -242,7 +245,7 @@ const TopFunctionsCard = ({ functions }: { readonly functions: ReadonlyArray<Fun
                 <span className="font-mono text-[11px] tracking-wide text-muted-foreground uppercase">{t("Top functions")}</span>
             </div>
             {top.length === 0 ? (
-                <p className="px-4 py-8 text-center text-xs text-muted-foreground">{t("No functions called yet.")}</p>
+                <p className="px-4 py-8 text-center text-xs text-muted-foreground">{functions === null ? t("No data yet") : t("No functions called yet.")}</p>
             ) : (
                 <div className="divide-y divide-border">
                     <div className="grid grid-cols-[1fr_auto_auto_auto] gap-4 px-4 py-1.5 font-mono text-[10px] tracking-wide text-muted-foreground uppercase">
@@ -278,11 +281,11 @@ const LiveConnectionsCard = ({ subs }: { readonly subs: SubscriptionsResult | nu
             <CardContent className="flex flex-col gap-2.5 py-4">
                 <span className="font-mono text-[11px] tracking-wide text-muted-foreground uppercase">{t("Live connections")}</span>
                 <span className="flex items-baseline gap-1.5">
-                    <span className="text-2xl font-semibold tabular-nums text-foreground">{(subs?.totalConnections ?? 0).toLocaleString()}</span>
+                    <span className="text-2xl font-semibold tabular-nums text-foreground">{formatCount(subs?.totalConnections)}</span>
                     <span className="text-xs text-muted-foreground">{t("sockets")}</span>
                 </span>
                 <span className="text-[11px] text-muted-foreground">
-                    {(subs?.totalSubscriptions ?? 0).toLocaleString()} {t("active subscriptions")}
+                    {formatCount(subs?.totalSubscriptions)} {t("active subscriptions")}
                 </span>
             </CardContent>
         </Card>
@@ -290,7 +293,7 @@ const LiveConnectionsCard = ({ subs }: { readonly subs: SubscriptionsResult | nu
 };
 
 /** The latest durable admin operations (newest first). */
-const RecentActivityCard = ({ entries }: { readonly entries: ReadonlyArray<AuditEntry> }): ReactElement => {
+const RecentActivityCard = ({ entries }: { readonly entries: null | ReadonlyArray<AuditEntry> }): ReactElement => {
     const t = useT();
     // react-doctor-disable-next-line react-hooks-js/purity -- relative timestamps have to read the wall clock; the value is display-only and is meant to advance on every render
     const now = Date.now();
@@ -300,8 +303,8 @@ const RecentActivityCard = ({ entries }: { readonly entries: ReadonlyArray<Audit
             <div className="border-b border-border px-4 py-3">
                 <span className="font-mono text-[11px] tracking-wide text-muted-foreground uppercase">{t("Recent activity")}</span>
             </div>
-            {entries.length === 0 ? (
-                <p className="px-4 py-8 text-center text-xs text-muted-foreground">{t("No recent activity.")}</p>
+            {entries === null || entries.length === 0 ? (
+                <p className="px-4 py-8 text-center text-xs text-muted-foreground">{entries === null ? t("No data yet") : t("No recent activity.")}</p>
             ) : (
                 <ul className="divide-y divide-border">
                     {entries.slice(0, 5).map((entry) => (
@@ -365,9 +368,9 @@ export const HomePanel = ({ initialShardKey }: HomePanelProps): ReactElement => 
     const auditLogQuery = useAdminQuery<{ entries: AuditEntry[] }>(ADMIN_FUNCTIONS.getAuditLog, {}, { shardKey: shard });
 
     const metrics = metricsQuery.data ?? null;
-    const functions = Array.isArray(statsQuery.data?.functions) ? statsQuery.data.functions : [];
+    const functions = Array.isArray(statsQuery.data?.functions) ? statsQuery.data.functions : null;
     const subscriptions = subscriptionsQuery.data ?? null;
-    const activity = Array.isArray(auditLogQuery.data?.entries) ? auditLogQuery.data.entries : [];
+    const activity = Array.isArray(auditLogQuery.data?.entries) ? auditLogQuery.data.entries : null;
 
     // `null` for an unresolved or failed read (renders a muted placeholder rather
     // than a misleading zero); a number once the read resolves. `deriveInsights`
@@ -390,8 +393,8 @@ export const HomePanel = ({ initialShardKey }: HomePanelProps): ReactElement => 
     // a worker that predates the history feed).
     const requestSeries = bucketSeries(metrics?.history, "calls");
     const errorSeries = bucketSeries(metrics?.history, "errors");
-    const avgLatency = averageLatencyMs(functions);
-    const maxLatency = Math.max(0, ...functions.map((function_) => function_.maxDurationMs));
+    const avgLatency = averageLatencyMs(functions ?? []);
+    const maxLatency = Math.max(0, ...(functions ?? []).map((function_) => function_.maxDurationMs));
     // Undefined only while the snapshot is still loading; once it resolves the
     // footer always says something.
     const cacheFooter = metrics === null ? undefined : cacheFooterText(t, metrics.cache);
@@ -400,8 +403,8 @@ export const HomePanel = ({ initialShardKey }: HomePanelProps): ReactElement => 
         <div className="flex flex-col gap-6" data-testid="lunora-home">
             {/* KPI row. */}
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" data-testid="home-health">
-                <StatCard delta={seriesDelta(requestSeries)} label={t("Requests")} trend={requestSeries} value={(metrics?.requests ?? 0).toLocaleString()} />
-                <StatCard delta={seriesDelta(errorSeries, false)} label={t("Errors")} trend={errorSeries} value={(metrics?.errors ?? 0).toLocaleString()} />
+                <StatCard delta={seriesDelta(requestSeries)} label={t("Requests")} trend={requestSeries} value={formatCount(metrics?.requests)} />
+                <StatCard delta={seriesDelta(errorSeries, false)} label={t("Errors")} trend={errorSeries} value={formatCount(metrics?.errors)} />
                 <StatCard
                     footer={maxLatency > 0 ? `${t("max")} ${formatMs(maxLatency)}` : undefined}
                     label={t("Avg latency")}

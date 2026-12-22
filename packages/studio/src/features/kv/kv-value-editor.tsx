@@ -1,3 +1,4 @@
+import type { KvKeyEntry } from "@lunora/client";
 import type { ReactElement } from "react";
 import { useEffect, useReducer } from "react";
 
@@ -94,11 +95,13 @@ const KvValueEditor = ({
     keyName,
     namespace,
     onDeleted,
+    onSaved,
 }: {
     readonly expiration?: number;
     readonly keyName: string;
     readonly namespace: string;
     readonly onDeleted: (name: string) => void;
+    readonly onSaved: (entry: KvKeyEntry) => void;
 }): ReactElement => {
     const client = useStudioClient();
     const t = useT();
@@ -162,10 +165,20 @@ const KvValueEditor = ({
                     // The KV-write contract (fresh TTL wins, else re-send the key's
                     // existing expiration so the edit doesn't drop it; empty metadata →
                     // undefined) lives in `buildKvPutOptions`, shared with the create form.
-                    await client.putKvValue(
-                        buildKvPutOptions({ metadata: state.editedMetadata, ttl: state.editedTtl, value: state.editedValue }, keyName, namespace, expiration),
+                    const options = buildKvPutOptions(
+                        { metadata: state.editedMetadata, ttl: state.editedTtl, value: state.editedValue },
+                        keyName,
+                        namespace,
+                        expiration,
                     );
+
+                    await client.putKvValue(options);
                     dispatch({ type: "saveOk" });
+                    onSaved({
+                        expiration: options.expirationTtl === undefined ? options.expiration : Math.floor(Date.now() / 1000) + options.expirationTtl,
+                        metadata: options.metadata,
+                        name: keyName,
+                    });
                 } catch (error_) {
                     dispatch({ error: errorMessage(error_), type: "writeFailed" });
                 }

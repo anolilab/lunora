@@ -101,6 +101,46 @@ describe("kvBrowser", () => {
         );
     });
 
+    it("keeps a TTL it just saved when the key is reopened and saved again", async () => {
+        expect.assertions(3);
+
+        render(renderBrowser(mock));
+
+        const row = await screen.findByTestId("kv-key-row-session:abc");
+
+        fireEvent.click(row);
+        await screen.findByTestId("kv-value-editor");
+
+        const savedAt = Math.floor(Date.now() / 1000);
+
+        fireEvent.change(screen.getByTestId("kv-ttl-input"), { target: { value: "86400" } });
+        fireEvent.click(screen.getByTestId("kv-save-btn"));
+
+        // The list shows the new expiration, so the next edit starts from it.
+        await waitFor(() => {
+            if (row.textContent?.includes("—")) {
+                throw new Error("expiration not listed yet");
+            }
+        });
+
+        fireEvent.keyDown(screen.getByTestId("kv-editor-sheet"), { key: "Escape" });
+        await waitFor(() => {
+            if (screen.queryByTestId("kv-value-editor") !== null) {
+                throw new Error("editor still open");
+            }
+        });
+
+        fireEvent.click(screen.getByTestId("kv-key-row-session:abc"));
+        fireEvent.change(await screen.findByTestId("kv-value-editor"), { target: { value: "edited" } });
+        fireEvent.click(screen.getByTestId("kv-save-btn"));
+
+        const second = mock.putKvValue.mock.calls[1]?.[0] as { expiration?: number; value: string };
+
+        expect(second.value).toBe("edited");
+        expect(second.expiration).toBeGreaterThanOrEqual(savedAt + 86_400);
+        expect(second.expiration).toBeLessThan(savedAt + 86_400 + 60);
+    });
+
     it("pretty-prints a JSON value with the Format button", async () => {
         expect.assertions(1);
 

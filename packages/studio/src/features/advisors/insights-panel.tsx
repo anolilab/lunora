@@ -472,13 +472,14 @@ export const InsightsPanel = ({ initialShardKey, loadShardTraffic }: InsightsPan
         // react-doctor-disable-next-line react-doctor/exhaustive-deps -- `advisories` IS `advisoriesQuery.data?.advisories`, destructured above and listed in the deps
     }, [advisories, insights, jumpToSchemaIndex, runtimeRows, t]);
 
+    const loading = metricsQuery.isLoading || functionsQuery.isLoading || advisoriesQuery.isLoading;
     const toolbar = <ShardInput onChange={setShardKey} testId="in-shard-input" value={shardKey} />;
 
     return (
         <AdvisorView
             error={error}
             errorSource={error === null ? undefined : metricsQuery.errorSource}
-            rows={rows}
+            rows={loading ? null : rows}
             shardKey={queryShardKey}
             testId="lunora-insights"
             toolbar={toolbar}

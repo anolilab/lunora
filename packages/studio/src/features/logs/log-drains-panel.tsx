@@ -126,7 +126,11 @@ const LogDrainsPanel = (): ReactElement => {
                 method: "POST",
             });
 
-            setResult({ kind: "success", latencyMs: Math.round(performance.now() - startedAt), status: response.status, url });
+            setResult(
+                response.ok
+                    ? { kind: "success", latencyMs: Math.round(performance.now() - startedAt), status: response.status, url }
+                    : { kind: "error", message: t("the collector answered with status {status}", { status: response.status }), url },
+            );
         } catch (error) {
             setResult({ kind: "error", message: errorMessage(error), url });
         }

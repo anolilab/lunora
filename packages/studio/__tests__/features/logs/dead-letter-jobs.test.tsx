@@ -171,6 +171,41 @@ describe("deadLetterJobs", () => {
         expect(banner.textContent).toContain("scheduler unreachable");
     });
 
+    it("says so when the job to retry had already left the queue", async () => {
+        expect.assertions(2);
+
+        let remaining = RECORDS;
+
+        render(
+            withProvider(
+                createMockClient(),
+                <DeadLetterJobs
+                    loadJobs={async () => remaining}
+                    retryJob={async () => {
+                        remaining = RECORDS.filter((record) => record.id !== "many");
+
+                        return { retried: false };
+                    }}
+                />,
+            ),
+        );
+
+        fireEvent.click(await screen.findByTestId("dlq-retry-many"));
+
+        const banner = await screen.findByTestId("dlq-error");
+
+        expect(banner.textContent).toBe("That job is no longer in the dead-letter queue.");
+
+        await waitFor(() => {
+            if (screen.queryByTestId("dlq-row-many") !== null) {
+                throw new Error("row still present");
+            }
+        });
+
+        // The refetch that drops the row must not take the notice with it.
+        expect(screen.getByTestId("dlq-error")).toBeDefined();
+    });
+
     it("surfaces a failed read in the same banner", async () => {
         expect.assertions(1);
 

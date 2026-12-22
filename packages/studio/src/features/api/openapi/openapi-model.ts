@@ -13,9 +13,20 @@ interface RawResponse extends MediaContent {
     description?: string;
 }
 
+/** One path or query parameter of a REST operation. */
+interface ApiParameter {
+    description?: string;
+    in: "path" | "query";
+    name: string;
+    required?: boolean;
+    schema?: SchemaNode;
+}
+
 interface RawOperation {
     description?: string;
     operationId?: string;
+    /** `in` is open: a hand-written document may also carry header and cookie parameters, or a `$ref` with none. */
+    parameters?: (ApiParameter | (Omit<ApiParameter, "in"> & { in?: "cookie" | "header" }))[];
     requestBody?: MediaContent & { required?: boolean };
     responses?: Record<string, RawResponse>;
     summary?: string;
@@ -40,7 +51,7 @@ interface ApiResponse {
 
 /** A single operation, flattened from a path item for direct rendering. */
 interface ApiOperation {
-    /** The request-body JSON schema — for a Lunora RPC op this is the `args` sub-schema; otherwise the whole body. */
+    /** What the caller supplies — for a Lunora RPC op the `args` sub-schema; for a REST route its parameters and body fields in one object. */
     argsSchema?: SchemaNode;
     description?: string;
     /** The `functionPath` const for a Lunora RPC op (drives the try-it transport). */
@@ -53,6 +64,8 @@ interface ApiOperation {
     kind?: string;
     method: string;
     operationId: string;
+    /** The path and query parameters of a REST route; empty for an RPC op. */
+    parameters: ApiParameter[];
     /** The full request-body JSON schema (the RPC envelope for an RPC op), used for code samples. */
     requestSchema?: SchemaNode;
     responses: ApiResponse[];
@@ -89,6 +102,22 @@ const buildResponses = (operation: RawOperation, document: RawDocument): ApiResp
         return { description: resolved.description, schema: jsonSchemaOf(resolved), status };
     });
 
+/** A REST route's arguments: its parameters and body fields as one object schema, or the body schema itself when it takes no parameters. */
+const restArgsSchema = (parameters: ApiParameter[], body: SchemaNode | undefined): SchemaNode | undefined => {
+    if (parameters.length === 0) {
+        return body;
+    }
+
+    return {
+        properties: {
+            ...Object.fromEntries(parameters.map((parameter) => [parameter.name, { description: parameter.description, ...parameter.schema }])),
+            ...body?.properties,
+        },
+        required: [...parameters.filter((parameter) => parameter.required === true).map((parameter) => parameter.name), ...(body?.required ?? [])],
+        type: "object",
+    };
+};
+
 /**
  * Flatten one raw operation into an {@link ApiOperation}. Lunora's emitted RPC
  * schema is recognised — the meaningful `args` sub-schema and the `functionPath`
@@ -99,9 +128,9 @@ const flattenOperation = (pathKey: string, httpPath: string, method: string, ope
     const requestSchema = jsonSchemaOf(operation.requestBody);
     const functionPathConst = requestSchema?.properties?.["functionPath"]?.const;
     const functionPath = typeof functionPathConst === "string" ? functionPathConst : undefined;
-    // For an RPC op the user-facing arguments live under `args`; for a plain REST
-    // body the whole request schema is the argument shape.
-    const argsSchema = functionPath === undefined ? requestSchema : requestSchema?.properties?.["args"];
+    const parameters = (operation.parameters ?? []).filter((parameter): parameter is ApiParameter => parameter.in === "path" || parameter.in === "query");
+    // An RPC op's user-facing arguments live under `args`, not in the envelope.
+    const argsSchema = functionPath === undefined ? restArgsSchema(parameters, requestSchema) : requestSchema?.properties?.["args"];
     const operationId = operation.operationId ?? `${method} ${httpPath}`;
 
     return {
@@ -113,6 +142,7 @@ const flattenOperation = (pathKey: string, httpPath: string, method: string, ope
         kind: operation["x-lunora-function-kind"],
         method: method.toUpperCase(),
         operationId,
+        parameters,
         requestSchema,
         responses: buildResponses(operation, document),
         summary: operation.summary ?? operationId,
@@ -186,5 +216,5 @@ const parseOpenApi = (raw: unknown): ApiModel => {
     };
 };
 
-export type { ApiModel, ApiOperation, ApiResponse, ApiTagGroup };
+export type { ApiModel, ApiOperation, ApiParameter, ApiResponse, ApiTagGroup };
 export { parseOpenApi };
