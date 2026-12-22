@@ -170,7 +170,7 @@ describe("channel membership on a live shard (workerd)", () => {
 
         const graceSocket = await LiveSocket.open(grace, channel);
 
-        graceSocket.subscribe("grace-list", "messages:list", { channelId: channel });
+        graceSocket.subscribe("grace-list", "messages:list", { channelId: channel, paginationOpts: { cursor: null, numItems: 50 } });
         await graceSocket.next(dataFor("grace-list"));
 
         // A member subscribed to the channel receives a message written by another member.
@@ -187,7 +187,7 @@ describe("channel membership on a live shard (workerd)", () => {
         // message, so the shard has committed it and fanned it out to every subscriber, the leaver included.
         const adaSocket = await LiveSocket.open(ada, channel);
 
-        adaSocket.subscribe("ada-list", "messages:list", { channelId: channel });
+        adaSocket.subscribe("ada-list", "messages:list", { channelId: channel, paginationOpts: { cursor: null, numItems: 50 } });
         await adaSocket.next(dataFor("ada-list"));
 
         await callOk(ada, channel, "messages:send", { channelId: channel, content: "after the leave" });
@@ -219,7 +219,7 @@ describe("channel membership on a live shard (workerd)", () => {
 
         const linSocket = await LiveSocket.open(lin, channel);
 
-        linSocket.subscribe("lin-list", "messages:list", { channelId: channel });
+        linSocket.subscribe("lin-list", "messages:list", { channelId: channel, paginationOpts: { cursor: null, numItems: 50 } });
 
         const refusal = await linSocket.next(settledFor("lin-list"));
 

@@ -1,5 +1,6 @@
 import { LunoraError } from "@lunora/errors";
 import { rateLimit } from "lunorash/ratelimit";
+import type { PaginationResult } from "lunorash/server";
 
 import type { Doc as Document_, Id } from "./_generated/dataModel";
 import type { ActionCtx, MutationCtx } from "./_generated/server";
@@ -17,7 +18,10 @@ const byUser = { key: (ctx: { auth: { userId?: string | null }; ip?: string }): 
 
 const ATTACHMENT_TTL_SECONDS = 3600;
 
-const HISTORY_LIMIT = 200;
+/** The largest page {@link list} serves. A bigger request is refused rather than cut short, because the client sizes its pages from what it asked for. */
+const PAGE_LIMIT = 100;
+
+const optionalCursor = v.optional(v.union(v.string(), v.null()));
 
 /** Uploads are limited to formats the chat renders or offers as a download, so nobody can stage active content in the bucket. */
 const ALLOWED_ATTACHMENT_TYPES = new Set(["application/pdf", "image/avif", "image/gif", "image/jpeg", "image/png", "image/webp", "text/plain"]);
@@ -33,7 +37,9 @@ const ALLOWED_ATTACHMENT_TYPES = new Set(["application/pdf", "image/avif", "imag
 const attachmentKeyFor = (channelId: string, userId: string): string => `files/channels/${channelId}/${userId}/`;
 
 /**
- * The channel's newest messages (up to {@link HISTORY_LIMIT}), oldest first.
+ * One page of the channel's messages, newest first. The client reads it through
+ * `usePaginatedQuery`: the first page is the live tail of the channel, and each
+ * "load older" asks for the page after the last one it holds.
  *
  * The client passes `channelId` as the shard key, so this runs inside that
  * channel's Durable Object against its own SQLite — no fan-out, no cross-shard
@@ -47,22 +53,30 @@ const attachmentKeyFor = (channelId: string, userId: string): string => `files/c
  * subscriber. Everything a query returns must be a function of the data;
  * `attachmentUrl` below mints the URL on demand instead.
  */
-export const list = query.input({ channelId: v.string().max(128) }).query(async ({ args: { channelId }, ctx }): Promise<Document_<"messages">[]> => {
-    if (!ctx.auth.userId) {
-        return [];
-    }
+export const list = query
+    .input({
+        channelId: v.string().max(128),
+        paginationOpts: v.object({ cursor: optionalCursor, endCursor: optionalCursor, numItems: v.number().int().min(1).max(PAGE_LIMIT) }),
+    })
+    .query(async ({ args: { channelId, paginationOpts }, ctx }): Promise<PaginationResult<Document_<"messages">>> => {
+        if (!ctx.auth.userId) {
+            return { continueCursor: null, isDone: true, page: [] };
+        }
 
-    await requireMember(ctx, channelId);
+        await requireMember(ctx, channelId);
 
-    // The newest page, re-ordered oldest first, so the read stays bounded as the channel grows.
-    const newest = await ctx.db
-        .query("messages")
-        .withIndex("by_channel", (q) => q.eq("channelId", channelId))
-        .order("desc")
-        .take(HISTORY_LIMIT);
+        const { cursor, endCursor, numItems } = paginationOpts;
 
-    return newest.toReversed();
-});
+        return ctx.db.messages.findMany({
+            cursor,
+            endCursor,
+            // A loaded page keeps growing as messages arrive until the client splits it. The cap
+            // keeps one evaluation bounded meanwhile; a page it cuts short tells the client to split.
+            limit: endCursor ? numItems * 4 : numItems,
+            orderBy: [{ _creationTime: "desc" }],
+            where: { channelId },
+        });
+    });
 
 /**
  * Full-text search within one channel, through the `search_content` index.

@@ -1,4 +1,4 @@
-import { useLunora, useMutation, useQuery } from "@lunora/react";
+import { useLunora, useMutation, usePaginatedQuery, useQuery } from "@lunora/react";
 import type { ReactElement } from "react";
 import { useEffect, useState } from "react";
 
@@ -24,6 +24,9 @@ type Profile = Document_<"profiles">;
 const PRESENCE_TTL_MS = 30_000;
 /** …and every tab checks in at half that, so a live one is never briefly considered gone. */
 const HEARTBEAT_MS = PRESENCE_TTL_MS / 2;
+
+/** Messages per page: the newest page on open, and each "Load older" after it. */
+const PAGE_SIZE = 50;
 
 /** Non-secret correlation handle for this tab. Minted from Web Crypto, never `Math.random`. */
 const newSessionId = (): string => globalThis.crypto.randomUUID();
@@ -57,7 +60,12 @@ export const Channel = ({ channelId, displayName, profiles, userId }: ChannelPro
     // the channel's data queries are skipped: a non-member would only get FORBIDDEN.
     const access = useQuery(api.channels.membership, { channelId }, { shardKey: channelId });
     const isMember = access?.isMember === true;
-    const messages = useQuery(api.messages.list, isMember ? { channelId } : "skip", { shardKey: channelId });
+    // Pages come back newest first; each "Load older" appends the page after the oldest one held.
+    const {
+        loadMore,
+        results: newestFirst,
+        status,
+    } = usePaginatedQuery(api.messages.list, isMember ? { channelId } : "skip", { initialNumItems: PAGE_SIZE, shardKey: channelId });
     const hits = useQuery(api.messages.search, isMember ? { channelId, text: search } : "skip", { shardKey: channelId });
     const here = useQuery(api.presence.list, isMember ? { channelId } : "skip", { shardKey: channelId });
     const roster = useQuery(api.channels.members, isMember ? { channelId } : "skip", { shardKey: channelId });
@@ -165,7 +173,8 @@ export const Channel = ({ channelId, displayName, profiles, userId }: ChannelPro
         return { key, name: file.name };
     };
 
-    const shown = search.trim() ? (hits ?? []) : (messages ?? []);
+    const searching = search.trim() !== "";
+    const shown = searching ? (hits ?? []) : newestFirst.toReversed();
 
     if (access !== undefined && !isMember) {
         return (
@@ -247,6 +256,20 @@ export const Channel = ({ channelId, displayName, profiles, userId }: ChannelPro
             {error && <p className="error">{error}</p>}
 
             <ol className="messages">
+                {!searching && status === "CanLoadMore" && (
+                    <li>
+                        <button
+                            className="link"
+                            onClick={() => {
+                                loadMore(PAGE_SIZE);
+                            }}
+                            type="button"
+                        >
+                            Load older messages
+                        </button>
+                    </li>
+                )}
+
                 {shown.map((message) => (
                     <li key={message._id}>
                         <strong>{nameOf(message.authorId)}</strong>
@@ -266,7 +289,7 @@ export const Channel = ({ channelId, displayName, profiles, userId }: ChannelPro
                     </li>
                 ))}
 
-                {shown.length === 0 && <li className="muted">{search.trim() ? "No matches in this channel." : "Nothing here yet — say something."}</li>}
+                {shown.length === 0 && <li className="muted">{searching ? "No matches in this channel." : "Nothing here yet — say something."}</li>}
             </ol>
 
             {roster && (
