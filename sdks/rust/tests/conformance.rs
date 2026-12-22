@@ -30,6 +30,8 @@ mod socket_cases;
 mod retry_cases;
 // The paced re-subscribe after a reconnect. Same arrangement as the retry hint.
 mod resubscribe_cases;
+// The frame-replay differential against the reference client. Same arrangement as the socket cases.
+mod frame_replay_cases;
 
 use offline_cases::{
     batch_entry_cap_matches_protocol, offline_flush_batch_splits_on_envelopeless_413, offline_flush_batch_splits_on_payload_too_large,
@@ -177,6 +179,9 @@ fn conformance_manifest_is_covered() {
             "close_codes_drive_token_expiry" => socket_cases::close_codes_drive_token_expiry(),
             "whisper_frames_join_send_and_deliver" => socket_cases::whisper_frames_join_send_and_deliver(),
             "whisper_topics_rejoin_after_reconnect" => socket_cases::whisper_topics_rejoin_after_reconnect(),
+            // Not in the manifest yet, so only the standalone tests run them until it lists them.
+            "frame_replay_matches_reference" => frame_replay_cases::frame_replay_matches_reference(),
+            "subscription_retry_hint_resubscribes_once" => retry_cases::subscription_retry_hint_resubscribes_once(),
             other => panic!("protocol/conformance-cases.json requires case {other:?}, which this suite does not implement"),
         }
     }
@@ -1916,4 +1921,9 @@ fn a_queued_one_carries_the_cursor_it_has_when_it_goes_out() {
 #[test]
 fn shape_subscriptions_are_not_paced() {
     resubscribe_cases::shape_subscriptions_are_not_paced();
+}
+
+#[test]
+fn frame_replay_matches_reference() {
+    frame_replay_cases::frame_replay_matches_reference();
 }

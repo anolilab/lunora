@@ -518,6 +518,9 @@ struct PokeBuffer {
     base: Option<Value>,
     epoch: Option<Value>,
     parts: HashMap<String, ShapePart>,
+    /// The shapes in the order their first part arrived: a poke's shapes publish in that order,
+    /// and a `HashMap` would visit them in a random one.
+    part_order: Vec<String>,
 }
 
 /// A field that is present and not `null`.
@@ -1517,11 +1520,19 @@ impl Client {
     }
 
     pub fn unsubscribe(&mut self, id: &str) {
+        let was_shape = self.shapes.remove(id).is_some();
+
         self.subscriptions.remove(id);
         self.retries.cancel(id);
 
         if let Some(send) = &self.send {
-            send(&build_unsubscribe_frame(id));
+            // The server keeps a shape under its own frame type: a plain `unsubscribe` for a
+            // `shape_N` id would leave the view feeding pokes to a callback that is gone.
+            send(&if was_shape {
+                build_shape_unsubscribe_frame(id)
+            } else {
+                build_unsubscribe_frame(id)
+            });
         }
 
         // Its frame will never be answered now, so the slot it holds goes to the next one.
@@ -1606,6 +1617,13 @@ impl Client {
 
         match kind.as_str() {
             "data" | "delta" => {
+                // A re-sent subscribe can leave two seeds of one subscription in flight, and the
+                // older may land last: applied, it would roll the value and the resume cursor back.
+                // It answers nothing, so it also leaves a pending retry-hint re-subscribe armed.
+                if kind == "data" && self.subscriptions.get(&id).is_some_and(|entry| is_stale_seed(entry, &frame)) {
+                    return Ok(Some(kind));
+                }
+
                 let (payload, is_row_change_candidate) = match frame.get("data") {
                     Some(Value::Null) | None => (frame.get("delta").unwrap_or(&Value::Null), true),
                     Some(inner) => (inner, false),
@@ -1838,6 +1856,7 @@ impl Client {
                         base: present(&frame, "baseCheckpoint"),
                         epoch: present(&frame, "epoch"),
                         parts: HashMap::new(),
+                        part_order: Vec::new(),
                     };
 
                     if self.pokes.insert(poke_id.to_string(), buffer).is_none() {
@@ -1890,6 +1909,10 @@ impl Client {
         // A part for an unknown poke is dropped: without its pokeStart there is
         // no batch to join, and guessing would apply a fragment of one.
         if let Some(buffer) = self.pokes.get_mut(poke_id) {
+            if !buffer.parts.contains_key(shape_id) {
+                buffer.part_order.push(shape_id.to_string());
+            }
+
             let part = buffer.parts.entry(shape_id.to_string()).or_default();
 
             part.operations.extend(operations);
@@ -1926,7 +1949,13 @@ impl Client {
 
         self.poke_order.retain(|candidate| candidate != poke_id);
 
-        for (shape_id, part) in buffer.parts {
+        let mut parts = buffer.parts;
+
+        for shape_id in buffer.part_order {
+            let Some(part) = parts.remove(&shape_id) else {
+                continue;
+            };
+
             let Some(shape) = self.shapes.get_mut(&shape_id) else {
                 continue;
             };
@@ -2090,6 +2119,20 @@ fn retry_after(envelope: Option<&Value>) -> Option<Duration> {
     let delay = envelope?.get("retryAfterMs")?.as_f64()?;
 
     (delay.is_finite() && delay >= 0.0).then(|| Duration::from_secs_f64(delay.min(MAX_RETRY_AFTER_MS as f64) / 1000.0))
+}
+
+/// Whether a `data` frame is an older seed of a subscription that already holds a newer one: the
+/// same epoch and a lower cursor. A different or missing epoch is a timeline change and applies.
+fn is_stale_seed(entry: &Subscription, frame: &Value) -> bool {
+    let (Some(cursor), Some(held)) = (frame.get("cursor").and_then(Value::as_i64), entry.cursor.as_ref().and_then(Value::as_i64)) else {
+        return false;
+    };
+
+    let (Some(epoch), Some(held_epoch)) = (frame.get("epoch").and_then(Value::as_str), entry.epoch.as_ref().and_then(Value::as_str)) else {
+        return false;
+    };
+
+    entry.has_base && epoch == held_epoch && cursor < held
 }
 
 fn advance(entry: &mut Subscription, frame: &Value) {
