@@ -35,25 +35,32 @@ const EARTH_RADIUS_METERS = 6_371_008.8;
 const DEG_TO_RAD = Math.PI / 180;
 
 /**
- * Approximate geohash cell WIDTH (east-west extent) in metres by prefix length
- * (index 1..12), at the equator. Index 0 is a placeholder (a zero-length geohash
- * is the whole globe). Cells are square at odd lengths and twice as wide as they
- * are tall at even lengths (each geohash char adds 3 lng + 2 lat bits, alternating
- * with a leading lng bit), so this is *not* the covering basis on its own — see
- * {@link CELL_HEIGHT_METERS}.
+ * The number of longitude sectors and latitude bands a geohash grid of `length`
+ * characters divides the globe into. Each character adds 5 bits (lng first, then
+ * alternating), so `5·length` bits split as `ceil` lng / `floor` lat.
  */
-const CELL_WIDTH_METERS = [Number.POSITIVE_INFINITY, 5_009_400, 1_252_300, 156_500, 39_100, 4900, 1200, 152.9, 38.2, 4.77, 1.19, 0.149, 0.037];
+const geohashBandCounts = (length: number): { latBands: number; lngSectors: number } => {
+    const totalBits = 5 * length;
+
+    return { latBands: 2 ** Math.floor(totalBits / 2), lngSectors: 2 ** Math.ceil(totalBits / 2) };
+};
 
 /**
- * Approximate geohash cell HEIGHT (north-south extent) in metres by prefix length.
- * Unlike width, height does NOT converge toward the poles, so it is latitude-
- * independent. Derived from {@link CELL_WIDTH_METERS}: even prefix lengths yield
- * cells half as tall as wide (`width / 2`); odd lengths yield (approximately)
- * square cells (`width`). Height is one of the two independent constraints
- * {@link precisionForRadius} requires the covering cell to satisfy — paired with
- * the latitude-adjusted width, it replaces the old single "min dimension" basis.
+ * Geohash cell sizes in metres at the equator, finest (12 characters) first. Exact
+ * on {@link haversineMeters}'s sphere: rounded up by even 0.1%, a cell would pass
+ * the covering test for a radius it falls short of, and the 3×3 would drop points
+ * at the rim.
+ *
+ * Cells are square at odd lengths and twice as wide as they are tall at even ones.
+ * Only the width converges toward the poles, so height and width are separate
+ * constraints in {@link precisionForRadius}.
  */
-const CELL_HEIGHT_METERS = CELL_WIDTH_METERS.map((width, length) => (length % 2 === 0 ? width / 2 : width));
+const CELL_SIZES_METERS = Array.from({ length: 12 }, (_, i) => {
+    const length = 12 - i;
+    const { latBands, lngSectors } = geohashBandCounts(length);
+
+    return { height: (Math.PI * EARTH_RADIUS_METERS) / latBands, length, width: (2 * Math.PI * EARTH_RADIUS_METERS) / lngSectors };
+});
 
 /**
  * Latitude cosine floor applied to the east-west width test for longitude
@@ -92,17 +99,6 @@ const POLE_CAP_MAX_PRECISION = 2;
 
 /** The query radius expressed as degrees of latitude (arc length on the sphere). */
 const radiusDegrees = (radiusMeters: number): number => radiusMeters / EARTH_RADIUS_METERS / DEG_TO_RAD;
-
-/**
- * The number of longitude sectors and latitude bands a geohash grid of `length`
- * characters divides the globe into. Each character adds 5 bits (lng first, then
- * alternating), so `5·length` bits split as `ceil` lng / `floor` lat.
- */
-const geohashBandCounts = (length: number): { latBands: number; lngSectors: number } => {
-    const totalBits = 5 * length;
-
-    return { latBands: 2 ** Math.floor(totalBits / 2), lngSectors: 2 ** Math.ceil(totalBits / 2) };
-};
 
 /** A latitude/longitude point (WGS84 decimal degrees). */
 // eslint-disable-next-line import/exports-last -- kept next to the private geohash code it builds on or that uses it
@@ -213,9 +209,9 @@ export const haversineMeters = (a: GeoPoint, b: GeoPoint): number => {
 
 /**
  * The largest (finest) geohash precision whose cell satisfies both covering
- * constraints at `lat`: its north-south {@link CELL_HEIGHT_METERS height} and its
- * latitude-adjusted east-west width (`{@link CELL_WIDTH_METERS width} · cos(φ)`,
- * with `cos(φ)` clamped by {@link MIN_LATITUDE_COSINE}) are each at least
+ * constraints at `lat`: its north-south height and its latitude-adjusted
+ * east-west width (`width · cos(φ)` over {@link CELL_SIZES_METERS}, with `cos(φ)`
+ * clamped by {@link MIN_LATITUDE_COSINE}) are each at least
  * `radiusMeters`. Treating the two axes independently — rather than discounting a
  * single "min dimension" by `1 / cos(lat)`, which over-coarsened the height axis at
  * mid latitudes — picks an equal-or-finer precision while still only ever
@@ -235,16 +231,7 @@ export const haversineMeters = (a: GeoPoint, b: GeoPoint): number => {
 const precisionForRadius = (radiusMeters: number, lat: number): number | undefined => {
     const cosLat = Math.max(Math.cos(polewardLatitude(lat, radiusMeters) * DEG_TO_RAD), MIN_LATITUDE_COSINE);
 
-    for (let length = CELL_WIDTH_METERS.length - 1; length >= 1; length -= 1) {
-        const width = CELL_WIDTH_METERS[length];
-        const height = CELL_HEIGHT_METERS[length];
-
-        if (width !== undefined && height !== undefined && width * cosLat >= radiusMeters && height >= radiusMeters) {
-            return length;
-        }
-    }
-
-    return undefined;
+    return CELL_SIZES_METERS.find(({ height, width }) => width * cosLat >= radiusMeters && height >= radiusMeters)?.length;
 };
 
 // Adjacency tables for geohash neighbour computation (Niemeyer's algorithm).

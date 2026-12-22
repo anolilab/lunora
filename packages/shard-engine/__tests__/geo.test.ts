@@ -227,7 +227,7 @@ describe("geo helpers", () => {
             // it is a silent false negative. Deterministic fixed grid (no Math.random):
             // centers incl. high latitude, radii landing just above each N-S cell-height
             // (min-dimension) threshold where the old width-only covering under-reached —
-            // notably just past the ~600 m len-6 height (611/700/1000/1200) and the
+            // notably just past the ~611 m len-6 height (611/700/1000/1200) and the
             // ~19.1 m len-8 height (30/38/50) — and a dense lat/lng grid of candidate
             // points around each center.
             expect.hasAssertions();
@@ -385,6 +385,38 @@ describe("geo helpers", () => {
 
             expect(missed).toStrictEqual([]);
             expect(mostPrefixes).toBeLessThanOrEqual(32);
+        });
+
+        it("covers a radius that outgrows a precision-5 cell by less than 0.2%", () => {
+            expect.assertions(2);
+
+            // The equator is a precision-5 cell edge, so the 3×3 reaches exactly one 4,886.5 m cell south.
+            const center = { lat: 0, lng: 0 };
+            const point = pointAt(center, 4892, Math.PI);
+            const prefixes = coveringGeohashes(center, 4895, 9);
+
+            expect(haversineMeters(center, point)).toBeCloseTo(4892, 3);
+            expect(prefixes.some((prefix) => encodeGeohash(point, 9).startsWith(prefix))).toBe(true);
+        });
+
+        // Lengths 10 to 12 have cells below the 1 m radius floor, so no radius selects them.
+        it.each(precisions.slice(0, 9))("switches cell size exactly where a %i-character cell stops covering the radius", (length) => {
+            expect.assertions(3);
+
+            // (0, 0) is a cell corner at every length, where the 3×3 reaches exactly one cell south and west.
+            const center = { lat: 0, lng: 0 };
+            const cellHeight = (Math.PI * 6_371_008.8) / 2 ** Math.floor((5 * length) / 2);
+            const missedOnRim = (radius: number): { lat: number; lng: number }[] => {
+                const prefixes = coveringGeohashes(center, radius, MAX_PRECISION);
+
+                return Array.from({ length: 180 }, (_, i) => pointAt(center, radius * 0.999_99, i * 2 * DEG_TO_RAD)).filter(
+                    (point) => !prefixes.some((prefix) => encodeGeohash(point, MAX_PRECISION).startsWith(prefix)),
+                );
+            };
+
+            expect(coveringGeohashes(center, cellHeight * 0.999, MAX_PRECISION)[0]).toHaveLength(length);
+            expect(missedOnRim(cellHeight * 0.999)).toStrictEqual([]);
+            expect(missedOnRim(cellHeight * 1.0001)).toStrictEqual([]);
         });
 
         it("covers a circle wider than any 3×3 away from the poles, still within the prefix bound", () => {
