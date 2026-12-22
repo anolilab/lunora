@@ -262,6 +262,12 @@ const compileOrderBySql = (keys: ReadonlyArray<OrderTermKey>, dialect: SqlDialec
     return sql.join(parts, sql`, `);
 };
 
+/**
+ * What a sibling-database relation read carries: the cross-shard envelope plus the page bounds. A through predicate reads
+ * its join rows in capped pages and treats a reader that ignores `limit` as broken, so the bounds must reach the reader.
+ */
+type CrossDatabaseReadArgs = CrossShardReadArgs & { cursor?: null | string; limit?: number };
+
 interface SqlCtxDbOptions {
     /**
      * Resolved request auth handed to `.serverDefault(fn)` column factories so
@@ -313,7 +319,7 @@ interface SqlCtxDbOptions {
      * `crossShardReader` is for a shard-local one. The hop is one routed read, so it takes the
      * same JSON-shaped args (RLS filters as data). Absent it, loading such a relation throws a "not supported" error.
      */
-    crossDatabaseReader?: (table: string, args: CrossShardReadArgs) => Promise<QueryPage>;
+    crossDatabaseReader?: (table: string, args: CrossDatabaseReadArgs) => Promise<QueryPage>;
 
     /**
      * Cross-shard counter for **reverse cross-backend relations** — the `_count`
@@ -3692,6 +3698,13 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
         );
     };
 
+    const crossDatabaseCountUnsupported = (childTable: string): never => {
+        throw new LunoraError(
+            "INTERNAL",
+            `cross-database relation count: the global database '${database}' cannot count '${childTable}' in another database in one statement`,
+        );
+    };
+
     const crossBackendUnsupported = (childTable: string): never => {
         throw new LunoraError(
             "INTERNAL",
@@ -3749,7 +3762,9 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
     // `writer` at call time.
     const relationPredicateFetcher: DatabaseWriterLike["findMany"] = (childTable, childArgs) => {
         if (isSiblingDatabaseTarget(childTable)) {
-            return crossDatabaseReader ? crossDatabaseReader(childTable, toCrossShardArgs(childTable, childArgs)) : crossDatabaseUnsupported(childTable);
+            return crossDatabaseReader
+                ? crossDatabaseReader(childTable, { ...toCrossShardArgs(childTable, childArgs), cursor: childArgs?.cursor, limit: childArgs?.limit })
+                : crossDatabaseUnsupported(childTable);
         }
 
         if (!isShardLocalTarget(childTable)) {
@@ -4444,6 +4459,10 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             const tableName = await resolveGlobalTable(table);
 
             if (!tableName) {
+                // A shard-local table, or one this database holds no row of, is a no-op; a table of a sibling database is
+                // refused, because reporting success would leave the row in place.
+                ownTable(table);
+
                 return;
             }
 
@@ -4688,6 +4707,15 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
 
             const definition = ownTable(tableName);
 
+            // Refused before the page is read, so an empty page does not slip past a count the same request refuses on a full one.
+            for (const countName of Object.keys(args.with?.["_count"] ?? {})) {
+                const countRelation = definition.relationMap?.[countName];
+
+                if (countRelation !== undefined && countRelation.through === undefined && isSiblingDatabaseTarget(countRelation.table)) {
+                    crossDatabaseCountUnsupported(countRelation.table);
+                }
+            }
+
             // The primary list read — provision the global tables first so a
             // fresh database returns an empty page instead of `no such table`.
             await ensureMigrated();
@@ -4718,10 +4746,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
                 // One grouped statement cannot read a table of another database: refuse it rather than count against a table
                 // this connection does not hold, or against a stale copy of it.
                 if (isSiblingDatabaseTarget(childTable)) {
-                    throw new LunoraError(
-                        "INTERNAL",
-                        `cross-database relation count: the global database '${database}' cannot count '${childTable}' in another database in one statement`,
-                    );
+                    return crossDatabaseCountUnsupported(childTable);
                 }
 
                 if (isShardLocalTarget(childTable)) {

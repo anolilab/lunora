@@ -236,4 +236,56 @@ describe("a d1 writer over one of several global databases", () => {
         await expect(writer.findMany("users", { with: { _count: { trails: true } } })).rejects.toThrow(/another database/u);
         await expect(tablesOf(primary)).resolves.not.toContain("audit_log");
     });
+
+    it("refuses that count the same way when the parent page is empty", async () => {
+        expect.assertions(1);
+
+        const schemaWithMany: SchemaLike = {
+            tables: {
+                ...schema.tables,
+                users: { ...schema.tables["users"]!, relationMap: { trails: { field: "userId", kind: "many", references: "_id", table: "audit_log" } } },
+            },
+        };
+        const writer = createD1ContextDatabase({ exec: primary.exec, schema: schemaWithMany });
+
+        // No user row exists, so nothing would have reached the grouped counter without the up-front check.
+        await expect(writer.findMany("users", { with: { _count: { trails: true } } })).rejects.toThrow(/another database/u);
+    });
+
+    it("refuses a by-id delete of a table in a sibling database instead of reporting success", async () => {
+        expect.assertions(3);
+
+        const writer = createD1ContextDatabase({ exec: primary.exec, schema });
+
+        await expect(writer.delete("audit_log", "any-id")).rejects.toMatchObject({ code: "BAD_REQUEST" });
+        await expect(writer.deleteMany?.("audit_log", ["a", "b"])).rejects.toMatchObject({ code: "BAD_REQUEST" });
+        // A shard-local table holds no row here, which stays a no-op.
+        await expect(writer.delete("events", "any-id")).resolves.toBeUndefined();
+    });
+
+    it("hands a sibling-database relation read its page bounds", async () => {
+        expect.assertions(1);
+
+        const schemaWithMany: SchemaLike = {
+            tables: {
+                ...schema.tables,
+                users: { ...schema.tables["users"]!, relationMap: { trails: { field: "userId", kind: "many", references: "_id", table: "audit_log" } } },
+            },
+        };
+        const limits: (number | undefined)[] = [];
+        const writer = createD1ContextDatabase({
+            crossDatabaseReader: async (_table, args) => {
+                limits.push(args.limit);
+
+                return { continueCursor: null, isDone: true, page: [] };
+            },
+            exec: primary.exec,
+            schema: schemaWithMany,
+        });
+
+        await writer.insert("users", { _id: "u1", name: "ada" }, { allowExplicitId: true });
+        await writer.findMany("users", { with: { trails: { limit: 2 } } });
+
+        expect(limits.some((limit) => typeof limit === "number")).toBe(true);
+    });
 });

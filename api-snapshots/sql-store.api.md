@@ -177,7 +177,7 @@ interface SqlCtxDbOptions {
     cdc?: boolean;
     cdcRetentionMs?: number;
     clock?: () => number;
-    crossDatabaseReader?: (table: string, args: CrossShardReadArgs) => Promise<QueryPage>;
+    crossDatabaseReader?: (table: string, args: CrossDatabaseReadArgs) => Promise<QueryPage>;
     crossShardCounter?: (table: string, args: CrossShardCountArgs) => Promise<number>;
     crossShardReader?: (table: string, args: CrossShardReadArgs) => Promise<QueryPage>;
     database?: string;
@@ -508,6 +508,15 @@ const asSql: (fragment: SqlFragment) => SQL;
 Not exported, and reachable only through a signature above. Their members
 are part of that signature's meaning, so a change here is a change to the
 public API and is gated as one. Listed once per package, sorted by name.
+
+### `CrossDatabaseReadArgs` (type)
+
+```ts
+type CrossDatabaseReadArgs = CrossShardReadArgs & {
+    cursor?: null | string;
+    limit?: number;
+};
+```
 
 ### `ReadyRow` (type)
 
