@@ -275,17 +275,24 @@ class LunoraClient {
         ..poisoned = false
         ..pendingRun = null
         ..hasServerBase = false
-        ..serverBase = null;
+        ..serverBase = null
+        // What a subscriber displays is that identity's rows: blank it until the new identity's snapshot
+        // arrives (still-pending optimistic layers fold onto nothing). Set before any callback runs, so a
+        // callback that reads a query's value never sees the previous identity's; `delivered` is cleared
+        // so the blank is delivered even where it equals the value already held.
+        ..lastValue = foldOptimistic(null, entry.layers)
+        ..delivered = false;
     }
 
     _shapeRegistry.evictSession();
 
     // Every piece of state is evicted before any subscriber runs, and one subscriber that throws does not
-    // stop the others being told. What a subscriber displays is that identity's rows: blank it until the
-    // new identity's snapshot arrives (still-pending optimistic layers fold onto nothing).
+    // stop the others being told.
     for (final entry in entries) {
       try {
-        notifyTarget(entry, foldOptimistic(null, entry.layers));
+        entry
+          ..delivered = true
+          ..deliver(entry.lastValue);
       } on Object {
         continue;
       }

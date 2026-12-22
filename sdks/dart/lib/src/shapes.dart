@@ -379,7 +379,11 @@ class ShapeRegistry {
     }
 
     for (final shape in views) {
-      shape.onRows?.call(const <Object?>[]);
+      try {
+        shape.onRows?.call(const <Object?>[]);
+      } on Object {
+        continue;
+      }
     }
   }
 
