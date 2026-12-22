@@ -9,9 +9,9 @@ import createSqliteExec from "../__tests__/_helpers/node-sqlite";
  * `findMany({ with })` where every relation targets a `.global()` table, so each relation's read is a round trip
  * to another backend (D1 in production). `relations-with.bench.ts` keeps every table shard-local, where a read
  * is synchronous SQLite and the order relations load in costs nothing; here it is the whole cost. The relations
- * of one `with` are independent reads and load concurrently, so four of them cost about one round trip. Loaded
- * one after another they cost four, and the four-relation bench slows by close to that multiple while the
- * one-relation bench stays put.
+ * of one `with`, and the relations of one `_count`, are independent reads and load concurrently, so four of them
+ * cost about one round trip. Loaded one after another they cost four, and the four-relation benches slow by close
+ * to that multiple while the one-relation bench stays put.
  *
  * The global store is a second shard `ctx.db` over its own SQLite whose reads wait out a virtual round trip
  * (`tools/bench-latency.ts`): deterministic, no timers.
@@ -67,6 +67,11 @@ const remote = createShardContextDatabase({ schema: remoteSchema, sql: remoteHar
 /** A global writer whose reads each cost one round trip. */
 const globalWriter: DatabaseWriterLike = {
     ...remote,
+    count: async (...arguments_) => {
+        await clock.delay(ROUND_TRIP_TICKS);
+
+        return remote.count(...arguments_);
+    },
     findMany: async (...arguments_) => {
         await clock.delay(ROUND_TRIP_TICKS);
 
@@ -107,7 +112,7 @@ beforeAll(async () => {
     }
 });
 
-const page = async (withInput: Record<string, true>): Promise<void> => {
+const page = async (withInput: Record<string, Record<string, true> | true>): Promise<void> => {
     const result = await clock.run(async () => writer.findMany("messages", { limit: PAGE_SIZE, with: withInput }));
 
     if (result.page.length !== PAGE_SIZE) {
@@ -125,6 +130,14 @@ describe("findMany with: — relations on another backend", () => {
     test("four global relations (1 round trip when overlapped)", async ({ bench }) => {
         await bench("four global relations (1 round trip when overlapped)", async () => {
             await page({ author: true, editor: true, owner: true, reviewer: true });
+        }).run();
+    });
+
+    // A `_count` over a global table is one scalar count per distinct parent value, all in flight together; the
+    // relations of one `_count` load concurrently too, so four cost about the round trip of one.
+    test("four global counts (1 round trip when overlapped)", async ({ bench }) => {
+        await bench("four global counts (1 round trip when overlapped)", async () => {
+            await page({ _count: { author: true, editor: true, owner: true, reviewer: true } });
         }).run();
     });
 });

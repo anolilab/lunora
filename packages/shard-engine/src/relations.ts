@@ -549,59 +549,53 @@ const resolveWith = async (options: ResolveWithOptions): Promise<void> => {
      * a row the target's read policy hides (or one that no longer exists) is not counted. That takes both hops,
      * where a one-to-many count is a single grouped query.
      */
-    const countThrough = async (name: string, relation: ThroughRelationDefinitionLike): Promise<void> => {
+    const countThrough = async (relation: ThroughRelationDefinitionLike): Promise<(parent: Record<string, unknown>) => number> => {
         const links = await loadLinks(relation);
         const visible = await countReadable(relation.table, new Set([...links.values()].flatMap((linked) => [...linked])));
+
+        return (parent) => [...(links.get(parent["_id"]) ?? [])].filter((id) => visible.has(id)).length;
+    };
+
+    /** One grouped query for a one-hop relation: `GROUP BY <whereField> WHERE <whereField> IN (values)`, all parents in one round trip. */
+    const countKeyed = async (relation: KeyedRelationDefinitionLike): Promise<(parent: Record<string, unknown>) => number> => {
+        // `many`: count children whose FK matches this parent's reference.
+        // `one`: count target rows the parent's FK points at (0 or 1).
+        const [whereField, parentField] = relation.kind === "many" ? [relation.field, relation.references] : [relation.references, relation.field];
+        const values = distinctValues(parents, parentField);
+        // RLS: the child table's read policy is ANDed into the count, so a `_count` never reveals rows the caller could
+        // not read. A page whose FKs are all null skips the query.
+        const countByValue =
+            values.length === 0
+                ? new Map<unknown, number>()
+                : await groupedCounter(relation.table, whereField, values, relationBaseWhere?.(relation.table), relationBaseWhere);
+
+        return (parent) => {
+            const parentValue = parent[parentField];
+
+            // SameValueZero Map lookup: a numeric FK must come back from SQL as the same JS type as `parent[parentField]`.
+            return parentValue === null || parentValue === undefined ? 0 : (countByValue.get(parentValue) ?? 0);
+        };
+    };
+
+    /**
+     * Concurrent for the same reason the relations of a `with` are: each count is an independent read, and a count
+     * over a `.global()` table is a round trip to another backend. The tallies are written only once every count has
+     * settled, in the order `_count` names them, so `_count`'s key order (part of the encoding a live query compares)
+     * does not follow settle order.
+     */
+    const resolveCounts = async (counted: ReadonlyArray<readonly [string, RelationDefinitionLike]>): Promise<void> => {
+        const tallies = await Promise.all(
+            counted.map(async ([name, relation]) => [name, await (relation.through === undefined ? countKeyed(relation) : countThrough(relation))] as const),
+        );
 
         for (const parent of parents) {
             const counts = (parent["_count"] as Record<string, number> | undefined) ?? {};
 
-            counts[name] = [...(links.get(parent["_id"]) ?? [])].filter((id) => visible.has(id)).length;
+            for (const [name, tally] of tallies) {
+                counts[name] = tally(parent);
+            }
+
             parent["_count"] = counts;
-        }
-    };
-
-    const resolveCounts = async (counted: ReadonlyArray<readonly [string, RelationDefinitionLike]>): Promise<void> => {
-        for (const [name, relation] of counted) {
-            if (relation.through !== undefined) {
-                // eslint-disable-next-line no-await-in-loop -- one two-hop count per relation
-                await countThrough(name, relation);
-
-                continue;
-            }
-
-            // `many`: count children whose FK matches this parent's reference.
-            // `one`: count target rows the parent's FK points at (0 or 1).
-            const [whereField, parentField] = relation.kind === "many" ? [relation.field, relation.references] : [relation.references, relation.field];
-
-            // RLS: AND the child table's read policy into the grouped count so
-            // a `_count` can never reveal rows the caller couldn't read.
-            const policyWhere = relationBaseWhere?.(relation.table);
-
-            // Collect the distinct parent values we need counts for; skip the
-            // query entirely when the page is empty or all FKs are null.
-            const values = distinctValues(parents, parentField);
-
-            // Single grouped query: GROUP BY <whereField> WHERE <whereField> IN (values).
-            // All per-parent tallies come back in one round-trip. The outer loop
-            // is per-relation (sequential over relations, not per value); each
-            // iteration issues exactly one async call.
-            const countByValue =
-                values.length === 0
-                    ? new Map<unknown, number>()
-                    : // eslint-disable-next-line no-await-in-loop -- one grouped query per relation; collapses D per-value queries into 1
-                      await groupedCounter(relation.table, whereField, values, policyWhere, relationBaseWhere);
-
-            for (const parent of parents) {
-                const counts = (parent["_count"] as Record<string, number> | undefined) ?? {};
-                const parentValue = parent[parentField];
-
-                // JS SameValueZero Map lookup: safe for string ids; numeric FK
-                // values must arrive from SQL as the same JS type as parent[parentField]
-                // (the SQL→JS key-equality invariant introduced by the grouped path).
-                counts[name] = parentValue === null || parentValue === undefined ? 0 : (countByValue.get(parentValue) ?? 0);
-                parent["_count"] = counts;
-            }
         }
     };
 

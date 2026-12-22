@@ -25,6 +25,7 @@ const schema: SchemaLike = {
 };
 
 type Fetcher = ResolveWithOptions["fetcher"];
+type GroupedCounter = ResolveWithOptions["groupedCounter"];
 
 const page = (rows: Record<string, unknown>[]): QueryPage => {
     return { continueCursor: null, isDone: true, page: rows };
@@ -99,6 +100,78 @@ describe("with: relations load concurrently", () => {
         await done;
 
         expect(Object.keys(parents[0] ?? {})).toStrictEqual(["_id", "authorId", "editorId", "author", "editor"]);
+    });
+
+    it("has every `_count` query in flight before any of them settles, and writes the counts in `_count` order", async () => {
+        expect.assertions(3);
+
+        const releases = new Map<string, () => void>();
+        const groupedCounter = vi.fn<GroupedCounter>(
+            async (tableName: string, _whereField: string, values: unknown[]) =>
+                new Promise<Map<unknown, number>>((resolve) => {
+                    releases.set(tableName, () => {
+                        resolve(new Map(values.map((value) => [value, 1])));
+                    });
+                }),
+        );
+        const parents: Record<string, unknown>[] = [{ _id: "m1", authorId: "users-1", editorId: "editors-1" }];
+        const done = resolveWith({
+            fetcher: vi.fn<Fetcher>(),
+            groupedCounter,
+            parents,
+            schema,
+            tableName: "messages",
+            with: { _count: { author: true, editor: true } },
+        });
+
+        // A sequential loop would still be waiting on the author count.
+        expect(groupedCounter.mock.calls.map(([tableName]) => tableName)).toStrictEqual(["users", "editors"]);
+
+        // The editor count settles a macrotask turn before the author count.
+        releases.get("editors")?.();
+        await new Promise<void>((resolve) => {
+            setImmediate(resolve);
+        });
+        releases.get("users")?.();
+        await done;
+
+        expect(parents[0]?.["_count"]).toStrictEqual({ author: 1, editor: 1 });
+        expect(Object.keys(parents[0]?.["_count"] ?? {})).toStrictEqual(["author", "editor"]);
+    });
+
+    it("rejects with the first failed `_count` query and keeps every other one observed", async () => {
+        expect.assertions(1);
+
+        const rejections = new Map<string, () => void>();
+        const groupedCounter = vi.fn<GroupedCounter>(
+            async (tableName: string) =>
+                new Promise<Map<unknown, number>>((_resolve, reject) => {
+                    rejections.set(tableName, () => {
+                        reject(new Error(`${tableName} unavailable`));
+                    });
+                }),
+        );
+        // Settled from the start, so the only rejection that can go unhandled is one inside `resolveWith`.
+        const outcome = Promise.allSettled([
+            resolveWith({
+                fetcher: vi.fn<Fetcher>(),
+                groupedCounter,
+                parents: [{ _id: "m1", authorId: "users-1", editorId: "editors-1" }],
+                schema,
+                tableName: "messages",
+                with: { _count: { author: true, editor: true } },
+            }),
+        ]);
+
+        // The later count fails while the earlier one is still pending: awaiting the counts one by one would leave this
+        // rejection without a handler for a macrotask turn, which fails the run as an unhandled rejection.
+        rejections.get("editors")?.();
+        await new Promise<void>((resolve) => {
+            setImmediate(resolve);
+        });
+        rejections.get("users")?.();
+
+        await expect(outcome).resolves.toStrictEqual([{ reason: new Error("editors unavailable"), status: "rejected" }]);
     });
 
     it.each<[string, ResolveWithOptions["with"]]>([
