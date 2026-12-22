@@ -305,6 +305,37 @@ export const schema = defineSchema({
             expect(warnings[0]).toContain('"audit"');
         });
 
+        it("refuses to generate when a table already in the snapshot moves into a named database, rather than write a DROP TABLE for it", () => {
+            expect.assertions(4);
+
+            writeSchema(
+                `import { defineSchema, defineTable, v } from "@lunora/server";
+
+export const schema = defineSchema({
+    users: defineTable({ email: v.string() }).global(),
+});
+`,
+            );
+            runMigrateGenerateCommand({ cwd: workdir, logger: silentLogger(), name: "init", now: fixedNow });
+            writeSchema(
+                `import { defineSchema, defineTable, v } from "@lunora/server";
+
+export const schema = defineSchema({
+    users: defineTable({ email: v.string() }).global({ database: "audit" }),
+});
+`,
+            );
+
+            const migrations = join(workdir, "lunora", "migrations");
+            const before = readdirSync(migrations).toSorted((a, b) => a.localeCompare(b));
+            const result = runMigrateGenerateCommand({ cwd: workdir, logger: silentLogger(), name: "move", now: fixedNow });
+
+            expect(result.code).toBe(EXIT_CODE.USAGE);
+            expect(result.error).toContain("cannot move a table between databases: users");
+            expect(result.migrationFile).toBe("");
+            expect(readdirSync(migrations).toSorted((a, b) => a.localeCompare(b))).toStrictEqual(before);
+        });
+
         it("keeps a schema that names only a database's tables out of the default migration entirely", () => {
             expect.assertions(2);
 
