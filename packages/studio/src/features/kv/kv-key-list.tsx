@@ -41,6 +41,7 @@ type KeyListAction =
     | { cursor: null | string; generation: number; keys: KvKeyEntry[]; listComplete: boolean; type: "appendPage" }
     | { deleted: string[]; error: null | string; type: "bulkDeleted" }
     | { error: string; generation?: number; type: "loadFailed" }
+    | { entry: KvKeyEntry; type: "keySaved" }
     | { name: string; type: "keyDeleted" | "toggleBulk" }
     | { name: null | string; type: "selectKey" }
     | { names: string[]; type: "toggleAllBulk" }
@@ -61,6 +62,10 @@ const INITIAL_KEY_LIST_STATE: KeyListState = {
     reloadNonce: 0,
     selectedKey: null,
 };
+
+/** Replace the listed row `saved` names. */
+const withEntry = (keys: KeyListState["keys"], saved: KvKeyEntry): KeyListState["keys"] =>
+    keys === null ? null : keys.map((entry) => (entry.name === saved.name ? saved : entry));
 
 const keyListReducer = (state: KeyListState, action: KeyListAction): KeyListState => {
     switch (action.type) {
@@ -120,6 +125,9 @@ const keyListReducer = (state: KeyListState, action: KeyListAction): KeyListStat
                 keys: state.keys === null ? null : state.keys.filter((entry) => entry.name !== action.name),
                 selectedKey: null,
             };
+        }
+        case "keySaved": {
+            return { ...state, keys: withEntry(state.keys, action.entry) };
         }
         case "loadFailed": {
             if (action.generation !== undefined && action.generation !== state.reloadNonce) {
@@ -242,6 +250,11 @@ const KvKeyList = ({ namespace }: { readonly namespace: string }): ReactElement 
 
     const onKeyDeleted = (name: string): void => {
         dispatch({ name, type: "keyDeleted" });
+    };
+
+    // The editor re-sends the listed expiration on its next save, so a stale row would undo this one's.
+    const onKeySaved = (entry: KvKeyEntry): void => {
+        dispatch({ entry, type: "keySaved" });
     };
 
     const onToggleBulk = (name: string): void => {
@@ -400,6 +413,7 @@ const KvKeyList = ({ namespace }: { readonly namespace: string }): ReactElement 
                             keyName={selectedKey}
                             namespace={namespace}
                             onDeleted={onKeyDeleted}
+                            onSaved={onKeySaved}
                         />
                     )}
                 </SheetContent>
