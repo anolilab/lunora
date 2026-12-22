@@ -607,29 +607,44 @@ const resolveWith = async (options: ResolveWithOptions): Promise<void> => {
         }
     };
 
-    for (const [name, value] of Object.entries(withInput)) {
-        if (value === undefined || value === false) {
-            continue;
-        }
+    const requested = Object.entries(withInput).filter(
+        (entry): entry is [string, NestedWith | Record<string, true> | true] => entry[1] !== undefined && entry[1] !== false,
+    );
 
-        if (name === "_count") {
-            // eslint-disable-next-line no-await-in-loop -- relations resolved sequentially; each batched fetch mutates the shared parent page in place
-            await resolveCounts(value as Record<string, true>);
-
-            continue;
-        }
-
-        const relation = requireRelation(name);
-        const nested: NestedWith = value === true ? {} : value;
-
-        if (relation.through === undefined) {
-            // eslint-disable-next-line no-await-in-loop -- same
-            await (relation.kind === "one" ? loadOne(name, relation, nested) : loadMany(name, relation, nested));
-        } else {
-            // eslint-disable-next-line no-await-in-loop -- same
-            await loadThrough(name, relation, nested);
+    // Each load assigns its key when its read settles, which is not the order `with` names them in. Reserving the keys
+    // first keeps every row's key order, and so its wire encoding, the same from run to run: a live query compares
+    // that encoding to skip pushing an unchanged result. An `undefined` left unassigned is dropped by the encoder.
+    for (const parent of parents) {
+        for (const [name] of requested) {
+            if (!Object.hasOwn(parent, name)) {
+                parent[name] = undefined;
+            }
         }
     }
+
+    // Concurrent: the relations are independent reads that each write their own key on the parents, so a relation on
+    // another backend (a `.global()` table over D1) costs one round trip for the whole `with`, not one per relation.
+    // The fan-out budget is shared and only tightens the bound on subrequests; both its branches return the same rows,
+    // so which relation draws on it first does not change the result. Each task is an `async` closure so a synchronous
+    // refusal (an unknown relation) rejects the `Promise.all` instead of leaving started loads unobserved.
+    await Promise.all(
+        requested.map(async ([name, value]) => {
+            if (name === "_count") {
+                await resolveCounts(value as Record<string, true>);
+
+                return;
+            }
+
+            const relation = requireRelation(name);
+            const nested: NestedWith = value === true ? {} : value;
+
+            if (relation.through === undefined) {
+                await (relation.kind === "one" ? loadOne(name, relation, nested) : loadMany(name, relation, nested));
+            } else {
+                await loadThrough(name, relation, nested);
+            }
+        }),
+    );
 };
 
 /**
