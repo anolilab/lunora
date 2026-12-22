@@ -61,16 +61,29 @@ interface ExportSink {
     name: string;
 }
 
+/** A shard's stored position: the last op-log `seq` delivered, and the CDC epoch that `seq` belongs to. */
+interface ExportShardCursor {
+    cursor: number;
+
+    /**
+     * Sent back on the next pass so the shard refuses a position from before a
+     * point-in-time restore even after new writes have carried its log past
+     * `cursor`. Absent for a shard that reports no epoch, and for an entry stored
+     * before epochs were kept.
+     */
+    epoch?: string;
+}
+
 /**
  * Durable per-shard cursor store, keyed by sink name. Mirrors the
- * `__lunora_source_cursor` watermark from CDC-in: the last op-log `seq` each
- * shard was delivered through. Injected so the tap stays testable and workerd-safe
+ * `__lunora_source_cursor` watermark from CDC-in. A custom store must keep both
+ * halves of each {@link ExportShardCursor}. Injected so the tap stays testable and workerd-safe
  * — {@link createMemoryCursorStore} for tests, {@link createKvCursorStore} for a
  * deployment.
  */
 interface ExportCursorStore {
-    read: (sink: string) => Promise<Record<string, number>>;
-    write: (sink: string, cursors: Record<string, number>) => Promise<void>;
+    read: (sink: string) => Promise<Record<string, ExportShardCursor>>;
+    write: (sink: string, cursors: Record<string, ExportShardCursor>) => Promise<void>;
 }
 
 /** A shard the tap could not drain this pass (sink failure or shard error); its cursor was left un-advanced for retry. */
@@ -81,7 +94,7 @@ interface ExportTapFailure {
 
 /** Outcome of one drain pass. */
 interface ExportTapResult {
-    /** The persisted per-shard cursor map after this pass. */
+    /** The persisted per-shard `seq` after this pass; the epochs stay in the cursor store. */
     cursors: Record<string, number>;
     /** Total changes handed to a sink and acknowledged this pass. A sink that filters changes out still acknowledges them, so they count here. */
     delivered: number;
@@ -197,6 +210,22 @@ const deliverWithRetry = async (
     }
 };
 
+/** Split the stored entries into the coordinator's parallel maps; a shard without an epoch gets no `epochs` key. */
+const toFeedPosition = (entries: Record<string, ExportShardCursor>): { cursors: Record<string, number>; epochs: Record<string, string> } => {
+    const cursors: Record<string, number> = {};
+    const epochs: Record<string, string> = {};
+
+    for (const [shardKey, { cursor, epoch }] of Object.entries(entries)) {
+        cursors[shardKey] = cursor;
+
+        if (epoch !== undefined) {
+            epochs[shardKey] = epoch;
+        }
+    }
+
+    return { cursors, epochs };
+};
+
 /**
  * Run one drain pass of the export tap for a single sink. Reads the durable
  * cursor, pulls the op-log change feed, delivers each shard's ordered batch (with
@@ -221,16 +250,18 @@ const runExportTap = async (options: RunExportTapOptions): Promise<ExportTapResu
     } = options;
 
     const priorCursors = await cursorStore.read(sink.name);
-    const feed = await coordinator.orchestrateCdcSync(shardDO, { cursors: priorCursors, defaultShardKey, headers, limit, tables });
+    const feed = await coordinator.orchestrateCdcSync(shardDO, { ...toFeedPosition(priorCursors), defaultShardKey, headers, limit, tables });
 
-    const nextCursors: Record<string, number> = { ...priorCursors };
+    const nextCursors: Record<string, ExportShardCursor> = { ...priorCursors };
     const failures: ExportTapFailure[] = [];
     let delivered = 0;
     let hasMore = false;
 
     for (const shard of feed.shards) {
         // A shard the feed itself could not read (timeout / error): leave its
-        // cursor untouched so the next pass retries. Never blocks other shards.
+        // entry untouched so the next pass retries. Never blocks other shards.
+        // That includes the old epoch of a forked shard: adopting the
+        // new one would resume across the fork and skip the changes in between.
         if (shard.error) {
             failures.push({ error: shard.error.message, shardKey: shard.shardKey });
             hasMore = true;
@@ -239,11 +270,12 @@ const runExportTap = async (options: RunExportTapOptions): Promise<ExportTapResu
         }
 
         const rawChanges = shard.changes ?? [];
+        const position: ExportShardCursor = { cursor: shard.cursor, ...(shard.epoch === undefined ? {} : { epoch: shard.epoch }) };
 
         // Empty page → nothing to deliver; still advance to the shard's reported
         // cursor (it may have moved past filtered rows), a safe no-op for the sink.
         if (rawChanges.length === 0) {
-            nextCursors[shard.shardKey] = shard.cursor;
+            nextCursors[shard.shardKey] = position;
 
             continue;
         }
@@ -257,7 +289,7 @@ const runExportTap = async (options: RunExportTapOptions): Promise<ExportTapResu
 
             // Ack: advance the cursor. At-least-once — the cursor moves only after
             // the sink confirms receipt.
-            nextCursors[shard.shardKey] = shard.cursor;
+            nextCursors[shard.shardKey] = position;
             delivered += changes.length;
 
             // Against the page size the SHARD applied, not the caller's `limit`:
@@ -280,7 +312,7 @@ const runExportTap = async (options: RunExportTapOptions): Promise<ExportTapResu
     // point of at-least-once + a durable cursor.
     await cursorStore.write(sink.name, nextCursors);
 
-    return { cursors: nextCursors, delivered, failures, hasMore, shards: feed.shards.length };
+    return { cursors: toFeedPosition(nextCursors).cursors, delivered, failures, hasMore, shards: feed.shards.length };
 };
 
 /**
@@ -503,8 +535,8 @@ const r2Sink = (config: { bucket: R2PutLike; name: string; prefix?: string }): E
 };
 
 /** In-memory cursor store for tests. `snapshot` exposes the persisted cursors for assertions. */
-const createMemoryCursorStore = (): ExportCursorStore & { snapshot: () => Record<string, Record<string, number>> } => {
-    const state: Record<string, Record<string, number>> = {};
+const createMemoryCursorStore = (): ExportCursorStore & { snapshot: () => Record<string, Record<string, ExportShardCursor>> } => {
+    const state: Record<string, Record<string, ExportShardCursor>> = {};
 
     return {
         read: (sink) => Promise.resolve({ ...state[sink] }),
@@ -522,6 +554,19 @@ interface KvLike {
     get: (key: string, type: "json") => Promise<unknown>;
     put: (key: string, value: string) => Promise<unknown>;
 }
+
+/** Decode one stored KV value, or `undefined` when it is malformed. */
+const decodeShardCursor = (value: unknown): ExportShardCursor | undefined => {
+    // Entries written before epochs were kept are a bare `seq`; reading them as
+    // malformed would restart a deployed tap from the beginning of the log.
+    const { cursor, epoch } = (typeof value === "object" && value !== null ? value : { cursor: value }) as { cursor?: unknown; epoch?: unknown };
+
+    if (typeof cursor !== "number" || !Number.isFinite(cursor)) {
+        return undefined;
+    }
+
+    return { cursor, ...(typeof epoch === "string" && epoch.length > 0 ? { epoch } : {}) };
+};
 
 /**
  * KV-backed durable cursor store. The watermark key mirrors the CDC-in
@@ -541,11 +586,13 @@ const createKvCursorStore = (kv: KvLike, options?: { keyPrefix?: string }): Expo
                 return {};
             }
 
-            const cursors: Record<string, number> = {};
+            const cursors: Record<string, ExportShardCursor> = {};
 
             for (const [shardKey, value] of Object.entries(raw as Record<string, unknown>)) {
-                if (typeof value === "number" && Number.isFinite(value)) {
-                    cursors[shardKey] = value;
+                const entry = decodeShardCursor(value);
+
+                if (entry) {
+                    cursors[shardKey] = entry;
                 }
             }
 

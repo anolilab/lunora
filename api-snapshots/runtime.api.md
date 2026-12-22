@@ -753,8 +753,8 @@ interface ExportChange {
 
 ```ts
 interface ExportCursorStore {
-    read: (sink: string) => Promise<Record<string, number>>;
-    write: (sink: string, cursors: Record<string, number>) => Promise<void>;
+    read: (sink: string) => Promise<Record<string, ExportShardCursor>>;
+    write: (sink: string, cursors: Record<string, ExportShardCursor>) => Promise<void>;
 }
 ```
 
@@ -2775,7 +2775,7 @@ const createLunoraHandler: (options?: LunoraHandlerOptions) => ((request: Reques
 
 ```ts
 const createMemoryCursorStore: () => ExportCursorStore & {
-    snapshot: () => Record<string, Record<string, number>>;
+    snapshot: () => Record<string, Record<string, ExportShardCursor>>;
 };
 ```
 
@@ -3327,6 +3327,15 @@ interface ExplainableFunction {
     rls?: {
         explain?: (input: ExplainAccessRequest) => unknown;
     };
+}
+```
+
+### `ExportShardCursor` (interface)
+
+```ts
+interface ExportShardCursor {
+    cursor: number;
+    epoch?: string;
 }
 ```
 
