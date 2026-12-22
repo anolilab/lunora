@@ -412,6 +412,110 @@ describe("lunoraClient — retry hint on a failing subscription", () => {
         expect(log).toStrictEqual([[{ _id: "a", text: "x" }], "SUBSCRIPTION_REFRESH_FAILED", [{ _id: "a", text: "x" }]]);
     });
 
+    /** A client that logs each value and error code of one subscription holding the value sent at cursor 10. */
+    const openLogged = () => {
+        const client = new LunoraClient({
+            fetch: async () => jsonResponse({ result: null }),
+            reconnect: { initialDelayMs: 60_000, jitter: false, maxDelayMs: 60_000 },
+            url: "https://app.example",
+            WebSocket: createMockWebSocket(),
+        });
+        const log: unknown[] = [];
+
+        client.subscribe(
+            fnRef("items:count"),
+            {},
+            (value) => {
+                log.push(value);
+            },
+            {
+                onError: (error) => {
+                    log.push(error.code);
+                },
+            },
+        );
+
+        const socket = latestSocket();
+
+        socket.open();
+
+        const id = firstSub(socket).id as string;
+
+        socket.receive({ cursor: 10, data: 5, epoch: "e1", id, type: "data" });
+
+        return { client, id, log, socket };
+    };
+
+    const reopen = (socket: MockSocket): MockSocket => {
+        socket.triggerClose();
+        vi.advanceTimersByTime(60_000);
+
+        const next = latestSocket();
+
+        next.open();
+
+        return next;
+    };
+
+    it("hands the held value back when a resume follows the error", () => {
+        expect.assertions(2);
+
+        const { client, id, log, socket } = openLogged();
+
+        socket.receive(refreshFailure(id));
+
+        const second = reopen(socket);
+
+        expect(firstSub(second).query.sinceSeq).toBe(10);
+
+        second.receive({ cursor: 12, epoch: "e1", id, type: "resume" });
+
+        expect(log).toStrictEqual([5, "SUBSCRIPTION_REFRESH_FAILED", 5]);
+
+        client.close();
+    });
+
+    it("fires no value callback for a resume when the subscribers still hold the value", () => {
+        expect.assertions(1);
+
+        const { client, id, log, socket } = openLogged();
+
+        reopen(socket).receive({ cursor: 12, epoch: "e1", id, type: "resume" });
+
+        expect(log).toStrictEqual([5]);
+
+        client.close();
+    });
+
+    it("hands the held value back when a settled frame ends the failure and cancels the retry", () => {
+        expect.assertions(2);
+
+        const { client, id, log, socket } = openLogged();
+
+        socket.receive(refreshFailure(id, 5000));
+        socket.receive({ cursor: 12, epoch: "e1", id, type: "settled" });
+
+        vi.advanceTimersByTime(5000);
+
+        expect(subscribeFramesFor(socket, id)).toHaveLength(1);
+        expect(log).toStrictEqual([5, "SUBSCRIPTION_REFRESH_FAILED", 5]);
+
+        client.close();
+    });
+
+    it("does not pass off the held value as current when a settled frame follows one it could not decode", () => {
+        expect.assertions(1);
+
+        const { client, id, log, socket } = openLogged();
+
+        socket.receive({ cursor: 11, data: ["$lunora.wire$", "bigint", "9".repeat(2000)], epoch: "e1", id, type: "data" });
+        socket.receive({ cursor: 12, epoch: "e1", id, type: "settled" });
+
+        expect(log).toStrictEqual([5, "WIRE_DECODE_FAILED"]);
+
+        client.close();
+    });
+
     it("never re-subscribes an error that carries no hint", () => {
         expect.assertions(1);
 

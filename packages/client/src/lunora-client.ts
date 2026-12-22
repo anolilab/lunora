@@ -114,7 +114,17 @@ import {
     SubscriptionRegistry,
     wrapSubscriber,
 } from "./subscription";
-import { advanceWatermark, commitDataFrame, fanCheckpoints, isNonFinalRunFrame, isStaleDataFrame, replayableValue, withdrawBase } from "./subscription-frames";
+import {
+    advanceWatermark,
+    commitDataFrame,
+    fanCheckpoints,
+    isNonFinalRunFrame,
+    isStaleDataFrame,
+    redeliverHeldValue,
+    replayableValue,
+    settledOwesValue,
+    withdrawBase,
+} from "./subscription-frames";
 import type { LeaderMirror, TabLeadershipHost } from "./tab-leadership";
 import {
     onBecomeLeader,
@@ -9559,7 +9569,8 @@ class LunoraClient {
      * still current. We keep `lastValue` as-is, mark the sub acked, and advance
      * the cursor (re-persisting so the next reconnect resumes from the newer
      * watermark). No callback fires — the value didn't change, and `subscribe()`
-     * already replayed the cached value to every consumer synchronously.
+     * already replayed the cached value to every consumer synchronously — unless the
+     * subscribers are owed a value (see {@link owesValue}), which no other frame will bring.
      */
     private handleResumeMessage(message: ServerResumeMessage): void {
         const state = this.subscriptions.getById(message.id);
@@ -9570,6 +9581,10 @@ class LunoraClient {
 
         // The cached value is current as of the cursor it resumed from, so a run cut off before it is void.
         state.pendingDeltaRun = undefined;
+
+        // Read before `awaitingSnapshot` is cleared.
+        const owed = owesValue(state);
+
         // A reconnect after a discarded run resumes from the cursor before it, which proves the base current.
         state.awaitingSnapshot = false;
         state.baseIncomplete = false;
@@ -9580,8 +9595,8 @@ class LunoraClient {
         this.ackAndAdvanceCursor(state, message.cursor, message.epoch);
         // The value the cursor resumed from (a hydrated one) is confirmed now, and no data frame is coming to say so.
         // Only a value: a resume that proves nothing current must not read as a withdrawal.
-        if (state.serverBase !== undefined) {
-            this.mirrorBase(state);
+        if (state.serverBase !== undefined && this.mirrorBase(state) && owed) {
+            redeliverHeldValue(state);
         }
 
         notifyProvenance(state);
@@ -9627,7 +9642,13 @@ class LunoraClient {
             return;
         }
 
+        const owed = settledOwesValue(state);
+
         this.ackAndAdvanceCursor(state, message.cursor, message.epoch);
+
+        if (owed) {
+            redeliverHeldValue(state);
+        }
 
         if (message.lastMutationId !== undefined) {
             // `Math.max`, like the `data`-frame and cross-tab `settled` siblings.

@@ -2,8 +2,16 @@ import type { ConnectionStatus } from "./connection-state";
 import { dropConfirmedLayers, refoldSubscription } from "./optimistic-layers";
 import type { ShapeSubscriptionState } from "./shape-state";
 import type { SubscriptionError, SubscriptionState } from "./subscription";
-import { fanSubscriptionError, setSubscriptionAck, SubscriptionRegistry } from "./subscription";
-import { advanceWatermark, commitDataFrame, fanCheckpoints, isForeignStamp, isLiveTransition } from "./subscription-frames";
+import { fanSubscriptionError, owesValue, setSubscriptionAck, settleOwedValue, SubscriptionRegistry } from "./subscription";
+import {
+    advanceWatermark,
+    commitDataFrame,
+    fanCheckpoints,
+    isForeignStamp,
+    isLiveTransition,
+    redeliverHeldValue,
+    settledOwesValue,
+} from "./subscription-frames";
 
 /**
  * Whether a frame stamped `claims` was read under the claims this tab holds; if not yet known, `retry` replays the frame.
@@ -266,6 +274,10 @@ export const onFollowerSubscriptionData = (
     const firstValue = !state.valueReceived;
 
     state.valueReceived = true;
+
+    // Read before the commit clears `awaitingSnapshot`.
+    const owed = owesValue(state);
+
     commitDataFrame(state, data, cursor === undefined ? { blank, claims } : { claims, cursor, epoch });
 
     // A marked blank withdraws the value without confirming it, so the replica must not be handed it as one:
@@ -287,6 +299,8 @@ export const onFollowerSubscriptionData = (
         dropConfirmedLayers(state, cursor);
     }
 
+    // A withdrawal is no value to owe: settling it would leave a subscriber with no `onError` showing the old one.
+    settleOwedValue(state, owed && data !== undefined);
     refoldSubscription(state, data);
 
     if (firstValue) {
@@ -380,7 +394,13 @@ export const onFollowerSubscriptionSettled = (
         return;
     }
 
+    const owed = settledOwesValue(state);
+
     host.ackAndAdvanceCursor(state, cursor, epoch);
+
+    if (owed) {
+        redeliverHeldValue(state);
+    }
 
     if (lastMutationId !== undefined && clientId === host.clientIdentifier()) {
         advanceWatermark(state, lastMutationId);
