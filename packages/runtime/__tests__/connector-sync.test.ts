@@ -23,9 +23,19 @@ const noopNamespace: ShardNamespaceLike = {
 const ADMIN_TOKEN = "admin-bear";
 
 type CdcChange = { doc?: Record<string, unknown>; id: string; op: string; seq: number; table: string };
-type CdcShardOutcome = { changes: CdcChange[]; cursor: number; shardKey: string };
+type CdcShardOutcome = {
+    changes?: CdcChange[];
+    cursor: number;
+    epoch?: string;
+    error?: { code: string; message: string; timedOut: boolean };
+    shardKey: string;
+};
 
 interface FakeStore {
+    /** Per-shard CDC epoch; a request echoing another one is refused, as the real shard does. */
+    epochs?: Record<string, string>;
+    /** Shards that answer with this error instead of a page. */
+    errors?: Record<string, { code: string; message: string; timedOut: boolean }>;
     /** Per-shard CDC log, indexed by shard key; each entry is the full ordered change list. */
     logs: Record<string, CdcChange[]>;
 }
@@ -37,7 +47,10 @@ interface FakeStore {
  */
 const createSyncWorker = (store: FakeStore) => {
     const orchestrateCdcSync = vi.fn<
-        (namespace: unknown, request: { cursors?: Record<string, number>; defaultShardKey?: string; limit?: number }) => Promise<unknown>
+        (
+            namespace: unknown,
+            request: { cursors?: Record<string, number>; defaultShardKey?: string; epochs?: Record<string, string>; limit?: number },
+        ) => Promise<unknown>
     >(async (_namespace, request) => {
         const cursors = request.cursors ?? {};
         // Mirrors the real shard (`readCdcChanges`): an ABSENT limit is not
@@ -48,13 +61,28 @@ const createSyncWorker = (store: FakeStore) => {
 
         for (const [shardKey, log] of Object.entries(store.logs)) {
             const since = cursors[shardKey] ?? 0;
+            const epoch = store.epochs?.[shardKey];
+            const sinceEpoch = request.epochs?.[shardKey];
+            const error =
+                sinceEpoch === undefined || sinceEpoch === epoch
+                    ? store.errors?.[shardKey]
+                    : { code: "CDC_TIMELINE_FORKED", message: `resume at epoch ${String(epoch)}`, timedOut: false };
+
+            if (error !== undefined) {
+                shards.push({ cursor: since, epoch: sinceEpoch, error, shardKey });
+
+                continue;
+            }
+
             const page = log.filter((change) => change.seq > since).slice(0, limit);
             const cursor = page.at(-1)?.seq ?? since;
 
-            shards.push({ changes: page, cursor, shardKey });
+            shards.push({ changes: page, cursor, epoch, shardKey });
         }
 
-        return { failed: 0, ok: shards.length, shards };
+        const failed = shards.filter((shard) => shard.error !== undefined).length;
+
+        return { failed, ok: shards.length - failed, shards };
     });
 
     return {
@@ -231,6 +259,71 @@ describe("connector sync endpoint", () => {
 
         expect(page.changes).toHaveLength(1000);
         expect(page.hasMore).toBe(true);
+    });
+
+    it.each(["CDC_LOG_TRIMMED", "CDC_PAYLOAD_COMPACTED", "CDC_TIMELINE_FORKED"])(
+        "answers 409 %s instead of caught up when a shard refuses its cursor",
+        async (code) => {
+            expect.assertions(2);
+
+            const { worker } = createSyncWorker({
+                errors: { c2: { code, message: "resume from a snapshot", timedOut: false } },
+                logs: { c1: [{ doc: { _id: "m1" }, id: "m1", op: "insert", seq: 1, table: "messages" }], c2: [] },
+            });
+
+            const response = await post(worker, { tables: ["messages"] });
+
+            expect(response.status).toBe(409);
+            await expect(response.json()).resolves.toMatchObject({ error: { code, message: 'shard "c2": resume from a snapshot' } });
+        },
+    );
+
+    it("refuses a cursor from before a restore that new writes have already passed", async () => {
+        expect.assertions(3);
+
+        const store: FakeStore = {
+            epochs: { c1: "before" },
+            logs: { c1: [{ doc: { _id: "m1" }, id: "m1", op: "insert", seq: 1, table: "messages" }] },
+        };
+        const { worker } = createSyncWorker(store);
+        const first = await syncPage(worker, { tables: ["messages"] });
+
+        const sameTimeline = await syncPage(worker, { cursor: first.nextCursor, tables: ["messages"] });
+
+        expect(sameTimeline.changes).toHaveLength(0);
+
+        store.epochs = { c1: "after" };
+        store.logs["c1"] = [1, 2].map((seq) => {
+            return { doc: { _id: `n${String(seq)}` }, id: `n${String(seq)}`, op: "insert", seq, table: "messages" };
+        });
+
+        const response = await post(worker, { cursor: first.nextCursor, tables: ["messages"] });
+
+        expect(response.status).toBe(409);
+        await expect(response.json()).resolves.toMatchObject({ error: { code: "CDC_TIMELINE_FORKED" } });
+    });
+
+    it("serves the other shards when one times out, and reads that shard again from where it was", async () => {
+        expect.assertions(3);
+
+        const store: FakeStore = {
+            errors: { c2: { code: "SHARD_TIMEOUT", message: "timed out", timedOut: true } },
+            logs: {
+                c1: [{ doc: { _id: "m1" }, id: "m1", op: "insert", seq: 1, table: "messages" }],
+                c2: [{ doc: { _id: "m2" }, id: "m2", op: "insert", seq: 1, table: "messages" }],
+            },
+        };
+        const { worker } = createSyncWorker(store);
+        const first = await syncPage(worker, { tables: ["messages"] });
+
+        expect(first.changes).toHaveLength(1);
+
+        store.errors = {};
+
+        const second = await syncPage(worker, { cursor: first.nextCursor, tables: ["messages"] });
+
+        expect(second.changes).toHaveLength(1);
+        expect(second.changes[0]).toMatchObject({ doc: { _id: "m2" } });
     });
 
     it("captures deletes (no post-image) as a tombstone with the primary key", async () => {

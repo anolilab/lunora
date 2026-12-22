@@ -19,6 +19,8 @@ const CURSOR_ENCODER = new TextEncoder();
  * position as one black-box `state` value (the contract Fivetran/Airbyte expect).
  */
 interface ConnectorCursorState {
+    /** Per-shard CDC epoch the position in `s` belongs to, so a shard restored since refuses it. No entry for a shard that reported none. */
+    e: Record<string, string>;
     /** Global (D1) CDC `seq` last read through. */
     g: number;
     /** Per-shard CDC `seq` last read through, keyed by shard key. */
@@ -41,7 +43,7 @@ const encodeConnectorCursor = (state: ConnectorCursorState): string => toBase64U
  * crash the endpoint — the worst case is a full re-sync, which is safe (upsert).
  */
 const decodeConnectorCursor = (token: unknown): ConnectorCursorState => {
-    const empty: ConnectorCursorState = { g: 0, s: {}, v: 1 };
+    const empty: ConnectorCursorState = { e: {}, g: 0, s: {}, v: 1 };
 
     if (typeof token !== "string" || token.length === 0) {
         return empty;
@@ -58,7 +60,15 @@ const decodeConnectorCursor = (token: unknown): ConnectorCursorState => {
             }
         }
 
-        return { g: typeof parsed.g === "number" && Number.isFinite(parsed.g) ? parsed.g : 0, s: sanitized, v: 1 };
+        const epochs: Record<string, string> = {};
+
+        for (const [key, value] of Object.entries(parsed.e ?? {})) {
+            if (typeof value === "string") {
+                epochs[key] = value;
+            }
+        }
+
+        return { e: epochs, g: typeof parsed.g === "number" && Number.isFinite(parsed.g) ? parsed.g : 0, s: sanitized, v: 1 };
     } catch {
         return empty;
     }
@@ -117,5 +127,8 @@ const foldCdcPage = (changes: ConnectorChange[], pageChanges: ReadonlyArray<Reco
     return pageSize !== undefined && pageChanges.length >= pageSize;
 };
 
+/** The shard refusals that no retry of the same cursor clears: the changes behind it are gone, so the consumer has to re-seed. */
+const RESEED_CODES: ReadonlySet<string> = new Set(["CDC_LOG_TRIMMED", "CDC_PAYLOAD_COMPACTED", "CDC_TIMELINE_FORKED"]);
+
 export type { ConnectorCursorState };
-export { decodeConnectorCursor, encodeConnectorCursor, flattenCdcChange, foldCdcPage, shardCdcPageSize };
+export { decodeConnectorCursor, encodeConnectorCursor, flattenCdcChange, foldCdcPage, RESEED_CODES, shardCdcPageSize };
