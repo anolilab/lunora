@@ -18,11 +18,12 @@
     "workflow_dispatch": # yamllint disable-line rule:empty-values
 
 "concurrency":
-    # A release branch takes several pushes in a row — the squashed PR, then
-    # semantic-release's own commits. Only the newest tree is worth a report, and
-    # the older runs would upload a base that is immediately superseded.
+    # Let the running run finish. This took the newest push only, by cancelling the
+    # run in progress, but `alpha` moves faster than the suite: 57 of the last 60 runs
+    # were cancelled and the baseline went stale again. GitHub keeps one pending run
+    # per group, the newest, so pushes in between are still skipped.
     "group": "${{ github.workflow }}-${{ github.ref }}"
-    "cancel-in-progress": true
+    "cancel-in-progress": false
 
 "permissions":
     "contents": "read"

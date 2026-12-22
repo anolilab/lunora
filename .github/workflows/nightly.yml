@@ -887,6 +887,7 @@
     "report-failure":
         "name": "Report nightly failure"
         "runs-on": "ubuntu-latest"
+        "timeout-minutes": 10
         "if": "always() && github.event_name == 'schedule'"
         "needs": ["test-full", "test-workerd", "e2e", "templates-full", "test-celld", "test-mysql", "test-postgres", "sdk-conformance"]
         "permissions":

@@ -4,16 +4,22 @@
     "pull_request":
         "paths": ["**/*.tsx"]
 
-"permissions":
-    "contents": "read"
-    "pull-requests": "write"
-    # react-doctor publishes a commit status for the scan result; without this
-    # it warns "Resource not accessible by integration" and skips the status.
-    "statuses": "write"
+"concurrency":
+    "group": "${{ github.workflow }}-${{ github.ref }}"
+    "cancel-in-progress": true
+
+"permissions": {}
 
 "jobs":
     "react-doctor":
         "runs-on": "ubuntu-latest"
+        "timeout-minutes": 15
+        "permissions":
+            "contents": "read"
+            "pull-requests": "write"
+            # react-doctor publishes a commit status for the scan result; without this
+            # it warns "Resource not accessible by integration" and skips the status.
+            "statuses": "write"
         "steps":
             - "name": "Harden Runner"
               "uses": "step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c" # v2.24.1

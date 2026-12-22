@@ -122,7 +122,9 @@ describe("hyperdrive global — Postgres (pglite) integration", () => {
             run: async (statement, parameters) => {
                 const result = await harness.exec.run(statement, parameters);
 
-                if (/^CREATE (?:UNIQUE )?INDEX/u.test(statement) && !lost.has(statement)) {
+                const createsIndex = ["CREATE INDEX", "CREATE UNIQUE INDEX"].some((prefix) => statement.startsWith(prefix));
+
+                if (createsIndex && !lost.has(statement)) {
                     lost.add(statement);
 
                     throw Object.assign(new Error('duplicate key value violates unique constraint "pg_class_relname_nsp_index"'), { code: "23505" });
