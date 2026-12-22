@@ -3326,6 +3326,12 @@ abstract class ShardDO {
     /** Route events queued on each socket and not yet run; bounded by `MAX_QUEUED_SOCKET_EVENTS` for frames. */
     private readonly queuedSocketEvents = new WeakMap<ShardSocketLike, number>();
 
+    /**
+     * Whether an open socket may carry an `adminUntil` deadline. Starts `true`, since a woken instance does not know what its
+     * hibernated sockets carry; the first alarm tick finds out, and a shard without such a socket is not scanned again.
+     */
+    private mayHoldAdminDeadlines = true;
+
     /** Sockets whose close is in progress: their room membership is being torn down, so nothing new may join or leave. */
     private readonly closingSockets = new WeakSet<ShardSocketLike>();
 
@@ -9684,6 +9690,18 @@ abstract class ShardDO {
 
         this.globalPollArmedAt = undefined;
 
+        // A contained tier failure re-arms at the fixed floor (a conservative
+        // retry) rather than stranding its loop or spinning immediately.
+        const pollTier = async (tag: string, run: () => Promise<number | undefined> | number | undefined): Promise<number | undefined> => {
+            try {
+                return await run();
+            } catch (error) {
+                this.recordShapeError(tag, error, trace);
+
+                return Date.now() + ShardDO.GLOBAL_SHAPE_POLL_INTERVAL_MS;
+            }
+        };
+
         let globalShapesRemaining: number;
 
         try {
@@ -9697,17 +9715,7 @@ abstract class ShardDO {
             globalShapesRemaining = 1;
         }
 
-        // A contained tier failure re-arms at the fixed floor (a conservative
-        // retry) rather than stranding its loop or spinning immediately.
-        const pollTier = async (tag: string, run: () => Promise<number | undefined>): Promise<number | undefined> => {
-            try {
-                return await run();
-            } catch (error) {
-                this.recordShapeError(tag, error, trace);
-
-                return Date.now() + ShardDO.GLOBAL_SHAPE_POLL_INTERVAL_MS;
-            }
-        };
+        const nextAdminDeadline = await pollTier("socket:deadline", () => this.closeDueAdminSockets());
 
         // External-source (`.source(...)`) ingest shares this alarm (plan 077). The
         // base hook returns `undefined` (dormant); the codegen subclass overrides
@@ -9742,7 +9750,11 @@ abstract class ShardDO {
 
         await this.flushChangedTables();
 
-        const nextAlarmAt = ShardDO.nextPollAlarmTarget(globalShapesRemaining, [nextSourceDueAt, nextTtlDueAt, nextOutboxDueAt, nextAlertsDueAt], Date.now());
+        const nextAlarmAt = ShardDO.nextPollAlarmTarget(
+            globalShapesRemaining,
+            [nextAdminDeadline, nextSourceDueAt, nextTtlDueAt, nextOutboxDueAt, nextAlertsDueAt],
+            Date.now(),
+        );
 
         // The runaway breaker (see alarm-rearm-breaker.ts). A pending outbox entry is
         // exempt: it is a user job the scheduler has not accepted, and refusing its
@@ -20144,6 +20156,7 @@ abstract class ShardDO {
         adminUntil: number | undefined,
     ): Promise<void> {
         if (adminUntil !== undefined) {
+            this.mayHoldAdminDeadlines = true;
             await this.scheduleGlobalPoll(adminUntil);
         }
 
@@ -20318,6 +20331,32 @@ abstract class ShardDO {
         dropExpiredCredentialSocket(this.socketHost.accept(server, { ...(expiresAt === undefined ? {} : { expiresAt }), subs: {} } satisfies SocketAttachment));
 
         return this.socketHost.upgradeResponse(client);
+    }
+
+    /**
+     * Close every named token's socket whose deadline has passed. The alarm has one slot, so each tick has to name the
+     * next deadline again: an upgrade arms only its own, and a tick for anything earlier consumes it.
+     * @returns the earliest deadline still ahead, or `undefined` when no open socket has one
+     */
+    private closeDueAdminSockets(): number | undefined {
+        if (!this.mayHoldAdminDeadlines) {
+            return undefined;
+        }
+
+        const deadlines: number[] = [];
+
+        for (const ws of this.runner.sockets()) {
+            const attachment = this.readAttachment(ws);
+
+            // The host may still list a socket that is already being closed.
+            if (attachment.adminUntil !== undefined && !this.closingSockets.has(ws) && !this.dropIfLapsed(ws, attachment)) {
+                deadlines.push(attachment.adminUntil);
+            }
+        }
+
+        this.mayHoldAdminDeadlines = deadlines.length > 0;
+
+        return deadlines.length > 0 ? Math.min(...deadlines) : undefined;
     }
 
     /**
