@@ -358,6 +358,16 @@ describe("runDoctor", () => {
             await expect(codesOf()).resolves.toStrictEqual(["service-identity-key-unlisted"]);
         });
 
+        it("reports a callee's .dev.vars it cannot read, instead of passing the check on keys nobody looked at", async () => {
+            expect.assertions(1);
+
+            seedPair("LUNORA_SERVICE_KEY_ID=2026-12\n", undefined, CALLS);
+            // A directory where the file should be: it exists, so it is not 'absent', and it cannot be read.
+            mkdirSync(join(workdir, "services", "parser", ".dev.vars"));
+
+            await expect(codesOf()).resolves.toStrictEqual(["service-identity-vars-unreadable"]);
+        });
+
         it("does not read a filled key list as a placeholder because an app in it is named like one", async () => {
             expect.assertions(1);
 
