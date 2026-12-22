@@ -8,7 +8,7 @@ import { Node, SyntaxKind } from "ts-morph";
 import { CodegenDiagnosticError, diagnosticAt } from "../diagnostics";
 import type { AgentIR, CronJobIR, WorkflowIR } from "../ir";
 import { isCronSourceModule } from "../module-specifiers";
-import { declarationLineOf, functionKeyOf, listLunoraSourceFiles, lunoraRelativePath, propertyKeyName } from "./ast";
+import { declarationLineOf, functionKeyOf, listLunoraSourceFiles, lunoraRelativePath, propertyKeyName, symbolConstInitializer, unwrapExpression } from "./ast";
 
 /** All builder method names — the structured schedules plus the raw `.cron`. */
 const CRON_METHODS = new Set<string>([...CRON_SCHEDULE_KINDS, "cron"]);
@@ -409,6 +409,38 @@ const structuredCronExpression = (call: CallExpression, method: string, name: st
     }
 };
 
+/**
+ * The optional args of a registration. Only an omitted argument (or a literal
+ * `undefined`) means no args: anything codegen cannot read must fail, or the job
+ * would silently run with `{}`.
+ */
+const cronArguments = (call: CallExpression, jobName: string): Record<string, unknown> => {
+    const argument = call.getArguments()[3];
+    let value = unwrapExpression(argument);
+
+    if (value === undefined || (Node.isIdentifier(value) && value.getText() === "undefined")) {
+        return {};
+    }
+
+    if (Node.isIdentifier(value)) {
+        value = unwrapExpression(symbolConstInitializer(value.getSymbol()));
+    }
+
+    if (value && Node.isObjectLiteralExpression(value)) {
+        return objectLiteralValue(value, jobName);
+    }
+
+    throw diagnosticAt(
+        argument as Node,
+        `Cron job "${jobName}" args must be an object literal, or a module-level const in the same file initialized with one; codegen cannot read anything else.`,
+        {
+            code: "CRON_NON_STATIC_VALUE",
+            name: "LunoraError",
+            status: 500,
+        },
+    );
+};
+
 /** Lift one `crons.method(name, schedule, fnRef, args?)` call into {@link CronJobIR}. */
 const cronFromCall = (
     call: CallExpression,
@@ -440,10 +472,8 @@ const cronFromCall = (
     const cron = method === "cron" ? rawCronExpression(call, name) : structuredCronExpression(call, method, name);
 
     const target = resolveTarget(call, 2, name, workflowsByName, agentsByName);
-    const argumentsNode = call.getArguments()[3];
-    const args = argumentsNode && Node.isObjectLiteralExpression(argumentsNode) ? objectLiteralValue(argumentsNode, name) : {};
 
-    return { args, cron, name, ...target };
+    return { args: cronArguments(call, name), cron, name, ...target };
 };
 
 /** Reject duplicate cron job names — runtime keys the dispatcher by name. */

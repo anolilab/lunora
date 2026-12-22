@@ -58,6 +58,78 @@ describe("discover/crons", () => {
         ]);
     });
 
+    it.each([
+        ["an `as const` object", "", "{ batch: 10 } as const"],
+        ["a `satisfies` object", "", "{ batch: 10 } satisfies Record<string, number>"],
+        ["a parenthesised object", "", "({ batch: 10 })"],
+        ["a module const", "const args = { batch: 10 };", "args"],
+        ["a wrapped module const under a wrapper", "const args = ({ batch: 10 }) satisfies Record<string, number>;", "args as const"],
+    ])("reads args written as %s", (_, declaration, argument) => {
+        expect.assertions(1);
+
+        writeSource(
+            "crons.ts",
+            `
+            import { cronJobs } from "@lunora/scheduler";
+            import { internal } from "./_generated/internal.js";
+            const crons = cronJobs();
+            ${declaration}
+            crons.hourly("digest", { minuteUTC: 0 }, internal.email.digest, ${argument});
+            export default crons;
+        `,
+        );
+
+        expect(discoverCrons(newProject(), workdir)[0]?.args).toStrictEqual({ batch: 10 });
+    });
+
+    it("treats a literal `undefined` as no args", () => {
+        expect.assertions(1);
+
+        writeSource(
+            "crons.ts",
+            `
+            import { cronJobs } from "@lunora/scheduler";
+            import { internal } from "./_generated/internal.js";
+            const crons = cronJobs();
+            crons.hourly("digest", { minuteUTC: 0 }, internal.email.digest, undefined);
+            export default crons;
+        `,
+        );
+
+        expect(discoverCrons(newProject(), workdir)[0]?.args).toStrictEqual({});
+    });
+
+    it.each([
+        ["a call", "", "buildArgs()"],
+        ["a let", "let args = { batch: 10 };", "args"],
+        ["an imported binding", 'import { args } from "./shared.js";', "args"],
+        ["a const that is not an object literal", "const args = buildArgs();", "args"],
+    ])("rejects args written as %s instead of running the job with none", (_, declaration, argument) => {
+        expect.assertions(1);
+
+        writeSource(
+            "crons.ts",
+            `
+            import { cronJobs } from "@lunora/scheduler";
+            import { internal } from "./_generated/internal.js";
+            ${declaration}
+            const crons = cronJobs();
+            crons.hourly("digest", { minuteUTC: 0 }, internal.email.digest, ${argument});
+            export default crons;
+        `,
+        );
+
+        let thrown: unknown;
+
+        try {
+            discoverCrons(newProject(), workdir);
+        } catch (error) {
+            thrown = error;
+        }
+
+        expect(thrown).toMatchObject({ code: "CRON_NON_STATIC_VALUE", file: join(workdir, "crons.ts"), line: 6 });
+    });
+
     it("lifts an hourly registration", () => {
         expect.assertions(1);
 
