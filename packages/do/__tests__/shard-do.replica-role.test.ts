@@ -28,6 +28,28 @@ class RoleShard extends ShardDO {
     }
 }
 
+/** A shard with one `onQueryChange` reactor, whose replayed changelog pages touch `orders`. */
+class ReactorRoleShard extends RoleShard {
+    public readonly reactorRuns: string[] = [];
+
+    // eslint-disable-next-line class-methods-use-this -- stands in for the generated lifecycle manifest
+    protected override lifecycleHookPaths(event: string): ReadonlyArray<string> {
+        return event === "reactor" ? ["reactors:onOrders"] : [];
+    }
+
+    protected override async runReactor(path: string): Promise<undefined> {
+        this.reactorRuns.push(path);
+
+        return undefined;
+    }
+
+    protected override async runShardApplyCdc(args: { changes: ReadonlyArray<unknown> }): Promise<{ applied: number }> {
+        this.recordChangedTable("orders");
+
+        return { applied: args.changes.length };
+    }
+}
+
 /**
  * Count the alarm's first tier without declaring an override.
  *
@@ -56,15 +78,14 @@ const rpc = (headers: Record<string, string> = {}): Request =>
 describe("shardDO replica role", () => {
     let harness: ReturnType<typeof createSqliteExec>;
 
-    const shardNamed = (name?: string): RoleShard =>
-        new RoleShard(
-            {
-                getWebSockets: () => [],
-                ...(name === undefined ? {} : { id: { name } }),
-                storage: { sql: harness.sql },
-            } as unknown as ShardDOState,
-            {},
-        );
+    const stateNamed = (name?: string): ShardDOState =>
+        ({
+            getWebSockets: () => [],
+            ...(name === undefined ? {} : { id: { name } }),
+            storage: { sql: harness.sql },
+        }) as unknown as ShardDOState;
+
+    const shardNamed = (name?: string): RoleShard => new RoleShard(stateNamed(name), {});
 
     beforeEach(() => {
         harness = createSqliteExec();
@@ -108,6 +129,19 @@ describe("shardDO replica role", () => {
         // which resolves its tenant from this DO's own name — would otherwise
         // fire against a copy.
         expect(work.runs).toBe(0);
+    });
+
+    it("runs no reactor for a changelog page it replays", async () => {
+        expect.assertions(2);
+
+        const shard = new ReactorRoleShard(stateNamed("tenant-7::replica::weur"), {});
+        const { host } = (shard as unknown as { replica: { host: { applyChanges: (changes: unknown[]) => Promise<number> } } }).replica;
+
+        await expect(host.applyChanges([{}])).resolves.toBe(1);
+
+        // The owner's reactors already wrote what they had to say into the changelog: a second run here would add
+        // rows the owner never had and schedule its jobs once more per region.
+        expect(shard.reactorRuns).toStrictEqual([]);
     });
 
     it("leaves an owner-role DO untouched", async () => {

@@ -4378,9 +4378,9 @@ abstract class ShardDO {
     protected async dispatchReactors(changed: Set<string>, runs: Map<string, number>): Promise<void> {
         const paths = this.lifecycleHookPaths("reactor");
 
-        // A mirror's rows move only by replaying the deployed changelog, which already carries what the deployed
-        // reactors wrote.
-        if (paths.length === 0 || this.remoteData !== undefined) {
+        // A follower's rows (a region replica's or a `--remote-data` mirror's) move only by replaying the owner's
+        // changelog, which already carries what the owner's reactors wrote.
+        if (paths.length === 0 || this.replica !== undefined || this.remoteData !== undefined) {
             return;
         }
 
