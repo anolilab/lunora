@@ -70,6 +70,37 @@ describe("createOrganizationsController", () => {
         expect(client.organization.delete as ReturnType<typeof vi.fn>).toHaveBeenCalledWith({ organizationId: "org-1" });
     });
 
+    it("announces the session change once left, since the active organization may be gone", async () => {
+        expect.assertions(3);
+
+        const leave = vi.fn(() => ok({ status: true }));
+        const onSessionChange = vi.fn();
+        const client = stubClient();
+        const context = makeContext({ ...client, organization: { ...client.organization, leave } });
+        const controller = createOrganizationsController({ ...context, onSessionChange }, { autoLoad: false });
+
+        await controller.actions.leave("org-1");
+
+        expect(leave).toHaveBeenCalledWith({ organizationId: "org-1" });
+        expect(onSessionChange).toHaveBeenCalledTimes(1);
+        expect(client.organization.list as ReturnType<typeof vi.fn>).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps the session as it is when the server refuses to let the user leave", async () => {
+        expect.assertions(2);
+
+        const leave = vi.fn(() => Promise.resolve({ data: null, error: { message: "You are the last owner" } }));
+        const onSessionChange = vi.fn();
+        const client = stubClient();
+        const context = makeContext({ ...client, organization: { ...client.organization, leave } });
+        const controller = createOrganizationsController({ ...context, onSessionChange }, { autoLoad: false });
+
+        await controller.actions.leave("org-1");
+
+        expect(controller.getState().error).toBe("You are the last owner");
+        expect(onSessionChange).not.toHaveBeenCalled();
+    });
+
     it("reports whether the organization was created", async () => {
         expect.assertions(2);
 

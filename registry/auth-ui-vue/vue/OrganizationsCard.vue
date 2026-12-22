@@ -49,6 +49,14 @@ const onSetActive = (id?: string): void => {
 
 // Takes the optional id straight from the row: the template can't narrow,
 // so the guard lives here rather than as a cast at the call site.
+const onLeave = (id?: string): void => {
+    if (id !== undefined) {
+        void actions.leave(id);
+    }
+};
+
+// Takes the optional id straight from the row: the template can't narrow,
+// so the guard lives here rather than as a cast at the call site.
 const onRemove = (id?: string): void => {
     if (id !== undefined) {
         void actions.remove(id);
@@ -73,6 +81,15 @@ const onRemove = (id?: string): void => {
                         @click="onSetActive(organization.id)"
                     >
                         {{ t.switchOrganization }}
+                    </button>
+                    <button
+                        class="lunora-auth-link"
+                        type="button"
+                        :disabled="state.busy"
+                        :aria-label="rowActionLabel(t.leaveOrganization, firstLabel(organization.name, organization.slug))"
+                        @click="onLeave(organization.id)"
+                    >
+                        {{ t.leaveOrganization }}
                     </button>
                     <button
                         class="lunora-auth-link"

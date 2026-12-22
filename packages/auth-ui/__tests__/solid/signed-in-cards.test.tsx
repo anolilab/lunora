@@ -146,4 +146,17 @@ describe("solid organization cards", () => {
 
         expect(screen.queryByLabelText("Slug")).toBeNull();
     });
+
+    it("offers leaving next to deleting, and shows why the server refused", async () => {
+        expect.assertions(3);
+
+        const client = organizationClient({ leave: vi.fn(() => Promise.resolve({ data: null, error: { message: "You are the last owner" } })) });
+
+        renderCard(OrganizationsCard, client);
+        fireEvent.click(await screen.findByRole("button", { name: "Leave organization: Acme" }));
+
+        await expect(screen.findByText("You are the last owner")).resolves.toBeDefined();
+        expect(client.organization.leave as ReturnType<typeof vi.fn>).toHaveBeenCalledWith({ organizationId: "org-1" });
+        expect(client.organization.delete as ReturnType<typeof vi.fn>).not.toHaveBeenCalled();
+    });
 });

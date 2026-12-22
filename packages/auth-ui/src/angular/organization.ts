@@ -63,6 +63,15 @@ const nextId = (prefix: string): string => {
                                             class="lunora-auth-link"
                                             type="button"
                                             [disabled]="state().busy"
+                                            [attr.aria-label]="rowActionLabel(t.leaveOrganization, firstLabel(organization.name, organization.slug))"
+                                            (click)="actions.leave(organization.id!)"
+                                        >
+                                            {{ t.leaveOrganization }}
+                                        </button>
+                                        <button
+                                            class="lunora-auth-link"
+                                            type="button"
+                                            [disabled]="state().busy"
                                             [attr.aria-label]="rowActionLabel(t.remove, firstLabel(organization.name, organization.slug))"
                                             (click)="actions.remove(organization.id!)"
                                         >

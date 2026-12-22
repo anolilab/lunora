@@ -69,6 +69,17 @@ const OrganizationsCard = (): JSX.Element => {
                                                             {t.switchOrganization}
                                                         </button>
                                                         <button
+                                                            aria-label={rowActionLabel(t.leaveOrganization, firstLabel(organization.name, organization.slug))}
+                                                            class="lunora-auth-link"
+                                                            disabled={state.busy}
+                                                            onClick={() => {
+                                                                void actions.leave(id());
+                                                            }}
+                                                            type="button"
+                                                        >
+                                                            {t.leaveOrganization}
+                                                        </button>
+                                                        <button
                                                             aria-label={rowActionLabel(t.remove, firstLabel(organization.name, organization.slug))}
                                                             class="lunora-auth-link"
                                                             disabled={state.busy}

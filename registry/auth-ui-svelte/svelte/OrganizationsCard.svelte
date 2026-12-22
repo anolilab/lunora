@@ -64,6 +64,17 @@
                                     {t.switchOrganization}
                                 </button>
                                 <button
+                                    aria-label={rowActionLabel(t.leaveOrganization, firstLabel(organization.name, organization.slug))}
+                                    class="lunora-auth-link"
+                                    disabled={$res.busy}
+                                    onclick={() => {
+                                        void actions.leave(id);
+                                    }}
+                                    type="button"
+                                >
+                                    {t.leaveOrganization}
+                                </button>
+                                <button
                                     aria-label={rowActionLabel(t.remove, firstLabel(organization.name, organization.slug))}
                                     class="lunora-auth-link"
                                     disabled={$res.busy}

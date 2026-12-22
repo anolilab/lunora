@@ -79,6 +79,17 @@ const OrganizationsCard = (): ReactElement | null => {
                                             {t.switchOrganization}
                                         </button>
                                         <button
+                                            aria-label={rowActionLabel(t.leaveOrganization, firstLabel(organization.name, organization.slug))}
+                                            className="lunora-auth-link"
+                                            disabled={state.busy}
+                                            onClick={() => {
+                                                void actions.leave(id);
+                                            }}
+                                            type="button"
+                                        >
+                                            {t.leaveOrganization}
+                                        </button>
+                                        <button
                                             aria-label={rowActionLabel(t.remove, firstLabel(organization.name, organization.slug))}
                                             className="lunora-auth-link"
                                             disabled={state.busy}
