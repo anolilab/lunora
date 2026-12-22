@@ -248,12 +248,16 @@ const restOperation = (definition: FunctionIR, tag: string): { method: "get" | "
         operationId: `rest_${sanitizeNamespace(path)}`,
         responses: {
             "200": {
-                content: {
-                    "application/json": {
-                        schema: { description: "Procedure result. The shape is TS-inferred from the return type; best-effort — any JSON." },
-                    },
-                },
-                description: "Successful result (TypeScript-inferred return shape, documented best-effort).",
+                ...(definition.output
+                    ? successResponse(definition.output)
+                    : {
+                          content: {
+                              "application/json": {
+                                  schema: { description: "Procedure result. The shape is TS-inferred from the return type; best-effort — any JSON." },
+                              },
+                          },
+                          description: "Successful result (TypeScript-inferred return shape, documented best-effort).",
+                      }),
                 ...cacheResponseHeaders(definition.expose?.cache, isQuery ? "get" : "post"),
             },
             default: { $ref: ERROR_COMPONENT_REF },

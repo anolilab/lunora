@@ -402,4 +402,25 @@ describe("emitOpenApi — opt-in public REST surface (plan 167)", () => {
         expect(schema).toMatchObject({ properties: { count: { type: "number" } }, type: "object" });
         expect(schema.description).toBeUndefined();
     });
+
+    it("types a REST operation's 200 from `.output()`, keeping the cache headers", () => {
+        expect.assertions(2);
+
+        const document = JSON.parse(
+            emitOpenApi({
+                functions: [
+                    makeFunction({
+                        expose: { cache: { maxAge: 60, scope: "public" }, rest: true },
+                        output: { kind: "object", shape: { count: { kind: "number" } } },
+                    }),
+                ],
+                httpRoutes: [],
+            }),
+        );
+
+        const response = document.paths["/_lunora/rest/messages/list"].get.responses["200"];
+
+        expect(response.content["application/json"].schema).toMatchObject({ properties: { count: { type: "number" } }, type: "object" });
+        expect(response.headers).toHaveProperty("Cache-Control");
+    });
 });
