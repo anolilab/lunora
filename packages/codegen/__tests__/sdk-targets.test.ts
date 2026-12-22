@@ -72,6 +72,20 @@ describe("assertGeneratable", () => {
         await expect(generateSdk(colliding, targets[0]!)).rejects.toThrow(/both generate/u);
     });
 
+    it.each(["params", "result"])("rejects two functions in different namespaces whose %s models share a name", async (position) => {
+        expect.assertions(1);
+
+        const method = (name: string, key: string): OpenRpcDocument["methods"][number] => {
+            const value = { name: position, schema: { properties: { [key]: { type: "string" } }, type: "object" } };
+
+            return { name, ...(position === "params" ? { params: [value] } : { result: value }), "x-lunora-function-kind": "query" };
+        };
+
+        await expect(generateSdk({ methods: [method("admin:usersList", "a"), method("admin_users:list", "b")] }, targets[0]!)).rejects.toThrow(
+            /"admin:usersList".*"admin_users:list".*"AdminUsersList(?:Args|Result)"/su,
+        );
+    });
+
     it("rejects a sibling function that collides with a query's dart watch member", async () => {
         expect.assertions(1);
 

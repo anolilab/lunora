@@ -620,8 +620,8 @@ const isValidIdentifier = (candidate: string): boolean => VALID_IDENTIFIER.test(
 /**
  * Reject a document that cannot produce valid, unambiguous source.
  *
- * Two failures, both of which emit code that does not compile rather than code
- * that is merely wrong, and neither of which any downstream gate would catch:
+ * Two failures, which emit code that does not compile or that quietly types one
+ * function as another, and neither of which any downstream gate would catch:
  *
  * **Invalid identifiers.** A namespace may legally begin with a digit
  * (`lunora/2fa.ts` → `2fa`, see `paths.ts`), and `toPascalCase` preserves it.
@@ -671,6 +671,26 @@ const assertMethodsGeneratable = (namespace: SdkNamespace): void => {
     }
 };
 
+const assertModelsGeneratable = (namespaces: ReadonlyArray<SdkNamespace>): void => {
+    // Checked across namespaces: a model name joins the namespace and the
+    // function, so `admin:usersList` and `admin_users:list` predict the same one.
+    const seen = new Map<string, string>();
+
+    for (const method of namespaces.flatMap((namespace) => namespace.methods)) {
+        for (const model of [method.argsType, method.resultType].filter((name) => name !== undefined)) {
+            const clash = seen.get(model);
+
+            if (clash !== undefined) {
+                throw new Error(
+                    `sdk: functions "${clash}" and "${method.functionPath}" both generate the model "${model}" — rename one so the generated types stay distinct.`,
+                );
+            }
+
+            seen.set(model, method.functionPath);
+        }
+    }
+};
+
 const assertGeneratable = (namespaces: ReadonlyArray<SdkNamespace>): void => {
     const seenNamespace = new Map<string, string>();
 
@@ -693,6 +713,8 @@ const assertGeneratable = (namespaces: ReadonlyArray<SdkNamespace>): void => {
 
         assertMethodsGeneratable(namespace);
     }
+
+    assertModelsGeneratable(namespaces);
 };
 
 /**
