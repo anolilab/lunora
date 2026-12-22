@@ -28,7 +28,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { MissingBuildOutputError } from "../build-output-error";
-import { D1_PLACEHOLDER_ID } from "../cloudflare/placeholder-ids";
+import { isD1ReconcilePlaceholderId } from "../cloudflare/placeholder-ids";
 import { findWranglerFile, readWranglerJsonc } from "../cloudflare/wrangler-path";
 import type { ProjectedConfig, ProjectionPurpose } from "../deploy-driver";
 import { DEV_VARS_FILE, parseDevVariableEntries } from "../dev-variables-format";
@@ -191,7 +191,7 @@ const projectWorkflowExports = (exports: unknown): { bindings: Config[]; rest: C
 };
 
 /**
- * Give each D1 database still carrying reconcile's Cloudflare placeholder its
+ * Give each D1 database still carrying one of reconcile's Cloudflare placeholders its
  * name as the id, or `<worker>-<binding>` when it has none. celld takes any id
  * as the fleet-wide identity, so every project left with the placeholder would
  * otherwise share one database.
@@ -199,7 +199,7 @@ const projectWorkflowExports = (exports: unknown): { bindings: Config[]; rest: C
 const projectD1Databases = (databases: unknown, workerName: unknown): unknown =>
     Array.isArray(databases)
         ? databases.map((database: unknown) => {
-              if (!isRecord(database) || database["database_id"] !== D1_PLACEHOLDER_ID) {
+              if (!isRecord(database) || typeof database["database_id"] !== "string" || !isD1ReconcilePlaceholderId(database["database_id"])) {
                   return database;
               }
 
