@@ -1,4 +1,7 @@
-import type { AgentWorkflowBindingLike } from "./types";
+import { resolveWorkflowHandle } from "../../../shared/workflow-binding";
+import { agentClassName } from "./naming";
+import { toFunctionReference } from "./paths";
+import type { AgentFunctionPaths, AgentRunFunction, AgentWorkflowBindingLike } from "./types";
 
 /** Tries to release a thread and wake its next run before giving up. */
 const RELEASE_ATTEMPTS = 3;
@@ -53,5 +56,32 @@ const releaseAndWake = async (binding: Pick<AgentWorkflowBindingLike, "get"> | u
     throw failure;
 };
 
+/**
+ * End a voice session's hold on the shared thread and wake the run it goes to.
+ *
+ * Never throws: the outcome of the turn or greeting is already decided when it
+ * runs, and a failed release must neither withdraw an answer the caller heard nor
+ * replace the error that ended it.
+ */
+const releaseVoiceHold = async (hold: {
+    env: Record<string, unknown>;
+    exportName: string;
+    exports: unknown;
+    paths: AgentFunctionPaths;
+    run: AgentRunFunction;
+    threadKey: string;
+}): Promise<void> => {
+    const { env, exportName, exports, paths, run, threadKey } = hold;
+
+    try {
+        const binding = resolveWorkflowHandle<AgentWorkflowBindingLike>(env, exports, agentClassName(exportName), ["get"]);
+
+        await releaseAndWake(binding, async () => run(toFunctionReference(paths.releaseThread), { key: threadKey }));
+    } catch (error) {
+        // eslint-disable-next-line no-console -- the thread stays held until the staleness reclaim, which must be visible
+        console.warn(`@lunora/agent: could not release thread "${threadKey}" held by a voice session`, error);
+    }
+};
+
 export type { RunRelease };
-export { dequeueEventType, releaseAndWake, sendDequeueWake };
+export { dequeueEventType, releaseAndWake, releaseVoiceHold, sendDequeueWake };

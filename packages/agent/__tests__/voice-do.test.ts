@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { encodeIdentityHeader } from "../../../shared/identity-header";
+import { agentComponent } from "../src/component";
 import { defineAgent } from "../src/define-agent";
 import { DEFAULT_AGENT_FUNCTION_PATHS } from "../src/paths";
 import type { AgentRunFunction } from "../src/types";
 import VoiceSessionDO from "../src/voice-do";
 import type { VoiceAudioSource } from "../src/voice-turn";
+import { fakeDatabase } from "./loop-harness";
 
 /** The `DurableObjectState` shape the voice DO consumes. */
 interface VoiceSessionStateDouble {
@@ -101,10 +103,16 @@ const env: Record<string, unknown> = {
  * the tests need a dispatch seam that answers instead of one that throws.
  */
 class TestVoiceDO extends VoiceSessionDO {
+    /** Answers every `agents:*` dispatch in place of the canned replies below, when set. */
+    public dispatch?: AgentRunFunction;
+
     public dispatched: string[] = [];
 
     /** What the release mutation reports: the parked run the thread went to, if any. */
     public releaseOutcome: { dequeued?: string; key?: string } = {};
+
+    /** Runs before each synthesized chunk is returned. */
+    public onSynthesize?: () => Promise<void>;
 
     public synthesizeCalls = 0;
 
@@ -118,11 +126,16 @@ class TestVoiceDO extends VoiceSessionDO {
 
     protected override async synthesize(_text: string): Promise<VoiceAudioSource> {
         this.synthesizeCalls += 1;
+        await this.onSynthesize?.();
 
         return new Uint8Array([1]);
     }
 
     protected override resolveRun(): AgentRunFunction {
+        if (this.dispatch) {
+            return this.dispatch;
+        }
+
         return async (reference, _args) => {
             const path = reference["__lunoraRef"];
 
@@ -154,11 +167,12 @@ const upgradeAndCaptureAttachment = async (
     instance: VoiceSessionDO,
     url: string,
     headers?: Record<string, string>,
+    onFrame?: (frame: unknown) => void,
 ): Promise<Record<string, unknown> | undefined> => {
     let captured: Record<string, unknown> | undefined;
     const server = {
-        send: () => {
-            /* the "ready" frame — irrelevant to attachment capture */
+        send: (frame: unknown) => {
+            onFrame?.(frame);
         },
         serializeAttachment: (value: unknown) => {
             captured = value as Record<string, unknown>;
@@ -663,6 +677,185 @@ describe("voice session run queue", () => {
         await instance.webSocketMessage(ws, JSON.stringify({ type: "commit" }));
 
         expect(woken).toStrictEqual([{ id: "wf-b", type: "agent-dequeue:t1:wf-b" }]);
+    });
+});
+
+describe("voice greeting thread hold", () => {
+    const greetingAgent = defineAgent({ model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", voice: { greeting: "Hello!" } });
+
+    const setup = () => {
+        const { database, rows } = fakeDatabase();
+        const { functions } = agentComponent();
+        const context = { auth: {}, db: database };
+        const dispatched: string[] = [];
+        const woken: string[] = [];
+        const { state, waited } = waitingState();
+        const workflow = {
+            get: async (id: string) => {
+                return {
+                    sendEvent: async (event: { type: string }) => {
+                        woken.push(`${id} ${event.type}`);
+                    },
+                };
+            },
+        };
+        const instance = new TestVoiceDO({ ...state, exports: { SupportAgentWorkflow: workflow } }, env, greetingAgent, "support");
+        const call = async (name: keyof typeof functions, args: Record<string, unknown>): Promise<unknown> => functions[name].handler(context, args as never);
+
+        // The REAL component mutations, so the thread row shows what the greeting left behind.
+        const dispatch: AgentRunFunction = async (reference, args) => {
+            dispatched.push(reference["__lunoraRef"]);
+
+            return call(reference["__lunoraRef"].replace("agents:", "") as keyof typeof functions, args ?? {});
+        };
+
+        instance.dispatch = dispatch;
+
+        return {
+            dispatch,
+            complete: async (instanceId: string) => call("agentCompleteRun", { instanceId, key: "t1", status: "idle" }),
+            connect: async (onFrame?: (frame: unknown) => void) => upgradeAndCaptureAttachment(instance, "https://do.internal/?threadKey=t1", {}, onFrame),
+            dispatched,
+            greeted: async () => Promise.all(waited),
+            instance,
+            start: async (instanceId: string) => call("agentEnsureThread", { agent: "support", instanceId, key: "t1", onConcurrentRun: "queue" }),
+            thread: () => rows.get("agent_threads")?.[0],
+            woken,
+        };
+    };
+
+    it("leaves an existing idle thread idle after a reconnect", async () => {
+        expect.assertions(2);
+
+        const { complete, connect, dispatched, greeted, start, thread } = setup();
+
+        await start("wf-a");
+        await complete("wf-a");
+        await connect();
+        await greeted();
+
+        expect(dispatched[0]).toBe(DEFAULT_AGENT_FUNCTION_PATHS.ensureThread);
+        expect(thread()).toMatchObject({ instanceId: "wf-a", status: "idle" });
+    });
+
+    it("releases the thread it created before it reports the greeting as done", async () => {
+        expect.assertions(2);
+
+        const { connect, greeted, thread } = setup();
+        const statusAtFrame = new Map<string, unknown>();
+
+        await connect((frame) => {
+            if (typeof frame === "string") {
+                statusAtFrame.set((JSON.parse(frame) as { type: string }).type, thread()?.["status"]);
+            }
+        });
+        await greeted();
+
+        expect(statusAtFrame.get("assistant_done")).toBe("idle");
+        expect(thread()?.["status"]).toBe("idle");
+    });
+
+    it("hands the thread to a run parked during the greeting, and wakes it", async () => {
+        expect.assertions(3);
+
+        const { complete, connect, dispatch, greeted, instance, start, thread, woken } = setup();
+        let parked: unknown;
+
+        await start("wf-a");
+        await complete("wf-a");
+
+        instance.dispatch = async (reference, args) => {
+            const result = await dispatch(reference, args);
+
+            // The greeting holds the thread from here, so the text run that arrives now parks.
+            if (reference["__lunoraRef"] === DEFAULT_AGENT_FUNCTION_PATHS.ensureThread) {
+                parked = await start("wf-b");
+            }
+
+            return result;
+        };
+
+        await connect();
+        await greeted();
+
+        expect(parked).toMatchObject({ outcome: "queued" });
+        expect(thread()).toMatchObject({ instanceId: "wf-b", status: "running" });
+        expect(woken).toStrictEqual(["wf-b agent-dequeue:t1:wf-b"]);
+    });
+
+    it("releases the thread after a barge-in", async () => {
+        expect.assertions(2);
+
+        const { connect, dispatched, greeted, instance, thread } = setup();
+        let finishSpeech: () => void = () => {};
+        const interrupted = new Promise<void>((resolve) => {
+            finishSpeech = resolve;
+        });
+
+        instance.onSynthesize = async () => interrupted;
+
+        const { ws } = createFakeSocket((await connect()) ?? {});
+
+        await instance.webSocketMessage(ws, JSON.stringify({ type: "interrupt" }));
+        finishSpeech();
+        await greeted();
+
+        expect(dispatched).not.toContain(DEFAULT_AGENT_FUNCTION_PATHS.appendMessage);
+        expect(thread()?.["status"]).toBe("idle");
+    });
+
+    it("releases the thread after a synthesis error", async () => {
+        expect.assertions(2);
+
+        const { connect, dispatched, greeted, instance, thread } = setup();
+
+        instance.onSynthesize = async () => {
+            throw new Error("tts unavailable");
+        };
+
+        await connect();
+        await greeted();
+
+        expect(dispatched).not.toContain(DEFAULT_AGENT_FUNCTION_PATHS.appendMessage);
+        expect(thread()?.["status"]).toBe("idle");
+    });
+
+    it("releases nothing when a live run refuses it the thread", async () => {
+        expect.assertions(2);
+
+        const { connect, dispatched, greeted, start, thread } = setup();
+
+        await start("wf-a");
+        await connect();
+        await greeted();
+
+        expect(dispatched).toStrictEqual([DEFAULT_AGENT_FUNCTION_PATHS.ensureThread]);
+        expect(thread()).toMatchObject({ instanceId: "wf-a", status: "running" });
+    });
+
+    it("still refuses a turn while it is releasing, so it cannot release that turn's hold", async () => {
+        expect.assertions(2);
+
+        const { connect, dispatch, dispatched, greeted, instance } = setup();
+        let attachment: Record<string, unknown> | undefined;
+        let refusal: unknown;
+
+        instance.dispatch = async (reference, args) => {
+            if (reference["__lunoraRef"] === DEFAULT_AGENT_FUNCTION_PATHS.releaseThread && refusal === undefined) {
+                const { sent, ws } = createFakeSocket(attachment ?? {});
+
+                refusal = sent;
+                await instance.webSocketMessage(ws, JSON.stringify({ text: "hello", type: "text" }));
+            }
+
+            return dispatch(reference, args);
+        };
+
+        attachment = await connect();
+        await greeted();
+
+        expect(refusal).toStrictEqual([expect.stringContaining("in progress")]);
+        expect(dispatched.filter((path) => path === DEFAULT_AGENT_FUNCTION_PATHS.ensureThread)).toHaveLength(1);
     });
 });
 

@@ -1,21 +1,11 @@
 import { fromBase64 } from "../../../shared/base64";
 import { decodeIdentityHeader } from "../../../shared/identity-header";
-import { resolveWorkflowHandle } from "../../../shared/workflow-binding";
 import { compactHistory } from "./agent-loop";
 import { readHistoryWindow } from "./history-window";
 import { buildModelMessages } from "./model-messages";
-import { agentClassName } from "./naming";
 import { toFunctionReference } from "./paths";
-import { releaseAndWake } from "./run-release";
-import type {
-    AgentCompact,
-    AgentDefinition,
-    AgentFunctionPaths,
-    AgentMessageRow,
-    AgentRunFunction,
-    AgentStreamGenerate,
-    AgentWorkflowBindingLike,
-} from "./types";
+import { releaseVoiceHold } from "./run-release";
+import type { AgentCompact, AgentDefinition, AgentFunctionPaths, AgentMessageRow, AgentRunFunction, AgentStreamGenerate } from "./types";
 
 /** Client-side capture format the STT WAV wrapper assumes: 16kHz, mono, 16-bit PCM. */
 const PCM_SAMPLE_RATE = 16_000;
@@ -329,21 +319,7 @@ const runVoiceTurn = async (options: RunVoiceTurnOptions): Promise<VoiceTurnResu
     const ensureThread = toFunctionReference(paths.ensureThread);
     const listMessages = toFunctionReference(paths.listMessages);
     const patchThread = toFunctionReference(paths.patchThread);
-    const releaseThread = toFunctionReference(paths.releaseThread);
-
-    // Never throws: the turn's own outcome is already decided when it runs, and a
-    // failed release must neither withdraw an answer the caller heard nor replace
-    // the error that ended the turn.
-    const endTurn = async (): Promise<void> => {
-        try {
-            const binding = resolveWorkflowHandle<AgentWorkflowBindingLike>(env, exports, agentClassName(exportName), ["get"]);
-
-            await releaseAndWake(binding, async () => run(releaseThread, { key: threadKey }));
-        } catch (error) {
-            // eslint-disable-next-line no-console -- the thread stays held until the staleness reclaim, which must be visible
-            console.warn(`@lunora/agent: could not release thread "${threadKey}" after a voice turn`, error);
-        }
-    };
+    const endTurn = async (): Promise<void> => releaseVoiceHold({ env, exportName, exports, paths, run, threadKey });
 
     // Bootstrap FIRST: `ensureThread` carries the thread's owner gate, and
     // everything below it — transcription above all — is a paid model call. A
