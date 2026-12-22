@@ -1020,7 +1020,9 @@ fn poke_sequence_materialises_rows() {
     client.subscribe_shape(
         "roomMessages",
         Some(WireValue::Object(vec![("room".into(), WireValue::String("general".into()))])),
-        Some(Box::new(move |rows| handle.lock().expect("delivered").push(rows.to_vec()))),
+        Some(Box::new(move |rows| {
+            handle.lock().expect("delivered").push(rows.iter().copied().cloned().collect())
+        })),
         None,
     );
 
@@ -1081,7 +1083,9 @@ fn reset_poke_replaces_the_view() {
     client.subscribe_shape(
         "roomMessages",
         Some(WireValue::Object(vec![("room".into(), WireValue::String("general".into()))])),
-        Some(Box::new(move |rows| handle.lock().expect("delivered").push(rows.to_vec()))),
+        Some(Box::new(move |rows| {
+            handle.lock().expect("delivered").push(rows.iter().copied().cloned().collect())
+        })),
         None,
     );
 
@@ -1121,7 +1125,9 @@ fn pending_poke_buffers_are_bounded() {
     client.subscribe_shape(
         "roomMessages",
         Some(WireValue::Object(vec![("room".into(), WireValue::String("general".into()))])),
-        Some(Box::new(move |rows| handle.lock().expect("delivered").push(rows.to_vec()))),
+        Some(Box::new(move |rows| {
+            handle.lock().expect("delivered").push(rows.iter().copied().cloned().collect())
+        })),
         None,
     );
 
@@ -1198,7 +1204,9 @@ fn shape_client() -> (Client, Arc<Mutex<Vec<Value>>>, ShapeRecorders) {
     client.subscribe_shape(
         "roomMessages",
         Some(WireValue::Object(vec![("room".into(), WireValue::String("general".into()))])),
-        Some(Box::new(move |delivered| rows_handle.lock().expect("rows").push(delivered.to_vec()))),
+        Some(Box::new(move |delivered| {
+            rows_handle.lock().expect("rows").push(delivered.iter().copied().cloned().collect())
+        })),
         Some(Box::new(move |error| errors_handle.lock().expect("errors").push(error.code.clone()))),
     );
 

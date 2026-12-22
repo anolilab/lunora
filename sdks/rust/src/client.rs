@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::collections::VecDeque;
 use std::fmt;
 use std::sync::mpsc::{channel, Receiver};
@@ -221,8 +222,10 @@ pub type DataHandler = Option<Box<dyn Fn(&WireValue) + Send>>;
 /// Receives a subscription-scoped error the server pushed.
 pub type ErrorHandler = Option<Box<dyn Fn(&SubscriptionError) + Send>>;
 
-/// Receives a shape view's full contents after each applied poke.
-pub type RowsHandler = Option<Box<dyn Fn(&[WireValue]) + Send>>;
+/// Receives a shape view's full contents after each applied poke, borrowed from the view: a
+/// handler that keeps rows past the call clones the ones it keeps, rather than every poke copying
+/// the whole view whether or not anything is kept.
+pub type RowsHandler = Option<Box<dyn Fn(&[&WireValue]) + Send>>;
 
 /// Builds the `POST /_lunora/rpc` body. `shard_key` is omitted when `None`,
 /// which routes to the default shard.
@@ -1985,21 +1988,36 @@ impl Client {
                 shape.order.clear();
             }
 
+            // Deleted keys are tombstoned and dropped from `order` in one pass: retaining per delete
+            // would scan the whole view each time, quadratic for a poke that empties it.
+            let mut removed: HashSet<String> = HashSet::new();
+
             for op in ops {
                 match op {
                     PokeOp::Delete(key) => {
                         if shape.rows.remove(&key).is_some() {
-                            shape.order.retain(|candidate| *candidate != key);
+                            removed.insert(key);
                         }
                     }
                     PokeOp::Upsert(key, value) => {
                         if !shape.rows.contains_key(&key) {
+                            // A key deleted earlier in this poke and set again belongs at the end,
+                            // not at its old slot: drop the tombstoned slots before pushing.
+                            if removed.contains(&key) {
+                                shape.order.retain(|candidate| !removed.contains(candidate));
+                                removed.clear();
+                            }
+
                             shape.order.push(key.clone());
                         }
 
                         shape.rows.insert(key, value);
                     }
                 }
+            }
+
+            if !removed.is_empty() {
+                shape.order.retain(|candidate| !removed.contains(candidate));
             }
 
             if let Some(checkpoint) = frame.get("checkpoint") {
@@ -2011,7 +2029,7 @@ impl Client {
             }
 
             if let Some(handler) = &shape.on_rows {
-                let rows: Vec<WireValue> = shape.order.iter().filter_map(|key| shape.rows.get(key).cloned()).collect();
+                let rows: Vec<&WireValue> = shape.order.iter().filter_map(|key| shape.rows.get(key)).collect();
 
                 handler(&rows);
             }
@@ -2304,7 +2322,7 @@ mod tests {
         let shape_id = client.subscribe_shape(
             "roomMessages",
             None,
-            Some(Box::new(move |rows| handle.lock().unwrap().push(rows.to_vec()))),
+            Some(Box::new(move |rows| handle.lock().unwrap().push(rows.iter().copied().cloned().collect()))),
             None,
         );
 

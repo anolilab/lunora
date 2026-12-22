@@ -7,7 +7,8 @@ transport specified in [`protocol/README.md`](../../protocol/README.md):
 - Live `subscribe` — and `watch`, which hands back an `mpsc::Receiver` — over the WebSocket `data`/`delta`/`ack`/`error`/`resume`/
   `settled` frames.
 - `subscribe_shape` over the poke (`pokeStart`/`pokePart`/`pokeEnd`) partial-
-  replication path.
+  replication path. `on_rows` borrows the view (`&[&WireValue]`) after each poke;
+  clone the rows a handler keeps past the call.
 - A full `encode_wire` / `decode_wire` value codec (bigint, bytes, `Date`,
   `Map`/`Set`, `URL`, `NaN`/`Infinity`, `undefined`) plus the stable
   subscription key.
