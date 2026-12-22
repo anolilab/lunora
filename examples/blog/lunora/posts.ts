@@ -15,6 +15,8 @@ const actionLimiter = (ctx: ActionCtx) => makeRateLimiter(ctx);
 const mutationLimiter = (ctx: MutationCtx) => makeRateLimiter(ctx);
 const byUser = { key: (ctx: { auth: { userId?: null | string }; ip?: string }): string => ctx.auth.userId ?? ctx.ip ?? "anon" };
 
+const FEED_LIMIT = 50;
+
 interface PostDocument {
     _id: Id<"posts">;
     authorId: string;
@@ -29,8 +31,9 @@ interface PostDocument {
  */
 export const list = query.query(async ({ ctx }): Promise<PostDocument[]> =>
     // `.order("desc")` on the `by_published` index — the database does the
-    // ordering, so this stays right (and cheap) as the feed grows.
-    ctx.db.query("posts").withIndex("by_published").order("desc").collect(),
+    // ordering. Bounded: every row carries its full body (up to 100 000
+    // characters), and a live query re-reads its whole result on every write.
+    ctx.db.query("posts").withIndex("by_published").order("desc").take(FEED_LIMIT),
 );
 
 export const get = query

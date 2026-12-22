@@ -71,8 +71,9 @@ succeeds the server-side delta replaces the optimistic entry.
 
 ## Local replica
 
-Open the app with `?replica` (`/?replica=1`) to keep the list in a SQLite replica on the device: the WebAssembly
-build of SQLite, written back whole to the browser's origin-private file system. A second list, "On this device",
-shows what the replica holds (`useQuery(api.todos.list, {}, { source: "local" })`), which after a reload is there
-before the network has said anything. Signing out erases it. See `src/client/replica.ts`, and the browser tests in
-`tests/e2e/examples/todo-app.spec.ts`. Without the parameter the app is the plain one above.
+Open the app with `?replica` (`/?replica=1`) to keep the list in a SQLite replica on the device: the WebAssembly build
+of SQLite, written back whole to the browser's origin-private file system. A second list, "On this device", shows what
+the replica holds (`useQuery(api.todos.list, {}, { source: "local" })`), which after a reload is there before the
+network has said anything. The replica holds what `todos.list` returns, the newest 200 todos, so an older todo leaves
+the device once it falls out of that window. Signing out erases it. See `src/client/replica.ts`, and the browser tests
+in `tests/e2e/examples/todo-app.spec.ts`. Without the parameter the app is the plain one above.

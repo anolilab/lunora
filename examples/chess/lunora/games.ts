@@ -56,6 +56,8 @@ const settle = async (ctx: MutationCtx, game: Document_<"games">, result: "black
 const mutationLimiter = (ctx: MutationCtx) => makeRateLimiter(ctx);
 const byPlayer = { key: (ctx: { auth: { userId?: string | null }; ip?: string }): string => ctx.auth.userId ?? ctx.ip ?? "anon" };
 
+const MINE_LIMIT = 50;
+
 const PROMOTION_CHOICES = new Set<PieceType>(["B", "N", "Q", "R"]);
 
 export const get = query
@@ -88,13 +90,16 @@ export const mine = query.query(async ({ ctx }): Promise<Document_<"games">[]> =
     const asWhite = await ctx.db
         .query("games")
         .withIndex("by_white", (q) => q.eq("whiteId", userId))
-        .collect();
+        .order("desc")
+        .take(MINE_LIMIT);
     const asBlack = await ctx.db
         .query("games")
         .withIndex("by_black", (q) => q.eq("blackId", userId))
-        .collect();
+        .order("desc")
+        .take(MINE_LIMIT);
 
-    return [...asWhite, ...asBlack].toSorted((a, b) => b.startedAt - a.startedAt);
+    // Newest first, bounded: a finished game stays a row for good, and a live query re-reads its whole result on every write.
+    return [...asWhite, ...asBlack].toSorted((a, b) => b.startedAt - a.startedAt).slice(0, MINE_LIMIT);
 });
 
 /** Host starts play. Host takes white. */

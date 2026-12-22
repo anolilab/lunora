@@ -35,13 +35,13 @@ export const create = mutation
     })
     .mutation(async ({ args: { title, status: column }, ctx }): Promise<Id<"tasks">> => {
         const target = column ?? "todo";
-        const cards = await ctx.db
+        const last = await ctx.db
             .query("tasks")
             .withIndex("by_status_and_order", (q) => q.eq("status", target))
-            .order("asc")
-            .collect();
+            .order("desc")
+            .first();
 
-        const id = await ctx.db.insert("tasks", { order: midpoint(cards.at(-1)?.order ?? null, null), status: target, title });
+        const id = await ctx.db.insert("tasks", { order: midpoint(last?.order ?? null, null), status: target, title });
 
         ctx.log.info("task created", { id, status: target });
 

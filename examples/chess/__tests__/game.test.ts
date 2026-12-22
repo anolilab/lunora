@@ -9,10 +9,10 @@
  * sends well-formed input.
  */
 import { lunoraTest } from "@lunora/testing";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ChessState } from "../lunora/chess";
-import { get, makeMove, moves, resign, start } from "../lunora/games";
+import { get, makeMove, mine, moves, resign, start } from "../lunora/games";
 import { create, join, listOpen } from "../lunora/lobby";
 import schema from "../lunora/schema";
 
@@ -156,5 +156,38 @@ describe("game lifecycle", () => {
         expect(game?.result).toBe("black_wins");
 
         await expect(black.mutation(makeMove, { from: "e7", gameId, to: "e5" })).rejects.toThrow(OVER_RE);
+    });
+
+    it("lists a player's newest 50 games across both seats, newest first", async () => {
+        expect.assertions(1);
+
+        // One millisecond per game: each seat's index orders by `_creationTime`, and rows sharing a tick have no stable order.
+        vi.useFakeTimers({ toFake: ["Date"] });
+
+        try {
+            // 60 games on each seat, so neither seat's read alone decides the window.
+            for (let index = 0; index < 120; index += 1) {
+                const asWhite = index % 2 === 0;
+
+                vi.advanceTimersByTime(1);
+                // eslint-disable-next-line no-await-in-loop -- each row needs its own millisecond, so they are written one at a time
+                await t.run(async (ctx) => {
+                    await ctx.db.insert("games", {
+                        blackId: asWhite ? "u-black" : "u-white",
+                        moveCount: 0,
+                        position: "start",
+                        startedAt: index,
+                        status: "completed",
+                        whiteId: asWhite ? "u-white" : "u-black",
+                    });
+                });
+            }
+        } finally {
+            vi.useRealTimers();
+        }
+
+        const games = await white.query(mine, {});
+
+        expect(games.map((game) => game.startedAt)).toStrictEqual(Array.from({ length: 50 }, (_, index) => 119 - index));
     });
 });

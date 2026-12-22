@@ -8,7 +8,7 @@
  * that stubs the model tests the stub.
  */
 import { lunoraTest } from "@lunora/testing";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { addComment, comments, create, list, myVotes, remove, setStatus, toggleVote } from "../lunora/feedback";
 import schema from "../lunora/schema";
@@ -96,6 +96,36 @@ it("records comments against their post and bumps the count", async () => {
     expect(awaited2.map((comment) => comment.content)).toStrictEqual(["yes please"]);
     const rows4 = await t.query(list, {});
     expect(rows4[0]?.commentCount).toBe(1);
+});
+
+it("lists the newest posts of a status once it holds more than one page", async () => {
+    expect.assertions(1);
+
+    // One millisecond per post: `by_status` orders by `_creationTime`, and rows sharing a tick have no stable order.
+    vi.useFakeTimers({ toFake: ["Date"] });
+
+    try {
+        for (let index = 0; index < 205; index += 1) {
+            vi.advanceTimersByTime(1);
+            // eslint-disable-next-line no-await-in-loop -- each row needs its own millisecond, so they are written one at a time
+            await t.run(async (ctx) => {
+                await ctx.db.insert("feedback", {
+                    authorName: "ada",
+                    commentCount: 0,
+                    description: "why",
+                    status: "open",
+                    title: `post-${String(index)}`,
+                    upvoteCount: 0,
+                });
+            });
+        }
+    } finally {
+        vi.useRealTimers();
+    }
+
+    const rows = await t.query(list, { sortBy: "recent", status: "open" });
+
+    expect(rows.map((row) => row.title)).toStrictEqual(Array.from({ length: 200 }, (_, index) => `post-${String(204 - index)}`));
 });
 
 it("filters by status once a post is triaged, and deletes cleanly", async () => {
