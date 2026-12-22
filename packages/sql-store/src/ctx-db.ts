@@ -135,6 +135,7 @@ import { runSqlAggregateMigrations, runSqlRankMigrations } from "./ctx-db-migrat
 import type { SearchStage } from "./ctx-db-search";
 import { createSearchSync, reconcileSearchRow, runSqlSearch, runSqlSearchMigrations } from "./ctx-db-search";
 import { migrateSearchState } from "./ctx-db-search-state";
+import findForeignHolder from "./delete-chain";
 import type { SqlDialect } from "./dialect-types";
 import createPointReadBatcher from "./point-read-batcher";
 import { afterBaseRowCommitted } from "./post-commit-error";
@@ -3711,6 +3712,27 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
         );
     };
 
+    /**
+     * Refuse a delete whose `onDelete` chain reaches a table of a sibling database, before the first row changes. The holder
+     * probe reads each level only when that level runs, so an earlier hard cascade could commit before a deeper level
+     * refused it, and a retry cannot give those rows back. `skipOnDelete` runs no action, so there is no chain to check.
+     */
+    let hasSiblingTables: boolean | undefined;
+
+    const assertDeleteChainOwned = (root: string, skipOnDelete: boolean): void => {
+        // A schema that keeps every table in one database has nothing to refuse, so the relation walk is skipped for it.
+        hasSiblingTables ??= Object.keys(schema.tables).some((name) => isSiblingDatabaseTarget(name));
+
+        const holder = skipOnDelete || !hasSiblingTables ? undefined : findForeignHolder(schema, root, isSiblingDatabaseTarget);
+
+        if (holder !== undefined) {
+            throw new LunoraError(
+                "CROSS_DATABASE_UNSUPPORTED",
+                `deleting from '${root}' runs an onDelete action on '${holder}', a table of another database than '${database}'; an onDelete rule cannot span two databases`,
+            );
+        }
+    };
+
     const crossBackendUnsupported = (childTable: string): never => {
         throw new LunoraError(
             "INTERNAL",
@@ -4481,6 +4503,8 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             if (!definition) {
                 return;
             }
+
+            assertDeleteChainOwned(tableName, deleteOptions?.skipOnDelete === true);
 
             const snapshot = await rawRow(tableName, id);
 

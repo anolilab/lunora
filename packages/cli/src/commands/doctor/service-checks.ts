@@ -14,10 +14,24 @@ import { CALLER_KEYS_VARIABLE, KEY_ID_VARIABLE, parseCallerKeys } from "../../..
 import { devVariablesFileFor } from "../../util/dev-variables-file";
 import type { Finding } from "./handler";
 
-const readVariables = (directory: string, file: string): Record<string, string> | undefined => {
+/**
+ * The variables of one `.dev.vars` file: none when the file is absent, which is the dev loop's normal state for a service
+ * whose keys are not in the tree. A file that exists but cannot be read (a directory, a permission) is reported, because
+ * skipping it would pass the identity check on keys nobody looked at.
+ */
+const readVariables = (directory: string, file: string, findings: Finding[]): Record<string, string> | undefined => {
+    const path = join(directory, file);
+
     try {
-        return readDevVariablesRecord(join(directory, file));
-    } catch {
+        return readDevVariablesRecord(path);
+    } catch (error: unknown) {
+        findings.push({
+            code: "service-identity-vars-unreadable",
+            fix: `Make ${path} a readable file, or remove it.`,
+            level: "warn",
+            message: `${path} could not be read (${error instanceof Error ? error.message : String(error)}), so its service identity keys were not checked.`,
+        });
+
         return undefined;
     }
 };
@@ -75,11 +89,11 @@ const checkServiceIdentity = (cwd: string, file: string, findings: Finding[]): v
         return;
     }
 
-    const own = readVariables(cwd, file);
+    const own = readVariables(cwd, file, findings);
     const keyId = filled(own, KEY_ID_VARIABLE);
 
     for (const service of services.filter((entry) => entry.identity !== undefined)) {
-        const calleeVariables = readVariables(dirname(service.wranglerPath), file);
+        const calleeVariables = readVariables(dirname(service.wranglerPath), file, findings);
         const calleeKeys = filled(calleeVariables, CALLER_KEYS_VARIABLE);
 
         if (keyId === undefined || calleeKeys === undefined) {

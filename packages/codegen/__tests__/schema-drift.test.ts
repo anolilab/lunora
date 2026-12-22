@@ -359,6 +359,21 @@ describe("schema-drift", () => {
             expect(run({ covers: { shardMode: "shardBy:tenantId", table: "users" }, table: "messages" }).blocked).toBe(true);
         });
 
+        it("a move into a named database is acknowledged only by its own value, not by the `global` wildcard or the default-database one", () => {
+            expect.assertions(4);
+
+            const current = buildSchemaSnapshot(schema([table("users", { name: stringField }, { globalDatabase: "audit", shardMode: "global" })]), [
+                "rehome-users",
+            ]);
+            const run = (shardMode: string) =>
+                evaluateSchemaDrift({ baseline, current, migrations: [{ covers: { shardMode, table: "users" }, id: "rehome-users", table: "users" }] });
+
+            expect(run("global").blocked).toBe(true);
+            expect(run("global:d1").blocked).toBe(true);
+            expect(run("global:d1:audit").blocked).toBe(false);
+            expect(run("global:d1:other").blocked).toBe(true);
+        });
+
         it("the blocked message names what the migration must declare, with a one-line example", () => {
             expect.assertions(3);
 

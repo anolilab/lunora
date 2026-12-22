@@ -78,6 +78,30 @@ describe("routed global admin planes", () => {
         await expect(tablesOf(audit)).resolves.toStrictEqual(["audit_log", "audit_note"]);
     });
 
+    it("keeps a change log in the default database only, even when the plane records one", async () => {
+        expect.assertions(2);
+
+        await createRoutedGlobalImporter(
+            schema,
+            execs(),
+            true,
+        )({
+            rows: [
+                { doc: { name: "ada" }, line: 1, table: "users" },
+                { doc: { action: "login" }, line: 2, table: "audit_log" },
+            ],
+        });
+
+        const logTables = async (harness: Harness): Promise<string[]> => {
+            const rows = await harness.exec.all(`SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE '%cdc%'`, []);
+
+            return rows.map((row) => String(row["name"]));
+        };
+
+        await expect(logTables(primary)).resolves.not.toHaveLength(0);
+        await expect(logTables(audit)).resolves.toStrictEqual([]);
+    });
+
     it("exports every database, the default one first", async () => {
         expect.assertions(1);
 

@@ -382,7 +382,11 @@ a backend plus `services/*` deployed with Alchemy) moves over in four steps:
    `identity: true` on the service and `incomingCalls` on a Lunora callee (see
    [calls with an identity](#calls-with-an-identity)), or keep it where the
    service is not a Lunora app. A service that is reachable only through the
-   binding and trusts every caller needs neither.
+   binding and trusts every caller needs neither. `incomingCalls` does not
+   refuse a request that carries no token: it only verifies one that does, and
+   serves the rest as an ordinary request. A route the HMAC middleware used to
+   guard stays reachable to anyone who can call it, so that route must also
+   require `ctx.caller` (and reject `null`) before the middleware is removed.
 3. In the backend, construct each client with `fetch: ctx.services.<key>.fetch`
    instead of a base URL plus a signing interceptor.
 4. Delete the `*_URL` variables, the signing secrets that only the internal path

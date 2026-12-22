@@ -385,9 +385,15 @@ const summarize = (changes: ReadonlyArray<DriftChange>): string => changes.map((
  */
 const isBackfillable = (change: DriftChange): change is DriftChange & { table: string } => change.remediation === "backfill" && change.table !== undefined;
 
-/** Whether a declared shard mode names the one a table moves to; `global` stands for either global backend. */
+/** `global:<backend>` with no database after it: the default database's mode. */
+const BACKEND_SHARD_MODE = /^global:[^:]+$/u;
+
+/**
+ * Whether a declared shard mode names the one a table moves to. `global` stands for either global backend, in the default
+ * database: a move into a named database (`global:d1:audit`) is a different change, acknowledged only by its own value.
+ */
 const shardModeMatches = (declared: string | undefined, wanted: string): boolean =>
-    declared === wanted || (declared === "global" && wanted.startsWith("global:"));
+    declared === wanted || (declared === "global" && BACKEND_SHARD_MODE.test(wanted));
 
 /**
  * Whether `migration` declares exactly the change `change.coverage` describes. A table is only covered by a non-identity migration

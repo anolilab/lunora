@@ -279,6 +279,40 @@ describe("a d1 writer over one of several global databases", () => {
         await expect(writer.delete("events", "any-id")).resolves.toBeUndefined();
     });
 
+    it("refuses a delete whose onDelete chain reaches a sibling database before any holder row is removed", async () => {
+        expect.assertions(4);
+
+        // users <- profiles (this database, cascade) <- notes (the audit database, cascade): the sibling holder is two levels
+        // down, where the first level's hard cascade would already have run before the second refused.
+        const chainSchema: SchemaLike = {
+            tables: {
+                notes: {
+                    indexes: [],
+                    relationMap: { profile: { field: "profileId", kind: "one", onDelete: "cascade", references: "_id", table: "profiles" } },
+                    shape: { profileId: col("string"), text: col("string") },
+                    shardMode: { database: "audit", kind: "global" },
+                },
+                profiles: {
+                    indexes: [],
+                    relationMap: { user: { field: "userId", kind: "one", onDelete: "cascade", references: "_id", table: "users" } },
+                    shape: { userId: col("string") },
+                    shardMode: { kind: "global" },
+                },
+                users: { indexes: [], shape: { name: col("string") }, shardMode: { kind: "global" } },
+            },
+        };
+        const writer = createD1ContextDatabase({ exec: primary.exec, schema: chainSchema });
+
+        await writer.insert("users", { _id: "u1", name: "ada" }, { allowExplicitId: true });
+        await writer.insert("profiles", { _id: "p1", userId: "u1" }, { allowExplicitId: true });
+
+        await expect(writer.delete("users", "u1")).rejects.toMatchObject({ code: "CROSS_DATABASE_UNSUPPORTED" });
+        await expect(writer.get("users", "u1")).resolves.toMatchObject({ _id: "u1" });
+        await expect(writer.get("profiles", "p1")).resolves.toMatchObject({ _id: "p1" });
+        // An explicit `skipOnDelete` opts out of every action, so there is no chain to refuse.
+        await expect(writer.delete("users", "u1", { skipOnDelete: true })).resolves.toBeUndefined();
+    });
+
     it("hands a sibling-database relation read its page bounds", async () => {
         expect.assertions(1);
 

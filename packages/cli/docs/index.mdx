@@ -484,6 +484,7 @@ prose is not. New codes are added over time; treat an unknown one as advisory.
 | `service-identity-caller-key-missing` | warn  | `incomingCalls` accepts an app whose public key `LUNORA_SERVICE_CALLER_KEYS` does not hold, so its calls are refused.        |
 | `service-identity-config`             | fail  | The app takes part in signed service calls but its app id cannot be found, or `incomingCalls` is not readable.               |
 | `service-identity-key-unlisted`       | warn  | A service called with `identity` does not list the key id this app signs with, so it refuses the calls.                      |
+| `service-identity-vars-unreadable`    | warn  | A `.dev.vars` file the identity check reads exists but cannot be read, so its keys were not checked.                         |
 | `service-workers-dev`                 | warn  | A `lunora.config` service is still public on `workers.dev` with no route.                                                    |
 | `stale-lunora-json`                   | warn  | `lunora.json` is present but no longer read (`lunora.config.*` replaced it).                                                 |
 | `vector-metadata-index-required`      | info  | A declared Vectorize metadata filter needs its metadata index created.                                                       |

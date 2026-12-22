@@ -160,15 +160,19 @@ const createRoutedGlobalImporter =
         for (const [database, rows] of rowsByDatabase) {
             const exec = execFor(execs, database);
             // eslint-disable-next-line no-await-in-loop -- see above: one database at a time.
-            const result = await importGlobalRows(createD1ContextDatabase({ cdc, database, exec, schema }), schema, {
-                dryRun: request.dryRun === true,
-                exec,
-                onConflict: request.onConflict ?? "skip",
-                rows: rows.map((row) => {
-                    return { doc: row.doc, line: row.line, ...(row.op === undefined ? {} : { op: row.op }), table: row.table };
-                }),
-                ...(request.startLine === undefined ? {} : { startLine: request.startLine }),
-            });
+            const result = await importGlobalRows(
+                createD1ContextDatabase({ cdc: cdc && database === DEFAULT_GLOBAL_DATABASE, database, exec, schema }),
+                schema,
+                {
+                    dryRun: request.dryRun === true,
+                    exec,
+                    onConflict: request.onConflict ?? "skip",
+                    rows: rows.map((row) => {
+                        return { doc: row.doc, line: row.line, ...(row.op === undefined ? {} : { op: row.op }), table: row.table };
+                    }),
+                    ...(request.startLine === undefined ? {} : { startLine: request.startLine }),
+                },
+            );
 
             total.conflicts += result.conflicts;
             total.deleted += result.deleted;
@@ -222,7 +226,12 @@ const createRoutedGlobalImportStaging = (schema: SchemaLike, execs: GlobalDataba
         commit: (request: { generation: string; session: string; staged: boolean; tables: ReadonlyArray<string> }) => {
             const { database, exec } = forTables(request.tables);
 
-            return commitStagedGlobalRows(createD1ContextDatabase({ cdc, database, exec, schema }), exec, schema, request);
+            return commitStagedGlobalRows(
+                createD1ContextDatabase({ cdc: cdc && database === DEFAULT_GLOBAL_DATABASE, database, exec, schema }),
+                exec,
+                schema,
+                request,
+            );
         },
         stage: (request: {
             generation: string;

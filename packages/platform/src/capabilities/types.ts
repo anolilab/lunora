@@ -467,8 +467,8 @@ export interface PlatformCapabilities {
 
         /**
          * Several named databases behind `.global()` tables (`.global({ database })`): each table lives in one of
-         * them, every database has its own binding, history and read-your-writes bookmark, and no operation spans two
-         * atomically. Gate-bearing: codegen sets the `globalDatabases` `PlatformSignals` flag when the schema names one.
+         * them, every database has its own binding, and no operation spans two atomically. A named database reads at the
+         * primary until it has a bookmark of its own, and keeps no change log yet. Gate-bearing: codegen sets the `globalDatabases` `PlatformSignals` flag when the schema names one.
          */
         globalDatabases?: Capability;
 

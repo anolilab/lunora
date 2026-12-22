@@ -113,6 +113,7 @@ const DOCTOR_CODES = [
     "service-identity-caller-key-missing",
     "service-identity-config",
     "service-identity-key-unlisted",
+    "service-identity-vars-unreadable",
     "service-workers-dev",
     "stale-lunora-json",
     "vector-metadata-index-required",

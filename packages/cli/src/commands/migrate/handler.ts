@@ -34,12 +34,13 @@ import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, 
 import { tmpdir } from "node:os";
 
 import type { SchemaIR } from "@lunora/codegen";
-import { discoverMigrations, discoverSchema, namedGlobalDatabases, readPackageDependencies } from "@lunora/codegen";
+import { discoverMigrations, discoverSchema, globalDatabaseOf, namedGlobalDatabases, readPackageDependencies } from "@lunora/codegen";
 import { isInteractive, promptSelect, promptText } from "@lunora/config/cli";
 import { LunoraError } from "@lunora/errors";
 import { join } from "@visulima/path";
 import { Project } from "ts-morph";
 
+import { DEFAULT_GLOBAL_DATABASE } from "../../../../../shared/global-database";
 import { REPROJECTION_MIGRATION_PREFIX, reprojectionMigrationTable } from "../../../../../shared/reprojection-id";
 import { resolveAdminBearer, targetsRemoteWorker } from "../../util/admin-token";
 import { adminFetch, normalizeAdminBaseUrl, resolveAdminBaseUrl } from "../../util/admin-url";
@@ -143,6 +144,27 @@ const warnSkippedDatabases = (logger: Logger, schemaIr: SchemaIR): void => {
     }
 };
 
+/**
+ * The tables the previous snapshot holds that the schema now keeps in a named database. The default database's snapshot no
+ * longer lists them, so the diff would read each as removed and write a `DROP TABLE` for it, with no copy of its rows into
+ * the new database: a migration file is the wrong tool for that move.
+ */
+const tablesMovedToNamedDatabase = (schemaIr: SchemaIR, previous: SchemaSnapshot | undefined): string[] =>
+    schemaIr.tables
+        .filter((table) => previous?.tables[table.name] !== undefined && table.shardMode === "global" && globalDatabaseOf(table) !== DEFAULT_GLOBAL_DATABASE)
+        .map((table) => `${table.name} (to "${globalDatabaseOf(table)}")`);
+
+/** Refuses a generate that would turn a table's move into another database into a `DROP TABLE`. */
+const assertNoTableMovedBetweenDatabases = (schemaIr: SchemaIR, previous: SchemaSnapshot | undefined): void => {
+    const moved = tablesMovedToNamedDatabase(schemaIr, previous);
+
+    if (moved.length > 0) {
+        throw new Error(
+            `migrate generate cannot move a table between databases: ${moved.join(", ")}. It would write a DROP TABLE for the default database and copy no rows. Keep the table in the default database until moving a table between databases is supported.`,
+        );
+    }
+};
+
 /** The diff, the migration file and the snapshot update; runs holding the generate lock. */
 const generateMigration = (options: MigrateGenerateCommandOptions, cwd: string, schemaPath: string): MigrateGenerateCommandResult => {
     // Parse the current schema with ts-morph (reusing the codegen discoverer).
@@ -158,6 +180,7 @@ const generateMigration = (options: MigrateGenerateCommandOptions, cwd: string, 
 
     try {
         previousSnapshot = loadSnapshot(snapshotPath);
+        assertNoTableMovedBetweenDatabases(schemaIr, previousSnapshot);
     } catch (error: unknown) {
         const message = error instanceof Error ? error.message : String(error);
 
