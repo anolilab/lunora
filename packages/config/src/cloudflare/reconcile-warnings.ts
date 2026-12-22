@@ -160,34 +160,44 @@ const orphanedWorkflowWarnings = (inferred: InferredBindings, parsed: WranglerSh
         );
 };
 
-/** Queue consumer/producer entries no `defineQueue` export declares. */
+/** Queue consumer/producer entries no `defineQueue` export declares, and producers left on a queue's old name by a rename. */
 const orphanedQueueWarnings = (inferred: InferredBindings, parsed: WranglerShape): string[] => {
     if (inferred.queues.length === 0) {
         return [];
     }
 
     const declaredNames = new Set(inferred.queues.map((queue) => queue.name));
-    const declaredBindings = new Set(inferred.queues.map((queue) => queue.bindingName));
+    const byBinding = new Map(inferred.queues.map((queue) => [queue.bindingName, queue]));
+    const producers = (parsed.queues?.producers ?? []).filter((producer) => producer !== null);
+    const redirected = producers.flatMap((producer) => {
+        const queue = byBinding.get(producer.binding ?? "");
+
+        return queue === undefined || producer.queue === undefined || producer.queue === queue.name ? [] : [{ live: producer.queue, queue }];
+    });
+    // Codegen routes a queue a push export's producer points at to that export's handler, whatever the queue is called.
+    const routedNames = new Set(redirected.filter(({ queue }) => queue.mode === "push").map(({ live }) => live));
 
     return [
         ...(parsed.queues?.consumers ?? []).flatMap((consumer) => {
             const { queue } = consumer;
 
-            return queue === undefined || declaredNames.has(queue)
+            return queue === undefined || declaredNames.has(queue) || routedNames.has(queue)
                 ? []
                 : [
                       `wrangler.jsonc subscribes queues.consumers[] to "${queue}" but no defineQueue export declares that queue — a leftover from a rename keeps delivering batches this worker has no handler for (they retry to exhaustion, then drop or dead-letter). Remove it if it is not hand-wired.`,
                   ];
         }),
-        ...(parsed.queues?.producers ?? []).flatMap((producer) => {
-            const binding = producer?.binding;
-
-            return binding === undefined || declaredBindings.has(binding)
+        ...redirected.map(
+            ({ live, queue }) =>
+                `wrangler.jsonc queues.producers[] binding "${queue.bindingName}" sends to "${live}", but defineQueue export "${queue.exportName}" is named "${queue.name}". "${live}" is the live queue; nothing sends to "${queue.name}" through this binding. To move, point the producer at "${queue.name}" (messages still in "${live}" stay there). To stay, set \`name: "${live}"\` on the export.`,
+        ),
+        ...producers.flatMap(({ binding }) =>
+            binding === undefined || byBinding.has(binding)
                 ? []
                 : [
                       `wrangler.jsonc declares queues.producers[] binding "${binding}" but no defineQueue export declares it — a leftover from a rename. Remove it if it is not hand-wired.`,
-                  ];
-        }),
+                  ],
+        ),
     ];
 };
 
