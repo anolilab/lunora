@@ -16,6 +16,7 @@ const mutationLimiter = (ctx: MutationCtx) => makeRateLimiter(ctx);
 const byUser = { key: (ctx: { auth: { userId?: null | string }; ip?: string }): string => ctx.auth.userId ?? ctx.ip ?? "anon" };
 
 const FEED_LIMIT = 50;
+const EXCERPT_LENGTH = 200;
 
 interface PostDocument {
     _id: Id<"posts">;
@@ -26,15 +27,29 @@ interface PostDocument {
     title: string;
 }
 
+/** A feed entry: the post without its body, which can run to 100 000 characters. */
+interface PostSummary {
+    _id: Id<"posts">;
+    authorId: string;
+    excerpt: string;
+    imageKey?: string;
+    publishedAt: number;
+    title: string;
+}
+
 /**
- * Public feed — list every post, newest first. Open to anonymous readers.
+ * Public feed — the newest posts, newest first. Open to anonymous readers.
+ *
+ * Each entry carries an excerpt instead of the body: every subscriber is sent
+ * the whole result again whenever it changes. `get` returns the full post.
  */
-export const list = query.query(async ({ ctx }): Promise<PostDocument[]> =>
-    // `.order("desc")` on the `by_published` index — the database does the
-    // ordering. Bounded: every row carries its full body (up to 100 000
-    // characters), and a live query re-reads its whole result on every write.
-    ctx.db.query("posts").withIndex("by_published").order("desc").take(FEED_LIMIT),
-);
+export const list = query.query(async ({ ctx }): Promise<PostSummary[]> => {
+    const posts = await ctx.db.query("posts").withIndex("by_published").order("desc").take(FEED_LIMIT);
+
+    return posts.map(({ body, ...post }) => {
+        return { ...post, excerpt: body.slice(0, EXCERPT_LENGTH) };
+    });
+});
 
 export const get = query
     .input({ id: v.id("posts") })
