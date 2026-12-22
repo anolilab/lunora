@@ -456,7 +456,15 @@ import { handleImportSessionRpc } from "./import-session-rpc";
 import type { InFlightClaim } from "./in-flight-claims";
 import { InFlightClaims } from "./in-flight-claims";
 import type { LiveControlFields, LiveGrantContext, LiveSubscriber, LiveSubscription } from "./live-subscribe";
-import { endConnectionLiveGrants, grantLiveSubscribe, readLiveControl, refuseLiveSubscribe, refuseSocketSubscribe } from "./live-subscribe";
+import {
+    endConnectionLiveGrants,
+    grantLiveSubscribe,
+    markLiveRevoked,
+    readLiveControl,
+    refuseLiveSubscribe,
+    refuseRevokedSubscribe,
+    refuseSocketSubscribe,
+} from "./live-subscribe";
 import ScheduleOutboxRunner from "./schedule-outbox";
 import { ensureScheduleRateTable, readScheduleRateWindow, scheduleRateLimitFrom, writeScheduleRateWindow } from "./schedule-rate-breaker";
 import { resolveSchemaHistoryRead } from "./schema-history-reads";
@@ -3334,6 +3342,12 @@ abstract class ShardDO {
 
     /** Sockets by the `connectionId` stamped at accept, so a control call finds its socket without a scan. Maintained like {@link ShardDO.liveGrantSockets}. */
     private readonly liveSocketsByConnection = new Map<string, ShardSocketLike>();
+
+    /**
+     * Per socket, the topic keys a revoke ended for its user and when each mark lapses: {@link LiveSubscriber.revokedKeys} for a
+     * socket. In memory only: a subscribe is in flight for seconds, less than an idle DO needs to hibernate.
+     */
+    private readonly socketRevokedKeys = new WeakMap<ShardSocketLike, Map<string, number>>();
     private liveSocketIndexBuilt = false;
 
     /** Tail of each socket's queued room-handler events; see `dispatchRoomEvent`. */
@@ -21947,6 +21961,12 @@ abstract class ShardDO {
                 return refusal;
             }
 
+            const revoked = refuseRevokedSubscribe(this.socketRevokedKeys.get(ws), key);
+
+            if (revoked !== undefined) {
+                return revoked;
+            }
+
             return this.persistSocketGrants(ws, attachment, { ...grants, [subscriptionId]: key });
         }
 
@@ -22126,16 +22146,18 @@ abstract class ShardDO {
             }
         }
 
-        // A woken DO has an empty grant index until it is rebuilt from the sockets' attachments.
-        this.ensureLiveSocketIndex();
-
-        // Persisting a socket's last grant removal deletes it from this set mid-walk, which a Set iteration tolerates.
-        for (const ws of this.liveGrantSockets) {
+        // Every socket, not only the grant holders: the subscribe a revoke has to stop is the one with no grant yet.
+        for (const ws of this.runner.sockets()) {
             const attachment = this.readAttachment(ws);
 
             if ((attachment.userId ?? "") !== userId) {
                 continue;
             }
+
+            const marks = this.socketRevokedKeys.get(ws) ?? new Map<string, number>();
+
+            markLiveRevoked(marks, key, Date.now(), ShardDO.LIVE_REVOKE_MARK_TTL_MS);
+            this.socketRevokedKeys.set(ws, marks);
 
             const grants = attachment.liveGrants ?? {};
             const ended = Object.entries(grants)

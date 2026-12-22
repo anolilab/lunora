@@ -106,33 +106,46 @@ const planReplay = (all: Uint8Array[], synced: Uint8Array, since: number | undef
 const isFollowHeld = (subscriber: LiveSubscriber, key: string, follow: number | undefined): boolean =>
     [...subscriber.subscriptions.values()].some((held) => held.key === key && (follow === undefined || held.follow === follow));
 
-/** Whether a revoke of `key` on this connection still refuses a subscribe at `now`; a lapsed mark is dropped. */
-const revokeMarkHolds = (subscriber: LiveSubscriber, key: string, now: number): boolean => {
-    const lapsesAt = subscriber.revokedKeys.get(key);
+/**
+ * The 404 that refuses a subscribe for `key` admitted before a revoke of this user and topic and arriving after it, or
+ * `undefined` when `marks` (the revokes a connection has seen) hold none that is still recent. The revoke found no grant to end,
+ * so granting now would hand the topic to a member who no longer has access.
+ */
+const refuseRevokedSubscribe = (marks: Map<string, number> | undefined, key: string): Response | undefined => {
+    const lapsesAt = marks?.get(key);
 
-    if (lapsesAt !== undefined && lapsesAt <= now) {
-        subscriber.revokedKeys.delete(key);
-
-        return false;
+    if (lapsesAt === undefined) {
+        return undefined;
     }
 
-    return lapsesAt !== undefined;
+    if (lapsesAt <= Date.now()) {
+        marks?.delete(key);
+
+        return undefined;
+    }
+
+    return jsonResponse({ error: { code: "LIVE_CONNECTION_NOT_FOUND", message: "access to this topic was revoked; reconnect to subscribe again" } }, 404);
+};
+
+/** Remember in `marks` that `key` was revoked at `now`, for `markTtlMs`. Marks that have lapsed are dropped here, so only recent revokes are held. */
+const markLiveRevoked = (marks: Map<string, number>, key: string, now: number, markTtlMs: number): void => {
+    for (const [markedKey, lapsesAt] of marks) {
+        if (lapsesAt <= now) {
+            marks.delete(markedKey);
+        }
+    }
+
+    marks.set(key, now + markTtlMs);
 };
 
 /**
  * Take `key` off an SSE connection of a revoked user: its grants for the topic are removed, and the topic is remembered as revoked
  * for `markTtlMs` whether or not the connection held one, because the subscribe the revoke has to stop is the one that has none
- * yet. Marks that have lapsed are dropped here, so only recent revokes count toward the cap `revokeLiveLocal` enforces.
+ * yet. Only recent marks are held, so only recent revokes count toward the cap `revokeLiveLocal` enforces.
  * @returns the ids of the subscriptions that were ended
  */
 const endConnectionLiveGrants = (subscriber: LiveSubscriber, key: string, now: number, markTtlMs: number): string[] => {
-    for (const [markedKey, lapsesAt] of subscriber.revokedKeys) {
-        if (lapsesAt <= now) {
-            subscriber.revokedKeys.delete(markedKey);
-        }
-    }
-
-    subscriber.revokedKeys.set(key, now + markTtlMs);
+    markLiveRevoked(subscriber.revokedKeys, key, now, markTtlMs);
 
     const ended = [...subscriber.subscriptions].filter(([, held]) => held.key === key).map(([id]) => id);
 
@@ -550,10 +563,10 @@ const grantLiveSubscribe = (
         return refusal;
     }
 
-    // Admitted before a revoke of this user and topic, and arriving after it: the revoke found no grant to end, and a replay now
-    // would hand the topic's history to a member who no longer has access.
-    if (revokeMarkHolds(subscriber, key, Date.now())) {
-        return jsonResponse({ error: { code: "LIVE_CONNECTION_NOT_FOUND", message: "access to this topic was revoked; reconnect to subscribe again" } }, 404);
+    const revoked = refuseRevokedSubscribe(subscriber.revokedKeys, key);
+
+    if (revoked !== undefined) {
+        return revoked;
     }
 
     // Caught up before the grant is recorded, so a log that cannot be read fails the subscribe instead of leaving a
@@ -571,4 +584,4 @@ const grantLiveSubscribe = (
 };
 
 export type { LiveControlFields, LiveControlRead, LiveGrantContext, LiveSubscriber, LiveSubscription };
-export { endConnectionLiveGrants, grantLiveSubscribe, readLiveControl, refuseLiveSubscribe, refuseSocketSubscribe };
+export { endConnectionLiveGrants, grantLiveSubscribe, markLiveRevoked, readLiveControl, refuseLiveSubscribe, refuseRevokedSubscribe, refuseSocketSubscribe };
