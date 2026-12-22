@@ -1,4 +1,5 @@
 import type { FunctionReference } from "@lunora/client";
+import type { DehydratedState } from "@tanstack/react-query";
 import { dehydrate, hydrate, QueryClient } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement } from "react";
@@ -142,7 +143,7 @@ describe("lunoraQueryKey — every QueryClient hashes it the same way", () => {
         // which a key holding a raw bigint arg could not do.
         const wire = JSON.stringify(dehydrate(server));
 
-        hydrate(browser, JSON.parse(wire) as unknown);
+        hydrate(browser, JSON.parse(wire) as DehydratedState);
 
         expect(browser.getQueryData(lunoraQueryKey(REF, { v: Number.NaN }, undefined))).toBe("nan");
         expect(browser.getQueryData(lunoraQueryKey(REF, { v: null }, undefined))).toBeUndefined();

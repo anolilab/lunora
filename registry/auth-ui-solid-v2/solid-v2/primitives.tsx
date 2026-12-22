@@ -1,5 +1,5 @@
 import type { JSX } from "@solidjs/web";
-import { Dynamic } from "@solidjs/web";
+import { dynamic } from "@solidjs/web";
 import { createEffect, createSignal, createUniqueId, For, Show } from "solid-js";
 
 import { cooldownLabel, watchCooldown } from "../core/cooldown";
@@ -36,22 +36,24 @@ const themeStyle = (): Record<string, string> | undefined => {
     return Object.keys(themeVariables).length === 0 ? undefined : { ...themeVariables };
 };
 
-const AuthCard = (props: AuthCardProps): JSX.Element => (
-    <section class="lunora-auth-card" style={themeStyle()}>
-        <header class="lunora-auth-card__header">
-            <Dynamic class="lunora-auth-card__title" component={`h${String(props.headingLevel ?? 1)}` as "h1" | "h2" | "h3"}>
-                {props.title}
-            </Dynamic>
-            <Show when={props.description !== undefined}>
-                <p class="lunora-auth-card__description">{props.description}</p>
+const AuthCard = (props: AuthCardProps): JSX.Element => {
+    const Title = dynamic(() => `h${String(props.headingLevel ?? 1)}` as "h1" | "h2" | "h3");
+
+    return (
+        <section class="lunora-auth-card" style={themeStyle()}>
+            <header class="lunora-auth-card__header">
+                <Title class="lunora-auth-card__title">{props.title}</Title>
+                <Show when={props.description !== undefined}>
+                    <p class="lunora-auth-card__description">{props.description}</p>
+                </Show>
+            </header>
+            <div class="lunora-auth-card__body">{props.children}</div>
+            <Show when={props.footer !== undefined}>
+                <footer class="lunora-auth-card__footer">{props.footer}</footer>
             </Show>
-        </header>
-        <div class="lunora-auth-card__body">{props.children}</div>
-        <Show when={props.footer !== undefined}>
-            <footer class="lunora-auth-card__footer">{props.footer}</footer>
-        </Show>
-    </section>
-);
+        </section>
+    );
+};
 
 /** A labelled text input wired to a core {@link FieldState}. */
 interface FieldProps {

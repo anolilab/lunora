@@ -16,17 +16,17 @@
         "runs-on": "ubuntu-latest"
         "steps":
             - "name": "Harden Runner"
-              "uses": "step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43" # v2.22.3
+              "uses": "step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c" # v2.24.1
               "with":
                   "egress-policy": "audit"
 
             - "name": "Git checkout"
               # react-doctor's PR scan compares against the base branch, which needs
               # full history — a shallow clone (default depth 1) makes the diff fail.
-              "uses": "anolilab/workflows/step/checkout-with-retry@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
+              "uses": "anolilab/workflows/step/checkout-with-retry@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
               "with":
                   "fetch-depth": "0"
-            # SHA-pinned to the commit behind the action's v2.2.7 tag; bump by
+            # SHA-pinned to the commit behind the action's v2.4.0 tag; bump by
             # re-resolving a newer tag to its commit.
             #
             # `version` pins the react-doctor npm tool too — the action otherwise runs
@@ -53,8 +53,7 @@
             #
             # Bump the action and the tool together: the action validates the tool's
             # report against a fixed set of `schemaVersion`s, so a floating tool can
-            # emit a newer schema the pinned action rejects as a failed scan. v2.2.7
-            # knows schema 1-3; tool 0.7.6 emits schema 3.
-            - "uses": "millionco/react-doctor@938008119a288f2fb47c66a69cd9279a21f31784" # v2.2.7
+            # emit a newer schema the pinned action rejects as a failed scan.
+            - "uses": "millionco/react-doctor@695e46eee203a5d1855020191aa7e9c010a1250e" # v2.4.0
               "with":
                   "version": "0.9.23"

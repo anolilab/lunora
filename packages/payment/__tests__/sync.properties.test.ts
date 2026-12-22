@@ -1,4 +1,5 @@
-import fc from "fast-check";
+import type { Arbitrary } from "fast-check";
+import { array, assert as assertProperty, boolean, constantFrom, integer, option, property, record } from "fast-check";
 import { describe, expect, it } from "vitest";
 
 import { MemoryPaymentStore } from "../src/store";
@@ -30,14 +31,14 @@ const TARGET_BY_TYPE: Partial<Record<EventType, string>> = {
     "subscription.paused": "paused",
 };
 
-const stepArbitrary: fc.Arbitrary<Step> = fc.record({
-    advance: fc.integer({ max: 5, min: 0 }),
-    cancelAtPeriodEnd: fc.option(fc.boolean(), { nil: undefined }),
-    quantity: fc.option(fc.integer({ max: 10, min: 1 }), { nil: undefined }),
-    type: fc.constantFrom(...EVENT_TYPES),
+const stepArbitrary: Arbitrary<Step> = record({
+    advance: integer({ max: 5, min: 0 }),
+    cancelAtPeriodEnd: option(boolean(), { nil: undefined }),
+    quantity: option(integer({ max: 10, min: 1 }), { nil: undefined }),
+    type: constantFrom(...EVENT_TYPES),
 });
 
-const historyArbitrary = fc.array(stepArbitrary, { maxLength: 40 });
+const historyArbitrary = array(stepArbitrary, { maxLength: 40 });
 
 const SUBSCRIPTION_ID = "sub_1";
 
@@ -108,8 +109,8 @@ describe("applyWebhookAction properties", () => {
     it("keeps canceled terminal, never rewinds lastEventAt, and merges same-state updates", async () => {
         expect.assertions(1);
 
-        const result = await fc.check(fc.asyncProperty(historyArbitrary, replay), { numRuns: 200 });
+        const run = assertProperty(property(historyArbitrary, replay), { numRuns: 200 });
 
-        expect(result.failed, fc.stringify(result.counterexample)).toBe(false);
+        await expect(run).resolves.toBeUndefined();
     });
 });

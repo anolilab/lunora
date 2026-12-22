@@ -130,8 +130,10 @@
                                 onclick={() => {
                                     void archive(project._id);
                                 }}
-                                type="button">Archive</button
+                                type="button"
                             >
+                                Archive
+                            </button>
                         {/if}
                     </li>
                 {/each}

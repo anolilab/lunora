@@ -52,9 +52,7 @@ const onAllow = (): void => {
         <FormBanner :error="state.error" />
         <Skeleton v-if="state.loading" :rows="3" />
         <template v-else-if="state.request !== undefined">
-            <p class="lunora-auth-note">
-                <strong>{{ application }}</strong> {{ t.consentWants }}
-            </p>
+            <p class="lunora-auth-note"><strong>{{ application }}</strong> {{ t.consentWants }}</p>
             <ul class="lunora-auth-list">
                 <li v-for="scope in scopes" :key="scope" class="lunora-auth-list__item">
                     <span class="lunora-auth-list__label">{{ scope }}</span>

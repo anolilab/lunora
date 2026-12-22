@@ -1,4 +1,5 @@
-import fc from "fast-check";
+import type { Arbitrary } from "fast-check";
+import { array, assert as assertProperty, boolean, constant, constantFrom, integer, nat, property, record, shuffledSubarray, tuple } from "fast-check";
 import { describe, expect, it } from "vitest";
 
 import type { Policy, PolicyDecision, PolicyOperation, WhereInput } from "../src/index";
@@ -45,10 +46,10 @@ interface PolicySpec {
     on: PolicyOperation;
 }
 
-const specArbitrary: fc.Arbitrary<PolicySpec> = fc.record({
-    decision: fc.integer({ max: DECISIONS.length - 1, min: 0 }),
-    forbids: fc.boolean(),
-    on: fc.constantFrom(...OPERATIONS),
+const specArbitrary: Arbitrary<PolicySpec> = record({
+    decision: integer({ max: DECISIONS.length - 1, min: 0 }),
+    forbids: boolean(),
+    on: constantFrom(...OPERATIONS),
 });
 
 /** A fresh closure per policy, as two authored policies are never the same function. */
@@ -76,16 +77,14 @@ const admits = (decision: PolicyDecision, row: Record<string, unknown>): boolean
     decision === true || (typeof decision === "object" && matchesWhere(row, decision));
 
 describe("rls decision rules (properties)", () => {
-    it("decides the same for every order of the same policies", () => {
+    it("decides the same for every order of the same policies", async () => {
         expect.assertions(1);
 
-        const result = fc.check(
-            fc.property(
-                fc
-                    .array(specArbitrary, { maxLength: 6 })
-                    .chain((specs) =>
-                        fc.tuple(fc.constant(specs), fc.shuffledSubarray([...specs.keys()], { maxLength: specs.length, minLength: specs.length })),
-                    ),
+        const run = assertProperty(
+            property(
+                array(specArbitrary, { maxLength: 6 }).chain((specs) =>
+                    tuple(constant(specs), shuffledSubarray([...specs.keys()], { maxLength: specs.length, minLength: specs.length })),
+                ),
                 ([specs, order]) => {
                     const policies = specs.map((spec) => build(spec));
                     const permuted = order.map((index) => policies[index] as Policy);
@@ -99,14 +98,14 @@ describe("rls decision rules (properties)", () => {
             ),
         );
 
-        expect(result.failed, fc.stringify(result.counterexample)).toBe(false);
+        await expect(run).resolves.toBeUndefined();
     });
 
-    it("lets a forbid that refuses win over any set of grants, wherever it sits", () => {
+    it("lets a forbid that refuses win over any set of grants, wherever it sits", async () => {
         expect.assertions(1);
 
-        const result = fc.check(
-            fc.property(fc.array(specArbitrary, { maxLength: 6 }), fc.nat(), fc.constantFrom(...OPERATIONS), (specs, at, operation) => {
+        const run = assertProperty(
+            property(array(specArbitrary, { maxLength: 6 }), nat(), constantFrom(...OPERATIONS), (specs, at, operation) => {
                 const policies = specs.map((spec) => build(spec));
                 const refusing = forbid({ on: operation, table: "docs", when: () => true });
                 const withForbid = [...policies.slice(0, at % (policies.length + 1)), refusing, ...policies.slice(at % (policies.length + 1))];
@@ -118,14 +117,14 @@ describe("rls decision rules (properties)", () => {
             }),
         );
 
-        expect(result.failed, fc.stringify(result.counterexample)).toBe(false);
+        await expect(run).resolves.toBeUndefined();
     });
 
-    it("refuses an operation no allowing policy admits", () => {
+    it("refuses an operation no allowing policy admits", async () => {
         expect.assertions(1);
 
-        const result = fc.check(
-            fc.property(fc.array(specArbitrary, { maxLength: 6 }), (specs) => {
+        const run = assertProperty(
+            property(array(specArbitrary, { maxLength: 6 }), (specs) => {
                 const policies = specs.map((spec) => build(spec));
 
                 return QUESTIONS.every(([operation, row, nextRow]) => {
@@ -145,14 +144,14 @@ describe("rls decision rules (properties)", () => {
             }),
         );
 
-        expect(result.failed, fc.stringify(result.counterexample)).toBe(false);
+        await expect(run).resolves.toBeUndefined();
     });
 
-    it("returns nothing from a read-guarded table whose read policies grant nothing", () => {
+    it("returns nothing from a read-guarded table whose read policies grant nothing", async () => {
         expect.assertions(1);
 
-        const result = fc.check(
-            fc.property(fc.array(specArbitrary, { maxLength: 6 }), (specs) => {
+        const run = assertProperty(
+            property(array(specArbitrary, { maxLength: 6 }), (specs) => {
                 const nonGranting = specs.filter((spec) => spec.forbids || spec.on !== "read" || [1, 2, 6].includes(spec.decision));
                 // At least one read policy, so the step guards reads.
                 const policies = [...nonGranting.map((spec) => build(spec)), forbid({ on: "read", table: "docs", when: () => undefined })];
@@ -161,6 +160,6 @@ describe("rls decision rules (properties)", () => {
             }),
         );
 
-        expect(result.failed, fc.stringify(result.counterexample)).toBe(false);
+        await expect(run).resolves.toBeUndefined();
     });
 });

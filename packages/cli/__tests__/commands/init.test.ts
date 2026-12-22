@@ -352,6 +352,7 @@ describe("lunora init", () => {
             };
 
             const template = JSON.parse(readFileSync(join(templatesRoot, "tanstack-start-react", "package.json"), "utf8")) as {
+                dependencies: Record<string, string>;
                 devDependencies: Record<string, string>;
             };
 
@@ -360,7 +361,7 @@ describe("lunora init", () => {
             expect(pkg.dependencies["@lunora/react"]).toBe("1.0.0-alpha.99");
             expect(pkg.devDependencies["@lunora/vite"]).toBe("1.0.0-alpha.99");
             // Third-party deps keep their template ranges verbatim.
-            expect(pkg.dependencies["react-dom"]).toBe("^19.0.0");
+            expect(pkg.dependencies["react-dom"]).toBe(template.dependencies["react-dom"]);
             expect(pkg.devDependencies.wrangler).toBe(template.devDependencies.wrangler);
         });
 

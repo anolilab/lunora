@@ -1,19 +1,8 @@
 import { remarkImage } from "fumadocs-core/mdx-plugins";
-import { defineConfig, defineDocs } from "fumadocs-mdx/config";
-import lastModified from "fumadocs-mdx/plugins/last-modified";
-
-export const docs = defineDocs({
-    dir: "src/content/docs",
-    docs: {
-        async: true,
-        postprocess: {
-            includeProcessedMarkdown: true,
-        },
-    },
-});
+import { defineConfig } from "fumadocs-mdx/config";
 
 export default defineConfig({
-    // A function, so each MDX processor (the docs collection, and plain `.md`/`.mdx`
+    // A function, so each MDX processor (the docs collection in `src/lib/docs-collections.ts`, and plain `.md`/`.mdx`
     // imports such as blog posts) gets its own objects. Shiki writes the aliases of
     // every language it loads into the `langAlias` object it was given; a shared one
     // makes a second highlighter believe `ts` is loaded when it is not, and every
@@ -32,5 +21,4 @@ export default defineConfig({
             },
         },
     }),
-    plugins: [lastModified()],
 });

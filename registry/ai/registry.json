@@ -10,7 +10,7 @@
         "@lunora/errors": "workspace:*",
         "@lunora/ratelimit": "workspace:*",
         "@lunora/server": "workspace:*",
-        "agents": "^0.34.1"
+        "agents": "^0.37.1"
     },
     "pnpmDeniedBuilds": ["core-js-pure"],
     "bindings": [

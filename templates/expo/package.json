@@ -17,30 +17,30 @@
         "lint:types": "lunora codegen && tsc --noEmit"
     },
     "dependencies": {
-        "@better-auth/expo": "1.7.29",
+        "@better-auth/expo": "1.7.31",
         "@lunora/auth": "^0.0.0",
         "@lunora/react-native": "^0.0.0",
-        "@react-native-async-storage/async-storage": "2.2.0",
+        "@react-native-async-storage/async-storage": "3.2.1",
         "@tanstack/react-query": "^5.101.2",
-        "better-auth": "1.7.29",
-        "expo": "~57.0.4",
-        "expo-constants": "~57.0.3",
-        "expo-linking": "~57.0.2",
-        "expo-network": "~57.0.0",
-        "expo-secure-store": "~57.0.0",
-        "expo-status-bar": "~57.0.0",
+        "better-auth": "1.7.31",
+        "expo": "~58.1.4",
+        "expo-constants": "~58.0.16",
+        "expo-linking": "~58.0.17",
+        "expo-network": "~58.0.6",
+        "expo-secure-store": "~58.0.4",
+        "expo-status-bar": "~58.0.6",
         "lunorash": "^0.0.0",
-        "react": "^19.2.7",
-        "react-dom": "^19.2.7",
-        "react-native": "0.86.0",
-        "react-native-web": "~0.21.0"
+        "react": "^19.3.1",
+        "react-dom": "^19.3.1",
+        "react-native": "0.88.2",
+        "react-native-web": "~0.21.4"
     },
     "devDependencies": {
-        "@cloudflare/workers-types": "^5.20261129.1",
-        "@types/node": "^26.1.2",
-        "@types/react": "^19.2.18",
+        "@cloudflare/workers-types": "^5.20261217.1",
+        "@types/node": "^26.6.12",
+        "@types/react": "^19.3.4",
         "typescript": "^6.0.3",
-        "wrangler": "^4.169.1"
+        "wrangler": "^4.176.0"
     },
     "engines": {
         "node": "^22.15.0 || >=24.11.0"

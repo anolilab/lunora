@@ -31,13 +31,13 @@
         "name": "Semantic Pull Request"
         "steps":
             - "name": "Harden Runner"
-              "uses": "step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43" # v2.22.3
+              "uses": "step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c" # v2.24.1
               "with":
                   "egress-policy": "audit"
 
             - "name": "Validate PR title"
               "id": "lint_pr_title"
-              "uses": "amannn/action-semantic-pull-request@48f256284bd46cdaab1048c3721360e808335d50" # v6.1.1
+              "uses": "amannn/action-semantic-pull-request@66e72920af32222769c386d81f89656ebcb6d6d5" # v6.1.4
               "env":
                   "GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}"
               "with":
@@ -67,7 +67,7 @@
                       test
                       translation
 
-            - "uses": "marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88" # v3.0.5
+            - "uses": "marocchino/sticky-pull-request-comment@c3e6139e1aa911ef0265c0fbefdcf036f68acdfe" # v4.0.2
               "if": "always() && (steps.lint_pr_title.outputs.error_message != null)"
               # Only reached once `lint_pr_title` has already failed, so the comment is
               # a courtesy and must not add a second failure of its own.
@@ -86,7 +86,7 @@
                       ```
 
             - "if": "${{ steps.lint_pr_title.outputs.error_message == null }}"
-              "uses": "marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88" # v3.0.5
+              "uses": "marocchino/sticky-pull-request-comment@c3e6139e1aa911ef0265c0fbefdcf036f68acdfe" # v4.0.2
               # The mirror image: this one runs when the title PASSES, so an unreachable
               # comment API here would turn a green check red — as it did on #410, with a
               # self-signed certificate from behind the harden-runner egress proxy.

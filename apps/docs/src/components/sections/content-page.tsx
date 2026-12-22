@@ -1,5 +1,5 @@
 import { useRouterState } from "@tanstack/react-router";
-import { DocsBody } from "fumadocs-ui/page";
+import { DocsBody } from "fumadocs-ui/layouts/docs/page";
 import type { FC, PropsWithChildren } from "react";
 
 import { Shell } from "@/kit/layout";

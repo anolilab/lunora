@@ -123,7 +123,7 @@ const lazyEmbeddingModel = (
 };
 
 /** Keep in step with `peerDependencies.agents` in package.json. */
-const AGENTS_PEER_RANGE = ">=0.34.1 <0.35.0";
+const AGENTS_PEER_RANGE = ">=0.34.1 <0.38.0";
 
 /**
  * The Agents SDK provider (`agents/models/ai-sdk`) loads on the first Workers AI model

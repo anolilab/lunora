@@ -141,5 +141,5 @@
         "node": "^22.15.0 || >=24.11.0",
         "pnpm": ">=10.32.1"
     },
-    "packageManager": "pnpm@11.15.0"
+    "packageManager": "pnpm@12.30.1"
 }

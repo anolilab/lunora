@@ -1,6 +1,7 @@
 import { loader } from "fumadocs-core/source";
-import { docs } from "fumadocs-mdx:collections/server";
 import * as icons from "lucide-static";
+
+import { docs } from "./docs-collections";
 
 export const source = loader({
     baseUrl: "/docs",

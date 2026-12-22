@@ -16,19 +16,19 @@
     "dependencies": {
         "@lunora/ratelimit": "^0.0.0",
         "@lunora/solid": "^0.0.0",
-        "@tanstack/solid-router": "^1.170.15",
-        "@tanstack/solid-start": "^1.168.25",
+        "@tanstack/solid-router": "^1.170.44",
+        "@tanstack/solid-start": "^1.170.1",
         "lunorash": "^0.0.0",
-        "solid-js": "^1.9.13"
+        "solid-js": "^1.9.21"
     },
     "devDependencies": {
-        "@cloudflare/vite-plugin": "^1.70.2",
-        "@cloudflare/workers-types": "^5.20261129.1",
+        "@cloudflare/vite-plugin": "^1.72.3",
+        "@cloudflare/workers-types": "^5.20261217.1",
         "@lunora/studio": "^0.0.0",
         "@lunora/vite": "^0.0.0",
         "typescript": "^6.0.3",
-        "vite": "^8.3.5",
-        "vite-plugin-solid": "^2.11.12",
-        "wrangler": "^4.169.1"
+        "vite": "^8.4.4",
+        "vite-plugin-solid": "^2.11.17",
+        "wrangler": "^4.176.0"
     }
 }

@@ -22,8 +22,8 @@
     },
     "dependencies": {
         "@ai-sdk/openai": "catalog:ai",
-        "@aws-sdk/client-s3": "3.1179.0",
-        "@aws-sdk/s3-request-presigner": "3.1179.0",
+        "@aws-sdk/client-s3": "3.1194.0",
+        "@aws-sdk/s3-request-presigner": "3.1194.0",
         "@better-auth/passkey": "catalog:auth",
         "@bufbuild/protobuf": "2.17.0",
         "@cloudflare/playwright": "catalog:cloudflare",
@@ -49,13 +49,13 @@
         "@x402/evm": "catalog:web3",
         "agents": "catalog:ai",
         "better-auth": "catalog:auth",
-        "e2b": "2.66.0",
+        "e2b": "2.68.0",
         "lunorash": "workspace:*",
         "postgres": "catalog:sql",
         "react": "catalog:frontend",
         "react-dom": "catalog:frontend",
         "stripe": "catalog:payment",
-        "tldts": "7.6.3",
+        "tldts": "7.6.10",
         "viem": "catalog:web3",
         "zod": "catalog:web"
     },
@@ -79,10 +79,12 @@
         "queueTuning": {
             "queues": {
                 "events": {
-                    "max_retries": 3
+                    "max_retries": 3,
+                    "dead_letter_queue": "events-dlq"
                 },
                 "mail": {
-                    "max_retries": 5
+                    "max_retries": 5,
+                    "dead_letter_queue": "mail-dlq"
                 }
             }
         },

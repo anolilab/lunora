@@ -1,7 +1,7 @@
 import { toCanvas } from "html-to-image";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// Drives the real (patched) html-to-image, which is why this lives apart from the architecture
+// Drives the real html-to-image, which is why this lives apart from the architecture
 // spec that mocks the module. jsdom never loads an image, so the load event is fired by hand once
 // the library assigns `src`, and `decode()` is made to fail the way a browser's does for an image
 // it fetched but cannot decode. jsdom has no SVGImageElement, which the library's image-embedding
@@ -48,7 +48,10 @@ describe("html-to-image decode failure", () => {
     it("rejects the rasterisation instead of leaving it pending", async () => {
         expect.assertions(1);
 
-        // An empty node keeps jsdom's per-property style copy to a single element.
-        await expect(toCanvas(globalThis.document.createElement("div"), { skipFonts: true })).rejects.toThrow("The source image cannot be decoded.");
+        // An empty node keeps jsdom's per-property style copy to a single element. jsdom lays nothing
+        // out, so the size is given: a zero-sized capture is refused before the image is ever loaded.
+        await expect(toCanvas(globalThis.document.createElement("div"), { height: 1, skipFonts: true, width: 1 })).rejects.toThrow(
+            "Image could not be decoded",
+        );
     });
 });
