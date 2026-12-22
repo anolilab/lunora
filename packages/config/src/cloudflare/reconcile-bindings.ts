@@ -625,23 +625,17 @@ const CONTAINER_SETTING_KEYS = [
     "rollout_active_grace_period",
 ] as const;
 
-/** The settings wrangler reads only when it builds `image` from a Dockerfile. */
-const DOCKERFILE_ONLY_KEYS: ReadonlySet<string> = new Set(["image_build_context", "image_vars"]);
-
 /**
  * Bring the EXISTING `containers[index]` entry in line with the
  * `defineContainer` export that generates its class. As for workflow exports
  * ({@link retuneWorkflowExports}), a declared key that differs is written at its
- * own path, and one the export does not declare is kept and reported.
+ * own path, and one the export does not declare is kept and reported. That
+ * includes the build settings left over once the image is a registry reference:
+ * wrangler ignores them there, and hand-written ones could not be restored.
  *
- * Two exceptions:
- *
- * - `name` is how wrangler finds the deployed container application, so writing
- * a new one would create a second application beside the running one. A
- * difference is reported instead.
- * - {@link DOCKERFILE_ONLY_KEYS} left over once the image is no longer a
- * Dockerfile are removed: wrangler ignores them for an image reference, so
- * nothing set by hand is lost, and they would describe a build that is gone.
+ * `name` is the exception: it is how wrangler finds the deployed container
+ * application, so writing a new one would create a second application beside the
+ * running one. A difference is reported instead.
  */
 const retuneContainer = (
     text: string,
@@ -650,7 +644,6 @@ const retuneContainer = (
     container: InferredContainer,
 ): { text: string; updated: string[]; warnings: string[] } => {
     const declared = containerEntryFor(container);
-    const isImageReference = container.schedulingPolicy === undefined && container.image.kind !== "dockerfile";
     const updated: string[] = [];
     const warnings: string[] = [];
     let nextText = text;
@@ -665,10 +658,7 @@ const retuneContainer = (
             continue;
         }
 
-        if (value === undefined && isImageReference && DOCKERFILE_ONLY_KEYS.has(key)) {
-            nextText = applyModify(nextText, ["containers", index, key], undefined);
-            updated.push(`${label} (removed)`);
-        } else if (value === undefined) {
+        if (value === undefined) {
             warnings.push(
                 `${label} is set in wrangler.jsonc but defineContainer "${container.exportName}" does not declare it — reconcile leaves it in place. Remove it by hand if it was dropped from the definition.`,
             );

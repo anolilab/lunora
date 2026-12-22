@@ -1699,26 +1699,24 @@ describe("reconcileWranglerBindings", () => {
             );
         });
 
-        it("drops the Dockerfile build settings when the image becomes a registry reference, and restores them on the way back", () => {
+        it("keeps hand-written build settings when the image becomes a registry reference and back", () => {
             expect.assertions(5);
 
-            const built = baseInferred({ containers: [{ ...TRANSCODER, buildArgs: { NODE_ENV: "production" } }] });
-            const pulled = baseInferred({ containers: [{ ...REGISTRY_V1, buildArgs: { NODE_ENV: "production" } }] });
+            const built = baseInferred({ containers: [TRANSCODER] });
+            const pulled = baseInferred({ containers: [REGISTRY_V1] });
 
             reconcileWranglerBindings(root, built);
+            writeContainerEntry(JSON.stringify({ ...readConfig().containers[0], image_vars: { NPM_REGISTRY: "https://npm.acme.test" } }));
 
             const before = readConfig().containers;
             const result = reconcileWranglerBindings(root, pulled);
 
-            expect(result.updated).toStrictEqual([
-                "containers/TranscoderContainer.image",
-                "containers/TranscoderContainer.image_build_context (removed)",
-                "containers/TranscoderContainer.image_vars (removed)",
+            expect(result.updated).toStrictEqual(["containers/TranscoderContainer.image"]);
+            expect(readConfig().containers).toStrictEqual([{ ...before[0], image: "docker.io/acme/transcoder:v1" }]);
+            expect(result.warnings.filter((line) => line.includes("does not declare it")).map((line) => line.split(" ")[0])).toStrictEqual([
+                "containers/TranscoderContainer.image_build_context",
+                "containers/TranscoderContainer.image_vars",
             ]);
-            expect(readConfig().containers).toStrictEqual([
-                { class_name: "TranscoderContainer", image: "docker.io/acme/transcoder:v1", instance_type: "standard-1", max_instances: 5 },
-            ]);
-            expect(result.warnings.join(" ")).not.toContain("TranscoderContainer");
             expect(reconcileWranglerBindings(root, pulled).changed).toBe(false);
 
             reconcileWranglerBindings(root, built);
