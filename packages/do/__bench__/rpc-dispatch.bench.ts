@@ -2,9 +2,10 @@ import type { SchemaLike } from "@lunora/shard-engine";
 import { createShardCtxDb as createShardContextDatabase } from "@lunora/shard-engine";
 import { beforeAll, describe, test } from "vitest";
 
+import { batchedAsync } from "../../../tools/bench-batch";
 import type { QueryReadScope } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
-import { makeCdcShardFixture } from "./shared";
+import { FLUSH_CYCLE, freezeDate, makeCdcShardFixture } from "./shared";
 
 /**
  * One `/rpc` dispatch through `ShardDO.fetch`, end to end on a CDC shard over
@@ -16,7 +17,11 @@ import { makeCdcShardFixture } from "./shared";
  *
  * The direct insert case writes one row with no live subscriber, so it measures the
  * write and its post-commit flush, not a fan-out (see `refresh-fanout`).
+ *
+ * Each sample is one shard flush cycle ({@link FLUSH_CYCLE} dispatches) with `Date`
+ * frozen; `shared.ts` says why.
  */
+freezeDate();
 
 const schema: SchemaLike = {
     tables: {
@@ -80,21 +85,27 @@ beforeAll(async () => {
 });
 
 describe("ShardDO.fetch — /rpc dispatch", () => {
-    test("query: 20-row indexed read, repeated args + identity", async ({ bench }) => {
-        await bench("query: 20-row indexed read, repeated args + identity", async () => {
-            const response = await shard.fetch(rpc("messages:list", { channelId: "c1" }));
+    test(`query: 20-row indexed read, repeated args + identity ×${String(FLUSH_CYCLE)}`, async ({ bench }) => {
+        await bench(
+            `query: 20-row indexed read, repeated args + identity ×${String(FLUSH_CYCLE)}`,
+            batchedAsync(FLUSH_CYCLE, async () => {
+                const response = await shard.fetch(rpc("messages:list", { channelId: "c1" }));
 
-            await response.text();
-        }).run();
+                await response.text();
+            }),
+        ).run();
     });
 
-    test("direct insert: one row, no subscribers", async ({ bench }) => {
-        await bench("direct insert: one row, no subscribers", async () => {
-            sent += 1;
+    test(`direct insert: one row, no subscribers ×${String(FLUSH_CYCLE)}`, async ({ bench }) => {
+        await bench(
+            `direct insert: one row, no subscribers ×${String(FLUSH_CYCLE)}`,
+            batchedAsync(FLUSH_CYCLE, async () => {
+                sent += 1;
 
-            const response = await shard.fetch(rpc("messages:send", { authorId: "user_1", channelId: "c1", text: `message ${String(sent)}` }));
+                const response = await shard.fetch(rpc("messages:send", { authorId: "user_1", channelId: "c1", text: `message ${String(sent)}` }));
 
-            await response.text();
-        }).run();
+                await response.text();
+            }),
+        ).run();
     });
 });
