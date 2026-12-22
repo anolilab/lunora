@@ -2720,6 +2720,9 @@ fun main() {
     // time), in their own file for the same reason.
     runResubscribePacingCases()
 
+    // An identity switch blanks the displayed query value, in its own file for the same reason.
+    runIdentityBlankCases()
+
     assertManifestCovered()
 
     println("OK — $checks assertions")

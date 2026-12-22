@@ -221,7 +221,7 @@ class Client(
                 evictPreviousIdentitySession()
             }
 
-            for (onRows in cleared) onRows(emptyList())
+            for (run in cleared) run()
         }
 
     /**
@@ -2170,7 +2170,9 @@ class Client(
      * Drops the resume state the previous identity left, under the lock; returns
      * the shape callbacks to tell (outside it) that their view is now empty.
      */
-    private fun evictPreviousIdentitySession(): List<(List<WireValue>) -> Unit> {
+    private fun evictPreviousIdentitySession(): List<() -> Unit> {
+        val deferred = mutableListOf<() -> Unit>()
+
         for (entry in subscriptions.values) {
             entry.cursor = null
             entry.epoch = null
@@ -2178,14 +2180,19 @@ class Client(
             entry.heldRun = null
             // A cached base belongs to the previous identity; a row change must not merge into it.
             entry.state.hasBase = false
+            // What the subscriber displays is that identity's rows: blank it until the new identity's
+            // snapshot arrives (still-pending optimistic layers fold onto nothing).
+            Optimistic.notifySubscription(entry.state, Optimistic.fold(WireValue.Null, entry.state.layers), deferred)
         }
 
-        return shapes.values.mapNotNull { shape ->
+        for (shape in shapes.values) {
             shape.rows.clear()
             shape.checkpoint = null
             shape.epoch = null
-            shape.onRows
+            shape.onRows?.let { onRows -> deferred.add { onRows(emptyList()) } }
         }
+
+        return deferred
     }
 
     /** Cursors compare only within one epoch, and only against a value the subscription holds. */
