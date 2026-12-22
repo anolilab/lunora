@@ -156,6 +156,17 @@ describe("createNodeR2Bucket", () => {
         await expect(bucket.head!("missing")).resolves.toBeNull();
     });
 
+    it("returns null for a key beneath an existing object", async () => {
+        expect.hasAssertions();
+
+        const bucket = freshBucket();
+
+        await bucket.put("a", "object");
+
+        await expect(bucket.get("a/b")).resolves.toBeNull();
+        await expect(bucket.head?.("a/b")).resolves.toBeNull();
+    });
+
     it("delete removes the object", async () => {
         expect.hasAssertions();
 

@@ -391,7 +391,8 @@ const openObject = async (filePath: string): Promise<{ bodySize: number; handle:
     try {
         handle = await open(filePath, "r");
     } catch (error: unknown) {
-        if (isMissing(error)) {
+        // `ENOTDIR`: a leading segment of the key names an object, so nothing can be stored beneath it.
+        if (isMissing(error) || (error instanceof Error && "code" in error && (error as NodeJS.ErrnoException).code === "ENOTDIR")) {
             return undefined;
         }
 
