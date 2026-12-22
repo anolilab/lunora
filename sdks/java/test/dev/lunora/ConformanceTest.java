@@ -69,6 +69,7 @@ public final class ConformanceTest {
         pendingPokeBuffersAreBounded();
         concurrentSubscribeAndHandleFrame();
         shapePokeWithUndecodableRowIsRefusedWhole();
+        frameReplayMatchesReference();
         malformedFramesAreIgnoredWithoutRaising();
         rpcUnreadableSuccessBodyRaisesSdkError();
         subscriptionStreamEndsOnClose();
@@ -1307,6 +1308,218 @@ public final class ConformanceTest {
                 ((Number) frame.get("sinceCheckpoint")).intValue() == 5,
                 "resuming from the tracked checkpoint");
         check("e1".equals(frame.get("sinceEpoch")), "and the tracked epoch");
+    }
+
+    /** The three frames a {@code generatedPoke} step stands for. */
+    @SuppressWarnings("unchecked")
+    private static List<Object> expandGeneratedPoke(Map<String, Object> poke) {
+        List<Object> rowsPatch = new ArrayList<>();
+
+        for (Object entry : (List<Object>) poke.get("ops")) {
+            Map<String, Object> ops = (Map<String, Object>) entry;
+            int step = ops.containsKey("step") ? ((Number) ops.get("step")).intValue() : 1;
+
+            for (int index = ((Number) ops.get("from")).intValue();
+                    index <= ((Number) ops.get("to")).intValue();
+                    index += step) {
+                String key = "m" + index;
+                Map<String, Object> patch = new LinkedHashMap<>();
+
+                patch.put("key", key);
+                patch.put("op", ops.get("op"));
+                patch.put("table", "messages");
+
+                if (!"delete".equals(ops.get("op"))) {
+                    Map<String, Object> value = new LinkedHashMap<>();
+
+                    value.put("_id", key);
+                    value.put("n", (double) index);
+
+                    if (ops.containsKey("text")) {
+                        value.put("text", ops.get("text"));
+                    }
+
+                    patch.put("value", value);
+                }
+
+                rowsPatch.add(patch);
+            }
+        }
+
+        Map<String, Object> start = new LinkedHashMap<>();
+        Map<String, Object> part = new LinkedHashMap<>();
+        Map<String, Object> end = new LinkedHashMap<>();
+
+        start.put("type", "pokeStart");
+        start.put("pokeId", poke.get("pokeId"));
+        part.put("type", "pokePart");
+        part.put("pokeId", poke.get("pokeId"));
+        part.put("shapeId", poke.get("shapeId"));
+        part.put("rowsPatch", rowsPatch);
+        end.put("type", "pokeEnd");
+        end.put("pokeId", poke.get("pokeId"));
+
+        if (poke.containsKey("epoch")) {
+            start.put("epoch", poke.get("epoch"));
+            end.put("epoch", poke.get("epoch"));
+        }
+
+        if (Boolean.TRUE.equals(poke.get("reset"))) {
+            part.put("reset", true);
+        }
+
+        if (poke.containsKey("checkpoint")) {
+            end.put("checkpoint", poke.get("checkpoint"));
+        }
+
+        return List.of(start, part, end);
+    }
+
+    /** Drives one {@code frame-replay.json} case through a fresh client; returns what it did. */
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> replayCase(
+            Map<String, Object> replay, Map<String, Object> testCase) {
+        List<Object> frameTypes = (List<Object>) replay.get("subscriptionFrameTypes");
+        List<Map<String, Object>> sent = new ArrayList<>();
+        List<Object> events = new ArrayList<>();
+        Map<String, Runnable> handles = new LinkedHashMap<>();
+        boolean byId = "_id".equals(testCase.get("compareRowsBy"));
+        Client client = new Client("https://app.example", null);
+
+        client.clientId = "client-test";
+        client.attachSocket(sent::add, null);
+
+        for (Object entry : (List<Object>) testCase.get("steps")) {
+            Map<String, Object> step = (Map<String, Object>) entry;
+            String[] holder = new String[1];
+
+            if (step.containsKey("subscribe")) {
+                Map<String, Object> spec = (Map<String, Object>) step.get("subscribe");
+                Runnable handle =
+                        client.subscribe(
+                                (String) spec.get("functionPath"),
+                                spec.get("args"),
+                                value -> events.add(event(holder[0], "value", Wire.encode(value))),
+                                error -> events.add(event(holder[0], "error", error.code())),
+                                null);
+
+                holder[0] = lastSentId(sent, "subscribe");
+                handles.put(holder[0], handle);
+            } else if (step.containsKey("subscribeShape")) {
+                Map<String, Object> spec = (Map<String, Object>) step.get("subscribeShape");
+                Runnable handle =
+                        client.subscribeShape(
+                                (String) spec.get("name"),
+                                spec.get("args"),
+                                rows ->
+                                        events.add(
+                                                event(holder[0], "rows", replayRows(rows, byId))),
+                                error -> events.add(event(holder[0], "error", error.code())));
+
+                holder[0] = lastSentId(sent, "shape_subscribe");
+                handles.put(holder[0], handle);
+            } else if (step.containsKey("unsubscribe")) {
+                handles.get((String) step.get("unsubscribe")).run();
+            } else if (step.containsKey("unsubscribeShape")) {
+                handles.get((String) step.get("unsubscribeShape")).run();
+            } else if (step.containsKey("frame")) {
+                client.handleFrame(Json.write(step.get("frame")));
+            } else if (step.containsKey("generatedPoke")) {
+                for (Object frame :
+                        expandGeneratedPoke((Map<String, Object>) step.get("generatedPoke"))) {
+                    client.handleFrame(Json.write(frame));
+                }
+            } else if (step.containsKey("elapse")) {
+                long nanos = (long) (((Number) step.get("elapse")).doubleValue() * 1_000_000L);
+
+                client.retryDueSubscriptions(System.nanoTime() + nanos);
+            } else if (Boolean.TRUE.equals(step.get("reconnect"))) {
+                client.detachSocket(null, null);
+                client.attachSocket(sent::add, null);
+                client.resendSubscriptions();
+            } else {
+                throw new AssertionError("unknown replay step " + step);
+            }
+        }
+
+        client.close();
+
+        List<Object> subscriptionFrames = new ArrayList<>();
+
+        for (Map<String, Object> frame : sent) {
+            if (frameTypes.contains(frame.get("type"))) {
+                subscriptionFrames.add(frame);
+            }
+        }
+
+        Map<String, Object> result = new LinkedHashMap<>();
+
+        result.put("events", events);
+        result.put("sent", subscriptionFrames);
+
+        return result;
+    }
+
+    private static Object replayRows(List<Object> rows, boolean byId) {
+        if (!byId) {
+            return Wire.encode(rows);
+        }
+
+        List<Object> ids = new ArrayList<>();
+
+        for (Object row : rows) {
+            ids.add(((Map<?, ?>) row).get("_id"));
+        }
+
+        return ids;
+    }
+
+    private static Map<String, Object> event(String id, String key, Object payload) {
+        Map<String, Object> event = new LinkedHashMap<>();
+
+        event.put("id", id);
+        event.put(key, payload);
+
+        return event;
+    }
+
+    private static String lastSentId(List<Map<String, Object>> sent, String type) {
+        for (int index = sent.size() - 1; index >= 0; index--) {
+            if (type.equals(sent.get(index).get("type"))) {
+                return (String) sent.get(index).get("id");
+            }
+        }
+
+        throw new AssertionError("no " + type + " frame was sent");
+    }
+
+    /**
+     * Replays every case of {@code frame-replay.json} and compares the callbacks and subscription
+     * frames with what the reference client did, so an ordering or dedupe rule a hand-written case
+     * does not name cannot drift.
+     */
+    @SuppressWarnings("unchecked")
+    private static void frameReplayMatchesReference() throws IOException {
+        covers("frame_replay_matches_reference");
+
+        Map<String, Object> replay = fixture("frame-replay.json");
+        List<Object> cases = (List<Object>) replay.get("cases");
+
+        check(!cases.isEmpty(), "frame-replay.json must carry cases");
+
+        for (Object entry : cases) {
+            Map<String, Object> testCase = (Map<String, Object>) entry;
+            Map<String, Object> observed = replayCase(replay, testCase);
+
+            check(
+                    canonical(observed).equals(canonical(testCase.get("expect"))),
+                    "frame replay diverges from the reference in case "
+                            + testCase.get("name")
+                            + "\n observed: "
+                            + canonical(observed)
+                            + "\n expected: "
+                            + canonical(testCase.get("expect")));
+        }
     }
 
     @SuppressWarnings("unchecked")

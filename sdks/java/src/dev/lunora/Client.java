@@ -396,6 +396,12 @@ public final class Client {
         Object epoch;
 
         /**
+         * Whether the server has sent this subscription a value (a null one counts), which is what
+         * gives {@link #cursor} something to be older than.
+         */
+        boolean holdsValue;
+
+        /**
          * Set by a row change that could not be merged into the held base. While set, delta frames
          * are ignored entirely (no cursor advance); a data frame or a resubscribe clears it.
          */
@@ -649,6 +655,7 @@ public final class Client {
             discardRun(subscription);
             subscription.cursor = null;
             subscription.epoch = null;
+            subscription.holdsValue = false;
             subscription.poisoned = false;
             // A cached base belongs to the previous identity; a row change must not merge into it.
             subscription.state.serverBase = null;
@@ -2421,6 +2428,19 @@ public final class Client {
         // the lock exists to protect.
         switch (kind) {
             case "data", "delta" -> {
+                if ("data".equals(kind)) {
+                    synchronized (lock) {
+                        Subscription known = subscriptions.get(id);
+
+                        // The older of two seeds of one subscription (a re-sent subscribe) can land
+                        // last; applied, it rolls the value and the resume cursor back. It answers
+                        // nothing, so a pending retry stays armed.
+                        if (known != null && isStaleSeed(known, frame)) {
+                            return kind;
+                        }
+                    }
+                }
+
                 Object payload = frame.get("data") != null ? frame.get("data") : frame.get("delta");
                 Object value;
 
@@ -2545,6 +2565,7 @@ public final class Client {
                     // Advanced only once the frame is applied: a poisoned subscription returned
                     // above and leaves the resume cursor where it was.
                     retries.cancel(id);
+                    entry.holdsValue = true;
                     advance(entry, frame);
 
                     // `cursor` is OPTIONAL on data/delta frames, so a frame without one LEAVES the
@@ -2786,6 +2807,18 @@ public final class Client {
         return kind;
     }
 
+    /** Cursors compare only within one epoch, and only against a value the subscription holds. */
+    private static boolean isStaleSeed(Subscription entry, Map<String, Object> frame) {
+        return frame.get("cursor") instanceof Number cursor
+                && Double.isFinite(cursor.doubleValue())
+                && cursor.doubleValue() == Math.rint(cursor.doubleValue())
+                && entry.holdsValue
+                && entry.cursor instanceof Number held
+                && frame.get("epoch") instanceof String epoch
+                && epoch.equals(entry.epoch)
+                && cursor.doubleValue() < held.doubleValue();
+    }
+
     /**
      * Advances the resume position to what the frame carries — but only a cursor that IS one (an
      * integer) and an epoch that is a string. Anything else is not a position: resending a string
@@ -2883,43 +2916,14 @@ public final class Client {
                     continue;
                 }
 
-                // An epoch mismatch means the changelog forked since this view last applied; a
-                // base mismatch means the diff was computed against a checkpoint the view is not
-                // at (a dropped or refused poke). Splicing it on would corrupt the view, so drop
-                // it, clear its position, skip the ops and re-subscribe COLD so the server
-                // re-seeds it. A reset part is its complete membership, and settles either.
-                Object base = buffer.bases.get(entry.getKey());
-                boolean epochForked =
-                        buffer.epoch != null
-                                && shape.epoch != null
-                                && !buffer.epoch.equals(shape.epoch);
-                boolean baseDiverged =
-                        base instanceof Number expected
-                                && shape.checkpoint instanceof Number actual
-                                && expected.doubleValue() != actual.doubleValue();
-
-                if (!buffer.resets.contains(entry.getKey()) && (epochForked || baseDiverged)) {
-                    shape.rows.clear();
-                    shape.checkpoint = null;
-                    shape.epoch = null;
-
-                    if (shape.onRows != null) {
-                        deliveries.add(new Delivery(shape.onRows, new ArrayList<>()));
-                    }
-
-                    reseeds.add(
-                            buildShapeSubscribeFrame(
-                                    entry.getKey(), shape.name, shape.args, null, null));
-
-                    continue;
-                }
-
                 // Every row is decoded BEFORE the view is touched: a poke is applied whole or
                 // not at all. Clearing for a reset and then failing on a row left the view
                 // half-applied (or empty), and skipping the row while applying the rest advanced
                 // the checkpoint past a row the view never held — so no resume would send it
                 // again. Refused, the view, checkpoint and epoch all stay put and the shape's
-                // error callback is told; the other shapes in the poke still apply.
+                // error callback is told; the other shapes in the poke still apply. Decoding comes
+                // before the divergence check below, so an undecodable poke on a diverged base is
+                // reported rather than answered with a re-seed.
                 Map<Map<String, Object>, Object> decoded = new java.util.IdentityHashMap<>();
                 RuntimeException failure = null;
 
@@ -2950,6 +2954,37 @@ public final class Client {
                                                 CODE_WIRE_DECODE_FAILED,
                                                 "malformed wire value: " + failure.getMessage())));
                     }
+
+                    continue;
+                }
+
+                // An epoch mismatch means the changelog forked since this view last applied; a
+                // base mismatch means the diff was computed against a checkpoint the view is not
+                // at (a dropped or refused poke). Splicing it on would corrupt the view, so drop
+                // it, clear its position, skip the ops and re-subscribe COLD so the server
+                // re-seeds it. A reset part is its complete membership, and settles either.
+                Object base = buffer.bases.get(entry.getKey());
+                boolean epochForked =
+                        buffer.epoch != null
+                                && shape.epoch != null
+                                && !buffer.epoch.equals(shape.epoch);
+                boolean baseDiverged =
+                        base instanceof Number expected
+                                && shape.checkpoint instanceof Number actual
+                                && expected.doubleValue() != actual.doubleValue();
+
+                if (!buffer.resets.contains(entry.getKey()) && (epochForked || baseDiverged)) {
+                    shape.rows.clear();
+                    shape.checkpoint = null;
+                    shape.epoch = null;
+
+                    if (shape.onRows != null) {
+                        deliveries.add(new Delivery(shape.onRows, new ArrayList<>()));
+                    }
+
+                    reseeds.add(
+                            buildShapeSubscribeFrame(
+                                    entry.getKey(), shape.name, shape.args, null, null));
 
                     continue;
                 }
