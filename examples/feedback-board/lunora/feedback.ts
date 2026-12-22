@@ -43,9 +43,10 @@ export const list = query
             const rows = await ctx.db
                 .query("feedback")
                 .withIndex("by_status", (q) => q.eq("status", status))
+                .order("desc")
                 .take(BOARD_LIMIT);
 
-            return sortBy === "votes" ? rows.toSorted((a, b) => b.upvoteCount - a.upvoteCount) : rows.toSorted((a, b) => b._creationTime - a._creationTime);
+            return sortBy === "votes" ? rows.toSorted((a, b) => b.upvoteCount - a.upvoteCount) : rows;
         }
 
         if (sortBy === "votes") {
