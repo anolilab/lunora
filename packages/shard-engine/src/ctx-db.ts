@@ -3524,7 +3524,8 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
 
         const rows = runDrizzle<{ __fk__: unknown; count: number }>(sql, query).toArray();
 
-        return new Map(rows.map((row) => [row["__fk__"], row.count]));
+        // The caller looks a count up by the parent's decoded value, so a stored key form would never match.
+        return new Map(rows.map((row) => [decodeGroupKeyValue(definition.shape[whereField], row["__fk__"]), row.count]));
     };
 
     /**

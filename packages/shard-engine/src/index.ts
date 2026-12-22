@@ -325,6 +325,7 @@ export {
     decodeCursor,
     encodeCursor,
     equalityPinnedFields,
+    isLiveForCompanion,
     normalizeOrderKeys,
     nullsFirstOf,
     nullsOrderSuffix,

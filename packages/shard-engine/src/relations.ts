@@ -572,7 +572,7 @@ const resolveWith = async (options: ResolveWithOptions): Promise<void> => {
         return (parent) => {
             const parentValue = parent[parentField];
 
-            // SameValueZero Map lookup: a numeric FK must come back from SQL as the same JS type as `parent[parentField]`.
+            // SameValueZero Map lookup: the counter must key each count by the decoded value, the same JS type as `parent[parentField]`.
             return parentValue === null || parentValue === undefined ? 0 : (countByValue.get(parentValue) ?? 0);
         };
     };

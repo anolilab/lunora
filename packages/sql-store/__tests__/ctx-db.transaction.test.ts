@@ -265,8 +265,8 @@ describe("createSqlCtxDb — writes that need no transaction", () => {
 });
 
 describe("createSqlCtxDb — restore's rank re-add", () => {
-    it("rebuilds the rank when the re-add fails after the restoring patch committed", async () => {
-        expect.assertions(2);
+    it("rolls the restore back when the rank re-add fails, and a retry restores both", async () => {
+        expect.assertions(4);
 
         const ranked = {
             tables: {
@@ -293,7 +293,9 @@ describe("createSqlCtxDb — restore's rank re-add", () => {
 
             harness.failCompanion(false);
 
-            // The row is live again; its rank entry comes back from a rebuild rather than staying missing.
+            await expect(writer.findFirst("notes", {})).resolves.toBeNull();
+            await expect(writer.restore?.("notes", id)).resolves.toBeUndefined();
+
             const page = await writer.rankPage("notes", "byPriority", { take: 10 });
 
             expect(page.page.map((row) => row._id)).toStrictEqual([id]);

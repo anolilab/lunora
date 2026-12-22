@@ -5071,6 +5071,12 @@ const isFtsAvailable: (wrapper: SqlExec, existingFtsTable?: string) => boolean;
 const isInternalTableName: (name: string) => boolean;
 ```
 
+### `isLiveForCompanion` (const)
+
+```ts
+const isLiveForCompanion: (document: Record<string, unknown>, field: string | undefined) => boolean;
+```
+
 ### `isLossyBody` (const)
 
 ```ts

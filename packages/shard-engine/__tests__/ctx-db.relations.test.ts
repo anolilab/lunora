@@ -600,6 +600,33 @@ describe("ctx-db relations", () => {
             expect((page[1]!["_count"] as Record<string, number>)["reviews"]).toBe(1);
         });
 
+        it.each([
+            ["bigint", 10n],
+            ["union", 10n],
+            ["boolean", true],
+        ])("_count matches children over a reference stored in a %s column", async (kind, reference) => {
+            expect.assertions(1);
+
+            const writer = makeWriter({
+                tables: {
+                    accounts: {
+                        indexes: [],
+                        relationMap: { orders: { field: "accountNo", kind: "many", references: "externalId", table: "orders" } },
+                        shape: { externalId: { kind } },
+                    },
+                    orders: { indexes: [], shape: { accountNo: { kind } } },
+                },
+            });
+
+            await writer.insert("accounts", { externalId: reference });
+            await writer.insert("orders", { accountNo: reference });
+            await writer.insert("orders", { accountNo: reference });
+
+            const { page } = await writer.findMany("accounts", { with: { _count: { orders: true } } });
+
+            expect(page[0]!["_count"]).toStrictEqual({ orders: 2 });
+        });
+
         it("_count is 0 when the parent FK is null (one relation)", async () => {
             // For a `one` relation the FK is ON the parent. When it is null/absent,
             // _count must return 0 without issuing any query.

@@ -281,8 +281,47 @@ const backfillCase = (target: BackendParityTarget) => async (): Promise<void> =>
     expect(lowestRank).toStrictEqual({ position: BACKFILL_ROWS, total: BACKFILL_ROWS });
 };
 
+const extremesSchema = {
+    tables: {
+        extremes: {
+            aggregateIndexes: [
+                { by: ["bucket"], field: "score", name: "maxByBucket", on: "extremes", op: "max" },
+                { by: ["bucket"], field: "score", name: "minByBucket", on: "extremes", op: "min" },
+            ],
+            indexes: [],
+            shape: { bucket: v.string(), score: v.optional(v.number()) },
+            shardMode: { kind: "global" },
+        },
+    },
+} as unknown as SchemaLike;
+
+const extremesCase = (target: BackendParityTarget) => async (): Promise<void> => {
+    const writer = await target.setup(extremesSchema);
+    const extremes = async (): Promise<unknown[]> => [
+        await writer.aggregate("extremes", { field: "score", op: "min", where: { bucket: "a" } }),
+        await writer.aggregate("extremes", { field: "score", op: "max", where: { bucket: "a" } }),
+    ];
+
+    // A row with no score first, so the next one merges with a stored NULL extreme.
+    await writer.insert("extremes", { bucket: "a" });
+    await writer.insert("extremes", { bucket: "a", score: 5 });
+
+    await expect(extremes()).resolves.toStrictEqual([5, 5]);
+
+    const highest = await writer.insert("extremes", { bucket: "a", score: 9 });
+
+    await writer.insert("extremes", { bucket: "a", score: 7 });
+
+    await expect(extremes()).resolves.toStrictEqual([5, 9]);
+
+    await writer.patch("extremes", highest, { score: 1 });
+
+    await expect(extremes()).resolves.toStrictEqual([1, 7]);
+};
+
 const backendParityCases = (target: BackendParityTarget): [string, () => Promise<void>][] => [
     ["rebuilds aggregate and rank companions from more rows than one INSERT carries", backfillCase(target)],
+    ["keeps min and max aggregate indexes through inserts and a patch", extremesCase(target)],
     ["stores null in a required column whose validator accepts it", nullCase(target)],
     ["drops NOT NULL from such a column on a table provisioned before (Postgres)", relaxCase(target)],
     ["leaves such a legacy MySQL column untouched and names the ALTER to run", mysqlNoRelaxCase(target)],

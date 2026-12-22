@@ -669,7 +669,7 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
     // An rls() policy keyed on a table the schema no longer holds covers nothing: the shape a rename leaves behind.
     assertRlsPoliciesMatchSchema(schema, rlsMetadata);
 
-    // A `.global({ database })` the runtime cannot honour: a bad name, the Hyperdrive backend, an `onDelete` across databases.
+    // A `.global()` declaration the runtime cannot honour: a bad database name, the Hyperdrive backend, an `onDelete` it cannot reach.
     assertGlobalDatabases(schema);
 
     // A webhook export sink filtering on a table the schema lacks acknowledges every batch and moves its cursor past unsent rows.

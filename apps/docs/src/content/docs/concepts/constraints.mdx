@@ -124,9 +124,13 @@ non-null FK pointing at a missing row is not detected — nothing samples existi
 rows for dangling references.
 
 <Callout type="warn">
-    **Cross-backend caveat.** When a cascade crosses storage backends (a sharded Durable Object holder of a `.global()` D1 parent, or vice-versa) the cascade is
-    _not transactional_: the global side fires before the local delete commits. If the local delete then fails, holders may be gone while the parent remains.
-    Add your own reconciliation (a periodic job or a queue retry) where this matters.
+    **Cross-backend caveat.** An `onDelete` action can cross storage backends in one direction only. A `.global()` table may hold a foreign key to a table in a
+    Durable Object, but the action is then _not transactional_: the global side fires before the local delete commits. If the local delete then fails, holders
+    may be gone while the parent remains. Add your own reconciliation (a periodic job or a queue retry) where this matters.
+
+    The other direction is refused when you run codegen (`global_shard_holder_action`). A table that is not `.global()` cannot declare `onDelete` on a relation to
+    a `.global()` table, because a delete on the global database cannot reach rows inside Durable Objects. Leave `onDelete` out and delete those rows yourself.
+
 </Callout>
 
 ## Error codes
