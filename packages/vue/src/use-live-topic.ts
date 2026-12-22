@@ -73,9 +73,9 @@ const useLiveTopic = <Payload>(topic: MaybeRefOrGetter<LiveTopicRef<Payload>>, o
         const stop = watch(
             // `stableWireKey` ignores property order, so the same headers in a new order do not resubscribe.
             () => {
-                const { headers, maxDelayMs, retryDelay, sessionKey, topic: wireTopic, url, withCredentials } = subscriptionOf();
+                const { headers, idleTimeoutMs, maxDelayMs, retryDelay, sessionKey, topic: wireTopic, url, withCredentials } = subscriptionOf();
 
-                return stableWireKey({ headers, maxDelayMs, retryDelay, sessionKey, topic: wireTopic, url, withCredentials });
+                return stableWireKey({ headers, idleTimeoutMs, maxDelayMs, retryDelay, sessionKey, topic: wireTopic, url, withCredentials });
             },
             (_connectionKey, _previousKey, onCleanup) => {
                 // A new topic or connection starts with no value and no error from the last one.

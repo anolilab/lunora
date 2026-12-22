@@ -136,6 +136,19 @@ describe(useLiveTopic, () => {
         expect(subscriptionAt(1).options.sessionKey).toBe("user-2");
     });
 
+    it("hands on idleTimeoutMs, and resubscribes when it changes", async () => {
+        expect.hasAssertions();
+
+        const idleTimeoutMs = ref(1000);
+
+        mount(topicRef("a"), { idleTimeoutMs });
+        idleTimeoutMs.value = 0;
+        await nextTick();
+
+        expect(subscribeLiveTopic).toHaveBeenCalledTimes(2);
+        expect(subscriptionAt(1).options.idleTimeoutMs).toBe(0);
+    });
+
     it("does not resubscribe when only a callback changes, and calls the latest one", async () => {
         expect.hasAssertions();
 

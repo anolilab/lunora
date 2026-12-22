@@ -127,6 +127,23 @@ describe(createLiveTopic, () => {
         expect(lastOptions().sessionKey).toBe("user-2");
     });
 
+    it("hands on idleTimeoutMs, and resubscribes when it changes", () => {
+        const [idleTimeoutMs, setIdleTimeoutMs] = createSignal(1000);
+
+        render(() => {
+            createLiveTopic(ref("post:1"), () => {
+                return { idleTimeoutMs: idleTimeoutMs() };
+            });
+
+            return <div />;
+        });
+
+        setIdleTimeoutMs(0);
+
+        expect(subscribeMock).toHaveBeenCalledTimes(2);
+        expect(lastOptions().idleTimeoutMs).toBe(0);
+    });
+
     it("does not resubscribe when only the callback identities change, and calls the latest", () => {
         const [handler, setHandler] = createSignal<(payload: unknown) => void>(() => undefined);
         const firstHandler = vi.fn<() => void>();

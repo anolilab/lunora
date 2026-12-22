@@ -49,8 +49,8 @@ function useLiveTopic<Payload>(topic: LiveTopicRef<Payload>, options: UseLiveTop
     // Anything that changes which stream is opened lands in `connectionKey`; the callbacks are left
     // out so their identity never matters, and `stableWireKey` ignores property order, so the same
     // headers in a new order do not resubscribe.
-    const { fetch: configuredFetch, headers, maxDelayMs, retryDelay, sessionKey, topic: wireTopic, url, withCredentials } = subscription;
-    const connectionKey = stableWireKey({ headers, maxDelayMs, retryDelay, sessionKey, topic: wireTopic, url, withCredentials });
+    const { fetch: configuredFetch, headers, idleTimeoutMs, maxDelayMs, retryDelay, sessionKey, topic: wireTopic, url, withCredentials } = subscription;
+    const connectionKey = stableWireKey({ headers, idleTimeoutMs, maxDelayMs, retryDelay, sessionKey, topic: wireTopic, url, withCredentials });
 
     const [state, setState] = useState<LiveTopicState>();
     const current = state?.key === connectionKey && state.fetch === configuredFetch ? state : undefined;

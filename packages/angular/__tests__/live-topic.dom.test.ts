@@ -114,6 +114,17 @@ describe("liveTopic — reactive options", () => {
         expect(lastOptions().sessionKey).toBe("user-2");
     });
 
+    it("hands idleTimeoutMs on to the subscription", () => {
+        const destroy = createFakeDestroyRef();
+        const injector = TestBed.inject(Injector);
+
+        liveTopic(() => ref("post:1"), { client, destroyRef: destroy.asDestroyRef, idleTimeoutMs: 0, injector });
+
+        TestBed.tick();
+
+        expect(lastOptions().idleTimeoutMs).toBe(0);
+    });
+
     it("does not resubscribe when only the callback identities change, and calls the latest", () => {
         const destroy = createFakeDestroyRef();
         const injector = TestBed.inject(Injector);

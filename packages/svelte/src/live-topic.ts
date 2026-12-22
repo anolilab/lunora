@@ -29,11 +29,15 @@ interface LiveTopicState<Payload = unknown> {
 }
 
 /** The fields that decide which connection and subscription a topic needs. Callbacks are excluded. */
-type LiveTopicConnection = Pick<SubscribeLiveTopicOptions, "headers" | "maxDelayMs" | "retryDelay" | "sessionKey" | "topic" | "url" | "withCredentials">;
+type LiveTopicConnection = Pick<
+    SubscribeLiveTopicOptions,
+    "headers" | "idleTimeoutMs" | "maxDelayMs" | "retryDelay" | "sessionKey" | "topic" | "url" | "withCredentials"
+>;
 
 const connectionOf = (options: SubscribeLiveTopicOptions): LiveTopicConnection => {
     return {
         headers: options.headers,
+        idleTimeoutMs: options.idleTimeoutMs,
         maxDelayMs: options.maxDelayMs,
         retryDelay: options.retryDelay,
         sessionKey: options.sessionKey,
