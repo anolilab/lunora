@@ -67,10 +67,14 @@ export const SchemaEditorOverlay = ({ onApplied, tableNames }: SchemaEditorOverl
     const [tableName, setTableName] = useState<string>("");
     const [columnName, setColumnName] = useState<string>("");
     const [validator, setValidator] = useState<string>(DEFAULT_VALIDATOR);
-    const [targetTable, setTargetTable] = useState<string>(tableNames[0] ?? "");
+    const [chosenTable, setChosenTable] = useState<string>("");
     const [indexName, setIndexName] = useState<string>("");
     const [indexFields, setIndexFields] = useState<string>("");
     const [unique, setUnique] = useState<boolean>(false);
+
+    // The table list loads after this mounts and can change under it, so the
+    // choice only counts while it is listed.
+    const targetTable = tableNames.includes(chosenTable) ? chosenTable : (tableNames[0] ?? "");
 
     const reset = (): void => {
         setMode(null);
@@ -157,7 +161,7 @@ export const SchemaEditorOverlay = ({ onApplied, tableNames }: SchemaEditorOverl
         setValidator(event.target.value);
     };
     const onTargetTableChange = (event: ChangeEvent<HTMLSelectElement>): void => {
-        setTargetTable(event.target.value);
+        setChosenTable(event.target.value);
     };
     const onIndexNameChange = (event: ChangeEvent<HTMLInputElement>): void => {
         setIndexName(event.target.value);

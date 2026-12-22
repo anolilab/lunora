@@ -221,4 +221,54 @@ describe("schemaEditorOverlay", () => {
 
         expect(JSON.parse(bigintRequest.body)).toStrictEqual({ column: "amount", kind: "addOptionalColumn", table: "todos", validator: "v.bigint()" });
     });
+
+    it("targets the table on screen when the table list arrives after mount", async () => {
+        expect.assertions(3);
+
+        const mock = stubFetch(200, { diagnostics: [], ok: true, tables: [TABLE("todos")] });
+        const onApplied = vi.fn<(tables: ReadonlyArray<SchemaEditTable>) => void>();
+        const { rerender } = render(<SchemaEditorOverlay onApplied={onApplied} tableNames={NO_TABLES} />);
+
+        rerender(<SchemaEditorOverlay onApplied={onApplied} tableNames={TODOS_ONLY} />);
+
+        fireEvent.click(screen.getByTestId("sc-editor-add-column"));
+        fireEvent.change(screen.getByTestId("sc-editor-column-name"), { target: { value: "notes" } });
+
+        expect(screen.getByTestId<HTMLButtonElement>("sc-editor-column-apply").disabled).toBe(false);
+
+        fireEvent.click(screen.getByTestId("sc-editor-column-apply"));
+
+        await vi.waitFor(() => {
+            if (onApplied.mock.calls.length === 0) {
+                throw new Error("onApplied not called yet");
+            }
+        });
+
+        const [, request] = mock.mock.calls[0] as [string, { body: string }];
+
+        expect(mock).toHaveBeenCalledTimes(1);
+        expect(JSON.parse(request.body)).toMatchObject({ column: "notes", kind: "addOptionalColumn", table: "todos" });
+    });
+
+    it("falls back to a listed table when the chosen one leaves the list", () => {
+        expect.assertions(2);
+
+        const onApplied = vi.fn<(tables: ReadonlyArray<SchemaEditTable>) => void>();
+        const { rerender } = render(<SchemaEditorOverlay onApplied={onApplied} tableNames={["todos", "users"]} />);
+
+        fireEvent.click(screen.getByTestId("sc-editor-add-index"));
+        fireEvent.change(screen.getByTestId("sc-editor-index-table"), { target: { value: "users" } });
+        fireEvent.change(screen.getByTestId("sc-editor-index-name"), { target: { value: "by_title" } });
+        fireEvent.change(screen.getByTestId("sc-editor-index-fields"), { target: { value: "title" } });
+
+        const mock = stubFetch(200, { diagnostics: [], ok: true, tables: [TABLE("todos")] });
+
+        rerender(<SchemaEditorOverlay onApplied={onApplied} tableNames={TODOS_ONLY} />);
+        fireEvent.click(screen.getByTestId("sc-editor-index-apply"));
+
+        const [, request] = mock.mock.calls[0] as [string, { body: string }];
+
+        expect(mock).toHaveBeenCalledTimes(1);
+        expect(JSON.parse(request.body)).toMatchObject({ kind: "addIndex", table: "todos" });
+    });
 });
