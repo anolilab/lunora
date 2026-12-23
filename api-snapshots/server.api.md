@@ -884,6 +884,22 @@ interface GeoPointInput {
 }
 ```
 
+### `GlobalSearchTableReader` (type)
+
+```ts
+type GlobalSearchTableReader<Row = Record<string, unknown>, SearchIndexes extends string = string> = GlobalTableReader<Row, SearchIndexes> & Pick<TableReader<Row>, "collect" | "first" | "paginate" | "take" | "unique" | typeof Symbol.asyncIterator>;
+```
+
+### `GlobalTableReader` (interface)
+
+```ts
+interface GlobalTableReader<Row = Record<string, unknown>, SearchIndexes extends string = string> {
+    filter: (predicate: (document: Row) => boolean) => this;
+    order: (direction: "asc" | "desc") => this;
+    withSearchIndex(indexName: SearchIndexes, search: (q: SearchFilterBuilder) => SearchFilterBuilder): GlobalSearchTableReader<Row, SearchIndexes>;
+}
+```
+
 ### `HttpActionCtx` (type)
 
 ```ts
@@ -4517,16 +4533,16 @@ type ColumnWhere<TValue> = undefined extends TValue ? TValue | WhereOperators<TV
 ### `DatabaseReaderFacade` (type)
 
 ```ts
-type DatabaseReaderFacade<DM, REL extends Record<keyof DM, object>, RANK extends Record<keyof DM, string>, SEARCH extends Record<keyof DM, string>, GEO extends Record<keyof DM, string> = Record<keyof DM, never>> = {
-    readonly [T in keyof DM]: TableReaderFacade<DM, REL, RANK, SEARCH, T, GEO>;
+type DatabaseReaderFacade<DM, REL extends Record<keyof DM, object>, RANK extends Record<keyof DM, string>, SEARCH extends Record<keyof DM, string>, GEO extends Record<keyof DM, string> = Record<keyof DM, never>, GLOBAL extends keyof DM = never> = {
+    readonly [T in keyof DM]: TableReaderFacade<DM, REL, RANK, SEARCH, T, GEO, GLOBAL>;
 };
 ```
 
 ### `DatabaseWriterFacade` (type)
 
 ```ts
-type DatabaseWriterFacade<DM, IM extends Record<keyof DM, object>, REL extends Record<keyof DM, object>, RANK extends Record<keyof DM, string>, SEARCH extends Record<keyof DM, string>, GEO extends Record<keyof DM, string> = Record<keyof DM, never>> = {
-    readonly [T in keyof DM]: TableWriterFacade<DM, IM, REL, RANK, SEARCH, T, GEO>;
+type DatabaseWriterFacade<DM, IM extends Record<keyof DM, object>, REL extends Record<keyof DM, object>, RANK extends Record<keyof DM, string>, SEARCH extends Record<keyof DM, string>, GEO extends Record<keyof DM, string> = Record<keyof DM, never>, GLOBAL extends keyof DM = never> = {
+    readonly [T in keyof DM]: TableWriterFacade<DM, IM, REL, RANK, SEARCH, T, GEO, GLOBAL>;
 };
 ```
 
@@ -4570,6 +4586,12 @@ interface GeoReader<TDocument> {
     take: (limit: number) => Promise<TDocument[]>;
     unique: () => Promise<TDocument | null>;
 }
+```
+
+### `GlobalSearchReader` (type)
+
+```ts
+type GlobalSearchReader<TDocument> = Omit<SearchReader<TDocument>, "collectWithScores">;
 ```
 
 ### `GroupByEntry` (interface)
@@ -4828,7 +4850,7 @@ interface TableRankPageOptions<TDocument> extends RestrictableQueryOptions<TDocu
 ### `TableReaderFacade` (interface)
 
 ```ts
-interface TableReaderFacade<DM, REL extends Record<keyof DM, object>, RANK extends Record<keyof DM, string>, SEARCH extends Record<keyof DM, string>, T extends keyof DM, GEO extends Record<keyof DM, string> = Record<keyof DM, never>> {
+interface TableReaderFacade<DM, REL extends Record<keyof DM, object>, RANK extends Record<keyof DM, string>, SEARCH extends Record<keyof DM, string>, T extends keyof DM, GEO extends Record<keyof DM, string> = Record<keyof DM, never>, GLOBAL extends keyof DM = never> {
     aggregate: (options: TableAggregateOptionsOf<DM, REL, T>) => Promise<null | number>;
     count: (where?: RestrictableQueryOptionsOf<DM, REL, T> | WhereOf<DM, REL, T>) => Promise<number>;
     exists: (where?: WhereOf<DM, REL, T>) => Promise<boolean>;
@@ -4854,14 +4876,18 @@ interface TableReaderFacade<DM, REL extends Record<keyof DM, object>, RANK exten
     rank: (indexName: RANK[T], options: TableRankOptions<DM[T]>) => Promise<null | RankResult>;
     rankPage: (indexName: RANK[T], options?: TableRankPageOptions<DM[T]>) => Promise<RankPage<DM[T]>>;
     withGeoIndex: (indexName: GEO[T], build: (q: GeoFilterBuilder) => GeoFilterBuilder) => GeoReader<DM[T]>;
-    withSearchIndex: (indexName: SEARCH[T], search: (q: SearchFilterBuilder<DM[T]>) => SearchFilterBuilder<DM[T]>) => SearchReader<DM[T]>;
+    withSearchIndex: (indexName: SEARCH[T], search: (q: SearchFilterBuilder<DM[T]>) => SearchFilterBuilder<DM[T]>) => [
+        GLOBAL
+    ] extends [
+        never
+    ] ? SearchReader<DM[T]> : GlobalSearchReader<DM[T]> & (T extends GLOBAL ? unknown : Pick<SearchReader<DM[T]>, "collectWithScores">);
 }
 ```
 
 ### `TableWriterFacade` (interface)
 
 ```ts
-interface TableWriterFacade<DM, IM extends Record<keyof DM, object>, REL extends Record<keyof DM, object>, RANK extends Record<keyof DM, string>, SEARCH extends Record<keyof DM, string>, T extends keyof DM, GEO extends Record<keyof DM, string> = Record<keyof DM, never>> extends TableReaderFacade<DM, REL, RANK, SEARCH, T, GEO> {
+interface TableWriterFacade<DM, IM extends Record<keyof DM, object>, REL extends Record<keyof DM, object>, RANK extends Record<keyof DM, string>, SEARCH extends Record<keyof DM, string>, T extends keyof DM, GEO extends Record<keyof DM, string> = Record<keyof DM, never>, GLOBAL extends keyof DM = never> extends TableReaderFacade<DM, REL, RANK, SEARCH, T, GEO, GLOBAL> {
     delete: (id: Id<string & T>) => Promise<void>;
     deleteMany: {
         (ids: ReadonlyArray<Id<string & T>>, options?: {
@@ -6353,6 +6379,14 @@ Re-exported from `@lunora/server` — signature tracked in that section.
 ```ts
 type GlobalBackend = "d1" | "hyperdrive";
 ```
+
+### `GlobalSearchTableReader` (type)
+
+Re-exported from `@lunora/server` — signature tracked in that section.
+
+### `GlobalTableReader` (interface)
+
+Re-exported from `@lunora/server` — signature tracked in that section.
 
 ### `IndexDefinition` (interface)
 

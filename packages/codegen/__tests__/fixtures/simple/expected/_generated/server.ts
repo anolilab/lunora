@@ -9,6 +9,7 @@ import type {
     DatabaseReader,
     DatabaseWriter,
     EmptyArgs,
+    GlobalTableReader,
     InternalActionBuilder,
     InternalMutationBuilder,
     InternalQueryBuilder,
@@ -71,6 +72,9 @@ export type { AppTableName, DataModel, Doc, Id, TableName } from "./dataModel.js
  * types without installing a server dependency to do it.
  */
 
+/** The tables declared `.global()`, which live in a global database rather than in the shard. */
+type GlobalTableName = "users" | "attachments";
+
 /** The `with` argument for table `T` — see `@lunora/server/data-model`. */
 export type WithArg<T extends keyof DataModel> = WithArgOf<DataModel, Relations, T>;
 
@@ -78,16 +82,16 @@ export type WithArg<T extends keyof DataModel> = WithArgOf<DataModel, Relations,
 export type LoadWith<T extends keyof DataModel, W> = LoadWithOf<DataModel, Relations, T, W>;
 
 /** Read-only typed table accessor exposed on `QueryCtx.db.<table>`. */
-export type TableReaderFacade<T extends keyof DataModel> = TableReaderFacadeOf<DataModel, Relations, RankIndexNamesByTable, SearchIndexNamesByTable, T, GeoIndexNamesByTable>;
+export type TableReaderFacade<T extends keyof DataModel> = TableReaderFacadeOf<DataModel, Relations, RankIndexNamesByTable, SearchIndexNamesByTable, T, GeoIndexNamesByTable, GlobalTableName>;
 
 /** Read-write typed table accessor exposed on `MutationCtx.db.<table>` / `ActionCtx.db.<table>`. */
-export type TableWriterFacade<T extends keyof DataModel> = TableWriterFacadeOf<DataModel, InsertModel, Relations, RankIndexNamesByTable, SearchIndexNamesByTable, T, GeoIndexNamesByTable>;
+export type TableWriterFacade<T extends keyof DataModel> = TableWriterFacadeOf<DataModel, InsertModel, Relations, RankIndexNamesByTable, SearchIndexNamesByTable, T, GeoIndexNamesByTable, GlobalTableName>;
 
 /** Per-table read facade — `ctx.db.<table>` on a `QueryCtx`. */
-export type DatabaseReaderFacade = DatabaseReaderFacadeOf<DataModel, Relations, RankIndexNamesByTable, SearchIndexNamesByTable, GeoIndexNamesByTable>;
+export type DatabaseReaderFacade = DatabaseReaderFacadeOf<DataModel, Relations, RankIndexNamesByTable, SearchIndexNamesByTable, GeoIndexNamesByTable, GlobalTableName>;
 
 /** Per-table read-write facade — `ctx.db.<table>` on a `MutationCtx` / `ActionCtx`. */
-export type DatabaseWriterFacade = DatabaseWriterFacadeOf<DataModel, InsertModel, Relations, RankIndexNamesByTable, SearchIndexNamesByTable, GeoIndexNamesByTable>;
+export type DatabaseWriterFacade = DatabaseWriterFacadeOf<DataModel, InsertModel, Relations, RankIndexNamesByTable, SearchIndexNamesByTable, GeoIndexNamesByTable, GlobalTableName>;
 
 /** Insert builder returned by `ctx.orm.insert(table)`. */
 export interface OrmInsertBuilder<T extends keyof DataModel> {
@@ -160,10 +164,16 @@ export type Env = CloudflareBindings;
  * declares none of that kind. Without them a renamed or dropped index left
  * every call site typechecking, and the query either threw at runtime or
  * degraded silently to a full table scan.
+ *
+ * A `.global()` table resolves to a {@link GlobalTableReader}, which reads only
+ * through `.withSearchIndex()`; use `ctx.db.<table>.findMany(...)` for the rest.
  */
-type TypedTableQuery = (<T extends TableName>(
+type TypedTableQuery = (<T extends Exclude<TableName, GlobalTableName>>(
     table: T,
 ) => TableReader<Doc<T>, IndexNamesByTable[T], SearchIndexNamesByTable[T], GeoIndexNamesByTable[T]>) &
+    (<T extends TableName>(
+        table: T,
+    ) => T extends GlobalTableName ? GlobalTableReader<Doc<T>, SearchIndexNamesByTable[T]> : TableReader<Doc<T>, IndexNamesByTable[T], SearchIndexNamesByTable[T], GeoIndexNamesByTable[T]>) &
     ((table: string) => TableReader);
 
 /**

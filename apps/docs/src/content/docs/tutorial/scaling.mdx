@@ -105,6 +105,15 @@ Reads can hit a regional replica, which makes them fast from anywhere; writes go
 through the primary. `@lunora/d1` wraps the Sessions API so a read following your
 own write sees it.
 
+Read a global table with `findMany` / `findFirst`, which pick the index for you:
+
+```ts
+const user = await ctx.db.users.findFirst({ where: { email } });
+```
+
+`ctx.db.query("users")` reads only through `.withSearchIndex()` there. `.withIndex()`,
+and a bare `.collect()` or `.first()`, are compile errors on a global table.
+
 The trade-off: a mutation touching both a sharded table and a `.global()` table
 is **not** writing both atomically. Treat the global write as a step that can
 fail on its own.

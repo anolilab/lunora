@@ -317,6 +317,14 @@ Re-exported from `@lunora/values` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `GlobalSearchTableReader` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `GlobalTableReader` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `HttpActionCtx` (type)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -6555,6 +6563,14 @@ Re-exported from `@lunora/values` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `GlobalSearchTableReader` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `GlobalTableReader` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `HttpActionCtx` (type)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -8141,6 +8157,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `GlobalSearchReader` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `GroupByEntry` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -9466,6 +9486,14 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `GlobalBackend` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `GlobalSearchTableReader` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `GlobalTableReader` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 

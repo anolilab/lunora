@@ -324,12 +324,12 @@ lunora import messages.ndjson
 ```
 
 Import does not delete anything, so the old copies stay in the default shard.
-Once the import reports no errors, remove them with a one-off mutation run
+Once the import reports no errors, remove them with a one-off internal mutation run
 against the default shard, e.g. one that deletes up to 500 rows of the table per
 call (`ctx.db.query("messages").take(500)`, then `ctx.db.delete` each):
 
 ```bash
-lunora run cleanup:purgeRootMessages --shard __root__   # repeat until it deletes 0
+lunora run cleanup:purgeRootMessages --internal --shard __root__   # repeat until it deletes 0
 ```
 
 (`__root__` is the default shard unless your worker sets `defaultShardKey`.)

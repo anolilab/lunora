@@ -412,6 +412,7 @@ import {
     parseReleaseShardRegistrationArgs,
     parseReplayQueueMessageArgs,
     parseRunAsArgs,
+    parseRunInternalArgs,
     parseRunMigrationArgs,
     parseSampleErrorsHeader,
     parseSampleRate,
@@ -475,7 +476,8 @@ import watchPendingWork from "./unawaited-work";
 
 /**
  * A named admin token cannot manage tokens (or it could mint its own successor),
- * rewind a shard to before its revocation, or act as an arbitrary user. The
+ * rewind a shard to before its revocation, act as an arbitrary user, or reach
+ * the `internal` functions the app keeps from every caller. The
  * `record*` ops are the framework's own telemetry sinks, called under the root
  * token; a named token could only use them to forge auth or delivery history.
  * Its writes cannot reach the token table either way: every admin write goes
@@ -492,6 +494,7 @@ const ROOT_ONLY_ADMIN_OPS: ReadonlySet<string> = new Set([
     ADMIN_FUNCTIONS.recordQueueMessage,
     ADMIN_FUNCTIONS.revokeAdminToken,
     ADMIN_FUNCTIONS.runAs,
+    ADMIN_FUNCTIONS.runInternal,
     ADMIN_FUNCTIONS.verifyAdminToken,
 ]);
 
@@ -4171,7 +4174,7 @@ abstract class ShardDO {
      * against ITS OWN tracker however the (possibly `await`-interleaved) handler
      * interleaves with a concurrent one. Callers that dispatch
      * through here without minting their own tracker (`dispatchLifecycle`,
-     * `handleRunAs`) omit it and the codegen subclass falls back to
+     * `dispatchFromAdmin`) omit it and the codegen subclass falls back to
      * `this.transactionHeadroom()`, which mints a FRESH per-ctx budget — never
      * the in-flight dispatch's.
      *
@@ -8007,7 +8010,7 @@ abstract class ShardDO {
      * meter of whichever `/rpc` is in flight". Nothing that reaches it is that
      * dispatch: the `/rpc` path value-threads its own tracker into `handleRpc`
      * and never consults this. What reached it were the out-of-band callers —
-     * `dispatchLifecycle`'s `onConnect`/`onDisconnect` hooks, `handleRunAs`, the
+     * `dispatchLifecycle`'s `onConnect`/`onDisconnect` hooks, `dispatchFromAdmin`, the
      * admin `runShardWrite` behind the studio's row editor — which either
      * charged their writes to an unrelated in-flight mutation's budget (failing
      * one of the two with a ceiling neither caused) or, with no dispatch in
@@ -13474,24 +13477,63 @@ abstract class ShardDO {
         // `currentRequestIp` holds either nothing or a concurrently-parked
         // `/rpc`'s address — the guest scope clears it for exactly that
         // reason. The identity is forged here; an IP would be borrowed.
-        const result = await this.withSensitiveScope(parsed.functionPath, parsed.args, (sensitive) =>
-            this.withGuestScope({ identity: parsed.identity, userId: parsed.userId }, () =>
-                this.handleRpc(parsed.functionPath, parsed.args, undefined, undefined, undefined, sensitive),
-            ),
-        ).catch(async (error: unknown) => {
-            await this.flushAfterDispatch("runAs:flush");
-
-            throw error;
-        });
-
-        // The forged dispatch may have written through the writer (a mutation run
-        // as the user); flush touched tables so live subscribers re-run, matching
-        // the normal `/rpc` dispatch path.
-        await this.flushChangedTables();
+        const result = await this.dispatchFromAdmin("runAs", parsed, { identity: parsed.identity, userId: parsed.userId });
 
         this.recordAudit(args, "runAs", { detail: { functionPath: parsed.functionPath, runAsUserId: parsed.userId } });
 
         return adminResponse(result);
+    }
+
+    /**
+     * Serve the `__lunora_admin__:runInternal` admin RPC: dispatch a function as
+     * the system, the way the scheduler does, so an operator can run an
+     * `internal` one. `lunora run --internal` is its caller.
+     *
+     * SECURITY. The system flag is what the generated `handleRpc` gates
+     * `internal` functions on, and this is the only admin op that raises it, for
+     * the guest scope of this one dispatch. It is a {@link ROOT_ONLY_ADMIN_OPS}
+     * member, so a named token is refused before it gets here.
+     *
+     * A failed run is audited too: an action's side effects, and a `.global()`
+     * write, are not undone by the throw. The args stay out of the entry, since
+     * they are operator data.
+     */
+    private async handleRunInternal(args: Record<string, unknown>): Promise<Response> {
+        const parsed = parseRunInternalArgs(args);
+        let ok = false;
+
+        try {
+            const result = await this.dispatchFromAdmin("runInternal", parsed, { system: true });
+
+            ok = true;
+
+            return adminResponse(result);
+        } finally {
+            this.recordAuditBestEffort(args, "runInternal", { detail: { functionPath: parsed.functionPath, ok } });
+        }
+    }
+
+    /**
+     * Run `target` through the normal `handleRpc` path as `caller` and nothing
+     * else ({@link ShardDO.withGuestScope}), then flush the tables it wrote so
+     * live subscribers re-run, as the `/rpc` path does.
+     */
+    private async dispatchFromAdmin(
+        op: string,
+        target: { args: Record<string, unknown>; functionPath: string },
+        caller: { identity?: Record<string, unknown>; system?: boolean; userId?: string },
+    ): Promise<unknown> {
+        const result = await this.withSensitiveScope(target.functionPath, target.args, (sensitive) =>
+            this.withGuestScope(caller, () => this.handleRpc(target.functionPath, target.args, undefined, undefined, undefined, sensitive)),
+        ).catch(async (error: unknown) => {
+            await this.flushAfterDispatch(`${op}:flush`);
+
+            throw error;
+        });
+
+        await this.flushChangedTables();
+
+        return result;
     }
 
     /**
@@ -14146,6 +14188,7 @@ abstract class ShardDO {
             [ADMIN_FUNCTIONS.requeueParkedAlerts]: (args) => this.handleRequeueParkedAlerts(args),
             [ADMIN_FUNCTIONS.retryOutboxEntry]: (args) => this.handleRetryOutboxEntry(args),
             [ADMIN_FUNCTIONS.revokeAdminToken]: (args) => this.handleRevokeAdminToken(args),
+            [ADMIN_FUNCTIONS.runInternal]: (args) => this.handleRunInternal(args),
             [ADMIN_FUNCTIONS.sendQueueMessage]: (args) => this.handleSendQueueMessage(args),
             [ADMIN_FUNCTIONS.sendTestMail]: (args) => this.handleSendTestMail(args),
             [ADMIN_FUNCTIONS.sendWorkflowEvent]: (args) => this.handleSendWorkflowEvent(args),
@@ -14180,23 +14223,24 @@ abstract class ShardDO {
             throw new LunoraError("ADMIN_TOKEN_EXISTS", `an admin token named "${name}" already exists — revoke it first`, { status: 409 });
         }
 
-        this.recordAuditAfterTokenChange(args, "createAdminToken", name);
+        this.recordAuditBestEffort(args, "createAdminToken", { id: name });
 
         return adminResponse({ createdAt, name, scopes, ...(expiresAt === undefined ? {} : { expiresAt }) });
     }
 
     /**
-     * The token row is already written when this runs. Failing the call now would
-     * lose a new token's only copy of its secret (and its name stays taken), or
-     * skip the worker's cache eviction for a revoke, so a lost audit row is logged
-     * instead.
+     * Audit an op whose outcome a lost audit row must not replace. Failing the
+     * call would lose a new token's only copy of its secret (and its name stays
+     * taken), skip the worker's cache eviction for a revoke, tell an operator to
+     * run an internal function twice, or hide why that function failed. So the
+     * lost row is logged instead.
      */
-    private recordAuditAfterTokenChange(args: Record<string, unknown>, op: string, name: string): void {
+    private recordAuditBestEffort(args: Record<string, unknown>, op: string, fields: { detail?: Record<string, unknown>; id?: string }): void {
         try {
-            this.recordAudit(args, op, { id: name });
+            this.recordAudit(args, op, fields);
         } catch (error: unknown) {
-            // eslint-disable-next-line no-console -- server-side diagnostic: the token change committed, only its audit entry was lost
-            console.error(`[@lunora/do] ${op} audit write failed for "${name}"; the change was applied:`, error);
+            // eslint-disable-next-line no-console -- server-side diagnostic: the op's own outcome is still answered, only its audit entry was lost
+            console.error(`[@lunora/do] ${op} audit write failed for "${fields.id ?? JSON.stringify(fields.detail)}"; the op's own outcome stands:`, error);
         }
     }
 
@@ -14208,7 +14252,7 @@ abstract class ShardDO {
         const revoked = revokeAdminTokenRecord(this.shardHost.sql, args.name, args.createdAt);
 
         if (revoked) {
-            this.recordAuditAfterTokenChange(args, "revokeAdminToken", args.name);
+            this.recordAuditBestEffort(args, "revokeAdminToken", { id: args.name });
         }
 
         return adminResponse({ revoked });
@@ -14225,7 +14269,7 @@ abstract class ShardDO {
         const inForce = expireAdminTokenRecord(this.shardHost.sql, name, createdAt, expiresAt);
 
         if (inForce !== undefined) {
-            this.recordAuditAfterTokenChange(args, "expireAdminToken", name);
+            this.recordAuditBestEffort(args, "expireAdminToken", { id: name });
         }
 
         return adminResponse({ expiresAt: inForce });
@@ -14471,22 +14515,19 @@ abstract class ShardDO {
     }
 
     /**
-     * Append one durable audit entry for a state-changing admin op that just
-     * succeeded, folding the acting user (from `getCurrentUserId`) and the named
-     * admin token the call (`call` is its decoded args) was authorized with into
-     * `detail`.
-     * Called only on the success path, so a rejected/validated op leaves no
-     * trace. Best-effort: the write happens after the op's own commit, so it
-     * never blocks or fails the response.
+     * Append one durable audit entry for a state-changing admin op, folding the
+     * named admin token the call (`call` is its decoded args) was authorized with
+     * into `detail`. Never `getCurrentUserId`: an admin call has no user, so that
+     * field would name whoever's `/rpc` is parked on this shard.
+     * Called on the success path, so a rejected/validated op leaves no trace; the
+     * exceptions are a partly applied bulk op and a failed `runInternal`, whose
+     * effects can outlive the throw. Best-effort: the write happens after the
+     * op's own commit, so it never blocks or fails the response.
      */
     private recordAudit(call: Record<string, unknown>, op: string, fields: { detail?: Record<string, unknown>; id?: string; table?: string } = {}): void {
         const sql = this.shardHost.sql as unknown as SqlExec;
-        const userId = this.getCurrentUserId();
         const adminToken = this.adminCallTokens.get(call);
-        const detail =
-            userId === undefined && adminToken === undefined
-                ? fields.detail
-                : { ...fields.detail, ...(userId === undefined ? {} : { userId }), ...(adminToken === undefined ? {} : { adminToken }) };
+        const detail = adminToken === undefined ? fields.detail : { ...fields.detail, adminToken };
 
         appendAuditEntry(sql, { detail, id: fields.id, op, table: fields.table, ts: Date.now() });
     }

@@ -238,6 +238,8 @@ export type {
     GeoFilterBuilder,
     GeoIndexDefinition,
     GeoPointInput,
+    GlobalSearchTableReader,
+    GlobalTableReader,
     IndexDefinition,
     IndexRangeBuilder,
     InferArgs,

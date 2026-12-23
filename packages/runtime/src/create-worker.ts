@@ -2440,6 +2440,9 @@ const RECORD_AUTH_EVENT_OP = "__lunora_admin__:recordAuthEvent";
  */
 const RECORD_IMPORT_AUDIT_OP = "__lunora_admin__:recordImportAudit";
 
+/** Reserved admin RPC that runs one function as the system on one shard, so an operator can reach an `internal` one. */
+const RUN_INTERNAL_OP = "__lunora_admin__:runInternal";
+
 /**
  * Reserved admin RPC the worker (NOT the DO) serves to list the app's registered
  * `@lunora/notify` device subscriptions for the Studio Notifications page. Unlike
@@ -6447,11 +6450,14 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
     };
 
     /**
-     * The two pre-dispatch envelope-shape guards, hoisted out of {@link handleRpc}
+     * The pre-dispatch envelope-shape guards, hoisted out of {@link handleRpc}
      * so the hot path stays flat: (1) `fanOut` + `shardKey` are mutually exclusive;
      * (2) a `__lunora_relation__:*` single-shard envelope would bypass the
      * `authorizeFanOut` gate and read raw rows, so it is refused (the literal prefix
-     * is inlined to keep the runtime free of a `@lunora/do` dependency).
+     * is inlined to keep the runtime free of a `@lunora/do` dependency); (3) a
+     * `runInternal` fan-out would run one operator call as a system mutation on
+     * every live shard, so that op names its shard or takes the default one, and
+     * its target obeys the same agent-run shard rule a scheduled call does.
      */
     const assertDispatchableEnvelope = (envelope: RpcEnvelope): void => {
         if (envelope.fanOut && envelope.shardKey) {
@@ -6460,6 +6466,19 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
 
         if (!envelope.fanOut) {
             assertNotReservedRelationPath(envelope.functionPath);
+        }
+
+        if (envelope.functionPath === RUN_INTERNAL_OP) {
+            if (envelope.fanOut) {
+                throw new LunoraError("runInternal runs on one shard; it cannot fan out", { code: "BAD_REQUEST", status: 400 });
+            }
+
+            const target = envelope.args?.["functionPath"];
+
+            // Its target is nested, so the envelope's own agent-run check never sees it. The shard refuses a malformed one.
+            if (typeof target === "string") {
+                assertAgentRunOnDefaultShard(target, envelope.shardKey ?? defaultShard);
+            }
         }
     };
 

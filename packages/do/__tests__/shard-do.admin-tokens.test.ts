@@ -156,6 +156,36 @@ describe("shardDO named admin tokens", () => {
         expect(audit.result.entries.find((entry) => entry.op === "rebuildCompanions")?.detail).toStrictEqual({ adminToken: "ci" });
     });
 
+    it("does not name the user of an overlapping request as the actor of an admin call", async () => {
+        expect.assertions(1);
+
+        const entered = Promise.withResolvers<undefined>();
+        const release = Promise.withResolvers<undefined>();
+
+        // A user's `/rpc` that is parked on an await leaves its identity on the shared instance fields.
+        shard.handleRpc = async () => {
+            entered.resolve(undefined);
+
+            return release.promise;
+        };
+
+        const parked = shard.nextParkedWrite();
+        const write = shard.fetch(asRoot(ADMIN_FUNCTIONS.writeRow, { id: "m1", op: "delete", table: "messages" }));
+        const releaseWrite = await parked;
+        const overlapping = shard.fetch(rpc("messages:list", {}, { "x-lunora-userid": "alice" }));
+
+        await entered.promise;
+        releaseWrite({ id: "m1", op: "delete" });
+        await write;
+        release.resolve(undefined);
+        await overlapping;
+
+        const auditResponse = await shard.fetch(asRoot(ADMIN_FUNCTIONS.getAuditLog));
+        const audit = await auditResponse.json<{ result: { entries: { detail?: Record<string, unknown>; op: string }[] } }>();
+
+        expect(audit.result.entries.find((entry) => entry.op === "writeRow")?.detail).toStrictEqual({ op: "delete" });
+    });
+
     it("attributes each of two interleaved admin calls to its own token", async () => {
         expect.assertions(1);
 
@@ -192,6 +222,7 @@ describe("shardDO named admin tokens", () => {
         ADMIN_FUNCTIONS.verifyAdminToken,
         ADMIN_FUNCTIONS.pitrRestore,
         ADMIN_FUNCTIONS.runAs,
+        ADMIN_FUNCTIONS.runInternal,
         ADMIN_FUNCTIONS.recordAuthEvent,
         ADMIN_FUNCTIONS.recordContainerEvent,
         ADMIN_FUNCTIONS.recordMail,

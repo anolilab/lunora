@@ -150,6 +150,7 @@ const ADMIN_FUNCTIONS = {
     schemaHistory: "__lunora_admin__:schemaHistory",
     schemaVersion: "__lunora_admin__:schemaVersion",
     runAs: "__lunora_admin__:runAs",
+    runInternal: "__lunora_admin__:runInternal",
     runMigration: "__lunora_admin__:runMigration",
     runSql: "__lunora_admin__:runSql",
     sendQueueMessage: "__lunora_admin__:sendQueueMessage",

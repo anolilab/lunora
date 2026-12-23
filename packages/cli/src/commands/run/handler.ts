@@ -31,9 +31,11 @@ interface RunCommandOptions {
     /** Output format: `pretty` (default) or `json`. */
     format?: OutputFormat;
     functionPath: string;
+    /** Run as the system, so an `internal` function is reachable (dispatches through the admin-gated `runInternal` op). */
+    internal?: boolean;
     logger: Logger;
     shard?: string;
-    /** Admin bearer for the `runAs` dispatch; resolved from the environment / `.dev.vars` when absent. */
+    /** Admin bearer for the `runAs` / `runInternal` dispatch; resolved from the environment / `.dev.vars` when absent. */
     token?: string;
     url?: string;
 }
@@ -91,6 +93,9 @@ const TRAILING_SLASH = /\/$/u;
 /** The admin op that dispatches a function under a forged identity. */
 const RUN_AS_PATH = "__lunora_admin__:runAs";
 
+/** The admin op that dispatches a function as the system, which is what reaches an `internal` one. */
+const RUN_INTERNAL_PATH = "__lunora_admin__:runInternal";
+
 /** Reserved admin function prefix — these carry the admin bearer rather than a user session. */
 const ADMIN_PREFIX = "__lunora_admin__:";
 
@@ -111,48 +116,65 @@ const readAndLogBody = async (response: { text: () => Promise<string> }, logger:
     return body;
 };
 
+/** How a call travels: a plain RPC, or nested in the admin op `--as` / `--internal` picks. */
+type RunMode = "as" | "internal" | "plain";
+
 /**
- * A shard denial on a plain call is almost always "this app gates on identity
- * and the CLI brought none" — say so, rather than leaving the operator to work
- * out from a bare 403 that `runAs` exists.
+ * Name the flag that gets a refused plain call through, rather than leaving the
+ * operator to work it out from a bare code.
+ *
+ * A shard denial is almost always "this app gates on identity and the CLI
+ * brought none". An unknown function is either a typo or an `internal` one, which
+ * the shard deliberately answers alike.
  */
-const hintOnShardDenial = (logger: Logger, outcome: { body: unknown; runAs: boolean; status: number }): void => {
+const hintOnDenial = (logger: Logger, outcome: { body: unknown; mode: RunMode; status: number }): void => {
+    if (outcome.mode !== "plain") {
+        return;
+    }
+
     // Read the code off the PARSED body, not the raw text: a substring match would
     // also fire on any response that merely quotes the code (an error message, a
     // log echo) and would stop firing the day the wire format is re-cased.
     const code = (outcome.body as { error?: { code?: unknown } } | undefined)?.error?.code;
 
-    if (outcome.runAs || outcome.status !== 403 || code !== "FORBIDDEN_SHARD") {
-        return;
+    if (outcome.status === 403 && code === "FORBIDDEN_SHARD") {
+        logger.info("this app authorizes per shard, so an anonymous call is denied — retry with --as <userId> to run as an authenticated user");
+    } else if (code === "FUNCTION_NOT_FOUND") {
+        logger.info("no public function has this path — if it is an internal one, retry with --internal (needs the root admin token)");
     }
-
-    logger.info("this app authorizes per shard, so an anonymous call is denied — retry with --as <userId> to run as an authenticated user");
 };
 
 /**
  * The `/rpc` envelope: either the call itself, or that call nested inside the
- * admin-gated `runAs` op.
+ * admin op its mode names.
  *
  * `--as` cannot be a plain RPC. A plain RPC arrives with no session, so any app
  * that configures `authorizeShard` — the recommended posture — default-denies it.
  * `runAs` forges the named identity for one dispatch, which is what the Studio's
  * "run as identity" tool does; the runtime exempts single-shard admin envelopes
  * from the tenant gate so the call reaches the DO's own bearer check.
+ *
+ * `--internal` cannot be one either: the shard answers `FUNCTION_NOT_FOUND` for an
+ * `internal` function to every caller but the system, which `runInternal` is.
  */
 const buildEnvelope = ({
     args,
     claims,
+    mode,
     options,
-    runAs,
 }: {
     args: unknown;
     claims: Record<string, unknown> | undefined;
+    mode: RunMode;
     options: RunCommandOptions;
-    runAs: boolean;
 }): Record<string, unknown> => {
-    const envelope: Record<string, unknown> = runAs
-        ? { args: { args, functionPath: options.functionPath, identity: claims, userId: options.as }, functionPath: RUN_AS_PATH }
-        : { args, functionPath: options.functionPath };
+    const call = { args, functionPath: options.functionPath };
+    const envelopes: Record<RunMode, Record<string, unknown>> = {
+        as: { args: { ...call, identity: claims, userId: options.as }, functionPath: RUN_AS_PATH },
+        internal: { args: call, functionPath: RUN_INTERNAL_PATH },
+        plain: call,
+    };
+    const envelope = envelopes[mode];
 
     if (options.shard !== undefined) {
         envelope.shardKey = options.shard;
@@ -169,7 +191,7 @@ const buildEnvelope = ({
  *
  * WITH a bearer the link is deliberately NOT consulted. `resolveWorkerUrl` has no
  * `--prod` gate, so a linked production worker would otherwise become the silent
- * target of a forged-identity mutation — no flag, no confirmation.
+ * target of a forged-identity or system mutation — no flag, no confirmation.
  * `resolveAdminBaseUrl` then applies the gate every other bearer-carrying command
  * already uses: it refuses to put a full-access admin bearer on the wire in
  * cleartext to a non-loopback host.
@@ -210,28 +232,51 @@ const parseRunPayloads = (
     }
 };
 
-const runRpcCommand = async (options: RunCommandOptions): Promise<RunCommandResult> => {
-    const cwd = options.cwd ?? process.cwd();
-    // In `--format json` mode every human line — the POST echo, the pretty-printed
-    // body `readAndLogBody` logs, the shard-denial hint — moves to stderr so
-    // stdout carries only the result document.
-    const { logger } = options;
-    const runAs = options.as !== undefined && options.as !== "";
+/** The mode the flags ask for, or the message explaining why they cannot be combined. */
+const resolveRunMode = ({ as, claims, functionPath, internal }: RunCommandOptions): { error: string } | { mode: RunMode } => {
+    if (internal === true) {
+        if (as !== undefined || claims !== undefined) {
+            return { error: "--internal runs as the system, with no user — it cannot be combined with --as or --claims." };
+        }
+
+        if (functionPath.startsWith(ADMIN_PREFIX)) {
+            return { error: `--internal is for the app's own functions — run ${functionPath} without it.` };
+        }
+
+        return { mode: "internal" };
+    }
+
+    const runAs = as !== undefined && as !== "";
 
     // `--claims` only travels inside the `runAs` envelope. Without a non-empty
     // `--as` it was parsed and then dropped on the floor: the command made an
     // ANONYMOUS call and exited 0, which is an authoritative-looking wrong answer
     // for exactly the person debugging a claims-gated procedure.
-    if (options.claims !== undefined && !runAs) {
-        const message = "--claims requires --as <userId> — extra identity claims only travel inside the admin-gated `runAs` dispatch.";
-
-        logger.error(message);
-
-        return { body: undefined, code: EXIT_CODE.USAGE, error: message, requestUrl: options.url ?? "" };
+    if (claims !== undefined && !runAs) {
+        return { error: "--claims requires --as <userId> — extra identity claims only travel inside the admin-gated `runAs` dispatch." };
     }
-    // A forged identity and the reserved admin paths both travel with the
-    // full-access admin bearer, which changes how the target may be chosen.
-    const needsBearer = runAs || options.functionPath.startsWith(ADMIN_PREFIX);
+
+    return { mode: runAs ? "as" : "plain" };
+};
+
+const runRpcCommand = async (options: RunCommandOptions): Promise<RunCommandResult> => {
+    const cwd = options.cwd ?? process.cwd();
+    // In `--format json` mode every human line — the POST echo, the pretty-printed
+    // body `readAndLogBody` logs, the denial hint — moves to stderr so
+    // stdout carries only the result document.
+    const { logger } = options;
+    const resolved = resolveRunMode(options);
+
+    if ("error" in resolved) {
+        logger.error(resolved.error);
+
+        return { body: undefined, code: EXIT_CODE.USAGE, error: resolved.error, requestUrl: options.url ?? "" };
+    }
+
+    const { mode } = resolved;
+    // A forged identity, a system run and the reserved admin paths all travel with
+    // the full-access admin bearer, which changes how the target may be chosen.
+    const needsBearer = mode !== "plain" || options.functionPath.startsWith(ADMIN_PREFIX);
 
     const baseUrl = resolveRunTarget({ cwd, logger, needsBearer, url: options.url });
 
@@ -251,13 +296,6 @@ const runRpcCommand = async (options: RunCommandOptions): Promise<RunCommandResu
         return { body: undefined, code: EXIT_CODE.USAGE, error: "could not parse --args / --claims as JSON", requestUrl };
     }
 
-    // `--as` dispatches through the admin-gated `runAs` op rather than calling the
-    // function directly. A plain RPC arrives with no session, so ANY app that
-    // configures `authorizeShard` — the recommended posture — default-denies it;
-    // `runAs` forges the named identity for the dispatch, which is exactly what
-    // the Studio's "run as identity" tool does, and the runtime already exempts
-    // single-shard admin envelopes from the tenant gate so the call reaches the
-    // DO's own bearer check.
     const { source, token } = needsBearer ? resolveAdminBearer({ cwd, token: options.token, url: baseUrl }) : {};
 
     if (needsBearer && token === undefined) {
@@ -277,9 +315,11 @@ const runRpcCommand = async (options: RunCommandOptions): Promise<RunCommandResu
         ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
     };
 
-    const payload = buildEnvelope({ args: parsed.args, claims: parsed.claims, options, runAs });
+    const payload = buildEnvelope({ args: parsed.args, claims: parsed.claims, mode, options });
 
-    logger.info(`POST ${requestUrl} -> ${options.functionPath}${runAs ? ` (as ${options.as ?? ""})` : ""}`);
+    const modeLabels: Record<RunMode, string> = { as: ` (as ${options.as ?? ""})`, internal: " (internal)", plain: "" };
+
+    logger.info(`POST ${requestUrl} -> ${options.functionPath}${modeLabels[mode]}`);
 
     const response = await fetchImpl(requestUrl, {
         body: JSON.stringify(payload),
@@ -289,7 +329,7 @@ const runRpcCommand = async (options: RunCommandOptions): Promise<RunCommandResu
 
     const body = await readAndLogBody(response, logger);
 
-    hintOnShardDenial(logger, { body, runAs, status: response.status });
+    hintOnDenial(logger, { body, mode, status: response.status });
 
     return {
         body,
@@ -320,6 +360,7 @@ const execute: CommandHandler<RunRpcOptions> = defineHandler<RunRpcOptions, RunC
         cwd,
         format,
         functionPath,
+        internal: options.internal,
         logger,
         shard: options.shard,
         token: options.token,

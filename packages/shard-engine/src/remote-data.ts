@@ -291,8 +291,8 @@ const createRemoteDataLink = (host: ReplicaFollowerHost, ownerKey: string, fetch
 /**
  * Admin ops a remote-data shard still serves: reads of the mirror and of its own logs and metrics, and the dev
  * catchers' telemetry. Anything else
- * (row edits, imports, CDC apply, migrations, `runAs`, `runSql`, admin-token issue, expiry and revocation, AI helpers
- * that call out) is refused, because a
+ * (row edits, imports, CDC apply, migrations, `runAs`, `runInternal`, `runSql`, admin-token issue, expiry and
+ * revocation, AI helpers that call out) is refused, because a
  * write to the mirror would never reach the deployed shard and would make the copy disagree with it silently.
  */
 const REMOTE_DATA_ADMIN_READS: ReadonlySet<string> = new Set([
@@ -397,11 +397,14 @@ const remoteDataVerdict = (functionPath: string, kind: "action" | "mutation" | "
     return "follow";
 };
 
-/** The refusal a write gets, naming the environment so nobody reads it as a local bug. */
+/**
+ * The refusal a write gets, naming the environment so nobody reads it as a local bug. An admin op stays refused with
+ * `--allow-remote-writes` (see {@link remoteDataVerdict}), so it is not pointed there.
+ */
 const remoteDataReadOnlyError = (environment: string, functionPath?: string): LunoraError =>
     new LunoraError(
         "REMOTE_DATA_READ_ONLY",
-        `${functionPath === undefined ? "a mutation" : `"${functionPath}"`} writes, and this dev session reads live data from ${environment} read-only; restart \`lunora dev\` without --remote-data to write local data, or with --allow-remote-writes to write ${environment}`,
+        `${functionPath === undefined ? "a mutation" : `"${functionPath}"`} writes, and this dev session reads live data from ${environment} read-only; restart \`lunora dev\` without --remote-data to write local data${functionPath?.startsWith("__lunora_admin__:") === true ? "" : `, or with --allow-remote-writes to write ${environment}`}`,
     );
 
 /**

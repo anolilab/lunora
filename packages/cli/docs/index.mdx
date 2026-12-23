@@ -1474,6 +1474,29 @@ server that means no flags at all.
 Identity forging is admin-gated, refuses to target reserved admin functions, and
 is recorded in the shard's audit trail. Treat the admin bearer accordingly.
 
+### Calling an internal function
+
+Operator tasks such as backfills, seeding and one-off repairs belong in an
+`internalMutation` or `internalAction`, which no client can call. A plain
+`lunora run` cannot reach them either: it answers `FUNCTION_NOT_FOUND`, as it
+does for a function that does not exist. Pass `--internal`:
+
+```bash
+lunora run backfills:fillSlugs --internal --args '{"batch":500}'
+lunora run backfills:fillSlugs --internal --shard workspace:acme   # one shard
+```
+
+The function runs as the system on one shard (the default shard without
+`--shard`), the way a scheduled job does: `ctx.auth.userId` is `null`, so any
+RLS policy it uses sees no user. `--internal` cannot be combined with `--as` or
+`--claims`.
+
+It takes the bearer from the same places as `--as`, but only the root
+`LUNORA_ADMIN_TOKEN` is accepted. A named token (`lunora admin-token create`) is
+refused with `ADMIN_ROOT_REQUIRED`. Each run is recorded in the shard's audit
+trail as `runInternal`, with the function's path and whether it succeeded, and
+never with its arguments.
+
 ### `lunora cloudflare`
 
 Tools that only apply to an app deployed to your own Cloudflare account. Lunora
@@ -1865,7 +1888,9 @@ lunora run messages:send --args '{"channelId":"general","text":"hi"}'
 ```
 
 `--shard` overrides shard routing; `--url` lets you point at a deployed
-Worker instead of `http://localhost:8787`.
+Worker instead of `http://localhost:8787`. `--as <userId>` runs
+[as a signed-in user](#calling-a-function-that-requires-a-signed-in-user), and
+`--internal` reaches [an internal function](#calling-an-internal-function).
 
 ### `lunora codegen`
 

@@ -487,7 +487,7 @@ export const DOC_TOPICS: ReadonlyArray<{
         title: "Indexes",
     },
     {
-        headings: ["Calling internal functions", "Internal functions and scheduling"],
+        headings: ["Calling internal functions", "Running one from the terminal", "Internal functions and scheduling"],
         id: "concepts/internal-functions",
         summary: "internalQuery / internalMutation / internalAction — server-only functions never exposed to the client.",
         title: "Internal functions",

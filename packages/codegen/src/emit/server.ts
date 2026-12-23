@@ -498,6 +498,39 @@ export const defineListener = defineListenerBase as unknown as DefineListener<Ac
         ? `\n    /** Validated, typed environment declared by \`defineEnv\` in \`lunora/env.ts\` — parsed & coercion-aware config values (\`ctx.env.STRIPE_KEY\`); a missing or invalid value throws at read time. */\n    readonly env: LunoraEnv;`
         : "";
 
+    // A `.global()` table's backend serves the fluent reader for full-text search
+    // only, so its reader is a type of its own. Emitted only for a schema that has
+    // such a table: every other project's output is unchanged.
+    const globalTableNames = (schema?.tables ?? []).filter((table) => table.shardMode === "global").map((table) => JSON.stringify(table.name));
+    const hasGlobalTables = globalTableNames.length > 0;
+    const globalReaderImport = hasGlobalTables ? "\n    GlobalTableReader," : "";
+    const globalTableArgument = hasGlobalTables ? ", GlobalTableName" : "";
+    const globalTableNameType = hasGlobalTables
+        ? `/** The tables declared \`.global()\`, which live in a global database rather than in the shard. */
+type GlobalTableName = ${globalTableNames.join(" | ")};
+
+`
+        : "";
+    const shardTableReader = "TableReader<Doc<T>, IndexNamesByTable[T], SearchIndexNamesByTable[T], GeoIndexNamesByTable[T]>";
+    // The shard tables get an overload of their own, ahead of the conditional: TypeScript leaves a conditional on a type
+    // parameter unresolved, so a helper generic over shard tables alone would lose its `Doc<T>` rows to it.
+    const typedTableQuery = hasGlobalTables
+        ? `(<T extends Exclude<TableName, GlobalTableName>>(
+    table: T,
+) => ${shardTableReader}) &
+    (<T extends TableName>(
+        table: T,
+    ) => T extends GlobalTableName ? GlobalTableReader<Doc<T>, SearchIndexNamesByTable[T]> : ${shardTableReader})`
+        : `(<T extends TableName>(
+    table: T,
+) => ${shardTableReader})`;
+    const globalReaderNote = hasGlobalTables
+        ? `
+ *
+ * A \`.global()\` table resolves to a {@link GlobalTableReader}, which reads only
+ * through \`.withSearchIndex()\`; use \`ctx.db.<table>.findMany(...)\` for the rest.`
+        : "";
+
     const server = `${GENERATED_HEADER}import { createPolicyDsl, defineMutator as defineMutatorBase, initLunora, v as vBase } from "${base.server}";
 import type {
     ActionBuilder,
@@ -505,7 +538,7 @@ import type {
     ColumnValidator,
     DatabaseReader,
     DatabaseWriter,
-    EmptyArgs,
+    EmptyArgs,${globalReaderImport}
     InternalActionBuilder,
     InternalMutationBuilder,
     InternalQueryBuilder,
@@ -568,23 +601,23 @@ export type { AppTableName, DataModel, Doc, Id, TableName } from "./dataModel.js
  * types without installing a server dependency to do it.
  */
 
-/** The \`with\` argument for table \`T\` — see \`@lunora/server/data-model\`. */
+${globalTableNameType}/** The \`with\` argument for table \`T\` — see \`@lunora/server/data-model\`. */
 export type WithArg<T extends keyof DataModel> = WithArgOf<DataModel, Relations, T>;
 
 /** \`Doc<T>\` narrowed to exactly the relations requested in the with-arg \`W\`. */
 export type LoadWith<T extends keyof DataModel, W> = LoadWithOf<DataModel, Relations, T, W>;
 
 /** Read-only typed table accessor exposed on \`QueryCtx.db.<table>\`. */
-export type TableReaderFacade<T extends keyof DataModel> = TableReaderFacadeOf<DataModel, Relations, RankIndexNamesByTable, SearchIndexNamesByTable, T, GeoIndexNamesByTable>;
+export type TableReaderFacade<T extends keyof DataModel> = TableReaderFacadeOf<DataModel, Relations, RankIndexNamesByTable, SearchIndexNamesByTable, T, GeoIndexNamesByTable${globalTableArgument}>;
 
 /** Read-write typed table accessor exposed on \`MutationCtx.db.<table>\` / \`ActionCtx.db.<table>\`. */
-export type TableWriterFacade<T extends keyof DataModel> = TableWriterFacadeOf<DataModel, InsertModel, Relations, RankIndexNamesByTable, SearchIndexNamesByTable, T, GeoIndexNamesByTable>;
+export type TableWriterFacade<T extends keyof DataModel> = TableWriterFacadeOf<DataModel, InsertModel, Relations, RankIndexNamesByTable, SearchIndexNamesByTable, T, GeoIndexNamesByTable${globalTableArgument}>;
 
 /** Per-table read facade — \`ctx.db.<table>\` on a \`QueryCtx\`. */
-export type DatabaseReaderFacade = DatabaseReaderFacadeOf<DataModel, Relations, RankIndexNamesByTable, SearchIndexNamesByTable, GeoIndexNamesByTable>;
+export type DatabaseReaderFacade = DatabaseReaderFacadeOf<DataModel, Relations, RankIndexNamesByTable, SearchIndexNamesByTable, GeoIndexNamesByTable${globalTableArgument}>;
 
 /** Per-table read-write facade — \`ctx.db.<table>\` on a \`MutationCtx\` / \`ActionCtx\`. */
-export type DatabaseWriterFacade = DatabaseWriterFacadeOf<DataModel, InsertModel, Relations, RankIndexNamesByTable, SearchIndexNamesByTable, GeoIndexNamesByTable>;
+export type DatabaseWriterFacade = DatabaseWriterFacadeOf<DataModel, InsertModel, Relations, RankIndexNamesByTable, SearchIndexNamesByTable, GeoIndexNamesByTable${globalTableArgument}>;
 
 /** Insert builder returned by \`ctx.orm.insert(table)\`. */
 export interface OrmInsertBuilder<T extends keyof DataModel> {
@@ -639,11 +672,9 @@ export type StorageBucketName = ${storageBucketUnion};${envBlock}${workflowsType
  * error: each resolves to the table's declared names, or \`never\` when it
  * declares none of that kind. Without them a renamed or dropped index left
  * every call site typechecking, and the query either threw at runtime or
- * degraded silently to a full table scan.
+ * degraded silently to a full table scan.${globalReaderNote}
  */
-type TypedTableQuery = (<T extends TableName>(
-    table: T,
-) => TableReader<Doc<T>, IndexNamesByTable[T], SearchIndexNamesByTable[T], GeoIndexNamesByTable[T]>) &
+type TypedTableQuery = ${typedTableQuery} &
     ((table: string) => TableReader);
 
 /**

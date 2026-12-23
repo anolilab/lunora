@@ -1510,6 +1510,62 @@ describe("named admin token fan-out", () => {
         await expect(Promise.all(signals.map(async (signal) => verifyAdminSignal(ROOT, signal)))).resolves.toStrictEqual(["ci", "ci", "ci"]);
     });
 
+    it("refuses to fan a runInternal call out, even for the root token of an app that allows fan-out", async () => {
+        expect.assertions(3);
+
+        const { namespace, seen } = fakeShards();
+        const worker = createWorker({
+            adminToken: ROOT,
+            authorizeFanOut: () => true,
+            functions: REGISTRY,
+            queryCoordinator: createQueryCoordinator({ registry: createStaticShardRegistry({ messages: SHARDS }) }),
+            shardDO: namespace,
+        });
+        const run = async (target: Record<string, unknown>): Promise<Response> =>
+            call(worker, `${ORIGIN}/_lunora/rpc`, ROOT, {
+                body: JSON.stringify({ args: { functionPath: "jobs:backfill" }, functionPath: "__lunora_admin__:runInternal", ...target }),
+                method: "POST",
+            });
+
+        const refused = await run({ fanOut: { merge: { kind: "concat" }, table: "messages" } });
+
+        expect(refused.status).toBe(400);
+        expect(seen.filter((request) => request.body.includes("runInternal"))).toHaveLength(0);
+
+        await run({ shardKey: SHARDS[1] });
+
+        expect(seen.filter((request) => request.body.includes("runInternal"))).toHaveLength(1);
+    });
+
+    it("leaves a malformed runInternal target for the shard to refuse", async () => {
+        expect.assertions(2);
+
+        const { namespace, seen } = fakeShards();
+        const worker = createWorker({ adminToken: ROOT, functions: REGISTRY, shardDO: namespace });
+        // An object whose string conversion throws.
+        const response = await call(worker, `${ORIGIN}/_lunora/rpc`, ROOT, {
+            body: JSON.stringify({ args: { functionPath: { toString: null } }, functionPath: "__lunora_admin__:runInternal" }),
+            method: "POST",
+        });
+
+        expect(response.status).toBe(200);
+        expect(seen.filter((request) => request.body.includes("runInternal"))).toHaveLength(1);
+    });
+
+    it("refuses runInternal on agents:agentRun off the default shard, as for any other dispatch", async () => {
+        expect.assertions(2);
+
+        const { namespace, seen } = fakeShards();
+        const worker = createWorker({ adminToken: ROOT, functions: REGISTRY, shardDO: namespace });
+        const response = await call(worker, `${ORIGIN}/_lunora/rpc`, ROOT, {
+            body: JSON.stringify({ args: { functionPath: "agents:agentRun" }, functionPath: "__lunora_admin__:runInternal", shardKey: SHARDS[1] }),
+            method: "POST",
+        });
+
+        expect(response.status).toBe(400);
+        expect(seen.filter((request) => request.body.includes("agentRun"))).toHaveLength(0);
+    });
+
     it("stops signing shard calls once the token is revoked mid-fan-out", async () => {
         expect.assertions(1);
 
