@@ -634,6 +634,8 @@ abstract class ShardDO {
     protected pollTtlSweeps(trace?: TraceRefLike): Promise<number | undefined>;
     protected scheduleTtlSweep(): Promise<void>;
     protected scheduleOutbox(): ScheduleOutbox;
+    protected vectorSyncTarget(): VectorSyncTarget | undefined;
+    protected vectorSyncWriter(target: VectorSyncTarget | undefined): Pick<CtxDbOptions, "onRowStored" | "onWrite">;
     protected scheduleOutboxScheduler(): SchedulerLike | undefined;
     protected pollScheduleOutbox(trace?: TraceRefLike): Promise<number | undefined>;
     protected currentShardKey(): string;
@@ -897,6 +899,15 @@ Re-exported from `@lunora/shard-engine` — signature tracked at its source.
 ### `VectorBackfillProgress` (interface)
 
 Re-exported from `@lunora/shard-engine` — signature tracked at its source.
+
+### `VectorSyncTarget` (interface)
+
+```ts
+interface VectorSyncTarget {
+    onWrite: WriteHook;
+    tables: ReadonlySet<string>;
+}
+```
 
 ### `WhereInput` (interface)
 

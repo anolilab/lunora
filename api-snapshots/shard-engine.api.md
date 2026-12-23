@@ -64,6 +64,7 @@ const ADMIN_FUNCTIONS: {
     readonly getSecurityAudit: "__lunora_admin__:getSecurityAudit";
     readonly getSettings: "__lunora_admin__:getSettings";
     readonly getTraces: "__lunora_admin__:getTraces";
+    readonly getVectorSyncQueue: "__lunora_admin__:getVectorSyncQueue";
     readonly getWorkflowInstanceStatus: "__lunora_admin__:getWorkflowInstanceStatus";
     readonly ignoreIssue: "__lunora_admin__:ignoreIssue";
     readonly importAbort: "__lunora_admin__:importAbort";
@@ -97,6 +98,7 @@ const ADMIN_FUNCTIONS: {
     readonly replicaFrame: "__lunora_admin__:replicaFrame";
     readonly requeueParkedAlerts: "__lunora_admin__:requeueParkedAlerts";
     readonly retryOutboxEntry: "__lunora_admin__:retryOutboxEntry";
+    readonly retryVectorSync: "__lunora_admin__:retryVectorSync";
     readonly resolveIssue: "__lunora_admin__:resolveIssue";
     readonly revokeAdminToken: "__lunora_admin__:revokeAdminToken";
     readonly rlsPolicies: "__lunora_admin__:rlsPolicies";
@@ -609,6 +611,7 @@ interface CtxDbOptions {
     onIndexUse?: IndexUseHook;
     onRead?: ReadHook;
     onReadRange?: (range: KeyRange) => void;
+    onRowStored?: (table: string, id: string) => void;
     onStalePatchDropped?: (event: {
         fields: string[];
         id: string;
@@ -4070,6 +4073,12 @@ const UNVOUCHABLE_DEP = "!unvouchable";
 const VECTOR_BACKFILL_MAX_PAGES = 20;
 ```
 
+### `VECTOR_SYNC_TABLE` (const)
+
+```ts
+const VECTOR_SYNC_TABLE = "__lunora_vector_sync";
+```
+
 ### `VECTOR_WRITE_METHODS` (const)
 
 ```ts
@@ -4103,6 +4112,28 @@ interface VectorBackfillProgress {
     failedIds: string[];
     pages: number;
     rows: number;
+}
+```
+
+### `VectorSyncEntry` (interface)
+
+```ts
+interface VectorSyncEntry {
+    attempts: number;
+    error: string | undefined;
+    id: string;
+    nextAttemptAt: number;
+    parked: boolean;
+    table: string;
+    writtenAt: number;
+}
+```
+
+### `VectorSyncRecord` (interface)
+
+```ts
+interface VectorSyncRecord extends VectorSyncKey {
+    attempts: number;
 }
 ```
 
@@ -4926,6 +4957,16 @@ const exportShardRows: (writer: DatabaseWriterLike, schema: SchemaLike, args: Ex
 const facetColumn: (sql: SqlExec, options: FacetColumnOptions) => FacetColumnResult;
 ```
 
+### `failVectorSync` (const)
+
+```ts
+const failVectorSync: (sql: SqlExec, key: VectorSyncKey, failure: {
+    at: number;
+    error: string;
+    parked: boolean;
+}) => void;
+```
+
 ### `fanOutScalarCounts` (const)
 
 ```ts
@@ -4981,6 +5022,12 @@ const foldAggregateTally: (tallies: Map<string, AggregateTally>, encoded: string
 
 ```ts
 const forgetScheduleOutbox: (sql: SqlExec, id: string) => void;
+```
+
+### `forgetVectorSync` (const)
+
+```ts
+const forgetVectorSync: (sql: SqlExec, key: VectorSyncKey) => void;
 ```
 
 ### `ftsRowidMapName` (const)
@@ -5349,6 +5396,12 @@ const nextPromotionState: (current: PromotionState, subscribers: number, thresho
 const nextTtlExpiry: (sql: SqlExec, spec: TtlSweepSpec) => number | undefined;
 ```
 
+### `nextVectorSyncAt` (const)
+
+```ts
+const nextVectorSyncAt: (sql: SqlExec) => number | undefined;
+```
+
 ### `normalizeCountArgument` (const)
 
 ```ts
@@ -5623,6 +5676,12 @@ const readDueScheduleOutbox: (sql: SqlExec, nowMs: number, limit: number) => Sch
 const readDueScheduleOutboxEntry: (sql: SqlExec, id: string, nowMs: number) => ScheduleOutboxRow | undefined;
 ```
 
+### `readDueVectorSync` (const)
+
+```ts
+const readDueVectorSync: (sql: SqlExec, now: number, limit: number) => VectorSyncRecord[];
+```
+
 ### `readExternalSourceBaseline` (const)
 
 ```ts
@@ -5750,6 +5809,27 @@ const readStreamRun: (sql: SqlExec, runKey: string) => DurableStreamRun | undefi
 const readTablePage: (sql: SqlExec, options: ReadTablePageOptions) => TablePage;
 ```
 
+### `readVectorSync` (const)
+
+```ts
+const readVectorSync: (sql: SqlExec, table: string, id: string) => VectorSyncRecord | undefined;
+```
+
+### `readVectorSyncDocument` (const)
+
+```ts
+const readVectorSyncDocument: (sql: SqlExec, table: string, id: string) => Record<string, unknown> | undefined;
+```
+
+### `readVectorSyncQueue` (const)
+
+```ts
+const readVectorSyncQueue: (sql: SqlExec, limit: number, cursor?: string) => {
+    entries: VectorSyncEntry[];
+    nextCursor: string | undefined;
+};
+```
+
 ### `recordCapturedMail` (const)
 
 ```ts
@@ -5806,6 +5886,12 @@ const recordSchemaVersion: (sql: SqlExec, hash: string, snapshotJson: string, no
 
 ```ts
 const recordShapeProbePass: (counters: ShapeProbeCounters, run: number, served: number) => ShapeProbeCounters;
+```
+
+### `recordVectorSync` (const)
+
+```ts
+const recordVectorSync: (sql: SqlExec, key: VectorSyncKey, now: number, nextAttemptAt: number) => void;
 ```
 
 ### `refuseRemoteSideEffects` (const)
@@ -5926,6 +6012,15 @@ const reprojectionTables: (schema: SchemaLike) => string[];
 
 ```ts
 const requeueScheduleOutbox: (sql: SqlExec, id: string, now: number) => boolean;
+```
+
+### `requeueVectorSync` (const)
+
+```ts
+const requeueVectorSync: (sql: SqlExec, now: number, target?: {
+    id?: string;
+    table?: string;
+}) => number;
 ```
 
 ### `resolvePatch` (const)
@@ -6186,6 +6281,12 @@ const stagedImportPage: (sql: SqlExec, session: string, options: {
     rows: StagedImportRow[];
     seq: number;
 };
+```
+
+### `startVectorSync` (const)
+
+```ts
+const startVectorSync: (sql: SqlExec, record: VectorSyncRecord, nextAttemptAt: number) => VectorSyncRecord;
 ```
 
 ### `storedUpdateOf` (const)
@@ -7207,6 +7308,16 @@ type VectorPageSync = (table: string, rows: ReadonlyArray<{
     error: unknown;
     id: string;
 }>>;
+```
+
+### `VectorSyncKey` (interface)
+
+```ts
+interface VectorSyncKey {
+    id: string;
+    table: string;
+    token: string;
+}
 ```
 
 ### `WhereFragments` (interface)
