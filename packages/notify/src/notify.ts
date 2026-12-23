@@ -700,7 +700,8 @@ export const createNotify = (definition: NotifyDefinition, env: NotifyEnv, optio
         broadcast,
         broadcastPage,
         list: (filter?: SubscriptionFilter): Promise<PushSubscriptionDevice[]> => listProjected(filter),
-        register: (input: RegisterInput): Promise<StoredSubscription> => {
+        // `async` so a validation refusal from `normalizeRegisterInput` rejects the promise rather than throwing past a `.catch()`.
+        register: async (input: RegisterInput): Promise<StoredSubscription> => {
             // A web-push registration accepts a client-controlled endpoint — the SSRF
             // surface. Nudge (once) to the exact-origin allowlist when unset. FCM
             // tokens carry no endpoint, so the origin allowlist doesn't apply to them.

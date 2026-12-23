@@ -197,6 +197,29 @@ describe("ctx.push lifecycle", () => {
         await expect(store.get(victim.id)).resolves.toMatchObject({ keys: okSub.keys, userId: "victim" });
     });
 
+    it.each([
+        ["memory", () => memorySubscriptionStore()],
+        ["d1", () => d1SubscriptionStore(fakeD1())],
+    ] as const)("refuses another spelling of an owned endpoint instead of storing a second row (%s)", async (_name, makeStore) => {
+        expect.hasAssertions();
+
+        const store = makeStore();
+        const { push } = createNotify(baseDefinition(store), {}, { engine: mockEngine({ push: mockPushProvider().provider }), silent: true });
+        const victim = await push.register({ subscription: okSub, userId: "victim" });
+        const variant = "https://PUSH.EXAMPLE:443/ok";
+
+        expect(new URL(variant).href).toBe(okSub.endpoint);
+
+        await expect(push.register({ subscription: { endpoint: variant, keys: { auth: "AAAA", p256dh: "AAAA" } }, userId: "attacker" })).rejects.toThrow(
+            /must be a canonical URL/u,
+        );
+
+        const rows = await store.list();
+
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toMatchObject({ id: victim.id, keys: okSub.keys, userId: "victim" });
+    });
+
     it("lets the same owner re-register (a routine service-worker key refresh)", async () => {
         expect.hasAssertions();
 
