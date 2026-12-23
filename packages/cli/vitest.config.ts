@@ -18,6 +18,8 @@ const registryItemAliases = {
     // The scaffolded auth file reaches codegen's `internal` by relative path.
     "../_generated/internal": join(fixtures, "generated-internal.ts"),
     // Resolved from this package, because the items sit outside it and would look for it from `registry/`.
+    // Ahead of `@lunora/server`, whose alias would otherwise take its subpaths too: `@lunora/testing` imports this one.
+    "@lunora/server/in-process": fileURLToPath(import.meta.resolve("@lunora/server/in-process")),
     "@lunora/errors": fileURLToPath(import.meta.resolve("@lunora/errors")),
     "@lunora/payment": fileURLToPath(import.meta.resolve("@lunora/payment")),
     "@lunora/server": fileURLToPath(import.meta.resolve("@lunora/server")),
