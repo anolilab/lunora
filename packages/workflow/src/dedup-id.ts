@@ -20,9 +20,10 @@
  *
  * The scheme is `<scope>.<n>`, `n` counting the calls made through one pinned
  * runner in order. The scope starts with the instance's {@link dedupNamespace}
- * — ids are global to the shard, so two instances must not share a namespace —
- * followed by what part of the body is calling. Three scopes exist, and they are
- * mutually disjoint:
+ * — ids are global to the shard, so two instances must not share a namespace,
+ * not even two that held the same instance id at different times — followed by
+ * what part of the body is calling. Three scopes exist, and they are mutually
+ * disjoint:
  *
  * - `<namespace>#body` — top-level `ctx.run` in the handler body.
  * - `<namespace>#step<i>` — `ctx.run` inside the i-th `ctx.runStep` call.
@@ -60,7 +61,7 @@ import type { ArgsOf, FunctionReference } from "../../../shared/function-referen
 import type { RunFunctionOptions, WorkflowRunFunction } from "./types";
 
 /**
- * The per-instance prefix of every dedup id: `<workflow export name>/<instance id>`.
+ * The per-instance prefix of every dedup id: `<workflow export name>/<instance id>@<created ms>`.
  *
  * The instance id alone is not unique. The engine scopes it to ONE workflow,
  * and callers commonly pass a business key, so `chargeOrder` and
@@ -70,8 +71,16 @@ import type { RunFunctionOptions, WorkflowRunFunction } from "./types";
  * handler never ran. The export name is unique per project (it derives the
  * workflow's class name) and, being an identifier, never contains `/`, so the
  * prefix splits unambiguously.
+ *
+ * Nor is the pair unique over time: once an instance is deleted, or its
+ * retention frees the id, a new instance may be created under the same id, and
+ * the shard keeps replay rows for 24 hours. Without the creation time the new
+ * instance would send the old one's ids and be answered with its results. The
+ * event's `timestamp` is the instance's creation time, the same on every
+ * activation, so a replay still reproduces its ids. `@` is outside the
+ * engine's instance-id alphabet.
  */
-const dedupNamespace = (exportName: string, instanceId: string): string => `${exportName}/${instanceId}`;
+const dedupNamespace = (exportName: string, instanceId: string, createdAt: Date): string => `${exportName}/${instanceId}@${String(createdAt.getTime())}`;
 
 /**
  * Wrap a runner so every call it makes carries `<scope>.<n>` as its dedup id.

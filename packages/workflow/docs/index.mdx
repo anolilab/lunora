@@ -168,9 +168,12 @@ is therefore issued more than once — so each one carries a deterministic
 **replay-dedup id**, which the shard applies as its `(identity, mutationId)`
 idempotency key. The same logical call re-issued on a retry or a replay resolves
 with the first application's result instead of applying again. The id is scoped
-by the workflow's export name as well as the instance id
-(`<workflow>/<instanceId>#body.<n>`, `…#step<i>.<n>`), because an instance id is
-unique only within one workflow: two workflows can both run as `order-42`.
+by the workflow's export name, the instance id and the instance's creation time
+(`<workflow>/<instanceId>@<createdMs>#body.<n>`, `…#step<i>.<n>`). An instance id
+is unique only within one workflow, so two workflows can both run as `order-42`.
+It is not unique over time either: a new instance created under the id of a
+deleted one gets fresh dedup ids, so its `context.run` calls run instead of
+returning the deleted instance's results.
 
 Pinned for you on three surfaces:
 

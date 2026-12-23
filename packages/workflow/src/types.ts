@@ -144,6 +144,12 @@ export interface WorkflowBindingLike<Params = Record<string, unknown>> {
 export interface WorkflowEventLike<Params = Record<string, unknown>> {
     readonly instanceId: string;
     readonly payload: Readonly<Params>;
+
+    /**
+     * When the instance was created, the same on every activation. A host must
+     * not stamp it per activation: the replay-dedup ids of `ctx.run` are built
+     * from it (see `dedup-id.ts`), so a moving value re-applies replayed calls.
+     */
     readonly timestamp: Date;
     readonly workflowName: string;
 }

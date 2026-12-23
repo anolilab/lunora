@@ -130,8 +130,9 @@ const createWorkflowRunContext = <Params = Record<string, unknown>>(options: Run
     // `.1` on each replay so the second activation reproduces the first's ids.
     // `createRunStep` gets the UNPINNED dispatcher: it pins its own per-step
     // scopes, which must not sit inside this one's numbering. See `dedup-id.ts`,
-    // including why the namespace carries the workflow and not just the instance.
-    const namespace = dedupNamespace(options.exportName, options.event.instanceId);
+    // including why the namespace carries the workflow and the creation time,
+    // not just the instance id.
+    const namespace = dedupNamespace(options.exportName, options.event.instanceId, options.event.timestamp);
     const run = pinDedupId(dispatch, `${namespace}#body`);
 
     // Resolve a child workflow by its export key (the generated class name) via

@@ -19,17 +19,17 @@ import type { AgentRunFunction } from "./types";
  * ungated, so forwarding the identity to them is inert.
  *
  * **Replay-dedup ids.** `context.run` numbers the calls a workflow body makes
- * (`<workflow>/<instanceId>#body.<n>`) and sends that as the shard's replay-dedup
- * `mutationId`. That numbering is only replay-stable for a body that issues
- * the same calls in the same order on every activation — and this loop does
- * not: most of its dispatches sit inside memoized `step.do` callbacks
- * (`llm:turn:N` reads the history, a tool's `execute` dispatches its own
- * calls), which a replay serves from the journal without re-invoking. Every
- * skipped call shifts the counter, so the next activation hands an id the
- * FIRST one already committed to a different call — and the shard's dedup
- * table, keyed `(identity, mutationId)` with no function path in it, answers
- * with that call's cached result and never runs the handler. A resumed run
- * then reads `{ seq }` where its thread history belongs.
+ * into a per-instance id (see `@lunora/workflow`'s `dedup-id.ts`) and sends
+ * that as the shard's replay-dedup `mutationId`. That numbering is only
+ * replay-stable for a body that issues the same calls in the same order on
+ * every activation — and this loop does not: most of its dispatches sit inside
+ * memoized `step.do` callbacks (`llm:turn:N` reads the history, a tool's
+ * `execute` dispatches its own calls), which a replay serves from the journal
+ * without re-invoking. Every skipped call shifts the counter, so the next
+ * activation hands an id the FIRST one already committed to a different call —
+ * and the shard's dedup table, keyed `(identity, mutationId)` with no function
+ * path in it, answers with that call's cached result and never runs the
+ * handler. A resumed run then reads `{ seq }` where its thread history belongs.
  *
  * So the loop dispatches WITHOUT a dedup id, i.e. at-least-once. What makes
  * that safe is that every function it calls is idempotent on its own key
