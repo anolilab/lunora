@@ -2,6 +2,7 @@ import type { Arbitrary } from "fast-check";
 import { array, assert as assertProperty, boolean, constantFrom, integer, option, property, record } from "fast-check";
 import { describe, expect, it } from "vitest";
 
+import { recordCheckoutToken } from "../src/attribution";
 import { MemoryPaymentStore } from "../src/store";
 import applyWebhookAction from "../src/sync";
 import type { Subscription, WebhookAction } from "../src/types";
@@ -57,7 +58,9 @@ const toAction = (step: Step, eventId: string, occurredAt: number): WebhookActio
 
 const applyStep = async (store: MemoryPaymentStore, action: WebhookAction) => {
     const before = await store.getSubscription("stripe", SUBSCRIPTION_ID);
-    const result = await applyWebhookAction(store, action);
+    // The reference is the one its Lunora checkout pinned, so every event carries that checkout's token.
+    const checkoutToken = await recordCheckoutToken(store, "stripe", `checkout:${SUBSCRIPTION_ID}`, "user_1");
+    const result = await applyWebhookAction(store, { ...action, checkoutToken });
     const after = await store.getSubscription("stripe", SUBSCRIPTION_ID);
 
     return { after, before, result };

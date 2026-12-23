@@ -220,8 +220,11 @@ Under the hood the adapter calls Dodo's
 with `product_cart: [{ product_id, quantity }]` and returns the session's
 `checkout_url` (as `url`) and `session_id` (as `id`). It reuses the reference's
 stored Dodo customer, attaching it by `customer.customer_id` when known, and
-pins the framework-controlled `referenceId` into checkout **metadata** last, so
-caller-supplied metadata can never override the attributed owner. Redirect the
+pins the framework-controlled `referenceId` and `checkoutToken` into checkout
+**metadata** last, so caller-supplied metadata can never override the attributed
+owner. A static payment link takes `metadata_*` values from the buyer's URL, so a
+purchase through one carries no recorded token and is stored without an owner
+(see [Who owns a purchase](/docs/packages/payment#who-owns-a-purchase)). Redirect the
 browser to the returned `url`; Dodo hosts the checkout.
 
 <Callout type="info">

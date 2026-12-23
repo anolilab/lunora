@@ -26,13 +26,13 @@ describe("creem e2e", () => {
     });
 
     /** A subscription entity as the SDK parses it: `product` and `customer` may be ids, and the dates are ISO strings. */
-    const activeSubscription = (status: string) => {
+    const activeSubscription = (status: string, checkoutToken?: string) => {
         return {
             collection_method: "charge_automatically",
             created_at: "2026-11-01T00:00:00.000Z",
             customer: "cus_1",
             id: "sub_1",
-            metadata: { referenceId: REFERENCE },
+            metadata: { checkoutToken, referenceId: REFERENCE },
             mode: "test",
             object: "subscription",
             product: "prod_pro",
@@ -53,15 +53,33 @@ describe("creem e2e", () => {
     };
 
     /** A `subscription.active` event, signed the way Creem signs its webhooks. */
-    const signedSubscriptionEvent = (eventType: string, status: string, id: string) => {
+    const signedSubscriptionEvent = (eventType: string, status: string, id: string, checkoutToken?: string) => {
         const body = JSON.stringify({
             created_at: Date.now(),
             eventType,
             id,
-            object: { ...activeSubscription(status), customer: "cus_1" },
+            object: { ...activeSubscription(status, checkoutToken), customer: "cus_1" },
         });
 
         return { body, signature: hmacSha256Hex(WEBHOOK_SECRET, body) };
+    };
+
+    /** Start the checkout the subscription comes from, as the app does, and answer the token Creem received with it. */
+    const startCheckout = async (payment: ReturnType<typeof facade>): Promise<string> => {
+        await payment.createCheckout({
+            email: "buyer@example.com",
+            mode: "subscription",
+            priceId: "prod_pro",
+            referenceId: REFERENCE,
+            successUrl: "https://app.example.com/billing",
+        });
+
+        const sent = provider.requests.find((request) => request.method === "POST" && request.path === "/v1/checkouts");
+        const { metadata } = JSON.parse(sent?.body ?? "{}") as { metadata?: { checkoutToken?: string } };
+
+        provider.clear();
+
+        return metadata?.checkoutToken ?? "";
     };
 
     /** The fields Creem's SDK validates on every response (`models/components/*entity.js`). */
@@ -134,7 +152,7 @@ describe("creem e2e", () => {
 
         const store = new MemoryPaymentStore();
         const payment = facade(store);
-        const { body, signature } = signedSubscriptionEvent("subscription.active", "active", "evt_1");
+        const { body, signature } = signedSubscriptionEvent("subscription.active", "active", "evt_1", await startCheckout(payment));
 
         const response = await payment.handleWebhook(webhookRequest(body, { "creem-signature": signature }));
 
@@ -160,7 +178,7 @@ describe("creem e2e", () => {
 
         const store = new MemoryPaymentStore();
         const payment = facade(store);
-        const { body, signature } = signedSubscriptionEvent("subscription.active", "active", "evt_3");
+        const { body, signature } = signedSubscriptionEvent("subscription.active", "active", "evt_3", await startCheckout(payment));
 
         await payment.handleWebhook(webhookRequest(body, { "creem-signature": signature }));
         provider.clear();
@@ -179,7 +197,7 @@ describe("creem e2e", () => {
 
         const store = new MemoryPaymentStore();
         const payment = facade(store);
-        const { body, signature } = signedSubscriptionEvent("subscription.active", "active", "evt_4");
+        const { body, signature } = signedSubscriptionEvent("subscription.active", "active", "evt_4", await startCheckout(payment));
 
         await payment.handleWebhook(webhookRequest(body, { "creem-signature": signature }));
         provider.clear();

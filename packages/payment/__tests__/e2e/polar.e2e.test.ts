@@ -67,7 +67,7 @@ const productEntity: models.Product = {
 };
 
 /** A subscription as Polar serves it, and as its webhooks carry it in `data`. */
-const subscriptionEntity = (status: models.SubscriptionStatus, cancelAtPeriodEnd = false): models.Subscription => {
+const subscriptionEntity = (status: models.SubscriptionStatus, cancelAtPeriodEnd = false, checkoutToken?: string): models.Subscription => {
     return {
         amount: 1000,
         cancel_at_period_end: cancelAtPeriodEnd,
@@ -88,7 +88,7 @@ const subscriptionEntity = (status: models.SubscriptionStatus, cancelAtPeriodEnd
         ended_at: status === "canceled" ? AT : null,
         ends_at: null,
         id: "sub_1",
-        metadata: { referenceId: REFERENCE },
+        metadata: checkoutToken === undefined ? { referenceId: REFERENCE } : { checkoutToken, referenceId: REFERENCE },
         meters: [],
         modified_at: null,
         pause_at_period_end: false,
@@ -258,8 +258,8 @@ const jsonBody = (index: number): unknown => JSON.parse(provider.requests[index]
  * A subscription event, signed the way Polar signs its webhooks: Standard Webhooks, with the HMAC
  * keyed by the secret's UTF-8 bytes (`keyEncoding: "utf8"` in the adapter).
  */
-const signedSubscriptionEvent = (type: string, status: models.SubscriptionStatus, webhookId: string) => {
-    const body = JSON.stringify({ api_version: "2026-10", data: subscriptionEntity(status), timestamp: AT, type });
+const signedSubscriptionEvent = (type: string, status: models.SubscriptionStatus, webhookId: string, checkoutToken?: string) => {
+    const body = JSON.stringify({ api_version: "2026-10", data: subscriptionEntity(status, false, checkoutToken), timestamp: AT, type });
     const timestamp = String(Math.floor(Date.now() / 1000));
     const signature = createHmac("sha256", Buffer.from(WEBHOOK_SECRET, "utf8")).update(`${webhookId}.${timestamp}.${body}`).digest("base64");
 
@@ -267,6 +267,24 @@ const signedSubscriptionEvent = (type: string, status: models.SubscriptionStatus
 };
 
 const deliver = (event: { body: string; headers: Record<string, string> }) => webhookRequest(event.body, event.headers);
+
+/** Start the checkout the subscription comes from, as the app does, and answer the token Polar received with it. */
+const startCheckout = async (payment: ReturnType<typeof facade>): Promise<string> => {
+    await payment.createCheckout({
+        email: "buyer@example.com",
+        mode: "subscription",
+        priceId: "prod_pro",
+        referenceId: REFERENCE,
+        successUrl: "https://app.example.com/billing",
+    });
+
+    const sent = provider.requests.find((request) => request.method === "POST" && request.path === "/v1/checkouts/");
+    const { metadata } = JSON.parse(sent?.body ?? "{}") as { metadata?: { checkoutToken?: string } };
+
+    provider.clear();
+
+    return metadata?.checkoutToken ?? "";
+};
 
 describe("polar e2e", () => {
     beforeAll(async () => {
@@ -352,7 +370,7 @@ describe("polar e2e", () => {
         const store = new MemoryPaymentStore();
         const payment = facade(store);
 
-        const response = await payment.handleWebhook(deliver(signedSubscriptionEvent("subscription.active", "active", "msg_1")));
+        const response = await payment.handleWebhook(deliver(signedSubscriptionEvent("subscription.active", "active", "msg_1", await startCheckout(payment))));
 
         expect(response.status).toBe(200);
         await expect(store.getSubscription("polar", "sub_1")).resolves.toMatchObject({ priceId: "prod_pro", referenceId: REFERENCE, state: "active" });
@@ -381,7 +399,7 @@ describe("polar e2e", () => {
         const store = new MemoryPaymentStore();
         const payment = facade(store);
 
-        await payment.handleWebhook(deliver(signedSubscriptionEvent("subscription.active", "active", "msg_3")));
+        await payment.handleWebhook(deliver(signedSubscriptionEvent("subscription.active", "active", "msg_3", await startCheckout(payment))));
         provider.clear();
 
         const live = await payment.getSubscriptionStatus("sub_1");
@@ -398,7 +416,7 @@ describe("polar e2e", () => {
         const store = new MemoryPaymentStore();
         const payment = facade(store);
 
-        await payment.handleWebhook(deliver(signedSubscriptionEvent("subscription.active", "active", "msg_4")));
+        await payment.handleWebhook(deliver(signedSubscriptionEvent("subscription.active", "active", "msg_4", await startCheckout(payment))));
         provider.clear();
 
         const cancelled = await payment.cancelSubscription("sub_1");

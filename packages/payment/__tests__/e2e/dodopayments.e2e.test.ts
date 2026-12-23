@@ -30,7 +30,7 @@ describe("dodo Payments e2e", () => {
     });
 
     /** The required fields of the SDK's `Subscription` model (`resources/subscriptions.d.ts`). */
-    const subscriptionEntity = (status: string) => {
+    const subscriptionEntity = (status: string, checkoutToken?: string) => {
         return {
             addons: [],
             billing: { city: "Berlin", country: "DE", state: "BE", street: "Street 1", zipcode: "10115" },
@@ -41,7 +41,7 @@ describe("dodo Payments e2e", () => {
             currency: "USD",
             customer: { customer_id: "cus_1", email: "buyer@example.com", name: REFERENCE },
             has_payment_method: true,
-            metadata: { referenceId: REFERENCE },
+            metadata: { checkoutToken, referenceId: REFERENCE },
             meter_credit_entitlement_cart: [],
             meters: [],
             next_billing_date: "2026-12-01T00:00:00.000Z",
@@ -77,14 +77,32 @@ describe("dodo Payments e2e", () => {
         `v1,${createHmac("sha256", SIGNING_KEY).update(`${id}.${timestamp}.${body}`).digest("base64")}`;
 
     /** A subscription event as Dodo delivers it, with the three Standard Webhooks headers. */
-    const signedSubscriptionEvent = (type: string, status: string, id: string) => {
-        const body = JSON.stringify({ business_id: "biz_1", data: subscriptionEntity(status), timestamp: new Date().toISOString(), type });
+    const signedSubscriptionEvent = (type: string, status: string, id: string, checkoutToken?: string) => {
+        const body = JSON.stringify({ business_id: "biz_1", data: subscriptionEntity(status, checkoutToken), timestamp: new Date().toISOString(), type });
         const timestamp = String(Math.floor(Date.now() / 1000));
 
         return {
             body,
             headers: { "webhook-id": id, "webhook-signature": standardWebhookSignature(id, timestamp, body), "webhook-timestamp": timestamp },
         };
+    };
+
+    /** Start the checkout the subscription comes from, as the app does, and answer the token Dodo received with it. */
+    const startCheckout = async (payment: ReturnType<typeof facade>): Promise<string> => {
+        await payment.createCheckout({
+            email: "buyer@example.com",
+            mode: "subscription",
+            priceId: "prod_pro",
+            referenceId: REFERENCE,
+            successUrl: "https://app.example.com/billing",
+        });
+
+        const sent = provider.requests.find((request) => request.method === "POST" && request.path === "/checkouts");
+        const { metadata } = JSON.parse(sent?.body ?? "{}") as { metadata?: { checkoutToken?: string } };
+
+        provider.clear();
+
+        return metadata?.checkoutToken ?? "";
     };
 
     /** The required fields of the SDK's `Customer` and `CheckoutSessionResponse` models. */
@@ -145,7 +163,7 @@ describe("dodo Payments e2e", () => {
 
         const store = new MemoryPaymentStore();
         const payment = facade(store);
-        const { body, headers } = signedSubscriptionEvent("subscription.active", "active", "msg_1");
+        const { body, headers } = signedSubscriptionEvent("subscription.active", "active", "msg_1", await startCheckout(payment));
 
         const response = await payment.handleWebhook(webhookRequest(body, headers));
 
@@ -175,7 +193,7 @@ describe("dodo Payments e2e", () => {
 
         const store = new MemoryPaymentStore();
         const payment = facade(store);
-        const { body, headers } = signedSubscriptionEvent("subscription.active", "active", "msg_3");
+        const { body, headers } = signedSubscriptionEvent("subscription.active", "active", "msg_3", await startCheckout(payment));
 
         await payment.handleWebhook(webhookRequest(body, headers));
         provider.clear();
@@ -192,7 +210,7 @@ describe("dodo Payments e2e", () => {
 
         const store = new MemoryPaymentStore();
         const payment = facade(store);
-        const { body, headers } = signedSubscriptionEvent("subscription.active", "active", "msg_4");
+        const { body, headers } = signedSubscriptionEvent("subscription.active", "active", "msg_4", await startCheckout(payment));
 
         await payment.handleWebhook(webhookRequest(body, headers));
         provider.clear();

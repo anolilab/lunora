@@ -100,6 +100,7 @@ describe("autumn adapter", () => {
         const adapter = createAutumnAdapter({ client: () => makeClient(calls), webhookSecret: SECRET });
 
         const result = await adapter.createCheckout({
+            checkoutToken: "tok_1",
             cancelUrl: "https://x/cancel",
             mode: "subscription",
             priceId: "pro",
@@ -128,7 +129,14 @@ describe("autumn adapter", () => {
         const adapter = createAutumnAdapter({ client: () => makeClient(calls), webhookSecret: SECRET });
 
         await expect(
-            adapter.createCheckout({ mode: "subscription", priceId: "pro", referenceId: "user_1", successUrl: "https://x/ok", ...extra }),
+            adapter.createCheckout({
+                checkoutToken: "tok_1",
+                mode: "subscription",
+                priceId: "pro",
+                referenceId: "user_1",
+                successUrl: "https://x/ok",
+                ...extra,
+            }),
         ).rejects.toMatchObject({ code: "VALIDATION_ERROR", message: expect.stringMatching(message) });
         expect(calls.find((call) => call.name === "attach")).toBeUndefined();
     });
@@ -140,6 +148,7 @@ describe("autumn adapter", () => {
         const adapter = createAutumnAdapter({ client: () => makeClient(calls), webhookSecret: SECRET });
 
         await adapter.createCheckout({
+            checkoutToken: "tok_1",
             cancelUrl: "https://x/cancel",
             metadata: {},
             mode: "subscription",
@@ -159,6 +168,7 @@ describe("autumn adapter", () => {
         const adapter = createAutumnAdapter({ client: () => makeClient(calls), webhookSecret: SECRET });
 
         await adapter.createCheckout({
+            checkoutToken: "tok_1",
             // An untyped caller's `null`, which the check must tolerate.
             metadata: null as unknown as undefined,
             mode: "subscription",

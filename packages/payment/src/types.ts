@@ -42,6 +42,18 @@ export interface ProviderCapabilities {
     readonly merchantOfRecord: boolean;
     /** Native hosted customer/billing portal. */
     readonly portal: boolean;
+
+    /**
+     * Where the `referenceId` this adapter reports comes from, which decides whether sync may trust it.
+     *
+     * `"metadata"` is checkout metadata, which a buyer can also write, on a hosted payment link or
+     * pricing table that never went through `createCheckout`. Sync adopts such a reference only when
+     * the event carries the {@link WebhookAction.checkoutToken} that `createCheckout` recorded for it.
+     *
+     * `"server"` is a value only Lunora's own server calls set (Autumn's customer id, the dev
+     * simulator's records). Sync takes it as reported.
+     */
+    readonly referenceSource: "metadata" | "server";
     /** Usage-based / metered billing. */
     readonly usageMetering: boolean;
 }
@@ -202,6 +214,12 @@ export interface CheckoutRequest {
  * provider customer for the reference.
  */
 export interface CheckoutInput extends CheckoutRequest {
+    /**
+     * An unguessable token the facade recorded for this checkout's `referenceId`. An adapter whose
+     * `capabilities.referenceSource` is `"metadata"` pins it under `checkoutToken` wherever it pins
+     * `referenceId`, and reads it back onto {@link WebhookAction.checkoutToken}.
+     */
+    readonly checkoutToken: string;
     readonly customerId?: string;
 }
 
@@ -490,6 +508,12 @@ export interface WebhookAction {
      */
     readonly amountKind?: RefundAmountKind;
     readonly cancelAtPeriodEnd?: boolean;
+
+    /**
+     * The `checkoutToken` read from the same metadata as {@link WebhookAction.referenceId}. Sync
+     * keeps a metadata-sourced reference only when this token is one `createCheckout` recorded for it.
+     */
+    readonly checkoutToken?: string;
     readonly currentPeriodEnd?: number;
     readonly currentPeriodStart?: number;
     readonly customerId?: string;

@@ -75,7 +75,7 @@ const fakeAdapter: PaymentAdapter = {
         throw new Error("not used");
     },
     cancelSubscription: async () => subscription("user_1"),
-    capabilities: { checkoutExpiry: false, merchantOfRecord: false, portal: true, usageMetering: true },
+    capabilities: { checkoutExpiry: false, merchantOfRecord: false, portal: true, referenceSource: "metadata", usageMetering: true },
     capturePayment: async () => {
         throw new Error("not used");
     },

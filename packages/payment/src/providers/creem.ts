@@ -20,7 +20,7 @@ import type { Creem } from "creem";
 import { lazyValue } from "../../../../shared/lazy-value";
 import type { PaymentAdapter, WebhookInput } from "../adapter";
 import { LunoraPaymentError } from "../errors";
-import { asRecord, readAny, readAnyNumber, readBoolean, readEpochMs, readNumber, readString, referenceFromMetadata } from "../json";
+import { asRecord, checkoutTokenFromMetadata, readAny, readAnyNumber, readBoolean, readEpochMs, readNumber, readString, referenceFromMetadata } from "../json";
 import { moneyFromMinor, zeroMoney } from "../money";
 import requireCustomerEmail from "../require-customer-email";
 import type {
@@ -190,6 +190,7 @@ const mapEvent = (eventId: string, eventType: string, object: Record<string, unk
                 ...base,
                 amount: amount === undefined ? undefined : moneyFromMinor(amount, currency),
                 customerId: idOf(object.customer),
+                checkoutToken: checkoutTokenFromMetadata(object),
                 referenceId: referenceFromMetadata(object),
                 sessionId: readString(object, "id"),
                 subscriptionId: idOf(object.subscription),
@@ -224,6 +225,7 @@ const mapEvent = (eventId: string, eventType: string, object: Record<string, unk
             return {
                 ...base,
                 amount: amount === undefined ? undefined : moneyFromMinor(amount, refundCurrency),
+                checkoutToken: checkoutTokenFromMetadata(object),
                 referenceId: referenceFromMetadata(object),
                 // The event object IS the refund, so its `id` is this refund's id: the sync layer counts
                 // the refund once by it, and refuses a delta without one.
@@ -271,6 +273,7 @@ const mapEvent = (eventId: string, eventType: string, object: Record<string, unk
                 // Creem copies the checkout's metadata onto the subscription it creates. Without it the
                 // row is stored orphaned and `checkout.completed` (which carries both the reference and
                 // the subscription id) adopts it — never the customer id, which no app reference matches.
+                checkoutToken: checkoutTokenFromMetadata(object),
                 referenceId: referenceFromMetadata(object),
                 subscriptionId: readString(object, "id"),
                 // Fail closed before `stateToEventType` — an unmapped status must not degrade to a
@@ -309,7 +312,7 @@ export const createCreemAdapter = (options: CreemAdapterOptions): PaymentAdapter
             );
         },
 
-        capabilities: { checkoutExpiry: false, merchantOfRecord: true, portal: true, usageMetering: false },
+        capabilities: { checkoutExpiry: false, merchantOfRecord: true, portal: true, referenceSource: "metadata", usageMetering: false },
 
         capturePayment: (_input: CaptureInput) => notSupported("manual capture"),
 
@@ -323,8 +326,8 @@ export const createCreemAdapter = (options: CreemAdapterOptions): PaymentAdapter
                 // attach the purchase to the other reference's customer, and that reference's billing
                 // portal would then list and manage this subscription. The buyer enters an email.
                 customer: input.customerId ? { id: input.customerId } : undefined,
-                // Pin the framework-controlled `referenceId` LAST so caller metadata can never override it.
-                metadata: { ...input.metadata, referenceId: input.referenceId },
+                // Pin the framework-controlled `checkoutToken` and `referenceId` LAST so caller metadata can never override them.
+                metadata: { ...input.metadata, checkoutToken: input.checkoutToken, referenceId: input.referenceId },
                 productId: input.priceId,
                 requestId: input.idempotencyKey,
                 successUrl: input.successUrl,

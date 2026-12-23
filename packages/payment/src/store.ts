@@ -85,6 +85,11 @@ export interface PaymentStore {
      * bare ids and timestamps: a real delivery passes its `WebhookActionType`, and the
      * internal claim markers (`sync.ts`'s orphan-retry bound, the refund holds) pass a
      * `marker.*` label so they are distinguishable from provider traffic in the studio.
+     *
+     * Two markers carry data in `type` and must outlive the checkout they belong to: the
+     * checkout token `createCheckout` records for a request, and the reference that token was
+     * minted for (see `./attribution`). A token is reused for 30 days, so a store that prunes
+     * this table must keep a row for at least 30 days plus the longest a checkout stays open.
      */
     markEventProcessed: (provider: ProviderId, eventId: string, type: string) => Promise<boolean>;
     /** Flag a recorded usage event as forwarded to the provider's metering API. */
@@ -179,13 +184,16 @@ export const ownerOf = (stored: string | undefined, incoming: string | undefined
 /**
  * Overlay the provider's view of a subscription on the stored row: provider truth for the
  * lifecycle, the store for owner, `createdAt` and `lastEventAt` (a status read is not an event).
+ * A status read never names an owner, not even for a blank row: its metadata may be one a buyer
+ * wrote on a hosted link, and only a webhook carrying the checkout's token can show otherwise
+ * (see `./attribution`).
  */
 export const overlayProviderSubscription = (existing: Subscription | undefined, current: Subscription): Subscription => {
     return {
         ...current,
         createdAt: existing?.createdAt ?? current.createdAt,
         lastEventAt: existing?.lastEventAt,
-        referenceId: ownerOf(existing?.referenceId, current.referenceId),
+        referenceId: existing?.referenceId ?? "",
     };
 };
 

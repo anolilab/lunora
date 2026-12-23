@@ -481,6 +481,32 @@ rows with `reconcile` as below.
     non-terminal rows.
 </Callout>
 
+### Who owns a purchase
+
+A purchase is attributed to the `referenceId` of the checkout that `createCheckout`
+or `attach` started, and to nothing else. Stripe, Polar, Dodo Payments and Creem
+carry that reference back in checkout metadata, and their hosted payment links
+and pricing tables let a buyer write the same metadata from the URL (Creem's
+`?metadata[referenceId]=…`, Dodo's `metadata_referenceId`). So each checkout is
+started with an unguessable `checkoutToken`, recorded in `payment_events` for its
+reference and pinned beside `referenceId` in the metadata. Sync adopts a reference
+into a row only when the event carries the token recorded for it:
+
+- A purchase made through a link, a pricing table or anything else that did not go
+  through `createCheckout` is stored without an owner and grants nothing.
+- A status read (`getSubscriptionStatus`, a cancel or update answer, `reconcile`)
+  never names an owner, not even for a row that has none.
+- A stored owner never moves, and a payment for a subscription the store already
+  holds for a reference (a renewal) keeps that reference.
+
+Autumn is the exception: its reference is the customer id your server passes to
+`attach`, which a buyer cannot set, so it needs no token.
+
+If you prune `payment_events`, keep each row for at least 30 days plus the
+longest a checkout stays open: a request's token is reused for 30 days, and a
+purchase whose token row is gone before its first webhook is stored without an
+owner.
+
 ## Data it stores
 
 `paymentExtension` ships the store's six tables with the package. `.extend()`
@@ -493,7 +519,7 @@ installed package, so a new column or index reaches your app when you upgrade
 | `payment_customers`          | one row per `(provider, referenceId)`, carrying the provider's customer id              |
 | `payment_subscriptions`      | one row per provider subscription: price, quantity, state, current period               |
 | `payment_sessions`           | one row per payment: `amountMinor`, `capturedMinor`, `refundedMinor`, `currency`, state |
-| `payment_events`             | the append-only webhook log — inbound idempotency, audit, debugging                     |
+| `payment_events`             | the append-only webhook log (inbound idempotency, audit, debugging) and checkout tokens |
 | `payment_referenceRevisions` | one counter per reference that orders grants under `singleSubscriptionPerReference`     |
 | `payment_usageEvents`        | the append-only metered-usage ledger `check` folds over                                 |
 
@@ -514,6 +540,12 @@ available, so the per-table D1 opt-in an inline table had does not carry over.
 
 ### Upgrading
 
+- **Only a checkout Lunora started names an owner.** A purchase through a
+  provider's payment link or pricing table, or one whose metadata your own code
+  set outside `createCheckout`, is no longer attributed to the `referenceId` in
+  its metadata. Neither is a checkout that was still open when you upgraded,
+  because it was started without a token: its purchase arrives ownerless. A
+  `reconcile` sweep or a status read no longer fills a blank owner either.
 - **Caller idempotency keys are namespaced and hashed** before they reach
   the provider. A retry that spans an upgrade from a version that sent them
   as given reaches the provider under a different key, so it is not
@@ -591,7 +623,7 @@ The type of the `observability` option. `PaymentEvent.type` is one of `webhook.a
 
 **Type:** `interface PaymentAdapter`
 
-The contract every provider implements, and what a custom adapter must provide. The required members are `identifier`, `capabilities`, `createCheckout`, `createPortalSession`, `getOrCreateCustomer`, `parseWebhook`, `refundPayment`, `capturePayment`, `cancelPayment`, `getPaymentStatus`, `getSubscriptionStatus`, `cancelSubscription`, `updateSubscription` and `resumeSubscription`. The optional hooks `checkEntitlement`, `getBalances` and `reportUsage` let the facade delegate `check`, `listBalances` and `track` to the provider. The optional `listRefunds` hook, present on Polar and Dodo only, lets `settlePendingRefund` read the refunds the provider holds for a payment.
+The contract every provider implements, and what a custom adapter must provide. `capabilities.referenceSource` says where the adapter's `referenceId` comes from: `"metadata"` when a buyer could also write it (the adapter then pins `checkoutToken` wherever it pins `referenceId` and reads it back onto each `WebhookAction`), `"server"` when only your server sets it. The required members are `identifier`, `capabilities`, `createCheckout`, `createPortalSession`, `getOrCreateCustomer`, `parseWebhook`, `refundPayment`, `capturePayment`, `cancelPayment`, `getPaymentStatus`, `getSubscriptionStatus`, `cancelSubscription`, `updateSubscription` and `resumeSubscription`. The optional hooks `checkEntitlement`, `getBalances` and `reportUsage` let the facade delegate `check`, `listBalances` and `track` to the provider. The optional `listRefunds` hook, present on Polar and Dodo only, lets `settlePendingRefund` read the refunds the provider holds for a payment.
 
 ### `PaymentStore`
 

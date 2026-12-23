@@ -25,7 +25,7 @@ import { notifyObserver } from "./observability";
 import { bookedChanges, bookRefundTotal, isRefundBooked } from "./refund-ledger";
 import { REFUND_RANK, refundRungKept } from "./state-machine";
 import type { PaymentStore } from "./store";
-import { overlayProviderSubscription, ownerOf } from "./store";
+import { overlayProviderSubscription } from "./store";
 import { storeSubscription } from "./subscription-policy";
 import type { Customer, Money, PaymentSession, PaymentState, ProviderRefund, Subscription } from "./types";
 
@@ -147,7 +147,7 @@ const refundStateAbove = (state: PaymentState, refundedAmount: Money, snapshot: 
  * order snapshot carries no `referenceId`. A naive overwrite would then erase a `charge.refunded`
  * webhook (re-entitling a refunded/charged-back customer) or blank a webhook-set reference (orphaning
  * the row from the `by_reference` index and the default authorizer). So never move the refunded total
- * backward, never regress a refund state, and never move a stored owner (see {@link ownerOf}).
+ * backward, never regress a refund state, never move a stored owner, and never name one from a snapshot.
  *
  * The state guard is a LADDER, not a single `captured` special case. A status read can report a
  * refund state that lags the row rather than only a pre-refund one: `orderToSession` (Polar) and
@@ -164,8 +164,9 @@ const refundStateAbove = (state: PaymentState, refundedAmount: Money, snapshot: 
  * ladder for the same reason, so the state is raised to what the total implies.
  */
 const mergePaymentTruth = (existing: PaymentSession | undefined, current: PaymentSession): PaymentSession => {
+    // As for subscriptions (see `overlayProviderSubscription`), a snapshot never names an owner.
     if (!existing) {
-        return current;
+        return { ...current, referenceId: "" };
     }
 
     const { disputedAmount } = existing;
@@ -183,7 +184,7 @@ const mergePaymentTruth = (existing: PaymentSession | undefined, current: Paymen
         ...current,
         ...(existing.bookedRefunds === undefined ? {} : { bookedRefunds: existing.bookedRefunds }),
         ...(disputedAmount === undefined ? {} : { disputedAmount }),
-        referenceId: ownerOf(existing.referenceId, current.referenceId),
+        referenceId: existing.referenceId,
         refundedAmount,
         state: refundStateAbove(ladderState, refundedAmount, current),
         subscriptionId: current.subscriptionId ?? existing.subscriptionId,

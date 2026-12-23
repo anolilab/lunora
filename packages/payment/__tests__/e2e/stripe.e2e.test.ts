@@ -32,7 +32,7 @@ describe("stripe e2e", () => {
      * A `Stripe.Subscription` as the API returns it: `items` is an `ApiList` whose items carry the price
      * and, since API 2025-03-31.basil, the current period. `has_more: false` marks the item set complete.
      */
-    const subscription = (status: string) => {
+    const subscription = (status: string, checkoutToken?: string) => {
         return {
             billing_cycle_anchor: PERIOD_START,
             cancel_at: null,
@@ -62,7 +62,7 @@ describe("stripe e2e", () => {
                 url: "/v1/subscription_items?subscription=sub_1",
             },
             livemode: false,
-            metadata: { referenceId: REFERENCE },
+            metadata: { checkoutToken, referenceId: REFERENCE },
             object: "subscription",
             start_date: PERIOD_START,
             status,
@@ -88,12 +88,12 @@ describe("stripe e2e", () => {
     };
 
     /** A Stripe event, signed as `stripe-signature: t=<unix>,v1=<hex HMAC-SHA256 of "<t>.<payload>">`. */
-    const signedSubscriptionEvent = (type: string, status: string, id: string) => {
+    const signedSubscriptionEvent = (type: string, status: string, id: string, checkoutToken?: string) => {
         const timestamp = String(Math.floor(Date.now() / 1000));
         const body = JSON.stringify({
             api_version: "2025-03-31.basil",
             created: Number(timestamp),
-            data: { object: subscription(status) },
+            data: { object: subscription(status, checkoutToken) },
             id,
             livemode: false,
             object: "event",
@@ -129,6 +129,24 @@ describe("stripe e2e", () => {
     };
 
     const requestLines = (): string[] => provider.requests.map((request) => `${request.method} ${request.path}`);
+
+    /** Start the checkout the subscription comes from, as the app does, and answer the token Stripe received with it. */
+    const startCheckout = async (payment: ReturnType<typeof facade>): Promise<string> => {
+        await payment.createCheckout({
+            email: "buyer@example.com",
+            mode: "subscription",
+            priceId: "price_pro",
+            referenceId: REFERENCE,
+            successUrl: "https://app.example.com/billing",
+        });
+
+        const sent = provider.requests.find((request) => request.method === "POST" && request.path === "/v1/checkout/sessions");
+        const checkoutToken = new URLSearchParams(sent?.body).get("subscription_data[metadata][checkoutToken]") ?? "";
+
+        provider.clear();
+
+        return checkoutToken;
+    };
 
     beforeEach(() => {
         provider.clear();
@@ -183,7 +201,7 @@ describe("stripe e2e", () => {
 
         const store = new MemoryPaymentStore();
         const payment = facade(store);
-        const { body, signature } = signedSubscriptionEvent("customer.subscription.created", "active", "evt_1");
+        const { body, signature } = signedSubscriptionEvent("customer.subscription.created", "active", "evt_1", await startCheckout(payment));
 
         const response = await payment.handleWebhook(webhookRequest(body, { "stripe-signature": signature }));
 
@@ -212,7 +230,7 @@ describe("stripe e2e", () => {
 
         const store = new MemoryPaymentStore();
         const payment = facade(store);
-        const { body, signature } = signedSubscriptionEvent("customer.subscription.created", "active", "evt_3");
+        const { body, signature } = signedSubscriptionEvent("customer.subscription.created", "active", "evt_3", await startCheckout(payment));
 
         await payment.handleWebhook(webhookRequest(body, { "stripe-signature": signature }));
         provider.clear();
@@ -229,7 +247,7 @@ describe("stripe e2e", () => {
 
         const store = new MemoryPaymentStore();
         const payment = facade(store);
-        const { body, signature } = signedSubscriptionEvent("customer.subscription.created", "active", "evt_4");
+        const { body, signature } = signedSubscriptionEvent("customer.subscription.created", "active", "evt_4", await startCheckout(payment));
 
         await payment.handleWebhook(webhookRequest(body, { "stripe-signature": signature }));
         provider.clear();

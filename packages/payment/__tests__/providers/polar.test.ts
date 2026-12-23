@@ -212,6 +212,7 @@ describe("polar adapter", () => {
         const adapter = createPolarAdapter({ client: () => makeClient(created), webhookSecret: SECRET });
 
         const result = await adapter.createCheckout({
+            checkoutToken: "tok_1",
             cancelUrl: "https://x/cancel",
             mode: "subscription",
             priceId: "prod_1",
@@ -231,6 +232,7 @@ describe("polar adapter", () => {
         const adapter = createPolarAdapter({ client: () => makeClient(created), webhookSecret: SECRET });
 
         await adapter.createCheckout({
+            checkoutToken: "tok_1",
             cancelUrl: "https://x/cancel",
             mode: "subscription",
             priceId: "prod_1",
@@ -250,6 +252,7 @@ describe("polar adapter", () => {
 
         await expect(
             adapter.createCheckout({
+                checkoutToken: "tok_1",
                 cancelUrl: "https://x/cancel",
                 mode: "subscription",
                 priceId: "prod_1",
@@ -273,6 +276,7 @@ describe("polar adapter", () => {
 
         await expect(
             adapter.createCheckout({
+                checkoutToken: "tok_1",
                 cancelUrl: "https://x/cancel",
                 mode: "subscription",
                 priceId: "prod_1",
@@ -288,7 +292,14 @@ describe("polar adapter", () => {
 
         const created: Record<string, unknown>[] = [];
         const adapter = createPolarAdapter({ client: () => makeClient(created), webhookSecret: SECRET });
-        const base = { cancelUrl: "https://x/cancel", mode: "subscription" as const, priceId: "prod_1", referenceId: "user_1", successUrl: "https://x/ok" };
+        const base = {
+            cancelUrl: "https://x/cancel",
+            checkoutToken: "tok_1",
+            mode: "subscription" as const,
+            priceId: "prod_1",
+            referenceId: "user_1",
+            successUrl: "https://x/ok",
+        };
 
         await adapter.createCheckout(base);
         await adapter.createCheckout({ ...base, quantity: 1 });
@@ -305,6 +316,7 @@ describe("polar adapter", () => {
 
         const error = await adapter
             .createCheckout({
+                checkoutToken: "tok_1",
                 cancelUrl: "https://x/cancel",
                 mode: "subscription",
                 priceId: "prod_1",
@@ -327,6 +339,7 @@ describe("polar adapter", () => {
         // The facade passes the stored/minted customer id; the adapter must attach it (else Polar mints a
         // second orphan customer at completion, leaving the stored customer with no subscription).
         await adapter.createCheckout({
+            checkoutToken: "tok_1",
             cancelUrl: "https://x/cancel",
             customerId: "pcus_1",
             email: "a@b.test",
@@ -1277,6 +1290,7 @@ describe("polar request timeouts", () => {
         const adapter = createPolarAdapter({ client: () => recordingClient(seen), webhookSecret: SECRET });
 
         await adapter.createCheckout({
+            checkoutToken: "tok_1",
             cancelUrl: "https://x/cancel",
             mode: "subscription",
             priceId: "prod_1",

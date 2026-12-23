@@ -76,7 +76,7 @@ const KEYED_USAGE_PROVIDERS: ReadonlySet<ProviderId> = new Set<ProviderId>(["dod
  */
 const UNKEYED_REFUND_PROVIDERS: ReadonlySet<ProviderId> = new Set<ProviderId>(["dodopayments", "polar"]);
 
-const sha256Hex = async (value: string): Promise<string> =>
+export const sha256Hex = async (value: string): Promise<string> =>
     [...new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(value)))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 
 /**

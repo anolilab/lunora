@@ -210,8 +210,10 @@ export const subscribe = action.input({ productId: v.string() }).action(async ({
 
 <Callout type="info">
     Creem checkout only has a **success URL** (there is no separate cancel URL in Creem's checkout model), so the adapter forwards `successUrl` and drops
-    `cancelUrl`. `cancelUrl` is optional; pass it for cross-provider portability, it is unused here. The framework-controlled `referenceId` is pinned into
-    checkout metadata and can never be overridden by caller-supplied metadata.
+    `cancelUrl`. `cancelUrl` is optional; pass it for cross-provider portability, it is unused here. The framework-controlled `referenceId` and `checkoutToken`
+    are pinned into checkout metadata and can never be overridden by caller-supplied metadata. A product payment link takes `?metadata[referenceId]=…` from the
+    buyer's URL, so a purchase through one carries no recorded token and is stored without an owner (see [Who owns a
+    purchase](/docs/packages/payment#who-owns-a-purchase)).
 </Callout>
 
 ## Subscriptions

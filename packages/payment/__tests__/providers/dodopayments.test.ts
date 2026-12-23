@@ -258,6 +258,7 @@ describe("dodopayments adapter", () => {
         const adapter = createDodoPaymentsAdapter({ client: () => makeClient(calls), webhookSecret: SECRET });
 
         const result = await adapter.createCheckout({
+            checkoutToken: "tok_1",
             cancelUrl: "https://x/cancel",
             customerId: "cus_1",
             metadata: { referenceId: "attacker_wins" },

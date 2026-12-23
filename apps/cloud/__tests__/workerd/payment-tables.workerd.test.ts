@@ -67,10 +67,16 @@ const organization = async (fields: Record<string, unknown> = {}): Promise<Id<"o
     })) as Id<"organizations">;
 };
 
-/** An adapter whose only job is to hand the store the action it is given. */
-const webhookAdapter = (action: () => WebhookAction): PaymentAdapter =>
+/** An adapter whose only jobs are to answer the checkout token it is started with and to hand the store the action it is given. */
+const webhookAdapter = (action: () => WebhookAction, started: string[] = []): PaymentAdapter =>
     ({
-        capabilities: {},
+        capabilities: { referenceSource: "metadata" },
+        createCheckout: async (input: { checkoutToken: string }) => {
+            started.push(input.checkoutToken);
+
+            return { id: "ch_1", provider: "creem", url: "https://creem.test/checkout" };
+        },
+        getOrCreateCustomer: async () => undefined,
         identifier: "creem",
         parseWebhook: async () => action(),
     }) as unknown as PaymentAdapter;
@@ -82,6 +88,21 @@ const deliver = async (action: WebhookAction): Promise<{ body: Record<string, un
     return { body: await response.json(), status: response.status };
 };
 
+/** Start a checkout for `referenceId` through the real store, as billing does, and answer the token it recorded. */
+const startCheckout = async (referenceId: string): Promise<string> => {
+    const started: string[] = [];
+    const payments = paymentsFromContext(context() as never, {
+        adapter: webhookAdapter(() => {
+            return { eventId: "", provider: "creem", type: "unhandled" };
+        }, started),
+        authorize: () => true,
+    });
+
+    await payments.createCheckout({ mode: "subscription", priceId: "price_pro_monthly", referenceId, successUrl: "https://app.test/ok" });
+
+    return started[0] ?? "";
+};
+
 describe("payment tables (workerd, real D1)", () => {
     beforeAll(async () => {
         await runD1GlobalTableMigrations(buildExec(env.DB), schema as unknown as D1CtxDbOptions["schema"]);
@@ -91,9 +112,11 @@ describe("payment tables (workerd, real D1)", () => {
         const organizationId = await organization();
         const subscriptionId = `sub_${crypto.randomUUID()}`;
         const created = `evt_${crypto.randomUUID()}`;
+        const checkoutToken = await startCheckout(organizationId);
 
         await expect(
             deliver({
+                checkoutToken,
                 eventId: created,
                 priceId: "price_pro_monthly",
                 provider: "creem",
@@ -112,6 +135,7 @@ describe("payment tables (workerd, real D1)", () => {
         });
         await expect(
             deliver({
+                checkoutToken,
                 eventId: created,
                 priceId: "price_pro_monthly",
                 provider: "creem",

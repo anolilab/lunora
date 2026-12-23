@@ -16,7 +16,7 @@ import type { models, Polar } from "@polar-sh/sdk/2026-10";
 import { lazyValue } from "../../../../shared/lazy-value";
 import type { PaymentAdapter, WebhookInput } from "../adapter";
 import { LunoraPaymentError } from "../errors";
-import { asRecord, readBoolean, readEpochMs, readNumber, readString, referenceFromMetadata } from "../json";
+import { asRecord, checkoutTokenFromMetadata, readBoolean, readEpochMs, readNumber, readString, referenceFromMetadata } from "../json";
 import { money, moneyFromMinor, zeroMoney } from "../money";
 import requireCustomerEmail from "../require-customer-email";
 import type {
@@ -278,6 +278,7 @@ const mapEvent = (eventId: string, eventType: string, object: Record<string, unk
                 // rejects it as a VALIDATION_ERROR the caller can actually handle.
                 amount: money(readNumber(object, "total_amount") ?? readNumber(object, "amount") ?? 0, currency),
                 customerId: readString(object, "customer_id"),
+                checkoutToken: checkoutTokenFromMetadata(object),
                 referenceId: referenceFromMetadata(object),
                 sessionId: readString(object, "id"),
                 subscriptionId: readString(object, "subscription_id"),
@@ -310,6 +311,7 @@ const mapEvent = (eventId: string, eventType: string, object: Record<string, unk
                 // `amount` is net; the refunded tax is `tax_amount`. Captures are booked tax-inclusive
                 // (`total_amount`), so the refund must be too or a full refund never zeroes the row.
                 amount: money((readNumber(object, "amount") ?? 0) + (readNumber(object, "tax_amount") ?? 0), currency),
+                checkoutToken: checkoutTokenFromMetadata(object),
                 referenceId: referenceFromMetadata(object),
                 // The event object IS the refund, so its `id` is this refund's id — the identity the
                 // sync layer counts it once by, whether `refundPayment` or an earlier event booked it.
@@ -345,6 +347,7 @@ const mapEvent = (eventId: string, eventType: string, object: Record<string, unk
                 // Same reading as `subscriptionFromPolar`: a non-seat subscription carries `seats: null`, so
                 // the stored quantity stands rather than being reset to 1 on every webhook.
                 quantity: readNumber(object, "seats"),
+                checkoutToken: checkoutTokenFromMetadata(object),
                 referenceId: referenceFromMetadata(object),
                 subscriptionId: readString(object, "id"),
                 type,
@@ -374,7 +377,7 @@ export const createPolarAdapter = (options: PolarAdapterOptions): PaymentAdapter
             return subscriptionFromPolar(subscription);
         },
 
-        capabilities: { checkoutExpiry: false, merchantOfRecord: true, portal: true, usageMetering: true },
+        capabilities: { checkoutExpiry: false, merchantOfRecord: true, portal: true, referenceSource: "metadata", usageMetering: true },
 
         capturePayment: (_input: CaptureInput) => notSupported("manual capture"),
 
@@ -391,8 +394,8 @@ export const createPolarAdapter = (options: PolarAdapterOptions): PaymentAdapter
                     customer_email: input.customerId ? undefined : input.email,
                     customer_id: input.customerId,
                     external_customer_id: input.referenceId,
-                    // Pin the framework-controlled `referenceId` LAST so caller metadata can never override it.
-                    metadata: { ...input.metadata, referenceId: input.referenceId },
+                    // Pin the framework-controlled `checkoutToken` and `referenceId` LAST so caller metadata can never override them.
+                    metadata: { ...input.metadata, checkoutToken: input.checkoutToken, referenceId: input.referenceId },
                     products: [input.priceId],
                     // Polar shows a back button to this URL; map the caller's cancel URL onto it.
                     return_url: input.cancelUrl,

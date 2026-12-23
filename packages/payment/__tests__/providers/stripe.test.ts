@@ -1,6 +1,7 @@
 import type { Stripe } from "stripe";
 import { describe, expect, it, vi } from "vitest";
 
+import { recordCheckoutToken } from "../../src/attribution";
 import { LunoraPaymentError } from "../../src/errors";
 import { money } from "../../src/money";
 import type { StripeClientLike } from "../../src/providers/stripe";
@@ -147,6 +148,7 @@ describe("stripe adapter", () => {
         const adapter = createStripeAdapter({ client: () => makeClient(calls), webhookSecret: "whsec" });
 
         const result = await adapter.createCheckout({
+            checkoutToken: "tok_1",
             cancelUrl: "https://x/cancel",
             idempotencyKey: "checkout:stripe:user_1",
             mode: "subscription",
@@ -166,6 +168,7 @@ describe("stripe adapter", () => {
     describe("checkout replay of a finished session", () => {
         const request = {
             cancelUrl: "https://x/cancel",
+            checkoutToken: "tok_1",
             idempotencyKey: "checkout:stripe:user_1",
             mode: "subscription" as const,
             priceId: "price_1",
@@ -306,7 +309,7 @@ describe("stripe adapter", () => {
 
         const calls: RecordedCall[] = [];
         const adapter = createStripeAdapter({ client: () => makeClient(calls), webhookSecret: "whsec" });
-        const request = { mode: "subscription" as const, priceId: "price_1", referenceId: "user_1", successUrl: "https://x/ok" };
+        const request = { checkoutToken: "tok_1", mode: "subscription" as const, priceId: "price_1", referenceId: "user_1", successUrl: "https://x/ok" };
 
         await adapter.createCheckout({ ...request, expiresAt: 1_800_000_000_999 });
         await adapter.createCheckout(request);
@@ -324,6 +327,7 @@ describe("stripe adapter", () => {
         const adapter = createStripeAdapter({ client: () => makeClient(calls), webhookSecret: "whsec" });
 
         await adapter.createCheckout({
+            checkoutToken: "tok_1",
             cancelUrl: "https://x/cancel",
             metadata: { referenceId: "victim" },
             mode: "subscription",
@@ -345,6 +349,7 @@ describe("stripe adapter", () => {
         const adapter = createStripeAdapter({ client: () => makeClient(calls), webhookSecret: "whsec" });
 
         await adapter.createCheckout({
+            checkoutToken: "tok_1",
             cancelUrl: "https://x/cancel",
             metadata: { order: "o_1", referenceId: "victim" },
             mode: "payment",
@@ -356,9 +361,10 @@ describe("stripe adapter", () => {
         const parameters = calls.find((call) => call.name === "checkout")?.args[0] as { payment_intent_data?: { metadata?: Record<string, string> } };
 
         // `payment_intent.succeeded` can beat `checkout.session.completed`, and it reads the intent alone.
-        expect(parameters.payment_intent_data?.metadata).toEqual({ order: "o_1", referenceId: "user_1" });
+        expect(parameters.payment_intent_data?.metadata).toEqual({ checkoutToken: "tok_1", order: "o_1", referenceId: "user_1" });
 
         await adapter.createCheckout({
+            checkoutToken: "tok_1",
             cancelUrl: "https://x/cancel",
             mode: "subscription",
             priceId: "price_1",
@@ -1397,5 +1403,114 @@ describe("stripe adapter", () => {
 
         // An unrecognized status must map to non-entitling `past_due`, never `active`.
         expect(subscription.state).toBe("past_due");
+    });
+
+    describe("owner of a checkout Lunora did not create", () => {
+        const parse = async (id: string, type: string, object: Record<string, unknown>, created = 100) => {
+            const adapter = createStripeAdapter({ client: () => makeClient([]), webhookSecret: "whsec" });
+
+            return adapter.parseWebhook({ headers: webhookHeaders, payload: JSON.stringify({ created, data: { object }, id, type }) });
+        };
+
+        const deliver = async (
+            store: MemoryPaymentStore,
+            id: string,
+            type: string,
+            object: Record<string, unknown>,
+            created: number,
+            singleSubscriptionPerReference = false,
+        ) => applyWebhookAction(store, await parse(id, type, object, created), undefined, singleSubscriptionPerReference);
+
+        const subscriptionObject = (id: string, metadata: Record<string, string>): Record<string, unknown> => {
+            return { id, items: { data: [{ price: { id: "price_1" } }] }, metadata, status: "active" };
+        };
+
+        // A Payment Link or pricing table takes `client_reference_id` from the buyer's URL and pins no
+        // `referenceId` metadata on the session or the subscription it creates.
+        const linkSession = (subscription: string): Record<string, unknown> => {
+            return { client_reference_id: "victim", id: "cs_link", metadata: {}, mode: "subscription", payment_status: "paid", subscription };
+        };
+
+        it("never reads a buyer-set client_reference_id as the owner", async () => {
+            expect.assertions(2);
+
+            const action = await parse("evt_link", "checkout.session.completed", linkSession("sub_link"));
+
+            expect(action.subscriptionId).toBe("sub_link");
+            expect(action.referenceId).toBeUndefined();
+        });
+
+        it("reads the pinned metadata.referenceId over a differing client_reference_id", async () => {
+            expect.assertions(1);
+
+            const action = await parse("evt_own", "checkout.session.completed", { ...linkSession("sub_own"), metadata: { referenceId: "user_1" } });
+
+            expect(action.referenceId).toBe("user_1");
+        });
+
+        it("leaves a Payment Link subscription ownerless instead of adopting the buyer-set reference", async () => {
+            expect.assertions(2);
+
+            const store = new MemoryPaymentStore();
+
+            await deliver(store, "evt_sub", "customer.subscription.created", subscriptionObject("sub_link", {}), 100);
+            await deliver(store, "evt_cs", "checkout.session.completed", linkSession("sub_link"), 101);
+
+            await expect(store.listSubscriptionsByReference("victim")).resolves.toHaveLength(0);
+            await expect(store.getSubscription("stripe", "sub_link")).resolves.toMatchObject({ referenceId: "" });
+        });
+
+        it("does not adopt a reference whose token Lunora recorded for another reference", async () => {
+            expect.assertions(1);
+
+            const store = new MemoryPaymentStore();
+            // The buyer's own Lunora checkout gives them a valid token, for their own reference.
+            const checkoutToken = await recordCheckoutToken(store, "stripe", "checkout:cs_buyer", "buyer");
+
+            await deliver(store, "evt_sub", "customer.subscription.created", subscriptionObject("sub_link", { checkoutToken, referenceId: "victim" }), 100);
+
+            await expect(store.listSubscriptionsByReference("victim")).resolves.toHaveLength(0);
+        });
+
+        it("adopts an ownerless subscription into the reference its Lunora checkout pinned (control)", async () => {
+            expect.assertions(1);
+
+            const store = new MemoryPaymentStore();
+
+            const checkoutToken = await recordCheckoutToken(store, "stripe", "checkout:cs_own", "user_1");
+
+            await deliver(store, "evt_sub", "customer.subscription.created", subscriptionObject("sub_own", {}), 100);
+            await deliver(
+                store,
+                "evt_cs",
+                "checkout.session.completed",
+                { ...linkSession("sub_own"), metadata: { checkoutToken, referenceId: "user_1" } },
+                101,
+            );
+
+            await expect(store.listSubscriptionsByReference("user_1")).resolves.toMatchObject([{ id: "sub_own" }]);
+        });
+
+        it("still grants the owner's own subscription under the single-subscription policy after a Payment Link purchase", async () => {
+            expect.assertions(2);
+
+            const store = new MemoryPaymentStore();
+
+            await deliver(store, "evt_sub", "customer.subscription.created", subscriptionObject("sub_link", {}), 100, true);
+            await deliver(store, "evt_cs", "checkout.session.completed", linkSession("sub_link"), 101, true);
+
+            const checkoutToken = await recordCheckoutToken(store, "stripe", "checkout:cs_own", "victim");
+            const result = await deliver(
+                store,
+                "evt_own",
+                "customer.subscription.created",
+                subscriptionObject("sub_own", { checkoutToken, referenceId: "victim" }),
+                200,
+                true,
+            );
+
+            expect(result.reason).toBe("ok");
+            await expect(store.listSubscriptionsByReference("victim")).resolves.toMatchObject([{ id: "sub_own", state: "active" }]);
+        });
     });
 });

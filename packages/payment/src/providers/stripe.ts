@@ -17,7 +17,7 @@ import { lazyValue } from "../../../../shared/lazy-value";
 import type { PaymentAdapter, WebhookInput } from "../adapter";
 import { LunoraPaymentError } from "../errors";
 import { idempotencyKey } from "../idempotency";
-import { asRecord, readBoolean, readNumber, readString, secondsToMs } from "../json";
+import { asRecord, checkoutTokenFromMetadata, readBoolean, readNumber, readString, referenceFromMetadata, secondsToMs } from "../json";
 import { compareMoney, moneyFromMinor, zeroMoney } from "../money";
 import type {
     CaptureInput,
@@ -89,9 +89,6 @@ const SUBSCRIPTION_STATE_BY_STRIPE_STATUS: Record<string, SubscriptionState> = {
     trialing: "trialing",
     unpaid: "past_due",
 };
-
-const readReferenceId = (object: Record<string, unknown>): string | undefined =>
-    readString(asRecord(object.metadata), "referenceId") ?? readString(object, "client_reference_id");
 
 const subscriptionItems = (object: Record<string, unknown>): ReadonlyArray<unknown> => {
     const items = asRecord(object.items);
@@ -168,7 +165,7 @@ const intentToSession = (input: unknown): PaymentSession => {
         createdAt: now,
         id: readString(intent, "id") ?? "",
         provider: "stripe",
-        referenceId: readReferenceId(intent) ?? "",
+        referenceId: referenceFromMetadata(intent) ?? "",
         refundedAmount: zeroMoney(currency),
         state,
         updatedAt: now,
@@ -195,7 +192,7 @@ const subscriptionFromStripe = (input: unknown): Subscription => {
         priceIds: completePriceIds(subscription),
         provider: "stripe",
         quantity: firstQuantity(subscription) ?? 1,
-        referenceId: readReferenceId(subscription) ?? "",
+        referenceId: referenceFromMetadata(subscription) ?? "",
         // Fail closed: an unrecognized Stripe status is treated as non-entitling `past_due`.
         state: SUBSCRIPTION_STATE_BY_STRIPE_STATUS[readString(subscription, "status") ?? ""] ?? "past_due",
         updatedAt: now,
@@ -235,7 +232,8 @@ const checkoutSessionAction = ({ base, currency, object }: StripeEvent): Webhook
         return {
             ...base,
             customerId: readString(object, "customer"),
-            referenceId: readReferenceId(object),
+            checkoutToken: checkoutTokenFromMetadata(object),
+            referenceId: referenceFromMetadata(object),
             subscriptionId: readString(object, "subscription"),
             type: paid ? "subscription.active" : "subscription.updated",
         };
@@ -269,7 +267,8 @@ const checkoutSessionAction = ({ base, currency, object }: StripeEvent): Webhook
         ...base,
         amount: amountTotal === undefined ? undefined : moneyFromMinor(amountTotal, currency),
         customerId: readString(object, "customer"),
-        referenceId: readReferenceId(object),
+        checkoutToken: checkoutTokenFromMetadata(object),
+        referenceId: referenceFromMetadata(object),
         sessionId: paymentIntentId ?? readString(object, "id"),
         // An unsettled session is `authorized`, the same state a `processing` PaymentIntent maps to —
         // so `reconcile` agrees with the webhook — and the FSM keeps both exits open from there
@@ -301,7 +300,8 @@ const disputeClosedAction = ({ base, currency, object }: StripeEvent): WebhookAc
         // It is this event's own delta, not a cumulative total, so the default `"delta"` kind applies
         // — as with the `charge.refunded` total it may follow.
         amount: moneyFromMinor(readNumber(object, "amount") ?? 0, currency),
-        referenceId: readReferenceId(object),
+        checkoutToken: checkoutTokenFromMetadata(object),
+        referenceId: referenceFromMetadata(object),
         // The dispute id names the reversal on the row as a refund id names a refund; it never equals
         // one, so the reversal is never mistaken for a refund already booked — see `sync.ts`.
         refundId: readString(object, "id"),
@@ -331,7 +331,8 @@ const mapEvent = (eventId: string, eventType: string, object: Record<string, unk
                 ...base,
                 amount: moneyFromMinor(readNumber(object, "amount_refunded") ?? 0, currency),
                 amountKind: "absolute",
-                referenceId: readReferenceId(object),
+                checkoutToken: checkoutTokenFromMetadata(object),
+                referenceId: referenceFromMetadata(object),
                 sessionId: readString(object, "payment_intent") ?? readString(object, "id"),
                 type: "payment.refunded",
             };
@@ -346,7 +347,8 @@ const mapEvent = (eventId: string, eventType: string, object: Record<string, unk
                 return {
                     ...base,
                     customerId: readString(object, "customer"),
-                    referenceId: readReferenceId(object),
+                    checkoutToken: checkoutTokenFromMetadata(object),
+                    referenceId: referenceFromMetadata(object),
                     subscriptionId: readString(object, "subscription"),
                     type: "subscription.past_due",
                 };
@@ -354,7 +356,8 @@ const mapEvent = (eventId: string, eventType: string, object: Record<string, unk
 
             return {
                 ...base,
-                referenceId: readReferenceId(object),
+                checkoutToken: checkoutTokenFromMetadata(object),
+                referenceId: referenceFromMetadata(object),
                 sessionId: readString(object, "payment_intent") ?? readString(object, "id"),
                 type: "payment.failed",
             };
@@ -385,7 +388,8 @@ const mapEvent = (eventId: string, eventType: string, object: Record<string, unk
                 // reconcile sweep, which can fetch the rest.
                 priceIds: completePriceIds(object),
                 quantity: firstQuantity(object),
-                referenceId: readReferenceId(object),
+                checkoutToken: checkoutTokenFromMetadata(object),
+                referenceId: referenceFromMetadata(object),
                 subscriptionId: readString(object, "id"),
                 // Fail closed BEFORE `stateToEventType`: an unmapped status reaching it as `undefined`
                 // degrades to `subscription.updated`, a metadata patch that PRESERVES an existing
@@ -395,21 +399,34 @@ const mapEvent = (eventId: string, eventType: string, object: Record<string, unk
         }
 
         case "customer.subscription.deleted": {
-            return { ...base, referenceId: readReferenceId(object), subscriptionId: readString(object, "id"), type: "subscription.canceled" };
+            return {
+                ...base,
+                checkoutToken: checkoutTokenFromMetadata(object),
+                referenceId: referenceFromMetadata(object),
+                subscriptionId: readString(object, "id"),
+                type: "subscription.canceled",
+            };
         }
 
         case "payment_intent.amount_capturable_updated": {
             return {
                 ...base,
                 amount: moneyFromMinor(readNumber(object, "amount") ?? 0, currency),
-                referenceId: readReferenceId(object),
+                checkoutToken: checkoutTokenFromMetadata(object),
+                referenceId: referenceFromMetadata(object),
                 sessionId: readString(object, "id"),
                 type: "payment.authorized",
             };
         }
 
         case "payment_intent.payment_failed": {
-            return { ...base, referenceId: readReferenceId(object), sessionId: readString(object, "id"), type: "payment.failed" };
+            return {
+                ...base,
+                checkoutToken: checkoutTokenFromMetadata(object),
+                referenceId: referenceFromMetadata(object),
+                sessionId: readString(object, "id"),
+                type: "payment.failed",
+            };
         }
 
         case "payment_intent.succeeded": {
@@ -417,7 +434,8 @@ const mapEvent = (eventId: string, eventType: string, object: Record<string, unk
                 ...base,
                 amount: moneyFromMinor(readNumber(object, "amount_received") ?? readNumber(object, "amount") ?? 0, currency),
                 customerId: readString(object, "customer"),
-                referenceId: readReferenceId(object),
+                checkoutToken: checkoutTokenFromMetadata(object),
+                referenceId: referenceFromMetadata(object),
                 sessionId: readString(object, "id"),
                 type: "payment.captured",
             };
@@ -465,7 +483,7 @@ export const createStripeAdapter = (options: StripeAdapterOptions): PaymentAdapt
             return subscriptionFromStripe(subscription);
         },
 
-        capabilities: { checkoutExpiry: true, merchantOfRecord: false, portal: true, usageMetering: true },
+        capabilities: { checkoutExpiry: true, merchantOfRecord: false, portal: true, referenceSource: "metadata", usageMetering: true },
 
         capturePayment: async (input: CaptureInput) => {
             const client = await loadClient();
@@ -484,17 +502,23 @@ export const createStripeAdapter = (options: StripeAdapterOptions): PaymentAdapt
 
             const params: Stripe.Checkout.SessionCreateParams = {
                 cancel_url: input.cancelUrl,
+                // Sent for dashboard correlation only and never read back as the owner: on a Payment Link or
+                // pricing table the buyer sets `client_reference_id` from the URL.
                 client_reference_id: input.referenceId,
                 customer: input.customerId,
                 expires_at: input.expiresAt === undefined ? undefined : Math.floor(input.expiresAt / 1000),
                 line_items: [{ price: input.priceId, quantity: input.quantity ?? 1 }],
-                // Pin the framework-controlled `referenceId` LAST so caller metadata can never override it.
-                metadata: { ...input.metadata, referenceId: input.referenceId },
+                // Pin the framework-controlled `checkoutToken` and `referenceId` LAST so caller metadata can never override them.
+                metadata: { ...input.metadata, checkoutToken: input.checkoutToken, referenceId: input.referenceId },
                 mode: input.mode,
                 // The PaymentIntent needs the reference too: `payment_intent.succeeded` can land
                 // before `checkout.session.completed` and is mapped from the intent alone.
-                payment_intent_data: input.mode === "payment" ? { metadata: { ...input.metadata, referenceId: input.referenceId } } : undefined,
-                subscription_data: input.mode === "subscription" ? { metadata: { referenceId: input.referenceId } } : undefined,
+                payment_intent_data:
+                    input.mode === "payment"
+                        ? { metadata: { ...input.metadata, checkoutToken: input.checkoutToken, referenceId: input.referenceId } }
+                        : undefined,
+                subscription_data:
+                    input.mode === "subscription" ? { metadata: { checkoutToken: input.checkoutToken, referenceId: input.referenceId } } : undefined,
                 success_url: input.successUrl,
             };
 

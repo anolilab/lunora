@@ -6,6 +6,7 @@
  * whose target row does not exist yet (an update before its create, a refund before its capture):
  * that reports `"orphaned"`, which the HTTP layer answers with a 500 for ONE bounded redelivery.
  */
+import { attributedAction } from "./attribution";
 import { LunoraPaymentError } from "./errors";
 import { heldRefundIdOf, localRefundKey, pendingRefundHeldKey, pendingRefundKey, refundNeedsPendingGuard } from "./idempotency";
 import { compareMoney, zeroMoney } from "./money";
@@ -18,7 +19,17 @@ import { nextPaymentState, nextSubscriptionState } from "./state-machine";
 import type { PaymentStore, RevisionGuard } from "./store";
 import { ownerOf } from "./store";
 import { ENTITLING_STATES, storeSubscription, swapPrimaryPrice } from "./subscription-policy";
-import type { ApplyResult, Money, PaymentSession, PaymentState, Subscription, SubscriptionState, WebhookAction, WebhookActionType } from "./types";
+import type {
+    ApplyResult,
+    Money,
+    PaymentSession,
+    PaymentState,
+    ProviderCapabilities,
+    Subscription,
+    SubscriptionState,
+    WebhookAction,
+    WebhookActionType,
+} from "./types";
 
 const PAYMENT_ACTION_BY_TYPE: Partial<Record<WebhookActionType, PaymentAction>> = {
     "payment.authorized": "authorize",
@@ -658,6 +669,7 @@ const applyWebhookAction = async (
     action: WebhookAction,
     observer?: PaymentObserver,
     singleSubscriptionPerReference = false,
+    referenceSource: ProviderCapabilities["referenceSource"] = "metadata",
 ): Promise<ApplyResult> => {
     if (action.type === "unhandled") {
         return { applied: false, reason: "unhandled" };
@@ -682,9 +694,12 @@ const applyWebhookAction = async (
     }
 
     let result: ApplyResult;
+    // Every path below may adopt `referenceId` into an ownerless row, and the alerts name it, so it is checked once, here.
+    let attributed: WebhookAction;
 
     try {
-        result = await applyClaimedAction(store, action, observer, singleSubscriptionPerReference);
+        attributed = await attributedAction(store, action, referenceSource);
+        result = await applyClaimedAction(store, attributed, observer, singleSubscriptionPerReference);
     } catch (error) {
         // The claim is taken before apply; a genuine store-write failure would otherwise leave the
         // event marked-processed so the provider's retry dedupes to a lost effect. Release the claim
@@ -726,11 +741,11 @@ const applyWebhookAction = async (
 
     // Alertable signals — emitted on the provider's report regardless of the FSM outcome.
     if (action.type === "payment.failed") {
-        notifyObserver(observer, { provider: action.provider, referenceId: action.referenceId, sessionId: action.sessionId, type: "payment.failed" });
+        notifyObserver(observer, { provider: action.provider, referenceId: attributed.referenceId, sessionId: action.sessionId, type: "payment.failed" });
     } else if (action.type === "subscription.past_due") {
         notifyObserver(observer, {
             provider: action.provider,
-            referenceId: action.referenceId,
+            referenceId: attributed.referenceId,
             subscriptionId: action.subscriptionId,
             type: "subscription.past_due",
         });

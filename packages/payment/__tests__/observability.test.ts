@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { PaymentAdapter } from "../src/adapter";
+import { recordCheckoutToken } from "../src/attribution";
 import { money } from "../src/money";
 import type { PaymentEvent } from "../src/observability";
 import { reconcile } from "../src/reconcile";
@@ -15,7 +16,8 @@ describe("observability hook", () => {
         const events: PaymentEvent[] = [];
         const store = new MemoryPaymentStore();
 
-        const action: WebhookAction = { eventId: "evt_1", provider: "stripe", referenceId: "user_1", sessionId: "pi_1", type: "payment.failed" };
+        const checkoutToken = await recordCheckoutToken(store, "stripe", "checkout:pi_1", "user_1");
+        const action: WebhookAction = { checkoutToken, eventId: "evt_1", provider: "stripe", referenceId: "user_1", sessionId: "pi_1", type: "payment.failed" };
 
         await applyWebhookAction(store, action, (event) => events.push(event));
 

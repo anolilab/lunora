@@ -47,6 +47,9 @@ export const readAnyNumber = (object: Record<string, unknown>, ...keys: Readonly
 /** Read the framework-controlled `referenceId` string an adapter pins into an object's nested `metadata` on checkout. */
 export const referenceFromMetadata = (object: Record<string, unknown>): string | undefined => readString(asRecord(object.metadata), "referenceId");
 
+/** Read the `checkoutToken` an adapter pins beside `referenceId` (see `CheckoutInput.checkoutToken`). */
+export const checkoutTokenFromMetadata = (object: Record<string, unknown>): string | undefined => readString(asRecord(object.metadata), "checkoutToken");
+
 /**
  * Epoch milliseconds from the first of `keys` holding a usable time: a `Date` (SDK responses parsed
  * by zod), an epoch-ms number, or a `Date`-parseable string (ISO-8601 in raw webhook bodies). Reading

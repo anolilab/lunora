@@ -670,18 +670,19 @@ describe("reconcile", () => {
         expect(repaired?.referenceId).toBe("user_1");
     });
 
-    it("adopts the provider's referenceId when the store has none", async () => {
-        expect.assertions(1);
+    it("never names an owner from the provider's snapshot, not even for a blank row", async () => {
+        expect.assertions(2);
 
-        // The guard preserves a reference the framework pinned — it must not strand a row that has
-        // never had one (a subscription first seen by this sweep, or created before the integration).
+        // The snapshot's metadata may be one a buyer wrote on a hosted link: only a webhook carrying the
+        // checkout's token can name an owner.
         const store = new MemoryPaymentStore();
 
         await store.upsertSubscription({ ...subscription("past_due"), referenceId: "" });
 
         await reconcile({ singleSubscriptionPerReference: false, adapter: truthAdapter(), store, subscriptionIds: ["sub_1"] });
 
-        await expect(store.getSubscription("stripe", "sub_1").then((row) => row?.referenceId)).resolves.toBe("user_1");
+        await expect(store.getSubscription("stripe", "sub_1")).resolves.toMatchObject({ referenceId: "", state: "active" });
+        await expect(store.listSubscriptionsByReference("user_1")).resolves.toHaveLength(0);
     });
 
     it("skips the usage sweep for a provider whose forward carries no idempotency key", async () => {

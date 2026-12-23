@@ -99,6 +99,7 @@ describe("creem adapter", () => {
         const adapter = createCreemAdapter({ client: () => makeClient(calls), webhookSecret: SECRET });
 
         const result = await adapter.createCheckout({
+            checkoutToken: "tok_1",
             cancelUrl: "https://x/cancel",
             customerId: "cust_1",
             metadata: { referenceId: "attacker_wins" },
@@ -124,7 +125,14 @@ describe("creem adapter", () => {
         const calls: RecordedCall[] = [];
         const adapter = createCreemAdapter({ client: () => makeClient(calls), webhookSecret: SECRET });
 
-        await adapter.createCheckout({ email: "a@b.test", mode: "subscription", priceId: "prod_team", referenceId: "org_1", successUrl: "https://x/ok" });
+        await adapter.createCheckout({
+            checkoutToken: "tok_1",
+            email: "a@b.test",
+            mode: "subscription",
+            priceId: "prod_team",
+            referenceId: "org_1",
+            successUrl: "https://x/ok",
+        });
 
         // Prefilling would let Creem attach org_1's purchase to the customer (and portal) of the
         // reference that already owns this email.

@@ -18,6 +18,7 @@ import { createShardCtxDb, runShardMigrations } from "@lunora/shard-engine";
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
+import { recordCheckoutToken } from "../../src/attribution";
 import { lunoraDatabaseToPaymentDatabase } from "../../src/context";
 import { createDatabasePaymentStore } from "../../src/database-store";
 import { money } from "../../src/money";
@@ -371,8 +372,12 @@ describe("database payment store on workerd", () => {
             });
             await expect(store.getSubscription("stripe", "sub_1")).resolves.toMatchObject({ lastEventAt: 2000, referenceId: "" });
 
+            // The checkout's token, recorded and read back through the Durable Object's SQLite.
+            const checkoutToken = await recordCheckoutToken(store, "stripe", "checkout:cs_1", "org_1");
+
             await applyWebhookAction(store, {
                 amount: money(1000, "USD"),
+                checkoutToken,
                 eventId: "e2",
                 provider: "stripe",
                 referenceId: "org_1",

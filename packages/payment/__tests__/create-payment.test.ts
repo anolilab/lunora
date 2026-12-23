@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { PaymentAdapter } from "../src/adapter";
+import { recordCheckoutToken } from "../src/attribution";
 import type { CreatePaymentOptions, WebhookOutcome } from "../src/create-payment";
 import { createPayment, webhookResponse } from "../src/create-payment";
 import { LunoraPaymentError } from "../src/errors";
@@ -58,7 +59,7 @@ const fakeAdapter = (overrides: Partial<PaymentAdapter> = {}): PaymentAdapter =>
         cancelSubscription: async (id) => {
             return { ...subscription("user_1", "canceled"), id };
         },
-        capabilities: { checkoutExpiry: true, merchantOfRecord: false, portal: true, usageMetering: true },
+        capabilities: { checkoutExpiry: true, merchantOfRecord: false, portal: true, referenceSource: "metadata", usageMetering: true },
         capturePayment: async () => {
             throw new Error("not used");
         },
@@ -193,7 +194,10 @@ describe("createPayment", () => {
         expect.assertions(2);
 
         const createCheckout = vi.fn<PaymentAdapter["createCheckout"]>();
-        const adapter = fakeAdapter({ capabilities: { checkoutExpiry: false, merchantOfRecord: true, portal: true, usageMetering: false }, createCheckout });
+        const adapter = fakeAdapter({
+            capabilities: { checkoutExpiry: false, merchantOfRecord: true, portal: true, referenceSource: "metadata", usageMetering: false },
+            createCheckout,
+        });
         const payment = createPayment({ adapter, authorize: () => true, store: new MemoryPaymentStore() });
 
         await expect(
@@ -554,7 +558,7 @@ describe("createPayment", () => {
         await expect(store.getSubscription("stripe", "sub_1")).resolves.toMatchObject({ state: "active" });
     });
 
-    it("does not adopt an owner the cancel response names into a blank row another live subscription holds", async () => {
+    it("never adopts an owner the cancel response names into a blank row", async () => {
         expect.assertions(3);
 
         const store = new MemoryPaymentStore();
@@ -579,10 +583,10 @@ describe("createPayment", () => {
 
         await payment.cancelSubscription("sub_blank");
 
-        // Recorded under the owner the provider named, as paused: it grants nothing, and the customer can still cancel it.
-        await expect(store.getSubscription("stripe", "sub_blank")).resolves.toMatchObject({ referenceId: "user_1", state: "paused" });
-        await expect(store.listSubscriptionsByReference("user_1")).resolves.toHaveLength(2);
-        expect(observer).toHaveBeenCalledWith({ provider: "stripe", subscriptionId: "sub_blank", type: "subscription.duplicate" });
+        // The response's metadata may be one a buyer wrote on a hosted link, so the row stays ownerless and grants nothing.
+        await expect(store.getSubscription("stripe", "sub_blank")).resolves.toMatchObject({ referenceId: "" });
+        await expect(store.listSubscriptionsByReference("user_1")).resolves.toHaveLength(1);
+        expect(observer).not.toHaveBeenCalledWith({ provider: "stripe", subscriptionId: "sub_blank", type: "subscription.duplicate" });
     });
 
     it("lets the customer cancel a subscription the policy refused, because the refusal is recorded", async () => {
@@ -591,9 +595,20 @@ describe("createPayment", () => {
         const store = new MemoryPaymentStore();
 
         await store.upsertSubscription({ ...subscription("user_1", "active"), id: "sub_live" });
+
+        const checkoutToken = await recordCheckoutToken(store, "stripe", "checkout:sub_2", "user_1");
+
         await applyWebhookAction(
             store,
-            { eventId: "e1", priceId: "prod_team", provider: "stripe", referenceId: "user_1", subscriptionId: "sub_2", type: "subscription.active" },
+            {
+                checkoutToken,
+                eventId: "e1",
+                priceId: "prod_team",
+                provider: "stripe",
+                referenceId: "user_1",
+                subscriptionId: "sub_2",
+                type: "subscription.active",
+            },
             undefined,
             true,
         );
@@ -3293,7 +3308,7 @@ describe("createPayment — attach / check / track", () => {
         const reported: number[] = [];
         const payment = createPayment({
             adapter: fakeAdapter({
-                capabilities: { checkoutExpiry: false, merchantOfRecord: true, portal: true, usageMetering: false },
+                capabilities: { checkoutExpiry: false, merchantOfRecord: true, portal: true, referenceSource: "metadata", usageMetering: false },
                 reportUsage: async (input) => {
                     reported.push(input.quantity);
                 },
@@ -4617,7 +4632,7 @@ describe("createPayment — provider info", () => {
         const payment = createPayment({ adapter: fakeAdapter(), authorize: () => true, store: new MemoryPaymentStore() });
 
         expect(payment.provider).toStrictEqual({
-            capabilities: { checkoutExpiry: true, merchantOfRecord: false, portal: true, usageMetering: true },
+            capabilities: { checkoutExpiry: true, merchantOfRecord: false, portal: true, referenceSource: "metadata", usageMetering: true },
             identifier: "stripe",
         });
     });
@@ -4637,7 +4652,14 @@ describe("createPayment — provider info", () => {
     it("copies only the declared capability fields, so an operation on the adapter's capabilities is not reachable", () => {
         expect.assertions(2);
 
-        const capabilities = { checkoutExpiry: true, merchantOfRecord: false, portal: true, refundAll: () => "refunded", usageMetering: true };
+        const capabilities = {
+            checkoutExpiry: true,
+            merchantOfRecord: false,
+            portal: true,
+            referenceSource: "metadata",
+            refundAll: () => "refunded",
+            usageMetering: true,
+        } as const;
         const payment = createPayment({
             adapter: fakeAdapter({ capabilities }),
             authorize: () => true,
@@ -4645,7 +4667,9 @@ describe("createPayment — provider info", () => {
         });
 
         expect("refundAll" in payment.provider.capabilities).toBe(false);
-        expect(new Set(Object.keys(payment.provider.capabilities))).toStrictEqual(new Set(["checkoutExpiry", "merchantOfRecord", "portal", "usageMetering"]));
+        expect(new Set(Object.keys(payment.provider.capabilities))).toStrictEqual(
+            new Set(["checkoutExpiry", "merchantOfRecord", "portal", "referenceSource", "usageMetering"]),
+        );
     });
 
     it("is frozen, and changing it does not change what the facade does", async () => {

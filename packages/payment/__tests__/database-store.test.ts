@@ -3,6 +3,7 @@ import { createHmac } from "node:crypto";
 import { v } from "@lunora/values";
 import { describe, expect, it } from "vitest";
 
+import { recordCheckoutToken } from "../src/attribution";
 import { createPayment } from "../src/create-payment";
 import type { PaymentDatabase, PaymentRow } from "../src/database-store";
 import { createDatabasePaymentStore, PAYMENT_TABLES } from "../src/database-store";
@@ -1087,10 +1088,17 @@ describe("createDatabasePaymentStore", () => {
             authorize: () => true,
             store,
         });
+        // The token `createCheckout` records, read back through the database store as the webhook's check does.
+        const checkoutToken = await recordCheckoutToken(store, "creem", "checkout:ch_1", "org_1");
         const body = JSON.stringify({
             eventType: "checkout.completed",
             id: "evt_checkout_1",
-            object: { customer: "cust_1", id: "ch_1", metadata: { referenceId: "org_1" }, order: { amount: 4900, currency: "EUR", status: "paid" } },
+            object: {
+                customer: "cust_1",
+                id: "ch_1",
+                metadata: { checkoutToken, referenceId: "org_1" },
+                order: { amount: 4900, currency: "EUR", status: "paid" },
+            },
         });
         const signature = createHmac("sha256", Buffer.from(secret)).update(body).digest("hex");
 

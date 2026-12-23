@@ -1,13 +1,26 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { recordCheckoutToken } from "../src/attribution";
 import { hasActivePrice } from "../src/entitlements";
 import { LunoraPaymentError } from "../src/errors";
 import { money } from "../src/money";
 import type { PaymentObserver } from "../src/observability";
 import type { PaymentStore, RevisionGuard } from "../src/store";
 import { MemoryPaymentStore } from "../src/store";
-import applyWebhookAction from "../src/sync";
+import applySync from "../src/sync";
 import type { PaymentSession, ProviderId, WebhookAction } from "../src/types";
+
+/**
+ * Every reference in these cases stands for one a Lunora checkout pinned, so the action carries the
+ * token `createCheckout` would have recorded for it. Which references sync trusts is covered in
+ * `attribution.test.ts`.
+ */
+const applyWebhookAction: typeof applySync = async (store, action, ...rest) => {
+    const { eventId, provider, referenceId } = action;
+    const checkoutToken = referenceId?.trim() ? await recordCheckoutToken(store, provider, `checkout:${eventId}`, referenceId) : undefined;
+
+    return applySync(store, checkoutToken === undefined ? action : { ...action, checkoutToken }, ...rest);
+};
 
 const captureEvent = (eventId: string): WebhookAction => {
     return {
@@ -19,6 +32,61 @@ const captureEvent = (eventId: string): WebhookAction => {
         type: "payment.captured",
     };
 };
+
+describe("applyWebhookAction: which references it trusts", () => {
+    it("leaves a row ownerless when its reference carries no token Lunora recorded for it", async () => {
+        expect.assertions(1);
+
+        const store = new MemoryPaymentStore();
+
+        await applySync(store, {
+            checkoutToken: "unrecorded",
+            eventId: "e1",
+            priceId: "prod_team",
+            provider: "creem",
+            referenceId: "org_1",
+            subscriptionId: "sub_1",
+            type: "subscription.active",
+        });
+
+        await expect(store.getSubscription("creem", "sub_1")).resolves.toMatchObject({ referenceId: "" });
+    });
+
+    it("keeps the owner a renewal payment names when the store holds its subscription for that owner, and no other", async () => {
+        expect.assertions(2);
+
+        const store = new MemoryPaymentStore();
+
+        // Owned through its checkout; the renewal's token is gone (started before tokens, or its marker pruned).
+        await applyWebhookAction(store, {
+            eventId: "e1",
+            priceId: "prod_team",
+            provider: "polar",
+            referenceId: "org_1",
+            subscriptionId: "sub_1",
+            type: "subscription.active",
+        });
+
+        const renewal = { ...captureEvent("e2"), provider: "polar", subscriptionId: "sub_1" } as const;
+
+        await applySync(store, { ...renewal, referenceId: "org_1", sessionId: "ord_2" });
+        await applySync(store, { ...renewal, eventId: "e3", referenceId: "org_2", sessionId: "ord_3" });
+
+        await expect(store.getPaymentSession("polar", "ord_2")).resolves.toMatchObject({ referenceId: "org_1" });
+        await expect(store.getPaymentSession("polar", "ord_3")).resolves.toMatchObject({ referenceId: "" });
+    });
+
+    it("names no unrecorded reference in a payment.failed alert", async () => {
+        expect.assertions(1);
+
+        const store = new MemoryPaymentStore();
+        const observer = vi.fn<PaymentObserver>();
+
+        await applySync(store, { eventId: "e1", provider: "dodopayments", referenceId: "org_victim", sessionId: "pay_1", type: "payment.failed" }, observer);
+
+        expect(observer).toHaveBeenCalledWith({ provider: "dodopayments", referenceId: undefined, sessionId: "pay_1", type: "payment.failed" });
+    });
+});
 
 describe("applyWebhookAction", () => {
     it("lets the checkout adopt a subscription that arrived without reference metadata, never an owned one", async () => {

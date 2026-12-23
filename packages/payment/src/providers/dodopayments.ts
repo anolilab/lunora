@@ -19,7 +19,7 @@ import { lazyValue } from "../../../../shared/lazy-value";
 import type { PaymentAdapter, WebhookInput } from "../adapter";
 import { LunoraPaymentError } from "../errors";
 import { idempotencyKey } from "../idempotency";
-import { asRecord, readBoolean, readEpochMs, readNumber, readString, referenceFromMetadata } from "../json";
+import { asRecord, checkoutTokenFromMetadata, readBoolean, readEpochMs, readNumber, readString, referenceFromMetadata } from "../json";
 import { money, moneyFromMinor, zeroMoney } from "../money";
 import requireCustomerEmail from "../require-customer-email";
 import type {
@@ -267,6 +267,7 @@ const mapEvent = (eventId: string, eventType: string, object: Record<string, unk
             return {
                 ...base,
                 amount: minorUnits === undefined ? undefined : money(minorUnits, currency),
+                checkoutToken: checkoutTokenFromMetadata(object),
                 referenceId: referenceFromMetadata(object),
                 // Per-refund identity the sync layer counts the refund once by. A lost dispute has no
                 // refund id, so `dispute_id` stands in: distinct from every refund id, its reversal is
@@ -281,13 +282,20 @@ const mapEvent = (eventId: string, eventType: string, object: Record<string, unk
         // dedicated `payment.canceled` action; `failed` is the closest non-entitling state).
         case "payment.cancelled":
         case "payment.failed": {
-            return { ...base, referenceId: referenceFromMetadata(object), sessionId: readString(object, "payment_id"), type: "payment.failed" };
+            return {
+                ...base,
+                checkoutToken: checkoutTokenFromMetadata(object),
+                referenceId: referenceFromMetadata(object),
+                sessionId: readString(object, "payment_id"),
+                type: "payment.failed",
+            };
         }
         case "payment.succeeded": {
             return {
                 ...base,
                 amount: moneyFromMinor(readNumber(object, "total_amount") ?? 0, currency),
                 customerId: customerIdOf(object),
+                checkoutToken: checkoutTokenFromMetadata(object),
                 referenceId: referenceFromMetadata(object),
                 sessionId: readString(object, "payment_id"),
                 subscriptionId: readString(object, "subscription_id"),
@@ -335,6 +343,7 @@ const mapEvent = (eventId: string, eventType: string, object: Record<string, unk
                 customerId: customerIdOf(object),
                 priceId: readString(object, "product_id"),
                 quantity: readNumber(object, "quantity"),
+                checkoutToken: checkoutTokenFromMetadata(object),
                 referenceId: referenceFromMetadata(object),
                 subscriptionId: readString(object, "subscription_id"),
                 // Fail closed before `stateToEventType` — an unmapped status must not degrade to a
@@ -370,7 +379,7 @@ export const createDodoPaymentsAdapter = (options: DodoPaymentsAdapterOptions): 
             return subscriptionFromDodo(await client.subscriptions.update(subscriptionId, body));
         },
 
-        capabilities: { checkoutExpiry: false, merchantOfRecord: true, portal: true, usageMetering: true },
+        capabilities: { checkoutExpiry: false, merchantOfRecord: true, portal: true, referenceSource: "metadata", usageMetering: true },
 
         capturePayment: (_input: CaptureInput) => notSupported("manual capture"),
 
@@ -381,8 +390,8 @@ export const createDodoPaymentsAdapter = (options: DodoPaymentsAdapterOptions): 
                 await client.checkoutSessions.create({
                     // An existing Dodo customer is attached by id; otherwise Dodo collects one at checkout.
                     customer: input.customerId ? { customer_id: input.customerId } : undefined,
-                    // Pin the framework-controlled `referenceId` LAST so caller metadata can never override it.
-                    metadata: { ...input.metadata, referenceId: input.referenceId },
+                    // Pin the framework-controlled `checkoutToken` and `referenceId` LAST so caller metadata can never override them.
+                    metadata: { ...input.metadata, checkoutToken: input.checkoutToken, referenceId: input.referenceId },
                     product_cart: [{ product_id: input.priceId, quantity: input.quantity ?? 1 }],
                     return_url: input.successUrl,
                 }),

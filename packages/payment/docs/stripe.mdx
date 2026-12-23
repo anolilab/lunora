@@ -254,6 +254,16 @@ only on first checkout, and attaches an outbound idempotency key automatically
 The subscription only becomes **active** in your store once Stripe confirms
 payment through a webhook (see below); `createCheckout` only starts the flow.
 
+The session, its PaymentIntent and its subscription also carry the checkout's
+`checkoutToken`, and webhook sync takes the owner from `metadata.referenceId`
+only when that token is the one recorded for it (see
+[Who owns a purchase](/docs/packages/payment#who-owns-a-purchase)). `client_reference_id` is
+sent so the session is easy to find in the Stripe dashboard, but it is never read
+back: on a Payment Link or pricing table the buyer sets it in the URL. A purchase
+through a Payment Link or pricing table stays ownerless and grants nothing, even
+when you set `metadata.referenceId` on the link yourself; start the checkout with
+`createCheckout` to have it attributed.
+
 ## Entitlements and metered usage
 
 Once a subscription is synced, entitlements are derived **in-Worker** from stored

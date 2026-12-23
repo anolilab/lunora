@@ -107,6 +107,7 @@ interface CheckResult {
 
 ```ts
 interface CheckoutInput extends CheckoutRequest {
+    readonly checkoutToken: string;
     readonly customerId?: string;
 }
 ```
@@ -579,6 +580,7 @@ interface ProviderCapabilities {
     readonly checkoutExpiry?: boolean;
     readonly merchantOfRecord: boolean;
     readonly portal: boolean;
+    readonly referenceSource: "metadata" | "server";
     readonly usageMetering: boolean;
 }
 ```
@@ -796,6 +798,7 @@ interface WebhookAction {
     readonly amount?: Money;
     readonly amountKind?: RefundAmountKind;
     readonly cancelAtPeriodEnd?: boolean;
+    readonly checkoutToken?: string;
     readonly currentPeriodEnd?: number;
     readonly currentPeriodStart?: number;
     readonly customerId?: string;
@@ -863,7 +866,7 @@ const allocateMoney: (amount: Money, ratios: ReadonlyArray<bigint>) => Money[];
 ### `applyWebhookAction` (const)
 
 ```ts
-const applyWebhookAction: (store: PaymentStore, action: WebhookAction, observer?: PaymentObserver, singleSubscriptionPerReference?: boolean) => Promise<ApplyResult>;
+const applyWebhookAction: (store: PaymentStore, action: WebhookAction, observer?: PaymentObserver, singleSubscriptionPerReference?: boolean, referenceSource?: ProviderCapabilities["referenceSource"]) => Promise<ApplyResult>;
 ```
 
 ### `canTransitionPayment` (const)

@@ -9,6 +9,7 @@ import { LunoraError, toErrorBody } from "@lunora/errors";
 
 import { jsonResponse } from "../../../shared/json-response";
 import type { PaymentAdapter } from "./adapter";
+import { attributedAction, recordCheckoutToken } from "./attribution";
 import type { Entitlements, EntitlementsConfig } from "./entitlements";
 import { featureNames, hasActivePrice, resolveEntitlements, usagePeriodStart } from "./entitlements";
 import { LunoraPaymentError } from "./errors";
@@ -35,7 +36,7 @@ import { notifyObserver } from "./observability";
 import { bookedChanges, bookRefundDelta, bookRefundTotal, isRefundBooked } from "./refund-ledger";
 import { refundRungKept, SUBSCRIPTION_TERMINAL_STATES } from "./state-machine";
 import type { PaymentStore } from "./store";
-import { overlayProviderSubscription, ownerOf } from "./store";
+import { overlayProviderSubscription } from "./store";
 import type { SubscriptionWrite } from "./subscription-policy";
 import { ENTITLING_STATES, hasOtherLiveSubscription, restoreSubscription, storeSubscription, swapPrimaryPrice } from "./subscription-policy";
 import applyWebhookAction from "./sync";
@@ -113,7 +114,8 @@ const answerRow = (
     const overlaid = overlayProviderSubscription(target, { ...settled, cancelAtPeriodEnd, priceIds, quantity });
     const row: Subscription = { ...overlaid, lastEventAt: Math.max(overlaid.lastEventAt ?? 0, calledAt - EVENT_FLOOR_MARGIN_MS) };
 
-    return moved ? { ...row, referenceId: ownerOf(existing.referenceId, settled.referenceId) } : row;
+    // A provider answer never names an owner: its metadata may be a buyer's (see `./attribution`).
+    return moved ? { ...row, referenceId: existing.referenceId } : row;
 };
 
 /** How many guarded writes record a cancel answer over a row that keeps moving under it, before the conflict is raised. */
@@ -494,7 +496,9 @@ export const createPayment = (options: CreatePaymentOptions): LunoraPayment => {
             ...(input.expiresAt === undefined ? [] : [String(input.expiresAt)]),
         ]);
 
-        return adapter.createCheckout({ ...input, customerId: customer?.id, idempotencyKey: key, metadata });
+        const checkoutToken = await recordCheckoutToken(store, adapter.identifier, key, input.referenceId);
+
+        return adapter.createCheckout({ ...input, checkoutToken, customerId: customer?.id, idempotencyKey: key, metadata });
     };
 
     // The balance arithmetic for a metered feature, shared by `check` and `listBalances`.
@@ -1089,6 +1093,7 @@ export const createPayment = (options: CreatePaymentOptions): LunoraPayment => {
             ...(adapter.capabilities.checkoutExpiry === undefined ? {} : { checkoutExpiry: adapter.capabilities.checkoutExpiry }),
             merchantOfRecord: adapter.capabilities.merchantOfRecord,
             portal: adapter.capabilities.portal,
+            referenceSource: adapter.capabilities.referenceSource,
             usageMetering: adapter.capabilities.usageMetering,
         }),
         identifier: adapter.identifier,
@@ -1261,7 +1266,8 @@ export const createPayment = (options: CreatePaymentOptions): LunoraPayment => {
             // WEBHOOK_EVENT_ID_MISSING) surfaces uncaught as a 5xx rather than its catalog 400, so
             // every provider retries the transient malformed delivery instead of some providers
             // treating a 400 as "stop retrying". Do not wrap this call in the parseWebhook try/catch.
-            const result = await applyWebhookAction(store, action, options.observability, options.singleSubscriptionPerReference ?? false);
+            const { referenceSource } = adapter.capabilities;
+            const result = await applyWebhookAction(store, action, options.observability, options.singleSubscriptionPerReference ?? false, referenceSource);
 
             // Deliberate non-200: the row this event patches hasn't been created yet (out-of-order
             // delivery), and its claim was released — the provider must retry so the update applies
@@ -1276,8 +1282,11 @@ export const createPayment = (options: CreatePaymentOptions): LunoraPayment => {
             // refresh what it derives from that reference's plan. A duplicate or stale one does
             // too: when the app's refresh failed and the route answered 5xx, the provider's retry
             // arrives as a duplicate, and is the app's chance to finish it.
+            const attributed = await attributedAction(store, action, referenceSource);
             const referenceId =
-                action.subscriptionId === undefined ? undefined : await subscriptionReference(action.provider, action.subscriptionId, action.referenceId);
+                attributed.subscriptionId === undefined
+                    ? undefined
+                    : await subscriptionReference(attributed.provider, attributed.subscriptionId, attributed.referenceId);
 
             return jsonResponse({ applied: result.applied, reason: result.reason, ...(referenceId === undefined ? {} : { referenceId }) }, 200);
         },

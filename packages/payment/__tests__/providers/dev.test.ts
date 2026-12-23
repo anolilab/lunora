@@ -289,9 +289,9 @@ describe("dev payment provider", () => {
 
             const h = harness();
             const request = { mode: "subscription", priceId: "price_pro", referenceId: "user_1", successUrl: SUCCESS } as const;
-            const first = await h.provider.adapter.createCheckout({ ...request, idempotencyKey: "key_1" });
-            const retried = await h.provider.adapter.createCheckout({ ...request, idempotencyKey: "key_1" });
-            const other = await h.provider.adapter.createCheckout({ ...request, idempotencyKey: "key_2" });
+            const first = await h.provider.adapter.createCheckout({ checkoutToken: "tok_1", ...request, idempotencyKey: "key_1" });
+            const retried = await h.provider.adapter.createCheckout({ checkoutToken: "tok_1", ...request, idempotencyKey: "key_1" });
+            const other = await h.provider.adapter.createCheckout({ checkoutToken: "tok_1", ...request, idempotencyKey: "key_2" });
 
             expect(retried).toStrictEqual(first);
             expect(other.id).not.toBe(first.id);
@@ -310,7 +310,7 @@ describe("dev payment provider", () => {
                 successUrl: SUCCESS,
             };
             const create = async (changes: Partial<CheckoutRequest>) =>
-                h.provider.adapter.createCheckout({ ...request, ...changes, idempotencyKey: "key_same" });
+                h.provider.adapter.createCheckout({ checkoutToken: "tok_1", ...request, ...changes, idempotencyKey: "key_same" });
 
             await create({});
 
@@ -1040,7 +1040,7 @@ describe("dev payment provider", () => {
             expect.assertions(2);
 
             const h = harness();
-            const checkout = { mode: "payment", priceId: "price_once", quantity, referenceId: "user_1", successUrl: SUCCESS } as const;
+            const checkout = { checkoutToken: "tok_1", mode: "payment", priceId: "price_once", quantity, referenceId: "user_1", successUrl: SUCCESS } as const;
 
             await expect(h.provider.adapter.createCheckout(checkout)).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
             await expect(
