@@ -25,11 +25,13 @@
         "react-dom": "catalog:frontend"
     },
     "devDependencies": {
+        "@ai-sdk/provider-utils": "catalog:ai",
         "@cloudflare/workers-types": "catalog:cloudflare",
         "@lunora/testing": "workspace:*",
         "@types/node": "catalog:types",
         "@types/react": "catalog:frontend",
         "@types/react-dom": "catalog:frontend",
+        "ai": "catalog:ai",
         "jose": "catalog:auth",
         "typescript": "catalog:tsc",
         "vite": "catalog:vite",

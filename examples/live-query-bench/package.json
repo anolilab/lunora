@@ -30,9 +30,11 @@
         "ws": "catalog:tooling"
     },
     "devDependencies": {
+        "@ai-sdk/provider-utils": "catalog:ai",
         "@cloudflare/workers-types": "catalog:cloudflare",
         "@lunora/testing": "workspace:*",
         "@types/node": "catalog:types",
+        "ai": "catalog:ai",
         "typescript": "catalog:tsc",
         "vite": "catalog:vite",
         "vitest": "catalog:test",

@@ -224,8 +224,10 @@ const materialize = (appDirectory, { procedures, tables }) => {
         "@lunora/queue": "^0.0.0",
         "@lunora/sql-store": "^0.0.0",
         "@lunora/workflow": "^0.0.0",
-        // The agent's model runtime bundles @lunora/ai's provider, whose optional peer codegen requires.
+        // The agent's model runtime bundles @lunora/ai's provider, whose peers codegen requires.
+        "@ai-sdk/provider-utils": "*",
         agents: "*",
+        ai: "*",
         ...Object.fromEntries(INTEGRATION_SDKS.map(([, name]) => [name, "*"])),
     };
     writeFileSync(manifestPath, `${JSON.stringify(manifest, undefined, 4)}\n`, "utf8");

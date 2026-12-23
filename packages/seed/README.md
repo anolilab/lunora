@@ -78,6 +78,12 @@ const plan = seedPlan(schema, {
 
 ### Seed an in-memory test harness
 
+`@lunora/testing` is an optional peer, so install it with its own peers first:
+
+```sh
+pnpm add -D @lunora/testing ai @ai-sdk/provider-utils
+```
+
 ```ts
 import { lunoraTest } from "@lunora/testing";
 import { seed } from "@lunora/seed/testing";

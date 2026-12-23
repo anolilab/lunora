@@ -28,6 +28,7 @@
         "react-dom": "catalog:frontend"
     },
     "devDependencies": {
+        "@ai-sdk/provider-utils": "catalog:ai",
         "@cloudflare/vitest-plugin": "catalog:cloudflare",
         "@cloudflare/workers-types": "catalog:cloudflare",
         "@lunora/server": "workspace:*",
@@ -35,6 +36,7 @@
         "@types/node": "catalog:types",
         "@types/react": "catalog:frontend",
         "@types/react-dom": "catalog:frontend",
+        "ai": "catalog:ai",
         "typescript": "catalog:tsc",
         "vite": "catalog:vite",
         "vitest": "catalog:test",

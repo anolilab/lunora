@@ -97,7 +97,6 @@
         "test:coverage": "pnpm exec vitest run --coverage"
     },
     "dependencies": {
-        "@ai-sdk/provider-utils": "catalog:ai",
         "@cfworker/json-schema": "catalog:mcp",
         "@lunora/ai": "^1.0.0-alpha.170",
         "@lunora/errors": ">=1.0.0-alpha.51 <2.0.0-0",
@@ -107,10 +106,10 @@
         "@lunora/values": "^1.0.0-alpha.102",
         "@lunora/workflow": "^1.0.0-alpha.118",
         "@modelcontextprotocol/sdk": "catalog:mcp",
-        "ai": "catalog:ai",
         "yaml": "catalog:content"
     },
     "devDependencies": {
+        "@ai-sdk/provider-utils": "catalog:ai",
         "@cloudflare/vitest-plugin": "catalog:cloudflare",
         "@cloudflare/workers-types": "catalog:cloudflare",
         "@lunora/container": "^1.0.0-alpha.119",
@@ -120,13 +119,16 @@
         "@types/node": "catalog:types",
         "@visulima/packem": "catalog:build",
         "@vitest/coverage-v8": "catalog:test",
+        "ai": "catalog:ai",
         "esbuild": "catalog:build",
         "typescript": "catalog:tsc",
         "vitest": "catalog:test",
         "wrangler": "catalog:cloudflare"
     },
     "peerDependencies": {
-        "agents": ">=0.34.1 <0.38.0"
+        "@ai-sdk/provider-utils": "^5.0.32",
+        "agents": ">=0.34.1 <0.38.0",
+        "ai": "^7.0.82"
     },
     "peerDependenciesMeta": {
         "agents": {

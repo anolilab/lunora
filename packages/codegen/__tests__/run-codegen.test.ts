@@ -263,7 +263,10 @@ describe("run-codegen", () => {
 
             writeFileSync(
                 join(workdir, "package.json"),
-                JSON.stringify({ dependencies: { "@lunora/agent": "*", "@lunora/d1": "*", "@lunora/storage": "*", agents: "*" }, name: "agent-app" }),
+                JSON.stringify({
+                    dependencies: { "@lunora/agent": "*", "@lunora/d1": "*", "@lunora/storage": "*", agents: "*", ai: "*", "@ai-sdk/provider-utils": "*" },
+                    name: "agent-app",
+                }),
             );
 
             expect(() => runCodegen({ projectRoot: workdir, wranglerQueueProducers: [] })).not.toThrow();

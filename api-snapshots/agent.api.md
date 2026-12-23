@@ -545,7 +545,7 @@ _Tagged `@experimental` — signature not tracked; churn here does not fail the 
 
 ```ts
 const jsonSchema: <OBJECT = unknown>(schema: Parameters<typeof jsonSchema$1>[0], { validate }?: {
-    validate?: (value: unknown) => PromiseLike<ValidationResult<OBJECT>> | ValidationResult<OBJECT>;
+    validate?: Schema<OBJECT>["validate"];
 }) => Schema<OBJECT>;
 ```
 

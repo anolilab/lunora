@@ -150,12 +150,13 @@ interface CapabilityBase {
     requiredPackage?: string;
 
     /**
-     * An optional peer of `requiredPackage` that the bundled `_generated/` import
-     * reaches anyway, demanded alongside it with the reason the diagnostic prints.
-     * Without it the Worker bundler fails to resolve the peer inside
-     * `node_modules`, with no hint of what to install.
+     * Peers of `requiredPackage` that the bundled `_generated/` import reaches,
+     * demanded alongside it. `reason` completes "bundles `<requiredPackage>`, which …",
+     * so a declared agent, which reaches the same peers, prints it too. Without one the
+     * Worker bundler fails to resolve it inside `node_modules`, with no hint of
+     * what to install.
      */
-    requiredPeer?: { name: string; reason: string };
+    requiredPeers?: ReadonlyArray<{ name: string; reason: string }>;
 }
 
 /**
@@ -217,10 +218,20 @@ const CAPABILITY_ROWS = [
         requiredPackage: "@lunora/ai",
         // Usage cannot tell model calls from `ctx.ai.run`, and it need not: the
         // generated `createAi` import bundles the provider's lazy import either way.
-        requiredPeer: {
-            name: "agents",
-            reason: "`ctx.ai` usage bundles `@lunora/ai`'s Workers AI provider, which loads `agents/models/ai-sdk`, an optional peer of @lunora/ai and @lunora/agent; without it the Worker build cannot resolve that import. Install it (`pnpm add agents`, or your package manager's equivalent)",
-        },
+        requiredPeers: [
+            {
+                name: "agents",
+                reason: "loads `agents/models/ai-sdk`, an optional peer of @lunora/ai and @lunora/agent; without it the Worker build cannot resolve that import. Install it (`pnpm add agents`, or your package manager's equivalent)",
+            },
+            {
+                name: "ai",
+                reason: "runs on the app's own copy of the AI SDK, a peer of @lunora/ai and @lunora/agent. Install it (`pnpm add ai`, or your package manager's equivalent)",
+            },
+            {
+                name: "@ai-sdk/provider-utils",
+                reason: "builds and checks tool schemas with the app's own copy of it, a peer of @lunora/ai and @lunora/agent. Install it (`pnpm add @ai-sdk/provider-utils`, or your package manager's equivalent)",
+            },
+        ],
         serverCtxField: `\n    readonly ai: import("@lunora/ai").LunoraAi;`,
         shardBinding: "bespoke",
         tier: "action",

@@ -16,8 +16,14 @@ provider-agnostic: pass a Workers AI model id (a string) or any AI SDK model
 object (`@ai-sdk/openai`, `@ai-sdk/anthropic`, OpenRouter, …).
 
 ```sh
-pnpm add @lunora/ai agents
+pnpm add @lunora/ai agents ai @ai-sdk/provider-utils
 ```
+
+`ai` and `@ai-sdk/provider-utils` are the Vercel AI SDK v7, and peers of
+`@lunora/ai`: your app and Lunora share one copy, so your own models, tools and
+schemas fit Lunora's types. Any `ai` from 7.0.82 on works. If you pin an older
+release than the newest, pin `@ai-sdk/provider-utils` to the version that `ai`
+release depends on, or npm installs a second copy of it.
 
 Model ids (`@cf/…`, `"<provider>/<model>"` slugs and `dynamic/<route>`) resolve
 through the Workers AI provider in Cloudflare's `agents` package, an optional peer

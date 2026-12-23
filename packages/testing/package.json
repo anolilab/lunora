@@ -72,23 +72,26 @@
         "@lunora/scheduler": "^1.0.0-alpha.182",
         "@lunora/server": "^1.0.0-alpha.321",
         "@lunora/wire": "^1.0.0-alpha.10",
-        "@visulima/notification": "catalog:notify",
-        "ai": "catalog:ai"
+        "@visulima/notification": "catalog:notify"
     },
     "devDependencies": {
+        "@ai-sdk/provider-utils": "catalog:ai",
         "@lunora/observability": "^1.0.0-alpha.218",
         "@lunora/ratelimit": "^1.0.0-alpha.203",
         "@lunora/shard-engine": "^1.0.0-alpha.248",
         "@types/node": "catalog:types",
         "@visulima/packem": "catalog:build",
         "@vitest/coverage-v8": "catalog:test",
+        "ai": "catalog:ai",
         "esbuild": "catalog:build",
         "fallow": "catalog:lint",
         "typescript": "catalog:tsc",
         "vitest": "catalog:test"
     },
     "peerDependencies": {
-        "@playwright/test": "^1.61.1"
+        "@ai-sdk/provider-utils": "^5.0.32",
+        "@playwright/test": "^1.61.1",
+        "ai": "^7.0.82"
     },
     "peerDependenciesMeta": {
         "@playwright/test": {

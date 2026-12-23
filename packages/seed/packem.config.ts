@@ -8,6 +8,8 @@ export default defineConfig({
     rollup: {
         dts: {
             oxc: true,
+            // packem inlines an optional peer's types by default, which here is the whole test harness.
+            resolve: ["!@lunora/testing"],
         },
         license: {
             path: "./LICENSE.md",

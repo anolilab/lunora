@@ -71,17 +71,17 @@
     "dependencies": {
         "@ai-sdk/google": "catalog:ai",
         "@ai-sdk/openai": "catalog:ai",
-        "@ai-sdk/provider-utils": "catalog:ai",
         "@lunora/errors": ">=1.0.0-alpha.51 <2.0.0-0",
-        "@lunora/wire": "^1.0.0-alpha.10",
-        "ai": "catalog:ai"
+        "@lunora/wire": "^1.0.0-alpha.10"
     },
     "devDependencies": {
+        "@ai-sdk/provider-utils": "catalog:ai",
         "@lunora/search-core": "workspace:*",
         "@types/node": "catalog:types",
         "@visulima/packem": "catalog:build",
         "@vitest/coverage-v8": "catalog:test",
         "agents": "catalog:ai",
+        "ai": "catalog:ai",
         "esbuild": "catalog:build",
         "fallow": "catalog:lint",
         "sqlite-vec": "catalog:sql",
@@ -89,7 +89,9 @@
         "vitest": "catalog:test"
     },
     "peerDependencies": {
-        "agents": ">=0.34.1 <0.38.0"
+        "@ai-sdk/provider-utils": "^5.0.32",
+        "agents": ">=0.34.1 <0.38.0",
+        "ai": "^7.0.82"
     },
     "peerDependenciesMeta": {
         "agents": {

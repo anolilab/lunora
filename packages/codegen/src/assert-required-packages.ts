@@ -5,10 +5,6 @@ import type { FeatureUsage } from "./discover/feature-usage";
 import { isD1GlobalTable, isHyperdriveGlobalTable } from "./global-backend";
 import type { SchemaIR } from "./ir";
 
-/** The `ai` capability row's `requiredPeer` reason, from "loads" on, for a declared agent that reaches the same provider. */
-const AGENTS_PEER_REASON =
-    "loads `agents/models/ai-sdk`, an optional peer of @lunora/ai and @lunora/agent; without it the Worker build cannot resolve that import. Install it (`pnpm add agents`, or your package manager's equivalent)";
-
 /** One package the emitted `_generated/` will import, and the schema feature that pulls it in. */
 interface RequiredPackage {
     /** The npm package name as the generated import spells it. */
@@ -26,7 +22,7 @@ interface RequiredPackageSignals {
     /**
      * A declared agent. Its model runtime in `@lunora/agent` reaches
      * `@lunora/ai/create`, so the bundle carries the provider's import of the
-     * `agents` optional peer whether or not anything reads `ctx.ai`.
+     * `agents` optional peer, and the AI SDK peers, whether or not anything reads `ctx.ai`.
      */
     agents?: boolean;
 
@@ -149,19 +145,29 @@ const requiredPackagesFor = (schema: SchemaIR, signals: RequiredPackageSignals =
     // there cannot reintroduce the gap.
     for (const capability of usage === undefined ? [] : CAPABILITIES) {
         if (capability.requiredPackage !== undefined && usage?.[capability.key] === true) {
-            required.push({
-                name: capability.requiredPackage,
-                reason: `\`ctx.${capability.contextProperty ?? capability.key}\` usage makes \`_generated/\` import \`${capability.moduleSpecifier}\``,
-            });
-
-            if (capability.requiredPeer !== undefined) {
-                required.push(capability.requiredPeer);
-            }
+            required.push(
+                {
+                    name: capability.requiredPackage,
+                    reason: `\`ctx.${capability.contextProperty ?? capability.key}\` usage makes \`_generated/\` import \`${capability.moduleSpecifier}\``,
+                },
+                ...(capability.requiredPeers ?? []).map(({ name, reason }) => {
+                    return {
+                        name,
+                        reason: `\`ctx.${capability.contextProperty ?? capability.key}\` usage bundles \`${capability.moduleSpecifier}\`, which ${reason}`,
+                    };
+                }),
+            );
         }
     }
 
     if (agents) {
-        required.push({ name: "agents", reason: `a declared agent bundles \`@lunora/agent\`'s model runtime, which ${AGENTS_PEER_REASON}` });
+        const modelPeers = CAPABILITIES.find((capability) => capability.key === "ai")?.requiredPeers ?? [];
+
+        required.push(
+            ...modelPeers.map(({ name, reason }) => {
+                return { name, reason: `a declared agent bundles \`@lunora/agent\`, which ${reason}` };
+            }),
+        );
     }
 
     // Several capabilities share one package (`@lunora/bindings` backs `/kv`,
