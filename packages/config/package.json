@@ -79,7 +79,7 @@
     },
     "dependencies": {
         "@lunora/codegen": "^1.0.0-alpha.503",
-        "@lunora/container": "^1.0.0-alpha.119",
+        "@lunora/container": "^0.1.0-alpha.0",
         "@lunora/errors": ">=1.0.0-alpha.51 <2.0.0-0",
         "@lunora/seed": "^1.0.0-alpha.287",
         "@lunora/wire": "^1.0.0-alpha.10",

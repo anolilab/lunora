@@ -648,6 +648,10 @@
             - "name": "Check commitlint rejects a session-link trailer"
               "run": "node --test --test-reporter=spec scripts/commitlint-session-trailer.test.mjs"
 
+            # Both only run for real when a release line is cut, which is too late to find a bug.
+            - "name": "Check the release baseline and release line scripts"
+              "run": "node --test --test-reporter=spec scripts/release-line.test.mjs"
+
     # The squash merge here writes every branch commit's message into the body of the
     # commit that lands (the repo's squash message is the commit list), and the
     # `commit-msg` hook that rejects a `Claude-Session:` trailer does not run

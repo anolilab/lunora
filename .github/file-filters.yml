@@ -130,6 +130,10 @@ dependency_manifests:
     - "commitlint.config.cjs"
     - "scripts/check-pr-title-types.js"
     - "scripts/commitlint-session-trailer.test.mjs"
+    # The release line scripts and their test run in the same job.
+    - "scripts/release-baseline.mjs"
+    - "scripts/release-line.test.mjs"
+    - "scripts/start-release-line.mjs"
     # The react-doctor pin lives in two files; the check that compares them, and
     # both of its inputs, gate the job — otherwise a PR that bumps only the
     # workflow matches `yaml_lintable` and nothing notices the drift.

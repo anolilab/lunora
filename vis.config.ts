@@ -152,6 +152,9 @@ export default defineConfig({
         acknowledgeUnstable: true,
         // `vis release generate` merge-bases against this on a PR branch.
         baseBranch: "alpha",
+        // The experimental tier publishes as `0.x`: a breaking change bumps the minor there. Without
+        // this, one breaking commit takes a `0.1.0-alpha.N` package to `1.0.0-alpha.0`.
+        bumpMinorPreMajor: true,
         // vis's default formatter. Its flat entry list is not grouped by commit type, so apps/docs
         // cannot read section kinds from it; see .agents/docs/workflow.md.
         // `repo` is pinned: otherwise vis looks it up with `gh repo view`, and a failed lookup drops
@@ -163,8 +166,10 @@ export default defineConfig({
             main: { mode: "auto-publish", tag: "latest" },
             next: { mode: "auto-publish", prerelease: "next", tag: "next" },
         },
-        // Continues each package's existing `{name}@{version}` tag stream.
-        currentVersionResolver: "git-tag",
+        // The manifests, which every release commit writes. "git-tag" takes the HIGHEST tag, so it would
+        // ignore a line started below it (`0.1.0-alpha.0` after `1.0.0-alpha.296`) or beside it
+        // (scripts/start-release-line.mjs).
+        currentVersionResolver: "disk",
         defaultManaged: true,
         formatChangedFiles: true,
         // vis would release every other type as a patch; breaking commits bypass this pattern.

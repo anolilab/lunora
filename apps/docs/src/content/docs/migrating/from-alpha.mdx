@@ -45,8 +45,8 @@ release-channel dist-tag to an exact version at init time). When 1.0 ships:
    catches all of the removals at compile time.
 
 Packages in the experimental tier (see
-[Versioning & stability](/docs/versioning)) stay on prerelease versions after
-1.0; keep those pinned to their own channel.
+[Versioning & stability](/docs/versioning)) stay on `0.x` after 1.0. They
+publish to the same dist-tags, so `@latest` works for them too.
 
 ## Breaking changes already landed
 
@@ -854,6 +854,20 @@ still raises, and the error carries `committed: true`.
 **Migration:** where a caller retries a failed mutation, check `error.committed` first and do not
 repeat the call when it is `true`. See
 [scheduling](/docs/concepts/scheduling#if-the-job-cant-reach-the-scheduler).
+
+### Experimental packages are versioned `0.x`
+
+`agent`, `ai`, `angular`, `browser`, `container`, `jwt-auth`, `platform-celld`,
+`platform-node`, `privacy`, `react-native`, `replica` and `rspack` moved from
+`1.0.0-alpha.*` to `0.1.0-alpha.*`. `og` already was. The number is lower than
+the one you have, so no range or update command moves you to it. Install the
+dist-tag once:
+
+```bash
+pnpm add @lunora/agent@alpha @lunora/ai@alpha   # …and every other one you use
+```
+
+A project left on `@lunora/agent@1.0.0-alpha.*` gets no further releases.
 
 ## Recommended (non-breaking) follow-ups
 

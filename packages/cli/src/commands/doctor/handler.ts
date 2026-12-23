@@ -845,6 +845,9 @@ const parseLunoraVersion = (spec: string): LunoraVersion | undefined => {
  * matrix, so it only warns, and only on the two signals that are unambiguous: mixed
  * major.minor.patch cores, or mixed pre-release channels. Same-channel counter drift
  * is normal and is reported as INFO with the spread, so a reader can judge it.
+ *
+ * Experimental packages stay on `0.x` while the rest are `1.x`, and each moves its own minor on a
+ * breaking change, so their cores say nothing about skew and are left out of that comparison.
  */
 const checkVersionSkew = (cwd: string, findings: Finding[]): void => {
     // A missing or malformed manifest reads as no dependencies — another check's problem.
@@ -868,7 +871,8 @@ const checkVersionSkew = (cwd: string, findings: Finding[]): void => {
     }
 
     const describe = (entries: typeof parsed): string => entries.map((entry) => `${entry.name}@${entry.version.raw}`).join(", ");
-    const cores = new Set(parsed.map((entry) => entry.version.core));
+    const versionedTogether = parsed.filter((entry) => !entry.version.core.startsWith("0."));
+    const cores = new Set(versionedTogether.map((entry) => entry.version.core));
     const channels = new Set(parsed.map((entry) => entry.version.channel));
 
     if (cores.size > 1) {
@@ -876,7 +880,7 @@ const checkVersionSkew = (cwd: string, findings: Finding[]): void => {
             code: "version-skew-cores",
             fix: 'Run `pnpm update "@lunora/*" lunorash` (or `npm`/`yarn` equivalent) so every Lunora package moves to the same release.',
             level: "warn",
-            message: `Lunora packages span ${String(cores.size)} different versions: ${describe(parsed)}.`,
+            message: `Lunora packages span ${String(cores.size)} different versions: ${describe(versionedTogether)}.`,
         });
 
         return;

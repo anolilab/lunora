@@ -8,7 +8,7 @@ erasure, and retention holds for records the law says to keep.
 > questions are in `docs/legal.mdx`. Do not rely on a default until a qualified
 > lawyer and a tax adviser have reviewed it against your own processing.
 >
-> **Experimental.** The package is published as an alpha (`1.0.0-alpha.*`), and its API may still change.
+> **Experimental.** The package is versioned `0.x`, and its API may still change.
 
 ## What is built
 

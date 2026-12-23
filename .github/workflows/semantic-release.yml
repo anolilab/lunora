@@ -15,6 +15,12 @@
                 "description": "Release the commits AFTER this commit-ish (exclusive). Empty = since this branch's last release tag."
                 "required": false
                 "type": "string"
+            # A push to a new channel branch fails instead of publishing every package by surprise.
+            "first_release":
+                "description": "Open this channel: release every published package once. Only for a branch with no release of its own yet."
+                "required": false
+                "type": "boolean"
+                "default": false
 
 # One group per branch. Never cancel a running release. GitHub keeps one pending run
 # per group, so a newer push to the same branch replaces a pending run, and nothing is
@@ -128,44 +134,11 @@
             # cancelled queued runs would otherwise leave their commits without a change file.
             - "name": "Resolve the release baseline"
               "id": "baseline"
-              "shell": "bash"
               "env":
                   "BASE": "${{ inputs.base }}"
                   "BRANCH": "${{ github.ref_name }}"
-              "run": |
-                  set -euo pipefail
-
-                  if [ -n "${BASE:-}" ]; then
-                      ref="${BASE}"
-                      origin="the 'base' input"
-                  else
-                      case "${BRANCH}" in
-                          alpha | beta | next) match=(--match "*@*-${BRANCH}.*") ;;
-                          *) match=(--match "*@*" --exclude "*-alpha.*" --exclude "*-beta.*" --exclude "*-next.*") ;;
-                      esac
-
-                      ref="$(git describe --tags --abbrev=0 "${match[@]}" HEAD 2> /dev/null || true)"
-                      origin="the last ${BRANCH} release tag"
-                  fi
-
-                  from=""
-
-                  if [ -n "${ref}" ]; then
-                      from="$(git rev-parse --verify --quiet "${ref}^{commit}" || true)"
-                  fi
-
-                  if [ -z "${from}" ]; then
-                      echo "::error::No release baseline: ${origin} is '${ref:-unset}', which this checkout cannot resolve to a commit. Re-run this workflow from the Actions tab with 'base' set to the last released commit-ish on this branch."
-                      exit 1
-                  fi
-
-                  if ! git merge-base --is-ancestor "${from}" HEAD; then
-                      echo "::error::No release baseline: ${origin} (${from}) is not an ancestor of this branch. Re-run with 'base' set to a commit on this branch."
-                      exit 1
-                  fi
-
-                  echo "Releasing ${from}..HEAD (baseline from ${origin}: ${ref})."
-                  echo "from=${from}" >> "${GITHUB_OUTPUT}"
+                  "FIRST_RELEASE": "${{ inputs.first_release }}"
+              "run": "node scripts/release-baseline.mjs"
 
             # Writes one change file per package, versions, pushes ONE release commit (rebased
             # and retried if the branch moved; each push rebuilds every merge-queue group), then

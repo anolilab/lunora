@@ -19,9 +19,9 @@
  *    range from cascading a release to its consumer.
  *
  * 2. npm-semver prerelease matching is tuple-scoped: `>=1.0.0-alpha.24 <2.0.0-0`
- *    does NOT match a post-stable prerelease like `1.0.1-alpha.1`. If the alpha
- *    train continues past `1.0.0`, the release rewrites that range, and this guard
- *    fails the next install so a maintainer restores a bounded range.
+ *    does NOT match a prerelease of another version, like `1.1.0-alpha.1`. That
+ *    keeps two release lines apart, and is why `scripts/start-release-line.mjs`
+ *    raises every sibling floor when it moves `alpha` to the next line.
  *
  * A second, report-only mode covers exact sibling `dependencies` pins (as
  * opposed to `peerDependencies`). Exact-pinned regular dependencies are this
