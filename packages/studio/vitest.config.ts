@@ -18,6 +18,8 @@ const unitTestFiles = [
     "__tests__/features/auth/invitation-status.test.ts",
     "__tests__/features/advisors/derive-runtime-advisories.test.ts",
     "__tests__/features/api/openapi/json-highlight.test.ts",
+    "__tests__/features/api/openapi/openrpc-model.test.ts",
+    "__tests__/features/api/openapi/rest-request.test.ts",
     "__tests__/features/containers/fold-container-instances.test.ts",
     "__tests__/features/data/back-relations.test.ts",
     "__tests__/features/data/data-filters-clauses.test.ts",
