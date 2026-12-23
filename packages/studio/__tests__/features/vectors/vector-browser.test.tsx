@@ -21,14 +21,15 @@ const loadIndexes = async (): Promise<VectorIndexSummary[]> => INDEXES;
 const loadEmpty = async (): Promise<VectorIndexSummary[]> => [];
 
 describe("vectorBrowser", () => {
-    it("lists indexes with their declared shape and live stats", async () => {
-        expect.assertions(3);
+    it("lists indexes with their declared shape and live stats, and the rows waiting for a sync", async () => {
+        expect.assertions(4);
 
         render(withProvider(createMockClient(), <VectorBrowser loadIndexes={loadIndexes} />));
 
         await screen.findByTestId("vector-table");
 
         expect(screen.getByTestId("vector-row-by_body")).toBeDefined();
+        expect(screen.getByTestId("lunora-vector-sync-queue")).toBeDefined();
         // "cosine" / "42" render in both the table row and the detail panel.
         expect(screen.getAllByText("cosine").length).toBeGreaterThan(0);
         expect(screen.getAllByText("42").length).toBeGreaterThan(0);

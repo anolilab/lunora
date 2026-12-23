@@ -97,6 +97,7 @@ export const ADMIN_FUNCTIONS = {
     getSecurityAudit: "__lunora_admin__:getSecurityAudit",
     getSettings: "__lunora_admin__:getSettings",
     getTraces: "__lunora_admin__:getTraces",
+    getVectorSyncQueue: "__lunora_admin__:getVectorSyncQueue",
     // eslint-disable-next-line no-secrets/no-secrets -- reserved admin RPC path constant, not a credential
     getWorkflowInstanceStatus: "__lunora_admin__:getWorkflowInstanceStatus",
     ignoreIssue: "__lunora_admin__:ignoreIssue",
@@ -110,6 +111,7 @@ export const ADMIN_FUNCTIONS = {
     replayQueueMessage: "__lunora_admin__:replayQueueMessage",
     requeueParkedAlerts: "__lunora_admin__:requeueParkedAlerts",
     retryOutboxEntry: "__lunora_admin__:retryOutboxEntry",
+    retryVectorSync: "__lunora_admin__:retryVectorSync",
     resolveIssue: "__lunora_admin__:resolveIssue",
     rlsPolicies: "__lunora_admin__:rlsPolicies",
     schemaHistory: "__lunora_admin__:schemaHistory",
@@ -799,6 +801,27 @@ export interface ScheduleOutboxEntry {
 /** Result of `getScheduleOutbox` — one page, oldest first, live and parked alike. */
 export interface ScheduleOutboxResult {
     entries: ScheduleOutboxEntry[];
+    /** Pass back as `cursor` for the next page; absent on the last one. */
+    nextCursor?: string;
+}
+
+/**
+ * One row whose vectors are not known to match it, as served by
+ * `getVectorSyncQueue` (mirrors `@lunora/shard-engine`'s `VectorSyncEntry`).
+ */
+export interface VectorSyncEntry {
+    attempts: number;
+    error?: string;
+    id: string;
+    nextAttemptAt: number;
+    parked: boolean;
+    table: string;
+    writtenAt: number;
+}
+
+/** Result of `getVectorSyncQueue` — one page, by table and row id, live and parked alike. */
+export interface VectorSyncQueueResult {
+    entries: VectorSyncEntry[];
     /** Pass back as `cursor` for the next page; absent on the last one. */
     nextCursor?: string;
 }

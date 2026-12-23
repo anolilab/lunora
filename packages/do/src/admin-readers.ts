@@ -27,8 +27,10 @@ import {
     readCapturedMail,
     readQueueMessages,
     readScheduleOutbox,
+    readVectorSyncQueue,
     runReadonlySql,
     SCHEDULE_OUTBOX_TABLE,
+    VECTOR_SYNC_TABLE,
 } from "@lunora/shard-engine";
 
 import { isIssueStatus, parseTablePageFilters } from "./admin-rpc-args";
@@ -181,27 +183,31 @@ const readAdminQueueMessages = (sql: SqlExec, args: Record<string, unknown>): { 
     return { result, tables: new Set([QUEUE_TABLE]) };
 };
 
-/** The most outbox entries one `getScheduleOutbox` read returns. */
-const SCHEDULE_OUTBOX_READ_LIMIT = 500;
+/** The most entries one `getScheduleOutbox` or `getVectorSyncQueue` read returns. */
+const QUEUE_READ_LIMIT = 500;
 
 /**
- * Resolve a `getScheduleOutbox` admin read — one page of the deferred schedules
- * this shard holds because the scheduler has not accepted them, live and parked.
- * A shard with no outbox table reads as empty; any other failure is the RPC's
- * error, because an empty list is what tells the operator nothing is waiting. The
- * retry loop writes the table without a `flushChangedTables`, so the panel
- * refreshes on its poll rather than a live push.
+ * One page of a retry queue a shard keeps in `table`. A shard without that table
+ * reads as empty; any other failure is the RPC's error, because an empty list is
+ * what tells the operator nothing is waiting. The retry loops write these tables
+ * without a `flushChangedTables`, so a panel refreshes on its poll rather than a
+ * live push.
  */
-const readAdminScheduleOutbox = (sql: SqlExec, args: Record<string, unknown>): { result: unknown; tables: Set<string> } => {
+const readAdminRetryQueue = (
+    sql: SqlExec,
+    args: Record<string, unknown>,
+    table: string,
+    read: (sql: SqlExec, limit: number, cursor?: string) => unknown,
+): { result: unknown; tables: Set<string> } => {
     const requested = typeof args["limit"] === "number" && Number.isInteger(args["limit"]) && args["limit"] > 0 ? args["limit"] : 100;
     const cursor = typeof args["cursor"] === "string" ? args["cursor"] : undefined;
-    const tables = new Set([SCHEDULE_OUTBOX_TABLE]);
+    const tables = new Set([table]);
 
-    if (sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?", SCHEDULE_OUTBOX_TABLE).toArray().length === 0) {
+    if (sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?", table).toArray().length === 0) {
         return { result: { entries: [], nextCursor: undefined }, tables };
     }
 
-    return { result: readScheduleOutbox(sql, Math.min(requested, SCHEDULE_OUTBOX_READ_LIMIT), cursor), tables };
+    return { result: read(sql, Math.min(requested, QUEUE_READ_LIMIT), cursor), tables };
 };
 
 /**
@@ -341,7 +347,11 @@ const readAdminDurableSignal = (functionPath: string, sql: SqlExec, args: Record
     }
 
     if (functionPath === ADMIN_FUNCTIONS.getScheduleOutbox) {
-        return readAdminScheduleOutbox(sql, args);
+        return readAdminRetryQueue(sql, args, SCHEDULE_OUTBOX_TABLE, readScheduleOutbox);
+    }
+
+    if (functionPath === ADMIN_FUNCTIONS.getVectorSyncQueue) {
+        return readAdminRetryQueue(sql, args, VECTOR_SYNC_TABLE, readVectorSyncQueue);
     }
 
     return undefined;

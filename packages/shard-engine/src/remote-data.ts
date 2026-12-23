@@ -324,6 +324,7 @@ const REMOTE_DATA_ADMIN_READS: ReadonlySet<string> = new Set([
     ADMIN_FUNCTIONS.getSecurityAudit,
     ADMIN_FUNCTIONS.getSettings,
     ADMIN_FUNCTIONS.getTraces,
+    ADMIN_FUNCTIONS.getVectorSyncQueue,
     ADMIN_FUNCTIONS.lintSql,
     ADMIN_FUNCTIONS.listFlags,
     ADMIN_FUNCTIONS.listQueues,

@@ -32,6 +32,7 @@ import { sql as dsql } from "drizzle-orm";
 
 import type { SchemaLike, SqlExec } from "./ctx-db";
 import { CDC_LOG_TABLE } from "./ctx-db-cdc";
+import { VECTOR_SYNC_TABLE } from "./ctx-db-vector-sync";
 import { runDrizzle } from "./do-exec";
 import { BY_CREATION_INDEX_SUFFIX, DOC_COLUMN, DOC_ORIGINALS_KEY, INDEX_LEDGER_TABLE, looksFrameworkCreated, TTL_INDEX_SUFFIX } from "./do-sql";
 import declaredColumnRenames from "./renames";
@@ -160,6 +161,18 @@ const renameChangelogTable = (sql: SqlExec, source: string, tableName: string): 
 };
 
 /**
+ * Move the vector sync records of a renamed table onto its new name: under the old one they would read as a table that left
+ * the schema and be dropped unsynced. A record the new name already has is the newer write, so it stays.
+ */
+const renameVectorSyncTable = (sql: SqlExec, source: string, tableName: string): void => {
+    if (source === tableName || !tableExists(sql, VECTOR_SYNC_TABLE)) {
+        return;
+    }
+
+    runDrizzle(sql, dsql`UPDATE OR IGNORE ${dsql.identifier(VECTOR_SYNC_TABLE)} SET table_name = ${tableName} WHERE table_name = ${source}`);
+};
+
+/**
  * Move the old key of a renamed column to the new one in the retained changelog entries of its table. Run only where the
  * rows themselves still held the old key: the log can hold up to a million entries, and an unindexed probe of them on every
  * cold start would cost more than the rename it answers. An entry holding both keys is left alone, as the replay refuses it.
@@ -272,6 +285,7 @@ const applyShardRenames = (sql: SqlExec, tables: ReadonlyArray<readonly [string,
         if (definition.renamedFromTable !== undefined) {
             renameTable(sql, definition.renamedFromTable, tableName);
             renameChangelogTable(sql, definition.renamedFromTable, tableName);
+            renameVectorSyncTable(sql, definition.renamedFromTable, tableName);
         }
 
         for (const [column, source] of declaredColumnRenames(definition)) {

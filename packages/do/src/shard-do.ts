@@ -80,6 +80,7 @@ import type {
     CdcChangeKey,
     ColumnMeta,
     CreateWorkflowInstanceResult,
+    CtxDbOptions,
     DatabaseWriterLike,
     DependencyTracker,
     DurableStreamSink,
@@ -411,6 +412,7 @@ import {
     parseRecordQueueMessageArgs,
     parseReleaseShardRegistrationArgs,
     parseReplayQueueMessageArgs,
+    parseRetryVectorSyncArgs,
     parseRunAsArgs,
     parseRunInternalArgs,
     parseRunMigrationArgs,
@@ -473,6 +475,8 @@ import type { SubscriptionMemo } from "./socket-table-index";
 import { SocketTableIndex } from "./socket-table-index";
 import SubscriptionFailureLatch from "./subscription-backoff";
 import watchPendingWork from "./unawaited-work";
+import type { VectorSyncTarget } from "./vector-sync-runner";
+import { VectorSyncRunner } from "./vector-sync-runner";
 
 /**
  * A named admin token cannot manage tokens (or it could mint its own successor),
@@ -1565,8 +1569,8 @@ interface SocketDelivery {
  * retry from cache. Rejecting here would report a write that DID happen as
  * failed, and a caller acting on that error by retrying a non-idempotent insert
  * writes the row twice. So a failure is a reported divergence, not a failed
- * response: the row exists, its external projection does not, and re-running the
- * (idempotent) write converges.
+ * response: the row exists and its external projection does not. The vector sync
+ * settles its own failures and never reaches this catch; see `VectorSyncRunner`.
  *
  * Containing every failure per item is also what keeps the shard's hook chain
  * alive: {@link ShardDO.runInTransaction} links these flushes into one promise
@@ -3667,6 +3671,20 @@ abstract class ShardDO {
         sql: () => this.sql as SqlExec,
     });
 
+    /** Syncs vectorized rows after their commit and retries what failed; see {@link VectorSyncRunner}. */
+    private readonly vectorSyncRunner = new VectorSyncRunner({
+        deferAfterCommit: async (work) => this.deferAfterCommit(work),
+        inTransaction: () => this.isInTransaction(),
+        logs: () => this.logs,
+        now: () => Date.now(),
+        redact: (message) => redactArgs(message, isDevEnvironment(this.env)) as string,
+        runInTransaction: async (handler) => this.runInTransaction(handler, { independent: true }),
+        sql: () => this.sql as SqlExec,
+        stalled: () => this.afterCommitStalled,
+        target: () => this.vectorSyncTarget(),
+        wakeAt: async (atMs) => this.armUnlessSooner(atMs),
+    });
+
     /**
      * Recent `ctx.trace` spans (plus the synthetic per-dispatch root), powering
      * the studio's Traces panel. In-memory and hibernation-volatile like
@@ -4786,22 +4804,23 @@ abstract class ShardDO {
      *
      * Queued work that never commits is DROPPED, which is the point. The trade
      * is the opposite failure: work queued for a commit that did happen can
-     * still fail on its own (Vectorize unreachable), and then the row exists
-     * with no vector. See `flushAfterCommit` for why that is reported rather
-     * than thrown.
+     * still fail on its own. See `flushAfterCommit` for why that is reported
+     * rather than thrown. The vector sync keeps a durable record and retries
+     * ({@link VectorSyncRunner}); any other work, such as a handler's own
+     * `ctx.vectors.upsert`, gets one attempt.
      *
      * Ordering: queued work runs in the order it was queued, and one
      * transaction's queue drains entirely before the next transaction's — see
      * the hook chain in {@link ShardDO.runInTransaction}. Two writes to the same
      * row therefore reach the external index in commit order.
      *
-     * With no transaction open — an action's `ctx.db` write, already committed —
-     * the work joins that same chain as its own link and this waits for it, so
-     * the caller still sees the work done (and its error) before it returns, as
-     * when it ran inline. Running it loose instead let it land before a hook, or
-     * a vector backfill page, that the chain was still holding, and that older
-     * work then overwrote it. The cost is the chain's: the action now also waits
-     * for work committed before it, bounded like a mutation by
+     * With no transaction open — an action's `ctx.vectors.upsert`, or the sync of
+     * its already committed `ctx.db` write — the work joins that same chain as its
+     * own link and this waits for it, so the caller still sees the work done (and
+     * its error) before it returns, as when it ran inline. Running it loose instead
+     * let it land before a hook, or a vector backfill page, that the chain was still
+     * holding, and that older work then overwrote it. The cost is the chain's: the
+     * action now also waits for work committed before it, bounded like a mutation by
      * {@link AFTER_COMMIT_WAIT_MS} — past that it returns without waiting, the
      * work stays linked, and a later failure is logged rather than thrown.
      *
@@ -7231,6 +7250,21 @@ abstract class ShardDO {
     }
 
     /**
+     * The vector sync of this shard and the tables it covers. The base class has no
+     * schema, so it reports none; the generated subclass overrides this when the
+     * schema declares a vector index.
+     */
+    // eslint-disable-next-line class-methods-use-this -- base-class override hook: the generated subclass returns its schema's sync
+    protected vectorSyncTarget(): VectorSyncTarget | undefined {
+        return undefined;
+    }
+
+    /** The `ctx.db` options that record and run `target`'s vector sync; see {@link VectorSyncRunner.writerHooks}. */
+    protected vectorSyncWriter(target: VectorSyncTarget | undefined): Pick<CtxDbOptions, "onRowStored" | "onWrite"> {
+        return this.vectorSyncRunner.writerHooks(target);
+    }
+
+    /**
      * The scheduler the outbox retry loop dispatches through.
      *
      * A seam, like {@link ShardDO.ttlSweeps}: the base has no `createShardDO`
@@ -7480,6 +7514,16 @@ abstract class ShardDO {
             // After init, not instead of it: the probe is a read, and a shard whose
             // init failed is exactly one that may be holding custody.
             this.scheduleOutboxRunner.armScheduleOutboxRetry();
+
+            // A copy of another shard's rows is not this instance's to index.
+            if (this.replica === undefined && this.remoteData === undefined) {
+                // Contained, like the alerts below: it calls the app's own `vectors` factory.
+                try {
+                    this.vectorSyncRunner.armRetry();
+                } catch (error: unknown) {
+                    this.recordShapeError("vectors:sync", error);
+                }
+            }
 
             // Before the first dispatch is served: an `issue` rule's baseline is the shard's start, so a
             // first error logged later is news. Contained, like init: an alert table fault must not fail a request.
@@ -9771,9 +9815,13 @@ abstract class ShardDO {
 
         await this.flushChangedTables();
 
+        // Last, because it waits on an embedder and the index. Not exempt from the breaker below: its
+        // records are durable, and the recovery wake of a refused re-arm picks them up.
+        const nextVectorSyncDueAt = await pollTier("vectors:sync", async () => this.vectorSyncRunner.poll());
+
         const nextAlarmAt = ShardDO.nextPollAlarmTarget(
             globalShapesRemaining,
-            [nextAdminDeadline, nextSourceDueAt, nextTtlDueAt, nextOutboxDueAt, nextAlertsDueAt],
+            [nextAdminDeadline, nextSourceDueAt, nextTtlDueAt, nextOutboxDueAt, nextAlertsDueAt, nextVectorSyncDueAt],
             Date.now(),
         );
 
@@ -14008,22 +14056,52 @@ abstract class ShardDO {
         const retried = outcome === "retried";
 
         if (retried) {
-            // The in-memory alarm time may name a wake the host never delivered (an init
-            // that kept failing before the alarm handler cleared it), and `scheduleGlobalPoll`
-            // would then skip arming. This wake is the one the row now depends on.
-            this.globalPollArmedAt = undefined;
-            // Armed before the audit write and rethrown: the row is due now, and if no alarm
-            // is armed nothing runs it until the next cold start while "retried" claims otherwise.
-            try {
-                await this.scheduleGlobalPoll(now, true);
-            } catch (error) {
-                // The row is already requeued, so the action changed the outbox: audit it as such.
-                this.recordAudit(args, "retryOutboxEntry", { id, detail: { outcome: "failed" } });
+            await this.wakeForRequeued(now, (wake) => {
+                this.recordAudit(args, "retryOutboxEntry", { id, detail: { outcome: wake } });
+            });
+        }
 
-                throw error;
-            }
+        return adminResponse({ retried });
+    }
 
-            this.recordAudit(args, "retryOutboxEntry", { id, detail: { outcome: "applied" } });
+    /** Arm the alarm for work an operator just made due at `now`, and audit whether that wake is in place. */
+    private async wakeForRequeued(now: number, audit: (outcome: "applied" | "failed") => void): Promise<void> {
+        // The in-memory alarm time may name a wake the host never delivered (an init
+        // that kept failing before the alarm handler cleared it), and `scheduleGlobalPoll`
+        // would then skip arming. This wake is the one the work now depends on.
+        this.globalPollArmedAt = undefined;
+
+        // Armed before the audit write and rethrown: the work is due now, and if no alarm
+        // is armed nothing runs it until the next cold start while the reply claims otherwise.
+        try {
+            await this.scheduleGlobalPoll(now, true);
+        } catch (error) {
+            // It is already requeued, so the action changed the queue: audit it as such.
+            audit("failed");
+
+            throw error;
+        }
+
+        audit("applied");
+    }
+
+    /**
+     * Serve `retryVectorSync`: make rows whose vectors are not synced due now, and
+     * wake the shard for them. Admin-gated by the caller.
+     */
+    private async handleRetryVectorSync(args: Record<string, unknown>): Promise<Response> {
+        const target = parseRetryVectorSyncArgs(args);
+
+        if (this.vectorSyncTarget() === undefined) {
+            throw new LunoraError("NOT_IMPLEMENTED", "retryVectorSync is unavailable: this shard declares no vector index, or no `vectors` are configured");
+        }
+
+        const retried = this.vectorSyncRunner.requeue(target);
+
+        if (retried > 0) {
+            await this.wakeForRequeued(Date.now(), (outcome) => {
+                this.recordAudit(args, "retryVectorSync", { detail: { ...target, outcome, retried } });
+            });
         }
 
         return adminResponse({ retried });
@@ -14187,6 +14265,7 @@ abstract class ShardDO {
             [ADMIN_FUNCTIONS.replayQueueMessage]: (args) => this.handleReplayQueueMessage(args),
             [ADMIN_FUNCTIONS.requeueParkedAlerts]: (args) => this.handleRequeueParkedAlerts(args),
             [ADMIN_FUNCTIONS.retryOutboxEntry]: (args) => this.handleRetryOutboxEntry(args),
+            [ADMIN_FUNCTIONS.retryVectorSync]: (args) => this.handleRetryVectorSync(args),
             [ADMIN_FUNCTIONS.revokeAdminToken]: (args) => this.handleRevokeAdminToken(args),
             [ADMIN_FUNCTIONS.runInternal]: (args) => this.handleRunInternal(args),
             [ADMIN_FUNCTIONS.sendQueueMessage]: (args) => this.handleSendQueueMessage(args),
@@ -17785,16 +17864,24 @@ abstract class ShardDO {
      * arms a wake rather than a re-arm; the tick it wakes is counted when that tick
      * re-arms.
      *
-     * It reads the host's own alarm slot first and does nothing when an earlier alarm
-     * is still ahead. A fresh instance has no memo of the platform's alarm, so
-     * without this a burst of refused cold starts would push the recovery later on
-     * every request, and a steady trickle of traffic could postpone it indefinitely.
+     * An earlier pending alarm is kept: otherwise a burst of refused cold starts would
+     * push the recovery later on every request, and a steady trickle of traffic could
+     * postpone it indefinitely.
+     */
+    private async armRecoveryWake(rethrow = false): Promise<void> {
+        await this.armUnlessSooner(recoveryWakeAt(Date.now()), rethrow);
+    }
+
+    /**
+     * Arm the poll alarm for `target` unless the host already holds a pending one at or
+     * before it. For a wake that may lie far ahead: a fresh instance has no memo of the
+     * platform's alarm, and {@link ShardDO.scheduleGlobalPoll} would replace it unseen.
+     *
      * A slot time that is already past is the alarm that just fired, not a pending
      * one, so it does not count: skipping on it would leave the shard idle.
      */
-    private async armRecoveryWake(rethrow = false): Promise<void> {
+    private async armUnlessSooner(target: number, rethrow = false): Promise<void> {
         const now = Date.now();
-        const target = recoveryWakeAt(now);
         const pending = await Promise.resolve(this.shardHost.alarms.get()).catch((): undefined => undefined);
 
         if (typeof pending === "number" && pending > now && pending <= target) {

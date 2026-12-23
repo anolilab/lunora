@@ -689,13 +689,10 @@ ${broadcastBody}
                         hasVectorIndexes
                             ? `
                 // Vectorize is outside this shard's SQLite and cannot roll back, so
-                // the sync is held until the mutation's transaction has COMMITTED
-                // (\`deferAfterCommit\`) instead of running inline. Inline, a write
-                // that later aborted left a vector pointing at a row that does not
-                // exist — which a search then surfaces — and a rolled-back delete
-                // left the row with its vector already purged. Outside a
-                // transaction (an action) nothing is open and it runs at once.
-                ...(onWrite === undefined ? {} : { onWrite: (event) => this.deferAfterCommit(() => onWrite(event)) }),`
+                // the sync runs only once the write has COMMITTED. Until it succeeds a
+                // record stored with the row keeps it listed, and the shard's alarm
+                // retries it. An action's write has committed already and syncs at once.
+                ...this.vectorSyncWriter(vectorSync),`
                             : ""
                     }
                 scheduler,

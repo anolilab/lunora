@@ -97,8 +97,7 @@ class WriteHookShard extends ShardDO {
         return createShardCtxDb({
             broadcast: () => undefined,
             inTransaction: () => this.isInTransaction(),
-            // Exactly how the emitter wires the vector-sync hook: held until the
-            // transaction commits, run inline when none is open.
+            // Held until the transaction commits, run inline when none is open.
             onWrite: (event) =>
                 this.deferAfterCommit(async () => {
                     await this.beforeLand?.(event);

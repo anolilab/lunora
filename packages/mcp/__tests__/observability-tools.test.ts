@@ -15,6 +15,7 @@ const OBSERVABILITY_NAMES = [
     "lunora_get_query_insights",
     "lunora_get_migration_status",
     "lunora_get_schedule_outbox",
+    "lunora_get_vector_sync_queue",
 ];
 
 /** A log ring entry, as `__lunora_admin__:getLogs` returns it (newest first). */
@@ -415,6 +416,22 @@ describe("the remaining reads", () => {
 
         expect(mock.query).toHaveBeenCalledWith({ __lunoraRef: ADMIN_FUNCTIONS.getScheduleOutbox }, expect.objectContaining({ cursor: "0:100:job-1" }), {});
         expect(result.structuredContent).toStrictEqual({ entries: [], nextCursor: "1:200:job-9" });
+    });
+
+    it("lunora_get_vector_sync_queue forwards the page and shard to the queue read", async () => {
+        expect.assertions(2);
+
+        const page = { entries: [{ attempts: 8, error: "unreachable", id: "p1", parked: true, table: "posts" }], nextCursor: "next" };
+        const mock = mockClient({ [ADMIN_FUNCTIONS.getVectorSyncQueue]: page });
+        const result = await callTool(
+            mock.asClient,
+            "lunora_get_vector_sync_queue",
+            { cursor: "this", limit: 5, shardKey: "org-1" },
+            { allowObservability: true },
+        );
+
+        expect(mock.query).toHaveBeenCalledWith({ __lunoraRef: ADMIN_FUNCTIONS.getVectorSyncQueue }, { cursor: "this", limit: 5 }, { shardKey: "org-1" });
+        expect(result.structuredContent).toStrictEqual(page);
     });
 
     it("refuses a shardKey of the wrong type instead of reading the default shard", async () => {

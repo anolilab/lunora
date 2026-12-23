@@ -293,9 +293,9 @@ interface WriteEvent {
 }
 
 /**
- * Side-effect run inline after a row write commits and the delta broadcasts.
- * Awaited within the write path so failures surface to the caller — used to
- * keep external stores (e.g. Vectorize) in sync atomically with the write.
+ * Side-effect run after a row is written and the delta broadcasts. Awaited within
+ * the write path, so whatever it throws surfaces to the caller. The vector sync hands
+ * its work to the shard's after-commit chain here and settles its own failures.
  */
 type WriteHook = (event: WriteEvent) => Promise<void> | void;
 
@@ -438,6 +438,15 @@ interface CtxDbOptions {
      * pre-range behaviour, and still correct, just less selective.
      */
     onReadRange?: (range: KeyRange) => void;
+
+    /**
+     * Called for every stored or deleted row, in the same synchronous step as the
+     * write: before its indexes are updated, before any trigger runs and before {@link CtxDbOptions.onWrite}, which a
+     * throwing `after` trigger skips. For bookkeeping that has to commit with the row
+     * even where no transaction is open. A throw surfaces to the caller, and rolls the
+     * row back with the transaction if there is one.
+     */
+    onRowStored?: (table: string, id: string) => void;
 
     /**
      * Notified when `.dropStalePatches()` discards a write. The drop is otherwise
@@ -2903,6 +2912,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
     };
     const onIndexUse = options.onIndexUse ?? (() => undefined);
     const reportWrite = options.onWrite ?? (() => undefined);
+    const reportStored = options.onRowStored ?? (() => undefined);
 
     /**
      * Charge writes on the same hook every write path already awaits, so no
@@ -4409,6 +4419,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 const stamped = applyOnUpdate(softDeleteTable, deleteSet, merged, auth);
 
                 runGuardedWrite(sql, tableName, patchRowSql(tableName), [encodeDocJson(merged), id, existingJson]);
+                reportStored(tableName, id);
 
                 // Search stays maintained (the marker filter hides it on read), but
                 // the rank companion and external stores (Vectorize) have NO read-time
@@ -4457,6 +4468,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // and keeps `existing` (used for the aggregate/rank -prev steps) in
             // sync with what was actually on disk.
             runGuardedWrite(sql, tableName, deleteRowSql(tableName), [id, existingJson]);
+            reportStored(tableName, id);
 
             syncSearch(tableName, id, undefined);
             syncGeo(tableName, id, undefined);
@@ -5048,6 +5060,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             ensureGeoBackfilledForTable(tableName);
 
             runWrite(sql, tableName, insertRowSql(tableName), [id, creationTime, encodeDocJson(documentWithMeta)]);
+            reportStored(tableName, id);
 
             syncCompanionsForInsert(tableName, id, documentWithMeta);
 
@@ -5210,6 +5223,10 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
 
                     runWrite(sql, tableName, batch.sql, batch.params);
                     written = start + chunk.length;
+
+                    for (const { id } of chunk) {
+                        reportStored(tableName, id);
+                    }
                 }
             } catch (error) {
                 // A committed chunk without its companions would leave the aggregate,
@@ -5412,6 +5429,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // keeps `existing` — used for the aggregate/rank -prev steps — in
             // sync with what is actually on disk).
             runGuardedWrite(sql, tableName, patchRowSql(tableName), [encodeDocJson(merged), id, existingJson]);
+            reportStored(tableName, id);
 
             syncSearch(tableName, id, merged, existing);
             syncGeo(tableName, id, merged);
@@ -5995,6 +6013,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // clobbered (and keeps `previous` — used for the aggregate/rank
             // -prev steps — in sync with disk).
             runGuardedWrite(sql, tableName, replaceRowSql(tableName), [creationTime, encodeDocJson(replaced), id, existingJson]);
+            reportStored(tableName, id);
 
             syncSearch(tableName, id, replaced, previous);
             syncGeo(tableName, id, replaced);

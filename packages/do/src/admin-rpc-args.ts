@@ -1253,6 +1253,27 @@ const parseScheduleOutboxEntryArgs = (op: string, args: Record<string, unknown>)
 };
 
 /**
+ * Validate the `retryVectorSync` payload: no arguments for every record, `table`
+ * for one table's, `table` and `id` for one row's. Strict, because a misspelt
+ * filter read as "all" would re-embed far more than was asked for.
+ */
+const parseRetryVectorSyncArgs = (args: Record<string, unknown>): { id?: string; table?: string } => {
+    const { id, table } = args;
+
+    for (const [name, value] of Object.entries({ id, table })) {
+        if (value !== undefined && (typeof value !== "string" || value === "")) {
+            throw new LunoraError("BAD_REQUEST", `retryVectorSync: \`${name}\` must be a non-empty string, or omitted`);
+        }
+    }
+
+    if (id !== undefined && table === undefined) {
+        throw new LunoraError("BAD_REQUEST", "retryVectorSync: `id` needs the `table` it belongs to");
+    }
+
+    return { ...(id === undefined ? {} : { id: id as string }), ...(table === undefined ? {} : { table: table as string }) };
+};
+
+/**
  * Validate the `__lunora_admin__:rankBefore` payload. `table`, `index`,
  * `partitionKey`, and `rowId` must be non-empty strings and `sortValues` must
  * be an array; anything else throws a 400 `LunoraError` so the cross-shard
@@ -1832,6 +1853,7 @@ export {
     parseRecordQueueMessageArgs,
     parseReleaseShardRegistrationArgs,
     parseReplayQueueMessageArgs,
+    parseRetryVectorSyncArgs,
     parseRunAsArgs,
     parseRunInternalArgs,
     parseRunMigrationArgs,

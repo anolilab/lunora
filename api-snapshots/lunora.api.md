@@ -3459,6 +3459,10 @@ Re-exported from `@lunora/shard-engine` — signature tracked at its source.
 
 Re-exported from `@lunora/shard-engine` — signature tracked at its source.
 
+### `VectorSyncTarget` (interface)
+
+Re-exported from `@lunora/do` — signature tracked at its source.
+
 ### `WhereInput` (interface)
 
 Re-exported from `@lunora/shard-engine` — signature tracked at its source.

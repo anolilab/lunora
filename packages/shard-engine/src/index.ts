@@ -153,6 +153,20 @@ export {
 } from "./ctx-db-shape-poke-cursor";
 export type { ShapeRow } from "./ctx-db-shapes";
 export { selectShapeMembers, selectShapeRows } from "./ctx-db-shapes";
+export type { VectorSyncEntry, VectorSyncRecord } from "./ctx-db-vector-sync";
+export {
+    failVectorSync,
+    forgetVectorSync,
+    nextVectorSyncAt,
+    readDueVectorSync,
+    readVectorSync,
+    readVectorSyncDocument,
+    readVectorSyncQueue,
+    recordVectorSync,
+    requeueVectorSync,
+    startVectorSync,
+    VECTOR_SYNC_TABLE,
+} from "./ctx-db-vector-sync";
 export type {
     DataMigrationDocument,
     DataMigrationLike,

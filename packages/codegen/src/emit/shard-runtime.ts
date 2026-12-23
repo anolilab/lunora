@@ -866,9 +866,9 @@ const emitPaymentFragments = (
  * present; `WorkflowsResult` / `QueuesResult` are added only when the project
  * declares workflows / queues (their `*Metadata()` overrides reference them),
  * `SearchBackfillProgress` only when it has shard-local search indexes (the
- * `backfillSearch` override's return type) and `WriteHook` only when it has
- * vector indexes (the auto-sync write hook), so a workflow-/queue-/search-/
- * vector-free app's import line stays minimal.
+ * `backfillSearch` override's return type) and `VectorSyncTarget` / `WriteHook`
+ * only when it has vector indexes (the auto-sync write hook and its retry), so a
+ * workflow-/queue-/search-/vector-free app's import line stays minimal.
  */
 const buildDoTypeImports = (hasVectors: boolean, hasWorkflows: boolean, hasQueues: boolean, hasFlags: boolean, hasShardSearchIndexes: boolean): string[] => [
     "AdvisoryFinding",
@@ -911,7 +911,7 @@ const buildDoTypeImports = (hasVectors: boolean, hasWorkflows: boolean, hasQueue
     "TransactionCaller",
     ...(hasVectors ? ["VectorBackfillProgress"] : []),
     ...(hasWorkflows ? ["WorkflowsResult"] : []),
-    ...(hasVectors ? ["WriteHook"] : []),
+    ...(hasVectors ? ["VectorSyncTarget", "WriteHook"] : []),
 ];
 
 export {

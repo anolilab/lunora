@@ -1,17 +1,15 @@
 import { useLunora } from "@lunora/react";
 import type { ReactElement } from "react";
-import { useState } from "react";
 
 import { ConfirmButton } from "../../components/confirm-button";
+import CursorPager from "../../components/cursor-pager";
 import { ShardInput } from "../../components/shard-input";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Card, CardContent } from "../../components/ui/card";
 import { EmptyState } from "../../components/ui/empty-state";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table";
-import { useAdminQuery } from "../../hooks/use-admin-query";
-import { useAutoRefresh } from "../../hooks/use-auto-refresh";
-import { useShardKey } from "../../hooks/use-shard-key";
+import useShardQueue from "../../hooks/use-shard-queue";
 import { useT } from "../../i18n/i18n-context";
 import type { ScheduleOutboxEntry, ScheduleOutboxResult } from "../../lib/admin";
 import { ADMIN_FUNCTIONS } from "../../lib/admin";
@@ -118,82 +116,18 @@ const OutboxTable = ({ entries, onAct }: OutboxTableProps): ReactElement => {
     );
 };
 
-interface OutboxPagerProps {
-    readonly cursor: string | undefined;
-    readonly nextCursor: string | undefined;
-    readonly onFirst: () => void;
-    readonly onNext: (cursor: string) => void;
-}
-
-const OutboxPager = ({ cursor, nextCursor, onFirst, onNext }: OutboxPagerProps): ReactElement | undefined => {
-    const t = useT();
-
-    if (cursor === undefined && nextCursor === undefined) {
-        return undefined;
-    }
-
-    return (
-        <div className="flex justify-end gap-1.5">
-            {cursor !== undefined && (
-                <Button data-testid="outbox-first-page" onClick={onFirst} size="sm" type="button" variant="outline">
-                    {t("First page")}
-                </Button>
-            )}
-            {nextCursor !== undefined && (
-                <Button
-                    data-testid="outbox-next-page"
-                    onClick={() => {
-                        onNext(nextCursor);
-                    }}
-                    size="sm"
-                    type="button"
-                    variant="outline"
-                >
-                    {t("Next page")}
-                </Button>
-            )}
-        </div>
-    );
-};
-
 /**
  * Deferred `ctx.scheduler` jobs a shard still holds: the mutation committed, the
  * hand-off to the scheduler has not landed. They are invisible to the Scheduled
  * jobs view (the SchedulerDO has never seen them) and to `ctx.scheduler.cancel`,
  * so this is where an operator finds them, retries one now, or drops one for
  * good — the only way to stop a `retry.forever` job that is still waiting.
- *
- * The retry loop writes the table without a live push, so this polls on the
- * shared auto-refresh interval and refetches after each action.
  */
 export const ScheduleOutboxJobs = ({ initialShardKey }: ScheduleOutboxJobsProps = {}): ReactElement => {
     const client = useLunora();
     const t = useT();
-    const { queryShardKey, setShardKey, shardKey } = useShardKey(initialShardKey);
-
-    // A cursor belongs to the shard it was read from. Adjusting state during render drops the
-    // stored one the moment the shard changes, so returning to a shard opens on page one.
-    const [page, setPage] = useState<{ cursor: string | undefined; shardKey: string }>({ cursor: undefined, shardKey: queryShardKey });
-
-    if (page.shardKey !== queryShardKey) {
-        setPage({ cursor: undefined, shardKey: queryShardKey });
-    }
-
-    const cursor = page.shardKey === queryShardKey ? page.cursor : undefined;
-    // While the debounce settles the input names a shard the rows on screen do not belong to.
-    const settling = shardKey.trim() !== queryShardKey;
-
-    const { data, error, poll, refetch } = useAdminQuery<ScheduleOutboxResult>(ADMIN_FUNCTIONS.getScheduleOutbox, cursor === undefined ? {} : { cursor }, {
-        shardKey: queryShardKey,
-    });
-    const entries = settling ? undefined : data?.entries;
-    const nextCursor = settling ? undefined : data?.nextCursor;
-
-    // Tagged with the shard it came from: a reply that lands after the operator moved on is not about the shard on screen.
-    const [actionError, setActionError] = useState<{ message: string; shardKey: string } | undefined>(undefined);
-    const shownError = error ?? (actionError?.shardKey === queryShardKey ? actionError.message : undefined);
-
-    useAutoRefresh(poll, true);
+    const { cursor, entries, error, nextCursor, queryShardKey, refetch, setActionError, setCursor, setShardKey, shardKey } =
+        useShardQueue<ScheduleOutboxResult>(ADMIN_FUNCTIONS.getScheduleOutbox, initialShardKey);
 
     const act = async (reference: typeof DROP_ENTRY, id: string): Promise<void> => {
         setActionError(undefined);
@@ -203,12 +137,12 @@ export const ScheduleOutboxJobs = ({ initialShardKey }: ScheduleOutboxJobsProps 
 
             // A drop of an entry that is already gone is what was asked for; a retry is not.
             if (reply.retried === false) {
-                setActionError({ message: t("That job is no longer in the outbox."), shardKey: queryShardKey });
+                setActionError(t("That job is no longer in the outbox."));
             }
 
             refetch();
         } catch (error_) {
-            setActionError({ message: errorMessage(error_), shardKey: queryShardKey });
+            setActionError(errorMessage(error_));
         }
     };
 
@@ -216,24 +150,23 @@ export const ScheduleOutboxJobs = ({ initialShardKey }: ScheduleOutboxJobsProps 
         <div className="flex flex-col gap-3" data-testid="lunora-schedule-outbox">
             <ShardInput onChange={setShardKey} testId="outbox-shard-input" value={shardKey} />
 
-            {shownError !== undefined && (
+            {error !== undefined && (
                 <p className="text-sm text-destructive" data-testid="outbox-error" role="alert">
-                    {shownError}
+                    {error}
                 </p>
             )}
 
             {entries?.length === 0 && cursor === undefined && <OutboxEmptyState />}
             {entries !== undefined && entries.length > 0 && <OutboxTable entries={entries} onAct={act} />}
 
-            <OutboxPager
+            <CursorPager
                 cursor={cursor}
                 nextCursor={nextCursor}
                 onFirst={() => {
-                    setPage({ cursor: undefined, shardKey: queryShardKey });
+                    setCursor(undefined);
                 }}
-                onNext={(next) => {
-                    setPage({ cursor: next, shardKey: queryShardKey });
-                }}
+                onNext={setCursor}
+                testId="outbox"
             />
         </div>
     );

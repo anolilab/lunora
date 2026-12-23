@@ -10,6 +10,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from ".
 import useStudioClient from "../../hooks/use-studio-client";
 import { useT } from "../../i18n/i18n-context";
 import { errorMessage, fireAndForget, formatCell } from "../../lib/internal";
+import VectorSyncQueue from "./vector-sync-queue";
 
 interface VectorBrowserProps {
     /**
@@ -128,13 +129,14 @@ const VectorMatches = ({ matches }: { readonly matches: ReadonlyArray<VectorQuer
 };
 
 /**
- * Read-only **vector index browser**. Lists every Vectorize index the schema
+ * **Vector index browser**. Lists every Vectorize index the schema
  * declares (via the generated `LUNORA_VECTOR_INDEXES` registry — Vectorize can't
  * enumerate indexes at runtime), each merged with live `describe()` stats
  * (vector count, processing watermark) when the binding is reachable. Selecting
  * an index shows its declared shape and offers a similarity search: the worker
  * embeds the query text with the index's embedder and returns the nearest
  * matches. An index with no embedder lists read-only — the search reports it.
+ * Below them, the rows whose vectors are still to be synced.
  */
 
 export const VectorBrowser = ({ loadIndexes, runQuery }: VectorBrowserProps = {}): ReactElement => {
@@ -268,41 +270,44 @@ export const VectorBrowser = ({ loadIndexes, runQuery }: VectorBrowserProps = {}
             {indexes !== null && indexes.length > 0 && <VectorIndexTable indexes={indexes} onSelect={onSelect} selected={selected} />}
 
             {selectedIndex !== null && (
-                <section className="border border-border bg-card p-3" data-testid="vector-detail">
-                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                        <Detail label={t("field")} value={selectedIndex.field} />
-                        <Detail label={t("dimensions")} value={selectedIndex.dimensions} />
-                        <Detail label={t("metric")} value={selectedIndex.metric} />
-                        <Detail label={t("vectors")} value={selectedIndex.vectorsCount} />
-                    </div>
+                <>
+                    <section className="border border-border bg-card p-3" data-testid="vector-detail">
+                        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                            <Detail label={t("field")} value={selectedIndex.field} />
+                            <Detail label={t("dimensions")} value={selectedIndex.dimensions} />
+                            <Detail label={t("metric")} value={selectedIndex.metric} />
+                            <Detail label={t("vectors")} value={selectedIndex.vectorsCount} />
+                        </div>
 
-                    {selectedIndex.metadata !== undefined && selectedIndex.metadata.length > 0 && (
-                        <p className="mt-3 text-xs text-muted-foreground" data-testid="vector-metadata">
-                            {t("metadata")}: <span className="font-mono">{selectedIndex.metadata.join(", ")}</span>
-                        </p>
-                    )}
+                        {selectedIndex.metadata !== undefined && selectedIndex.metadata.length > 0 && (
+                            <p className="mt-3 text-xs text-muted-foreground" data-testid="vector-metadata">
+                                {t("metadata")}: <span className="font-mono">{selectedIndex.metadata.join(", ")}</span>
+                            </p>
+                        )}
 
-                    <div className="mt-3 flex flex-wrap items-center gap-2">
-                        <Input
-                            className="min-w-[18rem] flex-1"
-                            data-testid="vector-query-input"
-                            onChange={onQueryTextChange}
-                            placeholder={t("Search by similarity…")}
-                            value={queryText}
-                        />
-                        <Button data-testid="vector-search" disabled={searching || queryText.trim() === ""} onClick={onSearch}>
-                            {searching ? t("Searching…") : t("Search")}
-                        </Button>
-                    </div>
+                        <div className="mt-3 flex flex-wrap items-center gap-2">
+                            <Input
+                                className="min-w-[18rem] flex-1"
+                                data-testid="vector-query-input"
+                                onChange={onQueryTextChange}
+                                placeholder={t("Search by similarity…")}
+                                value={queryText}
+                            />
+                            <Button data-testid="vector-search" disabled={searching || queryText.trim() === ""} onClick={onSearch}>
+                                {searching ? t("Searching…") : t("Search")}
+                            </Button>
+                        </div>
 
-                    {queryError !== null && (
-                        <p className="mt-2 text-sm text-destructive" data-testid="vector-query-error" role="alert">
-                            {queryError}
-                        </p>
-                    )}
+                        {queryError !== null && (
+                            <p className="mt-2 text-sm text-destructive" data-testid="vector-query-error" role="alert">
+                                {queryError}
+                            </p>
+                        )}
 
-                    {matches !== null && <VectorMatches matches={matches} />}
-                </section>
+                        {matches !== null && <VectorMatches matches={matches} />}
+                    </section>
+                    <VectorSyncQueue />
+                </>
             )}
         </div>
     );

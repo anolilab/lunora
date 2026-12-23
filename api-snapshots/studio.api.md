@@ -64,6 +64,7 @@ const ADMIN_FUNCTIONS: {
     readonly getSecurityAudit: "__lunora_admin__:getSecurityAudit";
     readonly getSettings: "__lunora_admin__:getSettings";
     readonly getTraces: "__lunora_admin__:getTraces";
+    readonly getVectorSyncQueue: "__lunora_admin__:getVectorSyncQueue";
     readonly getWorkflowInstanceStatus: "__lunora_admin__:getWorkflowInstanceStatus";
     readonly ignoreIssue: "__lunora_admin__:ignoreIssue";
     readonly importShard: "__lunora_admin__:importShard";
@@ -76,6 +77,7 @@ const ADMIN_FUNCTIONS: {
     readonly replayQueueMessage: "__lunora_admin__:replayQueueMessage";
     readonly requeueParkedAlerts: "__lunora_admin__:requeueParkedAlerts";
     readonly retryOutboxEntry: "__lunora_admin__:retryOutboxEntry";
+    readonly retryVectorSync: "__lunora_admin__:retryVectorSync";
     readonly resolveIssue: "__lunora_admin__:resolveIssue";
     readonly rlsPolicies: "__lunora_admin__:rlsPolicies";
     readonly schemaHistory: "__lunora_admin__:schemaHistory";
@@ -2712,11 +2714,15 @@ const MESSAGE_IDS: readonly [
     "metadata",
     "metric",
     "No matches.",
+    "No row is waiting for a vector sync.",
     "No vector indexes.",
+    "Retry all",
+    "Rows waiting for a vector sync",
     "score",
     "Search",
     "Search by similarity…",
     "Searching…",
+    "Their write committed, but the index may still hold the old vector.",
     "vectors",
     "Vectors",
     "Add a kv_namespaces binding to wrangler.jsonc — it appears here automatically, no wiring needed.",

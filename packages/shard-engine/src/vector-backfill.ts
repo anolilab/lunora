@@ -33,6 +33,7 @@ import { sql as dsql } from "drizzle-orm";
 import type { SqlExec } from "./ctx-db";
 import { readKeysetPage } from "./ctx-db-backfill";
 import { readBackfillState } from "./ctx-db-search-state";
+import { forgetVectorSync, readVectorSync } from "./ctx-db-vector-sync";
 import { runDrizzle } from "./do-exec";
 import { tryRowToDocument } from "./do-sql";
 
@@ -250,9 +251,25 @@ const runPage = async (
 
     try {
         const { failures, page } = await ordered(
-            () => readPage(sql, table, cursor),
+            () => {
+                const read = readPage(sql, table, cursor);
+
+                const records = read.documents.map(({ id }) => readVectorSync(sql, table, id)).filter((record) => record !== undefined);
+
+                return { page: read, records };
+            },
             async (read) => {
-                return { failures: await sync(table, read.documents), page: read };
+                const rowFailures = await sync(table, read.page.documents);
+                const failed = new Set(rowFailures.map((failure) => failure.id));
+
+                // This page wrote the vectors those failed syncs did not.
+                for (const record of read.records) {
+                    if (!failed.has(record.id)) {
+                        forgetVectorSync(sql, record);
+                    }
+                }
+
+                return { failures: rowFailures, page: read.page };
             },
         );
 

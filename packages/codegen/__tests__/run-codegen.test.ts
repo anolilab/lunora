@@ -4883,7 +4883,7 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
             expect(output).toContain("vectors?: (env: Record<string, unknown>) => Record<string, VectorizeIndexLike>;");
             expect(output).toContain("const vectorSync = this.vectorSync(env);");
             expect(output).toContain("onWrite: createVectorSyncHook(");
-            expect(output).toContain("...(onWrite === undefined ? {} : { onWrite: (event) => this.deferAfterCommit(() => onWrite(event)) }),");
+            expect(output).toContain("...this.vectorSyncWriter(vectorSync),");
             expect(output).toContain("vectors,");
 
             // `backfillVectors`: the same hook over the rows that predate the index,
@@ -4923,8 +4923,8 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
             );
 
             // A Studio row edit or a replayed remote-dev write syncs the index as a mutation's write does.
-            expect(adminWriter).toContain("const onWrite = options?.vectorSync === false ? undefined : this.vectorSync(env)?.onWrite;");
-            expect(adminWriter).toContain("...(onWrite === undefined ? {} : { onWrite: (event) => this.deferAfterCommit(() => onWrite(event)) }),");
+            expect(adminWriter).toContain("const vectorSync = options?.vectorSync === false ? undefined : this.vectorSync(env);");
+            expect(adminWriter).toContain("...this.vectorSyncWriter(vectorSync),");
             // A follower replaying its owner's changelog leaves the owner's index alone, and an import is left to
             // `backfillVectors`: the changelog replay and the import are the two writers built without the sync.
             expect(output.split("const writer = this.adminWriter(undefined, undefined, { replay: args.replay === true, vectorSync: false });")).toHaveLength(3);
@@ -5022,7 +5022,7 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
                 'const rowVectors = createRowVectors(lunora, { namespace: vectorShardKey === ROOT_SHARD_NAME ? undefined : vectorShardKey, shardedIndexNames: ["by_body"] });',
             );
             expect(output).toContain("vectors,");
-            expect(output).toContain("...(onWrite === undefined ? {} : { onWrite: (event) => this.deferAfterCommit(() => onWrite(event)) }),");
+            expect(output).toContain("...this.vectorSyncWriter(vectorSync),");
         });
 
         it("scopes the createVectorSyncHook auto-sync by the DO's shard key when the vectorized table is indexed via a standalone defineVectorIndex (Shape B), not inline .vectorize()", () => {
@@ -5063,7 +5063,7 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
                 'const vectors = createContextVectors(lunora, { deferAfterCommit: (work) => this.deferAfterCommit(work), namespace: vectorShardKey === ROOT_SHARD_NAME ? undefined : vectorShardKey, shardedIndexNames: ["by_body"] });',
             );
             expect(output).toContain("vectors,");
-            expect(output).toContain("...(onWrite === undefined ? {} : { onWrite: (event) => this.deferAfterCommit(() => onWrite(event)) }),");
+            expect(output).toContain("...this.vectorSyncWriter(vectorSync),");
         });
 
         it("lists only the sharded table's index in shardedIndexNames for a MIXED schema (one sharded, one root-scoped vectorized table)", () => {

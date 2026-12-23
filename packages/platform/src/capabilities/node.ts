@@ -212,7 +212,7 @@ const NODE_CAPABILITIES: PlatformCapabilities = {
         keyValueStore: { level: "emulated", note: "better-sqlite3 table behind the ShardKvStore API — not a dedicated KV product" },
         vectorStore: {
             level: "unsupported",
-            note: "No Vectorize-equivalent binding implemented, so codegen emits neither ctx.vectors nor the `backfillVectors` override; the admin op answers NOT_IMPLEMENTED, and an index's declared `model` is accepted but read by nothing",
+            note: "No Vectorize-equivalent binding implemented, so codegen emits neither ctx.vectors nor the write sync behind `backfillVectors` and `retryVectorSync`; both admin ops answer NOT_IMPLEMENTED, and an index's declared `model` is accepted but read by nothing",
         },
         ai: {
             level: "emulated",
