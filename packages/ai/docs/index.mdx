@@ -490,6 +490,8 @@ import { defineRag } from "@lunora/ai/rag";
 import type { RagEmbedder, RagVectorMatch, RagVectorRecord, RagVectorStore } from "@lunora/ai/rag";
 import type { SqlClient } from "@lunora/hyperdrive";
 
+// create table chunks (id text primary key, namespace text, embedding vector(1536), metadata jsonb);
+
 // pgvector reads a vector's text form, `[0.1,0.2,…]`, which is what JSON.stringify writes.
 const embedAsVector = async (embed: RagEmbedder | undefined, text: string | undefined): Promise<string> => {
     if (embed === undefined || text === undefined) {
@@ -499,37 +501,61 @@ const embedAsVector = async (embed: RagEmbedder | undefined, text: string | unde
     return JSON.stringify(await embed(text));
 };
 
+// The filter carries `rlsFilter`, so it must be applied, never dropped. `@>` expresses only
+// top-level equality, and JSON.stringify drops an `undefined` value, widening the filter to every
+// row; refuse anything else rather than match too much or too little.
+const equalityFilter = (filter: Record<string, unknown> = {}): string => {
+    for (const [key, value] of Object.entries(filter)) {
+        const scalar = value === null || ["boolean", "string"].includes(typeof value) || Number.isFinite(value);
+
+        if (!scalar || key.includes(".")) {
+            throw new Error(`pgStore: filter "${key}" is not a top-level equality`);
+        }
+    }
+
+    return JSON.stringify(filter);
+};
+
+// Ids and JSON go in as JSON text cast `::text::jsonb`: postgres.js under `fetch_types: false`
+// sends a JS array as a malformed literal, and JSON-encodes a string bound to `::jsonb` again.
+const ID_LIST = "select jsonb_array_elements_text($1::text::jsonb)";
+
 const pgStore = (sql: SqlClient): RagVectorStore => ({
     capabilities: {
         maxDimensions: false, // pgvector has no 1536 ceiling
-        maxIdBytes: false,
+        maxIdBytes: false, // a text primary key has no 64-byte id cap
         maxMetadataBytes: false, // nor a 10 KiB metadata budget
         maxTopK: 1000,
         maxTopKWithMetadata: 1000,
     },
-    // Every value is a bound parameter; `text` runs verbatim, so never interpolate into it.
-    deleteByIds: (ids, namespace) => sql.query("delete from chunks where id = any($1) and namespace is not distinct from $2", [ids, namespace ?? null]),
+    // The SQL string runs verbatim: every value goes in the params array, never into the string.
+    deleteByIds: (ids, namespace) =>
+        sql.query(`delete from chunks where id in (${ID_LIST}) and namespace is not distinct from $2`, [JSON.stringify(ids), namespace ?? null]),
     getByIds: (ids, namespace) =>
-        sql.query<RagVectorRecord>("select id, metadata from chunks where id = any($1) and namespace is not distinct from $2", [ids, namespace ?? null]),
+        sql.query<RagVectorRecord>(`select id, metadata from chunks where id in (${ID_LIST}) and namespace is not distinct from $2`, [
+            JSON.stringify(ids),
+            namespace ?? null,
+        ]),
     query: async (input) => {
         const vector = await embedAsVector(input.embed, input.input);
-        // The filter carries `rlsFilter`, so a store must apply it, never drop it. `@>` covers
-        // equality filters; an operator filter (`$in`, `$lt`, …) matches no row here.
         const matches = await sql.query<RagVectorMatch>(
             `select id, metadata, 1 - (embedding <=> $1::vector) as score from chunks
-             where namespace is not distinct from $2 and metadata @> $3::jsonb
+             where namespace is not distinct from $2 and metadata @> $3::text::jsonb
              order by embedding <=> $1::vector limit $4`,
-            [vector, input.namespace ?? null, JSON.stringify(input.filter ?? {}), input.topK ?? 5],
+            [vector, input.namespace ?? null, equalityFilter(input.filter), input.topK ?? 5],
         );
 
         return { count: matches.length, matches };
     },
-    upsert: async (input) =>
-        sql.query(
-            `insert into chunks (id, namespace, embedding, metadata) values ($1, $2, $3::vector, $4::jsonb)
+    upsert: async (input) => {
+        const vector = await embedAsVector(input.embed, input.input);
+
+        return sql.query(
+            `insert into chunks (id, namespace, embedding, metadata) values ($1, $2, $3::vector, $4::text::jsonb)
              on conflict (id) do update set namespace = excluded.namespace, embedding = excluded.embedding, metadata = excluded.metadata`,
-            [input.id, input.namespace ?? null, await embedAsVector(input.embed, input.input), JSON.stringify(input.metadata ?? {})],
-        ),
+            [input.id, input.namespace ?? null, vector, JSON.stringify(input.metadata ?? {})],
+        );
+    },
 });
 
 // `RagContext` does not declare `sql`; the `ActionCtx` an action binds with `docs(ctx)` carries it.
