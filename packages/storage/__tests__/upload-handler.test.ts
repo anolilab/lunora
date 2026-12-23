@@ -1022,7 +1022,7 @@ describe("createUploadHandler maxFileSizeFor (per-request cap)", () => {
 
         const handler = capped(() => MiB);
 
-        await expect(create(handler, { "Upload-Defer-Length": "1" })).resolves.toHaveProperty("status", 413);
+        await expect(create(handler, {})).resolves.toHaveProperty("status", 413);
     });
 
     it("fails closed when the callback throws or answers something that is not a size", async () => {

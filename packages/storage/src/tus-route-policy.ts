@@ -2,7 +2,8 @@
  * The per-protocol checks an upload route makes around `@visulima/storage`'s
  * handler, and the TUS ones: `Upload-Metadata` parsed by upstream's parser,
  * `Upload-Checksum` refused where the provider verifies none, `Upload-Concat`
- * refused always, and an `OPTIONS` answer that offers neither.
+ * and `Upload-Defer-Length` refused always, and an `OPTIONS` answer that offers
+ * none of them.
  */
 import { ERRORS, parseTusMetadata } from "@visulima/storage";
 
@@ -85,9 +86,14 @@ const NO_METADATA: RouteCheck = { declared: { contentType: undefined, metadata: 
  * it assembles in a header, not in the request URL, so an `authorize` that
  * checks ownership by URL would let one caller build a file from another
  * caller's partial upload. `@visulima/storage-client` never sends it.
+ *
+ * `Upload-Defer-Length` is refused on every route: the route enforces
+ * `maxFileSize` against the size a request declares, and a deferred create
+ * declares none, so its `PATCH`es could append past the cap one chunk at a
+ * time. The providers bound only their own `maxUploadSize`, not the route's cap.
  */
 const tusRoutePolicy = (verifiesChecksums: boolean): RoutePolicy => {
-    const refused = new Set(verifiesChecksums ? ["concatenation"] : ["checksum", "concatenation"]);
+    const refused = new Set(verifiesChecksums ? ["concatenation", "creation-defer-length"] : ["checksum", "concatenation", "creation-defer-length"]);
 
     return {
         check: (request) => {
@@ -116,6 +122,16 @@ const tusRoutePolicy = (verifiesChecksums: boolean): RoutePolicy => {
                     refusal: tusErrorResponse(400, {
                         code: "BadRequestError",
                         message: "Upload-Concat is not supported on this upload route: it does not assemble uploads from other uploads",
+                        name: "BadRequestError",
+                    }),
+                };
+            }
+
+            if (request.headers.has("Upload-Defer-Length")) {
+                return {
+                    refusal: tusErrorResponse(400, {
+                        code: "BadRequestError",
+                        message: "Upload-Defer-Length is not supported on this upload route: declare Upload-Length so maxFileSize can be checked",
                         name: "BadRequestError",
                     }),
                 };

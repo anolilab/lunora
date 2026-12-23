@@ -319,6 +319,44 @@ describe("storageRules — write/delete path", () => {
         expect(fake.calls).toEqual([]);
     });
 
+    it("signs a GET or PUT method under rules that allow both", async () => {
+        expect.assertions(1);
+
+        const rules = [
+            defineStorageRule<TestContext>({ bucket: "avatars", on: "read", when: () => true }),
+            defineStorageRule<TestContext>({ bucket: "avatars", on: "write", when: () => true }),
+        ];
+        const fake = createFakeStorage();
+        const handler = lunora.action.use(rulesForTest<TestContext>(rules)).action(async ({ ctx }) => {
+            await ctx.storage.getSignedUrl("user/u1/a.png", { method: "GET" });
+            await ctx.storage.getSignedUrl("user/u1/a.png", { method: "PUT" });
+            await ctx.storage.getSignedUrl("user/u1/a.png", {});
+        });
+
+        await handler.handler(makeContext(fake, "u1"), {});
+
+        expect(fake.calls.map((call) => call.method)).toStrictEqual(["getSignedUrl:GET", "getSignedUrl:PUT", "getSignedUrl:GET"]);
+    });
+
+    it.each([[["PUT"]], ["put"], ["GET\nx"], [7], [null]])("refuses getSignedUrl method %j before signing, whatever the rules allow", async (method) => {
+        expect.assertions(2);
+
+        // A non-literal method used to be classified as a read, and the signer
+        // stringified it: `["PUT"]` minted an upload URL under a read rule. Every
+        // rule here allows, so the refusal can only come from the method itself.
+        const rules = [
+            defineStorageRule<TestContext>({ bucket: "avatars", on: "read", when: () => true }),
+            defineStorageRule<TestContext>({ bucket: "avatars", on: "write", when: () => true }),
+        ];
+        const fake = createFakeStorage();
+        const handler = lunora.action
+            .use(rulesForTest<TestContext>(rules))
+            .action(async ({ ctx }) => ctx.storage.getSignedUrl("user/u1/a.png", { method: method as never }));
+
+        await expect(handler.handler(makeContext(fake, "u1"), {})).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+        expect(fake.calls).toStrictEqual([]);
+    });
+
     it("still gates getSignedUrl (GET) as a read", async () => {
         expect.assertions(1);
 
@@ -738,6 +776,26 @@ describe("storageRules — ctx.db.system is gated against the same rules", () =>
         });
 
         await expect(handler(makeSystemContext(createFakeStorage(), "u1"), {})).rejects.toThrow(LunoraError);
+    });
+
+    it.each(["_Storage", "storage", "users"])("refuses system table %j instead of passing it to the reader ungated", async (table) => {
+        expect.assertions(2);
+
+        // The fake reader answers every name; only the gate can refuse it. A
+        // reader that read an alias as `_storage` would otherwise hand back
+        // every object past the prefix rule.
+        const rule = defineStorageRule<SystemTestContext>({ bucket: "avatars", on: "read", prefix: "user/u1/", when: () => true });
+
+        const { handler } = lunora.action.use(rulesForTest<SystemTestContext>([rule])).action(async ({ ctx }) => {
+            const { system } = (ctx as unknown as SystemTestContext).db;
+
+            return system as { get: (t: string, id: string) => Promise<unknown>; query: (t: string) => { collect: () => Promise<unknown[]> } };
+        });
+
+        const reader = await handler(makeSystemContext(createFakeStorage(), "u1"), {});
+
+        expect(() => reader.query(table)).toThrow(expect.objectContaining({ code: "VALIDATION_ERROR" }));
+        await expect(reader.get(table, "user/u2/secret.png")).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
     });
 
     it("leaves _scheduled_functions and an ungoverned bucket untouched", async () => {

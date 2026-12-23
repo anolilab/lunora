@@ -167,3 +167,39 @@ describe("createSystemReader — independence of sources", () => {
         await expect(reader.query("_storage").collect()).rejects.toThrow(/no storage configured/);
     });
 });
+
+describe("createSystemReader — unknown table names", () => {
+    const makeStorage = (): SystemReaderStorageLike => {
+        return {
+            getMetadata: vi.fn<SystemReaderStorageLike["getMetadata"]>(async (key) => {
+                return { key, size: 1 };
+            }),
+            list: vi.fn<SystemReaderStorageLike["list"]>(async () => {
+                return { objects: [{ key: "user/u2/secret.png", size: 1 }] };
+            }),
+        };
+    };
+
+    it("reads _storage by its exact name", async () => {
+        expect.assertions(2);
+
+        const reader = createSystemReader({ storage: makeStorage() });
+
+        await expect(reader.query("_storage").collect()).resolves.toStrictEqual([{ key: "user/u2/secret.png", size: 1 }]);
+        await expect(reader.get("_storage", "user/u2/secret.png")).resolves.toStrictEqual({ key: "user/u2/secret.png", size: 1 });
+    });
+
+    it.each(["_Storage", "storage", "_storage ", "users"])("refuses %j instead of reading it as _storage", async (table) => {
+        expect.assertions(4);
+
+        // A gate in front of the reader (storageRules) matches the literal
+        // `"_storage"`; another spelling that still reached R2 would pass it.
+        const storage = makeStorage();
+        const reader = createSystemReader({ storage });
+
+        expect(() => reader.query(table as never)).toThrow(/unknown system table/);
+        await expect(reader.get(table as never, "user/u2/secret.png")).rejects.toThrow(/unknown system table/);
+        expect(storage.list).not.toHaveBeenCalled();
+        expect(storage.getMetadata).not.toHaveBeenCalled();
+    });
+});

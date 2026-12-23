@@ -312,9 +312,9 @@ const buildStorageAdminRoutes = (deps: StorageAdminRouteDeps): Record<string, (r
         const expiresInSeconds = Number.isFinite(expiresInRaw) && expiresInRaw > 0 ? Math.min(expiresInRaw, MAX_STORAGE_EXPIRES_IN_SECONDS) : undefined;
         // Optional HTTP method for the presigned URL — the importer uses `PUT` for
         // large blobs that exceed the worker's body-size cap. Validated against an
-        // allowlist rather than cast: the value is caller-supplied and
-        // `buildSignedUrl` signs whatever method string it is handed, so an
-        // unchecked `?method=DELETE` would mint a signed destructive URL.
+        // allowlist rather than cast: the value is caller-supplied, and the
+        // host's `storageSignedUrl` may be any signer, not only `buildSignedUrl`
+        // (which refuses anything but GET/PUT itself).
         const methodRaw = queryParameter(url, "method");
 
         if (methodRaw !== undefined && !SIGNABLE_METHODS.has(methodRaw)) {

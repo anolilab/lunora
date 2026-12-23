@@ -399,10 +399,12 @@ the binding of that same bucket.
   free. Over `createR2UploadStorage` each chunk becomes one part, so
   `chunkSize` has to be the same 5 MiB or more on every chunk (the TUS client's
   default is 5 MiB).
-- **Unsupported TUS extensions.** The binding provider does not offer
-  `creation-defer-length`, `concatenation` (parallel uploads) or `checksum`. A
-  request that sends `Upload-Checksum` anyway gets a `400` before its body is
-  read. The route refuses `Upload-Concat` (`400`) over every provider.
+- **Unsupported TUS extensions.** The route refuses `Upload-Concat`
+  (`concatenation`, parallel uploads) and `Upload-Defer-Length`
+  (`creation-defer-length`: a deferred create declares no size `maxFileSize`
+  could check) with a `400` over every provider. The binding provider does not
+  offer `checksum` either; a request that sends `Upload-Checksum` anyway gets a
+  `400` before its body is read.
 - **Method overrides.** A request carrying `X-HTTP-Method-Override` (or
   `X-HTTP-Method`, `X-Method-Override`) gets a `405`, so no request can pass the
   write gate as one method and run as another.

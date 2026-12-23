@@ -291,6 +291,16 @@ const createSystemReader = (options: SystemReaderOptions = {}): SystemDatabaseRe
         return options.storage;
     };
 
+    // `table` is typed, but a caller can still pass any string at runtime, and
+    // the storage branch below is the fallthrough: without this every other name
+    // (`"_Storage"`, `"storage"`) is a second spelling of `_storage`, which a gate
+    // keyed on the literal name never sees.
+    const assertSystemTable = (table: unknown): void => {
+        if (table !== "_scheduled_functions" && table !== "_storage") {
+            throw new LunoraError("VALIDATION_ERROR", `ctx.db.system: unknown system table "${String(table)}"; expected "_scheduled_functions" or "_storage"`);
+        }
+    };
+
     const collectScheduled = async (): Promise<ScheduledFunctionDoc[]> => {
         const records = await requireScheduler().list();
 
@@ -310,6 +320,8 @@ const createSystemReader = (options: SystemReaderOptions = {}): SystemDatabaseRe
     // concrete `SystemQuery` shapes that TS can't structurally verify against the
     // generic `<T>(table: T) => SystemQuery<T>` signature.
     const queryReader = ((table: SystemTableName) => {
+        assertSystemTable(table);
+
         if (table === "_scheduled_functions") {
             return { collect: collectScheduled };
         }
@@ -319,6 +331,8 @@ const createSystemReader = (options: SystemReaderOptions = {}): SystemDatabaseRe
 
     return {
         get: (async (table: SystemTableName, id: string) => {
+            assertSystemTable(table);
+
             if (table === "_scheduled_functions") {
                 const record = await requireScheduler().get(id);
 

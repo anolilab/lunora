@@ -88,7 +88,17 @@ export const buildSignedUrl = async (
         secret: string;
     } & SignedUrlOptions,
 ): Promise<string> => {
-    const method = args.method ?? "GET";
+    // `method` is the canonical's FIRST newline-delimited field, so any value but
+    // these two literals (one carrying CR/LF, or a non-string that stringifies)
+    // would let one signature satisfy a different key, bucket or expiry. The type
+    // already says `"GET" | "PUT"`; this holds it for a caller that forwards an
+    // unchecked client value.
+    const method: unknown = args.method ?? "GET";
+
+    if (method !== "GET" && method !== "PUT") {
+        throw new LunoraError("VALIDATION_ERROR", '@lunora/storage: signed URL method must be "GET" or "PUT"');
+    }
+
     const expiresInSeconds = args.expiresInSeconds ?? 60 * 60;
 
     // Fail fast on a non-positive/non-finite TTL (which would mint an
@@ -218,7 +228,8 @@ export const verifySignedUrl = async (input: string | URL, secret: string, optio
     // bucket, which is the cross-bucket confusion this parameter exists to stop.
     const bucketName = url.searchParams.get("bucket");
     // A PUT-only content-type pin. Absent → undefined, which canonicalizes the
-    // no-`ct` (GET / unpinned PUT) form.
+    // no-`ct` (unpinned PUT) form. A GET URL never carries one: read for any
+    // method, `ct` would let a caller append a free-text line to a GET canonical.
     const contentType = url.searchParams.get("ct") ?? undefined;
 
     if (!sig || !bucketName || !Number.isInteger(exp)) {
@@ -229,7 +240,7 @@ export const verifySignedUrl = async (input: string | URL, secret: string, optio
         return { reason: "expired", valid: false };
     }
 
-    if (method !== "GET" && method !== "PUT") {
+    if ((method !== "GET" && method !== "PUT") || (method === "GET" && contentType !== undefined)) {
         return { reason: "malformed", valid: false };
     }
 

@@ -412,8 +412,8 @@ const putTargetExists = async (id: string, storage: UploadStorage): Promise<bool
  * within the cap — the library's own accurate `maxFileSize` forwarding
  * already covers that protocol.
  *
- * Known gap: a TUS upload created with `Upload-Defer-Length` (no declared
- * total up front) is not covered by this pre-check.
+ * A TUS create with `Upload-Defer-Length` declares no total, so this check
+ * could not bound it; the TUS route policy refuses that header instead.
  */
 
 const declaredUploadSize = (request: Request, protocol: UploadProtocol): number | undefined => {

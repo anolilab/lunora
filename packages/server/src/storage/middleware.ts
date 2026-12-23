@@ -138,6 +138,17 @@ interface SystemReaderGate {
 }
 
 /**
+ * The gate below filters only the literal `"_storage"`, so it refuses every name
+ * but the two system tables itself rather than trust the reader it wraps (a
+ * structural mirror, so any implementation) to refuse an alias of `_storage`.
+ */
+const assertKnownSystemTable = (table: unknown): void => {
+    if (table !== "_scheduled_functions" && table !== "_storage") {
+        throw new LunoraError("VALIDATION_ERROR", `ctx.db.system: unknown system table "${String(table)}"`);
+    }
+};
+
+/**
  * Gate the `_storage` half of `ctx.db.system` against the SAME rules `gate`
  * closes over, in the same bucket scope as `ctx.storage`.
  *
@@ -177,6 +188,8 @@ const wrapSystemReader = (reader: SystemReaderLike, bucketName: string, gate: Sy
 
     if (typeof get === "function") {
         wrapped.get = async (table: string, id: string) => {
+            assertKnownSystemTable(table);
+
             if (table === "_storage") {
                 gate.assertAllowed("read", id, bucketName);
             }
@@ -187,6 +200,8 @@ const wrapSystemReader = (reader: SystemReaderLike, bucketName: string, gate: Sy
 
     if (typeof query === "function") {
         wrapped.query = (table: string) => {
+            assertKnownSystemTable(table);
+
             const inner = query(table);
             const { collect } = inner;
 
@@ -238,13 +253,25 @@ type OperationResolver = ((args: ReadonlyArray<unknown>) => StorageOperation) | 
  * `generateUploadUrl` alias). A static `read` classification would let a caller
  * mint a PUT/upload URL while only the bucket's `read` rules were consulted,
  * bypassing every `write` rule. Derive the op from the method argument so a PUT
- * URL is gated as a `write`. The default (no `method`, or any non-PUT) is `read`.
+ * URL is gated as a `write`. No `method` is the default `GET`, a `read`.
+ *
+ * Any other value is refused rather than read as a `read`: the minted URL's
+ * method is whatever `@lunora/storage` makes of the value, so a classification
+ * that guesses (an array `["PUT"]`, a lowercase `put`) is one the signer may not share.
  */
 const resolveSignedUrlOperation = (args: ReadonlyArray<unknown>): StorageOperation => {
     const options = args[1];
     const method = typeof options === "object" && options !== null ? (options as { method?: unknown }).method : undefined;
 
-    return typeof method === "string" && method.toUpperCase() === "PUT" ? "write" : "read";
+    if (method === "PUT") {
+        return "write";
+    }
+
+    if (method === undefined || method === "GET") {
+        return "read";
+    }
+
+    throw new LunoraError("VALIDATION_ERROR", 'getSignedUrl: method must be "GET" or "PUT"');
 };
 
 /**

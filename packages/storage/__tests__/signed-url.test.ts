@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { signCanonical } from "../../../shared/hmac-url";
 import { buildSignedUrl, verifySignedUrl } from "../src/signed-url";
 
 describe("signedUrl", () => {
@@ -174,6 +175,36 @@ describe("signedUrl", () => {
 
         expect(result.valid).toBe(false);
         expect(result.reason).toBe("malformed");
+    });
+
+    it.each([["GET\ncdn.test\ndefault\nvictim/key\n9999999999\nx"], ["get"], ["DELETE"], [["PUT"]], [1]])("refuses method %j at sign time", async (method) => {
+        expect.assertions(1);
+
+        // `method` is the canonical's first line. A CR/LF in it shifted every
+        // later field, so the URL minted for `mine/key` (re-supplying the tail
+        // as `ct`) verified for `victim/key` at an expiry past the 7-day ceiling.
+        await expect(
+            buildSignedUrl({ baseUrl: "https://cdn.test", bucketName: "default", key: "mine/key", method: method as never, secret: "shh" }),
+        ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    });
+
+    it("returns malformed for a GET URL carrying a ct line", async () => {
+        expect.assertions(2);
+
+        // A signature over a GET canonical with a sixth line, as only a
+        // newline-bearing method could once mint. Without that line it is an
+        // ordinary GET signature and verifies; with it, `ct` is not read for GET.
+        const exp = Math.floor(Date.now() / 1000) + 60;
+        const plain = `GET\ncdn.test\ndefault\nvictim/key\n${String(exp)}`;
+        const query = `exp=${String(exp)}&method=GET&bucket=default`;
+        const plainSig = await signCanonical("shh", plain);
+        const extendedSig = await signCanonical("shh", `${plain}\nx`);
+
+        await expect(verifySignedUrl(`https://cdn.test/victim/key?${query}&sig=${plainSig}`, "shh")).resolves.toMatchObject({ valid: true });
+        await expect(verifySignedUrl(`https://cdn.test/victim/key?${query}&sig=${extendedSig}&ct=x`, "shh")).resolves.toStrictEqual({
+            reason: "malformed",
+            valid: false,
+        });
     });
 
     it("handles keys with multiple path segments", async () => {
