@@ -1,3 +1,7 @@
+## @lunora/shard-engine [1.0.0-alpha.258](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.257...@lunora/shard-engine@1.0.0-alpha.258) (2026-12-23)
+
+- fix(do): keep live queries working on sockets held by a relay (#2178)
+
 ## @lunora/shard-engine [1.0.0-alpha.257](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.256...@lunora/shard-engine@1.0.0-alpha.257) (2026-12-23)
 
 - Merge commit from fork

@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.509](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.508...@lunora/codegen@1.0.0-alpha.509) (2026-12-23)
+
+- feat(server): let upsert restore a soft-deleted row (#2187)
+
 ## @lunora/codegen [1.0.0-alpha.508](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.507...@lunora/codegen@1.0.0-alpha.508) (2026-12-23)
 
 - Merge commit from fork

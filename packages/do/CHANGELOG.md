@@ -1,3 +1,7 @@
+## @lunora/do [1.0.0-alpha.350](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.349...@lunora/do@1.0.0-alpha.350) (2026-12-23)
+
+- fix(do): keep live queries working on sockets held by a relay (#2178)
+
 ## @lunora/do [1.0.0-alpha.349](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.348...@lunora/do@1.0.0-alpha.349) (2026-12-23)
 
 - Merge commit from fork

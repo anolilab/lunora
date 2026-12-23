@@ -1,3 +1,7 @@
+## @lunora/testing [1.0.0-alpha.355](https://github.com/anolilab/lunora/compare/@lunora/testing@1.0.0-alpha.354...@lunora/testing@1.0.0-alpha.355) (2026-12-23)
+
+- feat(server): let upsert restore a soft-deleted row (#2187)
+
 ## @lunora/testing [1.0.0-alpha.354](https://github.com/anolilab/lunora/compare/@lunora/testing@1.0.0-alpha.353...@lunora/testing@1.0.0-alpha.354) (2026-12-23)
 
 - fix(server): explain an upsert blocked by a soft-deleted row (#2173)
