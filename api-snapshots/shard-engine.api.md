@@ -1851,7 +1851,10 @@ class OwnerRelay extends RelayLink {
     forwardLiveControl(call: LiveSocketControlCall): Promise<Response | undefined>;
     forwardLiveFrame(topic: string, key: string, frame: string): Promise<void>;
     forwardLiveRevoke(call: LiveRevokeCall): Promise<number>;
-    onFlush(changed: Set<string>, frameCursor: number): Promise<void>;
+    forwardDelta(delta: MutationDelta): Promise<void>;
+    onFlush(changed: Set<string>, frameCursor: number, changedKeys?: ReadonlyMap<string, IndexKeyEntry[] | undefined>, bookmark?: string): Promise<void>;
+    resendOwedChanges(): Promise<boolean>;
+    owesChanges(): boolean;
     seedRelayShape(): Promise<"ok" | undefined | {
         code: string;
         docsUrl?: string;
@@ -1869,16 +1872,16 @@ class OwnerRelay extends RelayLink {
     protected refusesAsIdle(): boolean;
     protected onLiveControl(control: LiveSocketControlCall): Promise<Response>;
     protected onWhisperFrame(message: RelayFrame): Promise<void>;
+    protected onQueryRun(message: RelayQueryRun): Promise<Response>;
     protected onShapeSubscribe(message: RelayShapeSubscribe): RelayShapeSeed;
     protected onShapePoke(): RelayPokeDelivery;
-    protected bindingName(): string | undefined;
 }
 ```
 
 ### `OwnerRelayFrame` (type)
 
 ```ts
-type OwnerRelayFrame = RelayAttach | RelayDetach | RelayFrame | RelayLiveControl | RelayLiveFrame | RelayLiveRevoke | RelayRoomEvent | RelayShapePoke | RelayShapeSubscribe | RelayShapeUnsubscribe;
+type OwnerRelayFrame = RelayAttach | RelayDelta | RelayDetach | RelayFrame | RelayLifecycle | RelayLiveControl | RelayLiveFrame | RelayLiveRevoke | RelayQueryRun | RelayRoomEvent | RelayShapePoke | RelayShapeSubscribe | RelayShapeUnsubscribe | RelayTablesChanged | RelayWhisperAuthorize;
 ```
 
 ### `PaginationOptions` (interface)
@@ -2111,6 +2114,12 @@ const RELATION_EXISTS_KEY: unique symbol;
 
 ```ts
 const RELATION_FUNCTION_PREFIX = "__lunora_relation__:";
+```
+
+### `RELAY_QUERY_BATCH` (const)
+
+```ts
+const RELAY_QUERY_BATCH = 256;
 ```
 
 ### `RELAY_SIGNATURE_HEADER` (const)
@@ -2583,6 +2592,8 @@ interface RelayFrame {
 
 ```ts
 interface RelayHost {
+    applyChangedTables: (changed: Set<string>, keys: Map<string, IndexKeyEntry[] | undefined>, bookmarks: ReadonlySet<string>) => void;
+    broadcastDelta: (delta: MutationDelta) => void;
     buildShapeDiff: (resolved: ResolvedShape, fromCursor: number, toCursor: number) => ShapeRowOp[] | undefined;
     computeOpLogShapeSeed: (shape: ShapeSubscriptionQuery, resolved: ResolvedShape, subject: CheckpointSubject) => {
         baseCheckpoint: number | undefined;
@@ -2604,7 +2615,10 @@ interface RelayHost {
     nextPokeId: () => string;
     readAttachment: (ws: ShardSocketLike) => SocketAttachment;
     recordShapePokeFanout: (iterated: number, delivered: number, elapsedMs: number) => void;
+    relayLifecycle: (event: "connect" | "disconnect", socket: RelayedSocket) => Promise<void>;
+    relayQueryRun: (message: RelayQueryRun) => Promise<RelayQueryReply>;
     relayRoomEvent: (event: RelayRoomEvent) => Promise<RelayRoomVerdict>;
+    relayWhisperAuthorize: (socket: RelayedSocket, topic: string, action: "send" | "subscribe") => Promise<boolean>;
     resolveShape: (name: string, args: Record<string, unknown>, identity?: SubscriptionIdentity) => ResolvedShape | undefined;
     rlsMetadata: () => RlsPoliciesResult;
     shapeCheckpointKey: () => Uint8Array | undefined;
@@ -2620,7 +2634,14 @@ interface RelayHost {
 class RelayMember extends RelayLink {
     constructor(host: RelayHost, ownerKey: string, relayIndex: number);
     forwardWhisper(topic: string, frame: string): Promise<void>;
+    rememberBinding(): void;
     forwardRoomEvent(event: Omit<RelayRoomEvent, "relayIndex" | "type">): Promise<boolean>;
+    forwardLifecycle(event: "connect" | "disconnect", socket: RelayedSocket): Promise<boolean>;
+    forwardWhisperAuthorize(socket: RelayedSocket, topic: string, action: "send" | "subscribe"): Promise<boolean | undefined>;
+    runQuery(functionPath: string, request: RelayQueryRequest, bookmark?: string): Promise<RelayedRun>;
+    forwardDelta(): Promise<void>;
+    resendOwedChanges(): Promise<boolean>;
+    owesChanges(): boolean;
     onFlush(): Promise<void>;
     seedRelayShape(ws: ShardSocketLike, subId: string, shape: ShapeSubscriptionQuery, identity: SubscriptionIdentity): Promise<"ok" | {
         code: string;
@@ -2638,6 +2659,7 @@ class RelayMember extends RelayLink {
     protected onDetach(): boolean;
     protected onLiveControl(control: LiveSocketControlCall): Promise<Response>;
     protected onWhisperFrame(): Promise<void>;
+    protected onQueryRun(): Promise<Response>;
     protected onShapeSubscribe(): RelayShapeSeed;
     protected onShapeUnsubscribe(): void;
     protected onShapePoke(poke: RelayShapePoke): Promise<RelayPokeDelivery> | RelayPokeDelivery;
@@ -2653,11 +2675,65 @@ interface RelayPokeDelivery {
 }
 ```
 
+### `RelayQueryReply` (interface)
+
+```ts
+interface RelayQueryReply {
+    cursor?: number;
+    epoch?: string;
+    outcomes: RelayQueryOutcome[];
+    runs: RelayQueryResult[];
+}
+```
+
+### `RelayQueryRequest` (interface)
+
+```ts
+interface RelayQueryRequest {
+    args: Record<string, unknown>;
+    sinceEpoch?: string;
+    sinceSeq?: number;
+    socket: RelayedSocket;
+}
+```
+
+### `RelayQueryResult` (interface)
+
+```ts
+interface RelayQueryResult {
+    clientWatermark?: number;
+    deferred?: true;
+    error?: {
+        body?: ErrorBody;
+        status: number;
+    };
+    outcome?: number;
+    resume?: {
+        cursor?: number;
+        epoch?: string;
+        resumable: boolean;
+    };
+}
+```
+
+### `RelayQueryRun` (interface)
+
+```ts
+interface RelayQueryRun {
+    bookmark?: string;
+    functionPath: string;
+    relayIndex: number;
+    runs: RelayQueryRequest[];
+    seq?: number;
+    type: "relay_query_run";
+}
+```
+
 ### `RelayRoomEvent` (interface)
 
 ```ts
 interface RelayRoomEvent {
-    attachment: Pick<SocketAttachment, "connectionId" | "context" | "expiresAt" | "identity" | "ip" | "revalidateAt" | "userId">;
+    attachment: RelayedSocket;
     connectionId: string;
     data?: unknown;
     kind: "join" | "leave" | "message";
@@ -2734,6 +2810,33 @@ interface RelayShapeUnsubscribe {
     subId?: string;
     type: "relay_shape_unsubscribe";
 }
+```
+
+### `RelayedOutcome` (interface)
+
+```ts
+interface RelayedOutcome {
+    json: string;
+    ranges?: Map<string, KeyRange[]>;
+    result: unknown;
+    tables: Set<string>;
+}
+```
+
+### `RelayedRun` (interface)
+
+```ts
+interface RelayedRun extends Omit<RelayQueryResult, "deferred" | "outcome"> {
+    cursor?: number;
+    epoch?: string;
+    outcome?: RelayedOutcome;
+}
+```
+
+### `RelayedSocket` (type)
+
+```ts
+type RelayedSocket = Pick<SocketAttachment, "admin" | "adminBinding" | "adminUntil" | "clientId" | "connectionId" | "context" | "expiresAt" | "identity" | "ip" | "revalidateAt" | "userId">;
 ```
 
 ### `RemoteCommitAnswer` (type)
@@ -7108,6 +7211,25 @@ interface RelationWriteBase {
 }
 ```
 
+### `RelayDelta` (interface)
+
+```ts
+interface RelayDelta {
+    delta: unknown;
+    type: "relay_delta";
+}
+```
+
+### `RelayLifecycle` (interface)
+
+```ts
+interface RelayLifecycle {
+    event: "connect" | "disconnect";
+    socket: RelayedSocket;
+    type: "relay_lifecycle";
+}
+```
+
 ### `RelayLink` (class)
 
 ```ts
@@ -7117,6 +7239,9 @@ abstract class RelayLink {
         ownerKey: string;
         relayIndex?: number;
     };
+    protected recorded: {
+        binding: string | undefined;
+    } | undefined;
     protected constructor(host: RelayHost, roleId: {
         ownerKey: string;
         relayIndex?: number;
@@ -7131,7 +7256,10 @@ abstract class RelayLink {
     protected postRelayMessage(targetName: string, message: OwnerRelayFrame): Promise<void>;
     protected requestRelayMessage(targetName: string, message: OwnerRelayFrame): Promise<Response | undefined>;
     abstract forwardWhisper(topic: string, frame: string, exceptConnectionId?: string): Promise<void>;
-    abstract onFlush(changed: Set<string>, frameCursor: number): Promise<void>;
+    abstract forwardDelta(delta: MutationDelta): Promise<void>;
+    abstract onFlush(changed: Set<string>, frameCursor: number, changedKeys?: ReadonlyMap<string, IndexKeyEntry[] | undefined>, bookmark?: string): Promise<void>;
+    abstract resendOwedChanges(): Promise<boolean>;
+    abstract owesChanges(): boolean;
     abstract seedRelayShape(ws: ShardSocketLike, subId: string, shape: ShapeSubscriptionQuery, identity: SubscriptionIdentity): Promise<"ok" | undefined | {
         code: string;
         docsUrl?: string;
@@ -7148,6 +7276,7 @@ abstract class RelayLink {
     protected abstract onLiveControl(control: LiveSocketControlCall): Promise<Response>;
     protected abstract onWhisperFrame(message: RelayFrame): Promise<void>;
     protected abstract refusesAsIdle(): boolean;
+    protected abstract onQueryRun(message: RelayQueryRun): Promise<Response>;
     protected abstract onShapeSubscribe(message: RelayShapeSubscribe): RelayShapeSeed;
     protected abstract onShapeUnsubscribe(message: RelayShapeUnsubscribe): void;
     protected abstract onShapePoke(poke: RelayShapePoke): Promise<RelayPokeDelivery> | RelayPokeDelivery;
@@ -7184,6 +7313,44 @@ interface RelayLiveRevoke {
     topic: string;
     type: "relay_live_revoke";
     userId: string;
+}
+```
+
+### `RelayQueryOutcome` (interface)
+
+```ts
+interface RelayQueryOutcome {
+    json: string;
+    ranges?: [
+        table: string,
+        ranges: KeyRange[]
+    ][];
+    tables: string[];
+}
+```
+
+### `RelayTablesChanged` (interface)
+
+```ts
+interface RelayTablesChanged {
+    bookmarks?: string[];
+    changed: string[];
+    keys: [
+        table: string,
+        keys: IndexKeyEntry[]
+    ][];
+    type: "relay_tables_changed";
+}
+```
+
+### `RelayWhisperAuthorize` (interface)
+
+```ts
+interface RelayWhisperAuthorize {
+    action: "send" | "subscribe";
+    socket: RelayedSocket;
+    topic: string;
+    type: "relay_whisper_authorize";
 }
 ```
 

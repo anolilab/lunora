@@ -107,7 +107,11 @@ import type {
     ReactorState,
     ReadFootprint,
     RelatedPage,
+    RelayedSocket,
     RelayHost,
+    RelayQueryReply,
+    RelayQueryResult,
+    RelayQueryRun,
     RelayRoomEvent,
     RelayRoomVerdict,
     RemoteDataLink,
@@ -252,6 +256,7 @@ import {
     refuseRemoteSideEffects,
     refuseRemoteWrites,
     RELATION_FUNCTION_PREFIX,
+    RELAY_QUERY_BATCH,
     RELAY_SIGNATURE_HEADER,
     RelayMember,
     remoteDataPollIntervalMs,
@@ -1094,6 +1099,17 @@ interface SubscriptionOutcome {
     tables: Set<string>;
 }
 
+/** One live query run for one socket, whichever DO ran it, with the changelog position it was read at. */
+interface LiveQueryRun {
+    cursor: number | undefined;
+    /** The socket's delivery facts, with those the running DO knows better. */
+    delivery: (own: SocketDelivery) => SocketDelivery;
+    epoch: string | undefined;
+    outcome: SubscriptionOutcome | null;
+    /** The resume verdict, judged when asked for; `undefined` when none was asked for or none may be given. */
+    resume: () => ReturnType<ShardDO["evaluateResume"]> | undefined;
+}
+
 /** One in-flight reactive run other sockets may join; `leader` is the starting socket's full identity key when the run was keyed without it. */
 interface SharedReactiveRun {
     leader?: string;
@@ -1679,6 +1695,21 @@ const waitForAfterCommit = (link: Promise<void>): Promise<boolean> => settleWith
  */
 const RELAY_CLOSE_WAIT_MS = 2000;
 
+/**
+ * How long the owner works on one relay's batch before it answers with what it has. Below the relay's own wait, so one query that
+ * hangs, or a batch too large to finish, fails only the sockets it did not reach.
+ */
+const RELAY_BATCH_ANSWER_MS = 8000;
+
+/**
+ * How many characters of results one reply to a relay gathers before the rest of its batch is deferred to another. A flush here sends
+ * and releases each socket's result in turn; a reply holds them all at once, so many large ones would exhaust the isolate.
+ */
+const RELAY_REPLY_MAX_CHARS = 8 * 1024 * 1024;
+
+/** When a client asks again for a live query whose first run the shard owner did not answer. */
+const RELAY_OWNER_RETRY_MS = 1000;
+
 const DIGITS = /^\d+$/u;
 
 /**
@@ -1904,11 +1935,18 @@ const memoProvesUnchanged = (
  * field on every one of them.
  */
 
+/** What the owner needs to act as this relay-held socket; see {@link RelayedSocket}. */
+const relayedSocket = (attachment: SocketAttachment): RelayedSocket => {
+    const { admin, adminBinding, adminUntil, clientId, connectionId, context, expiresAt, identity, ip, revalidateAt, userId } = attachment;
+
+    return { admin, adminBinding, adminUntil, clientId, connectionId, context, expiresAt, identity, ip, revalidateAt, userId };
+};
+
 /**
  * The owner's stand-in for a socket a relay hosts: it carries the forwarded identity and its own
  * room membership, and nothing is ever sent to it (the relay delivers the frames).
  */
-const relayRoomProxy = (identity: RelayRoomEvent["attachment"]): ShardSocketLike => {
+const relayRoomProxy = (identity: RelayedSocket): ShardSocketLike => {
     let attachment: SocketAttachment = { subs: {}, ...identity };
 
     return {
@@ -3398,7 +3436,7 @@ abstract class ShardDO {
      * it occupies the slot from before the first await, so concurrent frames see
      * the pair as taken rather than all passing an unchanged size check.
      */
-    private readonly whisperVerdicts = new WeakMap<ShardSocketLike, Map<string, Promise<boolean> | boolean>>();
+    private readonly whisperVerdicts = new WeakMap<ShardSocketLike, Map<string, Promise<boolean | undefined> | boolean>>();
 
     /**
      * Live-topic SSE subscribers, keyed by the server-minted connection id
@@ -3852,8 +3890,17 @@ abstract class ShardDO {
         // collaborator (owner vs relay) is fixed once from the DO name (plan 075).
         const host: RelayHost = {
             ...sibling,
+            applyChangedTables: (changed, keys, bookmarks) => {
+                this.applyOwnerChange(changed, keys, bookmarks);
+            },
+            broadcastDelta: (delta) => {
+                this.broadcastDelta(delta);
+            },
             buildShapeDiff: (resolved, fromCursor, toCursor) => this.diffRelayedShape(resolved, fromCursor, toCursor),
+            relayLifecycle: (event, socket) => this.dispatchLifecycle(event, this.lifecycleInfo({ subs: {}, ...socket })),
+            relayQueryRun: (message) => this.runRelayedQueries(message),
             relayRoomEvent: (event) => this.relayRoomEvent(event),
+            relayWhisperAuthorize: (socket, topic, action) => this.authorizeRelayedWhisper(socket, topic, action),
             computeOpLogShapeSeed: (shape, resolved, subject) => this.computeOpLogShapeSeed(shape, resolved, subject),
             currentCdcEpoch: () => this.currentCdcEpoch(),
             deliverWhisperLocal: (topic, frame, exclude) => this.deliverWhisperLocal(topic, frame, exclude),
@@ -4442,7 +4489,8 @@ abstract class ShardDO {
 
         // A follower's rows (a region replica's or a `--remote-data` mirror's) move only by replaying the owner's
         // changelog, which already carries what the owner's reactors wrote.
-        if (paths.length === 0 || this.replica !== undefined || this.remoteData !== undefined) {
+        // A relay holds no rows either: it drains only to refresh its own live queries.
+        if (paths.length === 0 || this.replica !== undefined || this.remoteData !== undefined || this.relay instanceof RelayMember) {
             return;
         }
 
@@ -7015,6 +7063,11 @@ abstract class ShardDO {
                 this.sendFrame(ws, `{"type":"delta","id":${JSON.stringify(subId)},"delta":${deltaJson}}`);
             }
         }
+
+        this.relay?.forwardDelta(delta).catch((error: unknown) => {
+            // eslint-disable-next-line no-console -- server-side diagnostic for a dropped relayed delta; the write it reports has committed
+            console.error("[@lunora/do] delta broadcast relay failed:", error);
+        });
     }
 
     /**
@@ -9802,7 +9855,9 @@ abstract class ShardDO {
         // base hook returns `undefined` (dormant); the codegen subclass overrides
         // it to materialize each sourced table and report the earliest NEXT-DUE
         // timestamp across every non-manual source.
-        const nextSourceDueAt = await pollTier("source:poll", async () => this.pollExternalSources(trace));
+        //
+        // Never on a relay, whose alarm is armed for its sockets' global reads: like a replica's, its name is not a tenant.
+        const nextSourceDueAt = this.relay instanceof RelayMember ? undefined : await pollTier("source:poll", async () => this.pollExternalSources(trace));
 
         // Declarative TTL expiry (`.ttl(...)`) shares this alarm too. The base hook
         // returns `undefined` (no TTL tables); the codegen subclass overrides
@@ -9831,13 +9886,18 @@ abstract class ShardDO {
 
         await this.flushChangedTables();
 
+        // The changed tables a relay did not confirm: without a resend its live queries stay stale until the next write to them.
+        const nextOwedChangesAt = await pollTier("relay:owed", async () =>
+            (await this.relay?.resendOwedChanges()) === true ? Date.now() + ShardDO.GLOBAL_SHAPE_POLL_INTERVAL_MS : undefined,
+        );
+
         // Last, because it waits on an embedder and the index. Not exempt from the breaker below: its
         // records are durable, and the recovery wake of a refused re-arm picks them up.
         const nextVectorSyncDueAt = await pollTier("vectors:sync", async () => this.vectorSyncRunner.poll());
 
         const nextAlarmAt = ShardDO.nextPollAlarmTarget(
             globalShapesRemaining,
-            [nextAdminDeadline, nextSourceDueAt, nextTtlDueAt, nextOutboxDueAt, nextAlertsDueAt, nextVectorSyncDueAt],
+            [nextAdminDeadline, nextSourceDueAt, nextTtlDueAt, nextOutboxDueAt, nextAlertsDueAt, nextOwedChangesAt, nextVectorSyncDueAt],
             Date.now(),
         );
 
@@ -10117,7 +10177,7 @@ abstract class ShardDO {
         // still fires the hook with the caller's supplied context THIS turn
         // — it just won't survive to `onDisconnect` at close.
         if (persisted) {
-            await this.dispatchLifecycle("connect", this.lifecycleInfo(attachment));
+            await this.dispatchSocketLifecycle("connect", attachment);
         }
     }
 
@@ -16277,13 +16337,19 @@ abstract class ShardDO {
                 // the shape poke fan-out together off the same watermark.
                 const frameCursor = this.currentCdcCursor();
                 const frameEpoch = this.currentCdcEpoch();
+                const refreshBookmark = refreshReadBookmark(batchBookmarks);
 
                 // eslint-disable-next-line no-await-in-loop -- passes are intentionally sequential: each observes the prior pass's committed state and the tables merged while it ran
                 await Promise.all([
-                    this.refreshSubscriptions(batch, frameCursor, frameEpoch, batchKeys, refreshReadBookmark(batchBookmarks)),
+                    this.refreshSubscriptions(batch, frameCursor, frameEpoch, batchKeys, refreshBookmark),
                     this.pokeShapeSubscribers(batch, frameCursor, frameEpoch),
-                    this.relay?.onFlush(batch, frameCursor ?? 0),
+                    this.relay?.onFlush(batch, frameCursor ?? 0, batchKeys, refreshBookmark),
                 ]);
+
+                if (this.relay?.owesChanges() === true) {
+                    // eslint-disable-next-line no-await-in-loop -- arms the resend before the next pass, which may be long
+                    await this.scheduleGlobalPoll();
+                }
 
                 // Reactors run AFTER the read fan-out, not alongside it. Two
                 // reasons: subscribers should observe the state the mutation
@@ -16571,15 +16637,14 @@ abstract class ShardDO {
                         this.sendSubscriptionSettlement(ws, subId, { cursor: frameCursor, epoch: frameEpoch, generation }, delivery, permit, true);
                         return;
                     }
-                    const outcome = await this.resolveReactiveOutcomeDeduped(
-                        functionPath,
-                        args,
-                        handedArgs,
-                        isAdmin,
-                        attachment,
-                        reactiveRunCache,
-                        refreshBookmark,
-                    );
+                    const run = await this.runLiveQuery(functionPath, handedArgs, attachment, { bookmark: refreshBookmark }, () => {
+                        return {
+                            cursor: frameCursor,
+                            epoch: frameEpoch,
+                            outcome: this.resolveReactiveOutcomeDeduped(functionPath, args, handedArgs, isAdmin, attachment, reactiveRunCache, refreshBookmark),
+                        };
+                    });
+                    const { cursor, epoch, outcome } = run;
 
                     if (!current()) {
                         return;
@@ -16614,7 +16679,7 @@ abstract class ShardDO {
 
                     // A result moves a broadcast subscription to re-execution for good; this push is its full snapshot.
                     this.unmarkBroadcastSubscription(ws, subId);
-                    this.pushSubscriptionData(ws, subId, outcome, { cursor: frameCursor, epoch: frameEpoch, generation }, delivery, permit);
+                    this.pushSubscriptionData(ws, subId, outcome, { cursor, epoch, generation }, run.delivery(delivery), permit);
                     this.subscriptionFailures.clear(ws, subId);
                 } catch (error) {
                     if (current()) {
@@ -16685,15 +16750,24 @@ abstract class ShardDO {
         // Bounded fan-out (default 8 in flight): each worker drains its sockets
         // one at a time so the per-subscription `awaitWsDrain` gate above paces a
         // slow consumer. See {@link runSocketPool}.
-        await runSocketPool(sockets, (ws) =>
-            this.inRefreshBatch(ws, () =>
-                this.withResultDigestVisit(
-                    ws,
-                    (subId) => this.maySendOnFlush(ws, subId, changed, changedKeys),
-                    () => refreshOne(ws),
+        await runSocketPool(
+            sockets,
+            (ws) =>
+                this.inRefreshBatch(ws, () =>
+                    this.withResultDigestVisit(
+                        ws,
+                        (subId) => this.maySendOnFlush(ws, subId, changed, changedKeys),
+                        () => refreshOne(ws),
+                    ),
                 ),
-            ),
+            // A relay's visit only waits on the owner, which bounds its own work: the default would split one write's re-runs into tiny batches.
+            this.relay instanceof RelayMember ? RELAY_QUERY_BATCH : undefined,
         );
+    }
+
+    /** On a relay, when to ask again after the owner did not answer: a passing condition, unlike an error the query threw. */
+    private ownerRetryHintMs(code: string): number | undefined {
+        return this.relay instanceof RelayMember && code === "SHARD_UNAVAILABLE" ? RELAY_OWNER_RETRY_MS : undefined;
     }
 
     /** A retried seed that failed again: the subscription stays registered and is answered with the next hint. */
@@ -16791,7 +16865,7 @@ abstract class ShardDO {
                 console.error(`[@lunora/do] subscription seed failed for ${functionPath}:`, error);
             }
 
-            this.sendSubscriptionError(ws, subId, body.code, body.message, body);
+            this.sendSubscriptionError(ws, subId, body.code, body.message, body, this.ownerRetryHintMs(body.code));
         }
     }
 
@@ -16843,14 +16917,21 @@ abstract class ShardDO {
         if (this.deliveryAuthorization && permit === undefined) {
             return;
         }
-        const outcome = await this.resolveSeedOutcome(
-            functionPath,
-            storedArgs,
-            seedArgs,
-            isAdmin,
-            attachment,
-            `${String(generation)}|${String(readCursor)}|${String(readEpoch)}`,
-        );
+        const run = await this.runLiveQuery(functionPath, seedArgs, attachment, { sinceEpoch: query.sinceEpoch, sinceSeq: query.sinceSeq }, () => {
+            return {
+                cursor: readCursor,
+                epoch: readEpoch,
+                outcome: this.resolveSeedOutcome(
+                    functionPath,
+                    storedArgs,
+                    seedArgs,
+                    isAdmin,
+                    attachment,
+                    `${String(generation)}|${String(readCursor)}|${String(readEpoch)}`,
+                ),
+            };
+        });
+        const { outcome } = run;
 
         if (!outcome) {
             if (!isAdmin && !functionPath.startsWith(FLAGS_FUNCTION_PREFIX)) {
@@ -16868,13 +16949,11 @@ abstract class ShardDO {
             return;
         }
 
-        const { sinceEpoch, sinceSeq } = query;
-        // CDC cursors cannot prove that the client's value used the current authority epoch.
-        const resume = this.deliveryAuthorization || isAdmin || sinceSeq === undefined ? undefined : this.evaluateResume(sinceSeq, outcome.tables, sinceEpoch);
+        const resume = run.resume();
         // A resume that sealed a forked timeline hands back the NEW epoch, which
         // the client must receive; otherwise the pre-run epoch pairs with the
         // pre-run cursor.
-        const epoch = isAdmin ? undefined : (resume?.epoch ?? readEpoch);
+        const epoch = resume?.epoch ?? run.epoch;
 
         // The authorization and the query above yield; a socket whose window passed meanwhile gets neither a resume nor rows.
         if (this.dropIfLapsed(ws)) {
@@ -16905,7 +16984,222 @@ abstract class ShardDO {
         // during it. The identity above is deliberately by-value (see there);
         // the delivery facts are not, and reading them stale would drop a
         // `clientId`/capability this socket has since announced.
-        this.pushSubscriptionData(ws, subId, outcome, { cursor: readCursor, epoch, generation }, this.socketDelivery(this.readAttachment(ws)), permit);
+        const delivery = run.delivery(this.socketDelivery(this.readAttachment(ws)));
+
+        this.pushSubscriptionData(ws, subId, outcome, { cursor: run.cursor, epoch, generation }, delivery, permit);
+    }
+
+    /** Whether a seed may answer `resume` instead of the value; `undefined` when no resume was asked for or none may be given. */
+    private evaluateSeedResume(
+        functionPath: string,
+        { sinceEpoch, sinceSeq }: Pick<SubscriptionQuery, "sinceEpoch" | "sinceSeq">,
+        tables: Set<string>,
+    ): ReturnType<ShardDO["evaluateResume"]> | undefined {
+        // CDC cursors cannot prove that the client's value used the current authority epoch.
+        return this.deliveryAuthorization || functionPath.startsWith(ADMIN_FUNCTION_PREFIX) || sinceSeq === undefined
+            ? undefined
+            : this.evaluateResume(sinceSeq, tables, sinceEpoch);
+    }
+
+    /**
+     * Run a live query where the shard's rows are: here through `local`, or on the owner when this DO is a relay. Callers read the
+     * position, verdict and delivery facts off the answer, never off this DO: on a relay its own changelog and watermarks are empty.
+     */
+    private async runLiveQuery(
+        functionPath: string,
+        handedArgs: () => Record<string, unknown>,
+        attachment: SocketAttachment,
+        options: { bookmark?: string; sinceEpoch?: string; sinceSeq?: number },
+        local: () => { cursor: number | undefined; epoch: string | undefined; outcome: Promise<SubscriptionOutcome | null> },
+    ): Promise<LiveQueryRun> {
+        if (this.relay instanceof RelayMember) {
+            return this.runOnOwner(this.relay, functionPath, handedArgs(), attachment, options);
+        }
+
+        const { cursor, epoch, outcome: pending } = local();
+        const outcome = await pending;
+
+        return {
+            cursor,
+            delivery: (own) => own,
+            epoch,
+            outcome,
+            resume: () => (outcome === null ? undefined : this.evaluateSeedResume(functionPath, options, outcome.tables)),
+        };
+    }
+
+    /**
+     * The relay's half of {@link ShardDO.runLiveQuery}. The owner runs the query under the socket's identity, and it alone decides which sockets
+     * may share a run, since a relay never sees the caller reads that decision rests on.
+     */
+    private async runOnOwner(
+        relay: RelayMember,
+        functionPath: string,
+        args: Record<string, unknown>,
+        attachment: SocketAttachment,
+        { bookmark, sinceEpoch, sinceSeq }: { bookmark?: string; sinceEpoch?: string; sinceSeq?: number },
+    ): Promise<LiveQueryRun> {
+        const { clientWatermark, cursor, epoch, error, outcome, resume } = await relay.runQuery(
+            functionPath,
+            { args: encodeWire(args) as Record<string, unknown>, sinceEpoch, sinceSeq, socket: relayedSocket(attachment) },
+            bookmark,
+        );
+
+        if (error !== undefined) {
+            const { body, status } = error;
+
+            // Without a body the owner redacted (and logged) the failure; thrown bare, this DO redacts it in turn.
+            throw body === undefined
+                ? new Error("the shard owner failed to run the live query")
+                : new LunoraError(body.code, body.message, { docsUrl: body.docsUrl, hint: body.hint, status, why: body.why });
+        }
+
+        if (outcome !== undefined) {
+            this.encodedOutcomes.set(outcome, outcome.json);
+        }
+
+        return {
+            cursor,
+            delivery: (own) => {
+                return { ...own, clientWatermark };
+            },
+            epoch,
+            // eslint-disable-next-line unicorn/no-null -- the SubscriptionOutcome contract's "nothing to deliver"
+            outcome: outcome ?? null,
+            resume: () => (resume === undefined ? undefined : { cursor: resume.cursor, epoch: resume.epoch, resumable: resume.resumable }),
+        };
+    }
+
+    /**
+     * The owner's side of {@link ShardDO.runOnOwner}: run one query for a batch of relay-held sockets, each under its own identity,
+     * sharing runs exactly as a write flush does for the sockets this DO holds.
+     */
+    private async runRelayedQueries({ bookmark, functionPath, runs }: RelayQueryRun): Promise<RelayQueryReply> {
+        const isAdmin = functionPath.startsWith(ADMIN_FUNCTION_PREFIX);
+        // Position and watermarks are read before any run, so neither claims a write a result does not show (see `seedSubscription`).
+        const cursor = this.currentCdcCursor();
+        const epoch = isAdmin ? undefined : this.currentCdcEpoch();
+        const requests = runs.map(({ socket, ...request }, index) => {
+            const attachment: SocketAttachment = { subs: {}, ...socket };
+
+            return { attachment, clientWatermark: this.socketClientWatermark(attachment), index, request };
+        });
+        const cache = new Map<string, SharedReactiveRun>();
+        const outcomes = new Map<SubscriptionOutcome, number>();
+        const results: RelayQueryResult[] = [];
+        const reported = new Set<unknown>();
+        let answered = false;
+        let gathered = 0;
+        let full = false;
+
+        const pool = runSocketPool(requests, async ({ attachment, clientWatermark, index, request }) => {
+            // Past the deadline nobody reads the result, and the relay asks again for what it still wants.
+            if (answered) {
+                return;
+            }
+
+            if (full) {
+                results[index] = { deferred: true };
+
+                return;
+            }
+
+            try {
+                if (isAdmin && !(await this.attachmentAdminAuthorized(attachment))) {
+                    throw new LunoraError("FORBIDDEN", "admin authorization for this socket is no longer valid");
+                }
+
+                const args = decodeWire(request.args) as Record<string, unknown>;
+                const outcome = await this.resolveReactiveOutcomeDeduped(functionPath, args, cloneArgsOnFirstUse(args), isAdmin, attachment, cache, bookmark);
+
+                if (!outcome) {
+                    results[index] = { clientWatermark };
+
+                    return;
+                }
+
+                // Checked before the hop, so a result no socket may be sent does not cross it.
+                const json = this.encodeOutcome(outcome);
+
+                this.assertResultWithinLimit(json);
+
+                if (!outcomes.has(outcome)) {
+                    // Checked again now its size is known: the runs in flight together would otherwise each add to a reply that had room
+                    // for one. The first result always goes, so every reply answers something.
+                    if (gathered > 0 && gathered + json.length > RELAY_REPLY_MAX_CHARS) {
+                        full = true;
+                        results[index] = { deferred: true };
+
+                        return;
+                    }
+
+                    outcomes.set(outcome, outcomes.size);
+                    gathered += json.length;
+                    full ||= gathered >= RELAY_REPLY_MAX_CHARS;
+                }
+
+                results[index] = {
+                    clientWatermark,
+                    outcome: outcomes.get(outcome),
+                    // The relay checked the claims the cursor was read under; only this DO has seen whether the query reads `ctx.ip`.
+                    resume: this.ipKeyedFunctionPaths.has(functionPath) ? undefined : this.evaluateSeedResume(functionPath, request, outcome.tables),
+                };
+            } catch (error) {
+                results[index] = this.relayedRunFailure(functionPath, error, reported);
+            }
+        });
+
+        await settleWithin(pool, RELAY_BATCH_ANSWER_MS);
+        answered = true;
+
+        return {
+            cursor,
+            epoch,
+            outcomes: [...outcomes.keys()].map((outcome) => {
+                return {
+                    json: this.encodeOutcome(outcome),
+                    ...(outcome.ranges === undefined ? {} : { ranges: [...outcome.ranges] }),
+                    tables: [...outcome.tables],
+                };
+            }),
+            runs: requests.map(
+                ({ index }) =>
+                    results[index] ?? {
+                        error: { body: { code: "SHARD_UNAVAILABLE", message: "the shard owner did not finish the live query in time" }, status: 503 },
+                    },
+            ),
+        };
+    }
+
+    /** Report a relayed run that threw, once however many sockets shared it, and answer it with what the client may see. */
+    private relayedRunFailure(functionPath: string, error: unknown, reported: Set<unknown>): RelayQueryResult {
+        const { body, redacted, status } = toErrorBody(error);
+
+        if (!reported.has(error)) {
+            reported.add(error);
+            this.recordSubscriptionRefreshError(functionPath, error, {});
+
+            if (redacted) {
+                // eslint-disable-next-line no-console -- server-side diagnostic: the relay and the client only see that the run failed
+                console.error(`[@lunora/do] relayed live query failed for ${functionPath}:`, error);
+            }
+        }
+
+        return { error: { ...(redacted && !isLunoraError(error) ? {} : { body }), status } };
+    }
+
+    /**
+     * A relay's side of the owner's write flush: re-run the live queries that read `changed`. Not awaited by the owner, which must not
+     * hold its own flush on a relay's; the refresh runs past the response, and a failed run is reported per subscription.
+     */
+    private applyOwnerChange(changed: Set<string>, keys: Map<string, IndexKeyEntry[] | undefined>, bookmarks: ReadonlySet<string>): void {
+        this.mergeSubscriptionRefresh(changed, keys, bookmarks);
+
+        const refresh = this.startSubscriptionRefresh().catch((error: unknown) => {
+            this.recordShapeError("relay:refresh", error);
+        });
+
+        this.shardHost.waitUntil?.(refresh);
     }
 
     /**
@@ -17256,6 +17550,10 @@ abstract class ShardDO {
     private async pokeShapeSubscribers(changed: Set<string>, frameCursor: number | undefined, frameEpoch: string | undefined): Promise<void> {
         if (this.deliveryAuthorization) {
             this.rejectRetainedShapesAndRooms();
+            return;
+        }
+        // A relay's shapes are poked by its owner, which has the op-log to diff them from.
+        if (this.relay instanceof RelayMember) {
             return;
         }
         const sockets = [...this.runner.sockets()].filter((ws) => !this.socketIndex.isShapeFree(ws));
@@ -20471,7 +20769,7 @@ abstract class ShardDO {
     }
 
     /**
-     * What an accepted upgrade owes once it is stamped: the alarm that closes a named token's socket at its deadline (not
+     * What an accepted upgrade owes once it is stamped: the way back to the owner, on a relay; the alarm that closes a named token's socket at its deadline (not
      * only on the next write or frame; it only ever moves the wake earlier), and a route socket's `onOpen`.
      */
     private async startAcceptedSocket(
@@ -20480,6 +20778,10 @@ abstract class ShardDO {
         path: string,
         adminUntil: number | undefined,
     ): Promise<void> {
+        if (this.relay instanceof RelayMember) {
+            this.relay.rememberBinding();
+        }
+
         if (adminUntil !== undefined) {
             this.mayHoldAdminDeadlines = true;
             await this.scheduleGlobalPoll(adminUntil);
@@ -20873,8 +21175,8 @@ abstract class ShardDO {
      * @returns `true` when the socket may proceed
      */
     private async authorizeWhisper(ws: ShardSocketLike, topic: string, action: "send" | "subscribe"): Promise<boolean> {
-        // A relay-hosted room is authorized by the owner, which holds its data; the relay
-        // would otherwise run the authorizer against its own SQLite.
+        // The owner authorizes a relay-hosted room when the forwarded event reaches it, so asking
+        // for a verdict here would run the authorizer twice.
         if (this.relay instanceof RelayMember && this.roomHandlerPath(topic) !== undefined) {
             return true;
         }
@@ -20899,7 +21201,7 @@ abstract class ShardDO {
             // A pending entry is this same pair's dispatch, still in flight —
             // awaiting it collapses a burst of frames naming one topic onto a
             // single authorizer run instead of one run per frame.
-            return await cached;
+            return (await cached) === true;
         }
 
         // Cap the DISTINCT pairs before dispatching, not after memoising: the
@@ -20935,11 +21237,16 @@ abstract class ShardDO {
         // still short, and the cap bounds neither the authorizer dispatches nor
         // the entries the map ends up holding. The reservation is the verdict
         // promise itself, so a burst naming ONE pair also collapses onto one run.
-        const pending = this.runWhisperAuthorizers(paths, ws, topic, action);
+        //
+        // An authorizer reads the shard's rows (a membership, a block list), so a relay asks its owner.
+        const pending =
+            this.relay instanceof RelayMember
+                ? this.relay.forwardWhisperAuthorize(relayedSocket(this.readAttachment(ws)), topic, action)
+                : this.runWhisperAuthorizers(paths, ws, topic, action);
 
         memo.set(memoKey, pending);
 
-        let allowed: boolean;
+        let allowed: boolean | undefined;
 
         try {
             allowed = await pending;
@@ -20954,9 +21261,21 @@ abstract class ShardDO {
             throw error;
         }
 
+        // A relay whose owner did not answer has no verdict to remember: the frame is refused, and the next one asks again.
+        if (allowed === undefined) {
+            memo.delete(memoKey);
+
+            return false;
+        }
+
         memo.set(memoKey, allowed);
 
         return allowed;
+    }
+
+    /** The owner's verdict for a relay-held socket. The relay memoises it and caps the topics a socket may name, as for its own. */
+    private authorizeRelayedWhisper(socket: RelayedSocket, topic: string, action: "send" | "subscribe"): Promise<boolean> {
+        return this.runWhisperAuthorizers(this.lifecycleHookPaths("whisper"), relayRoomProxy(socket), topic, action);
     }
 
     /**
@@ -21347,7 +21666,22 @@ abstract class ShardDO {
             }
         } else if (attachment.connectionId !== undefined && attachment.authenticated !== false) {
             // A socket refused at the credential gate never ran `onConnect`, so there is nothing to disconnect from.
-            await this.dispatchLifecycle("disconnect", this.lifecycleInfo(attachment));
+            await this.dispatchSocketLifecycle("disconnect", attachment);
+        }
+    }
+
+    /** Run the shared socket's connect or disconnect hooks where the shard's rows are: here, or on the owner for a socket a relay holds. */
+    private async dispatchSocketLifecycle(event: "connect" | "disconnect", attachment: SocketAttachment): Promise<void> {
+        if (!(this.relay instanceof RelayMember)) {
+            await this.dispatchLifecycle(event, this.lifecycleInfo(attachment));
+
+            return;
+        }
+
+        // Same code on both DOs, so an app without hooks pays no cross-DO post per connection.
+        if (this.lifecycleHookPaths(event).length > 0 && !(await this.relay.forwardLifecycle(event, relayedSocket(attachment)))) {
+            // eslint-disable-next-line no-console -- server-side diagnostic: a hook failure never fails the socket, but a hook that may not have run must be visible
+            console.error(`[@lunora/do] the shard owner did not confirm the ${event} hooks of a relay-held socket`);
         }
     }
 
@@ -21965,15 +22299,7 @@ abstract class ShardDO {
         }
 
         return this.relay.forwardRoomEvent({
-            attachment: {
-                connectionId,
-                context: attachment.context,
-                expiresAt: attachment.expiresAt,
-                identity: attachment.identity,
-                ip: attachment.ip,
-                revalidateAt: attachment.revalidateAt,
-                userId: attachment.userId,
-            },
+            attachment: relayedSocket(attachment),
             connectionId,
             data: kind === "message" ? message : undefined,
             kind,

@@ -1,9 +1,9 @@
 import { encodeWire } from "@lunora/wire";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import type { ShardDOState } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
-import createSqliteExec from "./_helpers/node-sqlite";
+import { makeRelayRig } from "./_helpers/relay-rig";
 
 /**
  * A room on a relay-hosted socket. The relay holds the socket and its membership, but
@@ -12,37 +12,7 @@ import createSqliteExec from "./_helpers/node-sqlite";
  * real against their own SQLite; the namespace binding routes each to the other in-process.
  */
 
-const OWNER = "room-1";
-const RELAY = `${OWNER}::relay::0`;
 const TOPIC = "room:chat";
-
-interface Frame {
-    topic?: string;
-    type: string;
-}
-
-/** Round-trips the hibernation attachment and records the frames sent to it. */
-class FakeSocket {
-    public readonly frames: Frame[] = [];
-
-    private attachment: unknown;
-
-    public constructor(initial?: unknown) {
-        this.attachment = initial;
-    }
-
-    public deserializeAttachment(): unknown {
-        return this.attachment;
-    }
-
-    public send(data: string): void {
-        this.frames.push(JSON.parse(data) as Frame);
-    }
-
-    public serializeAttachment(value: unknown): void {
-        this.attachment = value;
-    }
-}
 
 interface RoomCall {
     args: Record<string, unknown>;
@@ -92,71 +62,11 @@ const flush = async (): Promise<void> => {
 };
 
 describe("shardDO rooms on a relay", () => {
-    const databases: ReturnType<typeof createSqliteExec>[] = [];
-
-    afterEach(() => {
-        for (const database of databases.splice(0)) {
-            database.close();
-        }
-    });
-
-    /** An owner and one of its relays, each with its own SQLite, wired to reach the other. */
     const makeRig = (admitJoin: () => boolean = () => true) => {
-        const ownerDb = createSqliteExec();
-        const relayDb = createSqliteExec();
+        const { open, peers } = makeRelayRig((role, state, env) => new RoomShard(state, env, role === "owner" ? admitJoin : () => true));
+        const { send, socket } = open({ connectionId: "conn-1", userId: "user-a" });
 
-        databases.push(ownerDb, relayDb);
-
-        const relaySockets: FakeSocket[] = [];
-        const ownerState = {
-            acceptWebSocket() {},
-            getWebSockets: () => [],
-            id: { name: OWNER },
-            storage: { sql: ownerDb.sql as unknown as ShardDOState["storage"]["sql"] },
-        } as unknown as ShardDOState;
-        const relayState = {
-            acceptWebSocket() {},
-            getWebSockets: () => relaySockets,
-            id: { name: RELAY },
-            storage: { sql: relayDb.sql as unknown as ShardDOState["storage"]["sql"] },
-        } as unknown as ShardDOState;
-
-        // Each DO reaches its sibling through the binding. The name is ignored: there is one of each.
-        const peers: { owner?: RoomShard; relay?: RoomShard } = {};
-        const reach = (target: () => RoomShard | undefined) => {
-            return {
-                get: () => {
-                    return {
-                        fetch: (url: string, init?: RequestInit): Promise<Response> => {
-                            const peer = target();
-
-                            if (peer === undefined) {
-                                throw new Error("peer not wired");
-                            }
-
-                            return peer.fetch(new Request(url, init));
-                        },
-                    };
-                },
-                idFromName: (name: string) => name,
-            };
-        };
-
-        peers.owner = new RoomShard(ownerState, { SHARD: reach(() => peers.relay) }, admitJoin);
-        peers.relay = new RoomShard(relayState, { SHARD: reach(() => peers.owner) }, () => true);
-        const { owner, relay } = peers as { owner: RoomShard; relay: RoomShard };
-
-        // The runtime stamps the binding on forwarded requests; set it directly here.
-        Object.assign(owner, { shardBinding: "SHARD" });
-        Object.assign(relay, { shardBinding: "SHARD" });
-
-        const socket = new FakeSocket({ connectionId: "conn-1", subs: {}, userId: "user-a" });
-
-        relaySockets.push(socket);
-
-        const send = (envelope: Record<string, unknown>): Promise<void> => relay.webSocketMessage(socket as unknown as WebSocket, JSON.stringify(envelope));
-
-        return { owner, relay, relaySockets, send, socket };
+        return { open, owner: peers.owner, relay: peers.relay, send, socket };
     };
 
     it("forwards a join to the owner, which runs onJoin as the relay socket, and records membership on the relay", async () => {
@@ -192,12 +102,11 @@ describe("shardDO rooms on a relay", () => {
     it("does not send a relay-hosted joiner its own join broadcast, but sends it to the other members on that relay", async () => {
         expect.assertions(2);
 
-        const { relay, relaySockets, socket } = makeRig();
-        const peer = new FakeSocket({ connectionId: "conn-2", subs: {}, userId: "user-b" });
+        const { open, send, socket } = makeRig();
+        const { send: sendAsPeer, socket: peer } = open({ connectionId: "conn-2", userId: "user-b" });
 
-        relaySockets.push(peer);
-        await relay.webSocketMessage(peer as unknown as WebSocket, JSON.stringify({ topic: TOPIC, type: "whisper_subscribe" }));
-        await relay.webSocketMessage(socket as unknown as WebSocket, JSON.stringify({ topic: TOPIC, type: "whisper_subscribe" }));
+        await sendAsPeer({ topic: TOPIC, type: "whisper_subscribe" });
+        await send({ topic: TOPIC, type: "whisper_subscribe" });
         await flush();
 
         // The joiner's own `{ joined: "user-a" }` broadcast is skipped on its socket...

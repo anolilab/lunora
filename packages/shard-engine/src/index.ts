@@ -402,7 +402,12 @@ export type {
     PromotionThresholds,
     RelayAttach,
     RelayDetach,
+    RelayedSocket,
     RelayFrame,
+    RelayQueryReply,
+    RelayQueryRequest,
+    RelayQueryResult,
+    RelayQueryRun,
     RelayRoomEvent,
     RelayRoomVerdict,
     RelayShapePoke,
@@ -413,6 +418,8 @@ export type {
 export { clampPromotionThresholds, DEFAULT_PROMOTION_THRESHOLDS, nextPromotionState, relayCountFor, shapeRoutingKey } from "./relay";
 export type { RelayHost, RelayPokeDelivery } from "./relay-hub";
 export { createRelayLink, DEFAULT_MAX_RELAYS, OwnerRelay, RelayMember } from "./relay-hub";
+export type { RelayedOutcome, RelayedRun } from "./relay-query-batch";
+export { RELAY_QUERY_BATCH } from "./relay-query-batch";
 export type { RemoteCommitAnswer, RemoteDataLink, RemoteDataVerdict } from "./remote-data";
 export {
     createRemoteDataLink,

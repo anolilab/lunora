@@ -56,7 +56,15 @@ const createFakeState = (sockets: FakeWebSocket[]): ShardDOState => {
             return sockets as unknown as WebSocket[];
         },
         id: { name: "bench-shard" },
-        storage: { sql: { exec: () => undefined } },
+        // Answers with no rows, as a shard with no relay binding recorded does. A fake that answers nothing makes that read throw, and
+        // a failed read is repeated on every broadcast, so the bench would time the exception.
+        storage: {
+            sql: {
+                exec: () => {
+                    return { toArray: () => [] };
+                },
+            },
+        },
     };
 };
 

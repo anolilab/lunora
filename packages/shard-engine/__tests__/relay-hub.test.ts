@@ -299,6 +299,28 @@ describe("relay hub", () => {
         database.close();
     });
 
+    it("resends a change notice a relay missed with the D1 bookmarks of every write it reports", async () => {
+        expect.assertions(3);
+
+        const relays = new Map<number, RelayDouble>([[0, { down: true, posts: [] }]]);
+        const { owner } = ownerFor(database.sql, relays);
+        const relay = relays.get(0) as RelayDouble;
+
+        await deliver(owner, JSON.stringify({ relayIndex: 0, type: "relay_attach" }));
+        await owner.onFlush(new Set(["profiles"]), 1, new Map([["profiles", []]]), "bookmark-1");
+
+        expect(owner.owesChanges()).toBe(true);
+
+        relay.down = false;
+        await owner.onFlush(new Set(["settings"]), 2, undefined, "bookmark-2");
+
+        // `profiles` goes without its keys now, so every query that reads it re-runs.
+        expect(relay.posts).toStrictEqual([
+            { bookmarks: ["bookmark-2", "bookmark-1"], changed: ["settings", "profiles"], keys: [], type: "relay_tables_changed" },
+        ]);
+        expect(owner.owesChanges()).toBe(false);
+    });
+
     describe("owner cohort cursor vs. a multicast leg that never landed", () => {
         it("keeps the cohort frontier where the delivery reached, not where the send was attempted", async () => {
             expect.assertions(3);
@@ -2270,6 +2292,7 @@ describe("relay hub", () => {
                 },
                 shardBinding: () => "SHARD",
                 shardJurisdiction: () => undefined,
+                sql: () => database.sql,
                 dropIfLapsed: () => false,
             } as unknown as RelayHost);
         };
@@ -2767,9 +2790,13 @@ describe("relay hub", () => {
 
 describe("owner relay binding read-back", () => {
     /** An owner over a host with no live binding, whose SQL answers through `exec`. */
-    const ownerReading = (exec: (query: string) => unknown[]): { bindingName: () => string | undefined } => {
+    const ownerReading = (exec: (query: string) => unknown[]): { bindingName: () => string | undefined; resendOwedChanges: () => Promise<boolean> } => {
         const link = createRelayLink({
             doName: () => OWNER_KEY,
+            env: () => {
+                return {};
+            },
+            shardJurisdiction: () => undefined,
             shardBinding: () => "",
             sql: () => {
                 return {
@@ -2785,8 +2812,26 @@ describe("owner relay binding read-back", () => {
         }
 
         // `bindingName` is protected; the read-back is the behaviour under test.
-        return link as unknown as { bindingName: () => string | undefined };
+        return link as unknown as { bindingName: () => string | undefined; resendOwedChanges: () => Promise<boolean> };
     };
+
+    it("has the alarm try again while the binding cannot be read, and not once it is known to be absent", async () => {
+        expect.assertions(2);
+
+        let failNext = true;
+        const owner = ownerReading(() => {
+            if (failNext) {
+                failNext = false;
+
+                throw new Error("SQLITE_BUSY");
+            }
+
+            return [];
+        });
+
+        await expect(owner.resendOwedChanges()).resolves.toBe(true);
+        await expect(owner.resendOwedChanges()).resolves.toBe(false);
+    });
 
     it("reads the recorded binding again after a read that failed", () => {
         expect.assertions(2);
