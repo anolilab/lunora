@@ -1367,10 +1367,10 @@ interface TableReader<
  * `ctx.db.<table>.findMany(...)`, which uses the table's indexes by itself.
  */
 interface GlobalTableReader<Row = Record<string, unknown>, SearchIndexes extends string = string> {
-    filter: (predicate: (document: Row) => boolean) => GlobalTableReader<Row, SearchIndexes>;
+    filter: (predicate: (document: Row) => boolean) => this;
 
     /** Accepted for parity with {@link TableReader}; a search always answers in relevance order. */
-    order: (direction: "asc" | "desc") => GlobalTableReader<Row, SearchIndexes>;
+    order: (direction: "asc" | "desc") => this;
 
     /** Stage a full-text search over a declared `.searchIndex()`; see {@link TableReader.withSearchIndex}. */
     // eslint-disable-next-line @typescript-eslint/method-signature-style -- deliberate: bivariant for the reason `TableReader.withSearchIndex` gives
@@ -1378,11 +1378,8 @@ interface GlobalTableReader<Row = Record<string, unknown>, SearchIndexes extends
 }
 
 /** A {@link GlobalTableReader} with a search staged, which is what its terminals run. */
-interface GlobalSearchTableReader<Row = Record<string, unknown>, SearchIndexes extends string = string>
-    extends GlobalTableReader<Row, SearchIndexes>, Pick<TableReader<Row>, "collect" | "first" | "paginate" | "take" | "unique" | typeof Symbol.asyncIterator> {
-    filter: (predicate: (document: Row) => boolean) => GlobalSearchTableReader<Row, SearchIndexes>;
-    order: (direction: "asc" | "desc") => GlobalSearchTableReader<Row, SearchIndexes>;
-}
+type GlobalSearchTableReader<Row = Record<string, unknown>, SearchIndexes extends string = string> = GlobalTableReader<Row, SearchIndexes> &
+    Pick<TableReader<Row>, "collect" | "first" | "paginate" | "take" | "unique" | typeof Symbol.asyncIterator>;
 
 interface IndexRangeBuilder {
     eq: (field: string, value: unknown) => IndexRangeBuilder;

@@ -884,21 +884,18 @@ interface GeoPointInput {
 }
 ```
 
-### `GlobalSearchTableReader` (interface)
+### `GlobalSearchTableReader` (type)
 
 ```ts
-interface GlobalSearchTableReader<Row = Record<string, unknown>, SearchIndexes extends string = string> extends GlobalTableReader<Row, SearchIndexes>, Pick<TableReader<Row>, "collect" | "first" | "paginate" | "take" | "unique" | typeof Symbol.asyncIterator> {
-    filter: (predicate: (document: Row) => boolean) => GlobalSearchTableReader<Row, SearchIndexes>;
-    order: (direction: "asc" | "desc") => GlobalSearchTableReader<Row, SearchIndexes>;
-}
+type GlobalSearchTableReader<Row = Record<string, unknown>, SearchIndexes extends string = string> = GlobalTableReader<Row, SearchIndexes> & Pick<TableReader<Row>, "collect" | "first" | "paginate" | "take" | "unique" | typeof Symbol.asyncIterator>;
 ```
 
 ### `GlobalTableReader` (interface)
 
 ```ts
 interface GlobalTableReader<Row = Record<string, unknown>, SearchIndexes extends string = string> {
-    filter: (predicate: (document: Row) => boolean) => GlobalTableReader<Row, SearchIndexes>;
-    order: (direction: "asc" | "desc") => GlobalTableReader<Row, SearchIndexes>;
+    filter: (predicate: (document: Row) => boolean) => this;
+    order: (direction: "asc" | "desc") => this;
     withSearchIndex(indexName: SearchIndexes, search: (q: SearchFilterBuilder) => SearchFilterBuilder): GlobalSearchTableReader<Row, SearchIndexes>;
 }
 ```
@@ -4879,7 +4876,7 @@ interface TableReaderFacade<DM, REL extends Record<keyof DM, object>, RANK exten
     rank: (indexName: RANK[T], options: TableRankOptions<DM[T]>) => Promise<null | RankResult>;
     rankPage: (indexName: RANK[T], options?: TableRankPageOptions<DM[T]>) => Promise<RankPage<DM[T]>>;
     withGeoIndex: (indexName: GEO[T], build: (q: GeoFilterBuilder) => GeoFilterBuilder) => GeoReader<DM[T]>;
-    withSearchIndex: (indexName: SEARCH[T], search: (q: SearchFilterBuilder<DM[T]>) => SearchFilterBuilder<DM[T]>) => T extends GLOBAL ? GlobalSearchReader<DM[T]> : SearchReader<DM[T]>;
+    withSearchIndex: (indexName: SEARCH[T], search: (q: SearchFilterBuilder<DM[T]>) => SearchFilterBuilder<DM[T]>) => GlobalSearchReader<DM[T]> & (T extends GLOBAL ? unknown : Pick<SearchReader<DM[T]>, "collectWithScores">);
 }
 ```
 
@@ -6379,7 +6376,7 @@ Re-exported from `@lunora/server` — signature tracked in that section.
 type GlobalBackend = "d1" | "hyperdrive";
 ```
 
-### `GlobalSearchTableReader` (interface)
+### `GlobalSearchTableReader` (type)
 
 Re-exported from `@lunora/server` — signature tracked in that section.
 

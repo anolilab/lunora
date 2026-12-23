@@ -619,12 +619,13 @@ export interface TableReaderFacade<
      * match. `indexName` is constrained to this table's search indexes
      * (`never` when it declares none). Returns a relevance-ordered reader —
      * finish with `.take(n)` / `.collect()`. On a table in `GLOBAL` the reader
-     * is a {@link GlobalSearchReader}.
+     * is a {@link GlobalSearchReader}; only `.collectWithScores()` depends on
+     * that, so code generic over `T` keeps every other method.
      */
     withSearchIndex: (
         indexName: SEARCH[T],
         search: (q: SearchFilterBuilder<DM[T]>) => SearchFilterBuilder<DM[T]>,
-    ) => T extends GLOBAL ? GlobalSearchReader<DM[T]> : SearchReader<DM[T]>;
+    ) => GlobalSearchReader<DM[T]> & (T extends GLOBAL ? unknown : Pick<SearchReader<DM[T]>, "collectWithScores">);
 }
 
 /** Read-write typed table accessor exposed on `MutationCtx.db.<table>` / `ActionCtx.db.<table>`. */

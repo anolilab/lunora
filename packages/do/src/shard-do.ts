@@ -13498,7 +13498,7 @@ abstract class ShardDO {
 
             return adminResponse(result);
         } finally {
-            this.recordAuditOfCommitted(args, "runInternal", { detail: { functionPath: parsed.functionPath, ok } });
+            this.recordAuditBestEffort(args, "runInternal", { detail: { functionPath: parsed.functionPath, ok } });
         }
     }
 
@@ -14212,23 +14212,24 @@ abstract class ShardDO {
             throw new LunoraError("ADMIN_TOKEN_EXISTS", `an admin token named "${name}" already exists — revoke it first`, { status: 409 });
         }
 
-        this.recordAuditOfCommitted(args, "createAdminToken", { id: name });
+        this.recordAuditBestEffort(args, "createAdminToken", { id: name });
 
         return adminResponse({ createdAt, name, scopes, ...(expiresAt === undefined ? {} : { expiresAt }) });
     }
 
     /**
-     * Audit a change that already stands. Failing the call now would lose a new
-     * token's only copy of its secret (and its name stays taken), skip the
-     * worker's cache eviction for a revoke, or tell an operator to run an
-     * internal function twice, so a lost audit row is logged instead.
+     * Audit an op whose outcome a lost audit row must not replace. Failing the
+     * call would lose a new token's only copy of its secret (and its name stays
+     * taken), skip the worker's cache eviction for a revoke, tell an operator to
+     * run an internal function twice, or hide why that function failed. So the
+     * lost row is logged instead.
      */
-    private recordAuditOfCommitted(args: Record<string, unknown>, op: string, fields: { detail?: Record<string, unknown>; id?: string }): void {
+    private recordAuditBestEffort(args: Record<string, unknown>, op: string, fields: { detail?: Record<string, unknown>; id?: string }): void {
         try {
             this.recordAudit(args, op, fields);
         } catch (error: unknown) {
-            // eslint-disable-next-line no-console -- server-side diagnostic: the op ran, only its audit entry was lost
-            console.error(`[@lunora/do] ${op} audit write failed for "${fields.id ?? JSON.stringify(fields.detail)}"; the op itself ran:`, error);
+            // eslint-disable-next-line no-console -- server-side diagnostic: the op's own outcome is still answered, only its audit entry was lost
+            console.error(`[@lunora/do] ${op} audit write failed for "${fields.id ?? JSON.stringify(fields.detail)}"; the op's own outcome stands:`, error);
         }
     }
 
@@ -14240,7 +14241,7 @@ abstract class ShardDO {
         const revoked = revokeAdminTokenRecord(this.shardHost.sql, args.name, args.createdAt);
 
         if (revoked) {
-            this.recordAuditOfCommitted(args, "revokeAdminToken", { id: args.name });
+            this.recordAuditBestEffort(args, "revokeAdminToken", { id: args.name });
         }
 
         return adminResponse({ revoked });
@@ -14257,7 +14258,7 @@ abstract class ShardDO {
         const inForce = expireAdminTokenRecord(this.shardHost.sql, name, createdAt, expiresAt);
 
         if (inForce !== undefined) {
-            this.recordAuditOfCommitted(args, "expireAdminToken", { id: name });
+            this.recordAuditBestEffort(args, "expireAdminToken", { id: name });
         }
 
         return adminResponse({ expiresAt: inForce });
@@ -14503,12 +14504,12 @@ abstract class ShardDO {
     }
 
     /**
-     * Append one durable audit entry for a state-changing admin op that just
-     * succeeded, folding the acting user (from `getCurrentUserId`) and the named
+     * Append one durable audit entry for a state-changing admin op, folding the acting user (from `getCurrentUserId`) and the named
      * admin token the call (`call` is its decoded args) was authorized with into
      * `detail`.
-     * Called only on the success path, so a rejected/validated op leaves no
-     * trace. Best-effort: the write happens after the op's own commit, so it
+     * Called on the success path, so a rejected/validated op leaves no trace; the
+     * exceptions are a partly applied bulk op and a failed `runInternal`, whose
+     * effects can outlive the throw. Best-effort: the write happens after the op's own commit, so it
      * never blocks or fails the response.
      */
     private recordAudit(call: Record<string, unknown>, op: string, fields: { detail?: Record<string, unknown>; id?: string; table?: string } = {}): void {

@@ -168,9 +168,12 @@ export type Env = CloudflareBindings;
  * A `.global()` table resolves to a {@link GlobalTableReader}, which reads only
  * through `.withSearchIndex()`; use `ctx.db.<table>.findMany(...)` for the rest.
  */
-type TypedTableQuery = (<T extends TableName>(
+type TypedTableQuery = (<T extends Exclude<TableName, GlobalTableName>>(
     table: T,
-) => T extends GlobalTableName ? GlobalTableReader<Doc<T>, SearchIndexNamesByTable[T]> : TableReader<Doc<T>, IndexNamesByTable[T], SearchIndexNamesByTable[T], GeoIndexNamesByTable[T]>) &
+) => TableReader<Doc<T>, IndexNamesByTable[T], SearchIndexNamesByTable[T], GeoIndexNamesByTable[T]>) &
+    (<T extends TableName>(
+        table: T,
+    ) => T extends GlobalTableName ? GlobalTableReader<Doc<T>, SearchIndexNamesByTable[T]> : TableReader<Doc<T>, IndexNamesByTable[T], SearchIndexNamesByTable[T], GeoIndexNamesByTable[T]>) &
     ((table: string) => TableReader);
 
 /**

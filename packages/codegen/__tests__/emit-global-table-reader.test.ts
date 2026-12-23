@@ -18,6 +18,7 @@ import { defineSchema, defineTable, v } from "@lunora/server";
 
 export default defineSchema({
     messages: defineTable({ body: v.string(), channel: v.string() }).index("by_channel", ["channel"]).searchIndex("by_body", { field: "body" }),
+    tasks: defineTable({ channel: v.string() }).index("by_channel", ["channel"]),
     organizations: defineTable({ name: v.string(), slug: v.string() })${global}.index("by_slug", ["slug"]).searchIndex("by_name", { field: "name" }),
 });
 `;
@@ -27,7 +28,8 @@ const USAGE = `
 import type { DatabaseReader } from "@lunora/server";
 import { rls } from "@lunora/server";
 
-import type { Doc, MutationCtx, QueryCtx, TableName } from "./_generated/server.js";
+import type { SearchIndexNamesByTable } from "./_generated/dataModel.js";
+import type { Doc, MutationCtx, QueryCtx, TableName, TableReaderFacade } from "./_generated/server.js";
 import { query } from "./_generated/server.js";
 
 export const allowed = async (ctx: QueryCtx) => {
@@ -51,6 +53,11 @@ export const allowed = async (ctx: QueryCtx) => {
 
     return { agnostic, found, messages, one };
 };
+
+/** Generic over shard tables only: each keeps its row type although the schema also has a global table. */
+export const newest = async <T extends "messages" | "tasks">(ctx: QueryCtx, table: T): Promise<Doc<T> | null> => ctx.db.query(table).order("desc").first();
+export const all = async <T extends "messages" | "tasks">(ctx: QueryCtx, table: T): Promise<Doc<T>[]> => ctx.db.query(table).withIndex("by_channel").collect();
+export const found = async <T extends "messages" | "tasks">(facade: TableReaderFacade<T>, name: SearchIndexNamesByTable[T]): Promise<Doc<T>[]> => facade.withSearchIndex(name, (q) => q).collect();
 
 export const refused = async (ctx: QueryCtx, mutationCtx: MutationCtx, table: TableName) => {
     await ctx.db.query("organizations").withIndex("by_slug", (q) => q.eq("slug", "acme")).first(); // error

@@ -512,9 +512,18 @@ type GlobalTableName = ${globalTableNames.join(" | ")};
 `
         : "";
     const shardTableReader = "TableReader<Doc<T>, IndexNamesByTable[T], SearchIndexNamesByTable[T], GeoIndexNamesByTable[T]>";
-    const typedTableReader = hasGlobalTables
-        ? `T extends GlobalTableName ? GlobalTableReader<Doc<T>, SearchIndexNamesByTable[T]> : ${shardTableReader}`
-        : shardTableReader;
+    // The shard tables get an overload of their own, ahead of the conditional: TypeScript leaves a conditional on a type
+    // parameter unresolved, so a helper generic over shard tables alone would lose its `Doc<T>` rows to it.
+    const typedTableQuery = hasGlobalTables
+        ? `(<T extends Exclude<TableName, GlobalTableName>>(
+    table: T,
+) => ${shardTableReader}) &
+    (<T extends TableName>(
+        table: T,
+    ) => T extends GlobalTableName ? GlobalTableReader<Doc<T>, SearchIndexNamesByTable[T]> : ${shardTableReader})`
+        : `(<T extends TableName>(
+    table: T,
+) => ${shardTableReader})`;
     const globalReaderNote = hasGlobalTables
         ? `
  *
@@ -665,9 +674,7 @@ export type StorageBucketName = ${storageBucketUnion};${envBlock}${workflowsType
  * every call site typechecking, and the query either threw at runtime or
  * degraded silently to a full table scan.${globalReaderNote}
  */
-type TypedTableQuery = (<T extends TableName>(
-    table: T,
-) => ${typedTableReader}) &
+type TypedTableQuery = ${typedTableQuery} &
     ((table: string) => TableReader);
 
 /**
