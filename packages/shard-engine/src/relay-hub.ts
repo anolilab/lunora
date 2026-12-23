@@ -63,7 +63,7 @@ import type {
     RelayTablesChanged,
 } from "./relay";
 import { clampPromotionThresholds, DEFAULT_PROMOTION_THRESHOLDS, nextPromotionState, parseRelayName, relayName, relayProxyKey, shapeRoutingKey } from "./relay";
-import { RelayOwedChanges } from "./relay-owed-changes";
+import RelayOwedChanges from "./relay-owed-changes";
 import type { RelayedRun } from "./relay-query-batch";
 import { RelayQueryBatcher } from "./relay-query-batch";
 import type { CheckpointSubject } from "./shape-checkpoint";
@@ -808,7 +808,7 @@ class OwnerRelay extends RelayLink {
     private relayTablesReady = false;
 
     /** The changed tables a relay did not confirm, resent with its next notice or by {@link OwnerRelay.resendOwedChanges}. */
-    private readonly owedChanges = new RelayOwedChanges();
+    private readonly owedChanges = new RelayOwedChanges(() => this.host.sql());
 
     /** Each relay's sequence mark, read once from `__lunora_relay_seqs` and kept in step with it, so a forward costs no query. */
     private readonly relaySeqMarks = new Map<number, number | undefined>();
@@ -1024,13 +1024,18 @@ class OwnerRelay extends RelayLink {
     }
 
     public override async resendOwedChanges(): Promise<boolean> {
+        if (!this.canAddressSiblings()) {
+            return false;
+        }
+
         await Promise.all(this.owedChanges.relays().map((index) => this.sendChangedTables(index, new Set())));
 
         return this.owesChanges();
     }
 
     public override owesChanges(): boolean {
-        return this.owedChanges.pending;
+        // Behind the same check as `onFlush`, which keeps a single-DO shard's flush off SQLite.
+        return this.canAddressSiblings() && this.owedChanges.pending;
     }
 
     // eslint-disable-next-line class-methods-use-this -- role hook: an owner serves its own shape subscribers locally, never through a relay

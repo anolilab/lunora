@@ -1,12 +1,26 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { RelayOwedChanges } from "../src/relay-owed-changes";
+import RelayOwedChanges from "../src/relay-owed-changes";
+import createSqliteExec from "./_helpers/node-sqlite";
 
 describe("changed tables a relay did not confirm", () => {
+    let database: ReturnType<typeof createSqliteExec>;
+
+    beforeEach(() => {
+        database = createSqliteExec();
+    });
+
+    afterEach(() => {
+        database.close();
+    });
+
+    /** What an owner instance owes, as read back from storage by the instance that replaces it. */
+    const tracker = (): RelayOwedChanges => new RelayOwedChanges(() => database.sql);
+
     it("keeps a table that failed again while an earlier notice for it was on its way", () => {
         expect.assertions(3);
 
-        const owed = new RelayOwedChanges();
+        const owed = tracker();
 
         owed.fail(0, ["items", "users"], []);
 
@@ -27,7 +41,7 @@ describe("changed tables a relay did not confirm", () => {
     it("tracks each relay on its own, and owes a relay without sockets nothing", () => {
         expect.assertions(2);
 
-        const owed = new RelayOwedChanges();
+        const owed = tracker();
 
         owed.fail(0, ["items"], ["bookmark-1"]);
         owed.fail(1, ["items"], []);
@@ -38,5 +52,35 @@ describe("changed tables a relay did not confirm", () => {
         owed.fail(1, [], []);
 
         expect(owed.of(1).size).toBe(1);
+    });
+
+    it("is read back by the next instance, and stays cleared once confirmed", () => {
+        expect.assertions(3);
+
+        tracker().fail(0, ["items"], ["bookmark-1"]);
+        tracker().fail(1, ["users"], []);
+
+        const next = tracker();
+
+        expect([...next.of(0)]).toStrictEqual([["items", { bookmarks: ["bookmark-1"] }]]);
+
+        next.confirm(0, next.of(0));
+
+        expect(tracker().relays()).toStrictEqual([1]);
+
+        next.forget(1);
+
+        expect(tracker().pending).toBe(false);
+    });
+
+    it("keeps the newer bookmark when an older notice for the same table is the last to fail", () => {
+        expect.assertions(1);
+
+        const owed = tracker();
+
+        owed.fail(0, ["items"], ["bookmark-1", "bookmark-2"]);
+        owed.fail(0, ["items"], ["bookmark-1"]);
+
+        expect(owed.of(0).get("items")).toStrictEqual({ bookmarks: ["bookmark-1", "bookmark-2"] });
     });
 });

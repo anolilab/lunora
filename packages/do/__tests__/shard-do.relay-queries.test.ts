@@ -455,7 +455,7 @@ describe("shardDO live queries on a relay", () => {
     });
 
     it("spreads large results over several replies instead of gathering them all in one", async () => {
-        expect.assertions(3);
+        expect.assertions(2);
 
         const rig = makeRig({ LUNORA_SUBSCRIPTION_MAX_RESULT_CHARS: "4000000" });
         const users = Array.from({ length: 24 }, (_, index) => `user-${String(index)}`);
@@ -477,9 +477,8 @@ describe("shardDO live queries on a relay", () => {
         expect(values.map((value) => (value as { texts: string[] }).texts.map((text) => text.slice(0, text.indexOf("x"))))).toStrictEqual(
             users.map((user) => [user]),
         );
-        // 24 MB of results against an 8 MB reply; a reply may run over by the runs already started when it filled.
-        expect(replies).toBeGreaterThan(1);
-        expect(replies).toBeLessThan(5);
+        // Eight results of a million characters fit the 8 MiB reply, so 24 take three.
+        expect(replies).toBe(3);
     });
 
     it("delivers what the owner finished when one query of a batch hangs, and has only the rest ask again", async () => {
@@ -527,6 +526,8 @@ describe("shardDO live queries on a relay", () => {
         expect(socket.frames.filter((frame) => isValue(frame))).toHaveLength(1);
 
         rig.drop.matches = undefined;
+        // The write and the alarm are durable, so what the owner owes must be too.
+        rig.hibernateOwner();
         await rig.peers.owner.alarm();
 
         await expect(socket.value("s1", 2)).resolves.toStrictEqual({ texts: ["a1"] });

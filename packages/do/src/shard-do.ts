@@ -17117,6 +17117,14 @@ abstract class ShardDO {
                 this.assertResultWithinLimit(json);
 
                 if (!outcomes.has(outcome)) {
+                    // Checked again now its size is known: the runs in flight together would otherwise each add to a reply that had room
+                    // for one. The first result always goes, so every reply answers something.
+                    if (gathered > 0 && gathered + json.length > RELAY_REPLY_MAX_CHARS) {
+                        results[index] = { deferred: true };
+
+                        return;
+                    }
+
                     outcomes.set(outcome, outcomes.size);
                     gathered += json.length;
                 }
