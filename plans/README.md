@@ -19,24 +19,22 @@ When a plan ships: delete its file and remove its row here in the same change.
 
 ## In progress
 
-| Plan                                                        | Title                                                           | Remaining                                                                                                                                                                  |
-| ----------------------------------------------------------- | --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [460](./460-cloudflare-artifacts.md)                        | Cloudflare Artifacts as an action-only `ctx.artifacts`          | A–D shipped (#926 + D deploy check); live probes remain (need Workers Paid)                                                                                                |
-| [463](./463-experimental-graduation.md)                     | Graduate the experimental tier to stable                        | A shipped (#1002), B1 `payment` graduated (#1001); remaining packages                                                                                                      |
-| [166](./166-enterprise-auth-saml-scim.md)                   | Enterprise auth: SAML SSO + SCIM                                | Phase 1a (OIDC SSO + SCIM Users) shipped; Phase 1b SAML gated                                                                                                              |
-| [464](./464-replay-conflict-resolution.md)                  | Replayed offline writes that conflict                           | Phase A shipped (docs + test); Phase B waits on a real app needing a merge the handler can't express                                                                       |
-| [468](./468-gdpr-package.md)                                | `@lunora/privacy`: data-subject rights (export, erasure, holds) | Built end to end; example covers download, retention and expiry; open: legal and tax review (§10)                                                                          |
-| [364](./364-studio-conversational-assistant.md)             | Conversational assistant for the Studio                         | W1–W4, W6–W10 and W12 shipped (assistant reachable studio-wide, server-side data-sharing ladder, hardened markdown); W5 (streaming) blocked — needs its own transport plan |
-| [458](./458-cloud-celld-vps-target.md)                      | Lunora Cloud manages a customer VPS (`celld-vps` target)        | Control plane, hostd and install path landed on PR #85; live-box gates open                                                                                                |
-| [365](./365-cloud-spend-guardrails-and-anomaly-research.md) | Cloud spend guardrails, anomaly alerting, recursion protection  | W0–W8 shipped (code); live checks in §4b open                                                                                                                              |
-| [797](./797-dev-remote-durable-objects.md)                  | Local function code against deployed Durable Object data        | A (`lunora pull` snapshot) shipped; Studio indicator and live remote data need decisions (§9)                                                                              |
-| [798](./798-dev-live-remote-shards.md)                      | Live remote shard data for `lunora dev` (797 workstream C)      | Phase 1 (read-only follower, `--remote-data <env>`) on `feat/dev-remote-shards`; phase 2 (opt-in writes, `--allow-remote-writes`) on `feat/dev-remote-writes` (§7–8)       |
+| Plan                                                        | Title                                                           | Remaining                                                                                                                                 |
+| ----------------------------------------------------------- | --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| [460](./460-cloudflare-artifacts.md)                        | Cloudflare Artifacts as an action-only `ctx.artifacts`          | A–D shipped (#926 + D deploy check); live probes remain (need Workers Paid)                                                               |
+| [463](./463-experimental-graduation.md)                     | Graduate the experimental tier to stable                        | A shipped (#1002), B1 `payment` graduated (#1001); remaining packages                                                                     |
+| [166](./166-enterprise-auth-saml-scim.md)                   | Enterprise auth: SAML SSO + SCIM                                | Phase 1a (OIDC SSO + SCIM Users) shipped; Phase 1b SAML gated                                                                             |
+| [464](./464-replay-conflict-resolution.md)                  | Replayed offline writes that conflict                           | Phase A shipped (docs + test); Phase B waits on a real app needing a merge the handler can't express                                      |
+| [468](./468-gdpr-package.md)                                | `@lunora/privacy`: data-subject rights (export, erasure, holds) | Built end to end; example covers download, retention and expiry; open: legal and tax review (§10)                                         |
+| [458](./458-cloud-celld-vps-target.md)                      | Lunora Cloud manages a customer VPS (`celld-vps` target)        | Control plane, hostd and install path landed on PR #85; live-box gates open                                                               |
+| [365](./365-cloud-spend-guardrails-and-anomaly-research.md) | Cloud spend guardrails, anomaly alerting, recursion protection  | W0–W8 shipped (code); live checks in §4b open                                                                                             |
+| [797](./797-dev-remote-durable-objects.md)                  | Local function code against deployed Durable Object data        | A (`lunora pull`, #1899) and C (plan 798) shipped; Studio snapshot indicator, production opt-out and `--with-storage` need decisions (§9) |
+| [798](./798-dev-live-remote-shards.md)                      | Live remote shard data for `lunora dev` (797 workstream C)      | All phases merged (#1927, #1928, #1930); open: conflict checks per table or per row                                                       |
 
 ## Open (TODO)
 
 | Plan                                                   | Title                                                                  | Notes                                                                                                                                                                                                                                                                                                                          |
 | ------------------------------------------------------ | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| [532](./532-privacy-status-and-c15t-consent.md)        | `@lunora/privacy`: close the open status items; read consent from c15t | WS A, B, C, I done (privacy PR); WS D–H superseded by plan 695                                                                                                                                                                                                                                                                 |
 | [695](./695-c15t-compatible-consent-server.md)         | `@lunora/privacy` consent module: a c15t 3.3.0-compatible consent API  | In progress: WS 0 done (fixtures and harness in `695-fixtures/`, `tests/consent-c15t-capture/`); WS A–E done in `packages/privacy/src/consent*.ts` (D: `/init` and the policy packs; E: `isValid`, the type filter and the `givenAt` refusal); next WS F (Studio); legal answer on retention blocks the privacy dataset (WS H) |
 | [552](./552-post-release-install-smoke.md)             | Install the published packages after a release                         | PLAN ONLY: needs npm and a release to verify                                                                                                                                                                                                                                                                                   |
 | [530](./530-vite-startup-ts-morph-graph.md)            | Keep ts-morph out of the Vite and cloudflare config-load graph         | BLOCKED: owner picks lazy codegen (~130 files) or async `lunora()` (public API change)                                                                                                                                                                                                                                         |
@@ -63,24 +61,27 @@ When a plan ships: delete its file and remove its row here in the same change.
 Plans whose files were deleted on this branch. The commit column is the change that
 landed the plan; a follow-up commit that completed it is listed after the first.
 
-| Plan | Title                                                                       | Commit               |
-| ---- | --------------------------------------------------------------------------- | -------------------- |
-| 554  | Move file-level `eslint-disable` blocks out of `packages/*/src`             | #1615–#1626, #1648   |
-| 609  | A row delta names its table only when the query read exactly one            | #1595                |
-| 555  | Reconcile versions pinned differently across pnpm catalogs                  | #1590                |
-| 553  | Measure, then stop rebuilding the production build cold per CI job          | #1591                |
-| 549  | Run celld, MySQL, SDK conformance and SaaS e2e in the nightly               | #1537                |
-| 489  | Many-to-many relations through a join table                                 | #1146                |
-| 479  | Make `createPayment`'s `authorize` required (default-deny)                  | 360c4f27c            |
-| 483  | Make the `.dev.vars` create exclusive on the final path                     | 58e11f997, 88b7c1997 |
-| 484  | Flag `v.any()` public args reached through an alias, destructure, or helper | e942bdb5f, 88b7c1997 |
-| 485  | Stop presence `setData` heartbeats before mount or on the server            | c52580876, 7ac090ea7 |
-| 486  | Gate raw data-read and observability MCP tools behind scopes                | ed2a1abe3, 88b7c1997 |
-| 487  | Never send the master admin token in a WebSocket URL                        | 5e89bec39            |
-| 481  | Cap presence by distinct user and bound the sweep read                      | #1129 (9acca8722)    |
-| 488  | Serve the Node scheduler dispatch route for queue and topic handlers        | #1129 (9acca8722)    |
-| 531  | Typed live topics; E (auto-mount the routes) was the last workstream        | #1314 (45f31b678)    |
-| 445  | Pending-approvals inbox for the HITL surface (reference design)             | #1255 (5ee5072b2)    |
+| Plan | Title                                                                               | Commit               |
+| ---- | ----------------------------------------------------------------------------------- | -------------------- |
+| 364  | Conversational assistant for the Studio                                             | #429                 |
+| 532  | `@lunora/privacy`: close the open status items (the consent part moved to plan 695) | #1336                |
+| 137  | Release-train rehearsal, replaced by the runbook in `.agents/docs/workflow.md`      | c0901608b            |
+| 554  | Move file-level `eslint-disable` blocks out of `packages/*/src`                     | #1615–#1626, #1648   |
+| 609  | A row delta names its table only when the query read exactly one                    | #1595                |
+| 555  | Reconcile versions pinned differently across pnpm catalogs                          | #1590                |
+| 553  | Measure, then stop rebuilding the production build cold per CI job                  | #1591                |
+| 549  | Run celld, MySQL, SDK conformance and SaaS e2e in the nightly                       | #1537                |
+| 489  | Many-to-many relations through a join table                                         | #1146                |
+| 479  | Make `createPayment`'s `authorize` required (default-deny)                          | 360c4f27c            |
+| 483  | Make the `.dev.vars` create exclusive on the final path                             | 58e11f997, 88b7c1997 |
+| 484  | Flag `v.any()` public args reached through an alias, destructure, or helper         | e942bdb5f, 88b7c1997 |
+| 485  | Stop presence `setData` heartbeats before mount or on the server                    | c52580876, 7ac090ea7 |
+| 486  | Gate raw data-read and observability MCP tools behind scopes                        | ed2a1abe3, 88b7c1997 |
+| 487  | Never send the master admin token in a WebSocket URL                                | 5e89bec39            |
+| 481  | Cap presence by distinct user and bound the sweep read                              | #1129 (9acca8722)    |
+| 488  | Serve the Node scheduler dispatch route for queue and topic handlers                | #1129 (9acca8722)    |
+| 531  | Typed live topics; E (auto-mount the routes) was the last workstream                | #1314 (45f31b678)    |
+| 445  | Pending-approvals inbox for the HITL surface (reference design)                     | #1255 (5ee5072b2)    |
 
 ## Audit 2026-11-20 — executor plans
 
@@ -189,7 +190,6 @@ follow-on ships or is rejected.
 | Doc                                                 | Subject                                                                                                                                             |
 | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [052](./052-streaming-hook-design.md)               | Typed HTTP-SSE stream consumer (adapter parity, reconnect, POST bodies)                                                                             |
-| [137](./137-release-train-rehearsal.md)             | Release-train rehearsal, feeds 135 Phase 3                                                                                                          |
 | [162](./162-phase0-crosstabsync-design.md)          | crossTabSync subscribe relay (CLIENT-01)                                                                                                            |
 | [234](./234-node-host-findings.md)                  | Node host findings                                                                                                                                  |
 | [237](./237-admin-auth-hooks-design.md)             | Reactive admin/organization auth hooks; remaining adapters open                                                                                     |
@@ -208,7 +208,7 @@ own evidence and gate. Open questions are decided in each plan's §9.
 
 | Plan | Title                                                                                                  | Status                                                                                                                                                       |
 | ---- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 475  | [Dispatcher fails closed without a control plane](475-dispatcher-fail-closed-without-control-plane.md) | PARTIAL — fail-closed shipped (#1122); workstream C (drill) and the staging/prod control-plane hosts open (H)                                                |
+| 475  | [Dispatcher fails closed without a control plane](475-dispatcher-fail-closed-without-control-plane.md) | PARTIAL — fail-closed shipped (#1122); workstream C (drill and counter check) open (H)                                                                       |
 | 476  | [Plan survives a control-plane outage](476-dispatcher-plan-survives-control-plane-outage.md)           | PARTIAL — staleness bound shipped (#1122); no KV namespace bound, workstream E not run (H)                                                                   |
 | 477  | [Per-project egress allowlist](477-tenant-egress-allowlist.md)                                         | BLOCKED — Workers for Platforms not enabled on the Lunora account; probe cannot run (M–L)                                                                    |
 | 478  | [Cookie scope and platform response headers](478-platform-hostname-cookie-and-response-headers.md)     | PARTIAL — `__Host-` cookies and response headers shipped (#1125); sign-in migration notice, opt-in CSP, staging rerun, Safari check, PSL submission open (M) |
