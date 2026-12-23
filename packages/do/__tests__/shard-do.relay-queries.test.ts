@@ -94,6 +94,12 @@ class QueryShard extends ShardDO {
 
         this.runs.push(identity?.userId);
 
+        if (functionPath === "items:large") {
+            this.noteIdentityRead(functionPath);
+
+            return { identityTracked: true, result: String(identity?.userId).padEnd(1_000_000, "x"), tables: new Set(["messages"]) };
+        }
+
         if (functionPath === "items:denied") {
             throw new LunoraError("FORBIDDEN", "members only");
         }
@@ -457,26 +463,16 @@ describe("shardDO live queries on a relay", () => {
     it("spreads large results over several replies instead of gathering them all in one", async () => {
         expect.assertions(3);
 
-        const rig = makeRig({ LUNORA_SUBSCRIPTION_MAX_RESULT_CHARS: "4000000" });
+        const rig = makeRig();
         const users = Array.from({ length: 24 }, (_, index) => `user-${String(index)}`);
-
-        for (const user of users) {
-            // eslint-disable-next-line no-await-in-loop -- one shard takes one write at a time
-            await rig.add(user.padEnd(1_000_000, "x"), user);
-        }
-
-        rig.posts.length = 0;
-
         const sockets = users.map((userId) => rig.open({ userId }));
 
-        await Promise.all(sockets.map(async ({ send }) => send(subscribe("items:mine"))));
+        await Promise.all(sockets.map(async ({ send }) => send(subscribe("items:large"))));
 
         const values = await Promise.all(sockets.map(async ({ socket }) => socket.value("s1")));
         const replies = rig.posts.filter((type) => type === "relay_query_run").length;
 
-        expect(values.map((value) => (value as { texts: string[] }).texts.map((text) => text.slice(0, text.indexOf("x"))))).toStrictEqual(
-            users.map((user) => [user]),
-        );
+        expect(values.map((value) => (value as string).slice(0, (value as string).indexOf("x")))).toStrictEqual(users);
         // Eight results of a million characters fit the 8 MiB reply, so 24 take three.
         expect(replies).toBe(3);
         // A full reply starts no more runs, so only those already in flight are run again: at most eight per reply but the last.
