@@ -118,10 +118,22 @@ defineTable({
 
 `onDelete` actions resolve **before** the physical delete commits, so a
 `restrict` aborts cleanly and cascaded child deletes still fire their own
-`before`/`after` triggers and broadcasts per row. There is no insert-time FK
-enforcement: an `insert` does not verify that the referenced row exists, so a
-non-null FK pointing at a missing row is not detected — nothing samples existing
-rows for dangling references.
+`before`/`after` triggers and broadcasts per row.
+
+A foreign key is also checked when it is written, but only where the parent can
+be looked up in the same database:
+
+- **Checked.** Between two tables that live in the app's default Durable Object
+  (neither `.shardBy()` nor `.global()`), a non-null `v.id("parent")` or `v.optional(v.id("parent"))`
+  column is looked up on `insert`, `patch` and `replace` (inside the write's
+  transaction), and a missing parent fails with a `VALIDATION_ERROR`. A column that
+  still holds its stored value is not looked up again, so a row left dangling by a
+  delete without `onDelete` stays editable. A row may reference its own id.
+- **Not checked.** Array foreign keys (`v.array(v.id(...))`), an id inside a
+  `v.union`, `v.object` or `v.record`, any foreign key to or from a `.shardBy()`
+  or `.global()` table (the parent may be in another shard or database), and trusted
+  imports that pass `allowExplicitId` (so a child may be written before its parent).
+  Nothing samples existing rows for dangling references either.
 
 <Callout type="warn">
     **Cross-backend caveat.** An `onDelete` action can cross storage backends in one direction only. A `.global()` table may hold a foreign key to a table in a

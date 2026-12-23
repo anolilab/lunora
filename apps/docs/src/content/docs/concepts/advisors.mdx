@@ -114,7 +114,8 @@ Need observed signal from a live shard, computed by Studio.
 <Callout type="warn">
     Nothing samples existing rows against the declared constraints. A unique index declared in the schema *is* enforced by both backends on the normal write
     path, but dangling foreign keys, nulls in non-optional columns and duplicates that predate the constraint or arrived through a bulk import are **unchecked**
-    today rather than clean.
+    today rather than clean. A foreign key is checked on write only between tables in the default Durable Object; see [foreign-key
+    integrity](/docs/concepts/constraints#foreign-key-integrity).
 </Callout>
 
 ## Running advisors
