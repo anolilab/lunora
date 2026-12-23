@@ -80,6 +80,12 @@ const SOME_IDS = Array.from({ length: 20 }, (_, n) => pad(n * 3 + 2));
 interface Policy {
     admits: (row: Row) => boolean;
     name: string;
+
+    /**
+     * The rows the policy's exact conjuncts admit. When the policy as a whole stays in memory, those conjuncts are
+     * still pushed as a SQL pre-filter, so the read covers only these rows.
+     */
+    prefilter?: (row: Row) => boolean;
     /** Pushed into SQL on this engine? */
     pushed: (target: RlsSearchTarget) => boolean;
     where: WhereInput;
@@ -90,12 +96,14 @@ const POLICIES: Policy[] = [
     {
         admits: (row) => row["ownerId"] === "u1" && row["tier"] === 1,
         name: "string + number equality",
+        prefilter: (row) => row["tier"] === 1,
         pushed: (target) => target.textPushed,
         where: { ownerId: "u1", tier: { in: [1] } },
     },
     {
         admits: (row) => row["tier"] === 1 && row["hidden"] !== true,
         name: "NOT (never pushed)",
+        prefilter: (row) => row["tier"] === 1,
         pushed: () => false,
         where: { NOT: { hidden: true }, tier: 1 },
     },
@@ -116,6 +124,7 @@ const POLICIES: Policy[] = [
     {
         admits: (row) => (row["label"] === undefined || row["label"] === null) && row["tier"] === 1,
         name: "nullable isNull",
+        prefilter: (row) => row["tier"] === 1,
         // `label` is a string column, so MySQL keeps even `isNull` on it in memory.
         pushed: (target) => target.textPushed,
         where: { label: { isNull: true }, tier: 1 },
@@ -198,6 +207,20 @@ const boundaryCase = (target: RlsSearchTarget, policy: Policy) => async (): Prom
     expectExactly(iterated, policy, all);
 };
 
+/**
+ * Pushed: the five rows plus the index-coverage probe. Not pushed: every match its exact conjuncts admit, plus the
+ * probe, for the rest of the policy to filter. Before the push-down every policy read the 511.
+ */
+const expectedRead = (target: RlsSearchTarget, policy: Policy): number => {
+    if (policy.pushed(target)) {
+        return 6;
+    }
+
+    const { prefilter } = policy;
+
+    return (prefilter === undefined ? ROWS : corpus().filter((row) => prefilter(row)).length) + 1;
+};
+
 const costCase = (target: RlsSearchTarget, policy: Policy) => async (): Promise<void> => {
     let read = 0;
     const tally = (count: number): void => {
@@ -217,10 +240,8 @@ const costCase = (target: RlsSearchTarget, policy: Policy) => async (): Promise<
     const rows = await guarded(writer, policy, "alpha").take(5);
 
     expect(rows).toHaveLength(5);
-    // Pushed: the five rows plus the index-coverage probe. Not pushed: every
-    // match, plus the probe, for the policy to filter. Before the push-down
-    // every policy read the 511.
-    expect(read).toBe(policy.pushed(target) ? 6 : ROWS + 1);
+
+    expect(read).toBe(expectedRead(target, policy));
 };
 
 const rlsSearchCases = (target: RlsSearchTarget): [string, () => Promise<void>][] => [
