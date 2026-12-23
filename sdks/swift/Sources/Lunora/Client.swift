@@ -482,6 +482,9 @@ public final class LunoraClient {
         var epoch: Any?
         var baseCheckpoint: Any?
         var bases: [String: Any] = [:]
+
+        /// The server's signature over the checkpoint this poke ends at, per shape, where one was sent.
+        var sigs: [String: String] = [:]
     }
 
     private final class ShapeSubscription {
@@ -495,6 +498,8 @@ public final class LunoraClient {
         var rows: [String: Any] = [:]
         var order: [String] = []
         var checkpoint: Any?
+        /// The server's signature over `checkpoint`, opaque here: it is only handed back.
+        var checkpointSig: Any?
         var epoch: Any?
 
         init(name: String, args: Any?, onRows: (([Any]) -> Void)?, onError: ((LunoraSubscriptionError) -> Void)?) {
@@ -505,9 +510,11 @@ public final class LunoraClient {
         }
 
         /// The frame that re-opens the view from where it stands: a reconnect's resend and a retry
-        /// hint's re-send both resume from the checkpoint and epoch it holds.
+        /// hint's re-send both resume from the checkpoint and epoch it holds, with the signature that vouches for them.
         func resubscribeFrame(id: String) -> [String: Any]? {
-            try? LunoraClient.buildShapeSubscribeFrame(id: id, name: name, args: args, sinceCheckpoint: checkpoint, sinceEpoch: epoch)
+            try? LunoraClient.buildShapeSubscribeFrame(
+                id: id, name: name, args: args, sinceCheckpoint: checkpoint, sinceEpoch: epoch, sinceCheckpointSig: checkpointSig
+            )
         }
     }
 
@@ -611,6 +618,7 @@ public final class LunoraClient {
             shape.rows.removeAll()
             shape.order.removeAll()
             shape.checkpoint = nil
+            shape.checkpointSig = nil
             shape.epoch = nil
         }
 
@@ -1165,13 +1173,17 @@ public final class LunoraClient {
         name: String,
         args: Any? = nil,
         sinceCheckpoint: Any? = nil,
-        sinceEpoch: Any? = nil
+        sinceEpoch: Any? = nil,
+        sinceCheckpointSig: Any? = nil
     ) throws -> [String: Any] {
         var shape: [String: Any] = ["name": name]
         if let args { shape["args"] = try Wire.encode(args) }
         var frame: [String: Any] = ["id": id, "shape": shape, "type": "shape_subscribe"]
         if let sinceCheckpoint { frame["sinceCheckpoint"] = sinceCheckpoint }
         if let sinceEpoch { frame["sinceEpoch"] = sinceEpoch }
+        // The server's signature over the checkpoint, echoed unchanged: it resumes only from a checkpoint it signed for
+        // this connection's claims and this shape, and re-seeds for anything else.
+        if let sinceCheckpointSig { frame["sinceCheckpointSig"] = sinceCheckpointSig }
         return frame
     }
 
@@ -2101,6 +2113,8 @@ public final class LunoraClient {
             // retention re-seed arrives with the epoch unchanged.
             if frame["reset"] as? Bool == true { pokes[pokeID]?.resets.insert(shapeID) }
 
+            if let signature = frame["checkpointSig"] as? String { pokes[pokeID]?.sigs[shapeID] = signature }
+
             if let base = LunoraClient.present(frame["baseCheckpoint"]) ?? pokes[pokeID]?.baseCheckpoint {
                 pokes[pokeID]?.bases[shapeID] = base
             }
@@ -2186,6 +2200,7 @@ public final class LunoraClient {
                     shape.rows.removeAll()
                     shape.order.removeAll()
                     shape.checkpoint = nil
+                    shape.checkpointSig = nil
                     shape.epoch = nil
 
                     if let onRows = shape.onRows { deliveries.append((onRows, [])) }
@@ -2238,7 +2253,11 @@ public final class LunoraClient {
                     shape.order = kept
                 }
 
-                if let checkpoint = LunoraClient.present(frame["checkpoint"]) { shape.checkpoint = checkpoint }
+                if let checkpoint = LunoraClient.present(frame["checkpoint"]) {
+                    shape.checkpoint = checkpoint
+                    // The signature vouches for this checkpoint alone: a poke that carries none leaves nothing to echo.
+                    shape.checkpointSig = buffer.sigs[shapeID]
+                }
                 if let epoch = LunoraClient.present(frame["epoch"]) { shape.epoch = epoch }
 
                 if let onRows = shape.onRows {

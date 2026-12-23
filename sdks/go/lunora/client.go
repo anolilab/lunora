@@ -283,15 +283,17 @@ type shapeSubscription struct {
 	rows       map[string]any
 	order      []string
 	checkpoint any
-	epoch      any
-	onRows     RowsHandler
-	onError    ErrorHandler
+	// checkpointSig is the server's signature over checkpoint, opaque here: it is only handed back.
+	checkpointSig any
+	epoch         any
+	onRows        RowsHandler
+	onError       ErrorHandler
 }
 
 // resubscribeFrame is the frame that re-opens the view from where it stands: a reconnect's resend
-// and a retry hint's re-send both resume from the checkpoint and epoch the view holds.
+// and a retry hint's re-send both resume from the checkpoint and epoch the view holds, with the signature that vouches for them.
 func (s *shapeSubscription) resubscribeFrame(id string) (map[string]any, error) {
-	return BuildShapeSubscribeFrame(id, s.name, s.args, s.checkpoint, s.epoch)
+	return BuildShapeSubscribeFrame(id, s.name, s.args, s.checkpoint, s.epoch, s.checkpointSig)
 }
 
 // pokeBuffer accumulates one poke's parts so they apply atomically at pokeEnd.
@@ -316,6 +318,8 @@ type pokeBuffer struct {
 	bases          map[string]any
 	baseCheckpoint any
 	epoch          any
+	// sigs holds, per shape, the server's signature over the checkpoint this poke ends at.
+	sigs map[string]any
 }
 
 // MaxPendingPokes bounds the un-applied poke buffers a client retains. A buffer
@@ -546,6 +550,7 @@ func (c *Client) evictSessionLocked(deferred *[]func()) {
 		shape.rows = map[string]any{}
 		shape.order = nil
 		shape.checkpoint = nil
+		shape.checkpointSig = nil
 		shape.epoch = nil
 
 		if onRows := shape.onRows; onRows != nil {
@@ -1310,8 +1315,9 @@ func BuildSubscribeFrame(id string, functionPath string, args any, table string,
 }
 
 // BuildShapeSubscribeFrame assembles a shape (partial-replication) subscription
-// frame. sinceCheckpoint/sinceEpoch ride along only on a resume.
-func BuildShapeSubscribeFrame(id string, name string, args any, sinceCheckpoint any, sinceEpoch any) (map[string]any, error) {
+// frame. sinceCheckpoint/sinceEpoch/sinceCheckpointSig ride along only on a resume: the server resumes only from a
+// checkpoint whose signature (the `checkpointSig` it sent with it, echoed unchanged) verifies, and re-seeds otherwise.
+func BuildShapeSubscribeFrame(id string, name string, args any, sinceCheckpoint any, sinceEpoch any, sinceCheckpointSig any) (map[string]any, error) {
 	shape := map[string]any{"name": name}
 
 	if args != nil {
@@ -1330,6 +1336,10 @@ func BuildShapeSubscribeFrame(id string, name string, args any, sinceCheckpoint 
 
 	if sinceEpoch != nil {
 		frame["sinceEpoch"] = sinceEpoch
+	}
+
+	if sinceCheckpointSig != nil {
+		frame["sinceCheckpointSig"] = sinceCheckpointSig
 	}
 
 	return frame, nil
@@ -1563,7 +1573,7 @@ func (c *Client) SubscribeShape(name string, args any, onRows RowsHandler, onErr
 	c.mu.Unlock()
 
 	if send != nil {
-		if frame, err := BuildShapeSubscribeFrame(id, name, args, nil, nil); err == nil {
+		if frame, err := BuildShapeSubscribeFrame(id, name, args, nil, nil, nil); err == nil {
 			_ = send(frame)
 		}
 	}
@@ -2443,6 +2453,7 @@ func (c *Client) handleFrame(raw []byte, generation int, scoped bool) (string, e
 			epoch:          frame["epoch"],
 			parts:          map[string][]map[string]any{},
 			resets:         map[string]bool{},
+			sigs:           map[string]any{},
 		}
 
 		// Evict oldest-first at the cap; a poke that old is no longer going to
@@ -2663,6 +2674,14 @@ func (c *Client) bufferPokePart(frame map[string]any) {
 
 		buffer.parts[shapeID] = append(buffer.parts[shapeID], operations...)
 
+		if signature, isString := frame["checkpointSig"].(string); isString {
+			if buffer.sigs == nil {
+				buffer.sigs = map[string]any{}
+			}
+
+			buffer.sigs[shapeID] = signature
+		}
+
 		base := frame["baseCheckpoint"]
 		if base == nil {
 			base = buffer.baseCheckpoint
@@ -2762,6 +2781,7 @@ func (c *Client) applyPoke(frame map[string]any) {
 			shape.rows = map[string]any{}
 			shape.order = nil
 			shape.checkpoint = nil
+			shape.checkpointSig = nil
 			shape.epoch = nil
 			reseeds = append(reseeds, shape)
 
@@ -2825,6 +2845,8 @@ func (c *Client) applyPoke(frame map[string]any) {
 
 		if checkpoint, ok := frame["checkpoint"]; ok {
 			shape.checkpoint = checkpoint
+			// The signature vouches for this checkpoint alone: a poke that carries none leaves nothing to echo.
+			shape.checkpointSig = buffer.sigs[shapeID]
 		}
 
 		if epoch, ok := frame["epoch"]; ok {
@@ -2860,7 +2882,7 @@ func (c *Client) applyPoke(frame map[string]any) {
 	// never change after SubscribeShape, so reading them unlocked is safe).
 	if send != nil {
 		for _, shape := range reseeds {
-			if frame, err := BuildShapeSubscribeFrame(shape.id, shape.name, shape.args, nil, nil); err == nil {
+			if frame, err := BuildShapeSubscribeFrame(shape.id, shape.name, shape.args, nil, nil, nil); err == nil {
 				_ = send(frame)
 			}
 		}

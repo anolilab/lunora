@@ -464,6 +464,12 @@ public final class Client {
          */
         final Map<String, Object> bases = new LinkedHashMap<>();
 
+        /**
+         * The server's signature over the checkpoint this poke ends at, per shape, where one was
+         * sent.
+         */
+        final Map<String, String> sigs = new LinkedHashMap<>();
+
         /** The {@code pokeStart}'s {@code baseCheckpoint}, the default for every part. */
         final Object startBase;
 
@@ -490,14 +496,19 @@ public final class Client {
         final Consumer<List<Object>> onRows;
         final Consumer<SubscriptionError> onError;
         Object checkpoint;
+
+        /** The server's signature over {@link #checkpoint}, opaque here: it is only handed back. */
+        Object checkpointSig;
+
         Object epoch;
 
         /**
          * The frame that re-opens the view from where it stands: a reconnect's resend and a retry
-         * hint's re-send both resume from the checkpoint and epoch it holds.
+         * hint's re-send both resume from the checkpoint and epoch it holds, with the signature
+         * that vouches for them.
          */
         Map<String, Object> resubscribeFrame(String id) {
-            return buildShapeSubscribeFrame(id, name, args, checkpoint, epoch);
+            return buildShapeSubscribeFrame(id, name, args, checkpoint, epoch, checkpointSig);
         }
 
         Shape(
@@ -674,6 +685,7 @@ public final class Client {
         for (Shape shape : shapes.values()) {
             shape.rows.clear();
             shape.checkpoint = null;
+            shape.checkpointSig = null;
             shape.epoch = null;
 
             if (shape.onRows != null) {
@@ -1764,8 +1776,18 @@ public final class Client {
         return frame;
     }
 
+    /**
+     * Builds a shape subscribe frame. {@code sinceCheckpointSig} is the server's signature over the
+     * checkpoint, echoed unchanged: it resumes only from a checkpoint it signed for this
+     * connection's claims and this shape, and re-seeds for anything else.
+     */
     public static Map<String, Object> buildShapeSubscribeFrame(
-            String id, String name, Object args, Object sinceCheckpoint, Object sinceEpoch) {
+            String id,
+            String name,
+            Object args,
+            Object sinceCheckpoint,
+            Object sinceEpoch,
+            Object sinceCheckpointSig) {
         Map<String, Object> shape = new LinkedHashMap<>();
 
         shape.put("name", name);
@@ -1786,6 +1808,10 @@ public final class Client {
 
         if (sinceEpoch != null) {
             frame.put("sinceEpoch", sinceEpoch);
+        }
+
+        if (sinceCheckpointSig != null) {
+            frame.put("sinceCheckpointSig", sinceCheckpointSig);
         }
 
         return frame;
@@ -1987,7 +2013,7 @@ public final class Client {
         }
 
         if (socket != null) {
-            socket.send(buildShapeSubscribeFrame(id, name, args, null, null));
+            socket.send(buildShapeSubscribeFrame(id, name, args, null, null, null));
         }
 
         return () -> {
@@ -2876,6 +2902,10 @@ public final class Client {
 
             buffer.parts.computeIfAbsent(shapeId, key -> new ArrayList<>()).addAll(operations);
 
+            if (frame.get("checkpointSig") instanceof String signature) {
+                buffer.sigs.put(shapeId, signature);
+            }
+
             Object base =
                     frame.get("baseCheckpoint") instanceof Number number
                             ? number
@@ -2986,6 +3016,7 @@ public final class Client {
                 if (!buffer.resets.contains(entry.getKey()) && (epochForked || baseDiverged)) {
                     shape.rows.clear();
                     shape.checkpoint = null;
+                    shape.checkpointSig = null;
                     shape.epoch = null;
 
                     if (shape.onRows != null) {
@@ -2994,7 +3025,7 @@ public final class Client {
 
                     reseeds.add(
                             buildShapeSubscribeFrame(
-                                    entry.getKey(), shape.name, shape.args, null, null));
+                                    entry.getKey(), shape.name, shape.args, null, null, null));
 
                     continue;
                 }
@@ -3028,6 +3059,9 @@ public final class Client {
 
                 if (frame.containsKey("checkpoint")) {
                     shape.checkpoint = frame.get("checkpoint");
+                    // The signature vouches for this checkpoint alone: a poke that carries none
+                    // leaves nothing to echo.
+                    shape.checkpointSig = buffer.sigs.get(entry.getKey());
                 }
 
                 if (frame.containsKey("epoch")) {

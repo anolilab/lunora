@@ -2872,6 +2872,7 @@ interface ShapeReadWhereRequest {
     readonly identity: Record<string, unknown> | null;
     readonly rlsRequired: boolean;
     readonly shapeWhere: WhereInput;
+    readonly softDeleteField?: string | undefined;
     readonly table: string;
     readonly tablePublic: boolean;
     readonly userId: null | string;

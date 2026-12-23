@@ -380,6 +380,7 @@ const defineEngineContractSuite = (name: string, factory: EngineHostFactory, vit
                     recordShapePokeFanout: () => {},
                     resolveShape: unreachable("resolveShape"),
                     rlsMetadata: unreachable("rlsMetadata"),
+                    shapeCheckpointKey: () => undefined,
                     shardBinding: () => "SHARD",
                     shardJurisdiction: () => undefined,
                     // A relay's cohort memos are durable (`__lunora_relay_memos`),
@@ -739,6 +740,7 @@ const defineEngineContractSuite = (name: string, factory: EngineHostFactory, vit
                     rlsMetadata: () => {
                         return { policies: [] };
                     },
+                    shapeCheckpointKey: () => undefined,
                     shardBinding: () => "SHARD",
                     shardJurisdiction: () => undefined,
                     // The owner persists its relay set in `__lunora_relays`, so

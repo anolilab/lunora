@@ -547,3 +547,46 @@ describe("assertShapesDeclareReadPolicies", () => {
         }).not.toThrow();
     });
 });
+
+describe("composeShapeReadWhere on a .softDelete() table", () => {
+    const request = {
+        ctx: {},
+        identity: null,
+        rlsRequired: false,
+        shapeWhere: { ownerId: "u1" },
+        table: "notes",
+        tablePublic: false,
+        userId: "u1",
+    };
+
+    it("aNDs the live-row scope into the shape's membership", () => {
+        expect.assertions(1);
+
+        const effective = composeShapeReadWhere(buildRlsReadRegistry([]), { ...request, softDeleteField: "deletedAt" });
+
+        expect(effective).toStrictEqual({ AND: [{ ownerId: "u1" }, { deletedAt: { isNull: true } }] });
+    });
+
+    it("scopes behind the read policy too", () => {
+        expect.assertions(1);
+
+        const readNotes = definePolicy({
+            on: "read",
+            table: "notes",
+            when: ({ auth }) => {
+                return { tenant: auth.userId };
+            },
+        });
+        const registry = buildRlsReadRegistry([guardedQuery(definePolicies([readNotes]))]);
+
+        expect(composeShapeReadWhere(registry, { ...request, softDeleteField: "deletedAt" })).toStrictEqual({
+            AND: [{ AND: [{ tenant: "u1" }, { ownerId: "u1" }] }, { deletedAt: { isNull: true } }],
+        });
+    });
+
+    it("cONTROL: a table with no soft-delete marker is composed unchanged", () => {
+        expect.assertions(1);
+
+        expect(composeShapeReadWhere(buildRlsReadRegistry([]), request)).toStrictEqual({ ownerId: "u1" });
+    });
+});

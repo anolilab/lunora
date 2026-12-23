@@ -395,6 +395,9 @@ class Client(
          */
         val bases = mutableMapOf<String, Any>()
 
+        /** The server's signature over the checkpoint this poke ends at, per shape, where one was sent. */
+        val sigs = mutableMapOf<String, String>()
+
         /**
          * Shapes whose `rowsPatch` is the shape's COMPLETE membership rather than a
          * diff, so the view has to be dropped before it is applied. A seed carries
@@ -412,10 +415,13 @@ class Client(
     private class Shape(val name: String, val args: WireValue?, val onRows: ((List<WireValue>) -> Unit)?, val onError: ((SubscriptionError) -> Unit)?) {
         val rows = LinkedHashMap<String, WireValue>()
         var checkpoint: Any? = null
+
+        /** The server's signature over [checkpoint], opaque here: it is only handed back. */
+        var checkpointSig: Any? = null
         var epoch: Any? = null
 
-        /** The frame that re-opens the view from where it stands: a reconnect's resend and a retry hint's re-send both resume from the checkpoint and epoch it holds. */
-        fun resubscribeFrame(id: String) = buildShapeSubscribeFrame(id, name, args, checkpoint, epoch)
+        /** The frame that re-opens the view from where it stands: a reconnect's resend and a retry hint's re-send both resume from the checkpoint and epoch it holds, with the signature that vouches for them. */
+        fun resubscribeFrame(id: String) = buildShapeSubscribeFrame(id, name, args, checkpoint, epoch, checkpointSig)
     }
 
     companion object {
@@ -581,6 +587,7 @@ class Client(
             args: WireValue? = null,
             sinceCheckpoint: Any? = null,
             sinceEpoch: Any? = null,
+            sinceCheckpointSig: Any? = null,
         ): Map<String, Any?> {
             val shape = LinkedHashMap<String, Any?>()
 
@@ -591,6 +598,9 @@ class Client(
 
             sinceCheckpoint?.let { frame["sinceCheckpoint"] = it }
             sinceEpoch?.let { frame["sinceEpoch"] = it }
+            // The server's signature over the checkpoint, echoed unchanged: it resumes only from a checkpoint it signed
+            // for this connection's claims and this shape, and re-seeds for anything else.
+            sinceCheckpointSig?.let { frame["sinceCheckpointSig"] = it }
 
             return frame
         }
@@ -2193,6 +2203,7 @@ class Client(
         for (shape in shapes.values) {
             shape.rows.clear()
             shape.checkpoint = null
+            shape.checkpointSig = null
             shape.epoch = null
             shape.onRows?.let { onRows -> deferred.add { onRows(emptyList()) } }
         }
@@ -2241,6 +2252,7 @@ class Client(
             // retention re-seed arrives with the epoch unchanged.
             if (frame["reset"] == true) buffer.resets.add(shapeId)
 
+            (frame["checkpointSig"] as? String)?.let { buffer.sigs[shapeId] = it }
             (frame["baseCheckpoint"] ?: buffer.baseCheckpoint)?.let { buffer.bases[shapeId] = it }
         }
     }
@@ -2289,6 +2301,7 @@ class Client(
                 if (shapeId !in buffer.resets && (epochForked || baseDiverged)) {
                     shape.rows.clear()
                     shape.checkpoint = null
+                    shape.checkpointSig = null
                     shape.epoch = null
                     shape.onRows?.let { onRows -> pending.add { onRows(emptyList()) } }
                     sender?.let { pending.add { it(buildShapeSubscribeFrame(shapeId, shape.name, shape.args)) } }
@@ -2321,7 +2334,11 @@ class Client(
                     shape.rows[key] = value
                 }
 
-                if (frame.containsKey("checkpoint")) shape.checkpoint = frame["checkpoint"]
+                if (frame.containsKey("checkpoint")) {
+                    shape.checkpoint = frame["checkpoint"]
+                    // The signature vouches for this checkpoint alone: a poke that carries none leaves nothing to echo.
+                    shape.checkpointSig = buffer.sigs[shapeId]
+                }
                 if (frame.containsKey("epoch")) shape.epoch = frame["epoch"]
 
                 shape.onRows?.let { onRows ->

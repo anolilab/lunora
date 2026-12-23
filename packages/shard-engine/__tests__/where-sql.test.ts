@@ -62,15 +62,15 @@ describe("compileWhereSql — per-engine rendering", () => {
 
         expect(render({ archived: false, priority: "high" }, "postgres")).toEqual({
             params: [0, "high"],
-            sql: `("archived" = $1) AND ("priority" = $2)`,
+            sql: `(("archived" = $1) AND ("priority" = $2))`,
         });
         expect(render({ archived: false, priority: "high" }, "mysql")).toEqual({
             params: [0, "high"],
-            sql: "(`archived` = ?) AND (`priority` = ?)",
+            sql: "((`archived` = ?) AND (`priority` = ?))",
         });
         expect(render({ archived: false, priority: "high" }, "sqlite")).toEqual({
             params: [0, "high"],
-            sql: `("archived" = ?) AND ("priority" = ?)`,
+            sql: `(("archived" = ?) AND ("priority" = ?))`,
         });
     });
 
@@ -92,7 +92,7 @@ describe("compileWhereSql — per-engine rendering", () => {
 
         expect(render({ a: { eq: null }, b: 2, c: null }, "postgres")).toEqual({
             params: [2],
-            sql: `("a" IS NULL) AND (("b" = $1) AND ("c" IS NULL))`,
+            sql: `(("a" IS NULL) AND (("b" = $1) AND ("c" IS NULL)))`,
         });
     });
 
@@ -126,7 +126,7 @@ describe("compileWhereSql — per-engine rendering", () => {
 
         expect(render(where, "postgres")).toEqual({
             params: [1, "high", "open", "blocked", "p1"],
-            sql: `(NOT ("archived" = $1)) AND ((("priority" = $2) OR ("status" IN ($3, $4))) AND ("projectId" = $5))`,
+            sql: `((NOT ("archived" = $1)) AND ((("priority" = $2) OR ("status" IN ($3, $4))) AND ("projectId" = $5)))`,
         });
     });
 
@@ -136,7 +136,7 @@ describe("compileWhereSql — per-engine rendering", () => {
         // lte precedes gt in OPERATOR_KEYS, so it binds first.
         expect(render({ seq: { gt: 2, lte: 9 } }, "postgres")).toEqual({
             params: [9, 2],
-            sql: `("seq" <= $1) AND ("seq" > $2)`,
+            sql: `(("seq" <= $1) AND ("seq" > $2))`,
         });
     });
 
@@ -205,6 +205,42 @@ describe("compileWhereSql — per-engine rendering", () => {
         expect(compileWhereSql(undefined, baseStrategy)).toBeUndefined();
     });
 
+    // A caller splices the result as `guard AND <where>`. `AND` binds tighter than `OR`, so a bare `(a) OR (b)`
+    // there runs as `(guard AND a) OR b`; the compiler closes every connective it returns.
+    describe("self-delimited result", () => {
+        it.each([
+            ["a top-level OR", { OR: [{ a: 1 }, { b: 2 }] }, `(("a" = ?) OR ("b" = ?))`],
+            ["an implicit AND of two fields", { a: 1, b: 2 }, `(("a" = ?) AND ("b" = ?))`],
+            ["an OR left bare by a vacuous AND sibling", { AND: [{ OR: [{ a: 1 }, { b: 2 }] }, {}] }, `(("a" = ?) OR ("b" = ?))`],
+            // The vacuous OR in the second branch still builds `(c) AND (d)` before it drops out; the result is the first OR.
+            [
+                "an OR next to a sibling that drops out after joining",
+                { AND: [{ OR: [{ a: 1 }, { b: 2 }] }, { OR: [{ c: 3, d: 4 }, {}] }] },
+                `(("a" = ?) OR ("b" = ?))`,
+            ],
+        ])("wraps %s", (_label, where, expected) => {
+            expect.assertions(1);
+            expect(render(where, "sqlite").sql).toBe(expected);
+        });
+
+        it.each([
+            ["a single comparison", { a: 1 }, `"a" = ?`],
+            ["a NOT", { NOT: { a: 1 } }, `NOT ("a" = ?)`],
+            ["an OR over one branch", { OR: [{ a: 1 }] }, `"a" = ?`],
+        ])("leaves %s as it is", (_label, where, expected) => {
+            expect.assertions(1);
+            expect(render(where, "sqlite").sql).toBe(expected);
+        });
+
+        it("keeps a guard on every OR branch when spliced as `guard AND <where>`", () => {
+            expect.assertions(1);
+
+            const compiled = compileWhereSql({ OR: [{ ownerId: "nobody" }, { ownerId: "alice" }] }, baseStrategy);
+
+            expect(renderSql("sqlite", sql`${sql.identifier("id")} = ${"n1"} AND ${compiled}`).sql).toBe(`"id" = ? AND (("ownerId" = ?) OR ("ownerId" = ?))`);
+        });
+    });
+
     describe("relationExists push-down hook", () => {
         // A test strategy whose relationExists builds a correlated `[NOT] EXISTS (…)` subquery.
         const existsStrategy: WhereSqlStrategy = {
@@ -226,7 +262,7 @@ describe("compileWhereSql — per-engine rendering", () => {
 
             expect(render(where, "sqlite", existsStrategy)).toEqual({
                 params: ["active"],
-                sql: `(EXISTS (SELECT 1 FROM "posts" AS p WHERE p."authorId" = "id")) AND ("status" = ?)`,
+                sql: `((EXISTS (SELECT 1 FROM "posts" AS p WHERE p."authorId" = "id")) AND ("status" = ?))`,
             });
         });
 

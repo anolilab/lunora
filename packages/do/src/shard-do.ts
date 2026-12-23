@@ -78,6 +78,7 @@ import type {
     AdvisoryFinding,
     CdcChange,
     CdcChangeKey,
+    CheckpointSubject,
     ColumnMeta,
     CreateWorkflowInstanceResult,
     CtxDbOptions,
@@ -193,6 +194,7 @@ import {
     deleteShapePokeCursor,
     deleteShapePokeCursorsForConnection,
     deltaTableFor,
+    deriveShapeCheckpointKey,
     diffGlobalMembership,
     DurableStreamRunner,
     envOptionalPositiveInt,
@@ -268,8 +270,11 @@ import {
     selectMatchingIds,
     selectShapeRows,
     serveReplicaFrame,
+    shapeCheckpointScope,
+    ShapeDiffUnresolvableError,
     ShardRunner,
     siblingSecretOf,
+    signCheckpointFor,
     stableStringify,
     stableWireKey,
     storedUpdateOf,
@@ -285,6 +290,7 @@ import {
     VECTOR_BACKFILL_MAX_PAGES,
     VECTOR_WRITE_METHODS,
     verifyAdminTokenDigest,
+    verifyCheckpointFor,
     verifySiblingBody,
     writeGlobalShapeSnapshot,
     writeIdempotent,
@@ -3213,13 +3219,16 @@ abstract class ShardDO {
      * table (keyed by the socket's `connectionId` + subId), mirroring
      * {@link ShardDO.globalShapeSnapshots}: a hibernation eviction clears the
      * WeakMap, so on the next wake {@link ShardDO.readShapeMemoCursor} misses
-     * and falls back to the stored cursor, then the shape's subscribe-time
-     * `sinceSeq` off the attachment, and finally `0` — without the durable
+     * and falls back to the stored cursor, and finally `0` (never the client's
+     * `sinceSeq`, which is judged once at subscribe and not kept) — without the durable
      * fallback, every wake's first write would rescan the entire retained
      * `__cdc_log` for that table from `0` instead of resuming where the
      * socket left off.
      */
     private readonly shapeMemos = new WeakMap<ShardSocketLike, Map<string, ShapeMemo>>();
+
+    /** The shape-checkpoint signing key once resolved (see {@link ShardDO.shapeCheckpointKey}); `{ key: undefined }` when this DO has none. */
+    private shapeKeyMemo: { key: Uint8Array | undefined } | undefined;
 
     /**
      * Per-socket, per-**global**-shape membership snapshot: maps each global
@@ -3844,7 +3853,7 @@ abstract class ShardDO {
             ...sibling,
             buildShapeDiff: (resolved, fromCursor, toCursor) => this.diffRelayedShape(resolved, fromCursor, toCursor),
             relayRoomEvent: (event) => this.relayRoomEvent(event),
-            computeOpLogShapeSeed: (shape, resolved) => this.computeOpLogShapeSeed(shape, resolved),
+            computeOpLogShapeSeed: (shape, resolved, subject) => this.computeOpLogShapeSeed(shape, resolved, subject),
             currentCdcEpoch: () => this.currentCdcEpoch(),
             deliverWhisperLocal: (topic, frame, exclude) => this.deliverWhisperLocal(topic, frame, exclude),
             deliverLiveLocal: (topic, key, frame) => this.deliverLiveLocal(topic, key, frame),
@@ -3853,6 +3862,7 @@ abstract class ShardDO {
             liveRevoke: (call) => this.revokeLiveLocal(call),
             getWebSockets: () => this.runner.sockets(),
             maskMetadata: () => this.maskMetadata(),
+            shapeCheckpointKey: () => this.shapeCheckpointKey(),
             nextPokeId: () => {
                 this.pokeSequence += 1;
 
@@ -10243,10 +10253,12 @@ abstract class ShardDO {
         await this.handleShapeSubscribe(ws, envelope.id, {
             args: shapeArgs,
             name: shape.name,
-            // As for a query: a checkpoint is honoured only under the claims it was read under.
-            ...(envelope.sinceCheckpoint === undefined || this.resumesUnderCurrentClaims(ws, envelope.sinceClaims, shape.name)
-                ? { sinceEpoch: envelope.sinceEpoch, sinceSeq: envelope.sinceCheckpoint }
-                : {}),
+            // A checkpoint is honoured only when its signature verifies for this socket's claims and this shape (see
+            // `computeOpLogShapeSeed`), so the client's word about who read it is never asked. A shape whose rows follow the
+            // caller's address is the one thing a signature cannot vouch for across a reconnect.
+            ...(envelope.sinceCheckpoint === undefined || this.ipKeyedFunctionPaths.has(shape.name)
+                ? {}
+                : { sinceEpoch: envelope.sinceEpoch, sinceSeq: envelope.sinceCheckpoint, sinceSig: envelope.sinceCheckpointSig }),
         });
     }
 
@@ -16918,7 +16930,9 @@ abstract class ShardDO {
      * thrown `webSocketMessage` is fatal to the hibernating socket).
      */
     private async handleShapeSubscribe(ws: ShardSocketLike, subId: string, shape: ShapeSubscriptionQuery): Promise<void> {
-        const status = this.shapeSubscribe(ws, subId, shape);
+        // The resume fields are the client's word and are judged once, by the seed. They are not kept: a stored one
+        // would become the flush diff's base on a wake that lost its memo, and that diff is not strict.
+        const status = this.shapeSubscribe(ws, subId, { args: shape.args, name: shape.name });
 
         if (status !== "ok") {
             const code = status === "too_many" ? "TOO_MANY_SUBSCRIPTIONS" : "SUBSCRIPTION_PERSIST_FAILED";
@@ -17098,12 +17112,14 @@ abstract class ShardDO {
         // earlier would then land after that poke and roll the client back.
         await awaitWsDrain(ws);
 
-        const { baseCheckpoint, cursor, epoch, reset, rowsPatch } = this.computeOpLogShapeSeed(shape, resolved);
+        const subject = socketIdentity(this.readAttachment(ws));
+        const { baseCheckpoint, cursor, epoch, reset, rowsPatch } = this.computeOpLogShapeSeed(shape, resolved, subject);
+        const checkpointSig = signCheckpointFor(this.shapeCheckpointKey(), subject, shapeCheckpointScope(shape.name, shape.args, resolved), cursor, epoch);
 
         // `reset` marks the full-membership branch so the client REPLACES its view
         // instead of splicing onto it. A seed is inserts-only, so without the flag a
         // row deleted while the client was away is never removed on reconnect.
-        if (this.sendPoke(ws, [{ baseCheckpoint, reset, rowsPatch, shapeId: subId }], cursor, epoch, baseCheckpoint)) {
+        if (this.sendPoke(ws, [{ baseCheckpoint, checkpointSig, reset, rowsPatch, shapeId: subId }], cursor, epoch, baseCheckpoint)) {
             this.recordShapeMemo(ws, connectionId, subId, cursor, { carriedRows: true });
         }
 
@@ -17115,9 +17131,10 @@ abstract class ShardDO {
      * membership `rowsPatch`) WITHOUT sending — the shared core of
      * {@link ShardDO.seedOpLogShape} (sends to a local socket) and the owner relay's
      * `buildShapeSeedFrames` (serializes the frames for a relay to deliver, plan 075
-     * Phase 3, via the {@link RelayHost} seam). Resume only when CDC is on, the client is on this
-     * epoch, its checkpoint doesn't run ahead of ours, and the log still covers it;
-     * else a full re-seed. A fully-compacted log only proves "nothing missed" when
+     * Phase 3, via the {@link RelayHost} seam). Resume only when CDC is on, the checkpoint's
+     * signature verifies for this subscriber and shape (anything else is treated as no
+     * checkpoint at all), the client is on this epoch, its checkpoint doesn't run ahead
+     * of ours, and the log still covers it; else a full re-seed. A fully-compacted log only proves "nothing missed" when
      * the client is already at `cursor`.
      *
      * `reset` is the inverse of the resume decision and MUST ride the wire: the
@@ -17129,12 +17146,25 @@ abstract class ShardDO {
     private computeOpLogShapeSeed(
         shape: ShapeSubscriptionQuery,
         resolved: ResolvedShape,
+        subject: CheckpointSubject,
     ): { baseCheckpoint: number | undefined; cursor: number; epoch: string | undefined; reset: boolean; rowsPatch: ShapeRowOp[] } {
         const sql = this.sql as SqlExec;
         const cursor = this.currentCdcCursor() ?? 0;
         const currentEpoch = this.currentCdcEpoch();
         const floor = this.cdcMeta.cdcEnabled() ? minCdcSeq(sql) : undefined;
-        const onThisTimeline = currentEpoch !== undefined && shape.sinceEpoch === currentEpoch;
+
+        // The checkpoint is the client's word until its signature says otherwise. One that does not verify for this
+        // subscriber and this shape is treated as none: no rollback proof, no resume, a full seed.
+        const vouched = verifyCheckpointFor(
+            this.shapeCheckpointKey(),
+            shape.sinceSig,
+            subject,
+            shapeCheckpointScope(shape.name, shape.args, resolved),
+            shape.sinceSeq,
+            shape.sinceEpoch,
+        );
+        const sinceSeq = vouched ? shape.sinceSeq : undefined;
+        const onThisTimeline = vouched && currentEpoch !== undefined && shape.sinceEpoch === currentEpoch;
 
         // Same rollback proof the subscription path acts on, and for the same
         // reason: a checkpoint ahead of our cursor on OUR epoch is the only
@@ -17143,24 +17173,39 @@ abstract class ShardDO {
         // cursor is still low would re-seed correctly while every LATER one — by
         // then back inside the range — resumes across it. See
         // {@link ShardDO.sealForkedTimeline}.
-        const rolledBack = this.cdcMeta.cdcEnabled() && shape.sinceSeq !== undefined && onThisTimeline && shape.sinceSeq > cursor;
+        const rolledBack = this.cdcMeta.cdcEnabled() && sinceSeq !== undefined && onThisTimeline && sinceSeq > cursor;
         const epoch = rolledBack ? this.sealForkedTimeline() : currentEpoch;
 
         const canResume =
             this.cdcMeta.cdcEnabled() &&
-            shape.sinceSeq !== undefined &&
+            sinceSeq !== undefined &&
             onThisTimeline &&
-            shape.sinceSeq <= cursor &&
+            sinceSeq <= cursor &&
             // Not simply `!cursorBelowRetainedFloor(...)`: that is true for an
             // empty log too, and an empty log cannot vouch for the range.
-            (shape.sinceSeq === cursor || (floor !== undefined && !cursorBelowRetainedFloor(floor, shape.sinceSeq)));
+            (sinceSeq === cursor || (floor !== undefined && !cursorBelowRetainedFloor(floor, sinceSeq)));
 
-        const rowsPatch =
-            canResume && shape.sinceSeq !== undefined
-                ? this.diffShape(sql, resolved, shape.sinceSeq, cursor, createShapeDiffCache())
-                : this.buildShapeSeed(sql, resolved);
+        // A connection id is minted per upgrade and its poke cursors are purged on close, so
+        // no server-side record survives a reconnect; the signature is what proves the base was
+        // this subscriber's. It authenticates the cursor, not that every key in the diff was
+        // theirs, so a resume is still only taken while the op log can prove, per key, what the
+        // subscriber held at that base; otherwise the diff would have to name keys it cannot
+        // show were the subscriber's, so fall back to the full re-seed.
+        let resumed: ShapeRowOp[] | undefined;
 
-        return { baseCheckpoint: canResume ? shape.sinceSeq : undefined, cursor, epoch, reset: !canResume, rowsPatch };
+        if (canResume) {
+            try {
+                resumed = this.diffShape(sql, resolved, sinceSeq, cursor, createShapeDiffCache());
+            } catch (error) {
+                if (!(error instanceof ShapeDiffUnresolvableError)) {
+                    throw error;
+                }
+            }
+        }
+
+        const rowsPatch = resumed ?? this.buildShapeSeed(sql, resolved);
+
+        return { baseCheckpoint: resumed === undefined ? undefined : sinceSeq, cursor, epoch, reset: resumed === undefined, rowsPatch };
     }
 
     /** Attachments can retain unsupported subscriptions when a deployment enables delivery authorization. */
@@ -17253,6 +17298,7 @@ abstract class ShardDO {
                     identity,
                     changed,
                     checkpoint,
+                    frameEpoch,
                     sql,
                     diffCache,
                 );
@@ -17410,10 +17456,12 @@ abstract class ShardDO {
         identity: SubscriptionIdentity,
         changed: Set<string>,
         checkpoint: number,
+        epoch: string | undefined,
         sql: SqlExec,
         diffCache: ShapeDiffCache,
     ): { emptyAdvanced: string[]; partAdvanced: string[]; parts: ShapePokePart[] } {
         const parts: ShapePokePart[] = [];
+        const key = this.shapeCheckpointKey();
         const emptyAdvanced: string[] = [];
         const partAdvanced: string[] = [];
 
@@ -17460,10 +17508,10 @@ abstract class ShardDO {
                     continue;
                 }
 
-                const memoCursor = this.readShapeMemoCursor(ws, connectionId, subId, shape.sinceSeq);
-                const rowsPatch = this.diffShape(sql, resolved, memoCursor, checkpoint, diffCache);
+                const memoCursor = this.readShapeMemoCursor(ws, connectionId, subId);
+                const { reset, rowsPatch } = this.diffOrReseedShape(sql, resolved, memoCursor, checkpoint, diffCache);
 
-                if (rowsPatch.length > 0) {
+                if (rowsPatch.length > 0 || reset) {
                     // Stamp the base the client is ACTUALLY at for this shape — the
                     // cursor of the last poke that carried rows for it, not
                     // `memoCursor` (which also advances on an empty diff and would
@@ -17471,7 +17519,13 @@ abstract class ShardDO {
                     // delivery of a wake; the check is simply disarmed then.
                     const baseCheckpoint = this.shapeMemos.get(ws)?.get(subId)?.delivered;
 
-                    parts.push({ baseCheckpoint, rowsPatch, shapeId: subId });
+                    parts.push({
+                        baseCheckpoint: reset ? undefined : baseCheckpoint,
+                        checkpointSig: signCheckpointFor(key, identity, shapeCheckpointScope(shape.name, shape.args, resolved), checkpoint, epoch),
+                        reset,
+                        rowsPatch,
+                        shapeId: subId,
+                    });
                     partAdvanced.push(subId);
                 } else {
                     emptyAdvanced.push(subId);
@@ -17500,11 +17554,34 @@ abstract class ShardDO {
     }
 
     /**
+     * The flush diff of one shape, or its full membership flagged `reset` when the log cannot say whether the subscriber
+     * held a changed key: a `delete` would name that key, which may lie outside the subscriber's scope. Read under the
+     * socket's own `resolved` shape, and one reset per shape per flush however many keys were unresolved.
+     */
+    private diffOrReseedShape(
+        sql: SqlExec,
+        resolved: ResolvedShape,
+        sinceSeq: number,
+        upTo: number,
+        cache: ShapeDiffCache,
+    ): { reset: boolean; rowsPatch: ShapeRowOp[] } {
+        try {
+            return { reset: false, rowsPatch: this.diffShape(sql, resolved, sinceSeq, upTo, cache) };
+        } catch (error) {
+            if (!(error instanceof ShapeDiffUnresolvableError)) {
+                throw error;
+            }
+
+            return { reset: true, rowsPatch: this.buildShapeSeed(sql, resolved) };
+        }
+    }
+
+    /**
      * Read the changed row keys for a shape diff. A thin protected seam over
      * {@link readCdcChangeKeys}, kept for the one thing nothing else observes:
      * the `sinceSeq` each diff resumed FROM. Which baseline a poke picked — the
-     * durable memo, the attachment's subscribe-time cursor, or a clamped one
-     * after a PITR rollback — is the assertion in three tests, and it is not
+     * durable memo, or a clamped one after a PITR rollback — is the assertion in
+     * three tests, and it is not
      * recoverable from the outside.
      *
      * It is NOT the read counter. `ShapeDiffCache.probesRun`/`probesServed` count
@@ -17526,13 +17603,21 @@ abstract class ShardDO {
      * discarding them would under-report exactly the shards the fan-out panel
      * exists for, since a shard is relayed precisely when its fan-out is large.
      */
-    private diffRelayedShape(resolved: ResolvedShape, fromCursor: number, toCursor: number): ShapeRowOp[] {
+    private diffRelayedShape(resolved: ResolvedShape, fromCursor: number, toCursor: number): ShapeRowOp[] | undefined {
         const cache = createShapeDiffCache();
-        const ops = this.diffShape(this.sql as SqlExec, resolved, fromCursor, toCursor, cache);
 
-        this.shapeProbe = recordShapeProbePass(this.shapeProbe, cache.probesRun, cache.probesServed);
+        try {
+            return this.diffShape(this.sql as SqlExec, resolved, fromCursor, toCursor, cache);
+        } catch (error) {
+            // `undefined` tells the relay tier the delta cannot be named safely: each socket is re-seeded under its own identity.
+            if (error instanceof ShapeDiffUnresolvableError) {
+                return undefined;
+            }
 
-        return ops;
+            throw error;
+        } finally {
+            this.shapeProbe = recordShapeProbePass(this.shapeProbe, cache.probesRun, cache.probesServed);
+        }
     }
 
     /**
@@ -19197,20 +19282,19 @@ abstract class ShardDO {
      * Read a socket's poke baseline cursor for a shape: the hot in-memory
      * {@link ShardDO.shapeMemos} cache, falling back to the durable
      * `__shape_poke_cursor` row on a miss (a cold socket after a hibernation
-     * eviction), then the shape's subscribe-time `sinceSeq` (passed in by the
-     * caller, which already holds the attachment this came from — see
-     * {@link ShardDO.recordShapeMemo}), and finally `0`. Every fallback
-     * degrades DOWNWARD only — a baseline that is too high would silently
-     * skip rows a client never saw, while too low is merely a wasted rescan
-     * of a range the client already has. The `sinceSeq` rung is a raw
-     * client-supplied wire value (unlike `stored`, which this shard wrote
-     * itself), so it is clamped against the current high-watermark: after a
-     * PITR restore — the same rollback {@link ShardDO.evaluateResume} guards
-     * against — a `sinceSeq` above the cursor must degrade to `0`, not be
-     * trusted as a baseline. A durable/`sinceSeq` hit repopulates the
-     * in-memory cache so later reads this wake hit memory.
+     * eviction), and finally `0`. Every fallback degrades DOWNWARD only — a
+     * baseline that is too high would silently skip rows a client never saw,
+     * while too low is merely a wasted rescan of a range the client already has.
+     * There is deliberately no rung for the client's `sinceSeq`: it is the
+     * client's word, a checkpoint is judged once at subscribe
+     * ({@link ShardDO.computeOpLogShapeSeed}) and not stored, and this diff is not
+     * strict. The stored cursor is clamped against the current high-watermark:
+     * after a PITR restore — the same rollback {@link ShardDO.evaluateResume}
+     * guards against — a cursor above the watermark must degrade to `0`. A
+     * durable hit repopulates the in-memory cache so later reads this wake hit
+     * memory.
      */
-    private readShapeMemoCursor(ws: ShardSocketLike, connectionId: string, subId: string, sinceSeq: number | undefined): number {
+    private readShapeMemoCursor(ws: ShardSocketLike, connectionId: string, subId: string): number {
         const cached = this.shapeMemos.get(ws)?.get(subId)?.cursor;
 
         if (cached !== undefined) {
@@ -19218,7 +19302,7 @@ abstract class ShardDO {
         }
 
         const stored = this.loadShapePokeCursor(connectionId, subId);
-        const fallback = stored ?? sinceSeq ?? 0;
+        const fallback = stored ?? 0;
         const baseline = fallback > (this.currentCdcCursor() ?? 0) ? 0 : fallback;
 
         socketMap(this.shapeMemos, ws).set(subId, { cursor: baseline });
@@ -20643,6 +20727,46 @@ abstract class ShardDO {
         // The address is not in the fingerprint, since a reconnect from a new network would then always seed cold. A
         // function seen reading `ctx.ip` is the exception: its rows may belong to the address the cursor was read at.
         return presented !== undefined && presented === claimsFingerprint(userId, identity) && (name === undefined || !this.ipKeyedFunctionPaths.has(name));
+    }
+
+    /**
+     * The key shape checkpoints are signed and verified with, or `undefined` when this DO holds none.
+     *
+     * `LUNORA_RELAY_SECRET` when the deployment sets it, because that is the one secret every Durable Object of the
+     * app shares: the owner and its relays then sign and verify each other's checkpoints, and the key survives the
+     * shard's storage being rebuilt. Without it an owner mints a random key of its own and keeps it in its SQLite, so a
+     * deployment with no secret still resumes. A relay with no secret has no key it could share with its owner and
+     * signs nothing; its sockets reconnect with a full seed, the safe direction.
+     */
+    private shapeCheckpointKey(): Uint8Array | undefined {
+        if (this.shapeKeyMemo !== undefined) {
+            return this.shapeKeyMemo.key;
+        }
+
+        const secret = siblingSecretOf(this.env);
+        let key: Uint8Array | undefined;
+
+        if (secret !== undefined) {
+            key = deriveShapeCheckpointKey(secret);
+        } else if (parseRelayName(this.runner.shardKey ?? "") === undefined) {
+            try {
+                const sql = this.sql as SqlExec;
+
+                sql.exec("CREATE TABLE IF NOT EXISTS __lunora_shape_key (id INTEGER PRIMARY KEY CHECK (id = 1), secret TEXT NOT NULL)");
+                sql.exec("INSERT OR IGNORE INTO __lunora_shape_key (id, secret) VALUES (1, ?)", toBase64Url(crypto.getRandomValues(new Uint8Array(32))));
+
+                const stored = sql.exec<{ secret: string }>("SELECT secret FROM __lunora_shape_key WHERE id = 1").toArray()[0]?.secret;
+
+                key = stored === undefined ? undefined : deriveShapeCheckpointKey(stored);
+            } catch {
+                /* a stub sql handle (unit harness): nothing can be signed, so every resume is a full seed */
+            }
+        }
+
+        // Memoised even when absent, so a handle that cannot store one is not asked again on every poke.
+        this.shapeKeyMemo = { key };
+
+        return key;
     }
 
     private dropLapsedSocket(ws: ShardSocketLike, code: number, reason: string): void {

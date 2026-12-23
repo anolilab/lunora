@@ -1,5 +1,11 @@
 import type { CdcChangeKey, DatabaseWriterLike, SocketAttachment, SqlExec } from "@lunora/shard-engine";
-import { createShardCtxDb as createShardContextDatabase, readCdcCursor, readShapePokeCursor, runShardMigrations } from "@lunora/shard-engine";
+import {
+    createShardCtxDb as createShardContextDatabase,
+    readCdcCursor,
+    readShapePokeCursor,
+    runShardMigrations,
+    writeShapePokeCursor,
+} from "@lunora/shard-engine";
 import { encodeWire } from "@lunora/wire";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -515,7 +521,7 @@ describe("shardDO shape poke protocol (dispatch path)", () => {
  * durable backing the first write after every wake fell back to a literal
  * `0` and re-scanned the shard's ENTIRE retained `__cdc_log` for that table.
  * These tests exercise the fallback chain `readShapeMemoCursor` now applies
- * on a cold memo: stored cursor → attachment `sinceSeq` → `0` — and the
+ * on a cold memo: stored cursor → `0` — and the
  * write-through + cleanup that keep it correct.
  */
 describe("shardDO shape poke: durable poke-cursor survival (plan 326)", () => {
@@ -556,7 +562,7 @@ describe("shardDO shape poke: durable poke-cursor survival (plan 326)", () => {
         expect(woken.sinceSeqSeen[0]).toBe(storedCursor);
     });
 
-    it("falls back to the attachment's subscribe-time sinceSeq when no durable row is stored", async () => {
+    it("never takes a flush baseline from a sinceSeq on the attachment: with no durable row it rescans from 0", async () => {
         expect.assertions(1);
 
         const sockets: FakeWebSocket[] = [];
@@ -582,45 +588,38 @@ describe("shardDO shape poke: durable poke-cursor survival (plan 326)", () => {
 
         await shard.fetch(write("messages:send", { _id: "new", channelId: "c1", text: "new" }));
 
-        expect(shard.sinceSeqSeen[0]).toBe(seenCursor);
+        // `sinceSeq` is the client's word and the flush diff that would start from it is not strict, so a
+        // checkpoint is judged once at subscribe and never stored as a base.
+        expect(shard.sinceSeqSeen[0]).toBe(0);
     });
 
-    it("clamps an attachment sinceSeq above the current watermark down to 0 instead of trusting it (PITR rollback guard)", async () => {
+    it("clamps a stored poke cursor above the current watermark down to 0 instead of trusting it (PITR rollback guard)", async () => {
         expect.assertions(2);
 
         const sockets: FakeWebSocket[] = [];
         const shard = new CountingShapePokeShard(makeState(sockets), {});
 
-        // Establish a real watermark below the inflated sinceSeq the socket
-        // below will claim.
+        // Establish a real watermark below the inflated cursor stored below.
         await shard.fetch(write("messages:send", { _id: "seed", channelId: "c1", text: "seed" }));
         const cursor = readCdcCursor(harness.sql);
 
         const ws = createFakeWebSocket();
 
-        // No durable row for this connection (fresh conn id, so `stored` is
-        // undefined), and an attachment `sinceSeq` claiming to have seen MORE
-        // than the shard's current watermark — the same rollback scenario
-        // `evaluateResume`'s guard names (e.g. a PITR restore), or a durable
-        // write that silently failed at subscribe time after the client had
-        // already cached a higher value.
-        ws.attachment = {
-            connectionId: "conn-rollback",
-            shapes: { s1: { args: { channelId: "c1" }, name: "messagesByChannel", sinceSeq: cursor + 1000 } },
-            subs: {},
-        };
+        // A durable baseline ahead of the shard's watermark: the rollback scenario `evaluateResume`'s guard names
+        // (a PITR restore reverts the log but a baseline written after the restore point can outlive it).
+        writeShapePokeCursor(harness.sql, "conn-rollback", "s1", cursor + 1000);
+        ws.attachment = { connectionId: "conn-rollback", shapes: { s1: { args: { channelId: "c1" }, name: "messagesByChannel" } }, subs: {} };
         sockets.push(ws);
 
         await shard.fetch(write("messages:send", { _id: "after-rollback", channelId: "c1", text: "after" }));
 
-        // The inflated sinceSeq must not be trusted as a diff baseline — a
-        // baseline above the watermark would make `buildShapeDiff` scan an
-        // empty range and silently drop this row for the subscriber.
+        // The inflated cursor must not be trusted as a diff baseline — a baseline above the watermark would make
+        // `buildShapeDiff` scan an empty range and silently drop this row for the subscriber.
         expect(shard.sinceSeqSeen[0]).toBe(0);
         expect(pokeOps(ws).some((op) => op.key === "after-rollback" && op.op === "insert")).toBe(true);
     });
 
-    it("falls back to 0 when neither a durable cursor nor an attachment sinceSeq exists, and still returns a correct diff", async () => {
+    it("falls back to 0 when no durable cursor exists, and still returns a correct diff", async () => {
         expect.assertions(2);
 
         const sockets: FakeWebSocket[] = [];
@@ -630,7 +629,6 @@ describe("shardDO shape poke: durable poke-cursor survival (plan 326)", () => {
 
         const ws = createFakeWebSocket();
 
-        // No sinceSeq on the shape descriptor at all.
         ws.attachment = { connectionId: "conn-3", shapes: { s1: { args: { channelId: "c1" }, name: "messagesByChannel" } }, subs: {} };
         sockets.push(ws);
 

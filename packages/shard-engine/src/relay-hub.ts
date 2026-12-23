@@ -55,6 +55,8 @@ import type {
     RelayShapeUnsubscribe,
 } from "./relay";
 import { clampPromotionThresholds, DEFAULT_PROMOTION_THRESHOLDS, nextPromotionState, parseRelayName, relayName, relayProxyKey, shapeRoutingKey } from "./relay";
+import type { CheckpointSubject } from "./shape-checkpoint";
+import { shapeCheckpointScope, signCheckpointFor } from "./shape-checkpoint";
 import type { ShapeRowOp } from "./shape-global-diff";
 import { buildPokeFrames, encodeRowsPatch } from "./shape-global-diff";
 import type { SiblingStub } from "./sibling-channel";
@@ -164,12 +166,17 @@ const assertNeverFrame = (frame: never): never => {
  * decoupled from the DO class and from each other.
  */
 interface RelayHost {
-    /** Resolve a shape's op-log diff over `(fromCursor, toCursor]` against this DO's SQLite (the owner's op-log). */
-    buildShapeDiff: (resolved: ResolvedShape, fromCursor: number, toCursor: number) => ShapeRowOp[];
+    /**
+     * Resolve a shape's op-log diff over `(fromCursor, toCursor]` against this DO's SQLite (the owner's op-log).
+     * `undefined` means the log cannot say which changed keys a subscriber held, so no delta may name them: the poke
+     * then carries `reseed` and each receiving socket is re-seeded under its own identity.
+     */
+    buildShapeDiff: (resolved: ResolvedShape, fromCursor: number, toCursor: number) => ShapeRowOp[] | undefined;
     /** Compute a shape's seed (cursor/epoch/resume base + membership patch) without sending — the shared core of the local seed and the relayed seed. */
     computeOpLogShapeSeed: (
         shape: ShapeSubscriptionQuery,
         resolved: ResolvedShape,
+        subject: CheckpointSubject,
     ) => { baseCheckpoint: number | undefined; cursor: number; epoch: string | undefined; reset: boolean; rowsPatch: ShapeRowOp[] };
     /** The current CDC epoch (changelog timeline token); `undefined` when CDC is off. */
     currentCdcEpoch: () => string | undefined;
@@ -211,6 +218,8 @@ interface RelayHost {
     resolveShape: (name: string, args: Record<string, unknown>, identity?: SubscriptionIdentity) => ResolvedShape | undefined;
     /** The schema's RLS policies (codegen-emitted), for the gate's static read-policy guard. */
     rlsMetadata: () => RlsPoliciesResult;
+    /** The key this DO signs shape checkpoints with, or `undefined` when it holds none (its pokes then carry no signature and a client reconnects cold). */
+    shapeCheckpointKey: () => Uint8Array | undefined;
     /** The namespace binding name this DO was reached through (learned from `x-lunora-shard-binding`), or `undefined` until known. */
     shardBinding: () => string | undefined;
 
@@ -448,7 +457,7 @@ abstract class RelayLink {
                 // the relay re-frames it verbatim (`preEncoded`).
                 const iterated = this.host.getWebSockets().length;
                 const startMs = Date.now();
-                const { delivered, matched } = this.onShapePoke({ ...message, args: decodeWire(message.args) as Record<string, unknown> });
+                const { delivered, matched } = await this.onShapePoke({ ...message, args: decodeWire(message.args) as Record<string, unknown> });
 
                 this.host.recordShapePokeFanout(iterated, delivered, Date.now() - startMs);
 
@@ -648,7 +657,7 @@ abstract class RelayLink {
     protected abstract onShapeUnsubscribe(message: RelayShapeUnsubscribe): void;
 
     /** Control-channel hook: a relay delivers an owner-multicast poke to its cohort sockets and reports what landed ({@link RelayPokeDelivery}); an owner delivers nothing. */
-    protected abstract onShapePoke(poke: RelayShapePoke): RelayPokeDelivery;
+    protected abstract onShapePoke(poke: RelayShapePoke): Promise<RelayPokeDelivery> | RelayPokeDelivery;
 }
 
 /**
@@ -1128,7 +1137,7 @@ class OwnerRelay extends RelayLink {
         const fromCursor = staged.cursor;
         const rowsPatch = this.host.buildShapeDiff(resolved, fromCursor, frameCursor);
 
-        if (rowsPatch.length === 0) {
+        if (rowsPatch?.length === 0) {
             return undefined; // the shape's membership didn't change — leave the cursor put
         }
 
@@ -1150,7 +1159,11 @@ class OwnerRelay extends RelayLink {
             // Wire-encode before the poke crosses the owner→relay `JSON.stringify`
             // hop (`requestRelayMessage`); the relay re-frames it with
             // `preEncoded` so a `bytes`/`bigint` shape column isn't dropped/truncated.
-            rowsPatch: encodeRowsPatch(rowsPatch),
+            // An undiffable range carries no rows: the receiving relay re-seeds each socket from the owner under that socket's
+            // own identity, so no key outside a subscriber's scope is named on the multicast.
+            rowsPatch: rowsPatch === undefined ? [] : encodeRowsPatch(rowsPatch),
+            ...(rowsPatch === undefined ? { reseed: true } : {}),
+            scope: shapeCheckpointScope(entry.name, entry.args, resolved),
             type: "relay_shape_poke",
         };
     }
@@ -1324,8 +1337,9 @@ class OwnerRelay extends RelayLink {
         }
 
         const { baseCheckpoint, cursor, epoch, reset, rowsPatch } = this.host.computeOpLogShapeSeed(
-            { args: request.args, name: request.name, sinceEpoch: request.sinceEpoch, sinceSeq: request.sinceSeq },
+            { args: request.args, name: request.name, sinceEpoch: request.sinceEpoch, sinceSeq: request.sinceSeq, sinceSig: request.sinceSig },
             resolved,
+            { identity: request.identity, userId: request.userId },
         );
 
         // A UNIFORM shape joins the cohort multicast: the relay stamps the socket's
@@ -1404,7 +1418,14 @@ class OwnerRelay extends RelayLink {
         // the safe direction: the first poke then re-sends the ops in
         // `(cohortCursor, cursor]`, which the seed already carried, and row ops
         // are idempotent by id.
-        const frames = buildPokeFrames([{ reset, rowsPatch, shapeId: request.subId }], {
+        const checkpointSig = signCheckpointFor(
+            this.host.shapeCheckpointKey(),
+            { identity: request.identity, userId: request.userId },
+            shapeCheckpointScope(request.name, request.args, resolved),
+            cohortCursor,
+            epoch,
+        );
+        const frames = buildPokeFrames([{ checkpointSig, reset, rowsPatch, shapeId: request.subId }], {
             baseCheckpoint,
             checkpoint: cohortCursor,
             epoch,
@@ -1691,8 +1712,18 @@ class OwnerRelay extends RelayLink {
     private probeShapeRelayUniform(name: string, args: Record<string, unknown>): boolean {
         let base: ResolvedShape | undefined;
 
+        // Output equality cannot prove a shape ignores the caller: a `where` that
+        // narrows only for particular callers (a denylist, a literal claim check)
+        // resolves identically for the anonymous probe and two synthetic users. A
+        // shape whose resolve READS the caller is never uniform, whatever it returns.
+        const callerRead = { value: false };
+        const noteRead = (): void => {
+            callerRead.value = true;
+        };
+        const anonymous: SubscriptionIdentity = { ...RELAY_MULTICAST_IDENTITY, onCallerRead: noteRead };
+
         try {
-            base = this.host.resolveShape(name, args, RELAY_MULTICAST_IDENTITY);
+            base = this.host.resolveShape(name, args, anonymous);
         } catch {
             return false;
         }
@@ -1715,7 +1746,7 @@ class OwnerRelay extends RelayLink {
         const baseWhere = stableWireKey(base.effectiveWhere);
         const baseColumns = stableWireKey(base.columns);
 
-        let enumerated = false;
+        const enumerated = { value: false };
         const populate = (side: string): SubscriptionIdentity => {
             // Type-correct values for common collection claims so an array op doesn't
             // throw and over-reject; a distinct string sentinel for every other key.
@@ -1729,13 +1760,13 @@ class OwnerRelay extends RelayLink {
                     return `${side}:${key}`;
                 },
                 getOwnPropertyDescriptor: (target, key) => {
-                    enumerated = true;
+                    enumerated.value = true;
 
                     return Reflect.getOwnPropertyDescriptor(target, key);
                 },
                 has: (target, key) => (typeof key === "symbol" ? Reflect.has(target, key) : true),
                 ownKeys: (target) => {
-                    enumerated = true;
+                    enumerated.value = true;
 
                     return Reflect.ownKeys(target);
                 },
@@ -1747,10 +1778,10 @@ class OwnerRelay extends RelayLink {
             // fall back to the per-socket proxy path. Left undefined, an ip-keyed
             // shape would read uniform and every socket in the cohort would get
             // the membership computed for nobody's address.
-            return { identity: claims, ip: `__lunora_probe_${side}__`, userId: `__lunora_probe_${side}__` };
+            return { identity: claims, ip: `__lunora_probe_${side}__`, onCallerRead: noteRead, userId: `__lunora_probe_${side}__` };
         };
 
-        const matches = [RELAY_MULTICAST_IDENTITY, populate("a"), populate("b")].every((probe) => {
+        const matches = [anonymous, populate("a"), populate("b")].every((probe) => {
             let resolved: ResolvedShape | undefined;
 
             try {
@@ -1768,7 +1799,7 @@ class OwnerRelay extends RelayLink {
             );
         });
 
-        return matches && !enumerated;
+        return matches && !enumerated.value && !callerRead.value;
     }
 
     /**
@@ -2001,6 +2032,7 @@ class RelayMember extends RelayLink {
             relayIndex: this.roleId.relayIndex,
             sinceEpoch: shape.sinceEpoch,
             sinceSeq: shape.sinceSeq,
+            sinceSig: shape.sinceSig,
             subId,
             type: "relay_shape_subscribe",
             userId: identity.userId,
@@ -2312,8 +2344,43 @@ class RelayMember extends RelayLink {
         /* a relay registers nothing to release */
     }
 
-    protected override onShapePoke(poke: RelayShapePoke): RelayPokeDelivery {
-        return this.deliverShapePoke(poke);
+    protected override onShapePoke(poke: RelayShapePoke): Promise<RelayPokeDelivery> | RelayPokeDelivery {
+        return poke.reseed === true ? this.reseedShapePoke(poke) : this.deliverShapePoke(poke);
+    }
+
+    /**
+     * Apply a poke whose range the owner could not diff safely: instead of rows, every socket the poke
+     * applies to is re-seeded from the owner, which resolves under that socket's own identity and answers
+     * with a `reset` seed. Each seed stamps the socket's memo itself; one that fails is reported as not
+     * delivered, so the owner rewinds its frontier and the next write re-sends the range.
+     */
+    private async reseedShapePoke(poke: RelayShapePoke): Promise<RelayPokeDelivery> {
+        const routingKey = shapeRoutingKey(poke.name, poke.args);
+        const seeds: Promise<"ok" | { code: string; message: string }>[] = [];
+
+        for (const ws of this.host.getWebSockets()) {
+            const { connectionId, identity, shapes, userId } = this.host.readAttachment(ws);
+
+            if (shapes === undefined || connectionId === undefined || (poke.targetConnectionId !== undefined && connectionId !== poke.targetConnectionId)) {
+                continue;
+            }
+
+            if (this.host.dropIfLapsed(ws)) {
+                continue;
+            }
+
+            const memos = this.connectionMemos(connectionId);
+
+            for (const [subId, sub] of Object.entries(shapes)) {
+                if (shapeRoutingKey(sub.name, sub.args) === routingKey && pokeAppliesToMemo(memos.get(subId), poke)) {
+                    seeds.push(this.seedRelayShape(ws, subId, { args: sub.args, name: sub.name }, { identity, userId }));
+                }
+            }
+        }
+
+        const outcomes = await Promise.all(seeds);
+
+        return { delivered: outcomes.filter((outcome) => outcome === "ok").length, matched: outcomes.length };
     }
 
     /**
@@ -2439,7 +2506,7 @@ class RelayMember extends RelayLink {
         let matched = 0;
 
         for (const ws of this.host.getWebSockets()) {
-            const { connectionId, shapes } = this.host.readAttachment(ws);
+            const { connectionId, identity, shapes, userId } = this.host.readAttachment(ws);
 
             // A socket past its credential or its revalidation window is owed nothing: the host closes it (4001/4005), so
             // it reconnects instead of sitting open and silent, and its memos go with it.
@@ -2455,7 +2522,7 @@ class RelayMember extends RelayLink {
                 continue;
             }
 
-            const outcome = this.pokeSocketShapes(ws, shapes, this.connectionMemos(connectionId), poke, routingKey);
+            const outcome = this.pokeSocketShapes(ws, shapes, this.connectionMemos(connectionId), poke, routingKey, { identity, userId });
 
             matched += outcome.matched.length;
             delivered += outcome.sent;
@@ -2482,9 +2549,11 @@ class RelayMember extends RelayLink {
         memos: Map<string, RelayShapeMemo>,
         poke: RelayShapePoke,
         routingKey: string,
+        subject: CheckpointSubject,
     ): { matched: string[]; sent: number } {
         const matched: string[] = [];
         let sent = 0;
+        const key = this.host.shapeCheckpointKey();
 
         for (const [subId, sub] of Object.entries(shapes)) {
             const memo = memos.get(subId);
@@ -2503,7 +2572,15 @@ class RelayMember extends RelayLink {
                 // and forcing a re-seed. Left unstamped, the client's gap
                 // check stays disarmed on the one path where a cross-DO POST
                 // can actually drop a poke.
-                [{ baseCheckpoint: memo?.cursor, rowsPatch: poke.rowsPatch, shapeId: subId }],
+                // The signature is this recipient's own: it binds the claims of the socket the frame goes to.
+                [
+                    {
+                        baseCheckpoint: memo?.cursor,
+                        checkpointSig: signCheckpointFor(key, subject, poke.scope, poke.checkpoint, poke.epoch),
+                        rowsPatch: poke.rowsPatch,
+                        shapeId: subId,
+                    },
+                ],
                 {
                     baseCheckpoint: undefined,
                     checkpoint: poke.checkpoint,

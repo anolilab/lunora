@@ -133,7 +133,7 @@ Legacy `subscribe` re-runs a query and diffs the result. A shape subscription
 uses a leaner **poke** protocol over the same hibernatable WebSocket:
 
 1. **`shape_subscribe`** with the shape name + args (and an optional
-   `sinceCheckpoint`/`sinceEpoch` to resume).
+   `sinceCheckpoint`/`sinceEpoch`/`sinceCheckpointSig` to resume).
 2. The DO acks, then seeds the current membership as one insert-poke stamped at
    the current op-log cursor: `pokeStart` → `pokePart` → `pokeEnd`.
 3. On each write flush, the DO reads the op page once, computes per-shape
@@ -147,9 +147,27 @@ reconnect (the checkpoint + epoch won't match). A subscriber that has fallen
 behind the op-log retention window (`sinceCheckpoint < minCdcSeq`) is forced to
 re-seed rather than silently miss rows.
 
-Deletes in the op-log carry no row image, so shape membership of a deleted row
-is unknowable from the op alone: the DO emits a `delete(key)` to every
-subscriber on that table and the client view no-ops unknown keys.
+The checkpoint a client resumes from is signed. Every `pokePart` carries a
+`checkpointSig` the server computed over the checkpoint, the epoch, the
+subscriber's identity and the shape; the client stores it with the checkpoint and
+sends it back unchanged as `sinceCheckpointSig`. The server resumes only from a
+checkpoint whose signature verifies for that subscriber and shape, so a client
+cannot pick a cursor to learn which rows left its scope. A missing, altered or
+foreign signature gets the full membership instead. The key is
+`LUNORA_RELAY_SECRET` when you set it (needed for relayed shards to resume across
+their relays), and otherwise a random key the shard keeps in its own storage.
+
+Deletes in the op-log carry no row image, so a row that is no longer in the shape
+is told apart from one that never was by its last op-log post-image at the
+subscriber's base checkpoint: the DO emits `delete(key)` only when the subscriber's
+own predicate matched that image, so a subscriber never learns the keys of rows
+outside its shape. When the base image has been compacted away, or the log was
+trimmed past the key's history, the DO cannot tell whether the subscriber held the
+key, so it does not name it: that subscriber is sent the shape's full membership
+with `reset: true` instead (one per shape per flush), which the client applies in
+place of its view. On a relayed shard each socket is re-seeded under its own identity.
+A soft-deleted row (`.softDelete()`) is not a member: it is not seeded, and
+soft-deleting a row pokes a `delete`, never an `update` carrying its content.
 
 ## Custom mutators — optimistic, server-authoritative
 

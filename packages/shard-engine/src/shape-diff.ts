@@ -13,7 +13,7 @@
 import type { SqlExec } from "./ctx-db";
 import type { CdcChangeKey } from "./ctx-db-cdc";
 import { readCdcChangeKeys } from "./ctx-db-cdc";
-import { selectShapeMembers } from "./ctx-db-shapes";
+import { selectShapeKeysHeldAtBase, selectShapeMembers } from "./ctx-db-shapes";
 import type { ShapeDiffCache } from "./shape-diff-cache";
 import { shapeRangeKey } from "./shape-diff-cache";
 import type { ShapeRowOp } from "./shape-global-diff";
@@ -39,8 +39,9 @@ type ReadShapeCdcKeys = (sql: SqlExec, table: string, sinceSeq: number, upTo: nu
  *
  * A key the probe returned is a member, so its current document is upserted
  * (projected to the shape's columns). A key it did not return is either a row
- * that left the set or a row that is gone: emit `delete(key)` — except for a key
- * whose op is `insert`, which {@link readCdcChangeKeys} reports only for a key
+ * that left the set or a row that is gone: emit `delete(key)` only when the
+ * subscriber could have held it at `sinceSeq` ({@link selectShapeKeysHeldAtBase}),
+ * so another tenant's key is never named — and never for a key whose op is `insert`, which {@link readCdcChangeKeys} reports only for a key
  * whose insert was its SOLE op in the range. Such a key was created and never
  * matched the predicate, so it was never replicated to anyone, and emitting a
  * delete for it would spam every subscriber on the table with a no-op key. (A
@@ -59,6 +60,21 @@ type ReadShapeCdcKeys = (sql: SqlExec, table: string, sinceSeq: number, upTo: nu
  * and the resolved predicate rather than by the socket asking — so N subscribers
  * of one shape cost one scan and one probe, not N of each.
  */
+
+/**
+ * Thrown by {@link buildShapeDiff} when a non-member key's base state cannot be
+ * established (its op-log history was trimmed, or its payload compacted away). A
+ * caller re-seeds the subscriber in full on it: naming the key instead could
+ * disclose a row outside the subscriber's scope, since a `delete` for it is
+ * indistinguishable from one for a row the subscriber held.
+ */
+class ShapeDiffUnresolvableError extends Error {
+    public constructor() {
+        super("shape diff base state is not recoverable from the op log");
+        this.name = "ShapeDiffUnresolvableError";
+    }
+}
+
 const buildShapeDiff = (
     sql: SqlExec,
     resolved: ResolvedShape,
@@ -85,17 +101,33 @@ const buildShapeDiff = (
 
     const ops: ShapeRowOp[] = [];
 
+    // A non-member's `delete` names its key, so it may only go to a subscriber who
+    // could have held it. One probe settles every such key at once; an `insert`
+    // (the key's sole op, so it had no earlier state) is skipped without asking.
+    const leftCandidates = changed.filter((change) => change.op !== "insert" && !members.has(change.id)).map((change) => change.id);
+    const atBase =
+        leftCandidates.length === 0
+            ? undefined
+            : cache.held(resolved, rangeKey, () => selectShapeKeysHeldAtBase(sql, resolved.table, resolved.effectiveWhere, leftCandidates, sinceSeq));
+
+    // A key whose base state the log cannot answer is never named: a `delete` for it would
+    // disclose an id that may be outside the subscriber's scope, so the caller re-seeds instead.
+    if (atBase !== undefined && atBase.ambiguous.size > 0) {
+        throw new ShapeDiffUnresolvableError();
+    }
+
+    const mayHold = (id: string): boolean => atBase?.held.has(id) === true;
+
     for (const change of changed) {
         const memberDocument = members.get(change.id);
 
         if (memberDocument === undefined) {
-            // Not a member now. An `insert` — which `readCdcChangeKeys` reports
-            // only when it was the key's sole op in the range — never matched the
-            // predicate and was never replicated to anyone, so emit nothing. An
-            // `update` that left the set, or a `delete`, DOES need a delete: we
-            // conservatively tell the client to drop the key (a no-op if it never
-            // held it).
-            if (change.op !== "insert") {
+            // Not a member now. An `insert` — the key's sole op in the range —
+            // never matched the predicate, so emit nothing. Any other op needs a
+            // `delete` only if the subscriber could have held the key at the base;
+            // otherwise the key belongs to someone else's scope and naming it would
+            // disclose it to every subscriber of the table.
+            if (change.op !== "insert" && mayHold(change.id)) {
                 ops.push({ key: change.id, op: "delete", table: resolved.table });
             }
 
@@ -113,4 +145,4 @@ const buildShapeDiff = (
 };
 
 export type { ReadShapeCdcKeys };
-export { buildShapeDiff };
+export { buildShapeDiff, ShapeDiffUnresolvableError };

@@ -627,8 +627,45 @@ const countParams = (node: unknown): { lists: number; scalars: number } => {
 };
 
 /**
+ * Compile with `fragments`, then close the result in parentheses when its top
+ * node is a connective — see {@link compileWhereSql}.
+ *
+ * "Top node is a connective" is decided by what the traversal BUILT, not by the
+ * input's keys: `{ a: 1, b: 2 }` has no `AND` key and still compiles to
+ * `(a) AND (b)`, and `{ AND: [{ OR: [x, y] }, {}] }` compiles to the bare OR
+ * because the vacuous branch drops out. Every connective goes through
+ * `fragments.connect`, and a single clause is passed up by identity, so the
+ * result is a connective exactly when it is one of the values `connect`
+ * returned during this compile.
+ */
+const compileDelimited = <T>(where: WhereInput, strategy: WhereSqlStrategy<T>, fragments: WhereFragments<T>): T | undefined => {
+    const connectives = new Set<T>();
+    const tracked: WhereFragments<T> = {
+        ...fragments,
+        connect: (left, right, connector) => {
+            const joined = fragments.connect(left, right, connector);
+
+            connectives.add(joined);
+
+            return joined;
+        },
+    };
+
+    const compiled = compileNode(where, strategy, tracked);
+
+    return compiled !== undefined && connectives.has(compiled) ? fragments.group(compiled) : compiled;
+};
+
+/**
  * Compile a structural {@link WhereInput} into a drizzle `SQL` predicate, or
  * `undefined` when the input imposes no constraint (empty `where`).
+ *
+ * The result is self-delimited: when its top node is an `AND` / `OR` it comes
+ * back wrapped in parentheses, so a caller may splice it next to another clause
+ * (`id = ? AND <where>`, `<correlation> AND <where>`, `<range> AND <scope>`)
+ * without regrouping it. A bare `(a) OR (b)` spliced as `x AND (a) OR (b)`
+ * runs as `(x AND a) OR b`, because `AND` binds tighter than `OR` — the guard
+ * `x` then binds only the first branch.
  */
 export const compileWhereSql = <T = SQL>(
     where: WhereInput | undefined,
@@ -647,7 +684,7 @@ export const compileWhereSql = <T = SQL>(
     const { lists: listCount, scalars } = countParams(where);
 
     if (listCount === 0) {
-        return compileNode(where, strategy, fragments);
+        return compileDelimited(where, strategy, fragments);
     }
 
     // Split the statement's list budget across however many lists the tree
@@ -670,7 +707,7 @@ export const compileWhereSql = <T = SQL>(
         strategy.inList ??
         ((reference: T, items: ReadonlyArray<unknown>, negated: boolean, budget?: number) => fragments.inList(reference, items, negated, budget ?? perList));
 
-    return compileNode(where, { ...strategy, inList: (reference, items, negated) => inList(reference, items, negated, perList) }, fragments);
+    return compileDelimited(where, { ...strategy, inList: (reference, items, negated) => inList(reference, items, negated, perList) }, fragments);
 };
 
 export { serverInList };

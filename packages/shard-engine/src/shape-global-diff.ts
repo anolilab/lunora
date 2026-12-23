@@ -41,6 +41,13 @@ interface ShapePokePart {
     baseCheckpoint?: number;
 
     /**
+     * The server's signature over the checkpoint this part's poke ends at, bound to the recipient's claims and this
+     * shape (see `shared/shape-checkpoint.ts`). The client echoes it with the checkpoint on its next `shape_subscribe`;
+     * a resume without a verifying one is a full re-seed. Absent when the sender holds no signing key.
+     */
+    checkpointSig?: string;
+
+    /**
      * `true` when `rowsPatch` is the shape's COMPLETE membership rather than a
      * diff — the client must drop its current view before applying, or a row
      * that left the shape while it was disconnected survives forever (a full
@@ -202,6 +209,7 @@ const buildPokeFrames = (parts: ReadonlyArray<ShapePokePart>, meta: PokeFrameMet
                 type: "pokePart",
                 ...(lastMutationId === undefined ? {} : { lastMutationId }),
                 ...(partBase === undefined ? {} : { baseCheckpoint: partBase }),
+                ...(part.checkpointSig === undefined ? {} : { checkpointSig: part.checkpointSig }),
                 ...(part.reset === true ? { reset: true } : {}),
             }),
         );

@@ -667,7 +667,7 @@ func TestShapeSubscribeFrame(t *testing.T) {
 		t.Fatal("fixture has no shape group")
 	}
 
-	frame, err := BuildShapeSubscribeFrame("shape_1", "roomMessages", map[string]any{"room": "general"}, nil, nil)
+	frame, err := BuildShapeSubscribeFrame("shape_1", "roomMessages", map[string]any{"room": "general"}, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}

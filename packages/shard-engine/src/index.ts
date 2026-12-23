@@ -544,7 +544,9 @@ export type {
 } from "./schema-types";
 export { serializeSqlValue } from "./serialize-sql";
 export { buildSettings, isDevEnvironment, readDeployInfo } from "./settings";
-export { buildShapeDiff } from "./shape-diff";
+export type { CheckpointSubject } from "./shape-checkpoint";
+export { deriveShapeCheckpointKey, shapeCheckpointScope, signCheckpointFor, verifyCheckpointFor } from "./shape-checkpoint";
+export { buildShapeDiff, ShapeDiffUnresolvableError } from "./shape-diff";
 export { createShapeDiffCache, globalShapeReadKey, ShapeDiffCache } from "./shape-diff-cache";
 export type { PokeFrameMeta, ShapePokePart, ShapeRowOp } from "./shape-global-diff";
 export { buildPokeFrames, diffGlobalMembership, encodeRowsPatch, projectColumns } from "./shape-global-diff";

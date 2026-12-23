@@ -39,6 +39,9 @@ class _ShapeSubscription {
   final LunoraErrorCallback? onError;
   final Map<String, Object?> rows = <String, Object?>{};
   Object? checkpoint;
+
+  /// The server's signature over [checkpoint], opaque here: it is only handed back.
+  Object? checkpointSig;
   Object? epoch;
 }
 
@@ -60,6 +63,9 @@ class _Poke {
 
   /// The checkpoint each shape's diff was computed against, where one was sent.
   final Map<String, Object?> bases = <String, Object?>{};
+
+  /// The server's signature over the checkpoint this poke ends at, per shape, where one was sent.
+  final Map<String, String> sigs = <String, String>{};
 }
 
 /// How many un-applied poke buffers a registry retains before evicting the
@@ -82,7 +88,14 @@ class ShapeRegistry {
   /// Whether the view [id] is open.
   bool isOpen(String id) => _shapes.containsKey(id);
 
-  static Map<String, Object?> buildSubscribeFrame(String id, String name, {Object? args, Object? sinceCheckpoint, Object? sinceEpoch}) {
+  static Map<String, Object?> buildSubscribeFrame(
+    String id,
+    String name, {
+    Object? args,
+    Object? sinceCheckpoint,
+    Object? sinceEpoch,
+    Object? sinceCheckpointSig,
+  }) {
     final shape = <String, Object?>{'name': name};
 
     if (args != null) {
@@ -96,6 +109,11 @@ class ShapeRegistry {
     }
     if (sinceEpoch != null) {
       frame['sinceEpoch'] = sinceEpoch;
+    }
+    // The server's signature over the checkpoint, echoed unchanged: it resumes only from a checkpoint it signed for
+    // this connection's claims and this shape, and re-seeds for anything else.
+    if (sinceCheckpointSig != null) {
+      frame['sinceCheckpointSig'] = sinceCheckpointSig;
     }
 
     return frame;
@@ -133,7 +151,16 @@ class ShapeRegistry {
   Map<String, Object?>? resubscribeFrame(String id) {
     final shape = _shapes[id];
 
-    return shape == null ? null : buildSubscribeFrame(id, shape.name, args: shape.args, sinceCheckpoint: shape.checkpoint, sinceEpoch: shape.epoch);
+    return shape == null
+        ? null
+        : buildSubscribeFrame(
+            id,
+            shape.name,
+            args: shape.args,
+            sinceCheckpoint: shape.checkpoint,
+            sinceEpoch: shape.epoch,
+            sinceCheckpointSig: shape.checkpointSig,
+          );
   }
 
   /// Deliver a subscription-scoped error to the view with this id, if any.
@@ -149,7 +176,14 @@ class ShapeRegistry {
   /// otherwise mutate `_shapes` while it is being iterated.
   List<Map<String, Object?>> resendFrames() => <Map<String, Object?>>[
         for (final entry in _shapes.entries)
-          buildSubscribeFrame(entry.key, entry.value.name, args: entry.value.args, sinceCheckpoint: entry.value.checkpoint, sinceEpoch: entry.value.epoch),
+          buildSubscribeFrame(
+            entry.key,
+            entry.value.name,
+            args: entry.value.args,
+            sinceCheckpoint: entry.value.checkpoint,
+            sinceEpoch: entry.value.epoch,
+            sinceCheckpointSig: entry.value.checkpointSig,
+          ),
       ];
 
   /// Begin buffering a poke.
@@ -200,6 +234,12 @@ class ShapeRegistry {
     // rather than merging into it.
     if (frame['reset'] == true) {
       buffer.resets.add(shapeId);
+    }
+
+    final signature = frame['checkpointSig'];
+
+    if (signature is String) {
+      buffer.sigs[shapeId] = signature;
     }
 
     final base = frame['baseCheckpoint'] ?? buffer.baseCheckpoint;
@@ -280,6 +320,7 @@ class ShapeRegistry {
       if (!buffer.resets.contains(shapeEntry.key) && (epochForked || baseDiverged)) {
         shape.rows.clear();
         shape.checkpoint = null;
+        shape.checkpointSig = null;
         shape.epoch = null;
 
         final onRows = shape.onRows;
@@ -309,6 +350,8 @@ class ShapeRegistry {
 
       if (frame.containsKey('checkpoint')) {
         shape.checkpoint = frame['checkpoint'];
+        // The signature vouches for this checkpoint alone: a poke that carries none leaves nothing to echo.
+        shape.checkpointSig = buffer.sigs[shapeEntry.key];
       }
       if (frame.containsKey('epoch')) {
         shape.epoch = frame['epoch'];
@@ -375,6 +418,7 @@ class ShapeRegistry {
     for (final shape in views) {
       shape.rows.clear();
       shape.checkpoint = null;
+      shape.checkpointSig = null;
       shape.epoch = null;
     }
 

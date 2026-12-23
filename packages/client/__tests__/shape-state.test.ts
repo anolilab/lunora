@@ -46,6 +46,7 @@ const buffer = (overrides: Partial<PokeBuffer> = {}): PokeBuffer => {
     return {
         baseCheckpoint: undefined,
         bases: new Map(),
+        checkpointSigs: new Map(),
         epoch: undefined,
         lastMutationId: new Map(),
         parts: new Map(),
@@ -169,6 +170,43 @@ describe("commitPokeSlice", () => {
         expect(state.lastMutationId).toBe(7);
         // An applied poke is the server's answer to the subscribe.
         expect(state.answered).toBe(true);
+    });
+
+    it("stores the part's signature beside the checkpoint it signs, and drops it when a later poke carries none", () => {
+        expect.assertions(3);
+
+        const state = shape({ serverCursor: 3, serverEpoch: "e1" });
+        const ops = new Map([["s1", [upsert("a", { id: "a" })]]]);
+
+        commitPokeSlice(state, buffer({ checkpointSigs: new Map([["s1", "sig-5"]]), epoch: "e1", parts: ops }), end("p1", { checkpoint: 5, epoch: "e1" }));
+
+        expect(state.serverCheckpointSig).toBe("sig-5");
+
+        // The signature vouches for one cursor. Keeping the old one beside a new cursor would send a pair the shard never signed.
+        commitPokeSlice(state, buffer({ epoch: "e1", parts: ops }), end("p2", { checkpoint: 6, epoch: "e1" }));
+
+        expect(state.serverCursor).toBe(6);
+        expect(state.serverCheckpointSig).toBeUndefined();
+    });
+
+    it("drops the signature with the checkpoint when it re-seeds", () => {
+        expect.assertions(2);
+
+        const state = shape({ serverCheckpointSig: "sig-3", serverCursor: 3, serverEpoch: "e1" });
+
+        expect(commitPokeSlice(state, buffer({ epoch: "e2", parts: new Map([["s1", []]]) }), end("p1", { checkpoint: 5, epoch: "e2" }))).toBe("reseed");
+        expect(state.serverCheckpointSig).toBeUndefined();
+    });
+
+    it("assembles a part's signature into the buffer under its shape", () => {
+        expect.assertions(1);
+
+        const assembler = new PokeAssembler(8);
+
+        assembler.start(undefined, start("p1"));
+        assembler.part(undefined, part("p1", { checkpointSig: "sig-1" }));
+
+        expect(assembler.end(undefined, "p1")?.checkpointSigs.get("s1")).toBe("sig-1");
     });
 
     it("re-seeds on an epoch fork and does not splice the ops", () => {

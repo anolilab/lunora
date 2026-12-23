@@ -720,6 +720,9 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
                 identity: identity?.identity ?? null,
                 rlsRequired: (schema as unknown as { rlsMode?: string }).rlsMode === "required",
                 shapeWhere,
+                // A soft-deleted row is not a member: without the marker a tombstone seeds
+                // new subscribers and a soft delete pokes an update, not a delete.
+                softDeleteField: (schema as unknown as { tables: Record<string, { softDeleteMode?: { field: string } }> }).tables[shape.table]?.softDeleteMode?.field,
                 table: shape.table,
                 tablePublic: (schema as unknown as { tables: Record<string, { isPublic?: boolean }> }).tables[shape.table]?.isPublic === true,
                 userId: identity?.userId ?? null,
@@ -1450,6 +1453,8 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
             // client-chosen name (a shape, a relation fan-out) must not grow the set.
             const identityPath = Object.hasOwn(LUNORA_FUNCTIONS, options.functionPath ?? "") ? options.functionPath : undefined;
             const noteCallerRead = (): void => {
+                options.identity?.onCallerRead?.();
+
                 if (identityPath !== undefined) {
                     this.noteIdentityRead(identityPath);
                 }

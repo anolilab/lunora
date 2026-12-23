@@ -177,7 +177,7 @@ describe("buildSeekWhere", () => {
 
         expect(compiled).toEqual({
             params: [1700, 1700, "row_42"],
-            sql: `(${json("createdAt")} > ?) OR ((${json("createdAt")} = ?) AND (id > ?))`,
+            sql: `((${json("createdAt")} > ?) OR ((${json("createdAt")} = ?) AND (id > ?)))`,
         });
     });
 
@@ -201,7 +201,7 @@ describe("buildSeekWhere", () => {
         // arm — as is any key whose declared column is `notNull`.
         expect(compiled).toEqual({
             params: [1700, 1700, "row_42"],
-            sql: `((${json("createdAt")} < ?) OR (${json("createdAt")} IS NULL)) OR ((${json("createdAt")} = ?) AND (id < ?))`,
+            sql: `(((${json("createdAt")} < ?) OR (${json("createdAt")} IS NULL)) OR ((${json("createdAt")} = ?) AND (id < ?)))`,
         });
     });
 
@@ -226,7 +226,7 @@ describe("buildSeekWhere", () => {
 
         expect(compile(where)).toEqual({
             params: [1700, 1700, 1700, "row_42"],
-            sql: `(${json("createdAt")} <= ?) AND ((${json("createdAt")} < ?) OR ((${json("createdAt")} = ?) AND (id < ?)))`,
+            sql: `((${json("createdAt")} <= ?) AND ((${json("createdAt")} < ?) OR ((${json("createdAt")} = ?) AND (id < ?))))`,
         });
     });
 
@@ -253,7 +253,7 @@ describe("buildSeekWhere", () => {
         // after and it gets one. `a` is `nullable`, so it gets no leading bound
         // either (see the notNull test above).
         expect(compiled.sql).toBe(
-            `(${json("a")} > ?) OR ((${json("a")} = ?) AND (((${json("b")} < ?) OR (${json("b")} IS NULL)) OR ((${json("b")} = ?) AND (id < ?))))`,
+            `((${json("a")} > ?) OR ((${json("a")} = ?) AND (((${json("b")} < ?) OR (${json("b")} IS NULL)) OR ((${json("b")} = ?) AND (id < ?)))))`,
         );
         expect(compiled.params).toEqual(["av", "av", "bv", "bv", "row_1"]);
     });
@@ -281,7 +281,7 @@ describe("buildSeekWhere", () => {
         expect(compiled).toEqual({
             params: ["row_42"],
 
-            sql: `(${json("createdAt")} IS NOT NULL) OR ((${json("createdAt")} IS NULL) AND (id > ?))`,
+            sql: `((${json("createdAt")} IS NOT NULL) OR ((${json("createdAt")} IS NULL) AND (id > ?)))`,
         });
     });
 
@@ -310,7 +310,7 @@ describe("buildSeekWhere", () => {
 
         expect(compiled).toEqual({
             params: ["row_42"],
-            sql: `(0 = 1) OR ((${json("createdAt")} IS NULL) AND (id < ?))`,
+            sql: `((0 = 1) OR ((${json("createdAt")} IS NULL) AND (id < ?)))`,
         });
     });
 });

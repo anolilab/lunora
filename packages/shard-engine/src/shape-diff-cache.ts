@@ -25,6 +25,7 @@
 import { stableWireKey } from "@lunora/wire";
 
 import type { CdcChangeKey } from "./ctx-db-cdc";
+import type { ShapeKeysAtBase } from "./ctx-db-shapes";
 import type { ResolvedShape, SubscriptionIdentity } from "./types";
 
 /**
@@ -98,6 +99,9 @@ class ShapeDiffCache {
     /** Membership + documents by {@link shapeProbeKey}. */
     private readonly memberProbes = new Map<string, Map<string, Record<string, unknown>>>();
 
+    /** Base-state verdicts for the non-member keys, by {@link shapeProbeKey} (the base is part of the range key). */
+    private readonly heldProbes = new Map<string, ShapeKeysAtBase>();
+
     private run = 0;
 
     private served = 0;
@@ -126,6 +130,11 @@ class ShapeDiffCache {
     /** The membership probe for `resolved` over the scan named by `rangeKey`, loading it once per flush. Shared across the flush's subscribers, so read-only — see {@link ShapeDiffCache.changedKeys}. */
     public members(resolved: ResolvedShape, rangeKey: string, load: () => Map<string, Record<string, unknown>>): ReadonlyMap<string, Record<string, unknown>> {
         return this.getOrLoad(this.memberProbes, shapeProbeKey(resolved, rangeKey), load);
+    }
+
+    /** The base-state verdict for the changed keys of `rangeKey` that `resolved` does not admit, loading it once per flush. Read-only: shared like {@link ShapeDiffCache.members}. */
+    public held(resolved: ResolvedShape, rangeKey: string, load: () => ShapeKeysAtBase): ShapeKeysAtBase {
+        return this.getOrLoad(this.heldProbes, shapeProbeKey(resolved, `held${rangeKey}`), load);
     }
 
     /**

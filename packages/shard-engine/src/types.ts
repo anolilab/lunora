@@ -75,6 +75,9 @@ export interface ShapeSubscriptionQuery {
 
     /** Resume checkpoint: the `__cdc_log` cursor the client's view of this shape last reflected (see {@link SubscriptionQuery.sinceSeq}). */
     sinceSeq?: number;
+
+    /** The signature the shard sent with {@link ShapeSubscriptionQuery.sinceSeq}; a resume needs it to verify for this subscriber and shape. */
+    sinceSig?: string;
 }
 
 export interface SubscriptionEnvelope {
@@ -132,6 +135,9 @@ export interface SubscriptionEnvelope {
     /** Resume checkpoint on a `shape_subscribe` envelope (the `__cdc_log` cursor the client's shape view is at). */
     sinceCheckpoint?: number;
 
+    /** The `checkpointSig` the shard sent with {@link SubscriptionEnvelope.sinceCheckpoint}, echoed unchanged. */
+    sinceCheckpointSig?: string;
+
     /**
      * Resume watermark for a `stream` envelope: the highest chunk `seq` this
      * client already has. Only meaningful for a stream declared `durable` —
@@ -143,9 +149,6 @@ export interface SubscriptionEnvelope {
      * different watermarks on the same envelope need two different names.
      */
     sinceChunk?: number;
-
-    /** Claims fingerprint the {@link SubscriptionEnvelope.sinceCheckpoint} was read under (see {@link SubscriptionQuery.sinceClaims}). */
-    sinceClaims?: string;
 
     /** CDC epoch the {@link SubscriptionEnvelope.sinceCheckpoint} belongs to. */
     sinceEpoch?: string;
@@ -491,12 +494,21 @@ export interface SubscriptionIdentity {
     ip?: string;
 
     /**
+     * Called by the shape ctx whenever a `where` reads the caller (`ctx.auth.userId`,
+     * `getIdentity`, `ctx.ip`). Only the relay-uniform probe sets it: comparing what
+     * three probe callers resolve to cannot see a predicate that narrows for specific
+     * callers only, but a read of the caller is visible regardless of the value read.
+     */
+    onCallerRead?: () => void;
+
+    /**
      * The calling app a verified service-call token named for the request this identity was read
      * from (`ctx.caller`), threaded by value for the same reason `ip` is: a composed run must keep
      * the caller of the dispatch that owns it, never whatever a concurrent dispatch left in the
      * shared per-request field. A socket never carries one: a token cannot open an upgrade.
      */
     serviceCaller?: { readonly app: string; readonly depth: number };
+
     userId?: string;
 }
 

@@ -1196,6 +1196,8 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
             // client-chosen name (a shape, a relation fan-out) must not grow the set.
             const identityPath = Object.hasOwn(LUNORA_FUNCTIONS, options.functionPath ?? "") ? options.functionPath : undefined;
             const noteCallerRead = (): void => {
+                options.identity?.onCallerRead?.();
+
                 if (identityPath !== undefined) {
                     this.noteIdentityRead(identityPath);
                 }

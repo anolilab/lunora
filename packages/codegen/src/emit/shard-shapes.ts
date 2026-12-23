@@ -94,6 +94,9 @@ ${shapeResolveEntry}
                 identity: identity?.identity ?? null,
                 rlsRequired: (schema as unknown as { rlsMode?: string }).rlsMode === "required",
                 shapeWhere,
+                // A soft-deleted row is not a member: without the marker a tombstone seeds
+                // new subscribers and a soft delete pokes an update, not a delete.
+                softDeleteField: (schema as unknown as { tables: Record<string, { softDeleteMode?: { field: string } }> }).tables[shape.table]?.softDeleteMode?.field,
                 table: shape.table,
                 tablePublic: (schema as unknown as { tables: Record<string, { isPublic?: boolean }> }).tables[shape.table]?.isPublic === true,
                 userId: identity?.userId ?? null,

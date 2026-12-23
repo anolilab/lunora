@@ -680,7 +680,7 @@ const searchWhereClauses = (search: SearchStage, scopeCondition?: SQL): SQL[] =>
     const clauses = search.filters.map((filter) => dsql`${jsonPathSql(filter.field)} = ${serializeSqlValue(filter.value)}`);
 
     if (scopeCondition) {
-        clauses.push(scopeCondition);
+        clauses.push(dsql`(${scopeCondition})`);
     }
 
     return clauses;
@@ -977,7 +977,7 @@ const resolveGeoCandidates = (
     const whereClauses: SQL[] = [dsql`(${dsql.join(prefixClauses, dsql` OR `)})`];
 
     if (scopeCondition) {
-        whereClauses.push(scopeCondition);
+        whereClauses.push(dsql`(${scopeCondition})`);
     }
 
     const query = dsql`SELECT m.id, m._creationTime, m.${dsql.identifier(DOC_COLUMN)} FROM ${dsql.identifier(geoTable)} g JOIN ${dsql.identifier(tableName)} m ON m.id = g.${dsql.identifier("__id__")} WHERE ${dsql.join(whereClauses, dsql` AND `)}`;
@@ -1202,7 +1202,7 @@ const makeRelationExistsSqlStrategy = (onRead: ReadHook): WhereSqlStrategy => {
 
             scopeStack.pop();
 
-            const condition = childSql ? dsql`${correlation} AND ${childSql}` : correlation;
+            const condition = childSql ? dsql`${correlation} AND (${childSql})` : correlation;
             const body = dsql`EXISTS (SELECT 1 FROM ${dsql.identifier(relation.table)} AS ${dsql.identifier(alias)} WHERE ${condition})`;
 
             return negated ? dsql`NOT ${body}` : body;
@@ -1242,7 +1242,7 @@ const makeRelationExistsTextStrategy = (onRead: ReadHook): WhereSqlStrategy<Text
 
             scopeStack.pop();
 
-            const condition = childSql === undefined ? correlation : joinText(correlation, " AND ", childSql);
+            const condition = childSql === undefined ? correlation : joinText(correlation, " AND (", childSql, ")");
             const body = joinText("EXISTS (SELECT 1 FROM ", identifierText(relation.table), " AS ", identifierText(alias), " WHERE ", condition, ")");
 
             return negated ? joinText("NOT ", body) : body;
@@ -4158,7 +4158,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
 
         return (
             condition === undefined ||
-            runDrizzle(sql, dsql`SELECT 1 FROM ${dsql.identifier(tableName)} WHERE ${dsql.identifier("id")} = ${id} AND ${condition}`).toArray().length > 0
+            runDrizzle(sql, dsql`SELECT 1 FROM ${dsql.identifier(tableName)} WHERE ${dsql.identifier("id")} = ${id} AND (${condition})`).toArray().length > 0
         );
     };
 

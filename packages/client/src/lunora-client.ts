@@ -8526,7 +8526,7 @@ class LunoraClient {
             // Resume from the last applied checkpoint when we hold one; a cold
             // subscribe omits it and the server seeds the full membership.
             ...(state.serverCursor === undefined ? {} : { sinceCheckpoint: state.serverCursor }),
-            ...(state.serverCursor === undefined || state.serverClaims === undefined ? {} : { sinceClaims: state.serverClaims }),
+            ...(state.serverCursor === undefined || state.serverCheckpointSig === undefined ? {} : { sinceCheckpointSig: state.serverCheckpointSig }),
             ...(state.serverEpoch === undefined ? {} : { sinceEpoch: state.serverEpoch }),
         });
     }
@@ -9058,9 +9058,6 @@ class LunoraClient {
 
             return;
         }
-
-        // eslint-disable-next-line no-param-reassign -- commit the shared shape state in place, as `commitPokeSlice` does
-        state.serverClaims = this.frameClaims;
 
         // Fired after the emit, as before: `@lunora/db` drops its optimistic overlay on
         // this callback, so it must run once the rows have rendered.
@@ -11089,6 +11086,7 @@ class LunoraClient {
         for (const shapeState of this.shapeSubscriptions.values()) {
             shapeState.rows.clear();
             shapeState.serverCursor = undefined;
+            shapeState.serverCheckpointSig = undefined;
             shapeState.serverEpoch = undefined;
             shapeState.answered = false;
             emitShapeRows(shapeState);

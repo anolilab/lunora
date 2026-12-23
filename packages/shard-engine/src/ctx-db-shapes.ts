@@ -24,6 +24,7 @@ import type { SQL } from "drizzle-orm";
 import { sql as dsql } from "drizzle-orm";
 
 import type { SqlExec } from "./ctx-db";
+import { CDC_LOG_TABLE, minCdcSeq } from "./ctx-db-cdc";
 import { runDrizzle } from "./do-exec";
 import { DOC_COLUMN, rowToDocument } from "./do-sql";
 import { doWhereSqlStrategy } from "./do-sql-drizzle";
@@ -52,7 +53,7 @@ const composeWhere = (effectiveWhere: WhereInput | undefined, idRestriction: SQL
     const compiled = compileWhereSql(effectiveWhere, doWhereSqlStrategy);
 
     if (compiled) {
-        conditions.push(compiled);
+        conditions.push(dsql`(${compiled})`);
     }
 
     if (conditions.length === 0) {
@@ -60,6 +61,36 @@ const composeWhere = (effectiveWhere: WhereInput | undefined, idRestriction: SQL
     }
 
     return dsql` WHERE ${dsql.join(conditions, dsql` AND `)}`;
+};
+
+/** Add to `ambiguous` the keys whose base image cannot be evaluated: a compacted payload, or no entry at all in a log that was trimmed. */
+const markUnprovableBases = (
+    sql: SqlExec,
+    ids: ReadonlyArray<string>,
+    baseRows: ReadonlyArray<{ compacted: number; id: string; op: string }>,
+    ambiguous: Set<string>,
+): void => {
+    const withBase = new Set<string>();
+
+    for (const row of baseRows) {
+        withBase.add(row.id);
+
+        // A delete leaves nothing the client could hold; a compacted insert/update cannot be evaluated.
+        if (row.op !== "delete" && row.compacted === 1) {
+            ambiguous.add(row.id);
+        }
+    }
+
+    // A key with no log row at or before the base never existed, unless the log was trimmed, which hides its history.
+    const floor = minCdcSeq(sql);
+
+    if (floor !== undefined && floor > 1) {
+        for (const id of ids) {
+            if (!withBase.has(id)) {
+                ambiguous.add(id);
+            }
+        }
+    }
 };
 
 /** One shape member: its `_id` key plus the decoded document (id + creationTime merged in). */
@@ -135,4 +166,79 @@ export const selectShapeMembers = (
     }
 
     return members;
+};
+
+/** The verdict of {@link selectShapeKeysHeldAtBase}: keys the subscriber held, and keys whose base state cannot be established. */
+export interface ShapeKeysAtBase {
+    /** Keys whose base image is gone (trimmed log, compacted payload) or could not be evaluated: neither held nor foreign can be proven. */
+    ambiguous: Set<string>;
+    /** Keys whose image at the base satisfied the subscriber's own predicate: the client may hold them. */
+    held: Set<string>;
+}
+
+/**
+ * Classify the non-member keys `ids` by their state at op-log position
+ * `sinceSeq`, which is what decides whether a `delete` naming them may be sent.
+ *
+ * A key that does not satisfy the predicate now is either a row that left the
+ * set (the client holds it and must drop it) or a row that was never in the set
+ * (another tenant's, which the client must learn nothing about). The two differ
+ * only in the key's state at the base the client last synced to, so this
+ * evaluates the subscriber's own predicate against the key's last post-image at
+ * or before `sinceSeq`, through the same compiler the membership probe uses (a
+ * derived table named after the shape's table stands in for the row).
+ *
+ * `ambiguous` holds the keys the log cannot answer for: the post-image was
+ * compacted away, the log was trimmed so a key with no entry at the base may
+ * still have existed, or the predicate cannot run against a log row. The caller
+ * picks the safe side (see `buildShapeDiff`).
+ */
+export const selectShapeKeysHeldAtBase = (
+    sql: SqlExec,
+    table: string,
+    effectiveWhere: WhereInput | undefined,
+    ids: ReadonlyArray<string>,
+    sinceSeq: number,
+): ShapeKeysAtBase => {
+    const verdict: ShapeKeysAtBase = { ambiguous: new Set(), held: new Set() };
+
+    if (ids.length === 0) {
+        return verdict;
+    }
+
+    const logTable = dsql.identifier(CDC_LOG_TABLE);
+    const tableColumn = dsql.identifier("table");
+    // The key's newest log row at or before the base: its state when the client last synced.
+    const atBase = dsql`c.${tableColumn} = ${table} AND ${sqliteInList(dsql`c.id`, ids, false)} AND c.seq = (
+        SELECT MAX(q.seq) FROM ${logTable} q WHERE q.${tableColumn} = c.${tableColumn} AND q.id = c.id AND q.seq <= ${sinceSeq}
+    )`;
+
+    const baseRows = runDrizzle<{ compacted: number; id: string; op: string }>(
+        sql,
+        dsql`SELECT c.id AS id, c.op AS op, c.doc IS NULL AS compacted FROM ${logTable} c WHERE ${atBase}`,
+    ).toArray();
+
+    markUnprovableBases(sql, ids, baseRows, verdict.ambiguous);
+
+    try {
+        const compiled = compileWhereSql(effectiveWhere, doWhereSqlStrategy);
+        const matching = runDrizzle<{ id: string }>(
+            sql,
+            dsql`SELECT ${dsql.identifier(table)}.id AS id FROM (
+                SELECT c.id AS id, c.doc AS ${dsql.identifier(DOC_COLUMN)}, json_extract(c.doc, '$._creationTime') AS _creationTime
+                FROM ${logTable} c WHERE ${atBase} AND c.op <> 'delete' AND c.doc IS NOT NULL
+            ) AS ${dsql.identifier(table)}${compiled ? dsql` WHERE (${compiled})` : dsql``}`,
+        ).toArray();
+
+        for (const row of matching) {
+            verdict.held.add(row.id);
+        }
+    } catch {
+        // A predicate that cannot run against a log row says nothing about who held the key.
+        for (const id of ids) {
+            verdict.ambiguous.add(id);
+        }
+    }
+
+    return verdict;
 };

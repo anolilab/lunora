@@ -2441,6 +2441,232 @@
             }
         },
         {
+            "name": "shape-resume-echoes-the-checkpoint-signature",
+            "$comment": "The server signs every checkpoint it sends (`pokePart.checkpointSig`), bound to the connection's claims and the shape. A client treats it as opaque, keeps it beside the checkpoint, and echoes it unchanged as `sinceCheckpointSig` on the resume. Without it the server re-seeds, so a port that drops the field still converges but never resumes.",
+            "steps": [
+                {
+                    "subscribeShape": {
+                        "name": "roomMessages",
+                        "args": {
+                            "room": "general"
+                        }
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeStart",
+                        "pokeId": "p1",
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokePart",
+                        "pokeId": "p1",
+                        "shapeId": "shape_1",
+                        "rowsPatch": [
+                            {
+                                "op": "insert",
+                                "key": "m1",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m1",
+                                    "text": "one"
+                                }
+                            }
+                        ],
+                        "checkpointSig": "sig-5",
+                        "reset": true
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeEnd",
+                        "pokeId": "p1",
+                        "checkpoint": 5,
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "reconnect": true
+                }
+            ],
+            "expect": {
+                "events": [
+                    {
+                        "id": "shape_1",
+                        "rows": [
+                            {
+                                "_id": "m1",
+                                "text": "one"
+                            }
+                        ]
+                    }
+                ],
+                "sent": [
+                    {
+                        "id": "shape_1",
+                        "shape": {
+                            "name": "roomMessages",
+                            "args": {
+                                "room": "general"
+                            }
+                        },
+                        "type": "shape_subscribe"
+                    },
+                    {
+                        "id": "shape_1",
+                        "shape": {
+                            "name": "roomMessages",
+                            "args": {
+                                "room": "general"
+                            }
+                        },
+                        "type": "shape_subscribe",
+                        "sinceCheckpoint": 5,
+                        "sinceEpoch": "e1",
+                        "sinceCheckpointSig": "sig-5"
+                    }
+                ]
+            }
+        },
+        {
+            "name": "shape-resume-drops-a-superseded-signature",
+            "$comment": "A signature vouches for one checkpoint. A later poke that carries none (a relay with no key) moves the checkpoint on and leaves nothing to echo, so the resume names the new checkpoint with no `sinceCheckpointSig` rather than pairing it with the previous poke's.",
+            "steps": [
+                {
+                    "subscribeShape": {
+                        "name": "roomMessages",
+                        "args": {
+                            "room": "general"
+                        }
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeStart",
+                        "pokeId": "p1",
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokePart",
+                        "pokeId": "p1",
+                        "shapeId": "shape_1",
+                        "rowsPatch": [
+                            {
+                                "op": "insert",
+                                "key": "m1",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m1",
+                                    "text": "one"
+                                }
+                            }
+                        ],
+                        "checkpointSig": "sig-5",
+                        "reset": true
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeEnd",
+                        "pokeId": "p1",
+                        "checkpoint": 5,
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeStart",
+                        "pokeId": "p2",
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokePart",
+                        "pokeId": "p2",
+                        "shapeId": "shape_1",
+                        "rowsPatch": [
+                            {
+                                "op": "insert",
+                                "key": "m2",
+                                "table": "messages",
+                                "value": {
+                                    "_id": "m2",
+                                    "text": "two"
+                                }
+                            }
+                        ],
+                        "baseCheckpoint": 5
+                    }
+                },
+                {
+                    "frame": {
+                        "type": "pokeEnd",
+                        "pokeId": "p2",
+                        "checkpoint": 6,
+                        "epoch": "e1"
+                    }
+                },
+                {
+                    "reconnect": true
+                }
+            ],
+            "expect": {
+                "events": [
+                    {
+                        "id": "shape_1",
+                        "rows": [
+                            {
+                                "_id": "m1",
+                                "text": "one"
+                            }
+                        ]
+                    },
+                    {
+                        "id": "shape_1",
+                        "rows": [
+                            {
+                                "_id": "m1",
+                                "text": "one"
+                            },
+                            {
+                                "_id": "m2",
+                                "text": "two"
+                            }
+                        ]
+                    }
+                ],
+                "sent": [
+                    {
+                        "id": "shape_1",
+                        "shape": {
+                            "name": "roomMessages",
+                            "args": {
+                                "room": "general"
+                            }
+                        },
+                        "type": "shape_subscribe"
+                    },
+                    {
+                        "id": "shape_1",
+                        "shape": {
+                            "name": "roomMessages",
+                            "args": {
+                                "room": "general"
+                            }
+                        },
+                        "type": "shape_subscribe",
+                        "sinceCheckpoint": 6,
+                        "sinceEpoch": "e1"
+                    }
+                ]
+            }
+        },
+        {
             "name": "shape-undecodable-row-wins-over-a-diverged-base",
             "$comment": "A poke whose part carries a row the codec refuses is refused whole for that shape before its base is compared: the error listener hears WIRE_DECODE_FAILED, the view and checkpoint stay, nothing re-seeds.",
             "steps": [

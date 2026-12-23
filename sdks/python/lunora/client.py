@@ -238,6 +238,7 @@ def build_shape_subscribe_frame(
     args: Any = None,
     since_checkpoint: Optional[int] = None,
     since_epoch: Optional[str] = None,
+    since_checkpoint_sig: Optional[str] = None,
 ) -> dict:
     shape: dict[str, Any] = {"name": name}
     if args is not None:
@@ -247,6 +248,10 @@ def build_shape_subscribe_frame(
         frame["sinceCheckpoint"] = since_checkpoint
     if since_epoch is not None:
         frame["sinceEpoch"] = since_epoch
+    # The server's signature over the checkpoint, echoed unchanged: it resumes only from a checkpoint it signed
+    # for this connection's claims and this shape, and sends the full membership for anything else.
+    if since_checkpoint_sig is not None:
+        frame["sinceCheckpointSig"] = since_checkpoint_sig
     return frame
 
 
@@ -523,12 +528,21 @@ class _ShapeSubscription:
         self.rows: dict[str, Any] = {}
         self.server_cursor: Optional[int] = None
         self.server_epoch: Optional[str] = None
+        # The server's signature over ``server_cursor``, opaque here, which only hands it back.
+        self.server_checkpoint_sig: Optional[str] = None
         self.callbacks: list[Callable[[list], None]] = []
         self.error_callbacks: list[ErrorCallback] = []
 
     def resubscribe_frame(self) -> dict:
-        """Re-open the view from where it stands: a reconnect's resend and a retry hint's re-send both resume from its checkpoint and epoch."""
-        return build_shape_subscribe_frame(self.id, self.name, self.args, since_checkpoint=self.server_cursor, since_epoch=self.server_epoch)
+        """Re-open the view from where it stands: a reconnect's resend and a retry hint's re-send both resume from its checkpoint, epoch and signature."""
+        return build_shape_subscribe_frame(
+            self.id,
+            self.name,
+            self.args,
+            since_checkpoint=self.server_cursor,
+            since_epoch=self.server_epoch,
+            since_checkpoint_sig=self.server_checkpoint_sig if self.server_cursor is not None else None,
+        )
 
 
 class RoomHandle:
@@ -1648,6 +1662,7 @@ class LunoraClient:
         for shape in self._shapes.values():
             shape.rows.clear()
             shape.server_cursor = None
+            shape.server_checkpoint_sig = None
             shape.server_epoch = None
             deferred.extend(partial(cb, []) for cb in shape.callbacks)
 
@@ -2393,6 +2408,7 @@ class LunoraClient:
                 "bases": {},
                 "epoch": frame.get("epoch"),
                 "parts": {},
+                "sigs": {},
                 "resets": set(),
             }
             return {"kind": "pokeStart", "pokeId": poke_id}
@@ -2411,6 +2427,8 @@ class LunoraClient:
                     buf["resets"].add(shape_id)
                 # The checkpoint the server believes this view is at: the part's
                 # own, else its pokeStart's. Compared at pokeEnd.
+                if isinstance(frame.get("checkpointSig"), str):
+                    buf["sigs"][shape_id] = frame["checkpointSig"]
                 base = frame.get("baseCheckpoint")
                 base = buf["baseCheckpoint"] if base is None else base
                 if base is not None:
@@ -2693,6 +2711,7 @@ class LunoraClient:
                 if not reset and (epoch_forked or base_diverged):
                     shape.rows.clear()
                     shape.server_cursor = None
+                    shape.server_checkpoint_sig = None
                     shape.server_epoch = None
                     deferred.extend(partial(cb, []) for cb in shape.callbacks)
                     if self._send is not None:
@@ -2718,6 +2737,8 @@ class LunoraClient:
                 # a checkpoint, and resending it asks the server to resume from it.
                 if isinstance(frame.get("checkpoint"), int) and not isinstance(frame["checkpoint"], bool):
                     shape.server_cursor = frame["checkpoint"]
+                    # The signature vouches for this checkpoint alone: a poke that carries none leaves nothing to echo.
+                    shape.server_checkpoint_sig = buf["sigs"].get(shape_id)
                 if "epoch" in frame:
                     shape.server_epoch = frame["epoch"]
                 rows = list(shape.rows.values())

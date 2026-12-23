@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SqlExec } from "../src/ctx-db";
 import type { RelayHost } from "../src/relay-hub";
 import { createRelayLink, OwnerRelay, RelayMember } from "../src/relay-hub";
+import { deriveShapeCheckpointKey, shapeCheckpointScope, verifyCheckpointFor } from "../src/shape-checkpoint";
 import type { ShardSocketLike, SocketAttachment, SubscriptionIdentity } from "../src/types";
 import createSqliteExec from "./_helpers/node-sqlite";
 
@@ -93,6 +94,10 @@ const ownerFor = (
     tables: Record<string, string> = {},
     /** The host's env, read on each call, so a test can lower `LUNORA_MAX_RELAYS` between two frames the way a deploy does. */
     env: Record<string, string> = {},
+    /** The key the owner signs shape checkpoints with; absent models a deployment with none. */
+    signingKey?: Uint8Array,
+    /** The host's shape diff; `undefined` models a range whose changed keys the log cannot attribute to a subscriber. */
+    diff: () => unknown[] | undefined = () => [{ key: "r1", op: "upsert", table: "messages", value: {} }],
 ): {
     owner: NonNullable<ReturnType<typeof createRelayLink>>;
     resolvedUnder: (undefined | SubscriptionIdentity)[];
@@ -152,7 +157,7 @@ const ownerFor = (
 
     const host = {
         // Non-empty for every range, so every flush of the shape's table produces a poke.
-        buildShapeDiff: () => [{ key: "r1", op: "upsert", table: "messages", value: {} }],
+        buildShapeDiff: diff,
         computeOpLogShapeSeed: () => {
             return { baseCheckpoint: undefined, cursor: seedCursor.cursor, epoch: "e1", rowsPatch: [] };
         },
@@ -182,6 +187,7 @@ const ownerFor = (
         rlsMetadata: () => {
             return { policies: [] };
         },
+        shapeCheckpointKey: () => signingKey,
         shardBinding: () => "SHARD",
         shardJurisdiction: () => undefined,
         sql: () => sql,
@@ -356,6 +362,96 @@ describe("relay hub", () => {
             await owner.onFlush(new Set(["orders"]), 30);
 
             expect(pokesIn(relayAt(relays, 0))[0]).toMatchObject({ fromCursor: 5, targetConnectionId: "c-alice" });
+        });
+    });
+
+    describe("a range the owner cannot diff without naming keys", () => {
+        it("multicasts a reseed with no rows instead of a delta; a diffable range still multicasts rows", async () => {
+            expect.assertions(4);
+
+            const relays = new Map<number, RelayDouble>([[0, { down: false, posts: [] }]]);
+            const undiffable = { current: false };
+            const { owner } = ownerFor(database.sql, relays, undefined, {}, {}, undefined, () =>
+                undiffable.current ? undefined : [{ key: "r1", op: "upsert", table: "messages", value: {} }],
+            );
+
+            await subscribe(owner, OPEN_SHAPE, 0);
+            await owner.onFlush(new Set(["messages"]), 20);
+
+            expect(pokesIn(relayAt(relays, 0))[0]).toMatchObject({ rowsPatch: [{ key: "r1" }] });
+            expect(pokesIn(relayAt(relays, 0))[0]?.["reseed"]).toBeUndefined();
+
+            undiffable.current = true;
+            await owner.onFlush(new Set(["messages"]), 30);
+
+            expect(pokesIn(relayAt(relays, 0))[1]).toMatchObject({ checkpoint: 30, fromCursor: 20, reseed: true, rowsPatch: [] });
+            expect(owner.minShapeCursor()).toBe(30);
+        });
+
+        it("targets a per-socket proxy's reseed at its own connection", async () => {
+            expect.assertions(1);
+
+            const relays = new Map<number, RelayDouble>([[0, { down: false, posts: [] }]]);
+            const { owner } = ownerFor(database.sql, relays, undefined, {}, {}, undefined, () => undefined);
+
+            await subscribe(owner, SCOPED_SHAPE, 0);
+            await owner.onFlush(new Set(["orders"]), 20);
+
+            expect(pokesIn(relayAt(relays, 0))[0]).toMatchObject({ reseed: true, targetConnectionId: "c-alice" });
+        });
+    });
+
+    describe("signed shape checkpoints", () => {
+        it("signs the seed it builds for a relayed socket at the cohort cursor the frame reports, and ships the shape's scope with each poke", async () => {
+            expect.assertions(4);
+
+            const key = deriveShapeCheckpointKey("a-shared-secret");
+            const relays = new Map<number, RelayDouble>([[0, { down: false, posts: [] }]]);
+            const { owner } = ownerFor(database.sql, relays, undefined, {}, {}, key);
+            const reply = await subscribe(owner, OPEN_SHAPE, 0);
+            const part = JSON.parse(reply.frames?.find((frame) => (JSON.parse(frame) as Record<string, unknown>)["type"] === "pokePart") ?? "{}") as Record<
+                string,
+                unknown
+            >;
+            const scope = shapeCheckpointScope(OPEN_SHAPE.name, OPEN_SHAPE.args, { effectiveWhere: { room: "lobby" }, table: "messages" });
+
+            // The frame's own checkpoint, not the cursor the owner computed the rows at.
+            expect(
+                verifyCheckpointFor(
+                    key,
+                    part["checkpointSig"],
+                    { identity: { org: "acme" }, userId: "u1" },
+                    scope,
+                    seedPokeEnd(reply)["checkpoint"] as number,
+                    "e1",
+                ),
+            ).toBe(true);
+            // CONTROL pair: not another subscriber's.
+            expect(
+                verifyCheckpointFor(
+                    key,
+                    part["checkpointSig"],
+                    { identity: { org: "acme" }, userId: "u2" },
+                    scope,
+                    seedPokeEnd(reply)["checkpoint"] as number,
+                    "e1",
+                ),
+            ).toBe(false);
+
+            await owner.onFlush(new Set(["messages"]), 20);
+
+            expect(pokesIn(relayAt(relays, 0))[0]?.["scope"]).toBe(scope);
+            expect(scope).toStrictEqual(expect.any(String));
+        });
+
+        it("signs nothing without a key", async () => {
+            expect.assertions(1);
+
+            const relays = new Map<number, RelayDouble>([[0, { down: false, posts: [] }]]);
+            const { owner } = ownerFor(database.sql, relays);
+            const reply = await subscribe(owner, OPEN_SHAPE, 0);
+
+            expect(reply.frames?.join("")).not.toContain("checkpointSig");
         });
     });
 
@@ -536,7 +632,9 @@ describe("relay hub", () => {
         const relayFor = (seedCursor: number, whileOwnerAnswers?: (lapse: { now: boolean }) => void) => {
             const frames: string[] = [];
             const fanout: { delivered: number }[] = [];
-            const attachment: SocketAttachment = { connectionId: "c-alice", shapes: { s1: OPEN_SHAPE }, subs: {} };
+            const attachment: SocketAttachment = { connectionId: "c-alice", shapes: { s1: OPEN_SHAPE }, subs: {}, userId: "alice" };
+            /** The key the relay host signs checkpoints with; a test sets it to model a deployment with a shared secret. */
+            const signingKey: { current: Uint8Array | undefined } = { current: undefined };
             /** Flipped by a test to model a socket whose outbound buffer is gone — `send` throws, which is the only delivery-failure signal the runtime exposes. */
             const sending = { broken: false };
             /** Flipped by a test: the host's lapse check then drops every socket it is asked about. */
@@ -552,8 +650,11 @@ describe("relay hub", () => {
                 },
             } as unknown as ShardSocketLike;
 
+            /** Every frame this relay posted to its owner. */
+            const toOwner: Record<string, unknown>[] = [];
             const ownerStub = {
-                fetch: () => {
+                fetch: (_url: string, init?: { body?: string }) => {
+                    toOwner.push(JSON.parse(init?.body ?? "{}") as Record<string, unknown>);
                     whileOwnerAnswers?.(lapse);
 
                     return Promise.resolve(Response.json({ cursor: seedCursor, epoch: "e1", frames: ["seed"] }));
@@ -578,6 +679,7 @@ describe("relay hub", () => {
                 nextPokeId: () => "poke-1",
                 readAttachment: () => attachment,
                 recordShapePokeFanout: (_iterated: number, delivered: number) => fanout.push({ delivered }),
+                shapeCheckpointKey: () => signingKey.current,
                 shardBinding: () => "SHARD",
                 shardJurisdiction: () => undefined,
                 sql: () => database.sql,
@@ -593,10 +695,10 @@ describe("relay hub", () => {
                 return link;
             };
 
-            return { attachment, dropped, fanout, frames, lapse, linkFor, relay: linkFor(), sending, socket };
+            return { attachment, dropped, fanout, frames, lapse, linkFor, relay: linkFor(), sending, signingKey, socket, toOwner };
         };
 
-        const poke = (relay: NonNullable<ReturnType<typeof createRelayLink>>, fromCursor: number, checkpoint: number): Promise<Response> =>
+        const poke = (relay: NonNullable<ReturnType<typeof createRelayLink>>, fromCursor: number, checkpoint: number, scope?: string): Promise<Response> =>
             relay.handleControl(
                 new Request("https://relay.internal/_lunora/relay", {
                     body: JSON.stringify({
@@ -605,6 +707,7 @@ describe("relay hub", () => {
                         epoch: "e1",
                         fromCursor,
                         rowsPatch: [],
+                        scope,
                         type: "relay_shape_poke",
                     }),
                     headers: { "content-type": "application/json" },
@@ -642,6 +745,87 @@ describe("relay hub", () => {
                 .find((frame) => frame["type"] === "pokePart");
 
             expect(part?.["baseCheckpoint"]).toBe(10);
+        });
+
+        it("signs the checkpoint it pokes a socket with, for that socket's claims and the shape's scope", async () => {
+            expect.assertions(4);
+
+            const { frames, relay, signingKey, socket } = relayFor(10);
+            const key = deriveShapeCheckpointKey("a-shared-secret");
+
+            signingKey.current = key;
+            await relay.seedRelayShape(socket, "s1", OPEN_SHAPE, {});
+            await poke(relay, 10, 20, "scope-1");
+
+            const part = frames
+                .filter((frame) => frame !== "seed")
+                .map((frame) => JSON.parse(frame) as Record<string, unknown>)
+                .find((frame) => frame["type"] === "pokePart");
+            const signature = part?.["checkpointSig"];
+
+            expect(signature).toStrictEqual(expect.any(String));
+            expect(verifyCheckpointFor(key, signature, { userId: "alice" }, "scope-1", 20, "e1")).toBe(true);
+            // CONTROL pair: the same token is no use to another subscriber or against another shape.
+            expect(verifyCheckpointFor(key, signature, { userId: "bob" }, "scope-1", 20, "e1")).toBe(false);
+            expect(verifyCheckpointFor(key, signature, { userId: "alice" }, "scope-2", 20, "e1")).toBe(false);
+        });
+
+        const reseedPoke = (relay: NonNullable<ReturnType<typeof createRelayLink>>, fromCursor: number, checkpoint: number): Promise<Response> =>
+            relay.handleControl(
+                new Request("https://relay.internal/_lunora/relay", {
+                    body: JSON.stringify({ ...OPEN_SHAPE, checkpoint, epoch: "e1", fromCursor, reseed: true, rowsPatch: [], type: "relay_shape_poke" }),
+                    headers: { "content-type": "application/json" },
+                    method: "POST",
+                }),
+            );
+
+        it("re-seeds a socket from the owner under that socket's own identity when the poke is a reseed, and sends no rows from the poke", async () => {
+            expect.assertions(5);
+
+            const { attachment, frames, relay, socket, toOwner } = relayFor(10);
+
+            attachment.identity = { org: "acme" };
+            await relay.seedRelayShape(socket, "s1", OPEN_SHAPE, { identity: attachment.identity, userId: "alice" });
+
+            const response = await reseedPoke(relay, 10, 20);
+            const seeds = toOwner.filter((frame) => frame["type"] === "relay_shape_subscribe");
+
+            expect(response.status).toBe(204);
+            expect(seeds).toHaveLength(2);
+            // The socket's own claims, and a full seed: no checkpoint of the client's choosing.
+            expect(seeds[1]).toMatchObject({ connectionId: "c-alice", identity: { org: "acme" }, name: OPEN_SHAPE.name, subId: "s1", userId: "alice" });
+            expect(seeds[1]?.["sinceSeq"]).toBeUndefined();
+            expect(frames).toStrictEqual(["seed", "seed"]);
+        });
+
+        it("does not re-seed a socket whose memo is behind the poke's range: it was never owed that range", async () => {
+            expect.assertions(2);
+
+            const { relay, socket, toOwner } = relayFor(10);
+
+            await relay.seedRelayShape(socket, "s1", OPEN_SHAPE, {});
+
+            const response = await reseedPoke(relay, 30, 40);
+
+            expect(response.status).toBe(204);
+            expect(toOwner.filter((frame) => frame["type"] === "relay_shape_subscribe")).toHaveLength(1);
+        });
+
+        it("signs nothing when the relay holds no key, so its sockets reconnect with a full seed", async () => {
+            expect.assertions(2);
+
+            const { frames, relay, socket } = relayFor(10);
+
+            await relay.seedRelayShape(socket, "s1", OPEN_SHAPE, {});
+            await poke(relay, 10, 20, "scope-1");
+
+            const part = frames
+                .filter((frame) => frame !== "seed")
+                .map((frame) => JSON.parse(frame) as Record<string, unknown>)
+                .find((frame) => frame["type"] === "pokePart");
+
+            expect(part).toBeDefined();
+            expect(part).not.toHaveProperty("checkpointSig");
         });
 
         it("has the host close a socket past its deadline instead of poking it, so it reconnects rather than sitting silent", async () => {

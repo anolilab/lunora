@@ -289,12 +289,15 @@ module Lunora
 
   def build_unsubscribe_frame(id) = { "id" => id, "type" => "unsubscribe" }
 
-  def build_shape_subscribe_frame(id, name, args = nil, since_checkpoint: nil, since_epoch: nil)
+  # +since_checkpoint_sig+ is the server's signature over the checkpoint, echoed unchanged: the server resumes only from a
+  # checkpoint it signed for this connection's claims and this shape, and re-seeds for anything else.
+  def build_shape_subscribe_frame(id, name, args = nil, since_checkpoint: nil, since_epoch: nil, since_checkpoint_sig: nil)
     shape = { "name" => name }
     shape["args"] = encode_wire(args) unless args.nil?
     frame = { "id" => id, "shape" => shape, "type" => "shape_subscribe" }
     frame["sinceCheckpoint"] = since_checkpoint unless since_checkpoint.nil?
     frame["sinceEpoch"] = since_epoch unless since_epoch.nil?
+    frame["sinceCheckpointSig"] = since_checkpoint_sig unless since_checkpoint_sig.nil?
     frame
   end
 
@@ -918,7 +921,7 @@ module Lunora
       locked_send do
         @next_shape_id += 1
         id = "shape_#{@next_shape_id}"
-        @shapes[id] = { args: args, checkpoint: nil, epoch: nil, name: name, on_error: on_error, on_rows: on_rows,
+        @shapes[id] = { args: args, checkpoint: nil, checkpoint_sig: nil, epoch: nil, name: name, on_error: on_error, on_rows: on_rows,
                         rows: {} }
         Lunora.build_shape_subscribe_frame(id, name, args)
       end
@@ -1279,9 +1282,10 @@ module Lunora
     private
 
     # The frame that re-opens a shape view from where it stands: a reconnect's resend and a retry
-    # hint's re-send both resume from the checkpoint and epoch the view holds.
+    # hint's re-send both resume from the checkpoint and epoch the view holds, with the signature that vouches for them.
     def shape_resubscribe_frame(id, shape)
-      Lunora.build_shape_subscribe_frame(id, shape[:name], shape[:args], since_checkpoint: shape[:checkpoint], since_epoch: shape[:epoch])
+      Lunora.build_shape_subscribe_frame(id, shape[:name], shape[:args], since_checkpoint: shape[:checkpoint], since_epoch: shape[:epoch],
+                                         since_checkpoint_sig: shape[:checkpoint_sig])
     end
 
     # Whether a call other than +claim+'s writes what +attachment+ owes. A retired socket's flush, still
@@ -1628,7 +1632,7 @@ module Lunora
         # see its +pokeEnd+.
         @pokes.shift while @pokes.size >= MAX_PENDING_POKES
         @pokes[frame["pokeId"]] = { base: frame["baseCheckpoint"], bases: {}, epoch: frame["epoch"], parts: {},
-                                    resets: [] }
+                                    resets: [], sigs: {} }
         kind
       when "pokePart" then buffer_poke_part(frame)
       when "pokeEnd" then apply_poke(frame, deferred)
@@ -2551,6 +2555,7 @@ module Lunora
         # else the poke's.
         base = frame["baseCheckpoint"].nil? ? buffer[:base] : frame["baseCheckpoint"]
         buffer[:bases][shape_id] = base unless base.nil?
+        buffer[:sigs][shape_id] = frame["checkpointSig"] if frame["checkpointSig"].is_a?(String)
         # A shape gets at most one part per poke, but record the flag sticky
         # (never cleared) so a server that splits a seed across parts still
         # replaces the view rather than merging into it.
@@ -2593,7 +2598,11 @@ module Lunora
         shape[:rows].clear if buffer[:resets].include?(shape_id)
 
         decoded.each { |operation| apply_row_op(shape, operation) }
-        shape[:checkpoint] = frame["checkpoint"] if frame["checkpoint"].is_a?(Integer)
+        if frame["checkpoint"].is_a?(Integer)
+          shape[:checkpoint] = frame["checkpoint"]
+          # The signature vouches for this checkpoint alone: a poke that carries none leaves nothing to echo.
+          shape[:checkpoint_sig] = buffer[:sigs][shape_id]
+        end
         shape[:epoch] = frame["epoch"] if frame["epoch"].is_a?(String)
         emit_shape_rows(shape, deferred)
       end
@@ -2619,6 +2628,7 @@ module Lunora
 
       shape[:rows].clear
       shape[:checkpoint] = nil
+      shape[:checkpoint_sig] = nil
       shape[:epoch] = nil
       emit_shape_rows(shape, deferred)
 
@@ -2699,6 +2709,7 @@ module Lunora
       @shapes.each_value do |shape|
         shape[:rows].clear
         shape[:checkpoint] = nil
+        shape[:checkpoint_sig] = nil
         shape[:epoch] = nil
         emit_shape_rows(shape, deferred)
       end

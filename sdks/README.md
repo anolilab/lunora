@@ -239,7 +239,7 @@ retry is not paced. Widening the poster is the fix, and it is a change to make
 once for all eight rather than piecemeal.
 
 ⁶ **Queries and shapes both.** `resendSubscriptions` walks the shape registry as
-well as the query one, carrying each shape's `sinceCheckpoint`/`sinceEpoch`. This
+well as the query one, carrying each shape's `sinceCheckpoint`/`sinceEpoch` and the server's `checkpointSig` for it (opaque, echoed as `sinceCheckpointSig`; the server resumes only from a checkpoint it signed for that connection and shape, so a port that drops the field still converges but re-seeds on every reconnect). This
 row read ✅ for a long time while seven of the eight resent only queries, so
 after the first socket drop every `subscribeShape` view stopped receiving pokes
 for the life of the process — silently, because a shape is only ever fed by pokes

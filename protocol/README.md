@@ -534,7 +534,7 @@ defaults to 1 MiB and closes with `1009`, on every reconnect) must raise it.
 | `connect`                                   | `{ type, id: "connect", clientId?, caps?, context?, token? }` — one-shot, first on open    |
 | `subscribe`                                 | `{ type, id, query: { functionPath, args, table, sinceSeq?, sinceEpoch?, sinceClaims? } }` |
 | `unsubscribe`                               | `{ type, id }`                                                                             |
-| `shape_subscribe`                           | `{ type, id, shape: { name, args? }, sinceCheckpoint?, sinceEpoch?, sinceClaims? }`        |
+| `shape_subscribe`                           | `{ type, id, shape: { name, args? }, sinceCheckpoint?, sinceEpoch?, sinceCheckpointSig? }` |
 | `shape_unsubscribe`                         | `{ type, id }`                                                                             |
 | `stream`                                    | `{ type, id, query: { functionPath, args?, shardKey? }, sinceChunk?, generation? }`        |
 | `whisper_subscribe` / `whisper_unsubscribe` | `{ type, topic }`                                                                          |
@@ -765,7 +765,7 @@ user-subclassed shard, or a future server that sends it for a `sub_*` id, safe.
 A poke is an atomically-applied batch of shape diffs:
 
 1. `{ type: "pokeStart", pokeId, baseCheckpoint?, epoch? }`
-2. zero+ `{ type: "pokePart", pokeId, shapeId, rowsPatch: RowOp[], lastMutationId?, baseCheckpoint?, reset? }`
+2. zero+ `{ type: "pokePart", pokeId, shapeId, rowsPatch: RowOp[], lastMutationId?, baseCheckpoint?, checkpointSig?, reset? }`
 3. `{ type: "pokeEnd", pokeId, checkpoint?, epoch? }`
 
 A `RowOp` is `{ op: "insert"|"update"|"delete", key, table, value? }`. The client
@@ -823,7 +823,7 @@ gap check is disarmed for that part.
 On a mismatch with the view's checkpoint — or an `epoch` that differs from the
 view's — a part that is not a `reset` makes the client drop the shape's view,
 clear its checkpoint and epoch, tell its listeners `[]`, skip the ops and send a
-COLD `shape_subscribe` (no `sinceCheckpoint`/`sinceEpoch`) so the server re-seeds
+COLD `shape_subscribe` (no `sinceCheckpoint`/`sinceEpoch`/`sinceCheckpointSig`) so the server re-seeds
 it. A view with no checkpoint yet has nothing to diverge from. The reference and
 all eight `sdks/*` ports implement it; before they did, a poke dropped on the
 cross-DO owner→relay POST — or refused for an undecodable row — was spliced over
@@ -1021,17 +1021,34 @@ as before. The route is an HTTP route of the worker, not a `ctx.*` surface or a 
 has no entry in `PlatformCapabilities`, like the re-auth route. The non-JS SDKs have no
 leader/follower model and do not call it.
 
-**Resuming under the claims a cursor was read under.** A socket can close with `4005`
+**Resuming a shape from a signed checkpoint.** A `shape_subscribe` that resumes names `sinceCheckpoint`, and
+the server answers it with the membership diff since that cursor. A cursor the client chose would let it ask
+about any retained part of the log and learn which rows were once in its scope and have left, so the server
+signs every checkpoint it sends. Each `pokePart` carries `checkpointSig`: a MAC over the checkpoint the poke
+ends at (`pokeEnd.checkpoint`), the poke's `epoch`, the claims of the socket it went to, and the shape (its
+name, args, table and the predicate they resolved to under that socket's identity). A client treats it as an
+opaque string: it stores the part's `checkpointSig` beside the `checkpoint` it commits at `pokeEnd`, replaces
+it at every commit (a poke that carries none leaves none: a signature vouches for one checkpoint only), drops
+it wherever it drops the checkpoint, and echoes it unchanged as `shape_subscribe.sinceCheckpointSig` together
+with `sinceCheckpoint` and `sinceEpoch`. The server resumes only when the signature verifies for that
+checkpoint and epoch, this socket's claims and this shape. A checkpoint with no signature, a forged or altered
+one, one signed for another subscriber, another shape or another epoch, and one signed by a different secret,
+is answered with the full membership flagged `reset: true`, as for a first subscribe, and never names a row the
+subscriber does not hold. A server with no key to sign with (a fan-out relay on a deployment without
+`LUNORA_RELAY_SECRET`) sends no `checkpointSig`, and its clients reconnect with a full seed. A signature
+survives the socket closing: it is the server's proof, so nothing the server held for that connection has to
+outlive it. There is no `sinceClaims` on a shape subscribe: the signature already binds the claims.
+
+**Resuming a query under the claims a cursor was read under.** A socket can close with `4005`
 because its window lapsed while the client was away, and the claims it holds can change in
 that gap, so a cursor read before it may describe rows the new claims cannot see. The
 `identity` frame therefore carries `claims`, an opaque fingerprint of the socket's verified
 claims (the user id and every claim except `exp`, `expiresAtMs`, `iat`, `nbf` and `jti`; the
 claims themselves are never sent). A client stores it beside every value and cursor it
-commits, and puts it on `subscribe.query.sinceClaims` / `shape_subscribe.sinceClaims` when it
-resumes from that cursor with `sinceSeq` / `sinceCheckpoint`. The shard fingerprints the
-socket's claims as they are now and resumes only when the two are equal. When they differ,
-or when `sinceClaims` is absent (an older client), it drops `sinceSeq`/`sinceEpoch`
-(`sinceCheckpoint`/`sinceEpoch`) and answers with a full snapshot, so the client holds
+commits, and puts it on `subscribe.query.sinceClaims` when it resumes from that cursor with
+`sinceSeq`. The shard fingerprints the socket's claims as they are now and resumes only when the
+two are equal. When they differ, or when `sinceClaims` is absent (an older client), it drops
+`sinceSeq`/`sinceEpoch` and answers with a full snapshot, so the client holds
 nothing resolved under the old claims once that snapshot lands. A client that was never told a
 fingerprint (an older shard) sends none, and every resume is then cold on a shard that
 enforces this; that is the safe direction. The client never computes a fingerprint.

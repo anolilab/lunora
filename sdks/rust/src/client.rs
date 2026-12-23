@@ -396,6 +396,7 @@ pub fn build_shape_subscribe_frame(
     args: Option<&WireValue>,
     since_checkpoint: Option<&Value>,
     since_epoch: Option<&Value>,
+    since_checkpoint_sig: Option<&Value>,
 ) -> Result<Value, WireError> {
     let mut shape = Map::new();
 
@@ -417,6 +418,12 @@ pub fn build_shape_subscribe_frame(
 
     if let Some(epoch) = since_epoch {
         frame.insert("sinceEpoch".into(), epoch.clone());
+    }
+
+    // The server's signature over the checkpoint, echoed unchanged: it resumes only from a checkpoint it signed for
+    // this connection's claims and this shape, and re-seeds for anything else.
+    if let Some(signature) = since_checkpoint_sig {
+        frame.insert("sinceCheckpointSig".into(), signature.clone());
     }
 
     Ok(Value::Object(frame))
@@ -479,6 +486,8 @@ struct ShapeSubscription {
     rows: HashMap<String, WireValue>,
     order: Vec<String>,
     checkpoint: Option<Value>,
+    /// The server's signature over `checkpoint`, opaque here: it is only handed back.
+    checkpoint_sig: Option<Value>,
     epoch: Option<Value>,
     on_rows: RowsHandler,
     on_error: ErrorHandler,
@@ -486,9 +495,16 @@ struct ShapeSubscription {
 
 impl ShapeSubscription {
     /// The frame that re-opens the view from where it stands: a reconnect's resend and a retry
-    /// hint's re-send both resume from the checkpoint and epoch it holds.
+    /// hint's re-send both resume from the checkpoint and epoch it holds, with the signature that vouches for them.
     fn resubscribe_frame(&self, id: &str) -> Result<Value, WireError> {
-        build_shape_subscribe_frame(id, &self.name, self.args.as_ref(), self.checkpoint.as_ref(), self.epoch.as_ref())
+        build_shape_subscribe_frame(
+            id,
+            &self.name,
+            self.args.as_ref(),
+            self.checkpoint.as_ref(),
+            self.epoch.as_ref(),
+            self.checkpoint_sig.as_ref(),
+        )
     }
 }
 
@@ -512,6 +528,8 @@ struct ShapePart {
     /// The checkpoint the server computed this part's diff against: the part's
     /// own `baseCheckpoint`, else its `pokeStart`'s.
     base: Option<Value>,
+    /// The server's signature over the checkpoint this part's poke ends at.
+    checkpoint_sig: Option<Value>,
 }
 
 /// One buffered poke: its parts per shape, plus what its `pokeStart` said.
@@ -1153,6 +1171,7 @@ impl Client {
             shape.rows.clear();
             shape.order.clear();
             shape.checkpoint = None;
+            shape.checkpoint_sig = None;
             shape.epoch = None;
         }
 
@@ -1576,7 +1595,7 @@ impl Client {
         let id = format!("shape_{}", self.next_shape_id);
 
         if let Some(send) = &self.send {
-            if let Ok(frame) = build_shape_subscribe_frame(&id, name, args.as_ref(), None, None) {
+            if let Ok(frame) = build_shape_subscribe_frame(&id, name, args.as_ref(), None, None, None) {
                 send(&frame);
             }
         }
@@ -1586,6 +1605,7 @@ impl Client {
             ShapeSubscription {
                 args,
                 checkpoint: None,
+                checkpoint_sig: None,
                 epoch: None,
                 name: name.to_string(),
                 on_error,
@@ -1952,6 +1972,10 @@ impl Client {
             part.operations.extend(operations);
             part.reset |= frame.get("reset").and_then(Value::as_bool).unwrap_or(false);
 
+            if let Some(signature) = frame.get("checkpointSig").filter(|value| value.is_string()) {
+                part.checkpoint_sig = Some(signature.clone());
+            }
+
             if let Some(base) = present(frame, "baseCheckpoint").or_else(|| buffer.base.clone()) {
                 part.base = Some(base);
             }
@@ -2022,13 +2046,17 @@ impl Client {
                 shape.rows.clear();
                 shape.order.clear();
                 shape.checkpoint = None;
+                shape.checkpoint_sig = None;
                 shape.epoch = None;
 
                 if let Some(handler) = &shape.on_rows {
                     handler(&[]);
                 }
 
-                if let (Some(send), Ok(cold)) = (&self.send, build_shape_subscribe_frame(&shape_id, &shape.name, shape.args.as_ref(), None, None)) {
+                if let (Some(send), Ok(cold)) = (
+                    &self.send,
+                    build_shape_subscribe_frame(&shape_id, &shape.name, shape.args.as_ref(), None, None, None),
+                ) {
                     send(&cold);
                 }
 
@@ -2083,6 +2111,8 @@ impl Client {
 
             if let Some(checkpoint) = frame.get("checkpoint") {
                 shape.checkpoint = Some(checkpoint.clone());
+                // The signature vouches for this checkpoint alone: a poke that carries none leaves nothing to echo.
+                shape.checkpoint_sig = part.checkpoint_sig.clone();
             }
 
             if let Some(epoch) = frame.get("epoch") {

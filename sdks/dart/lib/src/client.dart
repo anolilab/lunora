@@ -896,8 +896,15 @@ class LunoraClient {
 
   static Map<String, Object?> buildUnsubscribeFrame(String id) => <String, Object?>{'id': id, 'type': 'unsubscribe'};
 
-  static Map<String, Object?> buildShapeSubscribeFrame(String id, String name, {Object? args, Object? sinceCheckpoint, Object? sinceEpoch}) =>
-      ShapeRegistry.buildSubscribeFrame(id, name, args: args, sinceCheckpoint: sinceCheckpoint, sinceEpoch: sinceEpoch);
+  static Map<String, Object?> buildShapeSubscribeFrame(
+    String id,
+    String name, {
+    Object? args,
+    Object? sinceCheckpoint,
+    Object? sinceEpoch,
+    Object? sinceCheckpointSig,
+  }) =>
+      ShapeRegistry.buildSubscribeFrame(id, name, args: args, sinceCheckpoint: sinceCheckpoint, sinceEpoch: sinceEpoch, sinceCheckpointSig: sinceCheckpointSig);
 
   static Map<String, Object?> buildShapeUnsubscribeFrame(String id) => ShapeRegistry.buildUnsubscribeFrame(id);
 

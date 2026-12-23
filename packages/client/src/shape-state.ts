@@ -53,8 +53,13 @@ export interface ShapeSubscriptionState {
     onCheckpoint?: (watermark: SyncWatermark) => void;
     /** The shape's current rowset, keyed by `_id`. */
     rows: Map<string, Record<string, unknown>>;
-    /** Fingerprint of the claims `serverCursor` was read under; see `SubscriptionState.serverClaims`. */
-    serverClaims?: string;
+
+    /**
+     * The shard's signature over `serverCursor`, opaque to the client, which only hands it back as
+     * `sinceCheckpointSig`. It binds the cursor to this shape and to the claims the socket held, so the shard
+     * resumes from it only for the same subscriber and shape; absent, the next subscribe is a full seed.
+     */
+    serverCheckpointSig?: string;
     serverCursor?: number;
     serverEpoch?: string;
     shardKey: string | undefined;
@@ -76,6 +81,9 @@ export interface PokeBuffer {
 
     /** Per-shape base checkpoint: the cursor this shape's view must be at for the part's diff to splice on cleanly. */
     bases: Map<string, number>;
+
+    /** Per-shape signature over the checkpoint this poke ends at (see {@link ShapeSubscriptionState.serverCheckpointSig}). */
+    checkpointSigs: Map<string, string>;
     epoch: string | undefined;
     lastMutationId: Map<string, number>;
     parts: Map<string, RowOp[]>;
@@ -109,6 +117,7 @@ export class PokeAssembler {
         this.buffers.set(pokeBufferKey(shardKey, message.pokeId), {
             baseCheckpoint: message.baseCheckpoint,
             bases: new Map(),
+            checkpointSigs: new Map(),
             epoch: message.epoch,
             lastMutationId: new Map(),
             parts: new Map(),
@@ -152,6 +161,10 @@ export class PokeAssembler {
 
         if (message.lastMutationId !== undefined) {
             buffer.lastMutationId.set(message.shapeId, message.lastMutationId);
+        }
+
+        if (typeof message.checkpointSig === "string") {
+            buffer.checkpointSigs.set(message.shapeId, message.checkpointSig);
         }
 
         const base = message.baseCheckpoint ?? buffer.baseCheckpoint;
@@ -211,6 +224,7 @@ export const commitPokeSlice = (state: ShapeSubscriptionState, buffer: PokeBuffe
     if (!reset && (epochForked || baseDiverged)) {
         state.rows.clear();
         state.serverCursor = undefined;
+        state.serverCheckpointSig = undefined;
         state.serverEpoch = undefined;
         // The re-seed is a new subscribe, not yet answered.
         state.answered = false;
@@ -227,6 +241,9 @@ export const commitPokeSlice = (state: ShapeSubscriptionState, buffer: PokeBuffe
 
     if (message.checkpoint !== undefined) {
         state.serverCursor = message.checkpoint;
+        // The signature belongs to this checkpoint alone: a poke that carries none leaves the shape with nothing to
+        // vouch for the new cursor, never the previous poke's signature.
+        state.serverCheckpointSig = buffer.checkpointSigs.get(state.id);
     }
 
     if (message.epoch !== undefined) {

@@ -450,6 +450,15 @@ interface CdcChangeKey {
 type ChangedKeys = Map<string, IndexKeyEntry[] | undefined>;
 ```
 
+### `CheckpointSubject` (interface)
+
+```ts
+interface CheckpointSubject {
+    identity?: Record<string, unknown>;
+    userId?: string;
+}
+```
+
 ### `Clock` (type)
 
 ```ts
@@ -2574,8 +2583,8 @@ interface RelayFrame {
 
 ```ts
 interface RelayHost {
-    buildShapeDiff: (resolved: ResolvedShape, fromCursor: number, toCursor: number) => ShapeRowOp[];
-    computeOpLogShapeSeed: (shape: ShapeSubscriptionQuery, resolved: ResolvedShape) => {
+    buildShapeDiff: (resolved: ResolvedShape, fromCursor: number, toCursor: number) => ShapeRowOp[] | undefined;
+    computeOpLogShapeSeed: (shape: ShapeSubscriptionQuery, resolved: ResolvedShape, subject: CheckpointSubject) => {
         baseCheckpoint: number | undefined;
         cursor: number;
         epoch: string | undefined;
@@ -2598,6 +2607,7 @@ interface RelayHost {
     relayRoomEvent: (event: RelayRoomEvent) => Promise<RelayRoomVerdict>;
     resolveShape: (name: string, args: Record<string, unknown>, identity?: SubscriptionIdentity) => ResolvedShape | undefined;
     rlsMetadata: () => RlsPoliciesResult;
+    shapeCheckpointKey: () => Uint8Array | undefined;
     shardBinding: () => string | undefined;
     shardJurisdiction: () => string | undefined;
     sql: () => SqlExec;
@@ -2630,7 +2640,7 @@ class RelayMember extends RelayLink {
     protected onWhisperFrame(): Promise<void>;
     protected onShapeSubscribe(): RelayShapeSeed;
     protected onShapeUnsubscribe(): void;
-    protected onShapePoke(poke: RelayShapePoke): RelayPokeDelivery;
+    protected onShapePoke(poke: RelayShapePoke): Promise<RelayPokeDelivery> | RelayPokeDelivery;
 }
 ```
 
@@ -2674,7 +2684,9 @@ interface RelayShapePoke {
     epoch?: string;
     fromCursor: number;
     name: string;
+    reseed?: boolean;
     rowsPatch: ShapeRowOp[];
+    scope?: string;
     targetConnectionId?: string;
     type: "relay_shape_poke";
 }
@@ -2706,6 +2718,7 @@ interface RelayShapeSubscribe {
     relayIndex?: number;
     sinceEpoch?: string;
     sinceSeq?: number;
+    sinceSig?: string;
     subId: string;
     type: "relay_shape_subscribe";
     userId?: string;
@@ -3327,6 +3340,15 @@ class ShapeDiffCache {
     get probesServed(): number;
     changedKeys(rangeKey: string, load: () => CdcChangeKey[]): ReadonlyArray<CdcChangeKey>;
     members(resolved: ResolvedShape, rangeKey: string, load: () => Map<string, Record<string, unknown>>): ReadonlyMap<string, Record<string, unknown>>;
+    held(resolved: ResolvedShape, rangeKey: string, load: () => ShapeKeysAtBase): ShapeKeysAtBase;
+}
+```
+
+### `ShapeDiffUnresolvableError` (class)
+
+```ts
+class ShapeDiffUnresolvableError extends Error {
+    constructor();
 }
 ```
 
@@ -3345,6 +3367,7 @@ interface ShapePokeCursorRow {
 ```ts
 interface ShapePokePart {
     baseCheckpoint?: number;
+    checkpointSig?: string;
     reset?: boolean;
     rowsPatch: ShapeRowOp[];
     shapeId: string;
@@ -3388,6 +3411,7 @@ interface ShapeSubscriptionQuery {
     name: string;
     sinceEpoch?: string;
     sinceSeq?: number;
+    sinceSig?: string;
 }
 ```
 
@@ -3690,8 +3714,8 @@ interface SubscriptionEnvelope {
         name: string;
     };
     sinceCheckpoint?: number;
+    sinceCheckpointSig?: string;
     sinceChunk?: number;
-    sinceClaims?: string;
     sinceEpoch?: string;
     token?: string;
     topic?: string;
@@ -3705,6 +3729,7 @@ interface SubscriptionEnvelope {
 interface SubscriptionIdentity {
     identity?: Record<string, unknown>;
     ip?: string;
+    onCallerRead?: () => void;
     serviceCaller?: {
         readonly app: string;
         readonly depth: number;
@@ -4825,6 +4850,12 @@ const depKey: (table: string, idOrScan: string) => string;
 
 ```ts
 const deriveRelationEdges: (schema: SchemaLike) => RelationEdge[];
+```
+
+### `deriveShapeCheckpointKey` (const)
+
+```ts
+const deriveShapeCheckpointKey: (secret: string) => Uint8Array;
 ```
 
 ### `describeIndexFields` (const)
@@ -6239,6 +6270,12 @@ const serveReplicaFrame: (host: ReplicaOwnerHost, frame: unknown) => Promise<Rep
 }>;
 ```
 
+### `shapeCheckpointScope` (const)
+
+```ts
+const shapeCheckpointScope: (name: string, args: Record<string, unknown> | undefined, resolved: ResolvedShape) => string | undefined;
+```
+
 ### `shapeRoutingKey` (const)
 
 ```ts
@@ -6249,6 +6286,12 @@ const shapeRoutingKey: (name: string, args?: Record<string, unknown>) => string;
 
 ```ts
 const siblingSecretOf: (env: unknown) => string | undefined;
+```
+
+### `signCheckpointFor` (const)
+
+```ts
+const signCheckpointFor: (key: Uint8Array | undefined, subject: CheckpointSubject, scope: string | undefined, cursor: number, epoch: string | undefined) => string | undefined;
 ```
 
 ### `signSiblingBody` (const)
@@ -6492,6 +6535,12 @@ const verifyAdminTokenDigest: (sql: SqlExec, name: string, digest: string, now: 
     expiresAt?: number;
     scopes: AdminTokenScope[];
 };
+```
+
+### `verifyCheckpointFor` (const)
+
+```ts
+const verifyCheckpointFor: (key: Uint8Array | undefined, supplied: unknown, subject: CheckpointSubject, scope: string | undefined, cursor: number | undefined, epoch: string | undefined) => boolean;
 ```
 
 ### `verifySiblingBody` (const)
@@ -7048,7 +7097,7 @@ abstract class RelayLink {
     protected abstract refusesAsIdle(): boolean;
     protected abstract onShapeSubscribe(message: RelayShapeSubscribe): RelayShapeSeed;
     protected abstract onShapeUnsubscribe(message: RelayShapeUnsubscribe): void;
-    protected abstract onShapePoke(poke: RelayShapePoke): RelayPokeDelivery;
+    protected abstract onShapePoke(poke: RelayShapePoke): Promise<RelayPokeDelivery> | RelayPokeDelivery;
 }
 ```
 
@@ -7223,6 +7272,15 @@ interface SchemaVersionRow {
 type SerializeValue = (value: unknown, field: string) => unknown;
 ```
 
+### `ShapeKeysAtBase` (interface)
+
+```ts
+interface ShapeKeysAtBase {
+    ambiguous: Set<string>;
+    held: Set<string>;
+}
+```
+
 ### `ShardReplica` (class)
 
 ```ts
@@ -7361,6 +7419,7 @@ interface WhereFragments<T> {
     connect: (left: T, right: T, connector: "AND" | "OR") => T;
     constant: (value: boolean) => T;
     contains: (reference: T, term: T) => T;
+    group: (inner: T) => T;
     inList: (reference: T, items: ReadonlyArray<unknown>, negated: boolean, budget: number) => T;
     negate: (inner: T) => T;
     nullCheck: (reference: T, negated: boolean) => T;

@@ -204,6 +204,8 @@ interface RelayShapeSubscribe {
     relayIndex?: number;
     sinceEpoch?: string;
     sinceSeq?: number;
+    /** The signature the client echoed with `sinceSeq`; the owner verifies it, the relay does not hold the key in every deployment. */
+    sinceSig?: string;
     subId: string;
     type: "relay_shape_subscribe";
     userId?: string;
@@ -270,7 +272,16 @@ interface RelayShapePoke {
     epoch?: string;
     fromCursor: number;
     name: string;
+
+    /**
+     * Set when the owner could not name the changed keys safely (the log cannot say which the subscribers held):
+     * `rowsPatch` is empty and the relay re-seeds each receiving socket from the owner under its own identity.
+     */
+    reseed?: boolean;
     rowsPatch: ShapeRowOp[];
+
+    /** The shape's checkpoint scope (see `shapeCheckpointScope`): the relay signs each recipient's checkpoint with it. Absent when the shape has none. */
+    scope?: string;
 
     /**
      * When set, this is a PER-SOCKET proxy poke for a non-uniform (identity-scoped)

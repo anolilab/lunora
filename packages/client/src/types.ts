@@ -987,8 +987,12 @@ export interface ClientShapeSubscribeMessage {
      */
     sinceCheckpoint?: number;
 
-    /** The claims fingerprint {@link ClientShapeSubscribeMessage.sinceCheckpoint} was read under; absent resumes cold. */
-    sinceClaims?: string;
+    /**
+     * The {@link ServerPokePartMessage.checkpointSig} the shard sent with the checkpoint, echoed unchanged. The shard
+     * resumes only from a checkpoint whose signature verifies for this socket's claims and this shape; without one it
+     * sends the full membership.
+     */
+    sinceCheckpointSig?: string;
 
     /**
      * The CDC epoch {@link ClientShapeSubscribeMessage.sinceCheckpoint} belongs
@@ -1333,6 +1337,13 @@ export interface ServerPokePartMessage {
      * gap check is then disarmed for this part, never guessed at.
      */
     baseCheckpoint?: number;
+
+    /**
+     * The shard's signature over the checkpoint this part's poke ends at, bound to the claims of the socket it went to
+     * and to this shape. Opaque: store it beside the checkpoint and send it back as
+     * {@link ClientShapeSubscribeMessage.sinceCheckpointSig}. Absent when the sender holds no signing key.
+     */
+    checkpointSig?: string;
     /** Per-client custom-mutator watermark carried with this slice (see {@link ServerSettledMessage.lastMutationId}). */
     lastMutationId?: number;
     pokeId: string;

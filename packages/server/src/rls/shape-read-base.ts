@@ -77,6 +77,15 @@ interface ShapeReadWhereRequest {
     readonly rlsRequired: boolean;
     /** The shape's own predicate (`where(ctx, args)`). */
     readonly shapeWhere: WhereInput;
+
+    /**
+     * The table's `.softDelete()` marker field, when it has one. A shape reads the
+     * table raw (no query runs), so without it a tombstone would seed new subscribers
+     * and a soft delete would poke an `update` carrying the deleted row, instead of
+     * the `delete` the live-row set implies.
+     */
+    // eslint-disable-next-line sonarjs/no-redundant-optional -- the generated caller passes `undefined` for a table with no marker, which `exactOptionalPropertyTypes` rejects without it
+    readonly softDeleteField?: string | undefined;
     /** Logical table the shape replicates. */
     readonly table: string;
     /** `true` when the table is `.public()` (exempt from `.rls("required")` denial). */
@@ -376,8 +385,12 @@ const assertShapesDeclareReadPolicies = (
  * and the FALSE sentinel (replicate nothing) when a `.rls("required")` schema
  * exposes a protected, policy-less table.
  */
-const composeShapeReadWhere = (registry: RlsReadRegistry, request: ShapeReadWhereRequest): WhereInput =>
-    andMerge(resolveReadBaseWhere(registry, request), request.shapeWhere);
+const composeShapeReadWhere = (registry: RlsReadRegistry, request: ShapeReadWhereRequest): WhereInput => {
+    const composed = andMerge(resolveReadBaseWhere(registry, request), request.shapeWhere);
+
+    // Same scope a list read ANDs in (`softDeleteScope`): only live rows are members.
+    return request.softDeleteField === undefined ? composed : andMerge(composed, { [request.softDeleteField]: { isNull: true } });
+};
 
 export type { RlsReadRegistry, ShapeGuardDeclaration, ShapeReadWhereRequest };
 export { assertShapesDeclareReadPolicies, buildRlsReadRegistry, composeShapeReadWhere };

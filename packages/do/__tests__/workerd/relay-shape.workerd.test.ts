@@ -188,7 +188,7 @@ describe("relay shape seed (workerd e2e)", () => {
         expect(keysOf(a)).toContain("m3");
     });
 
-    /** A relay socket that has seeded `c1` and learned the checkpoint, epoch and claims fingerprint a later resume is made under. */
+    /** A relay socket that has seeded `c1` and learned the checkpoint, epoch and signature a later resume is made under. */
     const seededRelaySocket = async (room: string) => {
         const owner = env.SYNC.get(env.SYNC.idFromName(room));
         const relay = env.SYNC.get(env.SYNC.idFromName(`${room}::relay::0`));
@@ -197,22 +197,22 @@ describe("relay shape seed (workerd e2e)", () => {
 
         // First socket seeds the full membership and learns the checkpoint + epoch
         // the owner computed it at (carried on the seed's pokeEnd frame), and the
-        // fingerprint of its claims (carried on the identity frame).
+        // owner's signature over that checkpoint (carried on the seed's pokePart).
         const first = await openRelaySocket(relay, `${room}-relay-0`);
 
         first.ws.send(JSON.stringify({ type: "connect" }));
         first.ws.send(JSON.stringify({ id: "s1", shape: { args: { channelId: "c1" }, name: "messagesByChannel" }, type: "shape_subscribe" }));
         await waitFor(() => frameTypes(first).includes("ack") && frameTypes(first).includes("identity"));
 
-        const frames = first.received.map((raw) => JSON.parse(raw) as { checkpoint?: number; claims?: string; epoch?: string; type: string });
+        const frames = first.received.map((raw) => JSON.parse(raw) as { checkpoint?: number; checkpointSig?: string; epoch?: string; type: string });
         const pokeEnd = frames.find((frame) => frame.type === "pokeEnd");
-        const claims = frames.find((frame) => frame.type === "identity")?.claims;
+        const checkpointSig = frames.find((frame) => frame.type === "pokePart")?.checkpointSig;
 
-        return { claims, first, pokeEnd, relay, room };
+        return { checkpointSig, first, pokeEnd, relay, room };
     };
 
-    /** A second socket reconnects at the first one's checkpoint with no writes in between, presenting `sinceClaims`. */
-    const resumeOnSecondSocket = async (seeded: Awaited<ReturnType<typeof seededRelaySocket>>, sinceClaims: string | undefined) => {
+    /** A second socket reconnects at the first one's checkpoint with no writes in between, presenting `sinceCheckpointSig`. */
+    const resumeOnSecondSocket = async (seeded: Awaited<ReturnType<typeof seededRelaySocket>>, sinceCheckpointSig: string | undefined) => {
         const second = await openRelaySocket(seeded.relay, `${seeded.room}-relay-0`);
 
         second.ws.send(
@@ -220,7 +220,7 @@ describe("relay shape seed (workerd e2e)", () => {
                 id: "s1",
                 shape: { args: { channelId: "c1" }, name: "messagesByChannel" },
                 sinceCheckpoint: seeded.pokeEnd?.checkpoint,
-                ...(sinceClaims === undefined ? {} : { sinceClaims }),
+                ...(sinceCheckpointSig === undefined ? {} : { sinceCheckpointSig }),
                 sinceEpoch: seeded.pokeEnd?.epoch,
                 type: "shape_subscribe",
             }),
@@ -238,11 +238,11 @@ describe("relay shape seed (workerd e2e)", () => {
         const seeded = await seededRelaySocket("resume-room");
 
         expect(pokeOps(seeded.first)).toHaveLength(1);
-        expect(seeded.claims).toBeDefined();
+        expect(seeded.checkpointSig).toBeDefined();
 
         // The owner's resume fast-path returns an EMPTY catch-up diff (rowsPatch []),
-        // proving the relay round-trip carried sinceSeq/sinceEpoch under matching claims.
-        const { second, start } = await resumeOnSecondSocket(seeded, seeded.claims);
+        // proving the relay round-trip carried sinceSeq/sinceEpoch/sinceSig.
+        const { second, start } = await resumeOnSecondSocket(seeded, seeded.checkpointSig);
 
         // The resume seed carries the catch-up baseCheckpoint (a full re-seed would
         // have none) and an empty membership diff — no rows re-sent.
@@ -250,14 +250,51 @@ describe("relay shape seed (workerd e2e)", () => {
         expect(pokeOps(second)).toHaveLength(0);
     });
 
+    it("resumes from a checkpoint the relay signed on a live poke, through the owner's verification", async () => {
+        expect.assertions(3);
+
+        const seeded = await seededRelaySocket("resume-room-live");
+        const owner = env.SYNC.get(env.SYNC.idFromName(seeded.room));
+
+        // A write the relay multicasts to its socket: the relay, not the owner, frames and signs this poke.
+        await sendRpc(owner, "messages:send", { _id: "m2", channelId: "c1", text: "t2" });
+        await waitFor(() => keysOf(seeded.first).includes("m2"));
+
+        const frames = seeded.first.received.map((raw) => JSON.parse(raw) as { checkpoint?: number; checkpointSig?: string; epoch?: string; type: string });
+        const end = frames.findLast((frame) => frame.type === "pokeEnd");
+        const part = frames.findLast((frame) => frame.type === "pokePart");
+
+        expect(part?.checkpointSig).toBeDefined();
+
+        // The reconnect presents the live poke's checkpoint and signature; the owner verifies what the relay signed.
+        const second = await openRelaySocket(seeded.relay, `${seeded.room}-relay-0`);
+
+        second.ws.send(
+            JSON.stringify({
+                id: "s1",
+                shape: { args: { channelId: "c1" }, name: "messagesByChannel" },
+                sinceCheckpoint: end?.checkpoint,
+                sinceCheckpointSig: part?.checkpointSig,
+                sinceEpoch: end?.epoch,
+                type: "shape_subscribe",
+            }),
+        );
+        await waitFor(() => frameTypes(second).includes("ack"));
+
+        const start = second.received.map((raw) => JSON.parse(raw) as { baseCheckpoint?: number; type: string }).find((frame) => frame.type === "pokeStart");
+
+        expect(start?.baseCheckpoint).toBe(end?.checkpoint);
+        expect(pokeOps(second)).toHaveLength(0);
+    });
+
     it.each([
-        ["a fingerprint from other claims", "AAAAAAAAAAAAAAAAAAAAAA"],
-        ["no fingerprint", undefined],
-    ])("seeds a relay shape in full when the resume presents %s", async (_name, sinceClaims) => {
+        ["a forged signature", "AAAAAAAAAAAAAAAAAAAAAA"],
+        ["no signature", undefined],
+    ])("seeds a relay shape in full when the resume presents %s", async (_name, sinceCheckpointSig) => {
         expect.assertions(2);
 
-        const seeded = await seededRelaySocket(sinceClaims === undefined ? "resume-room-missing" : "resume-room-wrong");
-        const { second, start } = await resumeOnSecondSocket(seeded, sinceClaims);
+        const seeded = await seededRelaySocket(sinceCheckpointSig === undefined ? "resume-room-missing" : "resume-room-wrong");
+        const { second, start } = await resumeOnSecondSocket(seeded, sinceCheckpointSig);
 
         // A full re-seed: no catch-up base, and the whole membership is sent again.
         expect(start?.baseCheckpoint).toBeUndefined();

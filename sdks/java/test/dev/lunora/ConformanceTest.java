@@ -1250,7 +1250,7 @@ public final class ConformanceTest {
         check(
                 canonical(
                                 Client.buildShapeSubscribeFrame(
-                                        "shape_1", "roomMessages", args, null, null))
+                                        "shape_1", "roomMessages", args, null, null, null))
                         .equals(canonical(shape.get("shape-subscribe-cold"))),
                 "shape-subscribe-cold");
     }

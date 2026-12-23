@@ -276,7 +276,7 @@ const scanKeyset = (
 
     for (;;) {
         const range = compileWhereSql(paginateWhere(stage, orderKeys, seek, scan.endCursor), doWhereTextStrategy, textFragments);
-        const statement = selectPageSql(tableName, scope && range ? joinText(range, " AND ", scope) : (scope ?? range), order, limit);
+        const statement = selectPageSql(tableName, scope && range ? joinText("(", range, ") AND (", scope, ")") : (scope ?? range), order, limit);
         const rows = runSql(sql, statement.text, ...statement.params).toArray();
         let last: Record<string, unknown> = {};
 

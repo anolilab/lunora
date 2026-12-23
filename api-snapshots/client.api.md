@@ -213,7 +213,7 @@ interface ClientShapeSubscribeMessage {
         name: string;
     };
     sinceCheckpoint?: number;
-    sinceClaims?: string;
+    sinceCheckpointSig?: string;
     sinceEpoch?: string;
     type: "shape_subscribe";
 }
@@ -1395,6 +1395,7 @@ interface ServerPokeEndMessage {
 ```ts
 interface ServerPokePartMessage {
     baseCheckpoint?: number;
+    checkpointSig?: string;
     lastMutationId?: number;
     pokeId: string;
     reset?: boolean;

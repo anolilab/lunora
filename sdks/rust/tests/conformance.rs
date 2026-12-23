@@ -948,7 +948,7 @@ fn subscription_stream_yields_frame_values_in_order() {
 fn shape_subscribe_frame() {
     let document = fixture("ws-frames.json");
     let args = WireValue::Object(vec![("room".into(), WireValue::String("general".into()))]);
-    let frame = build_shape_subscribe_frame("shape_1", "roomMessages", Some(&args), None, None).expect("build");
+    let frame = build_shape_subscribe_frame("shape_1", "roomMessages", Some(&args), None, None, None).expect("build");
 
     assert_eq!(canonical(&frame), canonical(&document["shape"]["shape-subscribe-cold"]));
 }

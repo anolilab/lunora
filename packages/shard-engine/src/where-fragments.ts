@@ -64,6 +64,12 @@ interface WhereFragments<T> {
     /** The dialect-default substring test, used when a strategy supplies no `containsExpr`. */
     contains: (reference: T, term: T) => T;
 
+    /**
+     * `(<inner>)` — closes a compiled predicate whose top node is an `AND` / `OR`, so a caller that splices it
+     * next to another clause (`x AND <where>`) cannot have `AND`'s higher precedence regroup it.
+     */
+    group: (inner: T) => T;
+
     /** The dialect-default `IN` / `NOT IN`, used when a strategy supplies no `inList`. */
     inList: (reference: T, items: ReadonlyArray<unknown>, negated: boolean, budget: number) => T;
 
@@ -83,6 +89,7 @@ const drizzleFragments: WhereFragments<SQL> = {
     constant: (value) => (value ? sql`1 = 1` : sql`0 = 1`),
     connect: (left, right, connector) => sql`(${left}) ${sql.raw(connector)} (${right})`,
     contains: (reference, term) => sql`instr(lower(${reference}), lower(${term})) > 0`,
+    group: (inner) => sql`(${inner})`,
     inList: (reference, items, negated, budget) => sqliteInList(reference, items, negated, budget),
     negate: (inner) => sql`NOT (${inner})`,
     nullCheck: (reference, negated) => (negated ? sql`${reference} IS NOT NULL` : sql`${reference} IS NULL`),
@@ -133,6 +140,7 @@ const textFragments: WhereFragments<TextFragment> = {
     constant: (value) => rawText(value ? "1 = 1" : "0 = 1"),
     connect: (left, right, connector) => joinText("(", left, ") ".concat(connector, " ("), right, ")"),
     contains: (reference, term) => joinText("instr(lower(", reference, "), lower(", term, ")) > 0"),
+    group: (inner) => joinText("(", inner, ")"),
 
     inList: (reference, items, negated, budget) => {
         const keyword = negated ? " NOT IN " : " IN ";

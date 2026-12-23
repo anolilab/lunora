@@ -258,6 +258,58 @@ describe("lunoraClient subscribeShape", () => {
         expect(frames(resumed).find((frame) => frame.type === "shape_subscribe")).toMatchObject({ sinceCheckpoint: 5, sinceEpoch: "e1" });
     });
 
+    it("echoes the signature the shard sent with the checkpoint, and only that one", () => {
+        expect.assertions(4);
+
+        vi.useFakeTimers();
+
+        const client = makeClient();
+
+        client.subscribeShape({ args: { channelId: "c1" }, name: "messagesByChannel" }, () => undefined);
+
+        const first = latestSocket();
+
+        first.open();
+        const shapeId = frames(first).find((frame) => frame.type === "shape_subscribe")?.id as string;
+
+        first.receive({ epoch: "e1", pokeId: "p1", type: "pokeStart" });
+        first.receive({ checkpointSig: "sig-7", pokeId: "p1", rowsPatch: [], shapeId, type: "pokePart" });
+        first.receive({ checkpoint: 7, epoch: "e1", pokeId: "p1", type: "pokeEnd" });
+
+        first.triggerClose();
+        vi.runOnlyPendingTimers();
+
+        const second = latestSocket();
+
+        second.open();
+
+        expect(frames(second).find((frame) => frame.type === "shape_subscribe")).toMatchObject({
+            sinceCheckpoint: 7,
+            sinceCheckpointSig: "sig-7",
+            sinceEpoch: "e1",
+        });
+
+        // A later poke the shard did not sign (a relay with no key) leaves no signature to echo beside its checkpoint,
+        // and a resume carrying the previous poke's would be a pair the shard never signed.
+        second.receive({ epoch: "e1", pokeId: "p2", type: "pokeStart" });
+        second.receive({ pokeId: "p2", rowsPatch: [], shapeId, type: "pokePart" });
+        second.receive({ checkpoint: 9, epoch: "e1", pokeId: "p2", type: "pokeEnd" });
+
+        second.triggerClose();
+        vi.runOnlyPendingTimers();
+
+        const third = latestSocket();
+
+        third.open();
+
+        const resume = frames(third).find((frame) => frame.type === "shape_subscribe");
+
+        expect(resume).toMatchObject({ sinceCheckpoint: 9, sinceEpoch: "e1" });
+        expect(resume).not.toHaveProperty("sinceCheckpointSig");
+        // The claims fingerprint is no longer part of a shape resume: the signature already binds it.
+        expect(resume).not.toHaveProperty("sinceClaims");
+    });
+
     it("resumes from the last applied checkpoint on reconnect", () => {
         expect.assertions(2);
 

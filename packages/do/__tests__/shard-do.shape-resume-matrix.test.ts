@@ -1,10 +1,11 @@
 /**
  * Characterization matrix for the `seedOpLogShape` resume-vs-reseed decision.
  *
- * `canResume` in `seedOpLogShape` (packages/do/src/shard-do.ts) is a five-clause
+ * `canResume` in `computeOpLogShapeSeed` (packages/do/src/shard-do.ts) is a five-clause
  * conjunction — every clause must hold for the server to send a lightweight diff
  * instead of a full membership snapshot:
  *
+ * 0. the checkpoint's signature verifies for this subscriber and shape (else it is treated as no checkpoint at all)
  * 1. `cdcEnabled()` — the `__cdc_log` table exists (CDC was on when the shard was migrated)
  * 2. `shape.sinceSeq !== undefined` — the client supplied a checkpoint hint
  * 3. `shape.sinceEpoch === epoch` — both sides are on the same CDC timeline
@@ -24,11 +25,15 @@ import type { SocketAttachment, SqlExec } from "@lunora/shard-engine";
 import { createShardCtxDb as createShardContextDatabase, readCdcEpoch, runShardMigrations, trimCdcChanges } from "@lunora/shard-engine";
 import { describe, expect, it } from "vitest";
 
-import { claimsFingerprint } from "../../../shared/claims-fingerprint";
 import type { ShardDOState } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
 import messagesSchema from "./_helpers/messages-schema";
 import createSqliteExec from "./_helpers/node-sqlite";
+import { shapeTestEnv, signCheckpoint } from "./_helpers/shape-checkpoint";
+
+/** The signature a checkpoint on `messagesByChannel(c1)` carries when the shard signed it for `userId` (anonymous when absent). */
+const signMessages = (cursor: number, epoch: string, userId?: string): string | undefined =>
+    signCheckpoint({ args: { channelId: "c1" }, cursor, effectiveWhere: { channelId: "c1" }, epoch, name: "messagesByChannel", table: "messages", userId });
 
 // ---------------------------------------------------------------------------
 // Wire-frame helpers
@@ -163,8 +168,8 @@ interface MatrixRow {
      * CDC-disabled case where no `__cdc_log` table exists).
      */
     setup: (harness: HarnessLike) => Promise<void>;
-    /** `sinceClaims` placed in the envelope beside a checkpoint; defaults to the socket's own claims (the resume is under the claims it was read under). `null` omits it. */
-    sinceClaims?: null | string;
+    /** Whom the checkpoint's signature was minted for; defaults to the socket's own (anonymous) claims. `null` sends the checkpoint unsigned. */
+    signedFor?: null | string;
 
     /**
      * Derive the `sinceEpoch` string to embed in the subscribe envelope. Receives the
@@ -203,7 +208,7 @@ const matrix: MatrixRow[] = [
         expectedOpsLen: 1, // only m2 is in (sinceSeq=1, cursor=2]
     },
     {
-        label: "1b — claims fingerprint differs: a checkpoint read under other claims is not resumed → full reseed",
+        label: "1b — a checkpoint signed for another subscriber is not resumed → full reseed",
         cdcMigrate: true,
         setup: async (harness) => {
             const writer = makeWriter(harness.sql);
@@ -213,7 +218,7 @@ const matrix: MatrixRow[] = [
             await writer.insert("messages", { _id: "m2", authorId: "u1", channelId: "c1", text: "beta" }, { allowExplicitId: true });
         },
         sinceSeq: 1,
-        sinceClaims: claimsFingerprint("user-x", undefined),
+        signedFor: "user-x",
         sinceEpochFn: (sql) => readCdcEpoch(sql),
         expectResume: false,
         expectedOpsLen: 2, // the full membership, not the diff
@@ -234,7 +239,7 @@ const matrix: MatrixRow[] = [
         expectedOpsLen: 2,
     },
     {
-        label: "1c — no claims fingerprint (an older client) → full reseed",
+        label: "1c — an unsigned checkpoint (an older client) → full reseed",
         cdcMigrate: true,
         setup: async (harness) => {
             const writer = makeWriter(harness.sql);
@@ -244,7 +249,7 @@ const matrix: MatrixRow[] = [
             await writer.insert("messages", { _id: "m2", authorId: "u1", channelId: "c1", text: "beta" }, { allowExplicitId: true });
         },
         sinceSeq: 1,
-        sinceClaims: null,
+        signedFor: null,
         sinceEpochFn: (sql) => readCdcEpoch(sql),
         expectResume: false,
         expectedOpsLen: 2, // the full membership, not the diff
@@ -343,7 +348,7 @@ const matrix: MatrixRow[] = [
 // ---------------------------------------------------------------------------
 
 describe("seedOpLogShape resume-vs-reseed decision matrix", () => {
-    it.each(matrix)("$label", async ({ addressReader, cdcMigrate, expectedOpsLen, expectResume, setup, sinceClaims, sinceEpochFn, sinceSeq }) => {
+    it.each(matrix)("$label", async ({ addressReader, cdcMigrate, expectedOpsLen, expectResume, setup, signedFor, sinceEpochFn, sinceSeq }) => {
         expect.assertions(4);
 
         // Each case gets its own in-memory SQLite database so there is no state bleed.
@@ -366,7 +371,7 @@ describe("seedOpLogShape resume-vs-reseed decision matrix", () => {
                 },
                 storage: { sql: testHarness.sql as unknown as ShardDOState["storage"]["sql"] },
             };
-            const shard = new MatrixShapeShard(state, {});
+            const shard = new MatrixShapeShard(state, shapeTestEnv);
 
             if (addressReader) {
                 (shard as unknown as { ipKeyedFunctionPaths: Set<string> }).ipKeyedFunctionPaths.add("messagesByChannel");
@@ -387,7 +392,9 @@ describe("seedOpLogShape resume-vs-reseed decision matrix", () => {
                     shape: { args: { channelId: "c1" }, name: "messagesByChannel" },
                     type: "shape_subscribe",
                     ...(sinceSeq !== undefined && { sinceCheckpoint: sinceSeq }),
-                    ...(sinceSeq !== undefined && sinceClaims !== null && { sinceClaims: sinceClaims ?? claimsFingerprint(undefined, undefined) }),
+                    ...(sinceSeq !== undefined &&
+                        epoch !== undefined &&
+                        signedFor !== null && { sinceCheckpointSig: signMessages(sinceSeq, epoch, signedFor) }),
                     ...(epoch !== undefined && { sinceEpoch: epoch }),
                 }),
             );
@@ -435,7 +442,7 @@ describe("seedOpLogShape resume-vs-reseed decision matrix", () => {
                 },
                 storage: { sql: testHarness.sql as unknown as ShardDOState["storage"]["sql"] },
             };
-            const shard = new MatrixShapeShard(state, {});
+            const shard = new MatrixShapeShard(state, shapeTestEnv);
             const beforeFork = readCdcEpoch(testHarness.sql);
 
             const subscribe = async (socket: FakeSocket, sinceCheckpoint: number, sinceEpoch: string): Promise<void> => {
@@ -447,7 +454,7 @@ describe("seedOpLogShape resume-vs-reseed decision matrix", () => {
                         id: "shape-1",
                         shape: { args: { channelId: "c1" }, name: "messagesByChannel" },
                         sinceCheckpoint,
-                        sinceClaims: claimsFingerprint(undefined, undefined),
+                        sinceCheckpointSig: signMessages(sinceCheckpoint, sinceEpoch),
                         sinceEpoch,
                         type: "shape_subscribe",
                     }),
@@ -520,7 +527,7 @@ describe("shape_subscribe with CDC disabled", () => {
                 },
                 storage: { sql: testHarness.sql as unknown as ShardDOState["storage"]["sql"] },
             };
-            const shard = new MatrixShapeShard(state, {});
+            const shard = new MatrixShapeShard(state, shapeTestEnv);
             const ws = createFakeSocket();
 
             sockets.push(ws);
