@@ -321,10 +321,6 @@ describe("createStorage", () => {
     it.each([
         ["../escape", /path component/u],
         ["a/../b", /path component/u],
-        ["a/./b", /path component/u],
-        ["./a", /path component/u],
-        ["a/.", /path component/u],
-        [".", /path component/u],
         ["/leading", /must not start with/u],
         ["nul\0byte", /NUL byte/u],
         ["", /non-empty/u],
@@ -340,7 +336,7 @@ describe("createStorage", () => {
         expect(bucket.puts).toHaveLength(0);
     });
 
-    it.each([".env", ".well-known/x", "a/.hidden", "a.b", "a..b", "..."])("upload() accepts %s, whose dots are not a whole path component", async (key) => {
+    it.each([".env", ".well-known/x", "a/.hidden", "a.b", "a..b", "...", "a/./b"])("upload() stores %s under its literal key", async (key) => {
         expect.assertions(1);
 
         const storage = createStorage({ bucket: fakeBucket(), bucketName: "default" });
@@ -727,17 +723,17 @@ describe("createStorage", () => {
         await expect(partial.getSignedUrl("x")).rejects.toThrow(SIGNING_SECRET_RE);
     });
 
-    it("getSignedUrl() and getUrl() refuse a key with a `.` component, which no URL can carry intact", async () => {
+    it.each(["a/./b.png", "./a", "a/.", "."])("getSignedUrl() and getUrl() refuse %s, which no URL can carry intact", async (key) => {
         expect.assertions(2);
 
         const storage = createStorage({ bucket: fakeBucket(), bucketName: "default", publicBaseUrl: "https://cdn.test", signingSecret: "shh" });
 
         // The URL parser collapses `/./`, so the key a route rebuilds is `a/b.png`, not the signed one.
-        await expect(storage.getSignedUrl("a/./b.png")).rejects.toThrow(/path component/u);
-        expect(() => storage.getUrl("a/./b.png")).toThrow(/path component/u);
+        await expect(storage.getSignedUrl(key)).rejects.toThrow(/path component/u);
+        expect(() => storage.getUrl(key)).toThrow(/path component/u);
     });
 
-    it("still reads and deletes an object stored under a `.` component before uploads refused one", async () => {
+    it("reads and deletes an object stored under a `.` component", async () => {
         expect.assertions(3);
 
         const bucket = fakeBucket();
@@ -1150,12 +1146,11 @@ describe("createStorage", () => {
         });
 
         it("validates the key before starting an upload", async () => {
-            expect.assertions(2);
+            expect.assertions(1);
 
             const storage = createStorage({ bucket: multipartBucket(), bucketName: "default" });
 
             await expect(storage.createMultipartUpload("../escape")).rejects.toThrow(/\.\.|path component/u);
-            await expect(storage.createMultipartUpload("a/./b.bin")).rejects.toThrow(/path component/u);
         });
     });
 });
