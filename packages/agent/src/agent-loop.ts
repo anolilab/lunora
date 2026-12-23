@@ -630,6 +630,11 @@ const runSecretRequestCall = async (turnContext: TurnContext, call: AgentToolCal
     });
 };
 
+// Own-property only: a provider-executed dynamic call skips the AI SDK's own
+// name check, and `tools["constructor"]` is `Object`, which would reach
+// `execute` and throw a TypeError the durable step retries until the run fails.
+const declaredTool = (tools: Record<string, AnyAgentTool>, name: string): AnyAgentTool | undefined => (Object.hasOwn(tools, name) ? tools[name] : undefined);
+
 const runToolCall = async (turnContext: TurnContext, call: AgentToolCall, turn: number, callKey: string): Promise<void> => {
     const {
         agent,
@@ -651,7 +656,7 @@ const runToolCall = async (turnContext: TurnContext, call: AgentToolCall, turn: 
         tools,
     } = turnContext;
     const stepName = `tool:${call.name}:${callKey}`;
-    const tool: AnyAgentTool | undefined = tools[call.name];
+    const tool = declaredTool(tools, call.name);
     const messageKey = `${instanceId}:tool:${callKey}`;
 
     // The model can only call declared tools (the schema constrains it), but a

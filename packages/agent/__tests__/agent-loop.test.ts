@@ -1010,6 +1010,55 @@ describe(runAgentLoop, () => {
         expect(toolMessage?.content).toContain('unknown tool "notARealTool"');
     });
 
+    it.each(["constructor", "toString", "__proto__"])("records a call to the inherited name %s as an unknown tool", async (name) => {
+        const agent = defineAgent({ model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast" });
+        const runtime = memoryRuntime();
+        const generate = scriptedGenerate([toolTurn("c1", name, {}), finalTurn("sorry, no such tool")]);
+
+        const result = await runAgentLoop(loopDefaults(agent, { generate, run: runtime.run }));
+
+        expect(result.stopped).toBe("final");
+
+        const toolMessage = [...runtime.messages.values()].find((message) => message.role === "tool");
+
+        expect(toolMessage?.content).toBe(`Error: unknown tool "${name}"`);
+    });
+
+    it("records a provider-executed dynamic call named constructor as an unknown tool", async () => {
+        const usage = {
+            inputTokens: { cacheRead: undefined, cacheWrite: undefined, noCache: undefined, total: 1 },
+            outputTokens: { reasoning: undefined, text: undefined, total: 1 },
+        };
+        let turn = 0;
+        const agent = defineAgent({
+            model: new MockLanguageModelV4({
+                doGenerate: async () => {
+                    turn += 1;
+
+                    return turn === 1
+                        ? {
+                              content: [
+                                  { dynamic: true, input: "{}", providerExecuted: true, toolCallId: "c1", toolName: "constructor", type: "tool-call" as const },
+                              ],
+                              finishReason: { raw: "tool_calls", unified: "tool-calls" as const },
+                              usage,
+                              warnings: [],
+                          }
+                        : { content: [{ text: "done", type: "text" as const }], finishReason: { raw: "stop", unified: "stop" as const }, usage, warnings: [] };
+                },
+            }),
+        });
+        const runtime = memoryRuntime();
+
+        const result = await runAgentLoop(loopDefaults(agent, { generate: createAgentGenerate(agent, {}), run: runtime.run }));
+
+        expect(result.stopped).toBe("final");
+
+        const toolMessage = [...runtime.messages.values()].find((message) => message.role === "tool");
+
+        expect(toolMessage?.content).toBe('Error: unknown tool "constructor"');
+    });
+
     it("marks the thread errored and rethrows when a turn fails terminally", async () => {
         const agent = defineAgent({ model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast" });
         const runtime = memoryRuntime();
