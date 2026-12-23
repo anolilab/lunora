@@ -151,7 +151,8 @@ interface CapabilityBase {
 
     /**
      * Peers of `requiredPackage` that the bundled `_generated/` import reaches,
-     * demanded alongside it with the reason the diagnostic prints. Without one the
+     * demanded alongside it. `reason` completes "bundles `<requiredPackage>`, which …",
+     * so a declared agent, which reaches the same peers, prints it too. Without one the
      * Worker bundler fails to resolve it inside `node_modules`, with no hint of
      * what to install.
      */
@@ -220,11 +221,11 @@ const CAPABILITY_ROWS = [
         requiredPeers: [
             {
                 name: "agents",
-                reason: "`ctx.ai` usage bundles `@lunora/ai`'s Workers AI provider, which loads `agents/models/ai-sdk`, an optional peer of @lunora/ai and @lunora/agent; without it the Worker build cannot resolve that import. Install it (`pnpm add agents`, or your package manager's equivalent)",
+                reason: "loads `agents/models/ai-sdk`, an optional peer of @lunora/ai and @lunora/agent; without it the Worker build cannot resolve that import. Install it (`pnpm add agents`, or your package manager's equivalent)",
             },
             {
                 name: "ai",
-                reason: "`ctx.ai` usage bundles `@lunora/ai`, which runs on the app's own copy of the AI SDK, a peer of @lunora/ai and @lunora/agent. Install it (`pnpm add ai`, or your package manager's equivalent)",
+                reason: "runs on the app's own copy of the AI SDK, a peer of @lunora/ai and @lunora/agent. Install it (`pnpm add ai`, or your package manager's equivalent)",
             },
         ],
         serverCtxField: `\n    readonly ai: import("@lunora/ai").LunoraAi;`,

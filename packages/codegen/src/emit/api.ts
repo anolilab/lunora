@@ -1,8 +1,6 @@
-// The dependency-free /naming subpath, not /component: building the component
-// pulls `@lunora/server` and its engine into every codegen process just to list names.
-import { AGENT_RUNTIME_FUNCTIONS } from "@lunora/agent/naming";
 import { LunoraError } from "@lunora/errors";
 
+import { AGENT_RUNTIME_FUNCTIONS } from "../../../../shared/agent-naming";
 import type { AgentIR, FunctionIR, HttpRouteIR, MutatorIR, ShapeIR, WorkflowIR } from "../ir";
 import { sanitizeNamespace } from "../paths";
 import { rebaseRelativeQualifiers, referencedDataModelImports, referenceReturnType, relocateBaseQualifiers } from "./qualifiers";

@@ -4224,9 +4224,6 @@ importers:
       '@lunora/advisor':
         specifier: workspace:*
         version: link:../advisor
-      '@lunora/agent':
-        specifier: workspace:*
-        version: link:../agent
       '@lunora/auth':
         specifier: workspace:*
         version: link:../auth
@@ -4270,6 +4267,9 @@ importers:
       '@codspeed/vitest-plugin':
         specifier: catalog:test
         version: 6.1.1(debug@4.4.3(supports-color@10.2.2))(supports-color@10.2.2)(tinybench@6.2.5)(vite@8.4.5(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vitest@5.1.2)
+      '@lunora/agent':
+        specifier: workspace:*
+        version: link:../agent
       '@lunora/bindings':
         specifier: workspace:*
         version: link:../bindings

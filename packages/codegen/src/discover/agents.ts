@@ -1,13 +1,11 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
-// The /naming subpath keeps codegen from loading the agent runtime (and the
-// AI SDK behind it) just to derive deploy names.
-import { agentClassName, agentDefaultName, voiceBindingName, voiceClassName } from "@lunora/agent/naming";
 import { LunoraError } from "@lunora/errors";
 import type { CallExpression, Expression, Identifier, Project, SourceFile } from "ts-morph";
 import { Node, SyntaxKind } from "ts-morph";
 
+import { agentClassName, agentDefaultName, voiceBindingName, voiceClassName } from "../../../../shared/agent-naming";
 import { diagnosticAt } from "../diagnostics";
 import type { AgentIR } from "../ir";
 import { findObjectProperty, stringPropertyFor, unwrapToCallExpression } from "./ast";

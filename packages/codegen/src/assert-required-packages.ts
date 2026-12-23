@@ -5,14 +5,6 @@ import type { FeatureUsage } from "./discover/feature-usage";
 import { isD1GlobalTable, isHyperdriveGlobalTable } from "./global-backend";
 import type { SchemaIR } from "./ir";
 
-/** The `ai` capability row's `agents` peer reason, from "loads" on, for a declared agent that reaches the same provider. */
-const AGENTS_PEER_REASON =
-    "loads `agents/models/ai-sdk`, an optional peer of @lunora/ai and @lunora/agent; without it the Worker build cannot resolve that import. Install it (`pnpm add agents`, or your package manager's equivalent)";
-
-/** Why a declared agent needs its own copy of an AI SDK package. */
-const sdkPeerReason = (name: string): string =>
-    `runs on the app's own copy of the AI SDK, a peer of @lunora/ai and @lunora/agent. Install it (\`pnpm add ${name}\`, or your package manager's equivalent)`;
-
 /** One package the emitted `_generated/` will import, and the schema feature that pulls it in. */
 interface RequiredPackage {
     /** The npm package name as the generated import spells it. */
@@ -158,18 +150,26 @@ const requiredPackagesFor = (schema: SchemaIR, signals: RequiredPackageSignals =
                     name: capability.requiredPackage,
                     reason: `\`ctx.${capability.contextProperty ?? capability.key}\` usage makes \`_generated/\` import \`${capability.moduleSpecifier}\``,
                 },
-                ...(capability.requiredPeers ?? []),
+                ...(capability.requiredPeers ?? []).map(({ name, reason }) => {
+                    return {
+                        name,
+                        reason: `\`ctx.${capability.contextProperty ?? capability.key}\` usage bundles \`${capability.moduleSpecifier}\`, which ${reason}`,
+                    };
+                }),
             );
         }
     }
 
     if (agents) {
+        const modelPeers = CAPABILITIES.find((capability) => capability.key === "ai")?.requiredPeers ?? [];
+
         required.push(
-            { name: "agents", reason: `a declared agent bundles \`@lunora/agent\`'s model runtime, which ${AGENTS_PEER_REASON}` },
-            { name: "ai", reason: `a declared agent bundles \`@lunora/agent\`'s model runtime, which ${sdkPeerReason("ai")}` },
+            ...modelPeers.map(({ name, reason }) => {
+                return { name, reason: `a declared agent bundles \`@lunora/agent\`, which ${reason}` };
+            }),
             {
                 name: "@ai-sdk/provider-utils",
-                reason: `a declared agent bundles \`@lunora/agent\`'s code tool, which ${sdkPeerReason("@ai-sdk/provider-utils")}`,
+                reason: "a declared agent bundles `@lunora/agent`, which checks code-tool inputs with the app's own copy of it, a peer of @lunora/ai and @lunora/agent. Install it (`pnpm add @ai-sdk/provider-utils`, or your package manager's equivalent)",
             },
         );
     }

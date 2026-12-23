@@ -20,6 +20,9 @@ const SCHEMA_MODULES = [
     "../src/web-search-tool",
 ];
 
+/** A static import or an inline `import("…").Type`; the lazy `await import("…")` in `code-tool` is neither. */
+const TYPE_SOURCE = /from "@ai-sdk\/provider-utils"|import\("@ai-sdk\/provider-utils"\)\./u;
+
 describe(jsonSchema, () => {
     afterEach(() => {
         vi.doUnmock("@ai-sdk/provider-utils");
@@ -79,6 +82,6 @@ describe(jsonSchema, () => {
         const sources = readdirSync(sourceDirectory, { encoding: "utf8", recursive: true }).filter((file) => file.endsWith(".ts"));
 
         expect(sources).toContain("json-schema.ts");
-        expect(sources.filter((file) => readFileSync(join(sourceDirectory, file), "utf8").includes('from "@ai-sdk/provider-utils"'))).toStrictEqual([]);
+        expect(sources.filter((file) => TYPE_SOURCE.test(readFileSync(join(sourceDirectory, file), "utf8")))).toStrictEqual([]);
     });
 });

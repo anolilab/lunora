@@ -53,6 +53,12 @@
  * Nothing else here can see it: the workspace resolves a single version, so the
  * second copy exists only in an app's install.
  *
+ * A third rule keeps that peer requirement away from apps that do not use the
+ * AI SDK. A published package that installs one requiring a {@link PEER_ONLY}
+ * package hands the requirement to its own consumers, so it has to state the peer
+ * itself. `@lunora/codegen` and `@lunora/seed` reach every app through the CLI and
+ * must do neither.
+ *
  * Run: node scripts/check-peer-catalog-refs.js
  */
 
@@ -118,6 +124,7 @@ const PEER_ONLY = ["ai", "@ai-sdk/provider-utils"];
 
 const offenders = [];
 const hardDependencies = [];
+const published = new Map();
 const manifests = manifestPaths();
 
 for (const manifest of manifests) {
@@ -137,9 +144,26 @@ for (const manifest of manifests) {
 
     // A private workspace is an app: it installs these packages like any other app does.
     if (pkg.private !== true) {
+        published.set(pkg.name, { pkg, relative: manifest.slice(rootDir.length + 1) });
+
         for (const name of PEER_ONLY) {
             if (pkg.dependencies?.[name] !== undefined || pkg.optionalDependencies?.[name] !== undefined) {
                 hardDependencies.push({ name, relative: manifest.slice(rootDir.length + 1) });
+            }
+        }
+    }
+}
+
+const requiredPeers = (pkg) => Object.keys(pkg.peerDependencies ?? {}).filter((name) => pkg.peerDependenciesMeta?.[name]?.optional !== true);
+const passedOn = [];
+
+for (const { pkg, relative } of published.values()) {
+    for (const via of [...Object.keys(pkg.dependencies ?? {}), ...requiredPeers(pkg)]) {
+        const dependency = published.get(via);
+
+        for (const name of dependency === undefined ? [] : requiredPeers(dependency.pkg)) {
+            if (PEER_ONLY.includes(name) && pkg.peerDependencies?.[name] === undefined) {
+                passedOn.push({ name, relative, via });
             }
         }
     }
@@ -180,7 +204,21 @@ if (hardDependencies.length > 0) {
     console.error("   Move it to `peerDependencies` with a literal range, and keep `catalog:` in `devDependencies`.");
 }
 
-if (offenders.length > 0 || hardDependencies.length > 0) {
+if (passedOn.length > 0) {
+    console.error(`❌ ${passedOn.length} peer-only requirement${passedOn.length === 1 ? "" : "s"} passed on without being declared:`);
+    console.error("");
+
+    for (const { name, relative, via } of passedOn) {
+        console.error(`   ${relative}`);
+        console.error(`     "${via}" requires "${name}"`);
+    }
+
+    console.error("");
+    console.error("   Every app that installs this package now has to install the peer too. Drop the dependency");
+    console.error("   (or make it an optional peer), or declare the peer here if the package really needs it.");
+}
+
+if (offenders.length > 0 || hardDependencies.length > 0 || passedOn.length > 0) {
     process.exit(1);
 }
 
