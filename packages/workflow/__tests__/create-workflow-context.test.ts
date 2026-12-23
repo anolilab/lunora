@@ -84,6 +84,14 @@ describe("createWorkflowContext", () => {
         expect(stub.create).not.toHaveBeenCalled();
     });
 
+    it("resolves a workflow declared under the export name __proto__", async () => {
+        expect.assertions(1);
+
+        const workflows = createWorkflowContext({ ProtoWorkflow: fakeBinding() }, [{ className: "ProtoWorkflow", exportName: "__proto__" }]);
+
+        await expect(workflows.get("__proto__").create()).resolves.toHaveProperty("id", "inst-1");
+    });
+
     it("skips specs whose workflow is missing from exports and env, erroring lazily on use", () => {
         expect.assertions(1);
 
