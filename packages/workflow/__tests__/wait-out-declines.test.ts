@@ -52,7 +52,7 @@ describe("ctx.run — a DISPATCH_IN_PROGRESS decline", () => {
         // COUNT: three declines, one serve — and every dispatch carried the one pinned id.
         expect(fetchImpl).toHaveBeenCalledTimes(4);
         expect(new Set(fetchImpl.mock.calls.map((call) => (JSON.parse(call[1]?.body as string) as { id: string }).id))).toStrictEqual(
-            new Set(["orderPipeline/inst-1#body.1"]),
+            new Set(["orderPipeline/inst-1@0#body.1"]),
         );
     });
 

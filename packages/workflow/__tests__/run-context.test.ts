@@ -26,6 +26,44 @@ const makeEvent = (): WorkflowEventLike<{ orderId: string }> => {
     };
 };
 
+/**
+ * The shard's replay dedup as the dispatch origin sees it: a repeated id is
+ * answered from the cache and its handler never entered. `runs` counts the
+ * handler entries per function path.
+ */
+const cachingOrigin = () => {
+    const runs = new Map<string, number>();
+    const cache = new Map<string, string>();
+    const fetchImpl = vi.fn<typeof fetch>(async (_url, init) => {
+        const { functionPath, id } = JSON.parse((init as RequestInit).body as string) as { functionPath: string; id?: string };
+        const cached = id === undefined ? undefined : cache.get(id);
+
+        if (cached !== undefined) {
+            return okResponse(cached);
+        }
+
+        runs.set(functionPath, (runs.get(functionPath) ?? 0) + 1);
+
+        const body = JSON.stringify({ result: functionPath });
+
+        if (id !== undefined) {
+            cache.set(id, body);
+        }
+
+        return okResponse(body);
+    });
+
+    return { fetchImpl, runs };
+};
+
+/** A step whose `do` runs its callback once, as a first attempt. */
+const runningStep = (): WorkflowStepLike =>
+    ({
+        ...makeStep(),
+        do: async (name: string, callback: (context: WorkflowStepContextLike) => Promise<unknown>) =>
+            callback({ attempt: 1, config: {}, step: { count: 1, name } }),
+    }) as unknown as WorkflowStepLike;
+
 // The dispatch runner + logger implementations are owned and tested by
 // `@lunora/dispatch`; here we only verify workflow's context assembly and that
 // `ctx.run` / `ctx.log` are wired through to the shared primitives.
@@ -207,7 +245,12 @@ describe("createWorkflowRunContext", () => {
         await activation();
         await activation();
 
-        expect(ids).toStrictEqual(["orderPipeline/inst-1#body.1", "orderPipeline/inst-1#body.2", "orderPipeline/inst-1#body.1", "orderPipeline/inst-1#body.2"]);
+        expect(ids).toStrictEqual([
+            "orderPipeline/inst-1@0#body.1",
+            "orderPipeline/inst-1@0#body.2",
+            "orderPipeline/inst-1@0#body.1",
+            "orderPipeline/inst-1@0#body.2",
+        ]);
 
         // A caller-supplied id wins — the escape hatch for a body whose call order
         // is not deterministic, and the only way to make a bare `ctx.run` inside a
@@ -228,31 +271,8 @@ describe("createWorkflowRunContext", () => {
         // with no function path, and every system dispatch shares one identity —
         // modelled here: a repeated id is answered from the cache, its handler
         // never entered.
-        const runs = new Map<string, number>();
-        const cache = new Map<string, string>();
-        const fetchImpl = vi.fn<typeof fetch>(async (_url, init) => {
-            const { functionPath, id } = JSON.parse((init as RequestInit).body as string) as { functionPath: string; id?: string };
-            const cached = id === undefined ? undefined : cache.get(id);
-
-            if (cached !== undefined) {
-                return okResponse(cached);
-            }
-
-            runs.set(functionPath, (runs.get(functionPath) ?? 0) + 1);
-
-            const body = JSON.stringify({ result: functionPath });
-
-            if (id !== undefined) {
-                cache.set(id, body);
-            }
-
-            return okResponse(body);
-        });
-        const step = {
-            ...makeStep(),
-            do: async (name: string, callback: (context: WorkflowStepContextLike) => Promise<unknown>) =>
-                callback({ attempt: 1, config: {}, step: { count: 1, name } }),
-        } as unknown as WorkflowStepLike;
+        const { fetchImpl, runs } = cachingOrigin();
+        const step = runningStep();
         const env = { LUNORA_ADMIN_TOKEN: "secret", LUNORA_ORIGIN_URL: "https://app.example.com" };
         const event = { ...makeEvent(), instanceId: "order-42" };
         const dispatchStep = (functionPath: string) =>
@@ -274,6 +294,39 @@ describe("createWorkflowRunContext", () => {
         // COUNTS, per handler: an unscoped id serves `email:*` from `billing:*`'s cache and reads 0 there.
         expect(Object.fromEntries(runs)).toStrictEqual({ "billing:body": 1, "billing:step": 1, "email:body": 1, "email:step": 1 });
         expect(fetchImpl).toHaveBeenCalledTimes(4);
+    });
+
+    it("gives a new instance under a reused id its own dedup ids, so its dispatched handlers run", async () => {
+        expect.assertions(2);
+
+        // Once an instance is deleted, or its retention frees the id, the app may
+        // create a new instance under the same id. The shard keeps replay rows for
+        // 24 hours, so a new instance sending the old one's ids would be answered
+        // with the old results and its handlers would never run.
+        const { fetchImpl, runs } = cachingOrigin();
+        const step = runningStep();
+        const env = { LUNORA_ADMIN_TOKEN: "secret", LUNORA_ORIGIN_URL: "https://app.example.com" };
+        const charge = defineStep("payments:capture", {
+            args: {},
+            handler: async (context) => context.run({ __lunoraRef: "payments:capture" }),
+        });
+
+        const activation = async (createdAt: number): Promise<void> => {
+            const event = { ...makeEvent(), instanceId: "order-42", timestamp: new Date(createdAt) };
+            const ctx = createWorkflowRunContext({ env, event, exportName: "chargeOrder", fetchImpl, step });
+
+            await ctx.run({ __lunoraRef: "payments:authorize" });
+            await ctx.runStep(charge, {});
+        };
+
+        // The first instance, then a replay of it, then a new instance under the same id an hour later.
+        await activation(1000);
+        await activation(1000);
+        await activation(1000 + 3_600_000);
+
+        // COUNTS: the replay is served from the cache, the new instance runs both handlers again.
+        expect(Object.fromEntries(runs)).toStrictEqual({ "payments:authorize": 2, "payments:capture": 2 });
+        expect(fetchImpl).toHaveBeenCalledTimes(6);
     });
 
     it("gives the children of two workflows whose instances share an id distinct instance ids", async () => {

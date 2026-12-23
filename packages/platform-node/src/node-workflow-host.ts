@@ -270,6 +270,15 @@ const isSuspendSignal = (error: unknown): boolean => error instanceof Error && e
 /** Separates a repeated step name from its occurrence in an engine step id. Cloudflare refuses control characters in a step name, and so does the adapter for this one. */
 const REPEAT_SEPARATOR = "\u001F";
 
+/**
+ * The engine step that records when a run was created, so that `event.timestamp`
+ * is the same on every activation, as Cloudflare's is. `@lunora/workflow` builds
+ * the replay-dedup ids from it, so a fresh value per activation would give a
+ * replayed body new ids. The separator keeps it apart from every step id the
+ * adapter makes.
+ */
+const CREATED_AT_STEP = `${REPEAT_SEPARATOR}createdAt`;
+
 /** Count one more use of `name` and return its 1-based occurrence. */
 const nextOccurrence = (counts: Map<string, number>, name: string): number => {
     const occurrence = (counts.get(name) ?? 0) + 1;
@@ -816,15 +825,17 @@ const createNodeWorkflowHost = <Workflows extends Record<string, { isLunoraWorkf
         defineVisulimaWorkflow({
             id,
             tags: [exportName],
-            run: async (runContext: RunContext) =>
-                runActivation(runContext, async (step) => {
+            run: async (runContext: RunContext) => {
+                const createdAt = await runContext.step(CREATED_AT_STEP, () => Date.now());
+
+                return runActivation(runContext, async (step) => {
                     const params = await resolveWorkflowParams({ exportName, payload: runContext.payload, schema: definition.params });
                     const context = createWorkflowRunContext({
                         env,
                         event: {
                             instanceId: runContext.runId,
                             payload: runContext.payload as Record<string, unknown>,
-                            timestamp: new Date(),
+                            timestamp: new Date(createdAt),
                             workflowName: id,
                         },
                         exportName,
@@ -833,7 +844,8 @@ const createNodeWorkflowHost = <Workflows extends Record<string, { isLunoraWorkf
                     });
 
                     return await definition.handler(context);
-                }),
+                });
+            },
         }),
     );
 

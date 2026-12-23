@@ -42,7 +42,7 @@ const validateStepArgs = (validators: StepArgsValidator, source: Record<string, 
 
 /** Dependencies needed to run a step: the native step API plus the workflow's env / runner / logger. */
 interface RunStepDeps {
-    /** The instance's `dedupNamespace(exportName, instanceId)` — the prefix of the replay-dedup ids the steps' dispatches carry (see `dedup-id.ts`). */
+    /** The instance's `dedupNamespace(exportName, instanceId, createdAt)` — the prefix of the replay-dedup ids the steps' dispatches carry (see `dedup-id.ts`). */
     dedupNamespace: string;
     /** The Worker environment bindings, surfaced on the step context. */
     env: Record<string, unknown>;

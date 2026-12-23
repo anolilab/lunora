@@ -112,6 +112,33 @@ describe.each(STORES)("createNodeWorkflowHost — $name", ({ make: freshStore })
         expect(loadCount).toBe(1);
     });
 
+    it("gives every activation of a run the same event.timestamp, its creation time", async () => {
+        expect.hasAssertions();
+
+        // `@lunora/workflow` builds the replay-dedup ids of `ctx.run` from it, so
+        // a value that moved per activation would give a replayed body new ids and
+        // apply its calls again.
+        const seen: number[] = [];
+        const stamped = defineWorkflow<Record<string, never>, undefined>({
+            handler: async (ctx) => {
+                seen.push(ctx.event.timestamp.getTime());
+                await ctx.step.sleep("wait", 5);
+
+                return undefined;
+            },
+        });
+
+        const host = createNodeWorkflowHost({ store: freshStore(), workflows: { stamped } });
+        const instance = await host.bindings.stamped.create({});
+
+        elapse(15);
+        await instance.resume();
+
+        await expect(instance.status()).resolves.toMatchObject({ status: "complete" });
+        expect(seen).toHaveLength(2);
+        expect(seen[1]).toBe(seen[0]);
+    });
+
     it("supports waitForEvent + sendEvent and rejects a mismatched event", async () => {
         expect.hasAssertions();
 
@@ -1195,10 +1222,12 @@ describe.each(STORES)("createNodeWorkflowHost — $name", ({ make: freshStore })
         const host = createNodeWorkflowHost({ store: freshStore(), workflows: { twice } });
         const instance = await host.bindings.twice.create({});
         const run = await host.runtime.getRun(instance.id);
+        // Minus the entry where the host records the run's creation time.
+        const bodySteps = run?.history.filter((entry) => entry.id !== "\u001FcreatedAt");
 
-        expect(run?.history).toHaveLength(2);
-        expect(run?.history[0]).toMatchObject({ id: "item", output: 1 });
-        expect(run?.history[1]).toMatchObject({ output: 2 });
+        expect(bodySteps).toHaveLength(2);
+        expect(bodySteps?.[0]).toMatchObject({ id: "item", output: 1 });
+        expect(bodySteps?.[1]).toMatchObject({ output: 2 });
     });
 
     it("keeps a step apart from one of the same name inside a memoized step", async () => {
