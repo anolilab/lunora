@@ -42,6 +42,26 @@ describe(openRequest, () => {
         ).resolves.toBe("PRIVACY_SESSION_NOT_FRESH");
     });
 
+    it.each([
+        ["NaN", Number.NaN],
+        ["negative", -1],
+        ["infinite", Number.POSITIVE_INFINITY],
+        ["missing", undefined],
+    ])("refuses an erasure whose session age is %s", async (_label, sessionAgeMs) => {
+        const store = memoryRequests();
+
+        await expect(codeOf(openRequest(store, { erasure, id: "r4", now, sessionAgeMs, subjectId: "u1", type: "erasure" }))).resolves.toBe(
+            "PRIVACY_SESSION_NOT_FRESH",
+        );
+        expect(store.events).toStrictEqual([]);
+    });
+
+    it("opens an erasure from a session exactly at the fresh window", async () => {
+        await expect(
+            openRequest(memoryRequests(), { erasure, id: "r5", now, sessionAgeMs: erasure.freshAgeMs, subjectId: "u1", type: "erasure" }),
+        ).resolves.toMatchObject({ status: "grace" });
+    });
+
     it("refuses a second open request of the same type for the same subject", async () => {
         const store = memoryRequests();
 
