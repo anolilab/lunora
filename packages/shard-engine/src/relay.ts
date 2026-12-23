@@ -16,10 +16,12 @@
  * invisible runtime elasticity).
  */
 
+import type { ErrorBody } from "@lunora/errors";
 import { LunoraError } from "@lunora/errors";
 
 import type { ResolvedLiveRetention } from "../../../shared/live-stream";
 import { stableWireKey } from "./reactive-cache";
+import type { IndexKeyEntry, KeyRange } from "./read-write-set";
 import type { ShapeRowOp } from "./shape-global-diff";
 import type { SocketAttachment } from "./types";
 
@@ -294,13 +296,22 @@ interface RelayShapePoke {
 }
 
 /**
+ * What the owner needs to act as a relay-held socket: the identity its queries and hooks run under, and the admin grant
+ * the owner checks again. Read off the socket's own attachment, never off the relay.
+ */
+type RelayedSocket = Pick<
+    SocketAttachment,
+    "admin" | "adminBinding" | "adminUntil" | "clientId" | "connectionId" | "context" | "expiresAt" | "identity" | "ip" | "revalidateAt" | "userId"
+>;
+
+/**
  * A room join, leave or message a relay forwards to the owner, which runs the room
  * handler as the relay-hosted socket. `attachment` carries the socket's identity
  * fields (the owner rebuilds its lifecycle info from them); `data` is the client's
  * wire-encoded message, passed through untouched.
  */
 interface RelayRoomEvent {
-    attachment: Pick<SocketAttachment, "connectionId" | "context" | "expiresAt" | "identity" | "ip" | "revalidateAt" | "userId">;
+    attachment: RelayedSocket;
     connectionId: string;
     data?: unknown;
     kind: "join" | "leave" | "message";
@@ -367,21 +378,105 @@ interface RelayLiveRevoke {
     userId: string;
 }
 
+/** One socket's run of a live query. `sinceSeq` / `sinceEpoch` ask for a resume verdict beside the result. */
+interface RelayQueryRequest {
+    /** Wire-encoded, like every argument that crosses the hub's JSON hop. */
+    args: Record<string, unknown>;
+    sinceEpoch?: string;
+    sinceSeq?: number;
+    socket: RelayedSocket;
+}
+
+/**
+ * A relay asks the owner to run a live query for its sockets, since only the owner holds the rows. The relay keeps the
+ * subscription itself (registration, diff baseline, delivery), so the owner holds nothing per socket for it.
+ */
+interface RelayQueryRun {
+    /** The D1 bookmark a refresh's `.global()` reads start at. */
+    bookmark?: string;
+    functionPath: string;
+    relayIndex: number;
+    runs: RelayQueryRequest[];
+    type: "relay_query_run";
+}
+
+/** A result the owner computed, once however many runs of the batch share it. `json` is the wire-encoded value as text. */
+interface RelayQueryOutcome {
+    json: string;
+    ranges?: [table: string, ranges: KeyRange[]][];
+    tables: string[];
+}
+
+/** The answer to one {@link RelayQueryRequest}: `outcome` indexes {@link RelayQueryReply.outcomes}, absent when the query has nothing to deliver. */
+interface RelayQueryResult {
+    /** The socket's custom-mutator watermark, read before the run so it never claims a write the result does not show. */
+    clientWatermark?: number;
+    /** The reply was full before this run started: the relay asks for it again, in a batch of its own. */
+    deferred?: true;
+    /** Set when the run threw. `body` is absent when the owner redacted the failure. */
+    error?: { body?: ErrorBody; status: number };
+    outcome?: number;
+    resume?: { cursor?: number; epoch?: string; resumable: boolean };
+}
+
+/** `cursor` and `epoch` are the owner's changelog position, read before any run of the batch. */
+interface RelayQueryReply {
+    cursor?: number;
+    epoch?: string;
+    outcomes: RelayQueryOutcome[];
+    runs: RelayQueryResult[];
+}
+
+/** The owner's writes changed `changed`: the relay re-runs the live queries that read them. A table without `keys` changed at unknown positions. */
+interface RelayTablesChanged {
+    /** The D1 bookmarks of the writes reported; several when an earlier notice was lost. */
+    bookmarks?: string[];
+    changed: string[];
+    keys: [table: string, keys: IndexKeyEntry[]][];
+    type: "relay_tables_changed";
+}
+
+/** A `broadcastDelta` on the owner, wire-encoded, for the relay's own delta subscriptions. */
+interface RelayDelta {
+    delta: unknown;
+    type: "relay_delta";
+}
+
+/** A relay-held socket connected or closed: the owner runs the app's `onConnect` / `onDisconnect` hooks for it. */
+interface RelayLifecycle {
+    event: "connect" | "disconnect";
+    socket: RelayedSocket;
+    type: "relay_lifecycle";
+}
+
+/** A relay asks the owner for the app's `onWhisper` verdict; answered with a {@link RelayRoomVerdict}. */
+interface RelayWhisperAuthorize {
+    action: "send" | "subscribe";
+    socket: RelayedSocket;
+    topic: string;
+    type: "relay_whisper_authorize";
+}
+
 /** The arguments of one revoke: what a DO needs to end `userId`'s grants for `key` on its own sockets. */
 type LiveRevokeCall = Omit<RelayLiveRevoke, "type">;
 
 /** Internal owner↔relay control messages (plan 075). NOT the public client protocol — the app never sees these. */
 type OwnerRelayFrame =
     | RelayAttach
+    | RelayDelta
     | RelayDetach
     | RelayFrame
+    | RelayLifecycle
     | RelayLiveControl
     | RelayLiveFrame
     | RelayLiveRevoke
+    | RelayQueryRun
     | RelayRoomEvent
     | RelayShapePoke
     | RelayShapeSubscribe
-    | RelayShapeUnsubscribe;
+    | RelayShapeUnsubscribe
+    | RelayTablesChanged
+    | RelayWhisperAuthorize;
 
 export { clampPromotionThresholds, DEFAULT_PROMOTION_THRESHOLDS, nextPromotionState, relayCountFor, relayProxyKey, shapeRoutingKey };
 export type {
@@ -391,17 +486,27 @@ export type {
     PromotionState,
     PromotionThresholds,
     RelayAttach,
+    RelayDelta,
     RelayDetach,
+    RelayedSocket,
     RelayFrame,
+    RelayLifecycle,
     RelayLiveControl,
     RelayLiveFrame,
     RelayLiveRevoke,
+    RelayQueryOutcome,
+    RelayQueryReply,
+    RelayQueryRequest,
+    RelayQueryResult,
+    RelayQueryRun,
     RelayRoomEvent,
     RelayRoomVerdict,
     RelayShapePoke,
     RelayShapeSeed,
     RelayShapeSubscribe,
     RelayShapeUnsubscribe,
+    RelayTablesChanged,
+    RelayWhisperAuthorize,
 };
 // The DO-name contract lives in `shared/` so `@lunora/runtime` (which mints relay
 // names) and this package (which parses them) can't drift; re-exported so `./relay`

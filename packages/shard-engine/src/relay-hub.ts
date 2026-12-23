@@ -38,23 +38,34 @@ import {
 } from "./ctx-db-relay-shapes";
 import { envPositiveInt } from "./env-int";
 import type { MaskPoliciesResult, RlsPoliciesResult } from "./introspect";
+import { KeyedQueue } from "./keyed-queue";
 import { stableWireKey } from "./reactive-cache";
+import type { IndexKeyEntry } from "./read-write-set";
 import type {
     LiveRevokeCall,
     LiveSocketControlCall,
     OwnerRelayFrame,
     PromotionState,
+    RelayDelta,
+    RelayedSocket,
     RelayFrame,
     RelayLiveFrame,
     RelayLiveRevoke,
+    RelayQueryReply,
+    RelayQueryRequest,
+    RelayQueryRun,
     RelayRoomEvent,
     RelayRoomVerdict,
     RelayShapePoke,
     RelayShapeSeed,
     RelayShapeSubscribe,
     RelayShapeUnsubscribe,
+    RelayTablesChanged,
 } from "./relay";
 import { clampPromotionThresholds, DEFAULT_PROMOTION_THRESHOLDS, nextPromotionState, parseRelayName, relayName, relayProxyKey, shapeRoutingKey } from "./relay";
+import { RelayOwedChanges } from "./relay-owed-changes";
+import type { RelayedRun } from "./relay-query-batch";
+import { RelayQueryBatcher } from "./relay-query-batch";
 import type { CheckpointSubject } from "./shape-checkpoint";
 import { shapeCheckpointScope, signCheckpointFor } from "./shape-checkpoint";
 import type { ShapeRowOp } from "./shape-global-diff";
@@ -62,7 +73,7 @@ import { buildPokeFrames, encodeRowsPatch } from "./shape-global-diff";
 import type { SiblingStub } from "./sibling-channel";
 import { RELAY_SIGNATURE_HEADER, siblingSecretOf, siblingStub, signSiblingBody, verifySiblingBody } from "./sibling-channel";
 import { awaitWsDrain, trySendFrame } from "./subscription-delivery";
-import type { ResolvedShape, ShapeSubscriptionQuery, ShardSocketLike, SocketAttachment, SubscriptionIdentity } from "./types";
+import type { MutationDelta, ResolvedShape, ShapeSubscriptionQuery, ShardSocketLike, SocketAttachment, SubscriptionIdentity } from "./types";
 
 /** Fixed relay-fan when a shard promotes (per-deployment via `LUNORA_RELAY_FAN`). */
 const DEFAULT_RELAY_FAN = 2;
@@ -92,18 +103,25 @@ const RELAY_LIVE_CONTROL_TIMEOUT_MS = 2000;
 const RELAY_ATTACH_TIMEOUT_MS = 2000;
 
 /**
- * `request`, or `undefined` once {@link RELAY_ATTACH_TIMEOUT_MS} passes without an answer. Used for a relay's attach and detach.
+ * How long a relay waits on the owner to answer a batch of live queries. A stalled owner would otherwise hold the relay's whole
+ * refresh pass. An owner that is only slow answers before this with what it has (see `ShardDO.runRelayedQueries`).
+ */
+const RELAY_QUERY_TIMEOUT_MS = 10_000;
+
+/**
+ * `request`, or `undefined` once `ms` passes without an answer. Used for a relay's attach and detach, its lifecycle and query
+ * forwards, and the owner's change notices.
  *
  * The deadline only stops the wait: the request still runs and can land after a later one. A late detach is refused by its sequence
  * (see {@link OwnerRelay.onDetach}). A late attach does apply, but the relay it re-registers has no sockets, so it answers the next
  * forwarded frame as idle and the owner drops it.
  */
-const withRelayDeadline = async <T>(request: Promise<T>): Promise<T | undefined> => {
+const withRelayDeadline = async <T>(request: Promise<T>, ms: number = RELAY_ATTACH_TIMEOUT_MS): Promise<T | undefined> => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const deadline = new Promise<undefined>((resolve) => {
         timer = setTimeout(() => {
             resolve(undefined);
-        }, RELAY_ATTACH_TIMEOUT_MS);
+        }, ms);
     });
 
     return Promise.race([request, deadline]).finally(() => {
@@ -166,6 +184,10 @@ const assertNeverFrame = (frame: never): never => {
  * decoupled from the DO class and from each other.
  */
 interface RelayHost {
+    /** Relay side: re-run this DO's live queries that read a table the owner's writes changed. */
+    applyChangedTables: (changed: Set<string>, keys: Map<string, IndexKeyEntry[] | undefined>, bookmarks: ReadonlySet<string>) => void;
+    /** Relay side: deliver an owner's `broadcastDelta` to this DO's own delta subscriptions. */
+    broadcastDelta: (delta: MutationDelta) => void;
     /**
      * Resolve a shape's op-log diff over `(fromCursor, toCursor]` against this DO's SQLite (the owner's op-log).
      * `undefined` means the log cannot say which changed keys a subscriber held, so no delta may name them: the poke
@@ -212,8 +234,14 @@ interface RelayHost {
     readAttachment: (ws: ShardSocketLike) => SocketAttachment;
     /** Record a shape-poke fan-out pass into `getFanoutMetrics.shapePoke`. */
     recordShapePokeFanout: (iterated: number, delivered: number, elapsedMs: number) => void;
+    /** Owner side: run the app's connect or disconnect hooks for a relay-held socket. */
+    relayLifecycle: (event: "connect" | "disconnect", socket: RelayedSocket) => Promise<void>;
+    /** Owner side: run a relay's batch of live queries, each under its own socket's identity. */
+    relayQueryRun: (message: RelayQueryRun) => Promise<RelayQueryReply>;
     /** Run a room event a relay forwarded (join, leave or message) as the relay-hosted socket on the owner, and report whether it was admitted. */
     relayRoomEvent: (event: RelayRoomEvent) => Promise<RelayRoomVerdict>;
+    /** Owner side: the app's `onWhisper` verdict for a relay-held socket. */
+    relayWhisperAuthorize: (socket: RelayedSocket, topic: string, action: "send" | "subscribe") => Promise<boolean>;
     /** Resolve a shape under a given identity (RLS-correct); the codegen subclass dispatches via its generated registry. */
     resolveShape: (name: string, args: Record<string, unknown>, identity?: SubscriptionIdentity) => ResolvedShape | undefined;
     /** The schema's RLS policies (codegen-emitted), for the gate's static read-policy guard. */
@@ -282,7 +310,22 @@ interface RelayPokeDelivery {
 const jsonRelayResponse = (body: unknown): Response => Response.json(body, { headers: { "content-type": "application/json" } });
 
 /** The frames whose `relayIndex` is required: each one is meaningless without the relay slot it came from. */
-const FRAMES_NAMING_A_RELAY = new Set<OwnerRelayFrame["type"]>(["relay_attach", "relay_detach", "relay_room_event", "relay_shape_unsubscribe"]);
+const FRAMES_NAMING_A_RELAY = new Set<OwnerRelayFrame["type"]>([
+    "relay_attach",
+    "relay_detach",
+    "relay_query_run",
+    "relay_room_event",
+    "relay_shape_unsubscribe",
+]);
+
+/** The frames an owner fans out, which a relay with no sockets answers as idle (see {@link RelayLink.refusesAsIdle}). */
+const FRAMES_REFUSED_WHEN_IDLE = new Set<OwnerRelayFrame["type"]>([
+    "relay_delta",
+    "relay_frame",
+    "relay_live_frame",
+    "relay_shape_poke",
+    "relay_tables_changed",
+]);
 
 /**
  * The frames that add relay state, so only they are bounded by `LUNORA_MAX_RELAYS`. A relay admitted under a larger cap that a
@@ -375,6 +418,9 @@ abstract class RelayLink {
     /** The last sequence this DO stamped on an outgoing control frame; see {@link nextSequence}. */
     private lastSequence = 0;
 
+    /** The binding this DO last saw or read back; `{ binding: undefined }` once known to be absent. See {@link RelayLink.bindingName}. */
+    private recorded: { binding: string | undefined } | undefined;
+
     protected constructor(
         protected readonly host: RelayHost,
         /** This DO's fixed role addressing — an owner's own key (no index), or a relay's owner key + slot. */
@@ -403,20 +449,28 @@ abstract class RelayLink {
             return new Response("forbidden", { status: 403 });
         }
 
+        // The sender names the binding it was reached through. An owner may do nothing but answer relays until it is evicted, and the
+        // write that wakes it next carries no binding, so it is recorded here rather than when it is first used.
+        this.bindingName();
+
         const message = parseControlFrame(raw, this.maxRelays());
 
         if (message === undefined) {
             return new Response("bad request", { status: 400 });
         }
 
-        // A relay with no sockets answers a forwarded frame or shape poke as idle, so its owner drops it (see {@link RelayLink.refusesAsIdle}).
-        if ((message.type === "relay_frame" || message.type === "relay_live_frame" || message.type === "relay_shape_poke") && this.refusesAsIdle()) {
+        if (FRAMES_REFUSED_WHEN_IDLE.has(message.type) && this.refusesAsIdle()) {
             return new Response(undefined, { status: RELAY_IDLE_STATUS });
         }
 
         switch (message.type) {
             case "relay_attach": {
                 return this.onAttach(message.relayIndex, message.seq) ? noContent() : staleRelayFrame();
+            }
+            case "relay_delta": {
+                this.host.broadcastDelta(decodeWire(message.delta) as MutationDelta);
+
+                return noContent();
             }
             case "relay_detach": {
                 return this.onDetach(message.relayIndex, message.seq) ? noContent() : staleRelayFrame();
@@ -434,6 +488,11 @@ abstract class RelayLink {
 
                 return noContent();
             }
+            case "relay_lifecycle": {
+                await this.host.relayLifecycle(message.event, message.socket);
+
+                return noContent();
+            }
             case "relay_live_control": {
                 return this.onLiveControl(message.control);
             }
@@ -444,6 +503,9 @@ abstract class RelayLink {
             }
             case "relay_live_revoke": {
                 return applyLiveRevoke(this.host, message);
+            }
+            case "relay_query_run": {
+                return this.onQueryRun(message);
             }
             case "relay_room_event": {
                 return jsonRelayResponse(await this.host.relayRoomEvent(message));
@@ -480,6 +542,14 @@ abstract class RelayLink {
 
                 return noContent();
             }
+            case "relay_tables_changed": {
+                this.host.applyChangedTables(new Set(message.changed), new Map(message.keys), new Set(message.bookmarks));
+
+                return noContent();
+            }
+            case "relay_whisper_authorize": {
+                return jsonRelayResponse({ admitted: await this.host.relayWhisperAuthorize(message.socket, message.topic, message.action) });
+            }
             default: {
                 return assertNeverFrame(message);
             }
@@ -515,13 +585,48 @@ abstract class RelayLink {
     }
 
     /**
-     * The namespace binding this DO addresses siblings through. In-memory by
-     * default — the runtime stamps it on every forwarded request, so any DO woken
-     * BY a request knows it. {@link OwnerRelay} overrides this; see there for the
-     * wake that carries no request.
+     * The namespace binding this DO addresses siblings through, falling back to the one it durably recorded.
+     *
+     * The runtime stamps it on a WebSocket upgrade, not on an `/rpc` call, and neither an alarm nor a hibernated socket's frame
+     * carries a request at all. So a DO woken by one of those knows only what it recorded: an owner whose data changes on a timer
+     * would skip its fan-out, and a relay woken by a `subscribe` could not reach the owner that must answer it.
+     *
+     * Recorded when first asked for after it was learned, and read back at most once per wake. Deliberately NOT provisioned before reading: the read sits behind
+     * the `canAddressSiblings` guard that keeps a single-DO shard's flush off SQLite, so a missing table means "nothing recorded".
      */
     protected bindingName(): string | undefined {
-        return this.host.shardBinding();
+        const live = this.host.shardBinding();
+
+        if (live !== undefined && live !== "") {
+            if (live !== this.recorded?.binding) {
+                this.recorded = { binding: live };
+
+                const sql = this.host.sql();
+
+                sql.exec("CREATE TABLE IF NOT EXISTS __lunora_relay_binding (id INTEGER PRIMARY KEY, binding TEXT NOT NULL)");
+                sql.exec("INSERT INTO __lunora_relay_binding (id, binding) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET binding = excluded.binding", live);
+            }
+
+            return live;
+        }
+
+        if (this.recorded !== undefined) {
+            return this.recorded.binding;
+        }
+
+        try {
+            const sql = this.host.sql();
+            // No table yet means nothing was ever recorded, which is an answer like any row.
+            const recorded = sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '__lunora_relay_binding'").toArray().length > 0;
+
+            this.recorded = {
+                binding: recorded ? sql.exec<{ binding: string }>("SELECT binding FROM __lunora_relay_binding WHERE id = 1").toArray()[0]?.binding : undefined,
+            };
+        } catch {
+            // A read that threw tells nothing, so it stays unknown and the next call tries again.
+        }
+
+        return this.recorded?.binding;
     }
 
     /** A fresh sequence for an outgoing control frame, strictly above every one this DO has stamped. */
@@ -550,7 +655,7 @@ abstract class RelayLink {
         }
 
         const body = JSON.stringify(message);
-        const headers: Record<string, string> = { "content-type": "application/json", "x-lunora-shard-binding": this.host.shardBinding() ?? "" };
+        const headers: Record<string, string> = { "content-type": "application/json", "x-lunora-shard-binding": this.bindingName() ?? "" };
 
         // Sign the control-frame body when a relay secret is configured (L6), so
         // the receiver can authenticate it. Signed over the exact bytes we send.
@@ -575,8 +680,28 @@ abstract class RelayLink {
     /** Forward an opaque whisper frame through the hub (owner → its relays, or relay → its owner). No-op in single-DO mode. */
     public abstract forwardWhisper(topic: string, frame: string, exceptConnectionId?: string): Promise<void>;
 
-    /** Owner-side per-flush fan-out (cohort multicast + per-socket proxy); a no-op on a relay (relays never flush their own writes). */
-    public abstract onFlush(changed: Set<string>, frameCursor: number): Promise<void>;
+    /** Hand a `broadcastDelta` to the relays' own delta subscriptions; a no-op on a relay. */
+    public abstract forwardDelta(delta: MutationDelta): Promise<void>;
+
+    /**
+     * Owner-side per-flush fan-out: cohort multicast, per-socket proxy, and the changed tables the relays' live queries re-run on.
+     * A no-op on a relay (relays never flush their own writes).
+     */
+    public abstract onFlush(
+        changed: Set<string>,
+        frameCursor: number,
+        changedKeys?: ReadonlyMap<string, IndexKeyEntry[] | undefined>,
+        bookmark?: string,
+    ): Promise<void>;
+
+    /**
+     * Send again the changed tables a relay did not confirm; a no-op on a relay.
+     * @returns whether any relay is still owed some
+     */
+    public abstract resendOwedChanges(): Promise<boolean>;
+
+    /** Whether a relay is owed changed tables it did not confirm, so the DO arms a retry; `false` on a relay. */
+    public abstract owesChanges(): boolean;
 
     /** Seed a shape held by a socket on a relay through the owner; `undefined` on an owner (the caller falls through to its local seed path). */
     public abstract seedRelayShape(
@@ -650,6 +775,9 @@ abstract class RelayLink {
      */
     protected abstract refusesAsIdle(): boolean;
 
+    /** Control-channel hook: an owner runs a relay's live queries; a relay refuses (it holds no rows to run them on). */
+    protected abstract onQueryRun(message: RelayQueryRun): Promise<Response>;
+
     /** Control-channel hook: an owner builds the seed frames for a relay subscriber; a relay errors (it can't seed). */
     protected abstract onShapeSubscribe(message: RelayShapeSubscribe): RelayShapeSeed;
 
@@ -679,6 +807,9 @@ class OwnerRelay extends RelayLink {
     /** Whether {@link OwnerRelay.ensureRelayTables} has run its DDL this wake. */
     private relayTablesReady = false;
 
+    /** The changed tables a relay did not confirm, resent with its next notice or by {@link OwnerRelay.resendOwedChanges}. */
+    private readonly owedChanges = new RelayOwedChanges();
+
     /** Each relay's sequence mark, read once from `__lunora_relay_seqs` and kept in step with it, so a forward costs no query. */
     private readonly relaySeqMarks = new Map<number, number | undefined>();
 
@@ -698,13 +829,6 @@ class OwnerRelay extends RelayLink {
      * poke.
      */
     private registryCache: { cohort: Map<string, CohortShapeEntry>; proxies: Map<string, ProxyShapeEntry> } | undefined;
-
-    /**
-     * The binding this owner last saw or read back, memoized so a cold wake reads
-     * `__lunora_relay_binding` at most once; `undefined` until it is known, and
-     * `{ binding: undefined }` once known to be absent. See {@link OwnerRelay.bindingName}.
-     */
-    private recorded: { binding: string | undefined } | undefined;
 
     /** The owner's current promotion state (plan 075 Phase 4), carried across `relayCount()` calls so hysteresis has memory — a shard hovering near the threshold can't flap. */
     private promotionState: PromotionState = "owned";
@@ -867,7 +991,22 @@ class OwnerRelay extends RelayLink {
         return counts.reduce((sum, count) => sum + count, 0);
     }
 
-    public override async onFlush(changed: Set<string>, frameCursor: number): Promise<void> {
+    public override async forwardDelta(delta: MutationDelta): Promise<void> {
+        if (!this.canAddressSiblings()) {
+            return;
+        }
+
+        const message: RelayDelta = { delta: encodeWire(delta), type: "relay_delta" };
+
+        await Promise.all([...this.ownerRelaySet()].map((index) => this.forwardToRelay(index, message)));
+    }
+
+    public override async onFlush(
+        changed: Set<string>,
+        frameCursor: number,
+        changedKeys?: ReadonlyMap<string, IndexKeyEntry[] | undefined>,
+        bookmark?: string,
+    ): Promise<void> {
         // An owner that cannot address a sibling has no relay to fan out to, and
         // every send below would resolve to `undefined` and drop. Checking here
         // keeps the whole tier — including the SQLite reads behind the relay set
@@ -877,7 +1016,21 @@ class OwnerRelay extends RelayLink {
             return;
         }
 
-        await Promise.all([this.multicastShapePokes(changed, frameCursor), this.proxyShapePokes(changed, frameCursor)]);
+        await Promise.all([
+            this.multicastShapePokes(changed, frameCursor),
+            this.proxyShapePokes(changed, frameCursor),
+            ...[...this.ownerRelaySet()].map((index) => this.sendChangedTables(index, changed, changedKeys, bookmark)),
+        ]);
+    }
+
+    public override async resendOwedChanges(): Promise<boolean> {
+        await Promise.all(this.owedChanges.relays().map((index) => this.sendChangedTables(index, new Set())));
+
+        return this.owesChanges();
+    }
+
+    public override owesChanges(): boolean {
+        return this.owedChanges.pending;
     }
 
     // eslint-disable-next-line class-methods-use-this -- role hook: an owner serves its own shape subscribers locally, never through a relay
@@ -1033,6 +1186,17 @@ class OwnerRelay extends RelayLink {
         );
     }
 
+    protected override async onQueryRun(message: RelayQueryRun): Promise<Response> {
+        // A relay that runs a query has a subscriber, so it must hear about writes even when its attach was lost. Registered
+        // before the run: a write that commits after the run read its rows then reaches the relay. A relay past a since-lowered
+        // cap is still answered, but not added.
+        if (message.relayIndex < this.maxRelays()) {
+            this.addRelayToSet(message.relayIndex);
+        }
+
+        return jsonRelayResponse(await this.host.relayQueryRun(message));
+    }
+
     protected override onShapeSubscribe(message: RelayShapeSubscribe): RelayShapeSeed {
         return this.buildShapeSeedFrames(message);
     }
@@ -1040,6 +1204,34 @@ class OwnerRelay extends RelayLink {
     // eslint-disable-next-line class-methods-use-this -- role hook: an owner doesn't receive multicast pokes (it sends them)
     protected override onShapePoke(): RelayPokeDelivery {
         return { delivered: 0, matched: 0 };
+    }
+
+    /**
+     * Tell relay `index` which tables changed, together with any it is still owed. Sent to every relay, since only the relay knows
+     * what its sockets read; it skips the queries the change cannot touch. A relay that does not confirm is owed the tables.
+     */
+    private async sendChangedTables(
+        index: number,
+        changed: ReadonlySet<string>,
+        changedKeys?: ReadonlyMap<string, IndexKeyEntry[] | undefined>,
+        bookmark?: string,
+    ): Promise<void> {
+        const owed = this.owedChanges.of(index);
+        const bookmarks = [...new Set([...(bookmark === undefined ? [] : [bookmark]), ...[...owed.values()].flatMap((attempt) => attempt.bookmarks)])];
+        const message: RelayTablesChanged = {
+            ...(bookmarks.length === 0 ? {} : { bookmarks }),
+            changed: [...new Set([...changed, ...owed.keys()])],
+            // An owed table goes without its keys, so every query that reads it re-runs.
+            keys: [...(changedKeys ?? [])].filter((entry): entry is [string, IndexKeyEntry[]] => entry[1] !== undefined && !owed.has(entry[0])),
+            type: "relay_tables_changed",
+        };
+        const answer = await withRelayDeadline(this.requestDroppingIdle(index, message));
+
+        if (answer?.response?.ok === true) {
+            this.owedChanges.confirm(index, owed);
+        } else if (answer?.dropped !== true && this.ownerRelaySet().has(index)) {
+            this.owedChanges.fail(index, message.changed, bookmarks);
+        }
     }
 
     /** The newest attach or detach sequence applied for relay `index`, or `undefined` before the first sequenced frame. */
@@ -1446,64 +1638,7 @@ class OwnerRelay extends RelayLink {
         this.host.sql().exec("CREATE TABLE IF NOT EXISTS __lunora_relays (idx INTEGER PRIMARY KEY)");
         this.host.sql().exec("CREATE TABLE IF NOT EXISTS __lunora_relay_grants (idx INTEGER PRIMARY KEY)");
         this.host.sql().exec("CREATE TABLE IF NOT EXISTS __lunora_relay_seqs (idx INTEGER PRIMARY KEY, seq INTEGER NOT NULL)");
-        this.host.sql().exec("CREATE TABLE IF NOT EXISTS __lunora_relay_binding (id INTEGER PRIMARY KEY, binding TEXT NOT NULL)");
         migrateRelayShapes(this.host.sql());
-    }
-
-    /**
-     * The owner's binding, falling back to the one it durably recorded.
-     *
-     * An owner in relay mode holds no sockets of its own, so it is evicted
-     * freely — and it can then be woken by an ALARM (the TTL sweep and the
-     * external-source poll both end in `flushChangedTables`, which reaches
-     * `onFlush`). An alarm carries no request, so the in-memory binding the
-     * runtime stamps per request is gone, `canAddressSiblings()` is false, and
-     * the multicast is skipped.
-     *
-     * That loses no rows — the cohort cursor never advances, so the next flush
-     * that CAN address siblings covers the widened range and `buildShapeDiff`
-     * ships current values. But a shard whose subscribers are all on relays and
-     * whose data only changes on a timer sends no relay→owner traffic to
-     * re-supply it, so "until the next request" can mean indefinitely.
-     *
-     * Recorded when learned and read back at most once per wake. Deliberately
-     * NOT ensured before reading: the read sits behind the `canAddressSiblings`
-     * guard that exists to keep a single-DO shard's flush off SQLite entirely,
-     * so a missing table simply means "nothing recorded", exactly as before.
-     */
-    // eslint-disable-next-line @typescript-eslint/member-ordering -- co-located with `ensureRelayTables`, whose table it reads and writes; hoisting it to the protected block would separate the override from the storage it is entirely about
-    protected override bindingName(): string | undefined {
-        const live = this.host.shardBinding();
-
-        if (live !== undefined && live !== "") {
-            if (live !== this.recorded?.binding) {
-                this.recorded = { binding: live };
-                this.ensureRelayTables();
-                this.host
-                    .sql()
-                    .exec("INSERT INTO __lunora_relay_binding (id, binding) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET binding = excluded.binding", live);
-            }
-
-            return live;
-        }
-
-        if (this.recorded !== undefined) {
-            return this.recorded.binding;
-        }
-
-        try {
-            const sql = this.host.sql();
-            // No table yet means nothing was ever recorded, which is an answer like any row.
-            const recorded = sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '__lunora_relay_binding'").toArray().length > 0;
-
-            this.recorded = {
-                binding: recorded ? sql.exec<{ binding: string }>("SELECT binding FROM __lunora_relay_binding WHERE id = 1").toArray()[0]?.binding : undefined,
-            };
-        } catch {
-            // A read that threw tells nothing, so it stays unknown and the next flush tries again.
-        }
-
-        return this.recorded?.binding;
     }
 
     /**
@@ -1633,10 +1768,10 @@ class OwnerRelay extends RelayLink {
     }
 
     /**
-     * Forward a whisper or live frame to relay `index`. A relay that answers it is idle (no sockets left) is dropped from the set: a
+     * Forward a whisper, live frame or delta to relay `index`. A relay that answers it is idle (no sockets left) is dropped from the set: a
      * late or out-of-sequence attach can leave such a relay registered, and nothing else would ever remove it.
      */
-    private async forwardToRelay(index: number, message: RelayFrame | RelayLiveFrame): Promise<void> {
+    private async forwardToRelay(index: number, message: RelayDelta | RelayFrame | RelayLiveFrame): Promise<void> {
         await this.requestDroppingIdle(index, message);
     }
 
@@ -1671,6 +1806,7 @@ class OwnerRelay extends RelayLink {
         this.host.sql().exec("DELETE FROM __lunora_relays WHERE idx = ?", index);
         const set = this.ownerRelaySet();
         set.delete(index);
+        this.owedChanges.forget(index);
 
         // A detached relay has no sockets left, so it holds no grant either.
         this.host.sql().exec("DELETE FROM __lunora_relay_grants WHERE idx = ?", index);
@@ -1950,15 +2086,25 @@ class RelayMember extends RelayLink {
      * `subId` is NOT part of the key: `releaseRelayShapes(ws)` on socket close
      * omits it and has to order against every subId of that connection.
      *
-     * Self-draining: an entry is dropped once its chain settles and nothing
-     * newer has replaced it, so the map holds only in-flight connections.
-     *
      * A queue rather than a registration incarnation on the frames: the owner's
      * proxy entries are durable, so an incarnation has to be persisted, matched
      * and reclaimed on both planes to fix an ordering problem the sender can
      * just not create.
      */
-    private readonly shapeControl = new Map<string, Promise<unknown>>();
+    private readonly shapeControl = new KeyedQueue();
+
+    /** Serialises a connection's connect and disconnect, so the owner never runs a disconnect hook before the connect it ends. */
+    private readonly lifecycleControl = new KeyedQueue();
+
+    private readonly queries = new RelayQueryBatcher(async (batch) => {
+        // Attached first, and in sequence with any detach still in flight, so the owner announces the writes that follow the run.
+        await this.announce();
+
+        return withRelayDeadline(
+            this.requestOwnerJson<RelayQueryReply>({ ...batch, relayIndex: this.roleId.relayIndex as number, type: "relay_query_run" }),
+            RELAY_QUERY_TIMEOUT_MS,
+        );
+    });
 
     public constructor(host: RelayHost, ownerKey: string, relayIndex: number) {
         super(host, { ownerKey, relayIndex });
@@ -1975,28 +2121,63 @@ class RelayMember extends RelayLink {
     }
 
     /**
+     * Record the binding the current request named. Called on every upgrade, since a relay evicted before its first owner call would
+     * otherwise be woken by its sockets' frames without knowing where its owner is.
+     */
+    public rememberBinding(): void {
+        this.bindingName();
+    }
+
+    /**
      * Forward one room event to the owner, which runs the room handler. Resolves
      * `false` when the owner refuses it or cannot be reached, so the relay refuses
      * the event too rather than run a room it has no state for.
      */
     public async forwardRoomEvent(event: Omit<RelayRoomEvent, "relayIndex" | "type">): Promise<boolean> {
-        const response = await this.requestRelayMessage(this.roleId.ownerKey, {
-            ...event,
-            relayIndex: this.roleId.relayIndex as number,
-            type: "relay_room_event",
-        });
+        const verdict = await this.requestOwnerJson<RelayRoomVerdict>({ ...event, relayIndex: this.roleId.relayIndex as number, type: "relay_room_event" });
 
-        if (!response?.ok) {
-            return false;
-        }
+        return verdict?.admitted ?? false;
+    }
 
-        try {
-            const verdict = (await response.json()) as RelayRoomVerdict;
+    /**
+     * Have the owner run the app's connect or disconnect hooks for `socket`: they read and write rows only the owner holds.
+     * @returns `false` when the owner did not confirm, in which case the hooks may not have run
+     */
+    public async forwardLifecycle(event: "connect" | "disconnect", socket: RelayedSocket): Promise<boolean> {
+        const response = await withRelayDeadline(
+            this.lifecycleControl.run(socket.connectionId, async () =>
+                this.requestRelayMessage(this.roleId.ownerKey, { event, socket, type: "relay_lifecycle" }),
+            ),
+        );
 
-            return verdict.admitted;
-        } catch {
-            return false;
-        }
+        return response?.ok === true;
+    }
+
+    /** The app's `onWhisper` verdict for `socket`, from the owner; `undefined` when the owner did not answer. */
+    public async forwardWhisperAuthorize(socket: RelayedSocket, topic: string, action: "send" | "subscribe"): Promise<boolean | undefined> {
+        const verdict = await withRelayDeadline(this.requestOwnerJson<RelayRoomVerdict>({ action, socket, topic, type: "relay_whisper_authorize" }));
+
+        return verdict?.admitted;
+    }
+
+    /** Run a live query on the owner for one of this relay's sockets; see {@link RelayQueryBatcher}. */
+    public runQuery(functionPath: string, request: RelayQueryRequest, bookmark?: string): Promise<RelayedRun> {
+        return this.queries.run(functionPath, request, bookmark);
+    }
+
+    // eslint-disable-next-line class-methods-use-this -- role hook: only an owner broadcasts deltas
+    public override forwardDelta(): Promise<void> {
+        return Promise.resolve();
+    }
+
+    // eslint-disable-next-line class-methods-use-this -- role hook: only an owner announces changed tables
+    public override resendOwedChanges(): Promise<boolean> {
+        return Promise.resolve(false);
+    }
+
+    // eslint-disable-next-line class-methods-use-this -- role hook: only an owner announces changed tables
+    public override owesChanges(): boolean {
+        return false;
     }
 
     // eslint-disable-next-line class-methods-use-this -- role hook: a relay receives no writes, so it never flushes its own CDC
@@ -2043,7 +2224,7 @@ class RelayMember extends RelayLink {
         // unsubscribe delivered while it was in flight used to take the slot
         // ahead of the subscribe it followed — inverting the pair and leaking
         // the owner's proxy registration until the relay detached.
-        const response = await this.queueShapeControl(connectionId, async () => {
+        const response = await this.shapeControl.run(connectionId, async () => {
             // Announce so the owner adds this relay to the set it multicasts deltas to.
             await this.announce();
 
@@ -2226,7 +2407,7 @@ class RelayMember extends RelayLink {
             return;
         }
 
-        await this.queueShapeControl(connectionId, async () =>
+        await this.shapeControl.run(connectionId, async () =>
             this.postRelayMessage(this.roleId.ownerKey, {
                 connectionId,
                 relayIndex: this.roleId.relayIndex as number,
@@ -2334,6 +2515,11 @@ class RelayMember extends RelayLink {
         return Promise.resolve();
     }
 
+    // eslint-disable-next-line class-methods-use-this -- role hook: a relay holds no rows to run a query on
+    protected override onQueryRun(): Promise<Response> {
+        return Promise.resolve(new Response("a relay runs no queries", { status: 421 }));
+    }
+
     // eslint-disable-next-line class-methods-use-this -- role hook: a relay can't seed (no op-log) — the owner does
     protected override onShapeSubscribe(): RelayShapeSeed {
         return { error: { code: "RELAY_CANNOT_SEED", message: "a relay has no op-log to seed from" } };
@@ -2383,44 +2569,21 @@ class RelayMember extends RelayLink {
         return { delivered: outcomes.filter((outcome) => outcome === "ok").length, matched: outcomes.length };
     }
 
-    /**
-     * Run `send` after every shape control frame already queued for
-     * `connectionId`, whatever their outcome — a failed post must not stall the
-     * queue behind it, and `requestRelayMessage` already swallows the transient
-     * cross-DO failure. Frames for other connections are untouched.
-     *
-     * No connection id means no `relayIndex:connectionId:subId` proxy key for a
-     * release to race against (the owner refuses to seed such a shape at all,
-     * and `releaseRelayShapes` returns before it gets here), so there is nothing
-     * to order and the frame goes straight out.
-     */
-    private async queueShapeControl<T>(connectionId: string | undefined, send: () => Promise<T>): Promise<T> {
-        if (connectionId === undefined) {
-            return send();
-        }
+    /** POST `message` to the owner and parse its answer; `undefined` when it did not give one. */
+    private async requestOwnerJson<T>(message: OwnerRelayFrame): Promise<T | undefined> {
+        const response = await this.requestRelayMessage(this.roleId.ownerKey, message);
 
-        const next = (this.shapeControl.get(connectionId) ?? Promise.resolve()).then(send, send);
-        // A holder rather than the promise itself, only so `drain` can name the
-        // tail it is about to become without reading its own declaration.
-        const tail: { chain?: Promise<undefined> } = {};
-        // Drop the entry only while it is still the tail: a frame that enqueued
-        // behind this one has already replaced it, and deleting then would let
-        // the NEXT frame skip the chain it was supposed to follow.
-        const drain = (): undefined => {
-            if (this.shapeControl.get(connectionId) === tail.chain) {
-                this.shapeControl.delete(connectionId);
-            }
+        if (response?.ok !== true) {
+            await response?.body?.cancel().catch(() => undefined);
 
             return undefined;
-        };
-        // Both arms, so a failed post neither stalls the queue behind it nor
-        // surfaces as an unhandled rejection on the copy the map holds.
-        const settled = next.then(drain, drain);
+        }
 
-        tail.chain = settled;
-        this.shapeControl.set(connectionId, settled);
-
-        return next;
+        try {
+            return (await response.json()) as T;
+        } catch {
+            return undefined;
+        }
     }
 
     /**
