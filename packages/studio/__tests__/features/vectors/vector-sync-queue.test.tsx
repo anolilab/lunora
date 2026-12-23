@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { LunoraProvider } from "@lunora/react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
