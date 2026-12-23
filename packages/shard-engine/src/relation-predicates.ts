@@ -31,7 +31,7 @@
 import { LunoraError } from "@lunora/errors";
 
 import type { RelationOperator } from "../../../shared/relation-operators";
-import { isRelationPredicate as isSharedRelationPredicate, RELATION_OPERATOR_SET } from "../../../shared/relation-operators";
+import { isRelationPredicate as isSharedRelationPredicate, RELATION_OPERATOR_SET, UNFILTERED_RELATION_SCOPE } from "../../../shared/relation-operators";
 import { mergeWhere } from "./aggregates";
 import { isMemoryTable } from "./ctx-db-memory";
 import {
@@ -288,13 +288,16 @@ const relationPredicateTables = (
             branches.forEach((branch) => relationPredicateTables(branch, schema, tableName, relationBaseWhere, reached));
         } else if (relation && isRelationPredicate(value)) {
             // A table already reached has had its policy walked; skipping it also ends a policy cycle.
+            // An unfiltered node reads every child row, so it expands no read policy.
+            const filter = Object.hasOwn(value, UNFILTERED_RELATION_SCOPE) ? undefined : relationBaseWhere;
+
             relationTargets(relation)
                 .filter((table) => !reached.has(table))
                 .forEach((table) => {
                     reached.add(table);
-                    relationPredicateTables(relationBaseWhere?.(table), schema, table, relationBaseWhere, reached);
+                    relationPredicateTables(filter?.(table), schema, table, filter, reached);
                 });
-            Object.values(value).forEach((nested) => relationPredicateTables(nested, schema, relation.table, relationBaseWhere, reached));
+            Object.values(value).forEach((nested) => relationPredicateTables(nested, schema, relation.table, filter, reached));
         }
     }
 
@@ -339,6 +342,11 @@ const assertAcyclicRelation = (
     relationBaseWhere: (table: string) => undefined | WhereInput,
     expanding: ReadonlySet<string>,
 ): void => {
+    // An unfiltered node reads every child row, so it expands no read policy and cannot cycle through one.
+    if (Object.hasOwn(predicate, UNFILTERED_RELATION_SCOPE)) {
+        return;
+    }
+
     for (const table of relationTargets(relation)) {
         if (expanding.has(table)) {
             throw new LunoraError(
@@ -610,9 +618,12 @@ const resolveRelationNode = async (
     relation: RelationDefinitionLike,
     predicate: Record<string, WhereInput>,
     parentTable: string,
-    context: ResolveContext,
+    resolveContext: ResolveContext,
 ): Promise<WhereInput> => {
     const clauses: WhereInput[] = [];
+    // A node the read policy marked unfiltered (a read `forbid`) is resolved over every child row, with no child
+    // read filter at any depth below it.
+    const context = Object.hasOwn(predicate, UNFILTERED_RELATION_SCOPE) ? { ...resolveContext, relationBaseWhere: undefined } : resolveContext;
 
     for (const operator of Object.keys(predicate)) {
         assertCardinality(operator, name, relation);

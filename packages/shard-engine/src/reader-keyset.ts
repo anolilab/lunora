@@ -374,4 +374,4 @@ const paginateStage = (
 };
 
 export type { KeysetStage, RowFilter };
-export { compileOrderByText, doWhereTextStrategy, paginateStage, scanKeyset, selectPageSql };
+export { compileOrderByText, doWhereTextStrategy, MIN_FILTER_BATCH, paginateStage, scanKeyset, selectPageSql };

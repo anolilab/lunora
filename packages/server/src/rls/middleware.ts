@@ -72,6 +72,7 @@ import { isPlainObject } from "@lunora/wire";
 // options bag. See `./where-match` for the full story.
 import { assertWithinBatchCap, DEFAULT_BATCH_LIMIT, resolveBatchCap } from "../../../../shared/batch-cap";
 import { previewPatch } from "../../../../shared/field-operators";
+import { isRelationPredicate, UNFILTERED_RELATION_SCOPE } from "../../../../shared/relation-operators";
 import type { PolicyMiddleware } from "../builder/types";
 import type { QueryPlan } from "../data-model";
 import type { FacadeEntry } from "../facade";
@@ -317,11 +318,19 @@ interface DatabaseWriterLike {
     aggregate: (tableName: string, options: AggregateArgs) => Promise<null | number | string>;
     /** Update-policy check on row `id` with no write; see `@lunora/shard-engine`'s `DatabaseWriterLike.assertPatchAllowed`. */
     assertPatchAllowed?: (table: string, id: string) => Promise<void>;
-    count: (tableName: string, whereOrArgs?: CountArgs | WhereInput) => Promise<number>;
 
+    /**
+     * The scalar foreign keys each table's writes verify against a parent row of this database. Published by the
+     * writer (see `@lunora/shard-engine`'s `DatabaseWriterLike`); the wrapper refuses a parent the caller cannot
+     * read exactly where the writer refuses an absent one.
+     */
+    checkedForeignKeys?: ReadonlyMap<string, ReadonlyArray<RelationEdgeLike>>;
+
+    count: (tableName: string, whereOrArgs?: CountArgs | WhereInput) => Promise<number>;
     delete: (table: string, id: string, options?: { hard?: boolean; verify?: DeleteVerifier; verifyCascade?: CascadeVerifier }) => Promise<void>;
     /** Uncapped, chunked erase of a whole table. The RLS wrapper gates each row like a single delete. */
     deleteAll?: (tableName: string, options?: { chunkSize?: number; hard?: boolean }) => Promise<{ deleted: number }>;
+
     /** `verify` maps an id to the delete verdict the store takes on the row it reads, as `delete`'s is. */
     deleteMany: (
         table: string,
@@ -722,6 +731,49 @@ const assertForbidPredicate = (decision: WhereInput): void => {
 };
 
 /**
+ * A copy of a forbid's decision with every relation predicate node marked unfiltered, so the engine resolves
+ * `some` / `is` / `every` / `none` (under `NOT` too) over every child row rather than only the rows the caller can
+ * read. A grant widens what a caller sees, so it may only lean on rows the caller can read; a forbid narrows, and
+ * one that missed a flagged child because someone else wrote it would hide nothing. The decision is copied, never
+ * marked in place: a policy may return one shared object that a grant reads too.
+ */
+const markForbidRelations = (decision: WhereInput): WhereInput => {
+    const copy: Record<string, unknown> = {};
+
+    for (const [key, value] of Object.entries(decision)) {
+        // eslint-disable-next-line @typescript-eslint/no-use-before-define -- mutual recursion with markForbidValue, which walks nested decisions
+        copy[key] = markForbidValue(key, value);
+    }
+
+    return copy;
+};
+
+/** One entry of a forbid decision: a boolean group, a relation node (marked), or a column predicate (kept). */
+const markForbidValue = (key: string, value: unknown): unknown => {
+    if ((key === "AND" || key === "OR") && Array.isArray(value)) {
+        return value.map((branch: WhereInput) => markForbidRelations(branch));
+    }
+
+    if (key === "NOT" && isPlainObject(value)) {
+        return markForbidRelations(value);
+    }
+
+    if (!isRelationPredicate(value)) {
+        return value;
+    }
+
+    const node: Record<PropertyKey, unknown> = {};
+
+    for (const [operator, nested] of Object.entries(value)) {
+        node[operator] = isPlainObject(nested) ? markForbidRelations(nested) : nested;
+    }
+
+    node[UNFILTERED_RELATION_SCOPE] = true;
+
+    return node;
+};
+
+/**
  * Decide the effective read `baseWhere` for a table: the OR of the allowing read
  * policies' grants ({@link grantedReadWhere}), minus every row a `forbid` read
  * policy refuses. A forbid returning `true` denies the read outright; one
@@ -758,7 +810,7 @@ const computeReadBaseWhere = <Context>(policies: ReadonlyArray<Policy<Context>>,
     }
 
     const exclusions = forbidden.map((decision): WhereInput => {
-        return { NOT: decision };
+        return { NOT: markForbidRelations(decision) };
     });
 
     const granted = grantedReadWhere(policies, context);
@@ -1448,6 +1500,126 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
     };
 
     /**
+     * The ids of `ids` that a read of `tableName` by this caller returns: the same routing and read filter every
+     * other read here takes. Under `.rls("required")` a table with no read policy makes the guarded read throw,
+     * which for this question means "none are readable".
+     */
+    const readableIds = async (tableName: string, ids: ReadonlyArray<string>): Promise<ReadonlySet<string>> => {
+        try {
+            const { page } = await route(tableName).findMany(tableName, {
+                baseWhere: readBase(tableName).baseWhere,
+                limit: ids.length,
+                relationBaseWhere: relationReadFilter,
+                where: { _id: { in: [...ids] } },
+            });
+
+            return new Set(page.map((row: Record<string, unknown>) => String(row["_id"])));
+        } catch (error) {
+            if (isLunoraError(error) && error.code === "RLS_REQUIRED") {
+                return new Set();
+            }
+
+            throw error;
+        }
+    };
+
+    const isVisibleToReader = async (tableName: string, id: string): Promise<boolean> => {
+        try {
+            const row = await route(tableName).findFirst(tableName, {
+                baseWhere: readBase(tableName).baseWhere,
+                relationBaseWhere: relationReadFilter,
+                where: { _id: id },
+            });
+
+            return row !== null;
+        } catch (error) {
+            if (isLunoraError(error) && error.code === "RLS_REQUIRED") {
+                return false;
+            }
+
+            throw error;
+        }
+    };
+
+    /** The foreign keys a write of `document` sets (against the row as it stands, `stored`): `[edge, parent id]`. */
+    const writtenForeignKeys = (
+        tableName: string,
+        edges: ReadonlyArray<RelationEdgeLike>,
+        document: Record<string, unknown>,
+        stored: Record<string, unknown> | undefined,
+    ): [RelationEdgeLike, string][] => {
+        const written: [RelationEdgeLike, string][] = [];
+
+        for (const edge of edges) {
+            const value = document[edge.column];
+
+            // The writer's own check skips these too: an unchanged key, and a reference to the row's own `_id`.
+            if (typeof value === "string" && stored?.[edge.column] !== value && !(edge.targetTable === tableName && document["_id"] === value)) {
+                written.push([edge, value]);
+            }
+        }
+
+        return written;
+    };
+
+    /**
+     * Refuse a written foreign key whose parent this caller cannot read, with the error the writer gives an absent
+     * parent. The writer's own existence check runs in raw SQL, so without this a hidden parent answers `ok` where
+     * an absent id answers a validation error (an existence oracle), and a raw key attaches a row to a parent the
+     * caller has no right to see (`connect` already refuses that). Only keys the writer itself checks are
+     * considered (`checkedForeignKeys`), and only against parents with a read policy: a table without one keeps
+     * the writer's behaviour. `stored` is the row as it stands, so an unchanged key is not re-judged.
+     * One read per parent table covers the whole batch. A parent that does not exist is left to the writer's own
+     * check, which runs after a `before` trigger that may create it and gives the same error.
+     */
+    const assertParentsReadable = async (
+        tableName: string,
+        entries: ReadonlyArray<{ document: Record<string, unknown>; id?: string; stored?: Record<string, unknown> }>,
+    ): Promise<void> => {
+        const edges = (base.checkedForeignKeys?.get(tableName) ?? []).filter((edge) => readBase(edge.targetTable).restricts);
+        const written: [RelationEdgeLike, string][] = [];
+
+        for (const { document, id, stored } of entries) {
+            if (edges.length === 0) {
+                break;
+            }
+
+            let keys = writtenForeignKeys(tableName, edges, document, stored);
+
+            // A row of a table with no policy of its own is not located by the update gate, so its stored image is
+            // read here, and only when a key would otherwise be judged: an unchanged key is not re-judged.
+            if (keys.length > 0 && stored === undefined && id !== undefined) {
+                // eslint-disable-next-line no-await-in-loop -- one read of the stored row, only for a write that sets a key
+                const current = await raw.get(tableName, id);
+
+                keys = writtenForeignKeys(tableName, edges, document, current ?? undefined);
+            }
+
+            written.push(...keys);
+        }
+
+        const idsByParent = new Map<string, Set<string>>();
+
+        for (const [edge, value] of written) {
+            idsByParent.set(edge.targetTable, (idsByParent.get(edge.targetTable) ?? new Set()).add(value));
+        }
+
+        const readable = new Map<string, ReadonlySet<string>>();
+
+        for (const [parent, ids] of idsByParent) {
+            // eslint-disable-next-line no-await-in-loop -- one read per parent table
+            readable.set(parent, await readableIds(parent, [...ids]));
+        }
+
+        for (const [edge, value] of written) {
+            // eslint-disable-next-line no-await-in-loop -- only a key the caller cannot read, and only to tell hidden from absent
+            if (readable.get(edge.targetTable)?.has(value) !== true && (await raw.get(edge.targetTable, value)) !== null) {
+                throw new LunoraError("VALIDATION_ERROR", `${edge.name} references ${edge.targetTable} row "${value}", which does not exist`);
+            }
+        }
+    };
+
+    /**
      * Locate the row + table and evaluate the matching write policy against the
      * pre-write row (and the post-image for updates), choosing the writer that
      * performs the mutation; `gateById` then performs it. Split from the write so
@@ -1473,7 +1645,7 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
         op: Exclude<Policy["on"], "insert" | "read">,
         computeNextRow?: (preRow: Record<string, unknown>) => Record<string, unknown>,
         prefetched?: LocatedRow,
-    ): Promise<{ owner: string | undefined; writer: RlsDatabase }> => {
+    ): Promise<{ owner: string | undefined; row?: Record<string, unknown>; writer: RlsDatabase }> => {
         const located = await findRowTable(table, id, prefetched);
 
         if (!located) {
@@ -1499,7 +1671,7 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
 
         // Policy table, write authorized: perform on the UNGUARDED `raw` writer
         // (the guard would otherwise deny this protected table).
-        return { owner: located.tableName, writer: raw };
+        return { owner: located.tableName, row: located.row, writer: raw };
     };
 
     const gateById = async <R>(
@@ -1648,7 +1820,10 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
         patch: Record<string, unknown>,
         prefetched?: LocatedRow,
     ): Promise<{ options: PatchWriteOptions; writer: RlsDatabase }> => {
-        const { owner, writer } = await decideById(table, id, "update", (preRow) => previewPatchedRow(table, patch, preRow), prefetched);
+        const { owner, row, writer } = await decideById(table, id, "update", (preRow) => previewPatchedRow(table, patch, preRow), prefetched);
+
+        // After the update verdict, so a denial reads as before; before any write, so a refused key writes nothing.
+        await assertParentsReadable(table, [{ document: patch, id, stored: row }]);
 
         return { options: { verify: owner === undefined ? undefined : (previous, next) => allowsWrite(owner, "update", previous, next) }, writer };
     };
@@ -1987,6 +2162,8 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
                     throw new LunoraError("FORBIDDEN", `insert on "${tableName}" denied by policy`);
                 }
 
+                await assertParentsReadable(tableName, [{ document }]);
+
                 // Policy table, insert authorized: write through the UNGUARDED
                 // `raw` writer (the guard would deny this protected table). The store
                 // fills defaults after this check, so it takes the verdict again on the
@@ -1996,6 +2173,8 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
 
             // Non-policy table → GUARDED `base` enforces secure-by-default: a
             // protected, policy-less table is denied; a `.public()` one passes.
+            await assertParentsReadable(tableName, [{ document }]);
+
             return base.insert(tableName, document, options);
         },
 
@@ -2017,10 +2196,24 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
                     }
                 }
 
+                await assertParentsReadable(
+                    tableName,
+                    documents.map((document) => {
+                        return { document };
+                    }),
+                );
+
                 return raw.insertMany(tableName, documents, { ...options, verify: insertVerdict(tableName, options?.verify) });
             }
 
             // Non-policy table → GUARDED `base` enforces secure-by-default.
+            await assertParentsReadable(
+                tableName,
+                documents.map((document) => {
+                    return { document };
+                }),
+            );
+
             return base.insertMany(tableName, documents, options);
         },
 
@@ -2039,10 +2232,24 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
                     }
                 }
 
+                await assertParentsReadable(
+                    tableName,
+                    documents.map((document) => {
+                        return { document };
+                    }),
+                );
+
                 return raw.insertManyUnsafe(tableName, documents, { ...options, verify: insertVerdict(tableName, options?.verify) });
             }
 
             // Non-policy table → GUARDED `base` enforces secure-by-default.
+            await assertParentsReadable(
+                tableName,
+                documents.map((document) => {
+                    return { document };
+                }),
+            );
+
             return base.insertManyUnsafe(tableName, documents, options);
         },
 
@@ -2068,6 +2275,15 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
                     throw new LunoraError("INTERNAL", `ctx.db.patchIf on "${tableName}" is unsupported: this writer has no conditional write`);
                 }
 
+                // `applied` answers the caller's `where` against the stored row, so on a row the read policy hides
+                // it would confirm a guess about columns the caller cannot read. The update gate has already
+                // passed here (its errors are unchanged); a hidden row with a `where` is answered as "not applied"
+                // and nothing is written, the same as an absent id. An empty `where` asks nothing about the row.
+                if (Object.keys(args.where).length > 0 && !(await isVisibleToReader(tableName, id))) {
+                    // eslint-disable-next-line unicorn/no-null -- `doc` is `Record | null`; a hidden row reads as absent
+                    return { applied: false, doc: null };
+                }
+
                 return writer.patchIf(tableName, id, { ...args, verify: bothVerify(args.verify, options.verify) });
             });
 
@@ -2077,16 +2293,7 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
 
             // Under `.rls("required")` a table with no read policy makes the guarded read throw,
             // after the write has committed. The caller cannot read that row, so it is not visible.
-            const visible = await wrapped.get(tableName, id).then(
-                (row) => row !== null,
-                (error: unknown) => {
-                    if (isLunoraError(error) && error.code === "RLS_REQUIRED") {
-                        return false;
-                    }
-
-                    throw error;
-                },
-            );
+            const visible = await isVisibleToReader(tableName, id);
 
             if (visible) {
                 return result;
@@ -2267,7 +2474,14 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
                           // The runtime objects are the same ones either way.
                           {
                               findMany: async (tableName: string, args?: QueryArgs) => wrapped.findMany(tableName, args),
-                              lookupById: async (id: string) => raw.lookupById?.(id),
+                              // A start row the caller cannot read is answered as an id that resolves to no table, the
+                              // same BAD_REQUEST an absent id gets; otherwise NOT_FOUND naming the table would tell
+                              // a hidden row from an absent one.
+                              lookupById: async (id: string) => {
+                                  const located = await raw.lookupById?.(id);
+
+                                  return located?.tableName !== undefined && !(await isVisibleToReader(located.tableName, id)) ? undefined : located;
+                              },
                           } as unknown as Parameters<typeof findRelated>[0],
                           relationEdges,
                           start,
@@ -2304,9 +2518,10 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
             // the store fills in (a schema default, an update hook), which only the store knows: judged here, a policy
             // column the document leaves out and a default fills would be refused. The store takes the verdict on
             // that row instead.
-            const { owner, writer } = await decideById(table, id, "update");
+            const { owner, row, writer } = await decideById(table, id, "update");
             const policy: PatchVerifier | undefined = owner === undefined ? undefined : (previous, next) => allowsWrite(owner, "update", previous, next);
 
+            await assertParentsReadable(table, [{ document, id, stored: row }]);
             await writer.replace(table, id, document, { ...options, verify: bothVerify(options?.verify, policy) });
         },
 

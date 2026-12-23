@@ -44,6 +44,7 @@ import type { CrossShardCountArgs, CrossShardReadArgs, QueryPage } from "@lunora
 import { decodeWire, encodeWire } from "@lunora/wire";
 
 import { encodeIdentityHeader, encodeUserIdHeader } from "../../../shared/identity-header";
+import { encodeUnfilteredScope } from "../../../shared/relation-operators";
 import { LunoraError } from "./errors";
 
 /**
@@ -173,7 +174,7 @@ const createCrossShardRelationCapabilities = (options: CrossShardRelationOptions
                 // hand-written list is exactly how that happens when
                 // `CrossShardReadArgs` grows. `JSON.stringify` drops `undefined`,
                 // so the wire bytes are identical either way.
-                args: { ...args, table },
+                args: { ...args, relationPolicies: encodeUnfilteredScope(args.relationPolicies), table, where: encodeUnfilteredScope(args.where) },
                 fanOut: { merge: { kind: "concat" }, table },
                 functionPath: "__lunora_relation__:read",
             },
@@ -189,7 +190,7 @@ const createCrossShardRelationCapabilities = (options: CrossShardRelationOptions
             options,
             {
                 // Spread for the reason the reader gives: `relationPolicies` dropped here is an RLS bypass.
-                args: { ...args, table },
+                args: { ...args, relationPolicies: encodeUnfilteredScope(args.relationPolicies), table, where: encodeUnfilteredScope(args.where) },
                 fanOut: { merge: { kind: "sum" }, table },
                 functionPath: "__lunora_relation__:count",
             },

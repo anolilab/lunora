@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { isPushableWhere, whereFilter } from "../src/reader-where-filter";
+import { isPushableWhere, planWherePushdown, whereFilter, wherePrefilter } from "../src/reader-where-filter";
 import type { ValidatorLike } from "../src/schema-types";
 
 const kind = (name: string): ValidatorLike => {
@@ -100,5 +100,48 @@ describe(whereFilter, () => {
 
         expect(filter({ userId: "u1" })).toBe(true);
         expect(filter({ userId: "u2" })).toBe(false);
+    });
+});
+
+describe(planWherePushdown, () => {
+    const keep = (): boolean => true;
+
+    it("pushes a wholly pushable whereFilter whole and exact", () => {
+        expect.assertions(1);
+        expect(planWherePushdown(whereFilter({ userId: "u1", active: true }, keep), shape)).toStrictEqual({
+            exact: true,
+            where: { userId: "u1", active: true },
+        });
+    });
+
+    it.each([
+        [{ userId: "u1", score: { gte: 5 } }, [{ userId: "u1" }]],
+        [{ AND: [{ userId: "u1" }, { score: { gte: 5 } }, { NOT: { code: "x" } }] }, [{ userId: "u1" }]],
+        [
+            { AND: [{ AND: [{ userId: "u1" }] }, { OR: [{ code: "a" }, { code: "b" }] }], score: { lt: 1 } },
+            [{ userId: "u1" }, { OR: [{ code: "a" }, { code: "b" }] }],
+        ],
+    ])("pushes only the exact conjuncts of %o, as a superset", (where, conjuncts) => {
+        expect.assertions(1);
+        expect(planWherePushdown(whereFilter(where as never, keep), shape)).toStrictEqual({ exact: false, where: { AND: conjuncts } });
+    });
+
+    it.each([[{ score: { gte: 5 } }], [{ OR: [{ userId: "u1" }, { score: { gte: 5 } }] }], [{ NOT: { userId: "u1" } }], [{ level: 1n }]])(
+        "pushes nothing of %o: no conjunct is proven exact",
+        (where) => {
+            expect.assertions(1);
+            expect(planWherePushdown(whereFilter(where as never, keep), shape)).toBeUndefined();
+        },
+    );
+
+    it("never pushes inexact MySQL text conjuncts", () => {
+        expect.assertions(1);
+        expect(planWherePushdown(whereFilter({ userId: "u1", score: { gte: 5 } }, keep), shape, false)).toBeUndefined();
+    });
+
+    it("treats a prefilter as a superset even when its where is wholly pushable", () => {
+        expect.assertions(2);
+        expect(planWherePushdown(wherePrefilter({ userId: "u1" }, keep), shape)).toStrictEqual({ exact: false, where: { AND: [{ userId: "u1" }] } });
+        expect(planWherePushdown(keep, shape)).toBeUndefined();
     });
 });

@@ -99,8 +99,8 @@ import { UNVOUCHABLE_DEP } from "./read-footprint";
 import type { IndexKeyEntry, KeyRange } from "./read-write-set";
 import { buildIndexRange, idIndexKey, indexKeysForRow, withUnknownIndexKeys } from "./read-write-set";
 import type { KeysetStage, RowFilter } from "./reader-keyset";
-import { compileOrderByText, doWhereTextStrategy, paginateStage, scanKeyset, selectPageSql } from "./reader-keyset";
-import { isPushableWhere, whereOfFilter } from "./reader-where-filter";
+import { compileOrderByText, doWhereTextStrategy, MIN_FILTER_BATCH, paginateStage, scanKeyset, selectPageSql } from "./reader-keyset";
+import { planWherePushdown } from "./reader-where-filter";
 import { deriveRelationEdges, findRelated } from "./relation-graph";
 import type { RelationExistsMarker } from "./relation-predicates";
 import {
@@ -718,6 +718,8 @@ const searchViaFts = (
     search: SearchStage,
     limit: number,
     scopeCondition?: SQL,
+    /** Receives how many rows the statement returned, before unparseable documents are dropped. */
+    onFetched?: (count: number) => void,
 ): { document: Record<string, unknown>; score: number }[] => {
     const tokens = tokenizeSearch(search.query, createSearchAnalyzer(search.definition.language));
 
@@ -755,8 +757,11 @@ const searchViaFts = (
     query = dsql`${query} ORDER BY s.${dsql.identifier("__score__")} DESC, m._creationTime DESC, m.id ASC LIMIT ${dsql.raw(String(limit))}`;
 
     const results: { document: Record<string, unknown>; score: number }[] = [];
+    let fetched = 0;
 
     for (const row of runDrizzle(sql, query)) {
+        fetched += 1;
+
         const record = tryRowToDocument(row);
 
         if (record) {
@@ -765,6 +770,8 @@ const searchViaFts = (
             results.push({ document: record, score: typeof rawScore === "number" ? rawScore : Number(rawScore ?? 0) });
         }
     }
+
+    onFetched?.(fetched);
 
     return results;
 };
@@ -1014,6 +1021,53 @@ const takeMatching = <T>(
     }
 
     return result;
+};
+
+/** The most rows a search under an in-memory filter reads before it refuses: eight times the search cap. */
+const MAX_FILTERED_SEARCH_WINDOW = MAX_SEARCH_SCAN * 8;
+
+/**
+ * Read a relevance-ordered search under in-memory filters until `want` rows pass or the source is spent.
+ * Relevance order cannot be seeked past, so each round re-reads from the top with a doubled window (about
+ * twice the rows of the last round in total); a statement that returned fewer rows than it asked for means
+ * nothing is left. `fetched` is that statement's own row count, since unparseable documents are dropped from
+ * the rows. The window is bounded at {@link MAX_FILTERED_SEARCH_WINDOW}: a search whose matches sit behind
+ * more rows than that is refused rather than read without limit or answered short.
+ * @returns the passing rows, and how many rows were read across the rounds, for metering
+ */
+const growSearchWindow = <T extends { document: Record<string, unknown> }>(
+    read: (rows: number) => T[],
+    fetched: () => number,
+    filters: ReadonlyArray<RowFilter>,
+    want: number,
+): { matched: T[]; scanned: number } => {
+    if (want === 0) {
+        return { matched: [], scanned: 0 };
+    }
+
+    let batch = Math.max(want, MIN_FILTER_BATCH);
+    let scanned = 0;
+
+    for (;;) {
+        const window = read(batch);
+
+        scanned += fetched();
+
+        const matched = takeMatching(window, filters, want, (entry) => entry.document);
+
+        if (matched.length >= want || fetched() < batch) {
+            return { matched, scanned };
+        }
+
+        if (batch >= MAX_FILTERED_SEARCH_WINDOW) {
+            throw new LunoraError(
+                "BAD_REQUEST",
+                `fewer than ${String(want)} of the ${String(batch)} best-ranked documents pass this search's filters — narrow the search with filters that run in the query, or read it a page at a time with .paginate()`,
+            );
+        }
+
+        batch = Math.min(batch * 2, MAX_FILTERED_SEARCH_WINDOW);
+    }
 };
 
 /**
@@ -1324,12 +1378,13 @@ const buildReader = (
         backfillSearchIndexesForTable(unwrapSql(sql), tableName, tableDefinition);
 
         // Relevance order means the engine read is always bounded: the caller's
-        // limit when there is one, `MAX_SEARCH_SCAN` otherwise — including when an
-        // in-memory `.filter()` runs on top, which narrows *within* that window
-        // rather than widening the read. A pushed filter is already in the SQL,
-        // so it keeps the caller's limit.
+        // limit when there is one, `MAX_SEARCH_SCAN` otherwise. A pushed filter is
+        // already in the SQL, so it keeps the caller's limit. An in-memory filter
+        // (a read policy that is not pushed, a `.filter()`) runs on top of the read
+        // and can reject any of it, so under one the read grows instead; see the
+        // batch loop below.
         const selective = stage.inMemoryFilters.length > 0;
-        const engineLimit = resolveSearchScan(selective ? undefined : limit);
+        const engineLimit = resolveSearchScan(limit);
         const viaFts = isFtsAvailable(sql);
 
         // Refuse rather than answer from a half-built index. A NEW search index
@@ -1369,15 +1424,40 @@ const buildReader = (
         }
 
         const scope = scopeCondition();
-        const scored = viaFts ? searchViaFts(sql, tableName, search, engineLimit, scope) : searchViaScan(sql, tableName, search, engineLimit, scope);
+        let fetched = 0;
+        const read = (rows: number): { document: Record<string, unknown>; score: number }[] =>
+            viaFts
+                ? searchViaFts(sql, tableName, search, rows, scope, (count) => {
+                      fetched = count;
+                  })
+                : searchViaScan(sql, tableName, search, rows, scope);
+        const filters = allFilters();
+
+        // The FTS layout orders by relevance in SQL, so a rejected row must not end the read: rows the
+        // filter rejects (another identity's, under a policy) would otherwise fill the window and push
+        // the caller's own matches out of it, answering short with no error. The read doubles its window
+        // until `engineLimit` rows pass or the source is spent (a short window), as the keyset reader does.
+        // The scan fallback has no relevance order in SQL and keeps its one bounded window.
+        if (selective && viaFts) {
+            const grown = growSearchWindow(read, () => fetched, filters, engineLimit);
+
+            searchScanned = grown.scanned;
+
+            // One past the cap passed: the caller asked for everything and more than the cap matched.
+            if (limit === undefined) {
+                assertSearchWithinCap(grown.matched);
+            }
+
+            return grown.matched;
+        }
+
+        const scored = read(selective ? resolveSearchScan(undefined) : engineLimit);
 
         // An unbounded read asked for one row past the cap; if it came back
         // full, the caller would otherwise receive a prefix that looks whole.
         if (!selective && limit === undefined) {
             assertSearchWithinCap(scored);
         }
-
-        const filters = allFilters();
 
         searchScanned = scored.length;
 
@@ -1594,14 +1674,19 @@ const buildReader = (
             return runFetchScored();
         },
         filter(predicate) {
-            // A `whereFilter` whose `where` SQL keeps exactly — see
-            // `isPushableWhere` — joins every terminal's SQL. It still runs over
-            // every returned row either way; being pushed only lets a bounded
-            // read keep its LIMIT.
-            const where = whereOfFilter(predicate);
+            // A `whereFilter` whose `where` SQL keeps exactly — see `isPushableWhere` — joins every
+            // terminal's SQL. It still runs over every returned row either way; being pushed only
+            // lets a bounded read keep its LIMIT. A `where` that is not wholly pushable still has its
+            // exact conjuncts pushed as a pre-filter (a tenant equality beside a range): SQL then
+            // keeps a superset, so the predicate stays an in-memory filter and the read selective,
+            // but a search window or a keyset batch fills only with rows of the caller's partition.
+            const pushdown = planWherePushdown(predicate, tableDefinition.shape);
 
-            if (where !== undefined && isPushableWhere(where, tableDefinition.shape)) {
-                stage.pushedWhere = mergeWhere(stage.pushedWhere, where);
+            if (pushdown !== undefined) {
+                stage.pushedWhere = mergeWhere(stage.pushedWhere, pushdown.where);
+            }
+
+            if (pushdown?.exact === true) {
                 stage.verifyFilters.push(predicate);
             } else {
                 stage.inMemoryFilters.push(predicate);
@@ -5666,6 +5751,9 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
 
         /** Published so a chunked delete knows which tables cannot trust a page-wide row image — see `DatabaseWriterLike.deleteRereadTables`. */
         deleteRereadTables,
+
+        /** Published so a wrapper hiding some parents can refuse them the way an absent one is refused — see `DatabaseWriterLike.checkedForeignKeys`. */
+        checkedForeignKeys: readonlyMapView(checkedForeignKeys),
 
         /** Published so `mask()` can derive which index reads carry a masked column — see `DatabaseWriterLike.indexFields`. */
         indexFields,

@@ -32,6 +32,22 @@ type WhereFilter = RowPredicate & { readonly [WHERE_FILTER]: WhereInput };
 const whereFilter = (where: WhereInput, predicate: RowPredicate): WhereFilter =>
     Object.assign((document: Record<string, unknown>) => predicate(document), { [WHERE_FILTER]: where });
 
+/** Registered like {@link WHERE_FILTER}: a tag a reader may only use to narrow its read, never to replace the predicate. */
+const WHERE_PREFILTER: unique symbol = Symbol.for("lunora.reader.wherePrefilter") as never;
+
+/** A predicate that keeps a row only if its `where` does — the converse need not hold. */
+type WherePrefilter = RowPredicate & { readonly [WHERE_PREFILTER]: WhereInput };
+
+/**
+ * Tag `predicate` with a `where` that every row it keeps satisfies, without the predicate keeping
+ * every row the `where` does (it also checks something SQL cannot, or something that must not reach
+ * SQL). A reader may push the exact conjuncts of that `where` as a pre-filter, because dropping
+ * conjuncts only widens what SQL keeps, and the predicate still decides every row it returns.
+ * @returns a new function; `predicate` itself is not mutated
+ */
+const wherePrefilter = (where: WhereInput, predicate: RowPredicate): WherePrefilter =>
+    Object.assign((document: Record<string, unknown>) => predicate(document), { [WHERE_PREFILTER]: where });
+
 /** The `where` a {@link whereFilter} carries, or `undefined` for an untagged predicate. */
 const whereOfFilter = (predicate: RowPredicate): undefined | WhereInput => (predicate as Partial<WhereFilter>)[WHERE_FILTER];
 
@@ -146,5 +162,52 @@ const isPushableWhere = (where: WhereInput, shape: Readonly<Record<string, Valid
         );
     });
 
-export type { WhereFilter };
-export { isPushableWhere, whereFilter, whereOfFilter };
+/**
+ * The conjuncts every row of `where` must satisfy: its implicit keys and the members of a top-level
+ * `AND` array (nested ones too), each as a `where` of its own. An `OR` or `NOT` is one conjunct as a
+ * whole, never split. A malformed `AND` contributes none, which only widens.
+ */
+const topLevelConjuncts = (where: WhereInput): WhereInput[] =>
+    Object.entries(where).flatMap(([key, value]): WhereInput[] => {
+        if (key !== "AND") {
+            return [{ [key]: value }];
+        }
+
+        return Array.isArray(value) ? value.flatMap((member) => (isPlainRecord(member) ? topLevelConjuncts(member as WhereInput) : [])) : [];
+    });
+
+/** What a reader may push into SQL for one `.filter()` predicate. */
+type WherePushdown = {
+    /** True when SQL keeps exactly the rows the predicate keeps; false when it only keeps a superset. */
+    readonly exact: boolean;
+    readonly where: WhereInput;
+};
+
+/**
+ * The part of a tagged predicate's `where` a reader can push, or `undefined` when none of it can.
+ *
+ * A wholly pushable {@link whereFilter} is pushed whole and exact. Otherwise the conjuncts that
+ * {@link isPushableWhere} proves exact are pushed as a pre-filter: SQL then keeps a superset of what
+ * the predicate keeps, so it can never hide a row the predicate keeps, and a bounded read must still
+ * treat the predicate as selective.
+ */
+const planWherePushdown = (predicate: RowPredicate, shape: Readonly<Record<string, ValidatorLike>>, exactText = true): undefined | WherePushdown => {
+    const exact = whereOfFilter(predicate);
+
+    if (exact !== undefined && isPushableWhere(exact, shape, exactText)) {
+        return { exact: true, where: exact };
+    }
+
+    const source = exact ?? (predicate as Partial<WherePrefilter>)[WHERE_PREFILTER];
+
+    if (source === undefined) {
+        return undefined;
+    }
+
+    const pushable = topLevelConjuncts(source).filter((conjunct) => isPushableWhere(conjunct, shape, exactText));
+
+    return pushable.length === 0 ? undefined : { exact: false, where: { AND: pushable } };
+};
+
+export type { WhereFilter, WherePrefilter, WherePushdown };
+export { isPushableWhere, planWherePushdown, topLevelConjuncts, whereFilter, whereOfFilter, wherePrefilter };

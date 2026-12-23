@@ -73,6 +73,10 @@ cleared and any update hook applied. A write that would change the `.softDelete(
 is refused with `BAD_REQUEST` before any policy can allow it: only
 `delete()` (under the delete policy) and `restore()` change it.
 
+`patchIf` answers whether its `where` matched, which would let a caller probe a row's columns. So for a row the
+caller's read policy hides, a `patchIf` with a non-empty `where` reports `applied: false` and writes nothing; with an
+empty `where` it asks nothing about the row and still reports `applied: true` without returning the row.
+
 ### Policies are keyed on table names
 
 A policy applies to the exact `table` it names. After a `.renamedFrom()` rename the rows live under the new name, so
@@ -284,9 +288,15 @@ definePolicy({
 });
 ```
 
-The child read is itself filtered by the child table's own read policy, so a
-relation predicate can never widen visibility past what the caller could read
+A relation predicate in a **grant** reads the child table through the child's own
+read policy, so it can never widen visibility past what the caller could read
 directly (`every` therefore means "every child _the caller can read_ matches").
+A relation predicate in a **`forbid`** is the other way round: it sees every child
+row, whoever may read it. A forbid narrows what the caller sees, so a forbid on
+`comments: { some: { flagged: true } }` hides the document when the flagged
+comment is someone else's, and `none` / `every` (also under `NOT`) count the
+children the caller cannot read too. The child table's read policy does not apply
+to that resolution, and neither does `.rls("required")` for the child table.
 
 Relation predicates are a **read-policy** capability. A write policy evaluates a
 single in-memory candidate row and has no fetcher, so a relation predicate in an
@@ -329,13 +339,24 @@ misspelt table guards nothing, and this one fails to compile instead.
   `take(n)` reads about `n` rows. Any other policy (ranges, `contains`, `NOT`,
   relation predicates, a value whose type differs from the column's), and any
   policy behind `mask()`, is checked row by row: bounded reads then fetch rows
-  in growing batches until they have `n` matches. A `.global()` table only
+  in growing batches until they have `n` matches. A search on a sharded table
+  grows its relevance window the same way, so rows of other users that rank higher
+  cannot push the caller's own matches out of it; the window stops at 8,192 rows,
+  past which the search throws `BAD_REQUEST` instead of answering short. When a
+  policy that is not pushed as a whole is an `AND` of conjuncts (the keys of one
+  object, or the members of a top-level `AND`), the conjuncts that are pushed
+  still go into the SQL as a pre-filter, and the full policy still decides every
+  row. A policy `{ tenantId: me, priority: { gte: 5 } }` therefore reads only the
+  caller's own tenant, searches and keyset reads alike, and another tenant's
+  rows can never fill the window. A policy with no such conjunct (a bare range,
+  or an `OR` or `NOT` at the top) is not split and keeps the bounded window.
+  Behind `mask()` only the conjuncts that name no masked column are pushed. A `.global()` table only
   offers the search chain (`withSearchIndex()`); the same equality policies go
   into its search SQL, except string and id comparisons on MySQL, whose
   collation may fold case. Any other policy there is checked over the whole
   relevance window (at most 1,024 matches). Either way the policy is enforced
-  on every returned row. A pushed policy makes a guarded search behave like an
-  unguarded one at the cap: `collect()` or iteration over more than 1,024
+  on every returned row. A guarded search behaves like an unguarded one at the
+  cap, pushed policy or not: `collect()` or iteration over more than 1,024
   visible matches, or `take(n)` with `n` above 1,024, throws `BAD_REQUEST`
   instead of returning a truncated window.
 - **Writes throw on denial.** `insert`, `patch`/`replace`, and `delete` evaluate

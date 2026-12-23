@@ -184,10 +184,15 @@ The 1024 bounds documents **returned**, not the work the engine does: ranking is
 an aggregate over every matching token row, so a very common term is expensive
 even when you only read the top 20. Narrow with `filterFields` where you can.
 
-One consequence of that: a `.filter()` applied on top of a search, including the
-one row-level security installs, runs over that 1024-row window rather than
-widening it, so a restrictive read policy can leave fewer rows than you asked
-for.
+One consequence of that: on a shard-local table, a `.filter()` applied on top of
+a search, including the one row-level security installs, reads the ranked results
+in growing batches until it has the rows you asked for or the matches run out, so
+a restrictive filter does not leave you with fewer rows than exist. The read stops
+at 8192 ranked rows; a filter that rejects more than that throws `BAD_REQUEST`
+instead of returning a short page. The exact equality conjuncts of such a filter,
+like a tenant check beside a range, run in the query first, so only rows that pass
+them count against that limit. On a `.global()` table the filter still runs
+over the 1024-row window.
 
 ## Backfill and `staged`
 

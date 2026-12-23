@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { UNFILTERED_RELATION_SCOPE } from "../../../shared/relation-operators";
 import type { DatabaseWriterLike, SchemaLike, SqlExec } from "../src/ctx-db";
 import { createShardCtxDb as createShardContextDatabase, runShardMigrations } from "../src/ctx-db";
 import { resolveRelationPredicates } from "../src/relation-predicates";
@@ -333,6 +334,98 @@ describe("ctx-db relation predicates", () => {
             await expect(writer.rankPage("messages", "by_author", { where: { author: { is: { name: "Ada" } } } })).rejects.toThrow(
                 /not supported in rankPage/u,
             );
+        });
+    });
+
+    describe("a caller `where` cannot ask for an unfiltered relation node", () => {
+        it("leaves the wire field a hop uses to carry the marker inert: it never widens the node to every child", async () => {
+            expect.assertions(1);
+
+            const writer = makeWriter();
+
+            await seed(writer);
+
+            // Only Linus's message says "hey", and only "hi" is readable: an unfiltered node would return `u2`.
+            const { page } = await writer.findMany("users", {
+                relationBaseWhere: (table) => (table === "messages" ? { body: "hi" } : undefined),
+                where: { messages: { $lunoraUnfilteredScope: true, some: { body: "hey" } } },
+            });
+
+            expect(ids(page)).not.toContain("u2");
+        });
+
+        it("control: the same node without the field reads only the readable children", async () => {
+            expect.assertions(1);
+
+            const writer = makeWriter();
+
+            await seed(writer);
+
+            const { page } = await writer.findMany("users", {
+                relationBaseWhere: (table) => (table === "messages" ? { body: "hi" } : undefined),
+                where: { messages: { some: { body: "hey" } } },
+            });
+
+            expect(page).toHaveLength(0);
+        });
+    });
+
+    describe("an unfiltered relation node (a read forbid's) ignores the child read filter", () => {
+        // Only body "hi" is readable; the node asks about "hey", which only Linus's message carries.
+        const readable = (table: string): undefined | WhereInput => (table === "messages" ? { body: "hi" } : undefined);
+        const unfiltered = (): WhereInput => {
+            return { messages: { [UNFILTERED_RELATION_SCOPE]: true, some: { body: "hey" } } };
+        };
+        const filtered = (): WhereInput => {
+            return { messages: { some: { body: "hey" } } };
+        };
+
+        it.each([
+            ["a semijoin", makeWriter],
+            ["the EXISTS push-down", makePushWriter],
+        ])("%s: resolves over every child, and a plain node beside it still reads only the readable ones", async (_name, make) => {
+            expect.assertions(3);
+
+            const writer = make();
+
+            await seed(writer);
+
+            const read = async (where: WhereInput) => {
+                const { page } = await writer.findMany("users", { relationBaseWhere: readable, where });
+
+                return ids(page);
+            };
+
+            await expect(read(unfiltered())).resolves.toStrictEqual(["u2"]);
+            await expect(read(filtered())).resolves.toStrictEqual([]);
+            await expect(read({ NOT: unfiltered() })).resolves.toStrictEqual(["u1", "u3"]);
+        });
+
+        it("count() resolves an unfiltered node the same way", async () => {
+            expect.assertions(2);
+
+            const writer = makeWriter();
+
+            await seed(writer);
+
+            await expect(writer.count("users", { relationBaseWhere: readable, where: unfiltered() })).resolves.toBe(1);
+            await expect(writer.count("users", { relationBaseWhere: readable, where: filtered() })).resolves.toBe(0);
+        });
+
+        it("expands no child read policy, so a policy that would loop back on itself is not refused", async () => {
+            expect.assertions(2);
+
+            const writer = makeWriter();
+
+            await seed(writer);
+
+            // The messages policy filters by its author's messages: a cycle if expanded.
+            const cyclic = (table: string): undefined | WhereInput => (table === "messages" ? { author: { is: { messages: { some: {} } } } } : undefined);
+
+            await expect(writer.findMany("users", { relationBaseWhere: cyclic, where: filtered() })).rejects.toThrow(/policy cycle/u);
+            await expect(
+                writer.findMany("users", { relationBaseWhere: cyclic, where: unfiltered() }).then((result) => ids(result.page)),
+            ).resolves.toStrictEqual(["u2"]);
         });
     });
 

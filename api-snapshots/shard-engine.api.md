@@ -719,6 +719,7 @@ interface DatabaseWriterLike {
         floor?: number;
         tables: string[];
     } | undefined>;
+    checkedForeignKeys?: ReadonlyMap<string, ReadonlyArray<RelationEdge>>;
     count: (tableName: string, where?: RestrictableQueryOptions | WhereInput) => Promise<number>;
     delete: (table: string, id: string, options?: DeleteOptions) => Promise<void>;
     deleteAll?: (tableName: string, options?: {
@@ -5506,6 +5507,12 @@ const patchDependsOnRow: (definition: TableDefinitionLike, patch: Record<string,
 const planAggregateLookup: (index: AggregateIndexDefinitionLike, requestedWhere: Record<string, unknown> | undefined) => Record<string, unknown> | undefined;
 ```
 
+### `planWherePushdown` (const)
+
+```ts
+const planWherePushdown: (predicate: RowPredicate, shape: Readonly<Record<string, ValidatorLike>>, exactText?: boolean) => undefined | WherePushdown;
+```
+
 ### `pointInBoundingBox` (const)
 
 ```ts
@@ -6384,6 +6391,12 @@ const tiebreakDirectionFor: (keys: ReadonlyArray<{
 }>) => SortDirection;
 ```
 
+### `topLevelConjuncts` (const)
+
+```ts
+const topLevelConjuncts: (where: WhereInput) => WhereInput[];
+```
+
 ### `touchImportManifest` (const)
 
 ```ts
@@ -6497,6 +6510,12 @@ const whereFilter: (where: WhereInput, predicate: RowPredicate) => WhereFilter;
 
 ```ts
 const whereOfFilter: (predicate: RowPredicate) => undefined | WhereInput;
+```
+
+### `wherePrefilter` (const)
+
+```ts
+const wherePrefilter: (where: WhereInput, predicate: RowPredicate) => WherePrefilter;
 ```
 
 ### `writeCdcArchivedThrough` (const)
@@ -7347,4 +7366,21 @@ interface WhereFragments<T> {
     nullCheck: (reference: T, negated: boolean) => T;
     value: (value: unknown) => T;
 }
+```
+
+### `WherePrefilter` (type)
+
+```ts
+type WherePrefilter = RowPredicate & {
+    readonly [WHERE_PREFILTER]: WhereInput;
+};
+```
+
+### `WherePushdown` (type)
+
+```ts
+type WherePushdown = {
+    readonly exact: boolean;
+    readonly where: WhereInput;
+};
 ```

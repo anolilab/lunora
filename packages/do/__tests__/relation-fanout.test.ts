@@ -3,6 +3,7 @@ import { RELATION_FUNCTION_PREFIX } from "@lunora/shard-engine";
 import { decodeWire, encodeWire } from "@lunora/wire";
 import { describe, expect, it, vi } from "vitest";
 
+import { UNFILTERED_RELATION_SCOPE } from "../../../shared/relation-operators";
 import { serveRelationFanout } from "../src/relation-fanout";
 import type { ShardDOState } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
@@ -53,6 +54,26 @@ describe("serveRelationFanout", () => {
         );
         // The page envelope is unwrapped — callers fan out bare arrays for `concat`.
         expect(Array.isArray(result)).toBe(true);
+    });
+
+    it("restores a forbid's unfiltered relation marker from the field the hop carried it in", async () => {
+        expect.assertions(3);
+
+        const findMany = vi.fn<DatabaseWriterLike["findMany"]>(async () => pageOf([]));
+        const db = stubWriter({ count: async () => 0, findMany });
+
+        await serveRelationFanout(schema, db, READ, {
+            relationPolicies: { local: { NOT: { comments: { $lunoraUnfilteredScope: true, some: { flagged: true } } } } },
+            table: "local",
+            where: { NOT: { comments: { $lunoraUnfilteredScope: true, some: { flagged: true } } } },
+        });
+
+        const call = findMany.mock.calls[0]?.[1];
+        const node = (call?.where as { NOT: { comments: Record<PropertyKey, unknown> } }).NOT.comments;
+
+        expect(node[UNFILTERED_RELATION_SCOPE]).toBe(true);
+        expect(Object.hasOwn(node, "$lunoraUnfilteredScope")).toBe(false);
+        expect(call?.relationBaseWhere?.("local")).toHaveProperty("NOT.comments", expect.objectContaining({ [UNFILTERED_RELATION_SCOPE]: true }));
     });
 
     it("rebuilds `relationBaseWhere` from `relationPolicies` so NESTED `with` hops stay RLS-filtered", async () => {

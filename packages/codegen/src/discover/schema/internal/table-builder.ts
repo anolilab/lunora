@@ -51,6 +51,7 @@ const RESERVED_TABLE_NAMES = new Set([
     "asId",
     "assertPatchAllowed",
     "cdcChangedTables",
+    "checkedForeignKeys",
     "count",
     "delete",
     "deleteAll",

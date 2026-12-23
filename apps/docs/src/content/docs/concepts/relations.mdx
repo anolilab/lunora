@@ -290,6 +290,9 @@ await ctx.db.users.patch(userId, { posts: { set: [postB, postC] } }); // exactly
   connected to this parent does nothing, but naming a row that does not exist or that the caller cannot read is
   `NOT_FOUND`. `set` only sees the rows the caller can read, so a related row hidden by a read policy (or
   soft-deleted) stays connected.
+- A foreign key written directly (a raw id in `insert`, `patch` or `replace`, not through `connect`) is held to the
+  same rule under `rls()`: when the parent table has a read policy, a parent the caller cannot read is refused with
+  the `VALIDATION_ERROR` an id that does not exist gets, so a hidden parent cannot be told from an absent one.
 - A to-one's foreign key may be left out of an `insert` in the type, because the relation can supply it; leaving it
   out with no `connect` is rejected when the row is validated. Setting the key and its relation in the same write
   is refused. `set` cannot be combined with `connect` or `disconnect`, and each list holds at most 500 ids. An

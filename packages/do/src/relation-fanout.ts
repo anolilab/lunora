@@ -2,6 +2,8 @@ import { LunoraError } from "@lunora/errors";
 import type { CrossShardReadArgs, DatabaseWriterLike, SchemaLike, WhereInput } from "@lunora/shard-engine";
 import { RELATION_FUNCTION_PREFIX } from "@lunora/shard-engine";
 
+import { decodeUnfilteredScope } from "../../../shared/relation-operators";
+
 /**
  * Serve a reserved `__lunora_relation__:read` / `:count` fan-out read for reverse
  * cross-backend relations — a `.global()` (D1) parent loading a shard-local child
@@ -47,7 +49,12 @@ export const serveRelationFanout = async (
         throw new LunoraError("BAD_REQUEST", `${RELATION_FUNCTION_PREFIX} table "${table}" is global, not shard-local`);
     }
 
-    const { orderBy, relationPolicies = {}, where, with: withInput } = args;
+    const { orderBy, with: withInput } = args;
+
+    // A read forbid's relation nodes resolve over every child, marked by a symbol that JSON cannot carry; the hop sent it
+    // as a field, restored here and nowhere else: this reserved path's body is the caller's own policy.
+    const relationPolicies = decodeUnfilteredScope(args.relationPolicies ?? {});
+    const where = decodeUnfilteredScope(args.where);
 
     // SECURITY: `database` is the RAW ctx-db — it applies no read policy of its
     // own. The caller's policy for THIS hop is already folded into `where`; the

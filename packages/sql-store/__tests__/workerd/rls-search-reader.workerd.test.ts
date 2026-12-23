@@ -102,6 +102,8 @@ const SOME_IDS = Array.from({ length: 20 }, (_, n) => pad(n * 3 + 2));
 
 interface Policy {
     admits: (row: Row) => boolean;
+    /** The rows SQL keeps when only the policy's exact conjuncts are pushed as a pre-filter. */
+    prefilter?: (row: Row) => boolean;
     pushed: boolean;
     where: WhereInput;
 }
@@ -117,7 +119,12 @@ const POLICIES: Record<string, Policy> = {
     },
     nullableNe: { admits: (row) => labelIsNot(row, "x"), pushed: true, where: { label: { ne: "x" } } },
     nullableNotIn: { admits: (row) => labelIsNot(row, "x"), pushed: true, where: { label: { notIn: ["x"] } } },
-    not: { admits: (row) => row["tier"] === 1 && row["hidden"] !== true, pushed: false, where: { NOT: { hidden: true }, tier: 1 } },
+    not: {
+        admits: (row) => row["tier"] === 1 && row["hidden"] !== true,
+        prefilter: (row) => row["tier"] === 1,
+        pushed: false,
+        where: { NOT: { hidden: true }, tier: 1 },
+    },
     number: { admits: (row) => row["tier"] === 1, pushed: true, where: { tier: 1 } },
     string: { admits: (row) => row["ownerId"] === "u1" && row["tier"] === 1, pushed: true, where: { ownerId: "u1", tier: { in: [1] } } },
 };
@@ -238,9 +245,12 @@ describe("global search reader behind a read policy (D1, workerd)", () => {
         expect(rows).toHaveLength(5);
 
         // Pushed: the five rows plus the index-coverage probe. Not pushed: every
-        // match, plus the probe, for the policy to filter. Before the push-down
-        // every policy read the 511.
-        expect(meter.handedBack).toBe(policy.pushed ? 6 : ROWS + 1);
+        // match its exact conjuncts keep (all of them without any), plus the
+        // probe, for the policy to filter. Before the push-down every policy read
+        // the 511.
+        const prefiltered = policy.prefilter === undefined ? ROWS : corpus().filter((row) => policy.prefilter!(row)).length;
+
+        expect(meter.handedBack).toBe(policy.pushed ? 6 : prefiltered + 1);
     });
 });
 

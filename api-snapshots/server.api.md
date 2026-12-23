@@ -7133,6 +7133,7 @@ const DOCUMENT_HISTORY_KEY = "documentHistory";
 interface DatabaseWriterLike {
     aggregate: (tableName: string, options: AggregateArgs$1) => Promise<null | number | string>;
     assertPatchAllowed?: (table: string, id: string) => Promise<void>;
+    checkedForeignKeys?: ReadonlyMap<string, ReadonlyArray<RelationEdgeLike>>;
     count: (tableName: string, whereOrArgs?: CountArgs | WhereInput) => Promise<number>;
     delete: (table: string, id: string, options?: {
         hard?: boolean;

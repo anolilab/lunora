@@ -96,6 +96,7 @@
  * column-masked.
  */
 import { LunoraError } from "@lunora/errors";
+import { topLevelConjuncts, whereOfFilter, wherePrefilter } from "@lunora/shard-engine";
 
 import { fnv1aHex } from "../../../../shared/fnv1a";
 import { rootOfFieldPath } from "../../../../shared/json-field-path";
@@ -506,6 +507,75 @@ const assertWhereEntry = (
     }
 };
 
+/** Every column a `where` names, connectors descended; `undefined` for a relation node, a marker or a malformed group. */
+const columnsNamedBy = (where: unknown, depth = 0): string[] | undefined => {
+    if (depth >= MAX_WHERE_DEPTH || where === null || typeof where !== "object") {
+        return undefined;
+    }
+
+    const found: string[] = [];
+
+    for (const member of Array.isArray(where) ? (where as unknown[]) : [where]) {
+        // eslint-disable-next-line @typescript-eslint/no-use-before-define -- mutually recursive pair; neither is called until both are bound
+        const named = namedByMember(member, depth);
+
+        if (named === undefined) {
+            return undefined;
+        }
+
+        found.push(...named);
+    }
+
+    return found;
+};
+
+const namedByMember = (member: unknown, depth: number): string[] | undefined => {
+    if (member === null || typeof member !== "object" || Array.isArray(member)) {
+        return undefined;
+    }
+
+    const found: string[] = [];
+
+    for (const [key, value] of Object.entries(member as Record<string, unknown>)) {
+        if (key.startsWith("__") || isRelationPredicate(value)) {
+            return undefined;
+        }
+
+        const inner = key === "AND" || key === "OR" || key === "NOT" ? columnsNamedBy(value, depth + 1) : [key];
+
+        if (inner === undefined) {
+            return undefined;
+        }
+
+        found.push(...inner);
+    }
+
+    return found;
+};
+
+/**
+ * Carry a policy predicate's `where` through the masked reader, so a reader that can push SQL still narrows its read.
+ * The predicate sees the MASKED row, so only the conjuncts that name no masked column are handed on, as a pre-filter:
+ * SQL may keep extra rows (the predicate still decides every one) but a masked column never reaches it.
+ */
+const carryWhere = <Context>(
+    predicate: (document: Record<string, unknown>) => boolean,
+    masked: (document: Record<string, unknown>) => boolean,
+    columns: MaskColumns<Context>,
+) => {
+    const where = whereOfFilter(predicate);
+    const safe =
+        where === undefined
+            ? []
+            : topLevelConjuncts(where).filter((conjunct) => {
+                  const named = columnsNamedBy(conjunct);
+
+                  return named?.every((field) => !isMaskedField(columns, field)) === true;
+              });
+
+    return safe.length === 0 ? masked : wherePrefilter({ AND: safe }, masked);
+};
+
 /**
  * Build a writer that masks row-returning reads against the underlying
  * `MaskDatabase`. Fresh closure per request so each `MaskFn` sees the live ctx.
@@ -705,11 +775,7 @@ const wrapDatabase = <Context>(
             // predicate keeps filtering on non-masked columns working while
             // redacting masked cells the predicate can observe.
             filter: (predicate) =>
-                wrapReader(
-                    reader.filter((document) => predicate(maskRow(document, columns, context))),
-                    columns,
-                    tableName,
-                ),
+                wrapReader(reader.filter(carryWhere(predicate, (document) => predicate(maskRow(document, columns, context)), columns)), columns, tableName),
             first: async () => {
                 const row = await reader.first();
 

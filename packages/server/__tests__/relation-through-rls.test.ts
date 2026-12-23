@@ -156,10 +156,8 @@ describe("r.many through under rls()", () => {
         });
     });
 
-    it("applies the target's read policy to a relation forbid on a by-id read, as findMany does", async () => {
-        expect.assertions(4);
-
-        const policies = (): Policy<TestContext>[] => [
+    describe("a relation forbid sees every related row, not only the ones the caller can read", () => {
+        const policies = (forbidden: Record<string, unknown>): Policy<TestContext>[] => [
             definePolicy<TestContext>({ on: "read", table: "posts", when: () => true }),
             definePolicy<TestContext>({
                 on: "read",
@@ -168,34 +166,67 @@ describe("r.many through under rls()", () => {
                     return { _id: tags.visible };
                 },
             }),
-            // The caller cannot see the hidden tag, so to them the post has none and the forbid refuses it.
             forbid<TestContext>({
                 on: "read",
                 table: "posts",
                 when: () => {
-                    return { tags: { none: { label: "hidden" } } };
+                    return { tags: forbidden };
                 },
             }),
         ];
+        const readPost = async (forbidden: Record<string, unknown>) =>
+            asQuery(policies(forbidden), async (db) => {
+                const { page } = (await db["posts"]!.findMany()) as { page: unknown[] };
+                const located = await (db as unknown as { lookupById: (id: string) => Promise<unknown> }).lookupById(post);
 
-        const read = await asQuery(policies(), async (db) => {
-            const { page } = (await db["posts"]!.findMany()) as { page: unknown[] };
-            const located = await (db as unknown as { lookupById: (id: string) => Promise<unknown> }).lookupById(post);
+                return { get: await db["posts"]!.get(post), listed: page.length, located };
+            });
 
-            return { get: await db["posts"]!.get(post), listed: page.length, located };
+        it("refuses the post for a `some` forbid naming a tag the caller cannot read, on findMany, get and lookupById", async () => {
+            expect.assertions(3);
+
+            const read = await readPost({ some: { label: "hidden" } });
+
+            expect(read.listed).toBe(0);
+            expect(read.get).toBeNull();
+            expect(read.located).toBeNull();
         });
 
-        expect(read.listed).toBe(0);
-        expect(read.get).toBeNull();
-        expect(read.located).toBeNull();
+        it("a `none` forbid does not refuse a post that carries the hidden tag, though the caller cannot see it", async () => {
+            expect.assertions(3);
 
-        // Without the target's policy the hidden tag counts, the forbid lets the post through, and get returns it.
-        const open = await asQuery(
-            policies().filter((policy) => policy.table !== "tags"),
-            async (db) => db["posts"]!.get(post),
-        );
+            const read = await readPost({ none: { label: "hidden" } });
 
-        expect(open).toMatchObject({ _id: post });
+            expect(read.listed).toBe(1);
+            expect(read.get).toMatchObject({ _id: post });
+            expect(read.located).toMatchObject({ row: { _id: post } });
+        });
+
+        it("control: a grant over the same relation still sees only the tags the caller can read", async () => {
+            expect.assertions(2);
+
+            const grant = (label: string): Policy<TestContext>[] => [
+                definePolicy<TestContext>({
+                    on: "read",
+                    table: "posts",
+                    when: () => {
+                        return { tags: { some: { label } } };
+                    },
+                }),
+                definePolicy<TestContext>({
+                    on: "read",
+                    table: "tags",
+                    when: () => {
+                        return { _id: tags.visible };
+                    },
+                }),
+            ];
+            const listed = async (label: string): Promise<number> =>
+                asQuery(grant(label), async (db) => ((await db["posts"]!.findMany()) as { page: unknown[] }).page.length);
+
+            await expect(listed("visible")).resolves.toBe(1);
+            await expect(listed("hidden")).resolves.toBe(0);
+        });
     });
 
     it("a write policy on the join table gates the insert a connect makes, and leaves no join row", async () => {

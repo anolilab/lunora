@@ -91,7 +91,6 @@ import {
     hasTrigger,
     holdsGlobalRows,
     isLiveForCompanion,
-    isPushableWhere,
     matchesRankStaticWhere,
     matchesStaticWhere,
     mergeWhere,
@@ -102,6 +101,7 @@ import {
     nullsFirstOf,
     nullsOrderSuffix,
     patchDependsOnRow,
+    planWherePushdown,
     RANK_TIEBREAK,
     rankTableName,
     readAggregateValue,
@@ -125,7 +125,6 @@ import {
     tiebreakDirectionFor,
     uniqueIndexFields,
     unsetOnNullColumns,
-    whereOfFilter,
     WORKERD_SQLITE_LIMITS,
 } from "@lunora/shard-engine";
 import type { WhereSqlStrategy } from "@lunora/shard-engine/sql";
@@ -5458,11 +5457,15 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
                         // terminal.
                         searchFilters.push(predicate);
 
-                        const where = whereOfFilter(predicate);
+                        // A conjunct SQL keeps exactly is pushed even when the rest of the policy is not: the
+                        // search window then fills from the caller's own rows. The predicate stays a filter.
+                        const pushdown = planWherePushdown(predicate, definition.shape, exactText);
 
-                        if (where !== undefined && isPushableWhere(where, definition.shape, exactText)) {
-                            pushedWhere = mergeWhere(pushedWhere, where);
-                        } else {
+                        if (pushdown !== undefined) {
+                            pushedWhere = mergeWhere(pushedWhere, pushdown.where);
+                        }
+
+                        if (pushdown?.exact !== true) {
                             inMemoryFilters += 1;
                         }
 

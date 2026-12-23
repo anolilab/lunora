@@ -166,13 +166,16 @@ describe("ctx-db schema derivations", () => {
     });
 
     it("publishes the shared soft-delete and delete re-read collections read-only", () => {
-        expect.assertions(4);
+        expect.assertions(6);
 
         const schema = blogSchema();
         const first = writerFor(schema);
 
         expect(() => {
             Map.prototype.set.call(first.softDeleteFields, "comments", "body");
+        }).toThrow(TypeError);
+        expect(() => {
+            Map.prototype.clear.call(first.checkedForeignKeys);
         }).toThrow(TypeError);
         expect(() => {
             Set.prototype.add.call(first.deleteRereadTables, "comments");
@@ -182,6 +185,7 @@ describe("ctx-db schema derivations", () => {
 
         expect([...(second.softDeleteFields ?? [])]).toStrictEqual([["posts", "deletedAt"]]);
         expect(second.deleteRereadTables?.has("comments")).toBe(false);
+        expect([...(second.checkedForeignKeys?.keys() ?? [])]).toStrictEqual([...(first.checkedForeignKeys?.keys() ?? [])]);
     });
 
     it("answers a many-to-many write's transaction state per writer", () => {

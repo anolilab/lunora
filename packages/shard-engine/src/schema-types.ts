@@ -928,6 +928,14 @@ export interface DatabaseWriterLike {
           }
         | undefined
     >;
+
+    /**
+     * The scalar foreign keys each table's writes verify against a parent row in this same database (both tables on
+     * the same shard). A wrapper that hides some parents from its caller needs this exact set: a key outside it is
+     * never checked here, so it must not be checked there either. Metadata only: it names tables and columns.
+     */
+    checkedForeignKeys?: ReadonlyMap<string, ReadonlyArray<RelationEdge>>;
+
     count: (tableName: string, where?: RestrictableQueryOptions | WhereInput) => Promise<number>;
 
     /**

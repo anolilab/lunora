@@ -1,6 +1,6 @@
 import type { NestedWith, RelationDefinitionLike, SchemaLike, WhereInput, WithInput } from "@lunora/shard-engine";
 
-import { isRelationPredicate } from "../../../shared/relation-operators";
+import { isRelationPredicate, UNFILTERED_RELATION_SCOPE } from "../../../shared/relation-operators";
 
 const isObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object";
 
@@ -16,7 +16,8 @@ const visitRelation = (reached: Set<string>, visit: Visit, relation: RelationDef
 
 /** A relation node only by the engine's own test: every key an operator, or it is a column filter the engine never follows. */
 const visitRelationPredicate = (reached: Set<string>, visit: Visit, relation: RelationDefinitionLike, node: unknown): void => {
-    if (!isRelationPredicate(node)) {
+    // An unfiltered node (a read forbid's) reads every child row, so no child read policy is projected for it.
+    if (!isRelationPredicate(node) || Object.hasOwn(node, UNFILTERED_RELATION_SCOPE)) {
         return;
     }
 
