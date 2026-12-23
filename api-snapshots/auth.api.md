@@ -619,6 +619,7 @@ interface AuthOrganization {
 ```ts
 interface AuthOwnershipSchema extends AuthDataSchema {
     readonly tables: Readonly<Record<string, {
+        readonly renamedFromTable?: string;
         readonly shape: Readonly<Record<string, unknown>>;
         readonly shardMode?: {
             readonly backend?: string;
@@ -1340,6 +1341,12 @@ const createSqlAuthStore: (executor: SqlExecutor) => AuthStore;
 
 ```ts
 const d1Executor: (database: D1Like) => SqlExecutor;
+```
+
+### `declaredAuthTables` (const)
+
+```ts
+const declaredAuthTables: (schema: Pick<AuthOwnershipSchema, "tables">, options: LunoraAuthOptions | null | undefined) => string[];
 ```
 
 ### `effectiveCookieCache` (const)
@@ -5890,6 +5897,10 @@ Re-exported from `@lunora/auth` — signature tracked in that section.
 Re-exported from `@lunora/auth` — signature tracked in that section.
 
 ### `d1Executor` (const)
+
+Re-exported from `@lunora/auth` — signature tracked in that section.
+
+### `declaredAuthTables` (const)
 
 Re-exported from `@lunora/auth` — signature tracked in that section.
 

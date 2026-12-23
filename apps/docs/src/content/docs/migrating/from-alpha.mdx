@@ -791,6 +791,20 @@ and is told with a `gap`.
 **Migration:** none is required. A handler on a later-mounted hook is now called with the retained messages first, so
 a handler that counted messages, or code that refetched on mount to fill in what the hook missed, can drop that workaround.
 
+### `@lunora/runtime`: a named admin token cannot reach auth tables the schema declares
+
+An app that declares better-auth's tables in its own schema as `.global()` served them to a named admin
+token like any other table, password hashes and session tokens included, and accepted writes to them.
+They are now root-only, like the `auth` section. Export, import, a staged commit, `/_lunora/admin/apply`
+and the Studio's global table browser answer `403 ADMIN_ROOT_REQUIRED`. The change feeds (`sync` and
+`connector/sync`) leave the auth rows out.
+
+**Migration:** an export with a named token and no `--tables` is refused in such an app. Name the tables
+it needs, or use the root `LUNORA_ADMIN_TOKEN`. Run codegen again so the worker knows which tables these
+are. A worker entry that builds `createWorker` options by hand sets
+`globalAuthTables: declaredAuthTables(schema, authOptions)`, from `@lunora/auth`. If a named token may
+have been exposed, rotate the user passwords and sessions it could read.
+
 ### `@lunora/angular`: `LiveQueryProvenanceOptions` has no `keepWarmMs`
 
 `liveQueryProvenance` always asks for no keep-warm window so that it never lengthens the one of the

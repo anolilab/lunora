@@ -9,6 +9,7 @@
  * `create-worker` — no runtime values cross the edge.
  */
 import { exportEndRows } from "../../../shared/export-end";
+import type { AuthorizeImport } from "./auth-table-gate";
 import { MAX_BODY_BYTES } from "./body-readers";
 import type { ShardingInfo, WorkerOptions } from "./create-worker";
 import { LunoraError } from "./errors";
@@ -540,7 +541,7 @@ const streamingImport = async (
     dryRun: boolean,
     onConflict: "replace" | "skip",
     recordAudit: RecordImportAudit,
-    assertAuthSectionAllowed: () => void,
+    authorizeImport: AuthorizeImport,
 ): Promise<{
     conflicts: number;
     deleted: number;
@@ -556,10 +557,11 @@ const streamingImport = async (
 
     const { errors, globalRows, perShard, received, sectionRows } = await bucketImportStream(request, options, defaultShard, undefined);
 
-    // The whole body is read before any plane is written, so a caller refused the auth section leaves nothing behind.
-    if (carriesAuthSection(sectionRows)) {
-        assertAuthSectionAllowed();
-    }
+    // The whole body is read before any plane is written, so a refused caller leaves nothing behind.
+    authorizeImport({
+        carriesAuth: carriesAuthSection(sectionRows),
+        tables: [...globalRows, ...[...perShard.values()].flatMap((batch) => batch.rows)].map((row) => row.table),
+    });
 
     // Refused before the shard fan-out, not per row after it: shard rows would already have been
     // overwritten by the time the global plane said it cannot replace, and that is not undoable.

@@ -102,6 +102,9 @@ data export/import, migrations, the Studio, scheduled-job admin.
       signed URLs (so `lunora import` of a blob above the verified-upload cap),
       the auth jurisdiction copy and purge, an export that asks for the
       `auth` section and an import (or staged-import commit) that carries it,
+      the same auth tables when your schema declares them as `.global()` (export,
+      import, apply and the Studio's table browser refuse them, and the change
+      feeds leave their rows out),
       every auth admin op except the
       reads and the ones that only take access away (ban, revoke a session or
       invitation). Named tokens

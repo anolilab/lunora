@@ -14,7 +14,7 @@ import type { DatabaseWriterLike, SchemaLike } from "@lunora/shard-engine";
 import { createShardCtxDb, readAuditLog, runShardMigrations } from "@lunora/shard-engine";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { ExecutionContextLike, GlobalImportStaging, ShardingInfo, WorkerOptions } from "../src/create-worker";
+import type { ExecutionContextLike, GlobalImportStaging, GlobalIntrospector, ShardingInfo, WorkerOptions } from "../src/create-worker";
 import { createWorker } from "../src/create-worker";
 import { createQueryCoordinator, createStaticShardRegistry } from "../src/query-coordinator";
 import type { ShardNamespaceLike } from "../src/resolve-shard";
@@ -885,14 +885,14 @@ describe("admin import and export — the auth section needs the root admin toke
     };
 
     /** A worker over the seeded cluster with one live auth user, and a named token minted on it. */
-    const namedTokenWorker = async () => {
+    const namedTokenWorker = async (overrides: Partial<WorkerOptions> = {}) => {
         await seed();
 
         const stores = createStores();
 
         stores.auth.get("user")!.set("u-live", { id: "u-live" });
 
-        const worker = workerWith({ ...stores.options, adminRevocations: revocations });
+        const worker = workerWith({ ...stores.options, adminRevocations: revocations, ...overrides });
         const created = await worker.fetch(
             new Request("https://app.example/_lunora/admin/tokens", {
                 body: JSON.stringify({ name: "ci" }),
@@ -1006,6 +1006,158 @@ describe("admin import and export — the auth section needs the root admin toke
         const committed = await postSession(worker, "commit", "rooted");
 
         await expect(committed.json()).resolves.toMatchObject({ status: "committed" });
+    });
+
+    /** Better-auth's tables declared as `.global()` in the schema: they travel as ordinary rows, outside the `$auth` section. */
+    const declaredAuthWorker = async () => {
+        const plane = {
+            applyGlobals: vi.fn<NonNullable<WorkerOptions["applyGlobals"]>>(async ({ changes }) => changes.length),
+            exportGlobals: vi.fn<NonNullable<WorkerOptions["exportGlobals"]>>(async function* exportGlobals() {
+                yield { doc: { _id: "a1", password: "hash" }, table: "account" };
+            }),
+            facetColumn: vi.fn<GlobalIntrospector["facetColumn"]>(async () => ({ buckets: [], truncated: false }) as never),
+            importGlobals: vi.fn<NonNullable<WorkerOptions["importGlobals"]>>(async ({ rows }) => {
+                return { conflicts: 0, errors: [], inserted: { user: rows.length } };
+            }),
+            readTablePage: vi.fn<GlobalIntrospector["readTablePage"]>(async () => ({ rows: [{ password: "hash" }] }) as never),
+        };
+        const { staging } = memoryGlobalStaging();
+        const { token, worker } = await namedTokenWorker({
+            applyGlobals: plane.applyGlobals,
+            exportGlobals: plane.exportGlobals,
+            globalAuthTables: ["user", "account", "member_before_rename"],
+            globalIntrospector: { facetColumn: plane.facetColumn, listTables: async () => [], readTablePage: plane.readTablePage },
+            importGlobals: plane.importGlobals,
+            importGlobalsStaging: staging,
+            listSchemaTables: () => ["messages", "profiles", "user"],
+            resolveTableSharding: (table: string): ShardingInfo | undefined => {
+                if (table === "messages") {
+                    return { mode: { field: "channelId", kind: "shardBy" } };
+                }
+
+                // `account` is spread from a call, which codegen cannot read: the worker's table map has no entry for it.
+                return table === "profiles" || table === "user" ? { mode: { kind: "global" } } : undefined;
+            },
+            syncGlobals: async () => {
+                return {
+                    changes: [
+                        { doc: { _id: "p1" }, id: "p1", op: "insert", seq: 1, table: "profiles" },
+                        { doc: { _id: "a1", password: "hash" }, id: "a1", op: "insert", seq: 2, table: "account" },
+                    ],
+                    cursor: 2,
+                };
+            },
+        });
+
+        return { plane, staging, token, worker };
+    };
+
+    const post = async (worker: ReturnType<typeof createWorker>, path: string, bearer: string, body: unknown) =>
+        worker.fetch(
+            new Request(`https://app.example/_lunora/admin/${path}`, {
+                body: JSON.stringify(body),
+                headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
+                method: "POST",
+            }),
+            {},
+            fakeContext,
+        );
+
+    const get = async (worker: ReturnType<typeof createWorker>, path: string, bearer: string) =>
+        worker.fetch(new Request(`https://app.example/_lunora/admin/${path}`, { headers: { authorization: `Bearer ${bearer}` } }), {}, fakeContext);
+
+    const bodyText = async (pending: Promise<Response>): Promise<string> => {
+        const response = await pending;
+
+        return response.text();
+    };
+
+    const bodyJson = async <T>(pending: Promise<Response>): Promise<T> => JSON.parse(await bodyText(pending)) as T;
+
+    const rootRequired = [403, "ADMIN_ROOT_REQUIRED"];
+    const userRow = { doc: { _id: "u-planted", role: "admin" }, table: "user" };
+
+    it("refuses a named token's export that reaches a declared auth table, and serves the other tables", async () => {
+        expect.assertions(5);
+
+        const { plane, token, worker } = await declaredAuthWorker();
+
+        // With no `tables` the global half exports every table of the schema, including one codegen could not list.
+        await expect(errorCode(exportAs(worker, token, {}))).resolves.toStrictEqual(rootRequired);
+        await expect(errorCode(exportAs(worker, token, { tables: ["messages", "user"] }))).resolves.toStrictEqual(rootRequired);
+        expect(plane.exportGlobals).not.toHaveBeenCalled();
+        await expect(bodyText(exportAs(worker, token, { tables: ["messages"] }))).resolves.toContain('"messages"');
+        await expect(bodyText(exportAs(worker, ADMIN_TOKEN, {}))).resolves.toContain('"hash"');
+    });
+
+    it("refuses a named token's import, replace and commit of a declared auth table, writing nothing", async () => {
+        expect.assertions(8);
+
+        const { plane, staging, token, worker } = await declaredAuthWorker();
+        const before = await texts("c1");
+
+        await expect(errorCode(postImport(worker, "", [message("m9", "c1", "planted"), userRow], token))).resolves.toStrictEqual(rootRequired);
+        expect(plane.importGlobals).not.toHaveBeenCalled();
+        // Without `tables` a replace covers every known table, and would empty `user`.
+        await expect(errorCode(postImport(worker, "?mode=replace", [message("m1", "c1", "x")], token))).resolves.toStrictEqual(rootRequired);
+        await expect(errorCode(postImport(worker, "?mode=replace&tables=user&stage=named", [userRow], token))).resolves.toStrictEqual(rootRequired);
+        expect(staging.stage).not.toHaveBeenCalled();
+
+        await postImport(worker, "?mode=replace&tables=user&stage=rooted", [userRow]);
+
+        await expect(errorCode(postSession(worker, "commit", "rooted", token))).resolves.toStrictEqual(rootRequired);
+        expect(staging.commit).not.toHaveBeenCalled();
+        await expect(texts("c1")).resolves.toStrictEqual(before);
+    });
+
+    it("refuses a named token's apply that names a declared auth table by its current or its former name", async () => {
+        expect.assertions(6);
+
+        const { plane, token, worker } = await declaredAuthWorker();
+        const change = (table: string) => {
+            return { doc: { _id: "u-planted", role: "admin" }, id: "u-planted", op: "insert", seq: 1, table };
+        };
+
+        await expect(errorCode(post(worker, "apply", token, { globalChanges: [change("profiles"), change("user")] }))).resolves.toStrictEqual(rootRequired);
+        await expect(errorCode(post(worker, "apply", token, { globalChanges: [change("member_before_rename")] }))).resolves.toStrictEqual(rootRequired);
+        await expect(errorCode(post(worker, "apply", token, { batches: [{ changes: [change("user")], shardKey: "c1" }] }))).resolves.toStrictEqual(
+            rootRequired,
+        );
+        expect(plane.applyGlobals).not.toHaveBeenCalled();
+        await expect(errorCode(post(worker, "apply", token, { globalChanges: [change("profiles")] }))).resolves.toStrictEqual([200, undefined]);
+        await expect(errorCode(post(worker, "apply", ADMIN_TOKEN, { globalChanges: [change("user")] }))).resolves.toStrictEqual([200, undefined]);
+    });
+
+    it("refuses a named token's browse of a declared auth table, whose columns the browser does not redact", async () => {
+        expect.assertions(6);
+
+        const { plane, token, worker } = await declaredAuthWorker();
+
+        await expect(errorCode(get(worker, "global/table?table=account", token))).resolves.toStrictEqual(rootRequired);
+        await expect(errorCode(get(worker, "global/facet?table=account&column=password", token))).resolves.toStrictEqual(rootRequired);
+        expect(plane.readTablePage).not.toHaveBeenCalled();
+        expect(plane.facetColumn).not.toHaveBeenCalled();
+        await expect(errorCode(get(worker, "global/table?table=profiles", token))).resolves.toStrictEqual([200, undefined]);
+        await expect(errorCode(get(worker, "global/table?table=account", ADMIN_TOKEN))).resolves.toStrictEqual([200, undefined]);
+    });
+
+    it("leaves declared auth rows out of a named token's change feeds and still advances the cursor", async () => {
+        expect.assertions(4);
+
+        const { token, worker } = await declaredAuthWorker();
+        const sync = await bodyJson<{ global: { changes: { table: string }[]; cursor: number } }>(post(worker, "sync", token, {}));
+
+        expect([sync.global.cursor, sync.global.changes.map((change) => change.table)]).toStrictEqual([2, ["profiles"]]);
+
+        // Two changes fill a page of two, so more may remain even though only one is handed out.
+        const page = await bodyJson<{ changes: { table: string }[]; hasMore: boolean }>(post(worker, "connector/sync", token, { limit: 2 }));
+
+        expect(page.hasMore).toBe(true);
+        expect(page.changes.map((change) => change.table)).toStrictEqual(["profiles"]);
+
+        const root = await bodyJson<{ global: { changes: unknown[] } }>(post(worker, "sync", ADMIN_TOKEN, {}));
+
+        expect(root.global.changes).toHaveLength(2);
     });
 });
 

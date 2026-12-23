@@ -16,6 +16,7 @@ interface AuthOwnershipSchema extends AuthDataSchema {
         Record<
             string,
             {
+                readonly renamedFromTable?: string;
                 readonly shape: Readonly<Record<string, unknown>>;
                 readonly shardMode?: { readonly backend?: string; readonly database?: string; readonly kind: string };
             }
@@ -25,6 +26,19 @@ interface AuthOwnershipSchema extends AuthDataSchema {
 
 /** Who creates the auth tables: the app's Lunora schema, better-auth's migrator, or a mix that needs fixing. */
 type AuthTableOwnership = { kind: "migrator" } | { kind: "mixed"; missing: string[] } | { kind: "schema" };
+
+/**
+ * The schema's `.global()` tables that hold auth data, each with the name a `.renamedFrom()` says it had before: the list
+ * for the worker's `globalAuthTables`, which keeps them from named admin tokens. Without options (auth has not
+ * initialised, or failed to) nothing tells the auth tables apart, so every `.global()` table is listed.
+ */
+const declaredAuthTables = (schema: Pick<AuthOwnershipSchema, "tables">, options: LunoraAuthOptions | null | undefined): string[] => {
+    const expected = options ? getExpectedSchema(resolveAuthOptions(options)) : undefined;
+
+    return Object.entries(schema.tables)
+        .filter(([name, table]) => table.shardMode?.kind === "global" && (expected === undefined || Object.hasOwn(expected, name)))
+        .flatMap(([name, { renamedFromTable }]) => (renamedFromTable === undefined ? [name] : [name, renamedFromTable]));
+};
 
 /** Columns every `.global()` table has besides its declared fields. */
 const FRAMEWORK_COLUMNS = ["id", "_creationTime"] as const;
@@ -225,4 +239,4 @@ const createSchemaOwnedAuth = async (
 };
 
 export type { AuthOwnershipSchema, AuthTableOwnership, SchemaOwnedAuthSettings };
-export { authTableOwnership, createSchemaOwnedAuth };
+export { authTableOwnership, createSchemaOwnedAuth, declaredAuthTables };

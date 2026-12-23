@@ -34,6 +34,9 @@ interface Trace {
 
     /** Each scope the provisioning was asked for, and the binding the declaration's `d1` handed out. */
     scopes: unknown[];
+
+    /** The options the last worker was built with. */
+    workerOptions?: { globalAuthTables?: string[] };
 }
 
 const scratch = mkdtempSync(join(tmpdir(), "lunora-emit-app-auth-ownership-"));
@@ -64,6 +67,7 @@ const FIXED_STUBS: Record<string, string> = {
         export const authCredentialTableNames = () => [];
         export const authTableNames = () => [];
         export const d1Executor = () => ({});
+        export const declaredAuthTables = (schema, options) => [options === null ? "every-global-table" : "auth-tables-of-" + options.marker];
         export const effectiveCookieCache = () => ({});
         export const ${HANDLE_DISCOVERY} = async () => undefined;
         export const handleAuthRequest = async () => undefined;
@@ -107,7 +111,7 @@ const stubsFor = (source: string): Plugin => {
             .filter((name) => !["createWorker", "memoizeIdentity", "resolveLogArchiveFromEnv"].includes(name))
             .map((name) => `export const ${name} = () => {};`)
             .join("\n")}
-        export const createWorker = (options) => ({ fetch: async () => new Response("ok"), scheduled: async () => {}, serverQuery: async () => new Response("ok") });
+        export const createWorker = (options) => (globalThis.lunoraAuthTrace.workerOptions = options, { fetch: async () => new Response("ok"), scheduled: async () => {}, serverQuery: async () => new Response("ok") });
         export const memoizeIdentity = (resolve) => resolve;
         export const resolveLogArchiveFromEnv = () => undefined;
     `;
@@ -279,6 +283,36 @@ describe("emitApp — which party owns the auth tables", () => {
             expect(trace.scopes).toHaveLength(1);
             expect(trace.scopes[0]).toBe(binding);
             await expect(app.getAuth({})).resolves.toBe(auth);
+        });
+
+        it("names the schema's auth tables to the worker, and every global table when auth did not initialise", async () => {
+            expect.assertions(3);
+
+            vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+            const workerTables = async (overrides: Record<string, unknown>) => {
+                const { defineApp, trace } = await load(source, true);
+                const app = defineApp()
+                    .shard(() => namespace)
+                    .global({ d1: () => binding })
+                    .auth(declare(overrides))
+                    .build();
+
+                await app.scheduled({ cron: "* * * * *" }, {}, context);
+
+                return trace.workerOptions?.globalAuthTables;
+            };
+
+            await expect(workerTables({})).resolves.toStrictEqual(["auth-tables-of-async"]);
+            await expect(
+                workerTables({
+                    options: async () => {
+                        throw new Error("no secret");
+                    },
+                }),
+            ).resolves.toStrictEqual(["every-global-table"]);
+            // In a Durable Object the auth tables are not the schema's, so a `.global()` table of the same name is the app's own.
+            await expect(workerTables({ d1: undefined, internalSecret: () => "internal", namespace: () => namespace })).resolves.toBeUndefined();
         });
 
         it("hands the `.global()` binding to the helper, which owns the tables only when it is the auth binding", async () => {

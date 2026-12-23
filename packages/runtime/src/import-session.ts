@@ -63,6 +63,7 @@
 import { toErrorBody } from "@lunora/errors";
 import type { ImportManifest, ImportStepResult } from "@lunora/shard-engine";
 
+import type { AuthorizeImport } from "./auth-table-gate";
 import type { WorkerOptions } from "./create-worker";
 import { LunoraError } from "./errors";
 import { carriesAuthSection } from "./export-sections";
@@ -84,8 +85,7 @@ import type { ShardNamespaceLike } from "./resolve-shard";
 
 /** Everything a session call needs: the worker's options, its coordinator, the pinned namespace, the forwarded admin headers and the audit sink. */
 interface ImportSessionContext {
-    /** Throws unless this request may move the auth tables (the root admin token only). */
-    assertAuthSectionAllowed: () => void;
+    authorizeImport: AuthorizeImport;
     coordinator: QueryCoordinator;
     headers: Record<string, string>;
     namespace: ShardNamespaceLike;
@@ -309,9 +309,8 @@ const stageImport = async (request: Request, context: ImportSessionContext, sess
     const bucket = await bucketImportStream(request, options, defaultShard, new Set(tables));
 
     // Before the manifest is opened, so a refused batch stages nothing.
-    if (carriesAuthSection(bucket.sectionRows)) {
-        context.assertAuthSectionAllowed();
-    }
+    context.authorizeImport({ carriesAuth: carriesAuthSection(bucket.sectionRows), tables });
+
     const calls = new Map<string, { doc: Record<string, unknown>; line: number; table: string }[]>();
 
     for (const batch of bucket.perShard.values()) {
@@ -664,9 +663,7 @@ const commitImport = async (context: ImportSessionContext, session: string): Pro
     }
 
     // The commit body names only the session, and whoever staged it may hold more authority than whoever commits it.
-    if (manifest.sections.includes("auth")) {
-        context.assertAuthSectionAllowed();
-    }
+    context.authorizeImport({ carriesAuth: manifest.sections.includes("auth"), tables: manifest.tables });
 
     if (manifest.state === "committed") {
         return committed(manifest);

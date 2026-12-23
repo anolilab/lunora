@@ -10,7 +10,7 @@ import type { LunoraAuthOptions } from "../src/create-auth";
 import { resolveAuthOptions } from "../src/create-auth";
 import { admin } from "../src/plugins";
 import authTables from "../src/schema";
-import { authTableOwnership, createSchemaOwnedAuth } from "../src/schema-owned";
+import { authTableOwnership, createSchemaOwnedAuth, declaredAuthTables } from "../src/schema-owned";
 import type { SqlExecutor } from "../src/sql-store";
 
 const options: LunoraAuthOptions = {
@@ -72,6 +72,36 @@ const fakeD1 = (database: DatabaseSync) => {
         prepare: (query: string) => statement(query),
     };
 };
+
+describe("declaredAuthTables", () => {
+    const declared = defineSchema({
+        ...asGlobal(fresh()),
+        profiles: defineTable({ name: v.string() }).global(),
+        // Lives in the shards, where the auth tables never are.
+        verification: defineTable({ code: v.string() }),
+    });
+
+    it("lists the auth tables the schema serves as .global(), and no other table", () => {
+        expect.assertions(1);
+
+        expect(new Set(declaredAuthTables(declared, options))).toStrictEqual(new Set(["account", "rateLimit", "session", "user"]));
+    });
+
+    it("lists a renamed auth table under its former name too, which a replayed change still carries", () => {
+        expect.assertions(1);
+
+        const { user, ...rest } = asGlobal(fresh());
+        const renamed = (user as unknown as { renamedFrom: (name: string) => TableDefinition }).renamedFrom("people");
+
+        expect(declaredAuthTables(defineSchema({ ...rest, user: renamed }), options)).toContain("people");
+    });
+
+    it("lists every .global() table when auth has no options to tell them apart by", () => {
+        expect.assertions(1);
+
+        expect(new Set(declaredAuthTables(declared, null))).toStrictEqual(new Set(["account", "profiles", "rateLimit", "session", "user"]));
+    });
+});
 
 describe("authTableOwnership", () => {
     it("is `schema` when every table and column the resolved options need is a D1 .global() table", () => {

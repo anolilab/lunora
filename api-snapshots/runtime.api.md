@@ -2608,6 +2608,7 @@ interface WorkerOptions {
     exportGlobals?: GlobalExportFunction;
     exportSinks?: Record<string, ExportSink>;
     functions?: FunctionRegistryLike;
+    globalAuthTables?: ReadonlyArray<string>;
     globalIntrospector?: GlobalIntrospector;
     health?: HealthOptions;
     httpRouter?: HttpRouterLike;

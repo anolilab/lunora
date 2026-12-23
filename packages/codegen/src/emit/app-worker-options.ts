@@ -435,7 +435,15 @@ const buildWorkerOptionLines = (options: ResolvedAppOptions): string[] => [
 
         // The options the init awaited, \`null\` until it has finished (or when it failed); that leaves the auth wiring out for the event.
         const authOptions = getAuthOptions();
-
+${
+    options.hasGlobal
+        ? `
+        if (authDeclaration && !authNamespace) {
+            options.globalAuthTables = deferred.auth.declaredAuthTables(schema, authOptions);
+        }
+`
+        : ""
+}
         if (authDeclaration && authNamespace && authOptions) {
             // DO-backed mode. The auth tables live inside the object and DO storage is
             // unreachable from here, so better-auth runs in there and this worker talks

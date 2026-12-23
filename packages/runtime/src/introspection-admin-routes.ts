@@ -9,6 +9,7 @@
 import { decodeWire, encodeWire } from "@lunora/wire";
 
 import { EMPTY_ARCHITECTURE } from "../../../shared/architecture-manifest";
+import type { AuthTableGate } from "./auth-table-gate";
 import type { CronJobDispatch, CronJobInfo, FunctionDescriptor, FunctionRegistryLike, GlobalFilterClause, GlobalIntrospector } from "./create-worker";
 import { describeArguments } from "./describe-args";
 import { LunoraError } from "./errors";
@@ -141,6 +142,8 @@ const memoizeDocument = (load: DocumentLoader | undefined): DocumentLoader => {
 interface IntrospectionAdminRouteDeps {
     /** Admin-token gate (throws 403) — used by the spec routes, which serve a default even when unconfigured. */
     assertAdmin: (request: Request) => void;
+    /** Refuses a named token the declared auth tables: the browser redacts only tables outside the schema. */
+    authTableGate: AuthTableGate;
     options: {
         architecture?: DocumentLoader;
         cronJobs?: Record<string, ReadonlyArray<CronJobDispatch>>;
@@ -156,7 +159,7 @@ interface IntrospectionAdminRouteDeps {
 
 /** Build the static-introspection route map (`functions` / `cron-jobs` / `openapi` / `openrpc` / `global/*`). */
 const buildIntrospectionAdminRoutes = (deps: IntrospectionAdminRouteDeps): Record<string, (request: Request) => Promise<Response> | Response> => {
-    const { assertAdmin, options, parsePaging, queryParameter, requireAdminOption } = deps;
+    const { assertAdmin, authTableGate, options, parsePaging, queryParameter, requireAdminOption } = deps;
     const loadArchitecture = memoizeDocument(options.architecture);
     const loadOpenApiSpec = memoizeDocument(options.openApiSpec);
     const loadOpenRpcSpec = memoizeDocument(options.openRpcSpec);
@@ -282,6 +285,8 @@ const buildIntrospectionAdminRoutes = (deps: IntrospectionAdminRouteDeps): Recor
             throw new LunoraError("Global-table endpoint requires a `table` query param", { code: "BAD_REQUEST", status: 400 });
         }
 
+        authTableGate.assertAllowed(request, [table]);
+
         const page = await introspector.readTablePage({ ...parsePaging(request), filters: parseGlobalFilters(queryParameter(url, "filters")), table });
 
         return Response.json(page, { headers: { "content-type": "application/json" }, status: 200 });
@@ -302,6 +307,8 @@ const buildIntrospectionAdminRoutes = (deps: IntrospectionAdminRouteDeps): Recor
         if (table === undefined || column === undefined) {
             throw new LunoraError("Global-facet endpoint requires `table` and `column` query params", { code: "BAD_REQUEST", status: 400 });
         }
+
+        authTableGate.assertAllowed(request, [table]);
 
         const limitParameter = queryParameter(url, "limit");
         const limit = limitParameter === undefined ? undefined : Number(limitParameter);

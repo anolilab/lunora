@@ -77,6 +77,8 @@ import type { AuthAuditReader, AuthAuditWriter } from "./auth-audit-rpc";
 import { buildGetAuthAuditLog, GET_AUTH_AUDIT_LOG_OP } from "./auth-audit-rpc";
 import type { AuthJurisdictionMove } from "./auth-jurisdiction-move-rpc";
 import { buildAuthJurisdictionMoveRpc } from "./auth-jurisdiction-move-rpc";
+import type { AuthorizeImport } from "./auth-table-gate";
+import { createAuthTableGate } from "./auth-table-gate";
 import { buildBackupAdminRoutes } from "./backup-admin-routes";
 import { groupBatchCallsByShard } from "./batch";
 import { MAX_BODY_BYTES, readBodyBytesWithLimit, readBodyTextWithLimit, readJsonBodyWithLimit, withBodyLimit } from "./body-readers";
@@ -1492,6 +1494,15 @@ interface WorkerOptions {
      * `FUNCTIONS_NOT_CONFIGURED`.
      */
     functions?: FunctionRegistryLike;
+
+    /**
+     * The `.global()` tables of the schema that hold auth data (better-auth's tables, declared with
+     * `authTables(...)` or by hand), with any former name a `.renamedFrom()` gives them. They travel through the
+     * admin export, import, change feeds, apply and table browser as ordinary rows, so a named admin token is
+     * refused them there, as it is the `$auth` section. Codegen wires it; a hand-written worker that declares
+     * auth tables sets it from `declaredAuthTables` (`@lunora/auth`). Omitted, no table is treated as auth data.
+     */
+    globalAuthTables?: ReadonlyArray<string>;
 
     /**
      * Read-only introspector for `.global()` (D1) tables, backing the data
@@ -5115,9 +5126,9 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         };
 
     /** A staged import's context: the effective admin token seals its staged chunks, and its global / section halves are audited. */
-    const importSessionContext = (headers: Record<string, string>, assertAuthSectionAllowed: () => void): ImportSessionContext => {
+    const importSessionContext = (headers: Record<string, string>, authorizeImport: AuthorizeImport): ImportSessionContext => {
         return {
-            assertAuthSectionAllowed,
+            authorizeImport,
             coordinator: queryCoordinator,
             headers,
             namespace: shardDO,
@@ -5126,10 +5137,13 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         };
     };
 
+    const authTableGate = createAuthTableGate(options.globalAuthTables ?? [], requestIsRootAdmin);
+
     const dataMovementAdminRoutes = buildDataMovementAdminRoutes({
         applyGlobals: options.applyGlobals,
         assertAdmin: assertAdminAuthorized,
         assertRootAdmin,
+        authTableGate,
         exportCursorStore: options.exportCursorStore,
         exportReadsTable: (table) => exportReadsTable(options, table),
         exportSinks: options.exportSinks,
@@ -5152,13 +5166,12 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
                     importSessionContext(headers, () => undefined),
                     session,
                 ),
-            commit: async (headers, session, assertAuthSectionAllowed) => commitImport(importSessionContext(headers, assertAuthSectionAllowed), session),
-            replace: async (request, headers, tables, assertAuthSectionAllowed) =>
-                replaceImport(request, importSessionContext(headers, assertAuthSectionAllowed), tables),
-            stage: async (request, headers, session, tables, assertAuthSectionAllowed) =>
-                stageImport(request, importSessionContext(headers, assertAuthSectionAllowed), session, tables),
+            commit: async (headers, session, authorizeImport) => commitImport(importSessionContext(headers, authorizeImport), session),
+            replace: async (request, headers, tables, authorizeImport) => replaceImport(request, importSessionContext(headers, authorizeImport), tables),
+            stage: async (request, headers, session, tables, authorizeImport) =>
+                stageImport(request, importSessionContext(headers, authorizeImport), session, tables),
         },
-        streamingImport: async (request, resolveHeaders, dryRun, onConflict, assertAuthSectionAllowed) =>
+        streamingImport: async (request, resolveHeaders, dryRun, onConflict, authorizeImport) =>
             // The effective admin token (option or env): restore staging seals its chunks under it. Headers resolve late, at the
             // shard fan-out and again per audit entry, so a slow upload cannot outlive a named token's short-lived shard signal.
             streamingImport(
@@ -5170,7 +5183,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
                 dryRun,
                 onConflict,
                 async (args) => recordImportAudit(await resolveHeaders())(args),
-                assertAuthSectionAllowed,
+                authorizeImport,
             ),
         syncGlobals: options.syncGlobals,
     });
@@ -5310,6 +5323,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
 
     const introspectionAdminRoutes = buildIntrospectionAdminRoutes({
         assertAdmin: assertAdminAuthorized,
+        authTableGate,
         options: {
             cronJobs: options.cronJobs,
             functions: options.functions,
