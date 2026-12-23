@@ -8,7 +8,7 @@
 Lunora can host the c15t 3.3.0 wire protocol itself, so the docs site's consent client talks to an
 app-owned store instead of a third-party backend. The store becomes a Lunora table, so consent records
 show in Studio and fall under `@lunora/privacy`'s export and erasure like any other table. That removes
-plan 532's main blocker (no DELETE in the c15t API, so erasure could not reach its records).
+the main blocker of reading consent from a hosted backend (no DELETE in the c15t API, so erasure could not reach its records).
 
 The size is the contract, not the storage: c15t 3.3.0 adds identity tokens, consent receipts, vendor choice,
 experiments and policy snapshots. v1 implements the cookie-banner path, the identity link and the read paths
@@ -48,7 +48,7 @@ Checked against this baseline and against the upstream sources at the tags named
     - Studio: `packages/studio/src/features/privacy/privacy-requests-panel.tsx` reads through a
       `PrivacyRequestsSource`; `tab-gates.tsx` shows the tab only when the app declares the package. Its
       operator functions are `examples/privacy/lunora/admin.ts`, internal-only.
-    - Privacy: `defineDataset` and `retain()` (`packages/privacy`, WS B of plan 532 uses `retain` on `invoices`).
+    - Privacy: `defineDataset` and `retain()` (`packages/privacy`; `examples/privacy` uses `retain` on `invoices`).
     - Generated OpenAPI: `codegen/src/openapi.ts` (the privacy example already loads `openApiSpec`).
 
 ## 2. Existing seams (do not reinvent)
@@ -248,7 +248,7 @@ If `httpRouter` is unsupported on a target, the consent server is unavailable th
 | 3     | WS F, G    | Studio renders the tab from the example app's data. The example `functionTool` returns the same result as the function.                                             |
 | 4     | WS I       | Docs app builds, and in a browser the banner appears, a choice is stored, and the row shows in Studio.                                                              |
 | 5     | WS H       | Erasure test on the example: the consent rows are erased or retained as the recorded decision says. Blocked until the legal answer.                                 |
-| 6     | J, K       | `api:check`, `dist:check`, `lint:package-json` green; plan 532 status synced.                                                                                       |
+| 6     | J, K       | `api:check`, `dist:check`, `lint:package-json` green.                                                                                                               |
 
 ## 8. Risks & STOP conditions
 

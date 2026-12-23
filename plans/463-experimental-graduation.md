@@ -73,7 +73,7 @@ additive options from here on.
 5. `angular`, `react-native`, `rspack`, `platform-*` — not workerd-bound; bar items 1, 3–6 only.
 
 For each: drop the remaining tags (or list the frozen exceptions), move the dir from `TIER_3` to
-`TIER_2`, update `ROADMAP.md` + `apps/docs/.../versioning.mdx`, `pnpm run api:update`.
+`TIER_2`, move the version from `0.x` to `1.x` (`.agents/docs/workflow.md`, "Experimental packages"), update `ROADMAP.md` + `apps/docs/.../versioning.mdx`, `pnpm run api:update`.
 
 ## 6. Verification
 

@@ -279,14 +279,14 @@ Nothing tagged stable may throw on an advertised path.
 - [x] **Rehearse the release train**: dry-run multi-semantic-release for the
       `main` merge (all ~46 publishable packages promoting together), including
       the `lunorash` umbrella whose deps must resolve to the stable versions.
-      **Done (2026-07-17, sandbox rehearsal — see `plans/137`)**: local-`main`
+      **Superseded**: the release moved to `vis release` in November 2026. The cut was
+      rehearsed again on 2026-12-23 against that tool; the runbook is "Cutting a release
+      line" in `.agents/docs/workflow.md`. The original rehearsal: local-`main`
       dry run computed `1.0.0` on the default channel for all 46 packages
       (incl. `lunorash`; exact dep pins rewrite to `1.0.0`, peer ranges
       survive `deps.bump: "satisfy"`). _Caveat_: `verifyConditions` needs real
       tokens even under `--dry-run`, so a maintainer should repeat the dry run
-      with real read-scoped tokens through the shipped config (runbook §4.4);
-      note `origin/main`'s workflow still gates out stable releases and
-      `main`/`alpha` have diverged — the merge must keep alpha's workflow.
+      with real read-scoped tokens through the shipped config.
 - [x] Verify `lunora init` version-rewrite injects the stable dist-tag once
       `latest` exists (`packages/cli/src/commands/init/handler.ts:252,424`) —
       templates ship `^0.0.0` placeholders by design.
@@ -345,15 +345,15 @@ Nothing tagged stable may throw on an advertised path.
 
 Sequenced last; starts once Phases 1–3 are green.
 
-1. [ ] **Feature freeze** on Tier-1/2 packages; merge `alpha → beta` (channel
-       already wired). Experimental tier keeps iterating on alpha.
+1. [ ] **Feature freeze** on Tier-1/2 packages; cut `beta` from `alpha` as in
+       `.agents/docs/workflow.md` ("Cutting a release line"). `alpha` moves to its
+       next version line, where the experimental tier keeps iterating.
 2. [ ] **Bake period (2–4 weeks)**: dogfood a real app (playground + at least
        one external/production-ish deployment) against the beta channel;
        bug-fix-only on beta.
 3. [ ] RC on `next` if beta surfaces churn; otherwise straight to:
-4. [ ] **Merge to `main`** → multi-semantic-release publishes stable `1.0.0`
-       (with the coordinated peer re-pins from Phase 3 landing in the same
-       train).
+4. [ ] **Fast-forward `main`** → `vis release` publishes stable `1.0.0`, and `0.1.0`
+       for the experimental tier.
 5. [ ] Post-release: verify `lunora init` end-to-end against npm `latest`,
        announce the stability tiers, open post-1.0 plans for the experimental
        tier's promotion criteria.
@@ -382,8 +382,8 @@ are maintainer go/no-go decisions, not code.
 - [x] No exact-version sibling peerDependencies anywhere.
 - [x] Versioning policy + upgrade guide + production checklist published.
 - [x] All authored package docs reachable in the site nav.
-- [x] Release-train dry run completed (with documented maintainer caveats —
-      real-token verify and the `alpha → main` merge stay manual; see plan 137).
+- [x] Release-train dry run completed (versions, ranges and changelogs; the real
+      publish and the `main` fast-forward stay manual).
 
 ## Explicitly NOT blockers (audited, keep as-is)
 
