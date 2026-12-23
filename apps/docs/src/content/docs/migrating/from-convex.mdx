@@ -346,7 +346,8 @@ so idle subscribers cost zero CPU. See [Real-time](/docs/concepts/realtime).
   highest-risk item on most ports, because the generator prints the crossing
   relations but the compensation is yours to write.
 - **`.global()` tables have no `.withIndex()`**. Read them with
-  `ctx.db.<table>.findMany({ where })`, which picks the index. The
+  `ctx.db.<table>.findMany({ where })`, or `findUnique({ where })` in place of
+  `.unique()`; they pick the index. The
   `ctx.db.query(table)` chain works there for `.withSearchIndex()` only, so a
   ported `.withIndex()` read on such a table is a compile error.
 - **D1 eventual consistency on replicas**. Reads from `.global()` tables

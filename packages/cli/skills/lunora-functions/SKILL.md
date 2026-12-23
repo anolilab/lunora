@@ -203,7 +203,9 @@ ctx.db.query("t").withIndex("by_x", (q) => q.eq("x", v)); // indexed query
 ```
 
 On a `.global()` table `ctx.db.query("t")` reads only through
-`.withSearchIndex()`; for everything else use `ctx.db.t.findMany({ where })` / `findFirst`, which pick the index.
+`.withSearchIndex()`. For everything else use `ctx.db.t.findMany({ where })`,
+`findFirst`, or `findUnique` (throws if more than one row matches, like
+`.unique()`); they pick the index.
 
 Writes (mutations, and autocommitting in actions):
 
