@@ -2,7 +2,7 @@ import { LunoraError } from "@lunora/errors";
 
 import { toBase64 } from "../../../shared/base64";
 import { hasControlChar } from "../../../shared/hmac-url";
-import { toHex, trimTrailingSlashes } from "./internal";
+import { assertNoDotSegment, toHex, trimTrailingSlashes } from "./internal";
 import { buildPresignedUrl } from "./presigned-url";
 import { buildSignedUrl } from "./signed-url";
 import type {
@@ -383,6 +383,16 @@ const validateKey = (key: string): void => {
 };
 
 /**
+ * Validate a key being put into a URL: {@link validateKey} plus a ban on `.`
+ * components. Every other operation keeps the looser rule: R2 stores `a/./b`
+ * literally, and such objects must stay readable, deletable and restorable.
+ */
+const validateUrlKey = (key: string): void => {
+    validateKey(key);
+    assertNoDotSegment(key);
+};
+
+/**
  * Compose a per-tenant key from a scope prefix and a caller-supplied key.
  * Both halves are validated — the prefix may not contain `..` or NUL either,
  * and the resulting key must stay under R2's length ceiling. Recommended for
@@ -583,7 +593,7 @@ export const createStorage = (options: LunoraStorageOptions): Storage => {
             throw new LunoraError("INTERNAL", "@lunora/storage: `publicBaseUrl` is required for getUrl()");
         }
 
-        validateKey(key);
+        validateUrlKey(key);
 
         // Encode each path segment the same way buildSignedUrl does so getUrl
         // and getSignedUrl agree on the key representation — validateKey permits
@@ -606,7 +616,7 @@ export const createStorage = (options: LunoraStorageOptions): Storage => {
             throw new LunoraError("INTERNAL", "@lunora/storage: `signingSecret` is required for getSignedUrl()");
         }
 
-        validateKey(key);
+        validateUrlKey(key);
 
         return buildSignedUrl({
             baseUrl: options.publicBaseUrl,
@@ -666,7 +676,7 @@ export const createStorage = (options: LunoraStorageOptions): Storage => {
             );
         }
 
-        validateKey(key);
+        validateUrlKey(key);
 
         return buildPresignedUrl({
             credentials: options.s3,

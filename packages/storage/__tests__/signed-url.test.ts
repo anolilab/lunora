@@ -468,4 +468,10 @@ describe("signedUrl", () => {
         // accepted and handed the serving route as `key: ""`.
         await expect(buildSignedUrl({ baseUrl: "https://cdn.test", bucketName: "default", key: "", secret: "shh" })).rejects.toThrow(/key must not be empty/);
     });
+
+    it.each(["a/./b.png", "a/../b.png"])("rejects a key with a dot path component (%s), whose URL would verify as a different key", async (key) => {
+        expect.assertions(1);
+
+        await expect(buildSignedUrl({ baseUrl: "https://cdn.test", bucketName: "default", key, secret: "shh" })).rejects.toThrow(/path component/u);
+    });
 });

@@ -18,7 +18,7 @@ import { LunoraError } from "@lunora/errors";
 
 import { validateTtlSeconds } from "../../../shared/hmac-url";
 import { memoizePromise } from "../../../shared/promise-memo";
-import { toHex } from "./internal";
+import { assertNoDotSegment, toHex } from "./internal";
 import type { R2S3Credentials } from "./types";
 
 /** R2's S3 region alias — always `auto`. */
@@ -124,6 +124,9 @@ export interface PresignedUrlParams {
  */
 export const buildPresignedUrl = async (parameters: PresignedUrlParams): Promise<string> => {
     const { credentials, key } = parameters;
+
+    // `storage.getPresignedUrl` already checked this; this covers a direct caller.
+    assertNoDotSegment(key);
     const method = parameters.method ?? "GET";
     // An explicit `expiresInSeconds` is validated exactly like `buildSignedUrl`'s:
     // invalid input (non-finite, non-positive, over-ceiling) throws rather than

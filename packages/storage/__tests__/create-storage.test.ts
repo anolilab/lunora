@@ -336,6 +336,14 @@ describe("createStorage", () => {
         expect(bucket.puts).toHaveLength(0);
     });
 
+    it.each([".env", ".well-known/x", "a/.hidden", "a.b", "a..b", "...", "a/./b"])("upload() stores %s under its literal key", async (key) => {
+        expect.assertions(1);
+
+        const storage = createStorage({ bucket: fakeBucket(), bucketName: "default" });
+
+        await expect(storage.upload(key, new ArrayBuffer(4))).resolves.toMatchObject({ key });
+    });
+
     it("upload() rejects a key over R2's 1024-byte ceiling", async () => {
         expect.assertions(2);
 
@@ -713,6 +721,30 @@ describe("createStorage", () => {
         const partial = createStorage({ bucket, bucketName: "default", publicBaseUrl: "https://cdn.test" });
 
         await expect(partial.getSignedUrl("x")).rejects.toThrow(SIGNING_SECRET_RE);
+    });
+
+    it.each(["a/./b.png", "./a", "a/.", "."])("getSignedUrl() and getUrl() refuse %s, which no URL can carry intact", async (key) => {
+        expect.assertions(2);
+
+        const storage = createStorage({ bucket: fakeBucket(), bucketName: "default", publicBaseUrl: "https://cdn.test", signingSecret: "shh" });
+
+        // The URL parser collapses `/./`, so the key a route rebuilds is `a/b.png`, not the signed one.
+        await expect(storage.getSignedUrl(key)).rejects.toThrow(/path component/u);
+        expect(() => storage.getUrl(key)).toThrow(/path component/u);
+    });
+
+    it("reads and deletes an object stored under a `.` component", async () => {
+        expect.assertions(3);
+
+        const bucket = fakeBucket();
+        const storage = createStorage({ bucket, bucketName: "default" });
+
+        await expect(storage.download("a/./b.png")).resolves.toMatchObject({ key: "a/./b.png" });
+        await expect(storage.head("a/./b.png")).resolves.toMatchObject({ key: "a/./b.png" });
+
+        await storage.delete("a/./b.png");
+
+        expect(bucket.deletes).toStrictEqual(["a/./b.png"]);
     });
 
     it("getSignedUrl() returns a parseable URL with sig + exp", async () => {
