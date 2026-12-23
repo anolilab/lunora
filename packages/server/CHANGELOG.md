@@ -1,3 +1,8 @@
+## @lunora/server [1.0.0-alpha.327](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.326...@lunora/server@1.0.0-alpha.327) (2026-12-23)
+
+- fix(server): explain an upsert blocked by a soft-deleted row (#2173)
+- fix(sql-store): return the extreme string for min/max over a text column (#2167)
+
 ## @lunora/server [1.0.0-alpha.326](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.325...@lunora/server@1.0.0-alpha.326) (2026-12-23)
 
 - feat(testing): give every shard its own rows in lunoraTest (#2170)

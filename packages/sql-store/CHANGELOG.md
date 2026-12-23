@@ -1,3 +1,7 @@
+## @lunora/sql-store [1.0.0-alpha.273](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.272...@lunora/sql-store@1.0.0-alpha.273) (2026-12-23)
+
+- fix(sql-store): return the extreme string for min/max over a text column (#2167)
+
 ## @lunora/sql-store [1.0.0-alpha.272](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.271...@lunora/sql-store@1.0.0-alpha.272) (2026-12-23)
 
 - feat(shard-engine)!: let patch unset optional fields and cap patchIf retries (#2159)

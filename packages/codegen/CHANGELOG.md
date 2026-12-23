@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.506](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.505...@lunora/codegen@1.0.0-alpha.506) (2026-12-23)
+
+- fix(server): explain an upsert blocked by a soft-deleted row (#2173)
+
 ## @lunora/codegen [1.0.0-alpha.505](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.504...@lunora/codegen@1.0.0-alpha.505) (2026-12-23)
 
 - feat(release)!: version the experimental tier 0.x and make channel cuts work (#2155)

@@ -1,3 +1,7 @@
+## @lunora/cli [1.0.0-alpha.567](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.566...@lunora/cli@1.0.0-alpha.567) (2026-12-23)
+
+- feat(registry): add a referral item with a commission ledger (#2166)
+
 ## @lunora/cli [1.0.0-alpha.566](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.565...@lunora/cli@1.0.0-alpha.566) (2026-12-23)
 
 - feat(release)!: version the experimental tier 0.x and make channel cuts work (#2155)

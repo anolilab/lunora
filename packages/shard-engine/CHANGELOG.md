@@ -1,3 +1,8 @@
+## @lunora/shard-engine [1.0.0-alpha.254](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.253...@lunora/shard-engine@1.0.0-alpha.254) (2026-12-23)
+
+- fix(shard-engine): look up aggregate ops by own key only (#2171)
+- fix(sql-store): return the extreme string for min/max over a text column (#2167)
+
 ## @lunora/shard-engine [1.0.0-alpha.253](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.252...@lunora/shard-engine@1.0.0-alpha.253) (2026-12-23)
 
 - fix(do)!: retry vector syncs that fail after their write committed (#2163)

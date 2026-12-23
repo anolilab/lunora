@@ -1,6 +1,6 @@
 {
     "name": "@lunora/testing",
-    "version": "1.0.0-alpha.353",
+    "version": "1.0.0-alpha.354",
     "description": "Testing toolkit for Lunora: an in-memory harness for queries, mutations, and actions",
     "keywords": [
         "cloudflare",
@@ -71,8 +71,8 @@
         "@lunora/platform": "^1.0.0-alpha.101",
         "@lunora/queue": "^1.0.0-alpha.154",
         "@lunora/scheduler": "^1.0.0-alpha.183",
-        "@lunora/server": "^1.0.0-alpha.326",
-        "@lunora/shard-engine": "^1.0.0-alpha.253",
+        "@lunora/server": "^1.0.0-alpha.327",
+        "@lunora/shard-engine": "^1.0.0-alpha.254",
         "@lunora/wire": "^1.0.0-alpha.10",
         "@visulima/notification": "catalog:notify"
     },

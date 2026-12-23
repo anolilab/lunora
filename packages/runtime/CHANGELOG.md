@@ -1,3 +1,7 @@
+## @lunora/runtime [1.0.0-alpha.334](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.333...@lunora/runtime@1.0.0-alpha.334) (2026-12-23)
+
+- fix(sql-store): return the extreme string for min/max over a text column (#2167)
+
 ## @lunora/runtime [1.0.0-alpha.333](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.332...@lunora/runtime@1.0.0-alpha.333) (2026-12-23)
 
 - security(runtime)!: keep declared auth tables from named admin tokens (#2156)
