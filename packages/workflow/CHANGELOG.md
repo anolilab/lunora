@@ -1,3 +1,7 @@
+## @lunora/workflow [1.0.0-alpha.120](https://github.com/anolilab/lunora/compare/@lunora/workflow@1.0.0-alpha.119...@lunora/workflow@1.0.0-alpha.120) (2026-12-23)
+
+- fix(workflow): ignore inherited names in workflows.get (#2188)
+
 ## @lunora/workflow [1.0.0-alpha.119](https://github.com/anolilab/lunora/compare/@lunora/workflow@1.0.0-alpha.118...@lunora/workflow@1.0.0-alpha.119) (2026-12-23)
 
 - Merge commit from fork
