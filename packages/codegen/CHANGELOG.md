@@ -1,3 +1,8 @@
+## @lunora/codegen [1.0.0-alpha.508](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.507...@lunora/codegen@1.0.0-alpha.508) (2026-12-23)
+
+- Merge commit from fork
+- Merge commit from fork
+
 ## @lunora/codegen [1.0.0-alpha.507](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.506...@lunora/codegen@1.0.0-alpha.507) (2026-12-23)
 
 - Merge commit from fork

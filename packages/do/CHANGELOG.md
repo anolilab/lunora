@@ -1,3 +1,8 @@
+## @lunora/do [1.0.0-alpha.349](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.348...@lunora/do@1.0.0-alpha.349) (2026-12-23)
+
+- Merge commit from fork
+- Merge commit from fork
+
 ## @lunora/do [1.0.0-alpha.348](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.347...@lunora/do@1.0.0-alpha.348) (2026-12-23)
 
 - Merge commit from fork
