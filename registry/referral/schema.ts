@@ -1,0 +1,68 @@
+/**
+ * Referral schema extension — added by `lunora registry add referral`.
+ *
+ * Two tables, both unsharded, and every function in `./index` runs on the ROOT
+ * shard. That is the decision to keep if you edit this file:
+ *
+ *   - A code has to be found before the new tenant exists, so it cannot live on
+ *     a tenant's shard.
+ *   - Completing a referral and rewarding it is one transaction, which a Durable
+ *     Object gives and a `.global()` (D1) table does not.
+ *
+ * An unsharded table exists in every shard, so a call that names another
+ * `shardKey` would read and write a second, empty copy. The functions refuse it.
+ *
+ * Subject ids are opaque strings: whatever `referrer()` in `./config` and your
+ * sign-up hook name, a user id or an organisation id. No name, address or
+ * picture is stored.
+ *
+ * This file is YOURS to own and edit. `lunora registry add` splices a managed
+ * `.extend(referral.extension)` into `lunora/schema.ts`, so the tables merge as
+ * `referral_codes` and `referral_attributions`.
+ */
+import { definePlugin, defineSchemaExtension, defineTable, v } from "@lunora/server";
+
+/** The referral plugin. `lunora/schema.ts` wires it in with `.extend(referral.extension)`. */
+export const referral = definePlugin("referral", {
+    extension: defineSchemaExtension("referral", {
+        tables: {
+            /**
+             * Who referred whom, one row per referred subject. A row keeps its `_id` for
+             * good, so a later table (a commission ledger, say) can point at it.
+             */
+            attributions: defineTable({
+                /** The code the referred subject arrived with. */
+                code: v.string(),
+                /** Written once, in the transaction that runs `onCompleted`, and never cleared. */
+                completedAt: v.optional(v.number()),
+                createdAt: v.number(),
+                /** Empty once the referred subject was erased from a completed referral. */
+                referredId: v.optional(v.string()),
+                referrerId: v.string(),
+                setAsideAt: v.optional(v.number()),
+                /** For your own review. The referrer never sees it. */
+                setAsideReason: v.optional(v.string()),
+                status: v.union(v.literal("pending"), v.literal("completed"), v.literal("set_aside")),
+                /** Step name → when it was first done. */
+                steps: v.record(v.string(), v.number()),
+            })
+                // Unique: a subject is referred once. Rows without a `referredId` do not clash.
+                .index("byReferred", ["referredId"], { unique: true })
+                .index("byReferrer", ["referrerId"]),
+
+            /** One code per referrer, with the counts of its referrals by status. */
+            codes: defineTable({
+                /** Set while the code is blocked: it records no new referral. */
+                blockedAt: v.optional(v.number()),
+                code: v.string(),
+                completed: v.number(),
+                createdAt: v.number(),
+                pending: v.number(),
+                referrerId: v.string(),
+                setAside: v.number(),
+            })
+                .index("byCode", ["code"], { unique: true })
+                .index("byReferrer", ["referrerId"], { unique: true }),
+        },
+    }),
+});

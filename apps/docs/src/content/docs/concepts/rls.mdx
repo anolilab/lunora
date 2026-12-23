@@ -46,7 +46,7 @@ export default defineSchema({
 ```
 
 `lunora init --here` writes its sample schema this way, and the registry items
-that store rows (`presence`, `saas`, `ratelimit`, `backup`) ship their procedures
+that store rows (`presence`, `saas`, `ratelimit`, `backup`, `referral`) ship their procedures
 with `rls()` policies, so they work under it. On an existing schema
 without it, the [`rls_not_required`](/docs/concepts/advisors) advisor names the
 tables public procedures reach without `rls()`, and the Studio permissions matrix

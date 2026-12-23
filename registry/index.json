@@ -137,6 +137,11 @@
             "title": "Rate limit"
         },
         {
+            "description": "A referral programme for users or organisations: one random code per referrer, one-time attribution at sign-up, the steps after which a referral counts, a reward hook that runs once per completed referral, a paged list for the referrer that names nobody, and erasure of a deleted subject.",
+            "name": "referral",
+            "title": "Referrals"
+        },
+        {
             "description": "The framework-independent backend of the Lunora SaaS kit: per-tenant tables sharded by organizationId (projects, activity), a .global() organizations projection for the cross-tenant reads a shard cannot serve, an identity claim contract carrying the caller's active organization, and the queries/mutations the dashboard and admin run on. Identity itself stays in better-auth; this item never becomes a second source of truth for it.",
             "name": "saas",
             "title": "SaaS kit — tenancy, activity, admin projection"

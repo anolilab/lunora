@@ -1,0 +1,18 @@
+{
+    "$schema": "../schema/registry-item.schema.json",
+    "name": "referral",
+    "title": "Referrals",
+    "description": "A referral programme for users or organisations: one random code per referrer, one-time attribution at sign-up, the steps after which a referral counts, a reward hook that runs once per completed referral, a paged list for the referrer that names nobody, and erasure of a deleted subject.",
+    "docs": "Configure the programme in lunora/referral/config.ts: who refers (`referrer`), which `steps` make a referral count, and what a completed one earns (`onCompleted`). Then record sign-ups: from better-auth's databaseHooks.user.create.after, call internal.referral.attribute with createShardClient(env.SHARD, { shardKey: \"__root__\" }) inside a try/catch, reading the code from a cookie your landing page set, which covers e-mail and OAuth sign-up alike. Mark steps from trusted server code with internal.referral.markStep, and call internal.referral.erase from your account and organisation deletion until it returns done: true. Every function runs on the root shard: clients pass no shardKey, Worker code passes \"__root__\". Let your authorizeShard admit your callers there. The README has the snippets and the data protection note.",
+    "requires": ["ratelimit"],
+    "deps": {
+        "@lunora/errors": "workspace:*",
+        "@lunora/ratelimit": "workspace:*",
+        "@lunora/server": "workspace:*"
+    },
+    "files": [
+        { "from": "schema.ts", "to": "lunora/referral/schema.ts", "merge": "schema-extension" },
+        { "from": "config.ts", "to": "lunora/referral/config.ts", "merge": "create-or-skip" },
+        { "from": "referral.ts", "to": "lunora/referral/index.ts", "merge": "create-or-skip" }
+    ]
+}
