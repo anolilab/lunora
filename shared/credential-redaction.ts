@@ -13,7 +13,9 @@
  * substrings, so `tokenizer`, `secretary` and `passwordChangedAt` were masked
  * while numeric values under `password` / `otp` were kept; the last matching rule
  * wins there, so the choice could not be made per key. Keys here are split into
- * words (`stripeSecretKey` → `stripe secret key`) and judged by position.
+ * words (`stripeSecretKey` → `stripe secret key`) and judged by position. A
+ * header list that carries the name as data (`[...request.headers]`,
+ * `{ name, value }` records) is judged the same way, by that name.
  */
 
 /** Words that, as the tail of a key, mark it as holding a credential. */
@@ -379,18 +381,29 @@ const ASSIGNMENT_VALUE = /(?:basic|bearer|digest|token)\s+[^\s"&'),;\]}]+|\\"(?:
 const CLAUSE_TAIL = /(?:[ \t]+(?![A-Za-z_][\w.-]{0,63}[:=])[^\s,;)\]}]+)*/y;
 
 /**
+ * A `[name, value]` pair serialized inside a list of them, as a `ctx.log` field
+ * holding `[...request.headers]` arrives: `[["x-api-key","…"]]`. Groups as in
+ * {@link ASSIGNMENT_NAME}, with no separator group.
+ */
+const SERIALIZED_PAIR = /(?<=[,[]\s{0,16})\[\s{0,16}(\\?")([A-Za-z_][\w.-]{0,63})\1\s{0,16},\s{0,16}/g;
+
+/** A serialized `{ name, value }` or `{ key, value }` record, the name written first: `{"name":"x-api-key","value":"…"}`. */
+const SERIALIZED_RECORD = /(\\?")(?:key|name)\1\s{0,16}:\s{0,16}\1([A-Za-z_][\w.-]{0,63})\1\s{0,16},\s{0,16}\1value\1\s{0,16}:\s{0,16}/g;
+
+/**
  * Mask `name=value` / `name: value` / `"name":"value"` pairs whose name is a
  * credential, keeping the name and any quotes. Scans left to right and only
  * consumes a value when it masks one, so a benign `Error: token=abc` still has
- * its inner `token=abc` examined.
+ * its inner `token=abc` examined. `pattern` captures the name's quote, the name
+ * and, optionally, the separator.
  */
-const maskAssignments = (text: string): string => {
+const maskAssignments = (text: string, pattern = ASSIGNMENT_NAME): string => {
     let output = "";
     let cursor = 0;
 
-    ASSIGNMENT_NAME.lastIndex = 0;
+    pattern.lastIndex = 0;
 
-    for (let match = ASSIGNMENT_NAME.exec(text); match !== null; match = ASSIGNMENT_NAME.exec(text)) {
+    for (let match = pattern.exec(text); match !== null; match = pattern.exec(text)) {
         const kind = classifyKey(match[2] as string);
         const valueStart = match.index + match[0].length;
 
@@ -399,7 +412,7 @@ const maskAssignments = (text: string): string => {
         const value = kind === "none" ? null : ASSIGNMENT_VALUE.exec(text);
 
         if (value === null || (kind === "count-secret" && /^["']?[\d.]+["']?$/.test(value[0]))) {
-            ASSIGNMENT_NAME.lastIndex = Math.max(valueStart, match.index + 1);
+            pattern.lastIndex = Math.max(valueStart, match.index + 1);
 
             continue;
         }
@@ -415,21 +428,73 @@ const maskAssignments = (text: string): string => {
 
         output += `${text.slice(cursor, valueStart)}${quote}${REDACTED}${raw.length > quote.length && raw.endsWith(quote) ? quote : ""}`;
         cursor = valueEnd;
-        ASSIGNMENT_NAME.lastIndex = cursor;
+        pattern.lastIndex = cursor;
     }
 
     return output + text.slice(cursor);
 };
 
-/** Cheap pre-check: a string with none of these cannot hold anything the patterns mask. */
+/**
+ * A header name quoted in prose with only whitespace before its value
+ * (`x-api-key abc`, `proxy-authorization Token abc`). Only `Authorization`,
+ * `Cookie` or a hyphenated, header-shaped name counts, and only one that ends in
+ * its credential word: any bare word would turn `password reset failed` into a mask.
+ */
+const HEADER_PHRASE = /(?<![\w.-])([Aa]uthorization|[Cc]ookie|[A-Za-z][\dA-Za-z]{0,31}(?:-[\dA-Za-z]{1,32}){1,4})[ \t]+(?=[^\s:=])/g;
+
+/**
+ * A short plain word after a header name is prose (`missing set-cookie header`,
+ * `api-key rotation failed`, `cookie not found`), not its value: with no
+ * separator, nothing else tells the two apart.
+ */
+const PROSE_WORD = /^[A-Za-z][a-z]{0,15}[!.:?]?$/;
+
+/** Mask the value after every credential {@link HEADER_PHRASE}, the auth scheme included. */
+const maskHeaderPhrases = (text: string): string => {
+    if (!/-|authorization|cookie/i.test(text)) {
+        return text;
+    }
+
+    let output = "";
+    let cursor = 0;
+
+    HEADER_PHRASE.lastIndex = 0;
+
+    for (let match = HEADER_PHRASE.exec(text); match !== null; match = HEADER_PHRASE.exec(text)) {
+        const words = splitWords(match[1] as string);
+        const kind = classifyKey(match[1] as string);
+
+        // The credential word must end the name, as it does in a header: `marked-secret-value` is prose.
+        // A measurement (`x-max-tokens 1024`) is masked by no rule that lacks a separator either.
+        if (kind === "none" || kind === "count-secret" || sensitiveWordAt(words, words.length - 1) === undefined) {
+            continue;
+        }
+
+        const valueStart = match.index + match[0].length;
+
+        ASSIGNMENT_VALUE.lastIndex = valueStart;
+
+        const value = ASSIGNMENT_VALUE.exec(text);
+
+        if (value !== null && !PROSE_WORD.test(value[0])) {
+            output += `${text.slice(cursor, valueStart)}${REDACTED}`;
+            cursor = valueStart + value[0].length;
+            HEADER_PHRASE.lastIndex = cursor;
+        }
+    }
+
+    return output + text.slice(cursor);
+};
+
+/** Cheap pre-check: a string with none of these cannot hold anything {@link maskShapes} masks. */
 const MAY_HOLD_CREDENTIAL = /[:=@]|basic|bearer|digest|-u\b|--/i;
 
 interface Budget {
     remaining: number;
 }
 
-/** Mask every credential form in `text`. Callers bound `text`: every pattern is linear, the key/value ones are not all. */
-const maskText = (text: string): string => {
+/** Mask every credential form in `text` but those named in {@link maskText}. */
+const maskShapes = (text: string): string => {
     const mayHoldSecretValue = MAY_HOLD_SECRET_VALUE.test(text);
 
     if (!mayHoldSecretValue && !MAY_HOLD_CREDENTIAL.test(text)) {
@@ -442,6 +507,17 @@ const maskText = (text: string): string => {
         .replaceAll(TOKEN_SHAPES, `$1 ${REDACTED}`);
 
     return maskAssignments((mayHoldSecretValue ? masked.replaceAll(SECRET_VALUE_SHAPES, REDACTED) : masked).replaceAll(CLI_CREDENTIAL, `$1$2$3${REDACTED}`));
+};
+
+/**
+ * Mask every credential form in `text`. Callers bound `text`: every pattern is linear, the key/value ones are not all.
+ * A serialized pair or record and a {@link HEADER_PHRASE} carry no `:` or `=` to pass the shared pre-check, so they have
+ * their own.
+ */
+const maskText = (text: string): string => {
+    const masked = maskShapes(text);
+
+    return maskHeaderPhrases(masked.includes('"') ? maskAssignments(maskAssignments(masked, SERIALIZED_PAIR), SERIALIZED_RECORD) : masked);
 };
 
 const maskString = (value: string, budget: Budget): string => {
@@ -502,6 +578,31 @@ const jsonForm = (value: object): unknown => {
 
 const MAX_DEPTH = 32;
 
+/** A string short enough to be a header name. Anything longer is data, and {@link classifyKey} is not linear on a long run of capitals. */
+const isPairName = (name: unknown): name is string => typeof name === "string" && name.length <= 64;
+
+/**
+ * The name of a `[name, value]` pair in a list of them (`[...request.headers]`).
+ * Only inside a list: a two-item list held under a key
+ * (`allowHeaders: ["authorization", "content-type"]`) is a list, not a pair.
+ */
+const pairName = (item: unknown): string | undefined => (Array.isArray(item) && item.length === 2 && isPairName(item[0]) ? item[0] : undefined);
+
+/** The `name` / `key` of a `{ name, value }` record, which its `value` is judged by as if it were the key. */
+const recordName = (value: object): string | undefined => {
+    if (!Object.hasOwn(value, "value")) {
+        return undefined;
+    }
+
+    const { key, name } = value as { key?: unknown; name?: unknown };
+
+    if (isPairName(name)) {
+        return name;
+    }
+
+    return isPairName(key) ? key : undefined;
+};
+
 const walk = (value: unknown, seen: WeakSet<object>, depth: number, maskStrings: boolean, budget: Budget): unknown => {
     if (typeof value === "string") {
         return maskStrings ? REDACTED : maskString(value, budget);
@@ -529,24 +630,36 @@ const walk = (value: unknown, seen: WeakSet<object>, depth: number, maskStrings:
 
     seen.add(value);
 
-    // Plain objects, and class instances by their own enumerable properties —
-    // exactly what `JSON.stringify` would ship for them.
-    const result = Array.isArray(value)
-        ? value.map((item) => walk(item, seen, depth + 1, maskStrings, budget))
-        : Object.fromEntries(
-              Object.entries(value).map(([key, item]) => {
-                  const kind = classifyKey(key);
+    const entry = (key: string, item: unknown): unknown => {
+        const kind = classifyKey(key);
 
-                  if (kind === "secret" || (kind === "scalar-secret" && (typeof item !== "object" || item === null))) {
-                      return [key, maskValue(item)];
-                  }
+        if (kind === "secret" || (kind === "scalar-secret" && (typeof item !== "object" || item === null))) {
+            return maskValue(item);
+        }
 
-                  // A measurement of credentials: numbers stay, containers are
-                  // walked, and a bare string under it (or in an array under it,
-                  // `accessTokens: ["…"]`) is the credential itself.
-                  return [key, walk(item, seen, depth + 1, kind === "count-secret" && (typeof item === "string" || Array.isArray(item)), budget)];
-              }),
-          );
+        // A measurement of credentials: numbers stay, containers are
+        // walked, and a bare string under it (or in an array under it,
+        // `accessTokens: ["…"]`) is the credential itself.
+        return walk(item, seen, depth + 1, kind === "count-secret" && (typeof item === "string" || Array.isArray(item)), budget);
+    };
+
+    let result: unknown;
+
+    if (Array.isArray(value)) {
+        result = value.map((item) => {
+            const name = maskStrings ? undefined : pairName(item);
+
+            return name === undefined
+                ? walk(item, seen, depth + 1, maskStrings, budget)
+                : [walk(name, seen, depth + 1, false, budget), entry(name, (item as unknown[])[1])];
+        });
+    } else {
+        const name = recordName(value);
+
+        // Plain objects, and class instances by their own enumerable properties —
+        // exactly what `JSON.stringify` would ship for them.
+        result = Object.fromEntries(Object.entries(value).map(([key, item]) => [key, entry(name !== undefined && key === "value" ? name : key, item)]));
+    }
 
     seen.delete(value);
 
@@ -555,7 +668,9 @@ const walk = (value: unknown, seen: WeakSet<object>, depth: number, maskStrings:
 
 /**
  * Mask credentials in `value` — by key name on objects and class instances (any
- * depth), and in strings by `name=value` / `name: value`, auth-scheme, vendor
+ * depth), by the name a `[name, value]` pair in a list or a `{ name | key, value }`
+ * record carries (serialized ones too), and in strings by
+ * `name=value` / `name: value`, `x-header-name value`, auth-scheme, vendor
  * token prefix ({@link SECRET_VALUE_RULES}: Stripe, GitHub, Slack, AWS, JWT, …), PEM,
  * CLI-flag and URL shape (query, fragment and userinfo dropped). Every string is
  * masked over its first {@link MAX_REDACTED_STRING_LENGTH} + {@link CAP_OVERSCAN} characters and then

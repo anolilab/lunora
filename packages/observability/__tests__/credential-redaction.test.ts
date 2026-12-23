@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { maskCredentials, MAY_HOLD_SECRET_VALUE, SECRET_VALUE_RULES } from "../../../shared/credential-redaction";
-import { redactArgs, redactCredentials } from "../src/request-log";
+import { appendRequestLogRows, buildRequestLogRow, emitLogEvent, parseLogArgs, readRequestLog, redactArgs, redactCredentials } from "../src/request-log";
+import createSqliteExec from "./_helpers/node-sqlite";
 
 /**
  * The redaction contract, as a table: every credential key × every value type,
@@ -149,6 +150,208 @@ describe.each(sinks)("%s redaction of strings", (_sink, redact) => {
         expect.assertions(1);
 
         expect(redact("x".repeat(200_000))).toBe(`${"x".repeat(4096)}…[truncated]`);
+    });
+});
+
+describe.each(sinks)("%s redaction of headers that carry their name as data", (_sink, redact) => {
+    it.each([
+        [
+            "[name, value] pairs",
+            [
+                ["x-api-key", "k-fixture-1"],
+                ["accept", "text/html"],
+            ],
+            [
+                ["x-api-key", MASKED],
+                ["accept", "text/html"],
+            ],
+        ],
+        ["an authorization pair, scheme and all", [["authorization", "Token k-fixture-1"]], [["authorization", MASKED]]],
+        [
+            "{ name, value } records",
+            [
+                { name: "x-api-key", value: "k-fixture-1" },
+                { name: "accept", value: "text/html" },
+            ],
+            [
+                { name: "x-api-key", value: MASKED },
+                { name: "accept", value: "text/html" },
+            ],
+        ],
+        ["{ key, value } records", [{ key: "Set-Cookie", value: "sid=k-fixture-1" }], [{ key: "Set-Cookie", value: MASKED }]],
+    ])("masks the value of %s and keeps the names", (_name, headers, expected) => {
+        expect.assertions(1);
+
+        expect(redact({ headers })).toStrictEqual({ headers: expected });
+    });
+
+    it.each([
+        ["a measurement pair", [["maxTokens", 1024]]],
+        ["an ordinary pair", [["region", "eu-west-1"]]],
+        ["a two-item list held under a key", ["authorization", "content-type"]],
+        ["a record whose key is not a credential", { key: "shardKey", value: "tenant-1" }],
+    ])("leaves %s alone", (_name, value) => {
+        expect.assertions(1);
+
+        expect(redact({ value })).toStrictEqual({ value });
+    });
+
+    it("masks pairs and records inside a field that was serialized to JSON", () => {
+        expect.assertions(1);
+
+        expect(redact(JSON.stringify([["x-api-key", "k-fixture-1"], { name: "authorization", value: "Token k-fixture-2" }]))).toMatch(
+            /^\[\["x-api-key","<[A-Z]+>"\],\{"name":"authorization","value":"<[A-Z]+>"\}\]$/,
+        );
+    });
+
+    it.each([
+        ["a pretty-printed pair list", JSON.stringify([["x-api-key", "k-fixture-1"]], undefined, 4)],
+        ["a pretty-printed record", JSON.stringify([{ name: "x-api-key", value: "k-fixture-1" }], undefined, 4)],
+    ])("masks %s", (_name, field) => {
+        expect.assertions(1);
+
+        expect(redact(field)).not.toMatch(/k-fixture-1/);
+    });
+
+    it("masks a credential in a serialized key", () => {
+        expect.assertions(1);
+
+        const userinfo = ["admin", "pw-fixture"].join(":");
+
+        expect(redact(JSON.stringify({ [`https://${userinfo}@db.example.test/x`]: "ok", "token=t-fixture-1": 1 }))).not.toMatch(/pw-fixture|t-fixture-1/);
+    });
+});
+
+describe.each(sinks)("%s redaction of a header quoted in prose", (_sink, redact) => {
+    it.each([
+        ["upstream refused x-api-key k-fixture-1", "upstream refused x-api-key <REDACTED>"],
+        ["sent proxy-authorization Token k-fixture-1 upstream", "sent proxy-authorization <REDACTED> upstream"],
+        ["X-Auth-Token k-fixture-1, retrying", "X-Auth-Token <REDACTED>, retrying"],
+        ["upstream refused: x-api-key k-fixture-1", "upstream refused: x-api-key <REDACTED>"],
+        ["upstream refused x-api-key qqqqqqqqqqqqqqqqqqqqqqqq", "upstream refused x-api-key <REDACTED>"],
+        ["sent authorization Token k-fixture-1", "sent authorization <REDACTED>"],
+        ["sent Cookie sid42", "sent Cookie <REDACTED>"],
+    ])("%s", (input, expected) => {
+        expect.assertions(1);
+
+        expect(redact(input)).toBe(expected);
+    });
+
+    it.each([
+        "password reset failed",
+        "token expired for this session",
+        "cookie not found",
+        "missing set-cookie header.",
+        "x-auth-token expired.",
+        "authorization failed",
+        "Cookie banner dismissed",
+        "api-key rotation failed",
+        "x-max-tokens 1024 reached",
+        "x-request-id abc123",
+        "card marked-secret-value declined",
+    ])("leaves %s alone", (input) => {
+        expect.assertions(1);
+
+        expect(redact(input)).toBe(input);
+    });
+});
+
+describe("pair names stay linear", () => {
+    it("judges a long first item or record name as data, in milliseconds", () => {
+        expect.assertions(1);
+
+        const started = performance.now();
+
+        maskCredentials({ pairs: [["A".repeat(100_000), "x"]], record: { name: "A".repeat(100_000), value: 1 } });
+
+        expect(performance.now() - started).toBeLessThan(100);
+    });
+
+    it.each([
+        ["a serialized pair never closed", '[["x-api-key"'.repeat(400)],
+        ["a serialized record never given a value", '{"name":"x-api-key",'.repeat(250)],
+        ["a hyphen run", "a-".repeat(2500)],
+        ["header names with no value", "x-api-key \t".repeat(400)],
+    ])("scans %s in milliseconds", (_name, input) => {
+        expect.assertions(1);
+
+        const started = performance.now();
+
+        maskCredentials(input);
+
+        expect(performance.now() - started).toBeLessThan(100);
+    });
+});
+
+describe("header lists on the shipped log sinks", () => {
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    it("masks a [name, value] list in ctx.log fields on the Logpush line", () => {
+        expect.assertions(1);
+
+        const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+        const args = ["upstream failed", { headers: [["x-api-key", "k-fixture-1"]] }];
+
+        emitLogEvent({ ...parseLogArgs(args), args, functionPath: "hooks:forward", level: "info", ts: 1 });
+
+        expect((JSON.parse(String(log.mock.calls[0]?.[0])) as { fields: unknown }).fields).toStrictEqual({ headers: '[["x-api-key","<REDACTED>"]]' });
+    });
+
+    it("masks a header list logged console-style", () => {
+        expect.assertions(1);
+
+        const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+        const args = ["upstream headers", [["x-api-key", "k-fixture-1"]], [{ name: "authorization", value: "Token k-fixture-2" }]];
+
+        emitLogEvent({ ...parseLogArgs(args), args, functionPath: "hooks:forward", level: "info", ts: 1 });
+
+        expect((JSON.parse(String(log.mock.calls[0]?.[0])) as { message: string }).message).toBe(
+            'upstream headers [["x-api-key","<REDACTED>"]] [{"name":"authorization","value":"<REDACTED>"}]',
+        );
+    });
+
+    it("masks a header list in ctx.log fields that is longer than the string cap", () => {
+        expect.assertions(1);
+
+        const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+        const headers = [["x-api-key", "k-fixture-1"], ...Array.from({ length: 80 }, (_, index) => [`x-trace-${String(index)}`, "v".repeat(60)])];
+        const args = ["upstream failed", { headers }];
+
+        emitLogEvent({ ...parseLogArgs(args), args, functionPath: "hooks:forward", level: "info", ts: 1 });
+
+        expect((JSON.parse(String(log.mock.calls[0]?.[0])) as { fields: { headers: string } }).fields.headers).toMatch(
+            /^\[\["x-api-key","<REDACTED>"\],.*…\[truncated\]$/,
+        );
+    });
+
+    it("masks pairs and records in args, and a header quoted in the error, on the request-log row", () => {
+        expect.assertions(1);
+
+        const database = createSqliteExec();
+
+        try {
+            appendRequestLogRows(database.sql, [
+                buildRequestLogRow({
+                    durationMs: 1,
+                    errorMessage: "upstream refused x-api-key k-fixture-1",
+                    functionPath: "hooks:forward",
+                    outcome: "error",
+                    redactedArgs: { headers: [["authorization", "Token k-fixture-1"], { name: "x-api-key", value: "k-fixture-2" }] },
+                    ts: 1,
+                }),
+            ]);
+
+            const [row] = readRequestLog(database.sql);
+
+            expect([row?.redactedArgs, row?.errorMessage]).toStrictEqual([
+                { headers: [["authorization", MASKED], { name: "x-api-key", value: MASKED }] },
+                "upstream refused x-api-key <REDACTED>",
+            ]);
+        } finally {
+            database.close();
+        }
     });
 });
 

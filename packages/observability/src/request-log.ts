@@ -292,12 +292,16 @@ const redactCredentials = (value: unknown, captureRaw = false): unknown => {
  * On a KEYED object (`args`, `identity`), a key that names a credential
  * (`accessToken`, `client_secret`, `X-Api-Key`, `sessionId`, `otp`, `pin`,
  * `DATABASE_URL`) has its value masked, numbers included; a key that measures
- * credentials (`maxTokens`, `tokenUsage`) keeps its numbers. See
+ * credentials (`maxTokens`, `tokenUsage`) keeps its numbers. A header list that
+ * carries the name as data — `[name, value]` pairs (`[...request.headers]`) or
+ * `{ name, value }` / `{ key, value }` records — is judged by that name, also
+ * inside a field that was serialized to JSON. See
  * `shared/credential-redaction.ts` for how keys are judged.
  *
  * On a STRING (`errorMessage`, a URL, a log line), every URL loses its query,
  * fragment and userinfo; `name=value`, `name: value` and `"name":"value"` pairs
- * with a credential name are masked; `Basic …`, `Bearer …` and `Digest …` are
+ * with a credential name are masked, as is the value after a credential header
+ * name quoted with a space (`x-api-key …`); `Basic …`, `Bearer …` and `Digest …` are
  * masked; and so is a bare token in prose with no name attached, when its format
  * has a distinctive vendor prefix (`failed with sk_live_…`, `ghp_…`, `xoxb-…`,
  * `AKIA…`, JWTs, … — see `SECRET_VALUE_RULES`), all by `maskCredentials`.
@@ -307,8 +311,11 @@ const redactCredentials = (value: unknown, captureRaw = false): unknown => {
  * hold the Durable Object in regex work.
  *
  * Still NOT caught: a bare secret with no name attached and no vendor prefix (a
- * random hex key, a password in a sentence). This is a credential-and-PII net,
- * not proof that no secret can reach the log.
+ * random hex key, a password in a sentence); a lone `[name, value]` held under a
+ * key rather than in a list; a serialized record whose `value` is not written
+ * right after its name, or holds a container; and a short all-letter value after
+ * a header name in prose, which reads as a word. This is a credential-and-PII
+ * net, not proof that no secret can reach the log.
  *
  * `captureRaw` is the development escape hatch: in a dev environment the dispatch
  * site (`isDevEnvironment`) passes `true` to skip redaction so a developer can
