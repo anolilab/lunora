@@ -75,7 +75,7 @@ import { previewPatch } from "../../../../shared/field-operators";
 import type { PolicyMiddleware } from "../builder/types";
 import type { QueryPlan } from "../data-model";
 import type { FacadeEntry } from "../facade";
-import { bindOrm, copyDatabaseEntries } from "../facade";
+import { bindOrm, copyDatabaseEntries, isRowSoftDeleted } from "../facade";
 import { optionalWriterOverride } from "../optional-writer-override";
 import type { ShardRankPageResultLike } from "../rank-page-rows-shape";
 import type { SchemaColumns } from "../schema";
@@ -1526,9 +1526,7 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
             return false;
         }
 
-        const field = base.softDeleteFields?.get(tableName);
-
-        return field !== undefined && row[field] !== null && row[field] !== undefined;
+        return isRowSoftDeleted(base.softDeleteFields, tableName, row);
     };
 
     /**

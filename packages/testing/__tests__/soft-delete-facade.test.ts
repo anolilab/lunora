@@ -1,9 +1,12 @@
-import { bindTableFacade } from "@lunora/server";
+import type { FacadeEntry, Middleware, Policy } from "@lunora/server";
+import { bindTableFacade, definePolicies, definePolicy, defineSchema, defineTable, initLunora, rls, v } from "@lunora/server";
 import type { SchemaLike } from "@lunora/shard-engine";
 import { createShardCtxDb, runShardMigrations } from "@lunora/shard-engine";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { lunoraTest } from "../src/index";
 import { createSqlExec } from "../src/node-sqlite";
+import trackHarnesses from "./harness-tracker";
 
 /**
  * The per-table facade's soft-delete surface (`ctx.db.<table>.delete()` →
@@ -66,5 +69,163 @@ describe("facade soft delete over the real writer", () => {
         await posts.hardDelete(a);
 
         expect(ids(await posts.findMany({ includeDeleted: true }))).toHaveLength(1);
+    });
+});
+
+/**
+ * A soft-deleted row keeps its unique values, so an `upsert` on such a key matches no live row and its insert breaks
+ * the index. Both stores compose `upsert` from the same facade, so each case runs against both.
+ */
+const accountColumns = { email: v.string(), handle: v.string(), owner: v.string() };
+const accountsSchema = defineSchema({
+    globalAccounts: defineTable(accountColumns)
+        .index("by_handle", ["handle"], { unique: true })
+        .index("by_email", ["email"], { unique: true })
+        .global()
+        .softDelete(),
+    shardAccounts: defineTable(accountColumns).index("by_handle", ["handle"], { unique: true }).index("by_email", ["email"], { unique: true }).softDelete(),
+});
+
+type AccountTable = keyof typeof accountsSchema.tables;
+
+const alice = { email: "alice@example.com", handle: "alice", owner: "u1" };
+const { mutation } = initLunora.dataModel().create();
+const harnesses = trackHarnesses();
+
+/** The policies a store's `ctx.db` runs under: a caller reads its own rows, and writes only rows it owns. */
+const ownRows = (table: AccountTable): Middleware<any, any> => {
+    const when = ({ auth }: { auth: { userId: string | null } }) => {
+        return { owner: auth.userId };
+    };
+
+    // The builder types `ctx.db` nominally and the middleware structurally, so the cast is needed outside codegen's types.
+    return (rls as unknown as (policies: ReadonlyArray<Policy>) => Middleware<any, any>)(
+        definePolicies([
+            definePolicy({ on: "read", table, when }),
+            definePolicy({ on: "insert", table, when }),
+            definePolicy({ on: "update", table, when }),
+        ] as Policy[]),
+    );
+};
+
+const upsertAs = (table: AccountTable) =>
+    mutation
+        .input({ email: v.string(), handle: v.string(), owner: v.string() })
+        .use(ownRows(table))
+        .mutation(async ({ args, ctx }) => (ctx.db as unknown as Record<AccountTable, FacadeEntry>)[table].upsert({ create: args, target: "handle" }));
+
+/** Everything a caller can tell about a rejection. */
+const rejectionOf = async (run: Promise<unknown>): Promise<Record<string, unknown>> => {
+    try {
+        await run;
+    } catch (error) {
+        return { ...(error as object), message: (error as Error).message };
+    }
+
+    throw new Error("expected a rejection");
+};
+
+describe.each(["shardAccounts", "globalAccounts"] as const)("upsert on a soft-deleted unique key (%s)", (table) => {
+    afterEach(harnesses.closeAll);
+
+    const open = () => {
+        const t = harnesses.track(lunoraTest(accountsSchema));
+
+        return {
+            accounts: <T>(use: (entry: FacadeEntry) => Promise<T>): Promise<T> =>
+                t.run(async (ctx) => use((ctx.db as unknown as Record<AccountTable, FacadeEntry>)[table])),
+            t,
+        };
+    };
+
+    it("says the key belongs to a deleted row and names restore()", async () => {
+        expect.assertions(4);
+
+        const { accounts } = open();
+        const id = await accounts(async (entry) => entry.insert(alice));
+
+        await accounts(async (entry) => entry.delete(id as string));
+
+        const single = await rejectionOf(accounts(async (entry) => entry.upsert({ create: alice, target: "handle" })));
+        const many = await rejectionOf(accounts(async (entry) => entry.upsertMany({ rows: [{ create: alice }], target: "handle" })));
+
+        expect(single).toMatchObject({ code: "CONFLICT", kind: "unique", message: expect.stringMatching(/soft-deleted.*restore\(id\)/u) });
+        expect(many).toMatchObject({ code: "CONFLICT", kind: "unique", message: single["message"] });
+        // The message reaches the client, so it names the column and neither its value nor the row.
+        expect(JSON.stringify(single)).not.toContain("alice");
+        expect(JSON.stringify(single)).not.toContain(id);
+    });
+
+    it("works again once the row is restored or removed", async () => {
+        expect.assertions(4);
+
+        const { accounts } = open();
+        const upsertAlice = () => accounts(async (entry) => entry.upsert({ create: alice, target: "handle" }));
+        const id = (await accounts(async (entry) => entry.insert(alice))) as string;
+
+        await accounts(async (entry) => entry.delete(id));
+
+        await expect(upsertAlice()).rejects.toThrow(/soft-deleted/u);
+
+        await accounts(async (entry) => entry.restore(id));
+
+        await expect(upsertAlice()).resolves.toStrictEqual({ created: false, id });
+
+        await accounts(async (entry) => entry.delete(id));
+
+        await expect(upsertAlice()).rejects.toThrow(/soft-deleted/u);
+
+        await accounts(async (entry) => entry.hardDelete(id));
+
+        await expect(upsertAlice()).resolves.toMatchObject({ created: true });
+    });
+
+    it("keeps the plain conflict when another unique column is what collided", async () => {
+        expect.assertions(1);
+
+        const { accounts } = open();
+
+        await accounts(async (entry) => entry.insert(alice));
+
+        await expect(accounts(async (entry) => entry.upsert({ create: { ...alice, handle: "bob" }, target: "handle" }))).rejects.toThrow(
+            `unique constraint violation on "${table}"`,
+        );
+    });
+
+    it("explains a deleted row the caller's read policy shows", async () => {
+        expect.assertions(1);
+
+        const { accounts, t } = open();
+        const id = await accounts(async (entry) => entry.insert(alice));
+
+        await accounts(async (entry) => entry.delete(id as string));
+
+        await expect(t.withIdentity({ userId: "u1" }).mutation(upsertAs(table), alice)).rejects.toThrow(/soft-deleted/u);
+    });
+
+    it("answers for a deleted row the caller cannot read exactly as for a live one", async () => {
+        expect.assertions(2);
+
+        const { accounts, t } = open();
+        const id = await accounts(async (entry) => entry.insert(alice));
+        const attempt = async () =>
+            rejectionOf(t.withIdentity({ userId: "u2" }).mutation(upsertAs(table), { email: "u2@example.com", handle: "alice", owner: "u2" }));
+        const whileLive = await attempt();
+
+        await accounts(async (entry) => entry.delete(id as string));
+
+        expect(whileLive).toMatchObject({ code: "CONFLICT", message: `unique constraint violation on "${table}"` });
+        await expect(attempt()).resolves.toStrictEqual(whileLive);
+    });
+
+    it("refuses an insert the policy denies before it says anything about the key", async () => {
+        expect.assertions(1);
+
+        const { accounts, t } = open();
+        const id = await accounts(async (entry) => entry.insert(alice));
+
+        await accounts(async (entry) => entry.delete(id as string));
+
+        await expect(t.withIdentity({ userId: "u1" }).mutation(upsertAs(table), { ...alice, owner: "u2" })).rejects.toMatchObject({ code: "FORBIDDEN" });
     });
 });

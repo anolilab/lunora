@@ -18,6 +18,8 @@ const LUNORA_MESSAGES = {
     schemaMissing: "defineSchema() not found in /app/lunora/schema.ts",
     uniqueLiteral: '`unique` must be a literal `true` or `false`, got "someFlag"',
     uniqueRuntime: 'unique constraint violation on "todos"',
+    upsertSoftDeleted:
+        'ctx.db.todos.upsert: the insert broke a unique constraint, and a soft-deleted row with the same "slug" still holds its unique values. Find it with findFirst({ where, includeDeleted: true }), then call restore(id) to update it or hardDelete(id) to insert a new row.',
 } as const;
 
 const expectedId: Record<keyof typeof LUNORA_MESSAGES, string> = {
@@ -30,6 +32,7 @@ const expectedId: Record<keyof typeof LUNORA_MESSAGES, string> = {
     schemaMissing: "lunora-schema-missing",
     uniqueLiteral: "lunora-unique-literal",
     uniqueRuntime: "lunora-runtime-unique",
+    upsertSoftDeleted: "lunora-runtime-upsert-soft-deleted",
 };
 
 describe("findLunoraSolution", () => {

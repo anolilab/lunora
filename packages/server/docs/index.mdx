@@ -115,12 +115,15 @@ Each table exposes a typed delegate with the common read/write helpers:
   on a unique conflict instead of throwing.
 - `upsert({ target, create, update? })` / `upsertMany({ target, rows })`:
   insert-or-update keyed by a `.unique()` column (or tuple); returns `{ id, created }`.
+  Throws `CONFLICT` when a soft-deleted row holds the key (see below).
 - `patch` / `replace` / `delete` (plus the `*Many` batch forms).
 
 On a `.softDelete()` table, `delete(id)` flips the marker (cascading as a soft
 delete), `restore(id)` clears it, and `hardDelete(id)` physically removes the row
 (real cascade). List reads hide soft-deleted rows; pass
-`findMany({ includeDeleted: true })` to include them.
+`findMany({ includeDeleted: true })` to include them. A soft-deleted row
+[keeps its unique values](/docs/concepts/constraints#soft-deleted-rows-keep-their-unique-values),
+so an `upsert` on one of them throws until you `restore(id)` or `hardDelete(id)` the row.
 
 ### Transactions & atomicity
 

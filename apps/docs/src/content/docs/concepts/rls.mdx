@@ -346,7 +346,9 @@ misspelt table guards nothing, and this one fails to compile instead.
   of a value held by a row the caller cannot read fails with `CONFLICT`, as it
   does in other row-level-security systems. A unique column that must stay
   private to a tenant should be scoped, for example by including the tenant
-  field in the index.
+  field in the index. The answer is the same when the hidden row is
+  [soft-deleted](/docs/concepts/constraints#soft-deleted-rows-keep-their-unique-values),
+  so it does not tell the caller which of the two it is.
 - **Nested `with` reads inherit the child's read policy.** A row hydrated through
   a `with` clause is filtered by the related table's own `read` policy: the same
   `baseWhere` a direct read of that table would get is threaded down every `with`

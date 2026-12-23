@@ -72,6 +72,37 @@ status `409`), so callers can refetch and retry or surface the conflict.
     `NotUniqueError` (code `NOT_UNIQUE`) when more than one matches.
 </Callout>
 
+### Soft-deleted rows keep their unique values
+
+On a `.softDelete()` table, `delete()` hides the row but leaves it in the table, so
+it still holds its unique values. Until you restore it or remove it for good, a
+write that needs one of those values conflicts, in a shard and in a `.global()`
+table alike:
+
+- `insert` throws the usual [`CONFLICT`](/docs/errors).
+- `insert` and `insertMany` with `{ skipDuplicates: true }` resolve to `null` for
+  that row, even though no list read shows a row with that value.
+- `upsert` and `upsertMany` throw a `CONFLICT` that says a soft-deleted row holds the
+  key and names `restore()`. They never bring the deleted row back or overwrite it
+  for you.
+
+Decide in the handler what a taken-but-deleted key means. To reuse the row, restore it
+first, then upsert:
+
+```ts
+const deleted = await ctx.db.users.findFirst({ where: { email }, includeDeleted: true });
+
+if (deleted?.deletedAt) {
+    await ctx.db.users.restore(deleted._id); // or hardDelete(deleted._id) to start over
+}
+
+await ctx.db.users.upsert({ create: { email, name }, target: "email" });
+```
+
+Under row-level security, `upsert` only says that the key belongs to a deleted row when the
+caller's read policy shows that row. Otherwise the caller gets the plain `CONFLICT`,
+the same as for a live row it cannot read.
+
 ## Non-null
 
 Every column is `NOT NULL` by default: `notNull` is `true` on a fresh column

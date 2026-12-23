@@ -717,6 +717,9 @@ export interface TableWriterFacade<
      * `update` (defaulting to `create`). `target` names a `.unique()` column (or a
      * tuple) used to look it up. Returns the row id and whether it was `created`.
      * Composes `findFirst` + `insert`/`patch`, so RLS gates each step.
+     *
+     * On a `.softDelete()` table a deleted row keeps its unique values. When one holds the `target` key this throws
+     * `CONFLICT`; call {@link TableWriterFacade.restore} or {@link TableWriterFacade.hardDelete} on that row first.
      */
     upsert: (args: {
         create: InsertValues<DM, IM, REL, T>;
