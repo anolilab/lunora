@@ -62,7 +62,7 @@
         "fallow:health": "fallow health --score"
     },
     "dependencies": {
-        "@lunora/agent": "^1.0.0-alpha.297",
+        "@lunora/agent": "^0.1.0-alpha.0",
         "@lunora/bindings": "^1.0.0-alpha.157",
         "@lunora/errors": ">=1.0.0-alpha.51 <2.0.0-0",
         "@lunora/mail": "^1.0.0-alpha.146",

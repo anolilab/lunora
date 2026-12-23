@@ -73,7 +73,7 @@
         "@lunora/bindings": "^1.0.0-alpha.158",
         "@lunora/codegen": "^1.0.0-alpha.504",
         "@lunora/config": "^1.0.0-alpha.509",
-        "@lunora/container": "^1.0.0-alpha.119",
+        "@lunora/container": "^0.1.0-alpha.0",
         "@lunora/d1": "^1.0.0-alpha.252",
         "@lunora/errors": ">=1.0.0-alpha.99 <2.0.0-0",
         "@lunora/mcp": "^1.0.0-alpha.310",
@@ -104,7 +104,7 @@
         "@codspeed/vitest-plugin": "catalog:test",
         "@lunora/do": "^1.0.0-alpha.346",
         "@lunora/payment": "^1.0.0-alpha.291",
-        "@lunora/platform-node": "^1.0.0-alpha.249",
+        "@lunora/platform-node": "^0.1.0-alpha.0",
         "@lunora/scheduler": "^1.0.0-alpha.183",
         "@lunora/server": "^1.0.0-alpha.325",
         "@lunora/testing": "^1.0.0-alpha.352",
@@ -121,7 +121,7 @@
         "vitest": "catalog:test"
     },
     "peerDependencies": {
-        "@lunora/platform-node": ">=1.0.0-alpha.222 <2.0.0-0",
+        "@lunora/platform-node": ">=0.1.0-alpha.0 <1.0.0-0",
         "esbuild": ">=0.25.0",
         "mysql2": "*",
         "pg": "*"

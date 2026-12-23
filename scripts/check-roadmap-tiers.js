@@ -28,6 +28,11 @@
  * rather than in `api-snapshot.js` because this runs on every `pnpm install`,
  * while `api:check` needs a full build first.
  *
+ * And it holds each published package's version to its tier: `0.x` for experimental,
+ * `1.x` or later for the rest. The release publishes every package from one channel
+ * config, so nothing else stops an experimental package from reaching `1.0.0` with the
+ * stable ones, and from there taking a major for each breaking change.
+ *
  * Run on every `pnpm install` via the root `postinstall` script.
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -144,6 +149,17 @@ for (const [dir, reason] of UNTIERED) {
 for (const [dir, tier] of tiered) {
     if (!onDisk.has(dir)) {
         problems.push(`  ${dir} — in api-snapshot.js as ${tier} but packages/${dir} does not exist`);
+
+        continue;
+    }
+
+    const { private: isPrivate, version } = JSON.parse(readFileSync(join(rootDir, "packages", dir, "package.json"), "utf8"));
+
+    if (isPrivate !== true && version.startsWith("0.") !== (tier === "experimental")) {
+        problems.push(
+            `  ${dir} — is ${tier} but its version is ${version}; experimental packages are 0.x and every other tier is 1.x or later. ` +
+                `See "Experimental packages" in .agents/docs/workflow.md`,
+        );
     }
 }
 

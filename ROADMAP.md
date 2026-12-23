@@ -55,11 +55,11 @@ deliberate, and mostly a set of go/no-go decisions:
       `notify`, `ratelimit`, `seed`, `db`, `sql-store`, `studio`, `advisor`, `mcp`,
       `bindings`, `hyperdrive`, `cloudflare-access`, `queue`, `workflow`, `flags`,
       `fingerprint`, `dispatch`, `payment`, `x402`.
-    - **Experimental (excluded from the 1.0 promise, iterating on their own track):**
+    - **Experimental (excluded from the 1.0 promise, versioned `0.x`):**
       `agent`, `replica`, `react-native`, `angular`, `ai`, `browser`, `container`, `jwt-auth`,
       `og`, `platform-celld`, `platform-node`, `privacy`, `rspack`, `saas-ui`.
 - **Cut the beta channel.** Feature-freeze the Core + Stable-adapter tiers and
-  promote `alpha → beta`; the experimental tier keeps iterating on `alpha`.
+  promote `alpha → beta`; `alpha` moves to its next version line and the experimental tier keeps iterating there.
 - **Bake and dogfood.** Run a real application (the playground plus at least one
   external, production-shaped deployment) against the beta channel for a bake
   period; bug-fix-only on beta.

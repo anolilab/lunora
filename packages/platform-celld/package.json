@@ -1,6 +1,6 @@
 {
     "name": "@lunora/platform-celld",
-    "version": "1.0.0-alpha.49",
+    "version": "0.1.0-alpha.0",
     "description": "celld implementation of the Lunora platform contracts: the Cloudflare host adapters recomposed for celld (self-hosted distributed Durable Objects) under an honest capability matrix",
     "keywords": [
         "celld",
@@ -61,10 +61,10 @@
     "devDependencies": {
         "@cloudflare/workers-types": "catalog:cloudflare",
         "@codspeed/vitest-plugin": "catalog:test",
-        "@lunora/agent": "^1.0.0-alpha.296",
-        "@lunora/ai": "^1.0.0-alpha.170",
+        "@lunora/agent": "^0.1.0-alpha.0",
+        "@lunora/ai": "^0.1.0-alpha.0",
         "@lunora/bindings": "^1.0.0-alpha.158",
-        "@lunora/container": "^1.0.0-alpha.119",
+        "@lunora/container": "^0.1.0-alpha.0",
         "@lunora/d1": "^1.0.0-alpha.252",
         "@lunora/do": "^1.0.0-alpha.344",
         "@lunora/queue": "^1.0.0-alpha.154",

@@ -15,7 +15,7 @@
 Open Graph images for Lunora apps: render an element tree to a PNG inside a Cloudflare Worker, for
 example from an `httpAction` route that serves `/og/:slug`.
 
-> **Experimental.** The package is published as an alpha (`1.0.0-alpha.*`), and its API may still change.
+> **Experimental.** The package is versioned `0.x`, and its API may still change.
 
 [satori](https://github.com/vercel/satori) lays the tree out to SVG and
 [resvg-wasm](https://github.com/yisibl/resvg-js) rasterises it. On Workers both engines load from `.wasm`
