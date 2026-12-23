@@ -227,6 +227,10 @@ const CAPABILITY_ROWS = [
                 name: "ai",
                 reason: "runs on the app's own copy of the AI SDK, a peer of @lunora/ai and @lunora/agent. Install it (`pnpm add ai`, or your package manager's equivalent)",
             },
+            {
+                name: "@ai-sdk/provider-utils",
+                reason: "builds and checks tool schemas with the app's own copy of it, a peer of @lunora/ai and @lunora/agent. Install it (`pnpm add @ai-sdk/provider-utils`, or your package manager's equivalent)",
+            },
         ],
         serverCtxField: `\n    readonly ai: import("@lunora/ai").LunoraAi;`,
         shardBinding: "bespoke",

@@ -116,7 +116,12 @@ describe("requiredPackagesFor — ctx.* usage", () => {
         // bundle, and with it the lazy `import("agents/models/ai-sdk")`, which a
         // bundler cannot resolve when the optional peer is not installed. `ai` is the
         // app's own copy, so the app has to declare it.
-        expect(names(...requiredPackagesFor(schemaWith(), { usage: usageWith({ ai: true }) }))).toStrictEqual(["@lunora/ai", "agents", "ai"]);
+        expect(names(...requiredPackagesFor(schemaWith(), { usage: usageWith({ ai: true }) }))).toStrictEqual([
+            "@lunora/ai",
+            "agents",
+            "ai",
+            "@ai-sdk/provider-utils",
+        ]);
     });
 
     it("names agents, its install command and the reason when only @lunora/ai is declared", () => {
@@ -155,6 +160,7 @@ describe("requiredPackagesFor — ctx.* usage", () => {
         });
 
         expect([...names(...requiredPackagesFor(schemaWith(), { usage }))].toSorted((a, b) => a.localeCompare(b))).toStrictEqual([
+            "@ai-sdk/provider-utils",
             "@lunora/ai",
             "@lunora/bindings",
             "@lunora/browser",

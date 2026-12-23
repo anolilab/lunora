@@ -790,6 +790,24 @@ describe("shipped registry items", () => {
         }
     });
 
+    // `add` refuses a declared version below the item's range, so a range above the peer floor of
+    // `@lunora/ai` would turn away an app the package itself supports.
+    it.each([
+        { code: 0, sdk: { "@ai-sdk/provider-utils": "5.0.85", ai: "7.0.184" } },
+        { code: 1, sdk: { ai: "6.0.0" } },
+    ])("`ai` answers $code to an app that declares $sdk", async ({ code, sdk }) => {
+        expect.assertions(2);
+
+        const packageJsonPath = join(workdir, "package.json");
+
+        writeFileSync(packageJsonPath, JSON.stringify({ dependencies: sdk, name: "app" }), "utf8");
+
+        const result = await runAddCommand({ cwd: workdir, from: registryRoot, logger: silentLogger(), names: ["ai"], yes: true });
+
+        expect(result.code).toBe(code);
+        expect(JSON.parse(readFileSync(packageJsonPath, "utf8"))).toMatchObject({ dependencies: sdk });
+    });
+
     describe("advisor", () => {
         it("sweeps every item that is not a synced auth-ui copy", () => {
             expect.assertions(3);

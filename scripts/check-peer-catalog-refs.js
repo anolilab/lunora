@@ -56,8 +56,8 @@
  * A third rule keeps that peer requirement away from apps that do not use the
  * AI SDK. A published package that installs one requiring a {@link PEER_ONLY}
  * package hands the requirement to its own consumers, so it has to state the peer
- * itself. `@lunora/codegen` and `@lunora/seed` reach every app through the CLI and
- * must do neither.
+ * itself. `@lunora/codegen` and `@lunora/seed` reach every app through the CLI, so
+ * for them the fix is to drop the dependency, not to declare the peer.
  *
  * Run: node scripts/check-peer-catalog-refs.js
  */
@@ -158,7 +158,7 @@ const requiredPeers = (pkg) => Object.keys(pkg.peerDependencies ?? {}).filter((n
 const passedOn = [];
 
 for (const { pkg, relative } of published.values()) {
-    for (const via of [...Object.keys(pkg.dependencies ?? {}), ...requiredPeers(pkg)]) {
+    for (const via of [...Object.keys({ ...pkg.dependencies, ...pkg.optionalDependencies }), ...requiredPeers(pkg)]) {
         const dependency = published.get(via);
 
         for (const name of dependency === undefined ? [] : requiredPeers(dependency.pkg)) {

@@ -167,10 +167,6 @@ const requiredPackagesFor = (schema: SchemaIR, signals: RequiredPackageSignals =
             ...modelPeers.map(({ name, reason }) => {
                 return { name, reason: `a declared agent bundles \`@lunora/agent\`, which ${reason}` };
             }),
-            {
-                name: "@ai-sdk/provider-utils",
-                reason: "a declared agent bundles `@lunora/agent`, which checks code-tool inputs with the app's own copy of it, a peer of @lunora/ai and @lunora/agent. Install it (`pnpm add @ai-sdk/provider-utils`, or your package manager's equivalent)",
-            },
         );
     }
 
