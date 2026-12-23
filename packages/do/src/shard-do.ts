@@ -17084,6 +17084,7 @@ abstract class ShardDO {
         const reported = new Set<unknown>();
         let answered = false;
         let gathered = 0;
+        let full = false;
 
         const pool = runSocketPool(requests, async ({ attachment, clientWatermark, index, request }) => {
             // Past the deadline nobody reads the result, and the relay asks again for what it still wants.
@@ -17091,7 +17092,7 @@ abstract class ShardDO {
                 return;
             }
 
-            if (gathered >= RELAY_REPLY_MAX_CHARS) {
+            if (full) {
                 results[index] = { deferred: true };
 
                 return;
@@ -17120,6 +17121,7 @@ abstract class ShardDO {
                     // Checked again now its size is known: the runs in flight together would otherwise each add to a reply that had room
                     // for one. The first result always goes, so every reply answers something.
                     if (gathered > 0 && gathered + json.length > RELAY_REPLY_MAX_CHARS) {
+                        full = true;
                         results[index] = { deferred: true };
 
                         return;
@@ -17127,6 +17129,7 @@ abstract class ShardDO {
 
                     outcomes.set(outcome, outcomes.size);
                     gathered += json.length;
+                    full ||= gathered >= RELAY_REPLY_MAX_CHARS;
                 }
 
                 results[index] = {

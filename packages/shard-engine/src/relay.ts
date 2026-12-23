@@ -397,6 +397,8 @@ interface RelayQueryRun {
     functionPath: string;
     relayIndex: number;
     runs: RelayQueryRequest[];
+    /** Set when the relay's attach was not confirmed: the run then registers the relay in its place, ordered like {@link RelayAttach}. */
+    seq?: number;
     type: "relay_query_run";
 }
 

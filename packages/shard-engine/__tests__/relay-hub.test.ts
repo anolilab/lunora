@@ -2790,9 +2790,13 @@ describe("relay hub", () => {
 
 describe("owner relay binding read-back", () => {
     /** An owner over a host with no live binding, whose SQL answers through `exec`. */
-    const ownerReading = (exec: (query: string) => unknown[]): { bindingName: () => string | undefined } => {
+    const ownerReading = (exec: (query: string) => unknown[]): { bindingName: () => string | undefined; resendOwedChanges: () => Promise<boolean> } => {
         const link = createRelayLink({
             doName: () => OWNER_KEY,
+            env: () => {
+                return {};
+            },
+            shardJurisdiction: () => undefined,
             shardBinding: () => "",
             sql: () => {
                 return {
@@ -2808,8 +2812,26 @@ describe("owner relay binding read-back", () => {
         }
 
         // `bindingName` is protected; the read-back is the behaviour under test.
-        return link as unknown as { bindingName: () => string | undefined };
+        return link as unknown as { bindingName: () => string | undefined; resendOwedChanges: () => Promise<boolean> };
     };
+
+    it("has the alarm try again while the binding cannot be read, and not once it is known to be absent", async () => {
+        expect.assertions(2);
+
+        let failNext = true;
+        const owner = ownerReading(() => {
+            if (failNext) {
+                failNext = false;
+
+                throw new Error("SQLITE_BUSY");
+            }
+
+            return [];
+        });
+
+        await expect(owner.resendOwedChanges()).resolves.toBe(true);
+        await expect(owner.resendOwedChanges()).resolves.toBe(false);
+    });
 
     it("reads the recorded binding again after a read that failed", () => {
         expect.assertions(2);

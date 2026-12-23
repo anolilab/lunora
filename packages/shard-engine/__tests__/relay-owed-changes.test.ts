@@ -74,7 +74,7 @@ describe("changed tables a relay did not confirm", () => {
     });
 
     it("keeps the newer bookmark when an older notice for the same table is the last to fail", () => {
-        expect.assertions(1);
+        expect.assertions(2);
 
         const owed = tracker();
 
@@ -82,5 +82,10 @@ describe("changed tables a relay did not confirm", () => {
         owed.fail(0, ["items"], ["bookmark-1"]);
 
         expect(owed.of(0).get("items")).toStrictEqual({ bookmarks: ["bookmark-1", "bookmark-2"] });
+
+        // Two already mean "read at the primary", so a relay that stays away does not grow the list.
+        owed.fail(0, ["items"], ["bookmark-3"]);
+
+        expect(owed.of(0).get("items")?.bookmarks).toHaveLength(2);
     });
 });

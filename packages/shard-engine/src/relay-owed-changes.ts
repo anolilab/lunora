@@ -54,8 +54,9 @@ class RelayOwedChanges {
         const owed = this.byRelay().get(index) ?? new Map<string, OwedAttempt>();
 
         for (const table of tables) {
-            // Joined with what is owed already: a resend and a flush can overlap, and the older one may be the last to fail.
-            const attempt: OwedAttempt = { bookmarks: [...new Set([...(owed.get(table)?.bookmarks ?? []), ...bookmarks])] };
+            // Joined with what is owed already: a resend and a flush can overlap, and the older one may be the last to fail. Two are
+            // enough, since a refresh given more than one reads at the primary, so a relay that stays away cannot grow the row.
+            const attempt: OwedAttempt = { bookmarks: [...new Set([...(owed.get(table)?.bookmarks ?? []), ...bookmarks])].slice(0, 2) };
 
             owed.set(table, attempt);
             this.sql().exec(

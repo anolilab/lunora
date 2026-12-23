@@ -415,11 +415,11 @@ const nextSequence = (last: number): number => Math.max(Date.now() * 1000, last 
  * identity (`roleId`) is fixed at construction from the DO name.
  */
 abstract class RelayLink {
+    /** The binding this DO last saw or read back; `{ binding: undefined }` once known to be absent. See {@link RelayLink.bindingName}. */
+    protected recorded: { binding: string | undefined } | undefined;
+
     /** The last sequence this DO stamped on an outgoing control frame; see {@link nextSequence}. */
     private lastSequence = 0;
-
-    /** The binding this DO last saw or read back; `{ binding: undefined }` once known to be absent. See {@link RelayLink.bindingName}. */
-    private recorded: { binding: string | undefined } | undefined;
 
     protected constructor(
         protected readonly host: RelayHost,
@@ -1025,7 +1025,8 @@ class OwnerRelay extends RelayLink {
 
     public override async resendOwedChanges(): Promise<boolean> {
         if (!this.canAddressSiblings()) {
-            return false;
+            // Still unknown means reading it back failed, not that there is none: ask for another try rather than drop what is owed.
+            return this.recorded === undefined;
         }
 
         await Promise.all(this.owedChanges.relays().map((index) => this.sendChangedTables(index, new Set())));
@@ -1196,7 +1197,8 @@ class OwnerRelay extends RelayLink {
         // before the run: a write that commits after the run read its rows then reaches the relay. A relay past a since-lowered
         // cap is still answered, but not added.
         if (message.relayIndex < this.maxRelays()) {
-            this.addRelayToSet(message.relayIndex);
+            // With the relay's sequence when its attach was not confirmed, so a detach still on its way from before cannot undo this.
+            this.onAttach(message.relayIndex, message.seq);
         }
 
         return jsonRelayResponse(await this.host.relayQueryRun(message));
@@ -2103,10 +2105,15 @@ class RelayMember extends RelayLink {
 
     private readonly queries = new RelayQueryBatcher(async (batch) => {
         // Attached first, and in sequence with any detach still in flight, so the owner announces the writes that follow the run.
-        await this.announce();
+        const attached = await this.announce();
 
         return withRelayDeadline(
-            this.requestOwnerJson<RelayQueryReply>({ ...batch, relayIndex: this.roleId.relayIndex as number, type: "relay_query_run" }),
+            this.requestOwnerJson<RelayQueryReply>({
+                ...batch,
+                relayIndex: this.roleId.relayIndex as number,
+                ...(attached ? {} : { seq: this.nextRelaySeq() }),
+                type: "relay_query_run",
+            }),
             RELAY_QUERY_TIMEOUT_MS,
         );
     });

@@ -455,7 +455,7 @@ describe("shardDO live queries on a relay", () => {
     });
 
     it("spreads large results over several replies instead of gathering them all in one", async () => {
-        expect.assertions(2);
+        expect.assertions(3);
 
         const rig = makeRig({ LUNORA_SUBSCRIPTION_MAX_RESULT_CHARS: "4000000" });
         const users = Array.from({ length: 24 }, (_, index) => `user-${String(index)}`);
@@ -479,6 +479,8 @@ describe("shardDO live queries on a relay", () => {
         );
         // Eight results of a million characters fit the 8 MiB reply, so 24 take three.
         expect(replies).toBe(3);
+        // A full reply starts no more runs, so only those already in flight are run again: at most eight per reply but the last.
+        expect(rig.peers.owner.runs.length).toBeLessThanOrEqual(24 + 8 + 8);
     });
 
     it("delivers what the owner finished when one query of a batch hangs, and has only the rest ask again", async () => {
@@ -508,6 +510,27 @@ describe("shardDO live queries on a relay", () => {
         await expect(alice.socket.value("s1")).resolves.toStrictEqual({ texts: [] });
         expect(refusal?.error).toMatchObject({ code: "SHARD_UNAVAILABLE", retryAfterMs: 1000 });
         expect(rig.posts.filter((type) => type === "relay_query_run")).toHaveLength(1);
+    });
+
+    it("stays registered when a detach from before its socket arrives after its query", async () => {
+        expect.assertions(2);
+
+        const rig = makeRig();
+        const { send, socket } = rig.open({});
+
+        // The attach that would outrank the late detach is lost, so the query run has to.
+        rig.drop.matches = (type) => type === "relay_attach";
+        await send(subscribe("items:all"));
+        await socket.value("s1");
+
+        const late = await rig.peers.owner.fetch(
+            new Request("https://owner.internal/_lunora/relay", { body: JSON.stringify({ relayIndex: 0, seq: 1, type: "relay_detach" }), method: "POST" }),
+        );
+
+        await rig.add("a1");
+
+        expect(late.status).toBe(409);
+        await expect(socket.value("s1", 2)).resolves.toStrictEqual({ texts: ["a1"] });
     });
 
     it("sends a change the relay missed again from the owner's alarm", async () => {
