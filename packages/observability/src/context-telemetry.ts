@@ -22,10 +22,10 @@ import { buildTraceparent, OTLP_SPAN_KIND, otlpRandomHex } from "../../../shared
 import type { SpanContextIds, SpanEvent, SpanEventPoint, SpanHandle, SpanIdentity, SpanLink, SpanOptions } from "../../../shared/span-event";
 import type { HostSpanLike, HostTracingResolver } from "./host-span";
 import { applyHostSpanAttributes } from "./host-span";
-import { maskPathCredentials } from "./path-credentials";
 import type { SensitiveScope } from "./request-log";
 import { NO_SENSITIVE_SCOPE, redactArgs, redactCredentials } from "./request-log";
 import { toErrorType } from "./trace-context";
+import { redactUrl, redactUrlsInText } from "./url-redaction";
 
 /**
  * Disambiguate `ctx.trace`'s third argument, which accepts either a plain
@@ -139,28 +139,6 @@ const boundedAttributes = (fields: LogFields | undefined, errors: ErrorEncoding)
  * ships to third-party collectors, and a stack is file paths and internals.
  */
 const spanErrorEncoding = (captureRaw: boolean): ErrorEncoding => (captureRaw ? "full" : "headline");
-
-/**
- * Redact an outbound URL for a span attribute: scheme, host, and path, with the
- * query string and userinfo dropped and a path credential masked.
- *
- * `url.full` is the OTel-conventional attribute, but a query string routinely
- * carries API keys, signed-URL signatures, and session tokens, and some services
- * (Telegram bots, Slack and Discord webhooks) put the secret in the path itself.
- * A span is exactly the thing that gets shipped to a third-party collector and
- * kept for months. The rest of the path answers "which endpoint was slow"; the
- * secret answers nothing worth that risk.
- */
-const redactUrl = (raw: string): string => {
-    try {
-        const url = new URL(raw);
-
-        return maskPathCredentials(`${url.protocol}//${url.host}${url.pathname}`);
-    } catch {
-        // Not absolute (a relative path, or a malformed string) — nothing to strip.
-        return raw;
-    }
-};
 
 /** Host of a URL, or the raw string when it will not parse. Used for low-cardinality span names. */
 const safeHost = (raw: string): string => {
@@ -788,11 +766,10 @@ export const createTracedFetch = (deps: TracedFetchDeps, base: ContextFetch): Co
             return response;
         } catch (error_) {
             // A `fetch` failure message routinely embeds the full request URL;
-            // the path credential is masked and `redactArgs` drops every URL's
-            // query, fragment and userinfo, the same as `redactUrl` does for `url.full`.
+            // each URL in it is redacted the same way as `url.full`.
             const rawMessage = scope.text(error_ instanceof Error ? error_.message : String(error_));
 
-            error = { message: captureRaw ? rawMessage : (redactArgs(maskPathCredentials(rawMessage)) as string), type: toErrorType(error_) };
+            error = { message: captureRaw ? rawMessage : (redactArgs(redactUrlsInText(rawMessage)) as string), type: toErrorType(error_) };
 
             throw error_;
         } finally {

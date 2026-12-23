@@ -329,6 +329,9 @@ describe("createTracedFetch path credentials", () => {
         ["https://discordapp.com/api/v10/webhooks/1122/fake-token/slack", "fake-token"],
         ["https://canary.discord.com/api/webhooks/1122/fake-token/messages/9", "fake-token"],
         ["https://discord.com/api/v10/interactions/1122/fake-token/callback", "fake-token"],
+        ["https://api.telegram.org./bot123:fake-token/sendMessage", "123:fake-token"],
+        ["https://hooks.slack.com./services/T0/B0/fake-secret", "T0/B0/fake-secret"],
+        ["https://discord.com./api/webhooks/1122/fake-token", "fake-token"],
     ])("masks the credential in the path of %s", async (url, secret) => {
         expect.assertions(1);
 
@@ -347,6 +350,18 @@ describe("createTracedFetch path credentials", () => {
 
         expect(span?.error?.message).not.toContain("fake-token");
         expect(span?.error?.message).not.toContain("chat_id");
+    });
+
+    it("drops the query of a URL that quotes a credential-bearing URL in a failed fetch's error message", async () => {
+        expect.assertions(2);
+
+        const span = await spanFor(
+            "https://proxy.example/forward",
+            new TypeError("request to https://proxy.example/forward?target=https://api.telegram.org/bot123:fake-token/x&opaque=hidden failed"),
+        );
+
+        expect(span?.error?.message).not.toContain("fake-token");
+        expect(span?.error?.message).not.toContain("opaque");
     });
 
     it.each(["https://api.example.com/bot123/services/a/b", "https://api.telegram.org.example/bot123:fake-token/sendMessage"])(
