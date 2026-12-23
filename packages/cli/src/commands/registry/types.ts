@@ -13,7 +13,7 @@ interface RegistryFile {
     from: string;
     /** Merge strategy. `create-or-skip` writes whole files; `schema-extension` AST-merges schema.ts. */
     merge: "create-or-skip" | "schema-extension";
-    /** Destination relative to the project root (e.g. `lunora/ratelimit/index.ts`). */
+    /** Destination under `lunora/`, relative to the project root (e.g. `lunora/ratelimit/index.ts`). */
     to: string;
 }
 

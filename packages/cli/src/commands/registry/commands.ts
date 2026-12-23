@@ -8,12 +8,12 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolveSchemaDirectory } from "@lunora/config";
 import { join } from "@visulima/path";
 
+import { displaySafe } from "../../../../../shared/display-safe";
 import { detectPackageManager, installArgsFor } from "../../util/detect-package-manager";
 import { EXIT_CODE } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
 import { confirmDepMutation, declaredDependency, planFamilySpecifiers, resolveDepRange, resolvePinnedDepVersions } from "./apply";
 import { buildRegistryIndex, collectCatalog } from "./catalog";
-import safe from "./display";
 import { readItemFile, reconcileItems } from "./reconcile";
 import { readManifest, resolveItemDirectory, resolvePlan, resolveRegistryRoot, sourceGateError } from "./resolve";
 import type { AddCommandOptions, AddCommandResult, RegistryManifest, RegistryPlanItem } from "./types";
@@ -36,16 +36,16 @@ const printPlan = (
         const existing = cwd === undefined ? undefined : declaredDependency(cwd, dep);
 
         return existing === undefined
-            ? `  ${kind} ${safe(dep)}@${safe(family?.get(dep) ?? resolveDepRange(range, pinned, dep))}`
-            : `  ${kind} ${safe(dep)}@${safe(existing)} (unchanged)`;
+            ? `  ${kind} ${displaySafe(dep)}@${displaySafe(family?.get(dep) ?? resolveDepRange(range, pinned, dep))}`
+            : `  ${kind} ${displaySafe(dep)}@${displaySafe(existing)} (unchanged)`;
     };
 
     const label = manifest.title ?? manifest.description;
 
-    logger.info(`plan: ${safe(manifest.name)}${label ? ` — ${safe(label)}` : ""}`);
+    logger.info(`plan: ${displaySafe(manifest.name)}${label ? ` — ${displaySafe(label)}` : ""}`);
 
     for (const file of manifest.files) {
-        logger.info(`  file  ${safe(file.to)}  (${safe(file.merge)})`);
+        logger.info(`  file  ${displaySafe(file.to)}  (${displaySafe(file.merge)})`);
     }
 
     // Show the range that will actually be WRITTEN, not the manifest's internal
@@ -70,20 +70,20 @@ const printPlan = (
         // is applied — a bare key path hides the payload.
         // `JSON.stringify` escapes control bytes but NOT the BIDI overrides that
         // reorder the rendered line, so the serialized value is sanitized too.
-        logger.info(`  bind  ${safe(binding.path.join("."))} = ${safe(JSON.stringify(binding.value))}`);
+        logger.info(`  bind  ${displaySafe(binding.path.join("."))} = ${displaySafe(JSON.stringify(binding.value))}`);
     }
 
     for (const variable of manifest.envVars ?? []) {
         // Show non-secret values; secrets are scaffolded as empty placeholders so
         // there is nothing to leak.
-        const valueSuffix = variable.secret ? " (secret)" : ` = ${safe(JSON.stringify(variable.value ?? ""))}`;
+        const valueSuffix = variable.secret ? " (secret)" : ` = ${displaySafe(JSON.stringify(variable.value ?? ""))}`;
 
-        logger.info(`  env   ${safe(variable.name)}${valueSuffix}`);
+        logger.info(`  env   ${displaySafe(variable.name)}${valueSuffix}`);
     }
 
     for (const reexport of manifest.entrypointReexports ?? []) {
-        const specifier = `./lunora/${safe(reexport.module)}`;
-        const suffix = reexport.comment ? `  // ${safe(reexport.comment)}` : "";
+        const specifier = `./lunora/${displaySafe(reexport.module)}`;
+        const suffix = reexport.comment ? `  // ${displaySafe(reexport.comment)}` : "";
 
         logger.info(`  entry ${specifier}${suffix}`);
     }
@@ -157,7 +157,7 @@ const reportAddResult = (
 
     for (const { manifest } of items) {
         if (manifest.docs) {
-            logger.info(`${safe(manifest.name)}: ${safe(manifest.docs)}`);
+            logger.info(`${displaySafe(manifest.name)}: ${displaySafe(manifest.docs)}`);
         }
     }
 };
@@ -198,7 +198,7 @@ const runListCommand = async (options: AddCommandOptions): Promise<AddCommandRes
     } catch (error) {
         // The message can quote the untrusted manifest back (a rejected env-var
         // name, a bad path), so it is sanitized like every other render site.
-        const message = safe(`list failed: ${error instanceof Error ? error.message : String(error)}`);
+        const message = displaySafe(`list failed: ${error instanceof Error ? error.message : String(error)}`);
 
         logger.error(message);
 
@@ -325,7 +325,7 @@ const runAddCommand = async (options: AddCommandOptions): Promise<AddCommandResu
     } catch (error) {
         // The message can quote the untrusted manifest back (a rejected env-var
         // name, a bad path), so it is sanitized like every other render site.
-        const message = safe(`add failed: ${error instanceof Error ? error.message : String(error)}`);
+        const message = displaySafe(`add failed: ${error instanceof Error ? error.message : String(error)}`);
 
         logger.error(message);
 
@@ -376,7 +376,7 @@ const runRegistryViewCommand = async (options: AddCommandOptions): Promise<AddCo
             printPlan(options.logger, manifest, await resolvePinnedDepVersions([manifest]));
 
             for (const file of manifest.files) {
-                options.logger.info(`--- ${safe(file.to)} (${safe(file.merge)}) ---`);
+                options.logger.info(`--- ${displaySafe(file.to)} (${displaySafe(file.merge)}) ---`);
 
                 // Shared with `add` so both read paths carry the same symlink
                 // refusal. `useUmbrella: false` — `view` shows the item's source
@@ -384,7 +384,7 @@ const runRegistryViewCommand = async (options: AddCommandOptions): Promise<AddCo
                 const content = readItemFile(directory, file, false, name);
 
                 for (const line of content.split("\n")) {
-                    options.logger.info(safe(line));
+                    options.logger.info(displaySafe(line));
                 }
             }
         }
@@ -393,7 +393,7 @@ const runRegistryViewCommand = async (options: AddCommandOptions): Promise<AddCo
     } catch (error) {
         // The message can quote the untrusted manifest back (a rejected env-var
         // name, a bad path), so it is sanitized like every other render site.
-        options.logger.error(safe(`view failed: ${error instanceof Error ? error.message : String(error)}`));
+        options.logger.error(displaySafe(`view failed: ${error instanceof Error ? error.message : String(error)}`));
 
         return { ...empty, code: 1 };
     } finally {

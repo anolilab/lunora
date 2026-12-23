@@ -114,8 +114,8 @@
                     },
                     "to": {
                         "type": "string",
-                        "pattern": "^(?!/)(?!.*\\.\\.).+$",
-                        "description": "Destination relative to the project root (relative, no `..`)."
+                        "pattern": "^lunora(?:/(?!\\.{1,2}(?:/|$))[^/\\\\]+)+$",
+                        "description": "Destination under the project's `lunora/` directory: `lunora/` plus plain `/`-separated segments (no empty, `.` or `..` segment, no backslash)."
                     },
                     "merge": {
                         "type": "string",

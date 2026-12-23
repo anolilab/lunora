@@ -12,10 +12,13 @@
  * Vite plugin and `lunora dev` use — so a `ctx.log` call reads identically here
  * and there, and the JSON envelope never leaks into the terminal. Anything that
  * is not a Lunora event (a bare `console.log` from your own code, a runtime
- * line) passes through verbatim, which is the formatter's documented contract.
+ * line) passes through as-is, which is the formatter's documented contract.
+ * Either way the text is stripped of terminal controls before it is printed, and
+ * `--ndjson` escapes the controls `JSON.stringify` leaves raw.
  */
 import { formatLunoraEvent, readLiveDevServerState } from "@lunora/config/cli";
 
+import { displaySafe, displaySafeJson } from "../../../../../shared/display-safe";
 import type { LocalLogLine, LocalLogQuery } from "../../util/local-observability";
 import { DEFAULT_DEV_SERVER_URL, LOCAL_LOG_LEVELS, LocalObservabilityError, parseTimeBound, readLocalLogs } from "../../util/local-observability";
 import type { Logger } from "../../util/logger";
@@ -50,6 +53,20 @@ interface LocalLogsCommandResult {
     lines: number;
 }
 
+/**
+ * Sanitize a captured non-Lunora line for the terminal, one line at a time. A
+ * bare `console.error(err)` is a multi-line stack, so `\n` is kept as the break
+ * between lines; every other control is stripped, since the text may carry
+ * end-user input and an ESC/OSC sequence in it would run in the operator's
+ * terminal. A formatted event needs none of this: `formatLunoraEvent` already
+ * returns sanitized text.
+ */
+const safeLines = (text: string): string =>
+    text
+        .split("\n")
+        .map((line) => displaySafe(line))
+        .join("\n");
+
 /** Render one captured line's timestamp as a local wall-clock time. */
 const formatTime = (tsMs: number): string => new Date(tsMs).toISOString().slice(11, 23);
 
@@ -63,9 +80,9 @@ const printLine = (logger: Logger, line: LocalLogLine): void => {
     const time = formatTime(line.tsMs);
 
     if (!formatted) {
-        // Not a Lunora event — a bare `console.log`, or runtime output. Pass it
-        // through verbatim rather than guessing at its shape.
-        logger.info(`${time}  ${line.message}`);
+        // Not a Lunora event — a bare `console.log`, or runtime output. Pass its
+        // text through rather than guessing at its shape, minus the controls.
+        logger.info(`${time}  ${safeLines(line.message)}`);
 
         return;
     }
@@ -168,7 +185,7 @@ const runLocalLogsCommand = async (options: LocalLogsCommandOptions): Promise<Lo
 
     if (options.ndjson === true) {
         for (const line of lines) {
-            logger.info(JSON.stringify(line));
+            logger.info(displaySafeJson(line));
         }
 
         return { code: 0, lines: lines.length };

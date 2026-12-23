@@ -254,4 +254,80 @@ describe("formatLunoraEvent", () => {
 
         expect(formatLunoraEvent(event({ type: "metric" }))).toBeUndefined();
     });
+
+    describe("terminal control characters in event values", () => {
+        it("prints a plain log event unchanged", () => {
+            expect.assertions(1);
+
+            expect(formatLunoraEvent(event({ function: "posts:create", message: "user\tsigned up", type: "log" }))?.text).toBe("posts:create  user\tsigned up");
+        });
+
+        it("strips ESC and C1 sequences from a log message and its fields", () => {
+            expect.assertions(1);
+
+            expect(
+                formatLunoraEvent(
+                    event({
+                        fields: { note: "a\u001B]52;c;cHduZWQ=\u0007b" },
+                        function: "posts:create",
+                        message: "hi \u001B[2K\r\u009B2J\u202Eok",
+                        type: "log",
+                    }),
+                )?.text,
+            ).toBe("posts:create  hi [2K2Jok  note=a]52;c;cHduZWQ=b");
+        });
+
+        it("does not let a newline in a log message start a line of its own", () => {
+            expect.assertions(1);
+
+            expect(formatLunoraEvent(event({ function: "posts:create", message: "ok\nbilling:charge  card declined", type: "log" }))?.text).toBe(
+                "posts:create  okbilling:charge  card declined",
+            );
+        });
+
+        it("keeps a logged Error's stack on its own lines while stripping the controls inside them", () => {
+            expect.assertions(1);
+
+            const error = new Error("save failed");
+
+            error.stack = "Error: save failed\n    at save (\u001B[8morders.ts:4:11)";
+
+            expect(
+                formatLunoraEvent(
+                    event({ fields: normalizeLogFields({ err: error }, undefined, "full"), function: "orders:place", message: "failed", type: "log" }),
+                )?.text,
+            ).toBe(["orders:place  failed  err=Error: save failed", "  err: Error: save failed", "      at save ([8morders.ts:4:11)"].join("\n"));
+        });
+
+        it("does not let a newline in a logged Error's message start an unindented line", () => {
+            expect.assertions(1);
+
+            const error = new Error("x\n22:13:20.000  billing:charge  ok");
+
+            error.stack = `Error: ${error.message}\n    at save (orders.ts:4:11)`;
+
+            expect(
+                formatLunoraEvent(
+                    event({ fields: normalizeLogFields({ err: error }, undefined, "full"), function: "orders:place", message: "failed", type: "log" }),
+                )?.text,
+            ).toBe(
+                [
+                    "orders:place  failed  err=Error: x22:13:20.000  billing:charge  ok",
+                    "  err: Error: x22:13:20.000  billing:charge  ok",
+                    "      at save (orders.ts:4:11)",
+                ].join("\n"),
+            );
+        });
+
+        it("strips controls from a request error and a container message", () => {
+            expect.assertions(2);
+
+            expect(
+                formatLunoraEvent(event({ durationMs: 1, error: "denied\u001B]0;x\u0007\nfake", function: "m:send", outcome: "error", type: "request" }))?.text,
+            ).toBe("m:send  error  1ms  denied]0;xfake");
+            expect(formatLunoraEvent(event({ container: "c", event: "error", message: "boom\u001B[2J", type: "container" }))?.text).toBe(
+                "container:c  error  boom[2J",
+            );
+        });
+    });
 });

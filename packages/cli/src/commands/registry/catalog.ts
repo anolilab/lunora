@@ -7,7 +7,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 
 import { join } from "@visulima/path";
 
-import safe from "./display";
+import { displaySafe } from "../../../../../shared/display-safe";
 import parseManifest from "./manifest";
 
 /** One catalog entry as `lunora registry list` reports it. */
@@ -48,7 +48,7 @@ const collectCatalog = (root: string): CatalogItem[] => {
                     // Sanitize the untrusted remote strings before they can reach the
                     // terminal: escape/BIDI sequences AND newlines, since each entry
                     // is one `list` line.
-                    return { description: entry.description === undefined ? undefined : safe(entry.description), name: safe(entry.name) };
+                    return { description: entry.description === undefined ? undefined : displaySafe(entry.description), name: displaySafe(entry.name) };
                 });
         }
     }
@@ -60,7 +60,7 @@ const collectCatalog = (root: string): CatalogItem[] => {
         // remote registry is unpacked into this root, and a tarball entry may
         // carry escape or BIDI bytes in its path. `list` renders it, so it is
         // sanitized like every other rendered value.
-        return { description: raw.description === undefined ? undefined : safe(raw.description), name: safe(name) };
+        return { description: raw.description === undefined ? undefined : displaySafe(raw.description), name: displaySafe(name) };
     });
 };
 

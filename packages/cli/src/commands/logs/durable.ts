@@ -16,6 +16,7 @@ import { createR2Sql } from "@lunora/bindings/r2sql";
 import type { PipelineLogCursor, PipelineLogQuery, PipelineLogRow } from "@lunora/runtime";
 import { createPipelineLogReader } from "@lunora/runtime";
 
+import { displaySafe, displaySafeJson } from "../../../../../shared/display-safe";
 import { LOG_LEVEL_ORDER } from "../../../../../shared/log-event";
 import { EXIT_CODE } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
@@ -220,12 +221,19 @@ const buildQuery = (options: DurableLogsCommandOptions): PipelineLogQuery => {
     return query;
 };
 
-/** Render one row as a single, aligned table line (ISO time · level · path · message). */
+/**
+ * Render one row as a single, aligned table line (ISO time · level · path · message).
+ *
+ * Every archived cell is sanitized: the message is whatever the app logged, often
+ * end-user input, and the reader does not check `level` against the known
+ * severities. `--ndjson` goes through `displaySafeJson` instead, which keeps the
+ * row lossless for `jq`.
+ */
 const formatRow = (row: PipelineLogRow): string => {
     const time = new Date(row.ts).toISOString();
-    const level = row.level.toUpperCase().padEnd(5);
+    const level = displaySafe(row.level).toUpperCase().padEnd(5);
 
-    return `${time}  ${level}  ${row.functionPath}  ${row.message}`;
+    return `${time}  ${level}  ${displaySafe(row.functionPath)}  ${displaySafe(row.message)}`;
 };
 
 /**
@@ -286,7 +294,7 @@ const runDurableLogsCommand = async (options: DurableLogsCommandOptions): Promis
     for (const row of page.rows) {
         // Row payload goes to stdout (NDJSON stays pipeable to `jq`); status/hints
         // go through the logger.
-        process.stdout.write(`${options.ndjson === true ? JSON.stringify(row) : formatRow(row)}\n`);
+        process.stdout.write(`${options.ndjson === true ? displaySafeJson(row) : formatRow(row)}\n`);
     }
 
     if (page.rows.length === 0) {

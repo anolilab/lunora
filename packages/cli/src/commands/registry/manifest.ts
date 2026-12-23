@@ -1,7 +1,7 @@
 /**
  * `registry.json` parsing + validation. Pure (no I/O), so it's the easy unit to
- * test directly. Rejects path traversal on both `from` and `to`, and newlines in
- * env-var values (which would corrupt the line-oriented `.dev.vars`).
+ * test directly. Rejects path traversal in `from`, a `to` outside `lunora/`, and
+ * newlines in env-var values (which would corrupt the line-oriented `.dev.vars`).
  */
 import { LunoraError } from "@lunora/errors";
 
@@ -37,6 +37,35 @@ const VALID_MODULE_PATH = /^[\w.-]+(?:\/[\w.-]+)*$/u;
 
 /** An npm package name, optionally scoped: lowercase letters, digits and `._~-`. */
 const NPM_PACKAGE_NAME = /^(?:@[a-z0-9][\w.~-]*\/)?[a-z0-9][\w.~-]*$/u;
+
+/** The one directory an item's files may be written under. Every shipped item installs there. */
+const INSTALL_ROOT = "lunora";
+
+/**
+ * Is `to` a file path under {@link INSTALL_ROOT}, checked segment by segment?
+ *
+ * Staying inside the project is not enough. A manifest from a custom
+ * `--source`/`--from` that may write anywhere in it can create
+ * `lunora.config.ts` (evaluated on the host by the Vite plugin),
+ * `.husky/pre-commit` or `.github/workflows/*` — code that runs on the next dev
+ * start, commit or CI run, the outcome `apply.ts` refuses non-resource bindings
+ * for. So the destination must be `lunora/` plus at least one plain segment.
+ *
+ * A backslash is refused outright rather than normalized: `@visulima/path`, which
+ * `reconcile.ts` joins the destination with, reads it as a separator on every
+ * platform (`lunora\..\.husky\x` lands in `.husky/`), and no shipped item uses
+ * one. Empty and `.` segments are refused too, so the rule is a plain string
+ * check with nothing left for a path normalizer to reinterpret.
+ */
+const isInstallDestination = (to: string): boolean => {
+    if (to.includes("\\")) {
+        return false;
+    }
+
+    const segments = to.split("/");
+
+    return segments.length >= 2 && segments[0] === INSTALL_ROOT && segments.slice(1).every((segment) => segment !== "" && segment !== "." && segment !== "..");
+};
 
 /** Validate + narrow a parsed JSON value into a {@link RegistryManifest}. */
 const parseManifest = (raw: unknown, itemName: string): RegistryManifest => {
@@ -82,20 +111,18 @@ const parseManifest = (raw: unknown, itemName: string): RegistryManifest => {
             throw new LunoraError("INTERNAL", `registry.json "${itemName}": files[${String(index)}].merge must be "create-or-skip" or "schema-extension"`);
         }
 
-        // Reject path traversal on BOTH sides. `to` must stay inside the project;
         // `from` must stay inside the (possibly untrusted, giget-fetched) item dir —
         // otherwise a malicious manifest could read an arbitrary host file
         // (`from: "../../../../etc/passwd"`) and copy/print it.
-        for (const [field, value] of [
-            ["from", from],
-            ["to", to],
-        ] as const) {
-            if (value.includes("..") || value.startsWith("/")) {
-                throw new LunoraError(
-                    "INTERNAL",
-                    `registry.json "${itemName}": files[${String(index)}].${field} "${value}" must be a relative path without ".."`,
-                );
-            }
+        if (from.includes("..") || from.startsWith("/")) {
+            throw new LunoraError("INTERNAL", `registry.json "${itemName}": files[${String(index)}].from "${from}" must be a relative path without ".."`);
+        }
+
+        if (!isInstallDestination(to)) {
+            throw new LunoraError(
+                "INTERNAL",
+                String.raw`registry.json "${itemName}": files[${String(index)}].to "${to}" must be a relative path under "${INSTALL_ROOT}/" (plain "/"-separated segments, no ".", ".." or "\")`,
+            );
         }
 
         return { from, merge, to };

@@ -70,8 +70,8 @@ An item is a directory containing a `registry.json` plus the files it scaffolds:
 
 ### Files and merge strategies
 
-Each file names a source inside the item directory, a destination relative to the
-project root, and how to apply it:
+Each file names a source inside the item directory, a destination under the
+project's `lunora/` directory (`lunora/<item>/...`), and how to apply it:
 
 | Strategy           | Behaviour                                                 |
 | ------------------ | --------------------------------------------------------- |
@@ -132,11 +132,17 @@ injects it:
 ## Validation
 
 Manifests are validated on parse, and the rules are security rules rather than
-style rules: `from` and `to` paths cannot traverse outside the project,
-environment-variable names must be valid keys, values cannot contain newlines
-(which would inject extra lines into `.dev.vars`), and `name` must be a single
-safe identifier segment, because it becomes a path segment and, for schema extensions,
-an import specifier.
+style rules:
+
+- `from` cannot traverse outside the item directory.
+- `to` must be `lunora/` followed by plain `/`-separated segments: no empty, `.`
+  or `..` segment, no backslash. An item therefore cannot create files such as
+  `lunora.config.ts`, `.husky/*` or `.github/workflows/*`, which run on the next
+  dev start, commit or CI run.
+- Environment-variable names must be valid keys, and values cannot contain
+  newlines (which would inject extra lines into `.dev.vars`).
+- `name` must be a single safe identifier segment, because it becomes a path
+  segment and, for schema extensions, an import specifier.
 
 A manifest that violates any of these is rejected rather than partially applied.
 

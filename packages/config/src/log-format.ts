@@ -15,11 +15,15 @@
  * Any line that is not a lunora event returns `undefined`, signalling the caller
  * to pass it through unchanged.
  *
- * The one import is the bundler-inlined, zero-dependency `shared/log-fields.ts`
- * field and logged-Error renderer (shared with the runtime sinks and the Studio
- * panel so the `key=value` rendering isn't hand-mirrored), which keeps this
- * module's dependency-free property intact.
+ * The imports are bundler-inlined, zero-dependency `shared/` helpers, which keeps
+ * this module's dependency-free property intact: `log-fields.ts`, the field and
+ * logged-Error renderer (shared with the runtime sinks and the Studio panel so
+ * the `key=value` rendering isn't hand-mirrored), and `display-safe.ts`. Every
+ * returned `text` is stripped of terminal controls, because a message or field
+ * is whatever the app logged — often end-user input — and each caller prints it
+ * straight to a developer's or operator's terminal.
  */
+import { displaySafe } from "../../../shared/display-safe";
 import { formatLoggedErrorFields, readLogFields } from "../../../shared/log-fields";
 
 /** Severity a formatted line should be surfaced at, mapped onto the three logger channels. */
@@ -82,6 +86,33 @@ const asStringList = (value: unknown): string[] => (Array.isArray(value) ? value
 
 /** Render a duration as a compact `Nms` (integer millis); `?ms` when the value is missing/non-numeric. */
 const formatDuration = (value: unknown): string => (typeof value === "number" && Number.isFinite(value) ? `${String(Math.round(value))}ms` : "?ms");
+
+/** Indent of the logged-Error block under a `ctx.log` line. */
+const ERROR_BLOCK_INDENT = "  ";
+
+/**
+ * Render a log line's logged Errors as their indented block, sanitized line by
+ * line. `formatLoggedErrorFields` starts every line it emits with the indent, so
+ * a line without it came from a newline inside an Error's message or a member
+ * value — logged text, possibly end-user input — and is folded back into the line
+ * it broke rather than printed at column zero, where it would read as a row.
+ */
+const formatErrorBlock = (errors: Parameters<typeof formatLoggedErrorFields>[0]): string => {
+    const lines: string[] = [];
+
+    for (const line of formatLoggedErrorFields(errors, ERROR_BLOCK_INDENT).split("\n")) {
+        const safeLine = displaySafe(line);
+        const previous = lines.at(-1);
+
+        if (previous !== undefined && !line.startsWith(ERROR_BLOCK_INDENT)) {
+            lines[lines.length - 1] = `${previous}${safeLine}`;
+        } else {
+            lines.push(safeLine);
+        }
+    }
+
+    return lines.join("\n");
+};
 
 /** Map a raw `ctx.log` level string onto one of the three logger channels. */
 const toLineLevel = (rawLevel: string): LunoraLineLevel => {
@@ -161,7 +192,7 @@ const formatRequest = (event: LunoraEvent, functionPath: string): LunoraFormatte
         parts.push(errorMessage);
     }
 
-    return { kind: "rpc", level: failed ? "error" : "info", text: parts.join("  ") };
+    return { kind: "rpc", level: failed ? "error" : "info", text: displaySafe(parts.join("  ")) };
 };
 
 /**
@@ -182,7 +213,7 @@ const formatContainer = (event: LunoraEvent): LunoraFormattedLine => {
         parts.push(message);
     }
 
-    return { kind: "log", level: event.level === "error" ? "error" : "info", text: parts.join("  ") };
+    return { kind: "log", level: event.level === "error" ? "error" : "info", text: displaySafe(parts.join("  ")) };
 };
 
 /**
@@ -218,9 +249,11 @@ const formatLunoraEvent = (line: string): LunoraFormattedLine | undefined => {
 
         // A logged Error shows as `key=Name: message` in the line above; its stack
         // and cause chain follow on indented lines, one block per error field.
-        const errors = fields.errors.length === 0 ? "" : `\n${formatLoggedErrorFields(fields.errors, "  ")}`;
+        // The summary line is sanitized whole, so a newline in the message or a
+        // field cannot start a line of its own.
+        const errors = fields.errors.length === 0 ? "" : `\n${formatErrorBlock(fields.errors)}`;
 
-        return { kind: "log", level: toLineLevel(asString(event.level)), text: parts.join("  ") + errors };
+        return { kind: "log", level: toLineLevel(asString(event.level)), text: displaySafe(parts.join("  ")) + errors };
     }
 
     if (event.type === "request") {
