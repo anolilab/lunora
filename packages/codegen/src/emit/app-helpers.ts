@@ -62,6 +62,7 @@ interface EmitAppOptions {
 
     /** Schema declares **D1-backed** `.global()` tables → emit `.global()` (D1 ctx-db + studio introspector + cross-shard relations). */
     hasGlobal: boolean;
+
     /** Schema declares **Hyperdrive-backed** `.global({ backend: "hyperdrive" })` tables → emit `.hyperdriveGlobal()` (reactive Postgres/MySQL ctx-db over Hyperdrive). */
     hasHyperdriveGlobal: boolean;
 
@@ -79,11 +80,17 @@ interface EmitAppOptions {
 
     /** App declares `lunora/notify.ts` (`@lunora/notify`) → wire `options.notifySubscriptionStore` so the studio Notifications page can read registered devices. */
     hasNotify: boolean;
+
     /** App declares push queues (`defineQueue`) → wire `LUNORA_QUEUE_REGISTRY` into the worker's `queue()` consumer entry. */
     hasQueue: boolean;
-
     /** App imports `@lunora/scheduler` / declares crons → emit `.scheduler()`. */
     hasScheduler: boolean;
+
+    /**
+     * `false` withholds the `instanceName` option of `.scheduler(...)`: the platform gate's verdict
+     * for a target whose scheduler is one instance. Absent means emitted.
+     */
+    hasSchedulerInstances?: boolean;
 
     /**
      * Schema declares `.source(...)` tables → emit `.sourceClient()` (the resolver
@@ -272,14 +279,34 @@ const buildSchedulerHelper = (options: ResolvedAppOptions): string => {
     // whatever another worker in the isolate recorded. Spread, so an older `@lunora/scheduler` without the option still typechecks.
     const jurisdiction = ` jurisdiction: ${jurisdictionLiteral(options.jurisdiction)},${options.jurisdiction ? " ...{ env }," : ""}`;
 
-    return `
-    /** Resolve the \`SchedulerDO\`-backed scheduler for this env; \`undefined\` until the namespace is wired. */
-    private resolveScheduler(env: Env): ReturnType<typeof createScheduler> | undefined {
-        const namespace = this.schedulerDeclaration?.namespace(env);
+    const [shardKeyParameter, instanceNameLine, instanceNameField] =
+        options.hasSchedulerInstances === false
+            ? ["_shardKey", "\n", ""]
+            : [
+                  "shardKey",
+                  "\n        const instanceName = shardKey === undefined ? undefined : this.schedulerDeclaration?.instanceName?.(shardKey);\n",
+                  " ...(instanceName === undefined ? {} : { instanceName }),",
+              ];
+    // A trigger on a `.global()` table runs in the shard that wrote the row, so what it schedules belongs to that shard too.
+    const globalTriggerScheduler =
+        options.hasGlobal || options.hasHyperdriveGlobal
+            ? `
+    /** The scheduler a \`.global()\` table's triggers get: the writing shard's, so a job that names no \`shardKey\` runs there. */
+    private globalTriggerScheduler(env: Env, shardKey: string | undefined): ReturnType<typeof createScheduler> | undefined {
+        const scheduler = this.resolveScheduler(env, shardKey);
 
-        return namespace ? createScheduler({${jurisdiction} namespace }) : undefined;
+        return scheduler && withDeferredSchedules(scheduler, undefined, undefined, shardKey);
     }
-`;
+`
+            : "";
+
+    return `
+    /** Resolve the \`SchedulerDO\`-backed scheduler \`shardKey\` schedules through; \`undefined\` until the namespace is wired. */
+    private resolveScheduler(env: Env, ${shardKeyParameter}: string | undefined): ReturnType<typeof createScheduler> | undefined {
+        const namespace = this.schedulerDeclaration?.namespace(env);${instanceNameLine}
+        return namespace ? createScheduler({${jurisdiction}${instanceNameField} namespace }) : undefined;
+    }
+${globalTriggerScheduler}`;
 };
 
 /**

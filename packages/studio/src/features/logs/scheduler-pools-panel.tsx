@@ -27,6 +27,9 @@ const lagFunction = (series: MetricSeries): string => {
 interface SchedulerPoolsPanelProps {
     /** The shard whose lag series to show first. Defaults to the default shard. */
     readonly initialShardKey?: string;
+    /** The scheduler instance the client calls address. Defaults to the primary one. */
+    readonly instance?: string;
+
     /** Load the workpool backlog status. Defaults to `client.schedulerStatus`. */
     readonly loadStatus?: () => Promise<SchedulerStatus>;
 }
@@ -52,15 +55,15 @@ const StatTile = ({ label, testId, value }: { label: string; testId: string; val
  * Below the totals, each job's start lag (due time to dispatch) from the
  * shard's `scheduler.lag_ms` series — a lag that climbs is a queue falling behind.
  */
-export const SchedulerPoolsPanel = ({ initialShardKey, loadStatus }: SchedulerPoolsPanelProps = {}): ReactElement => {
+export const SchedulerPoolsPanel = ({ initialShardKey, instance, loadStatus }: SchedulerPoolsPanelProps = {}): ReactElement => {
     const client = useStudioClient();
     const t = useT();
 
     // The scheduler status is HTTP-only (no admin-RPC path), so it's a
     // `useClientQuery` over the supplied loader (or `client.schedulerStatus`).
     // Most-backed-up pools first so the saturated ones surface at the top.
-    const statusQuery = useClientQuery(["lunora-scheduler-status", loadStatus === undefined], async () => {
-        const next = await (loadStatus ?? (() => client.schedulerStatus()))();
+    const statusQuery = useClientQuery(["lunora-scheduler-status", loadStatus === undefined, instance], async () => {
+        const next = await (loadStatus ?? (() => client.schedulerStatus({ instance })))();
 
         return { ...next, pools: next.pools.toSorted((a, b) => b.queued - a.queued) };
     });

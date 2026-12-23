@@ -793,7 +793,7 @@ export const DOC_TOPICS: ReadonlyArray<{
         title: "Runtime & bundling",
     },
     {
-        headings: ["Deferring a function", "Recurring jobs (Cron Triggers)", "How dispatch works", "See also"],
+        headings: ["Deferring a function", "One scheduler per shard", "Recurring jobs (Cron Triggers)", "How dispatch works", "See also"],
         id: "concepts/scheduling",
         summary: "Defer follow-up work with ctx.scheduler.runAfter / runAt, and run recurring jobs via Cron Triggers.",
         title: "Scheduling",

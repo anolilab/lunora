@@ -368,6 +368,7 @@ const buildDeclarationSurface = (options: DeclarationSurfaceOptions): Declaratio
         containerRuntimeScheduling: containers.some((container) => container.schedulingPolicy === "durable_object"),
         containerSandboxTools: containers.some((container) => container.sandbox === true),
         deliveryAuthorization: codeSignals.deliveryAuthorization,
+        schedulerInstances: codeSignals.schedulerInstances,
         durableStreams: codeSignals.durableStreams,
         events: declaresEvents,
         globalDatabases: namedGlobalDatabases(schema.tables).length > 0,

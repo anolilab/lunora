@@ -137,6 +137,7 @@ export type {
     ScheduledJobView,
     ScheduleRecord,
     ScheduleRetryPolicy,
+    SchedulerInstanceOptions,
     SchedulerPoolStatus,
     SchedulerStatus,
     SealedEnvelope,

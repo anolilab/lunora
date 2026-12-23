@@ -4,6 +4,8 @@
  * they all go through. Static — split out of `emitShard`.
  */
 
+import { TRIGGER_SCHEDULER_SOURCE } from "./shard-bindings";
+
 /**
  * The single generated builder for the bare admin/maintenance ctx-db writer —
  * no RLS, no read hooks, just broadcast + CDC over this instance's SQLite.
@@ -45,7 +47,7 @@ const adminWriterMethod = (hasVectorIndexes: boolean): string => `        /**
          */
         protected override adminWriter(headroom?: TransactionHeadroomTracker, auth?: { readonly identity: Record<string, unknown> | null; readonly userId: null | string }, options?: { replay?: boolean; vectorSync?: false }): DatabaseWriterLike {
             const env = (this.env ?? {}) as Record<string, unknown>;
-            const scheduler = (config.scheduler?.(env) ?? schedulerStub) as SchedulerLike;${
+            const scheduler = ${TRIGGER_SCHEDULER_SOURCE};${
                 hasVectorIndexes ? "\n            const onWrite = options?.vectorSync === false ? undefined : this.vectorSync(env)?.onWrite;" : ""
             }
 

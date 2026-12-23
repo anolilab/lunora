@@ -51,6 +51,7 @@ import {
     SCHEDULER_DISPATCH_PATH,
     verifySchedulerDispatch,
 } from "../../../shared/scheduler-dispatch";
+import { registerSchedulerInstance } from "../../../shared/scheduler-instance";
 import type { ServiceCaller } from "../../../shared/service-call-token";
 import { CALL_TOKEN_HEADER, CALLER_HEADER, encodeCallerHeader } from "../../../shared/service-call-token";
 import { CLAIMS_FINGERPRINT_PATH, SOCKET_REAUTH_PATH } from "../../../shared/socket-reauth";
@@ -277,7 +278,7 @@ interface SchedulerRunOptions {
         maxMs?: number;
     };
     sensitive?: boolean;
-    shardKey?: string;
+    shardKey?: string | null;
 }
 
 /**
@@ -1902,8 +1903,16 @@ interface WorkerOptions {
     schedulerDO?: ShardNamespaceLike;
 
     /**
-     * Named `SchedulerDO` instance the admin endpoints target. Must match the
-     * `instanceName` passed to `createScheduler` (both default to `default`).
+     * Which `SchedulerDO` instance a shard schedules through. An HTTP action has no shard of its
+     * own, so its `ctx.scheduler` uses the default shard's. Omitted, that is
+     * {@link WorkerOptions.schedulerInstanceName}.
+     */
+    schedulerInstanceForShard?: (shardKey: string) => string;
+
+    /**
+     * The primary `SchedulerDO` instance: it holds the cron leases, the pause flag and the registry
+     * of the other instances, and the admin endpoints target it when a request names none. Must match
+     * the `primaryInstanceName` passed to `createScheduler` (both default to `default`).
      */
     schedulerInstanceName?: string;
 
@@ -3536,6 +3545,9 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         shardPinSkipped = true;
     });
     const schedulerDO = options.schedulerDO === undefined ? undefined : pinNamespace(options.schedulerDO, pinned, pinEnvironment, "scheduler");
+    const primarySchedulerInstance = options.schedulerInstanceName ?? "default";
+    /** The named scheduler instances this isolate has registered with the primary one. Registering is idempotent, so a cold isolate only repeats it. */
+    const registeredSchedulerInstances = new Set<string>();
     // Each voice agent is its own `VoiceSessionDO` namespace, and its thread
     // transcript lives in that object's storage — it needs the same pin.
     const voiceAgents =
@@ -4442,8 +4454,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
     };
 
     /** The scheduler instance holding cron leases, run history and the pause flag, or `undefined` when the worker has none. */
-    const cronRunStub = (): ResolvedShard | undefined =>
-        schedulerDO === undefined ? undefined : resolveShard(schedulerDO, options.schedulerInstanceName ?? "default");
+    const cronRunStub = (): ResolvedShard | undefined => (schedulerDO === undefined ? undefined : resolveShard(schedulerDO, primarySchedulerInstance));
 
     const deploymentPause = createDeploymentPause({
         assertAdmin: assertAdminAuthorized,
@@ -5204,10 +5215,10 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         return schedulerDO;
     };
 
-    const resolveSchedulerStub = (request: Request): ResolvedShard => {
+    const authorizeSchedulerNamespace = (request: Request): ShardNamespaceLike => {
         assertAdminAuthorized(request);
 
-        return resolveShard(requireSchedulerNamespace(), options.schedulerInstanceName ?? "default");
+        return requireSchedulerNamespace();
     };
 
     // The `/_lunora/admin/scheduled*` handlers live in a sibling module; they reach
@@ -5215,9 +5226,9 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
     // injected deps (mirroring the other extracted clusters below).
     const scheduledAdminRoutes = buildScheduledAdminRoutes({
         checkWsAdmin: async (request) => requestIsRootAdmin(request) || checkAdminWsToken(request, effectiveAdminToken()),
+        authorizeSchedulerNamespace,
+        primaryInstanceName: primarySchedulerInstance,
         requireSchedulerNamespace,
-        resolveSchedulerStub,
-        schedulerInstanceName: options.schedulerInstanceName ?? "default",
     });
 
     // `/_lunora/admin/workflows*` — the studio's window onto Cloudflare Workflows
@@ -5374,11 +5385,10 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         const decodeRecordArgs = (record: Record<string, unknown>): Record<string, unknown> =>
             "args" in record ? { ...record, args: decodeWire(record["args"]) } : record;
 
-        const instanceName = options.schedulerInstanceName ?? "default";
-        const stub = (): ResolvedShard => resolveShard(namespace, instanceName);
+        const instanceName = options.schedulerInstanceForShard?.(defaultShard) ?? primarySchedulerInstance;
 
-        const call = async <R>(path: string, init: RequestInit): Promise<R> => {
-            const response = await stub().fetch(new Request(`https://scheduler.internal${path}`, init));
+        const callInstance = async <R>(instance: string, path: string, init: RequestInit): Promise<R> => {
+            const response = await resolveShard(namespace, instance).fetch(new Request(`https://scheduler.internal${path}`, init));
 
             if (!response.ok) {
                 throw new LunoraError(`ctx.scheduler: SchedulerDO ${path} failed (${String(response.status)}): ${await response.text()}`, {
@@ -5390,8 +5400,25 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
             return await response.json();
         };
 
-        const post = async <R>(path: string, body: unknown): Promise<R> =>
-            await call<R>(path, { body: JSON.stringify(body), headers: { "content-type": "application/json" }, method: "POST" });
+        const jsonPost = (body: unknown): RequestInit => {
+            return { body: JSON.stringify(body), headers: { "content-type": "application/json" }, method: "POST" };
+        };
+
+        const call = async <R>(path: string, init: RequestInit): Promise<R> => {
+            // As `@lunora/scheduler`'s client does, so a pause and Studio reach the instance.
+            if (instanceName !== primarySchedulerInstance && !registeredSchedulerInstances.has(instanceName)) {
+                await registerSchedulerInstance(
+                    async (instance, route, body) => callInstance(instance, route, jsonPost(body)),
+                    primarySchedulerInstance,
+                    instanceName,
+                );
+                registeredSchedulerInstances.add(instanceName);
+            }
+
+            return await callInstance<R>(instanceName, path, init);
+        };
+
+        const post = async <R>(path: string, body: unknown): Promise<R> => await call<R>(path, jsonPost(body));
 
         // A generated `workflows.<name>` / `agents.<name>` reference carries a
         // `binding` and starts a durable instance per fire; a function reference
@@ -5464,7 +5491,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
             // the record's HMAC rather than a caller, so the tenant check has to run here, while
             // the caller's identity is still known. The gate also gets the job's function, so a
             // policy that admits a shard only for a named function sees the function being scheduled.
-            const jobShardKey = runOptions?.shardKey;
+            const jobShardKey = runOptions?.shardKey ?? undefined;
 
             if (jobShardKey !== undefined && jobShardKey.length > 0 && jobShardKey !== defaultShard) {
                 const jobFunctionPath = typeof fields["functionPath"] === "string" ? fields["functionPath"] : undefined;
@@ -5485,7 +5512,8 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
                 // The SchedulerDO sanitizes the policy (`normalizeRetry`), so it is forwarded as given.
                 retry: runOptions?.retry,
                 ...(runOptions?.sensitive === true ? { sensitive: true } : {}),
-                shardKey: runOptions?.shardKey,
+                shardKey: jobShardKey,
+                ...(instanceName === primarySchedulerInstance ? {} : { instanceName }),
                 ...fields,
             });
 

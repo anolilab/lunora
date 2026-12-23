@@ -80,6 +80,7 @@ interface MockClientHooks {
     listAuthSignUpInvitations: ReturnType<typeof vi.fn>;
     listAuthUsers: ReturnType<typeof vi.fn>;
     listCronRuns: ReturnType<typeof vi.fn>;
+    listDeadJobs: ReturnType<typeof vi.fn>;
     listFunctions: ReturnType<typeof vi.fn>;
     listGlobalTables: ReturnType<typeof vi.fn>;
     listKvKeys: ReturnType<typeof vi.fn>;
@@ -159,6 +160,8 @@ interface MockClientImpls {
     listFunctions?: () => FunctionDescriptor[];
     listGlobalTables?: () => GlobalTableInfo[];
     listScheduledJobs?: () => ScheduleRecord[];
+    /** The scheduler instances the Schedule tab offers. Defaults to the primary alone. */
+    listSchedulerInstances?: () => string[];
     listStorageBuckets?: () => string[];
     listStorageObjects?: (options: { bucket?: string; cursor?: string; limit?: number; prefix?: string }) => StorageListPage;
     listVectorIndexes?: () => VectorIndexSummary[];
@@ -196,6 +199,8 @@ export const createMockClient = (impls: MockClientImpls = {}): MockClientHooks =
     const fetchOpenApi = vi.fn<() => Promise<Record<string, unknown>>>(async () => impls.fetchOpenApi?.() ?? { openapi: "3.1.0", paths: {} });
     const fetchOpenRpc = vi.fn<() => Promise<Record<string, unknown>>>(async () => impls.fetchOpenRpc?.() ?? { methods: [], openrpc: "1.3.2" });
     const listScheduledJobs = vi.fn<() => Promise<ScheduleRecord[]>>(async () => impls.listScheduledJobs?.() ?? []);
+    const listDeadJobs = vi.fn<() => Promise<ScheduleRecord[]>>(async () => []);
+    const listSchedulerInstances = vi.fn<() => Promise<string[]>>(async () => impls.listSchedulerInstances?.() ?? ["default"]);
     const getCronJobs = vi.fn<() => Promise<CronJobInfo[]>>(async () => impls.getCronJobs?.() ?? []);
     let pauseState: DeploymentPauseStatus = impls.pause ?? { paused: false, supported: false };
     const getDeploymentPause = vi.fn<() => Promise<DeploymentPauseStatus>>(async () => pauseState);
@@ -557,7 +562,9 @@ export const createMockClient = (impls: MockClientImpls = {}): MockClientHooks =
         listGlobalTables,
         listKvKeys,
         listKvNamespaces,
+        listDeadJobs,
         listScheduledJobs,
+        listSchedulerInstances,
         listStorageBuckets,
         listStorageObjects,
         listVectorIndexes,
@@ -608,6 +615,7 @@ export const createMockClient = (impls: MockClientImpls = {}): MockClientHooks =
         listGlobalTables,
         listKvKeys,
         listKvNamespaces,
+        listDeadJobs,
         listScheduledJobs,
         listStorageBuckets,
         listStorageObjects,

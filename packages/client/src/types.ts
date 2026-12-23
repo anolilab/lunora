@@ -1507,6 +1507,12 @@ export interface ScheduledJobView extends ScheduleRecord {
     state: ScheduledJobState;
 }
 
+/** Which scheduler instance an admin call addresses. */
+export interface SchedulerInstanceOptions {
+    /** A name from `listSchedulerInstances`. Omitted, the primary instance. */
+    instance?: string;
+}
+
 /** One page of finished jobs, newest first, plus the cursor to the next older page, if any. */
 export interface ScheduledHistoryPage {
     cursor?: string;

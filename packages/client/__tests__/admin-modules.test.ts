@@ -12,8 +12,13 @@ import {
     getDeploymentPause,
     getScheduledJob,
     listCronRuns,
+    listDeadJobs,
     listScheduledHistory,
     listScheduledJobs,
+    listSchedulerInstances,
+    removeDeadJob,
+    retryDeadJob,
+    schedulerStatus,
     setDeploymentPause,
 } from "../src/admin/scheduler";
 import { listStorageBuckets, uploadStorageObject } from "../src/admin/storage";
@@ -76,6 +81,44 @@ describe("admin modules: request shape", () => {
         expect(calls).toStrictEqual([{ contentType: undefined, method: "POST", path: SHARD_TRAFFIC_PATH, payload: { table: "todos" } }]);
         expect(assertOpen).toHaveBeenCalledTimes(1);
         expect(calls).toHaveLength(1);
+    });
+
+    it("addresses the scheduler instance a call names", async () => {
+        expect.assertions(1);
+
+        const { calls, host } = recordingHost({ cancelled: true, records: [] });
+        const options = { instance: "tenant/a" };
+
+        await listScheduledJobs(host, options);
+        await getScheduledJob(host, "job 1", options);
+        await listScheduledHistory(host, { cursor: "c1", ...options });
+        await cancelScheduledJob(host, "job-1", options);
+        await listDeadJobs(host, options);
+        await retryDeadJob(host, "job-1", options);
+        await removeDeadJob(host, "job-1", options);
+        await schedulerStatus(host, options);
+
+        expect(calls.map((call) => call.path)).toStrictEqual([
+            "/_lunora/admin/scheduled?instance=tenant%2Fa",
+            // eslint-disable-next-line no-secrets/no-secrets -- false positive: an admin route with its query, not a credential
+            "/_lunora/admin/scheduled/job?id=job%201&instance=tenant%2Fa",
+            "/_lunora/admin/scheduled/history?cursor=c1&instance=tenant%2Fa",
+            "/_lunora/admin/scheduled/cancel?instance=tenant%2Fa",
+            "/_lunora/admin/scheduled/dead?instance=tenant%2Fa",
+            "/_lunora/admin/scheduled/dead/retry?instance=tenant%2Fa",
+            "/_lunora/admin/scheduled/dead/cancel?instance=tenant%2Fa",
+            "/_lunora/admin/scheduled/status?instance=tenant%2Fa",
+        ]);
+    });
+
+    it("listSchedulerInstances reads the list and defaults to none", async () => {
+        expect.assertions(3);
+
+        const listed = recordingHost({ instances: ["default", "tenant-a"] });
+
+        await expect(listSchedulerInstances(listed.host)).resolves.toStrictEqual(["default", "tenant-a"]);
+        await expect(listSchedulerInstances(recordingHost({}).host)).resolves.toStrictEqual([]);
+        expect(listed.calls[0]).toMatchObject({ method: "GET", path: "/_lunora/admin/scheduled/instances" });
     });
 
     it("listScheduledJobs gets the schedule and defaults to no records", async () => {

@@ -617,9 +617,6 @@ ${specEntries}
     };
 };
 
-/** The shard ctx's scheduler before the read-stamping and deferral facades wrap it. */
-const PLAIN_SCHEDULER_SOURCE = "(config.scheduler?.(env) ?? schedulerStub) as SchedulerLike";
-
 /**
  * The `ctx.agents` producer fragments, mirroring {@link emitQueueFragments}.
  * Every declared agent resolves off the shard DO's `ctx.exports` lazily
@@ -631,9 +628,9 @@ const PLAIN_SCHEDULER_SOURCE = "(config.scheduler?.(env) ?? schedulerStub) as Sc
 const emitAgentFragments = (
     agents: ReadonlyArray<AgentIR>,
     hasSecretValues: boolean,
-): { build: string; contextField: string; importLines: string[]; schedulerSource: string; specs: string; stampsOutbox: boolean } => {
+): { build: string; contextField: string; importLines: string[]; specs: string } => {
     if (agents.length === 0) {
-        return { build: "", contextField: "", importLines: [], schedulerSource: PLAIN_SCHEDULER_SOURCE, specs: "", stampsOutbox: false };
+        return { build: "", contextField: "", importLines: [], specs: "" };
     }
 
     for (const agent of agents) {
@@ -653,15 +650,7 @@ const emitAgentFragments = (
         // hold one and the app imports `requestSecretTool`. Left off otherwise, so the
         // secret mutations refuse with a typed error rather than reaching an undefined field.
         contextField: hasSecretValues ? `\n                agents,\n                agentSecrets: this.secretValues,` : `\n                agents,`,
-        importLines: [
-            `import { createAgentContext } from "@lunora/agent/core";`,
-            `import { withAgentScheduleShard } from "@lunora/agent/core";`,
-            `import type { AgentBindingSpec } from "@lunora/agent/core";`,
-        ],
-        // A scheduled agent run starts on this shard, like `ctx.agents.<name>.run` from here.
-        schedulerSource: `withAgentScheduleShard(${PLAIN_SCHEDULER_SOURCE}, LUNORA_AGENTS, this.currentShardKey())`,
-        // The schedule outbox retry scheduler is stamped the same way (see `dispatchMethods`).
-        stampsOutbox: true,
+        importLines: [`import { createAgentContext } from "@lunora/agent/core";`, `import type { AgentBindingSpec } from "@lunora/agent/core";`],
         specs: `
 /** Wiring specs for \`ctx.agents\` (codegen-derived from \`lunora/agents.ts\`). */
 const LUNORA_AGENTS: ReadonlyArray<AgentBindingSpec> = [

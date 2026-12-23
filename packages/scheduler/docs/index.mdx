@@ -75,9 +75,13 @@ await scheduler.cancel(id);
 (`pending`, `running`, `succeeded`, `failed`, `canceled`) and, once finished,
 `completedAt` — kept for seven days, then `null`.
 
-Pass `instanceName` to isolate a tenant's jobs into a separate DO instance.
+Pass `instanceName` to isolate a tenant's jobs into a separate DO instance. In an app
+built with `defineApp`, `.scheduler({ namespace, instanceName: (shardKey) => … })` does
+that for `ctx.scheduler`; see
+[one scheduler per shard](/docs/concepts/scheduling#one-scheduler-per-shard).
 
-Per-job `RunOptions` cover `shardKey` (routing hint), `dedupKey` (see
+Per-job `RunOptions` cover `shardKey` (the shard the job runs on; this client has no shard
+of its own, so omitted means the default shard, as `null` does), `dedupKey` (see
 [Delivery guarantee](#delivery-guarantee)), `id` (a caller-chosen job id; an id that is
 already scheduled is refused with `409 DUPLICATE_SCHEDULE_ID`) and `retry`, a retry
 policy with `maxAttempts` (default 5 — retries **after** the first dispatch, so

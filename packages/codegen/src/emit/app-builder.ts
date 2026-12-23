@@ -67,7 +67,21 @@ interface StorageDeclaration<Env> {
               `/** \`.scheduler(...)\` declaration — the \`SchedulerDO\` namespace. Backs \`ctx.scheduler\` AND the studio's scheduled-jobs view. The origin its callbacks dispatch back to is not declared here: the DO reads \`env.LUNORA_ORIGIN_URL\` at fire time, because a caller-supplied dispatch target would be an SSRF vector. */
 interface SchedulerDeclaration<Env> {
     /** The \`SchedulerDO\` namespace binding (typically \`env.SCHEDULER\`). */
-    namespace: Selector<Env, DurableObjectNamespaceLike & ShardNamespaceLike>;
+    namespace: Selector<Env, DurableObjectNamespaceLike & ShardNamespaceLike>;${
+        options.hasSchedulerInstances === false
+            ? ""
+            : `
+
+    /**
+     * Which \`SchedulerDO\` instance a shard schedules through, by the shard's key. Each instance has its own alarm and
+     * concurrency, so one tenant's slow jobs do not hold up another's: \`instanceName: (shardKey) => shardKey\`. The
+     * instance follows the shard that SCHEDULES a job, not the shard it runs on, and \`ctx.scheduler.cancel\` / \`get\` /
+     * \`list\` see that instance only. Must answer the same name for the same key every time: a job scheduled under
+     * another name is out of the shard's reach. Omitted, every shard shares the \`default\` instance, which also holds the
+     * cron leases and the pause flag either way.
+     */
+    instanceName?: (shardKey: string) => string;`
+    }
 }`,
           ]
         : []),
@@ -388,7 +402,7 @@ ${
 const schedulerEntryForOptions = (options: ResolvedAppOptions, optionsType: string): string =>
     options.hasScheduler
         ? `
-                              ...(this.schedulerDeclaration ? { scheduler: this.resolveScheduler(env) as unknown as ${optionsType}["scheduler"] } : {}),`
+                              ...(this.schedulerDeclaration ? { scheduler: this.globalTriggerScheduler(env, request?.shardKey) as unknown as ${optionsType}["scheduler"] } : {}),`
         : "";
 
 /**
@@ -453,7 +467,7 @@ const buildGlobalWriterMethod = (options: ResolvedAppOptions): string => {
     return `${bindingsMethod}
     /** The writer thunk of one \`.global()\` database, resolved against its own D1 binding. */
     private globalWriter(databaseName: string): NonNullable<ShardConfig["d1"]> {
-        return (rawEnv: Record<string, unknown>, request?: { bookmark?: string; cdc?: boolean; cdcRetentionMs?: number; identity?: Record<string, unknown> | undefined; onBookmark?: (bookmark: string | undefined) => void; onWrite?: (table: string, settledLate?: boolean) => void; userId?: string | null | undefined }) => {
+        return (rawEnv: Record<string, unknown>, request?: { bookmark?: string; cdc?: boolean; cdcRetentionMs?: number; identity?: Record<string, unknown> | undefined; onBookmark?: (bookmark: string | undefined) => void; onWrite?: (table: string, settledLate?: boolean) => void; shardKey?: string; userId?: string | null | undefined }) => {
                           const env = rawEnv as Env;
                           const database = this.resolveGlobalD1(env, databaseName);
 
@@ -555,7 +569,7 @@ const buildShardFactoryBody = (options: ResolvedAppOptions): string => {
             ? [
                   `            ...(this.hyperdriveGlobalDeclaration
                 ? {
-                      hyperdriveGlobal: (rawEnv: Record<string, unknown>, request?: { cdc?: boolean; cdcRetentionMs?: number; identity?: Record<string, unknown> | undefined; onWrite?: (table: string, settledLate?: boolean) => void; userId?: string | null | undefined }) => {
+                      hyperdriveGlobal: (rawEnv: Record<string, unknown>, request?: { cdc?: boolean; cdcRetentionMs?: number; identity?: Record<string, unknown> | undefined; onWrite?: (table: string, settledLate?: boolean) => void; shardKey?: string; userId?: string | null | undefined }) => {
                           const env = rawEnv as Env;
                           const declaration = this.hyperdriveGlobalDeclaration;
                           const exec = declaration?.exec(env) as SqlExec | undefined;
@@ -613,7 +627,7 @@ const buildShardFactoryBody = (options: ResolvedAppOptions): string => {
             ? [
                   `            ...(this.schedulerDeclaration
                 ? {
-                      scheduler: (rawEnv: Record<string, unknown>) => this.resolveScheduler(rawEnv as Env),
+                      scheduler: (rawEnv: Record<string, unknown>, shardKey: string) => this.resolveScheduler(rawEnv as Env, shardKey),
                   }
                 : {}),`,
               ]

@@ -1,5 +1,8 @@
+import { isLunoraError } from "@lunora/errors";
 import { assertDedupKey, assertScheduleDelay, assertScheduleInstant, resolveScheduleId } from "@lunora/scheduler";
 import { encodeArgsOrThrow } from "@lunora/wire";
+
+import { AGENT_RUN_FUNCTION_PATH } from "../../../shared/scheduler-dispatch";
 
 /**
  * `ctx.scheduler.runAfter(0, …)` — documented as "the deterministic equivalent
@@ -206,9 +209,9 @@ const scheduleTargetLabel = (target: unknown): string => {
 };
 
 /** Scheduler refusals that no later attempt can change, so they reach the caller even though custody keeps the row. */
-const PERMANENT_REFUSALS: ReadonlySet<unknown> = new Set(["DUPLICATE_SCHEDULE_ID", "INVALID_INPUT", "INVALID_SCHEDULE_ID"]);
+const PERMANENT_REFUSALS: ReadonlySet<string> = new Set(["DUPLICATE_SCHEDULE_ID", "INVALID_INPUT", "INVALID_SCHEDULE_ID"]);
 
-const isPermanentRefusal = (error: unknown): boolean => PERMANENT_REFUSALS.has((error as { code?: unknown } | null | undefined)?.code);
+const isPermanentRefusal = (error: unknown): boolean => isLunoraError(error) && PERMANENT_REFUSALS.has(error.code);
 
 /**
  * Mark an error raised after the commit, so a caller can tell it from a rolled-back mutation and does
@@ -334,6 +337,23 @@ const withDedupUser = (options: Record<string, unknown> | undefined, userId: (()
 };
 
 /**
+ * The caller's options with the shard the job runs on settled: the one it named, else the shard that
+ * schedules it, because that is where the rows the job is about are. `null` asks for the default
+ * shard, which only the worker knows, so it is sent as no key at all. Settled before custody is
+ * taken, so a replay runs where the live call would have.
+ */
+const withScheduleShard = (label: string, options: Record<string, unknown> | undefined, shardKey: string | undefined): Record<string, unknown> | undefined => {
+    const named = options?.["shardKey"];
+
+    if (named === null) {
+        return { ...options, shardKey: undefined };
+    }
+
+    // The agent run-start mutation reads the agent threads, which only the default shard has; the worker refuses it anywhere else.
+    return named !== undefined || shardKey === undefined || label === AGENT_RUN_FUNCTION_PATH ? options : { ...options, shardKey };
+};
+
+/**
  * Wrap a scheduler so `runAfter`/`runAt` can be held for a transaction.
  *
  * Call once per dispatch, OUTSIDE the read-stamping wrapper: the spread reads
@@ -347,8 +367,14 @@ const withDedupUser = (options: Record<string, unknown> | undefined, userId: (()
  * @param outbox durable custody for buffered calls; absent on a harness with no store
  * @param userId reads the user the call is scheduled for, at each call; the raw id is fixed in
  * the custody record, so a replay with no identity still lands in the same dedup scope
+ * @param shardKey the shard this scheduler belongs to: where a job that names no `shardKey` runs
  */
-export const withDeferredSchedules = <S extends SchedulerLike>(scheduler: S, outbox?: ScheduleOutbox, userId?: () => string | undefined): S => {
+export const withDeferredSchedules = <S extends SchedulerLike>(
+    scheduler: S,
+    outbox?: ScheduleOutbox,
+    userId?: () => string | undefined,
+    shardKey?: string,
+): S => {
     const inner = scheduler as unknown as Record<string, unknown>;
     const queue: ScheduleQueue = { decisions: new Map(), innermost: undefined, outbox };
 
@@ -362,13 +388,12 @@ export const withDeferredSchedules = <S extends SchedulerLike>(scheduler: S, out
         args: unknown,
         callerOptions: Record<string, unknown> | undefined,
     ): Promise<string> => {
-        const options = withDedupUser(callerOptions, userId);
+        const label = scheduleTargetLabel(target);
+        const options = withDedupUser(withScheduleShard(label, callerOptions, shardKey), userId);
         // The schedule-rate budget, decided once per target per dispatch. A fan-out of many
         // jobs to one target from one invocation is one decision, so it is never deferred
         // piecemeal. A deferral only moves the job later: a job already due after the
         // deferral keeps its time. See schedule-rate-breaker.ts in `@lunora/do`.
-        const label = scheduleTargetLabel(target);
-
         if (!queue.decisions.has(label)) {
             queue.decisions.set(label, queue.outbox?.admit(label));
         }

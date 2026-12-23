@@ -4483,6 +4483,22 @@ describe("lunoraClient", () => {
             unsubscribe();
         });
 
+        it("opens the live job list on the scheduler instance it is given", () => {
+            expect.assertions(1);
+
+            const client = new LunoraClient({
+                fetch: async () => jsonResponse({ result: null }),
+                url: "https://app.example",
+                WebSocket: createMockWebSocket(),
+                wsTicket: "adm1n",
+            });
+            const unsubscribe = client.subscribeScheduledJobs(() => {}, { instance: "tenant/a" });
+
+            expect(new URL(latestSocket().url).searchParams.get("instance")).toBe("tenant/a");
+
+            unsubscribe();
+        });
+
         it("surfaces a decode failure instead of discarding it as a non-JSON frame", () => {
             expect.assertions(3);
 

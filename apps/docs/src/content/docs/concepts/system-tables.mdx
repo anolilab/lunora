@@ -24,13 +24,16 @@ mutation writes into, the data behind these tables does **not** live in the
 shard. Scheduled functions live in the `SchedulerDO`; storage objects live in
 R2. Every read reaches across a network boundary.
 
-Three consequences follow, and all three are load-bearing:
+Four consequences follow, and all four are load-bearing:
 
 - **Eventually consistent.** Each call issues a fresh read. A job a mutation just
   scheduled may not be visible yet; a job that just fired may still look pending.
 - **Not part of the transaction snapshot.** Reading a system table inside a
   mutation does not pin it. There is no optimistic concurrency control (OCC) guard and no subscription dependency
   is recorded, so a live query does **not** re-run when a system table changes.
+- **One scheduler instance.** With
+  [one scheduler per shard](/docs/concepts/scheduling#one-scheduler-per-shard),
+  `_scheduled_functions` holds the jobs scheduled through the calling shard's instance.
 - **Read-only.** There is no `insert`, `patch`, or `delete`. Change scheduled
   jobs through `ctx.scheduler` and stored objects through `ctx.storage`.
 

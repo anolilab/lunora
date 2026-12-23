@@ -339,7 +339,9 @@ __PREPARE_FUNCTION__            const registered = LUNORA_FUNCTIONS[functionPath
         // parked it, and there is nothing to park — an app with no scheduler has no
         // \`ctx.scheduler\` call that reached the buffer in the first place.
         protected override scheduleOutboxScheduler(): SchedulerLike | undefined {
-__OUTBOX_SCHEDULER__        }`;
+            // The same instance the live call used: a job handed over to another one could not be cancelled from here.
+            return config.scheduler?.((this.env ?? {}) as Record<string, unknown>, this.currentShardKey()) as SchedulerLike | undefined;
+        }`;
 
 const SUBSCRIPTION_METHODS = `        protected override async executeSubscription(functionPath: string, args: Record<string, unknown>, identity?: SubscriptionIdentity, readBookmark?: string): Promise<{ identityTracked?: boolean; ranges?: Map<string, KeyRange[]>; result: unknown; tables: Set<string> } | null> {
             const registered = LUNORA_FUNCTIONS[functionPath];
@@ -390,7 +392,7 @@ __SUBSCRIPTION_RUN__
         }`;
 
 /** The dispatch methods for a shard. */
-const dispatchMethods = (lazyFunctions = false, stampsOutbox = false): string => {
+const dispatchMethods = (lazyFunctions = false): string => {
     const preflightVisibility = lazyFunctions
         ? '            const registeredBeforeLoad = LUNORA_FUNCTIONS[functionPath];\n\n            if (registeredBeforeLoad?.visibility === "internal" && !this.isSystemDispatch()) {\n                throw new LunoraError("FUNCTION_NOT_FOUND", "function not registered: " + functionPath);\n            }\n\n'
         : "";
@@ -398,14 +400,7 @@ const dispatchMethods = (lazyFunctions = false, stampsOutbox = false): string =>
         ? '            const requestScope = this.captureRequestScope();\n            const preparation = this.prepareFunction(functionPath, "rpc");\n\n            if (preparation !== undefined) {\n                try {\n                    await preparation;\n                } finally {\n                    this.restoreRequestScope(requestScope);\n                }\n            }\n\n'
         : "";
 
-    // A retry replays the recorded options through the raw scheduler, so the agent stamp that the live scheduler applies is
-    // applied again here: a scheduled agent run keeps the shard it started on, not the one its record lacks.
-    const outboxScheduler = stampsOutbox
-        ? "            const configured = config.scheduler?.((this.env ?? {}) as Record<string, unknown>) as SchedulerLike | undefined;\n" +
-          "            return configured === undefined ? undefined : withAgentScheduleShard(configured, LUNORA_AGENTS, this.currentShardKey());\n"
-        : "            return config.scheduler?.((this.env ?? {}) as Record<string, unknown>) as SchedulerLike | undefined;\n";
-
-    return DISPATCH_METHODS_TEMPLATE.replace("__PREPARE_FUNCTION__", `${preflightVisibility}${preparation}`).replace("__OUTBOX_SCHEDULER__", outboxScheduler);
+    return DISPATCH_METHODS_TEMPLATE.replace("__PREPARE_FUNCTION__", `${preflightVisibility}${preparation}`);
 };
 
 const SUBSCRIPTION_RUN_PLAIN = `            const ctx = this.buildCtx({ functionPath, headroom: this.subscriptionHeadroom(functionPath, identity), identity, onRead: footprint.onRead, onReadRange: footprint.onReadRange, readBookmark });

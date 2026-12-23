@@ -231,7 +231,15 @@ const buildWorkerOptionLines = (options: ResolvedAppOptions): string[] => [
     ...(options.hasScheduler
         ? [
               `        if (this.schedulerDeclaration) {
-            options.schedulerDO = this.schedulerDeclaration.namespace(env);
+            options.schedulerDO = this.schedulerDeclaration.namespace(env);${
+                options.hasSchedulerInstances === false
+                    ? ""
+                    : `
+
+            if (this.schedulerDeclaration.instanceName) {
+                options.schedulerInstanceForShard = this.schedulerDeclaration.instanceName;
+            }`
+            }
         }`,
           ]
         : []),

@@ -14,6 +14,9 @@ import { useT } from "../../i18n/i18n-context";
 import { errorMessage, fireAndForget, formatTimestamp } from "../../lib/internal";
 
 interface JobHistoryProps {
+    /** The scheduler instance the client calls address. Defaults to the primary one. */
+    readonly instance?: string;
+
     /** Load one page of finished jobs, newest first, older ones by `cursor`. Defaults to `client.listScheduledHistory`. */
     readonly loadJobs?: (cursor?: string) => Promise<ScheduledHistoryPage>;
 }
@@ -26,11 +29,11 @@ const STATE_VARIANT = { canceled: "secondary", failed: "destructive", pending: "
  * answer anywhere. Polls on the shared auto-refresh interval: finished jobs only
  * accumulate, and the live socket pushes the pending list alone.
  */
-export const JobHistory = ({ loadJobs }: JobHistoryProps = {}): ReactElement => {
+export const JobHistory = ({ instance, loadJobs }: JobHistoryProps = {}): ReactElement => {
     const client = useStudioClient();
     const t = useT();
-    const load = loadJobs ?? (async (cursor?: string) => client.listScheduledHistory(cursor === undefined ? {} : { cursor }));
-    const jobsQuery = useClientQuery(["lunora-job-history", loadJobs ? "custom" : "default"], async () => load());
+    const load = loadJobs ?? (async (cursor?: string) => client.listScheduledHistory({ cursor, instance }));
+    const jobsQuery = useClientQuery(["lunora-job-history", loadJobs ? "custom" : "default", instance], async () => load());
     // Older pages the operator asked for; the polled query keeps refreshing only the newest one.
     const [older, setOlder] = useState<{ cursor?: string; records: ScheduledJobView[] } | undefined>(undefined);
     const [loadingOlder, setLoadingOlder] = useState(false);

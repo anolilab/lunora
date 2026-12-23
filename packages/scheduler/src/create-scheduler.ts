@@ -108,7 +108,8 @@ const createScheduler = (options: LunoraSchedulerOptions): Scheduler => {
             retry: options_.retry,
             scheduledFor,
             ...(options_.sensitive === true ? { sensitive: true } : {}),
-            shardKey: options_.shardKey,
+            // `null` asks for the default shard, which the runtime picks for a record that names none.
+            shardKey: options_.shardKey ?? undefined,
         };
 
         if (isWorkflowReference(target)) {

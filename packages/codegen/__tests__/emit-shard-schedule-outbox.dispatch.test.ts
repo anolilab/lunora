@@ -45,7 +45,7 @@ interface AcceptedJob {
 }
 
 /** Every option the fake scheduler was handed, accepted or not, in call order. */
-type ReceivedOptions = Record<string, unknown> | undefined;
+type ReceivedOptions = (Record<string, unknown> & { id?: string }) | undefined;
 
 /**
  * The DO state the shard is constructed with. `transaction` is the host primitive
@@ -132,6 +132,8 @@ interface Harness {
     outbox: () => { attempts: number; dead: number; id: string }[];
     /** Options the scheduler was handed on each call. */
     received: ReceivedOptions[];
+    /** The shard key the scheduler was built for, on each call it took. */
+    receivedBy: string[];
     /** Make `cancel` answer `{ cancelled: false }` whatever the scheduler holds. */
     refuseCancels: (refuse: boolean) => void;
     /** Make a confirmed `cancel` remove the job, as the real scheduler does, so a second cancel finds nothing. */
@@ -156,6 +158,7 @@ interface Harness {
 const createHarness = (configuration: { scheduler?: boolean } = {}): Harness => {
     const scheduled: AcceptedJob[] = [];
     const received: ReceivedOptions[] = [];
+    const receivedBy: string[] = [];
     const alarms: number[] = [];
     const cancelled: string[] = [];
     const cancelOutcomes: boolean[] = [];
@@ -190,8 +193,9 @@ const createHarness = (configuration: { scheduler?: boolean } = {}): Harness => 
         };
     };
 
-    const accept = async (target: unknown, args: unknown, options?: { id?: string }): Promise<string> => {
+    const accept = async (target: unknown, args: unknown, options: ReceivedOptions, shardKey: string): Promise<string> => {
         received.push(options);
+        receivedBy.push(shardKey);
         order.push("run");
 
         if (held !== undefined) {
@@ -228,7 +232,7 @@ const createHarness = (configuration: { scheduler?: boolean } = {}): Harness => 
     const ShardClass = createShardDO({
         scheduler:
             (configuration.scheduler ?? true)
-                ? () => {
+                ? (_env, shardKey) => {
                       return {
                           cancel: async (id: string): Promise<{ cancelled: boolean }> => {
                               if (heldCancel !== undefined) {
@@ -265,9 +269,9 @@ const createHarness = (configuration: { scheduler?: boolean } = {}): Harness => 
                               return { cancelled: holds };
                           },
                           runAfter: async (_delayMs: number, target: unknown, args: unknown, options?: { id?: string }): Promise<string> =>
-                              accept(target, args, options),
+                              accept(target, args, options, shardKey),
                           runAt: async (_timestampMs: number, target: unknown, args: unknown, options?: { id?: string }): Promise<string> =>
-                              accept(target, args, options),
+                              accept(target, args, options, shardKey),
                       };
                   }
                 : undefined,
@@ -411,6 +415,7 @@ const createHarness = (configuration: { scheduler?: boolean } = {}): Harness => 
                     return { attempts: row.attempts, dead: row.dead, id: row.id };
                 }),
         received,
+        receivedBy,
         retry: () => shard.retry(),
         run,
         scheduled,
@@ -481,6 +486,16 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
             return { ok: true };
         });
 
+        for (const [name, options] of [
+            ["Own", undefined],
+            ["Other", { shardKey: "shard-b" }],
+            ["Default", { shardKey: null }],
+        ] as const) {
+            register(`outbox:toShard${name}`, "mutation", async (ctx) => {
+                await ctx.scheduler.runAfter(0, { __lunoraRef: "outbox:charge" }, {}, options);
+            });
+        }
+
         register("outbox:countNotes", "query", async (ctx) => {
             const rows = await ctx.db.query("notes").collect();
 
@@ -521,6 +536,26 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
 
         expect(harness.scheduled).toStrictEqual([{ args: { orderId: "o-1" }, id: cached?.value.jobId, target: { __lunoraRef: "outbox:charge" } }]);
         expect(harness.outbox()).toStrictEqual([]);
+    });
+
+    it.each([
+        ["the shard that scheduled it", "outbox:toShardOwn", "shard-a"],
+        ["the shard the call named", "outbox:toShardOther", "shard-b"],
+        ["the default shard for `null`", "outbox:toShardDefault", undefined],
+    ])("sends a job to %s, live and on the replay, through the same scheduler", async (_label, path, expected) => {
+        expect.assertions(2);
+
+        const harness = createHarness();
+
+        harness.setReachable(false);
+        await harness.shard.handleRpc(path, {});
+        harness.setReachable(true);
+        harness.makeDue();
+        await harness.retry();
+
+        expect(harness.received.map((options) => (options as { shardKey?: string } | undefined)?.shardKey)).toStrictEqual([expected, expected]);
+        // Built for this shard both times: another shard's instance would hold a job this one cannot cancel.
+        expect(harness.receivedBy).toStrictEqual(["shard-a", "shard-a"]);
     });
 
     it("takes no custody at all when the dispatch succeeds", async () => {
@@ -2180,7 +2215,7 @@ describe("emitted shard — a retry.forever deferred schedule", () => {
         await drive(harness, 1);
 
         // …and the dedup key fixed with the custody record, so a replay is deduped at the receiver.
-        expect(harness.received.at(-1)).toStrictEqual({ dedupKey: expect.any(String), id: expect.any(String), retry: { forever: true } });
+        expect(harness.received.at(-1)).toStrictEqual({ dedupKey: expect.any(String), id: expect.any(String), retry: { forever: true }, shardKey: "shard-a" });
     });
 
     it("derives a replay key from a fractional created_at, which the outbox records to keep rows ordered", async () => {

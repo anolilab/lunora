@@ -77,6 +77,7 @@ import type {
     ScheduledHistoryPage,
     ScheduledJobView,
     ScheduleRecord,
+    SchedulerInstanceOptions,
     SchedulerStatus,
     ShardTrafficResult,
     StorageListPage,
@@ -103,6 +104,7 @@ import {
     listDeadJobs,
     listScheduledHistory,
     listScheduledJobs,
+    listSchedulerInstances,
     listWorkflowInstances,
     removeDeadJob,
     retryDeadJob,
@@ -166,14 +168,24 @@ class LunoraAdminClient extends LunoraClient {
     // --- Scheduler admin ----------------------------------------------------
 
     /**
+     * The names of the scheduler instances this app uses, the primary first. An app that sets
+     * `.scheduler({ instanceName })` keeps each shard's jobs in its own instance, and every method
+     * below reads or acts on one: pass a name from here as `instance`, or leave it out for the
+     * primary. An instance is listed from the first time a job is scheduled through it.
+     */
+    public async listSchedulerInstances(): Promise<string[]> {
+        return listSchedulerInstances(this.adminHost);
+    }
+
+    /**
      * List the functions queued via `runAfter` / `runAt`, soonest-due last
      * (the worker returns them in storage order). Hits the admin-gated
      * `/_lunora/admin/scheduled` endpoint, so the worker must be built with a
      * `schedulerDO` namespace and `adminToken`, and this client's auth token
      * must match. Powers `@lunora/studio`'s scheduled-jobs panel.
      */
-    public async listScheduledJobs(): Promise<ScheduleRecord[]> {
-        return listScheduledJobs(this.adminHost);
+    public async listScheduledJobs(options: SchedulerInstanceOptions = {}): Promise<ScheduleRecord[]> {
+        return listScheduledJobs(this.adminHost, options);
     }
 
     /**
@@ -185,8 +197,8 @@ class LunoraAdminClient extends LunoraClient {
      * namespace + `adminToken` on the worker and a matching auth token here).
      * Defaults any absent field so an older worker still yields a valid shape.
      */
-    public async schedulerStatus(): Promise<SchedulerStatus> {
-        return schedulerStatus(this.adminHost);
+    public async schedulerStatus(options: SchedulerInstanceOptions = {}): Promise<SchedulerStatus> {
+        return schedulerStatus(this.adminHost, options);
     }
 
     /**
@@ -195,8 +207,8 @@ class LunoraAdminClient extends LunoraClient {
      * `null` for an id never scheduled or past retention. Hits the admin-gated
      * `GET /_lunora/admin/scheduled/job?id=`.
      */
-    public async getScheduledJob(id: string): Promise<ScheduledJobView | null> {
-        return getScheduledJob(this.adminHost, id);
+    public async getScheduledJob(id: string, options: SchedulerInstanceOptions = {}): Promise<ScheduledJobView | null> {
+        return getScheduledJob(this.adminHost, id, options);
     }
 
     /**
@@ -206,7 +218,7 @@ class LunoraAdminClient extends LunoraClient {
      * admin-gated `GET /_lunora/admin/scheduled/history`. Powers
      * `@lunora/studio`'s recent-jobs panel.
      */
-    public async listScheduledHistory(options: { cursor?: string } = {}): Promise<ScheduledHistoryPage> {
+    public async listScheduledHistory(options: SchedulerInstanceOptions & { cursor?: string } = {}): Promise<ScheduledHistoryPage> {
         return listScheduledHistory(this.adminHost, options);
     }
 
@@ -222,8 +234,8 @@ class LunoraAdminClient extends LunoraClient {
     }
 
     /** Cancel a pending scheduled job by id. Returns whether a job was removed. */
-    public async cancelScheduledJob(id: string): Promise<{ cancelled: boolean }> {
-        return cancelScheduledJob(this.adminHost, id);
+    public async cancelScheduledJob(id: string, options: SchedulerInstanceOptions = {}): Promise<{ cancelled: boolean }> {
+        return cancelScheduledJob(this.adminHost, id, options);
     }
 
     /**
@@ -234,8 +246,8 @@ class LunoraAdminClient extends LunoraClient {
      * `GET /_lunora/admin/scheduled/dead`; same preconditions as
      * {@link listScheduledJobs}. Powers `@lunora/studio`'s dead-letter panel.
      */
-    public async listDeadJobs(): Promise<ScheduleRecord[]> {
-        return listDeadJobs(this.adminHost);
+    public async listDeadJobs(options: SchedulerInstanceOptions = {}): Promise<ScheduleRecord[]> {
+        return listDeadJobs(this.adminHost, options);
     }
 
     /**
@@ -243,8 +255,8 @@ class LunoraAdminClient extends LunoraClient {
      * retry budget and fires on the next drain. Returns whether a parked record
      * matched. Hits the admin-gated `POST /_lunora/admin/scheduled/dead/retry`.
      */
-    public async retryDeadJob(id: string): Promise<{ retried: boolean }> {
-        return retryDeadJob(this.adminHost, id);
+    public async retryDeadJob(id: string, options: SchedulerInstanceOptions = {}): Promise<{ retried: boolean }> {
+        return retryDeadJob(this.adminHost, id, options);
     }
 
     /**
@@ -252,8 +264,8 @@ class LunoraAdminClient extends LunoraClient {
      * recover it). Returns whether a parked record was removed. Hits the
      * admin-gated `POST /_lunora/admin/scheduled/dead/cancel`.
      */
-    public async removeDeadJob(id: string): Promise<{ removed: boolean }> {
-        return removeDeadJob(this.adminHost, id);
+    public async removeDeadJob(id: string, options: SchedulerInstanceOptions = {}): Promise<{ removed: boolean }> {
+        return removeDeadJob(this.adminHost, id, options);
     }
 
     /**

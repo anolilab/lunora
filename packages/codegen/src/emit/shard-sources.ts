@@ -1,3 +1,5 @@
+import { TRIGGER_SCHEDULER_SOURCE } from "./shard-bindings";
+
 /**
  * The emitted ShardDO's external-source ingest (`.source(...)` tables): the
  * per-instance client/poll memos, the `pollExternalSources` override and the
@@ -41,7 +43,7 @@ const sourcePollAtCache = new WeakMap<object, Map<string, number>>();
             this.ensureServable();
 
             const shardKey = this.currentShardKey();
-            const scheduler = (config.scheduler?.(env) ?? schedulerStub) as SchedulerLike;
+            const scheduler = ${TRIGGER_SCHEDULER_SOURCE};
 
             let clients = sourceClientCache.get(this);
 

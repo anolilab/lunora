@@ -8,6 +8,7 @@
  * harness suite (`@lunora/testing`) pins the same guarantees end to end; this
  * suite pins the ordering itself, which a row count cannot see.
  */
+import { LunoraError } from "@lunora/errors";
 import { createScheduler, SchedulerDO } from "@lunora/scheduler";
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 
@@ -754,7 +755,8 @@ describe("deferred schedules — a hand-off that fails after the commit", () => 
 
     /** A scheduler that refuses every job with `code`, or a transport failure without one. */
     const refusingWith = (code?: string) => {
-        const refuse = (): Promise<string> => Promise.reject(Object.assign(new Error(`refused: ${code ?? "unreachable"}`), code === undefined ? {} : { code }));
+        const refuse = (_when: number, _target: string, _args: unknown, _options?: { id?: string }): Promise<string> =>
+            Promise.reject(code === undefined ? new Error("refused: unreachable") : new LunoraError(code, `refused: ${code}`));
 
         return { runAfter: refuse, runAt: refuse };
     };
@@ -808,5 +810,67 @@ describe("deferred schedules — a hand-off that fails after the commit", () => 
         await settle(false);
 
         expect(recorded).toStrictEqual([{}]);
+    });
+});
+
+describe("deferred schedules — the shard a job runs on", () => {
+    interface ShardOptions {
+        shardKey?: string | null;
+    }
+
+    /** Schedule once from `tenant-a` and answer the options the scheduler and the custody record got. */
+    const scheduleFromTenant = async (options: ShardOptions | undefined, target = "mail:send", inMutation = true) => {
+        const sent: (ShardOptions | undefined)[] = [];
+        const recorded: string[] = [];
+        const schedule = async (_when: number, _target: string, _args?: unknown, given?: ShardOptions): Promise<string> => {
+            sent.push(given);
+
+            return "job";
+        };
+        const facade = withDeferredSchedules(
+            { runAfter: schedule, runAt: schedule },
+            {
+                admit: () => undefined,
+                forget: () => {},
+                record: (_id, envelope) => {
+                    // As the store keeps it: the replay reads the JSON, not this object.
+                    recorded.push(JSON.stringify(envelope.options));
+
+                    return undefined;
+                },
+                wake: () => {},
+            },
+            undefined,
+            "tenant-a",
+        );
+        const settle = inMutation ? beginDeferredSchedules({ scheduler: facade }) : undefined;
+
+        await facade.runAfter(0, target, {}, options);
+        await settle?.(true);
+
+        return { recorded: (JSON.parse(recorded[0] ?? "{}") as ShardOptions).shardKey, sent: sent[0]?.shardKey };
+    };
+
+    it.each([
+        ["the scheduling shard when the call names none", undefined, "tenant-a"],
+        ["the scheduling shard when only other options are given", {}, "tenant-a"],
+        ["the shard the call names", { shardKey: "tenant-b" }, "tenant-b"],
+        ["no shard, which is the default one, for `null`", { shardKey: null }, undefined],
+    ])("sends %s, and records the same for a replay", async (_label, options, expected) => {
+        expect.assertions(1);
+
+        await expect(scheduleFromTenant(options)).resolves.toStrictEqual({ recorded: expected, sent: expected });
+    });
+
+    it("applies outside a mutation too, where nothing is buffered", async () => {
+        expect.assertions(1);
+
+        await expect(scheduleFromTenant(undefined, "mail:send", false)).resolves.toStrictEqual({ recorded: undefined, sent: "tenant-a" });
+    });
+
+    it("leaves the agent run-start mutation on the default shard, the only one that has the threads", async () => {
+        expect.assertions(1);
+
+        await expect(scheduleFromTenant(undefined, "agents:agentRun")).resolves.toStrictEqual({ recorded: undefined, sent: undefined });
     });
 });

@@ -73,6 +73,35 @@ const listInstances = async (scheduler: SchedulerDO): Promise<string[]> => {
     return body.instances.toSorted((left, right) => left.localeCompare(right));
 };
 
+describe("a scheduler per shard", () => {
+    it("sees and cancels only the jobs scheduled through its own instance", async () => {
+        expect.assertions(4);
+
+        const { namespace } = namespaceOf();
+        const tenantA = createScheduler({ instanceName: "tenant-a", namespace });
+        const tenantB = createScheduler({ instanceName: "tenant-b", namespace });
+        const id = await tenantA.runAfter(60_000, JOB, {} as never);
+
+        await expect(tenantB.list()).resolves.toStrictEqual([]);
+        await expect(tenantB.cancel(id)).resolves.toStrictEqual({ cancelled: false });
+        await expect(tenantA.get(id)).resolves.toMatchObject({ id, instanceName: "tenant-a", state: "pending" });
+        await expect(tenantA.cancel(id)).resolves.toStrictEqual({ cancelled: true });
+    });
+
+    it("stores no shard for `shardKey: null`, so the runtime picks the default one", async () => {
+        expect.assertions(1);
+
+        const { namespace } = namespaceOf();
+        const scheduler = createScheduler({ namespace });
+
+        await scheduler.runAfter(60_000, JOB, {} as never, { shardKey: null });
+
+        const [record] = await scheduler.list();
+
+        expect(record?.shardKey).toBeUndefined();
+    });
+});
+
 describe("schedulerDO instance registry", () => {
     afterEach(() => {
         vi.restoreAllMocks();

@@ -1,6 +1,6 @@
 import type { CronJobInfo, ScheduleRecord } from "@lunora/client";
 import { LunoraProvider } from "@lunora/react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement, ReactNode } from "react";
 import { describe, expect, it } from "vitest";
 
@@ -53,6 +53,51 @@ describe("schedulePanel", () => {
         const input = await screen.findByTestId("lag-shard-input");
 
         expect((input as HTMLInputElement).value).toBe("tenant-a");
+    });
+
+    it("shows the jobs of the scheduler instance the operator picks", async () => {
+        expect.assertions(4);
+
+        const mock = createMockClient({ listSchedulerInstances: () => ["default", "tenant-a"] });
+
+        render(withProvider(mock, <SchedulePanel />));
+
+        const picker = await screen.findByTestId("scheduler-instance");
+
+        expect(mock.listScheduledJobs).toHaveBeenLastCalledWith({ instance: undefined });
+
+        fireEvent.click(picker);
+
+        const option = await screen.findByRole("option", { name: "tenant-a" });
+
+        // A base-ui item commits a mouse selection only after a pointer-down on it.
+        fireEvent.pointerDown(option);
+        fireEvent.click(option);
+
+        await waitFor(() => {
+            expect(mock.listScheduledJobs).toHaveBeenLastCalledWith({ instance: "tenant-a" });
+        });
+
+        fireEvent.click(screen.getByTestId("schedule-view-dead"));
+
+        await waitFor(() => {
+            expect(mock.listDeadJobs).toHaveBeenLastCalledWith({ instance: "tenant-a" });
+        });
+
+        // Cron leases and history stay on the primary instance, so there is nothing to pick there.
+        fireEvent.click(screen.getByTestId("schedule-view-cron"));
+
+        expect(screen.queryByTestId("scheduler-instance")).toBeNull();
+    });
+
+    it("shows no instance picker for an app with a single scheduler", async () => {
+        expect.assertions(1);
+
+        render(withProvider(createMockClient({ listSchedulerInstances: () => ["default"] }), <SchedulePanel scheduledLoad={loadRecords} />));
+
+        await screen.findByTestId("sj-table");
+
+        expect(screen.queryByTestId("scheduler-instance")).toBeNull();
     });
 
     it("opens the Outbox view on the host's shard", async () => {

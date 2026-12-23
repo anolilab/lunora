@@ -122,11 +122,11 @@ export interface ShardDOConfig {
     relationExistsPushDown?: "always" | "auto" | "never";
     /** Optional telemetry sink. When supplied, each `ctx.log.*` call is forwarded to `sink.onLog`. Pass the SAME sink you give `createWorker({ observability })` (which drives `onRpc`) to route both RPC and log events. */
     observability?: (env: Record<string, unknown>) => TelemetrySink | undefined;
-    /** `unknown` because `@lunora/scheduler`'s `Scheduler` is not assignable to `SchedulerLike`; the shard casts it. */
-    scheduler?: (env: Record<string, unknown>) => unknown;
+    /** `shardKey` is the shard the scheduler is built for, to pick a `SchedulerDO` instance by. `unknown` because `@lunora/scheduler`'s `Scheduler` is not assignable to `SchedulerLike`; the shard casts it. */
+    scheduler?: (env: Record<string, unknown>, shardKey: string) => unknown;
     /** `origin` is the origin the current `/rpc` request reached the worker on — the fallback base for signed object URLs when no `publicBaseUrl` is configured. `undefined` off the synchronous dispatch path. */
     storage?: (env: Record<string, unknown>, origin?: string) => unknown;
-    d1?: (env: Record<string, unknown>, request?: { bookmark?: string; cdc?: boolean; cdcRetentionMs?: number; identity?: Record<string, unknown> | undefined; onBookmark?: (bookmark: string | undefined) => void; onWrite?: (table: string, settledLate?: boolean) => void; userId?: string | undefined }) => DatabaseWriterLike | undefined;
+    d1?: (env: Record<string, unknown>, request?: { bookmark?: string; cdc?: boolean; cdcRetentionMs?: number; identity?: Record<string, unknown> | undefined; onBookmark?: (bookmark: string | undefined) => void; onWrite?: (table: string, settledLate?: boolean) => void; shardKey?: string; userId?: string | undefined }) => DatabaseWriterLike | undefined;
     sourceClient?: (env: Record<string, unknown>, binding: string) => { query: <Row = Record<string, unknown>>(text: string, params?: readonly unknown[]) => Promise<Row[]> } | undefined;
     /** The `ShardRegistryDO` namespace (typically `env.SHARD_REGISTRY`). This shard registers its key for each `.shardBy()` table it writes, so cross-shard export, sync and migrations reach it. */
     shardRegistry?: (env: Record<string, unknown>) => unknown;
@@ -614,7 +614,8 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
         // parked it, and there is nothing to park — an app with no scheduler has no
         // `ctx.scheduler` call that reached the buffer in the first place.
         protected override scheduleOutboxScheduler(): SchedulerLike | undefined {
-            return config.scheduler?.((this.env ?? {}) as Record<string, unknown>) as SchedulerLike | undefined;
+            // The same instance the live call used: a job handed over to another one could not be cancelled from here.
+            return config.scheduler?.((this.env ?? {}) as Record<string, unknown>, this.currentShardKey()) as SchedulerLike | undefined;
         }
 
         protected override async runRelationFanoutRead(functionPath: string, args: Record<string, unknown>): Promise<unknown> {
@@ -842,7 +843,7 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
             this.ensureServable();
 
             const shardKey = this.currentShardKey();
-            const scheduler = (config.scheduler?.(env) ?? schedulerStub) as SchedulerLike;
+            const scheduler = withDeferredSchedules((config.scheduler?.(env, this.currentShardKey()) ?? schedulerStub) as SchedulerLike, undefined, undefined, this.currentShardKey());
 
             let clients = sourceClientCache.get(this);
 
@@ -1140,7 +1141,7 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
          */
         protected override adminWriter(headroom?: TransactionHeadroomTracker, auth?: { readonly identity: Record<string, unknown> | null; readonly userId: null | string }, options?: { replay?: boolean; vectorSync?: false }): DatabaseWriterLike {
             const env = (this.env ?? {}) as Record<string, unknown>;
-            const scheduler = (config.scheduler?.(env) ?? schedulerStub) as SchedulerLike;
+            const scheduler = withDeferredSchedules((config.scheduler?.(env, this.currentShardKey()) ?? schedulerStub) as SchedulerLike, undefined, undefined, this.currentShardKey());
 
             return createShardCtxDb({
                 ...this.ctxDbTuning(),
@@ -1482,7 +1483,7 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
             // reaches through, and pending jobs live in the SchedulerDO — nothing the
             // CDC changelog records — so reading them must forfeit a delta resume.
             // The scheduler's own `runAfter`/`runAt`/`cancel` are writes and stay unstamped.
-            const schedulerBase = markUnvouchableReads((config.scheduler?.(env) ?? schedulerStub) as SchedulerLike, options.onRead, ["get", "list"]);
+            const schedulerBase = markUnvouchableReads((config.scheduler?.(env, this.currentShardKey()) ?? schedulerStub) as SchedulerLike, options.onRead, ["get", "list"]);
             // `ctx.scheduler.runAfter(0, ...)` is documented as the deterministic
             // equivalent of an `afterCommit` hook, and the SchedulerDO persists the
             // job the moment it is called — so inside a mutation the call is BUFFERED
@@ -1512,9 +1513,11 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
             // transaction and releases it once the scheduler has the job; what
             // survives is retried by `pollScheduleOutbox` on the shared poll alarm.
             //
+            // The shard key is where a job that names none runs: the shard scheduling it, whose rows it is about.
+            //
             // `caller.userId` is read directly, not through `readUserId()`: that reader marks the path
             // identity-reading to keep live queries apart, and this facade is never on a query ctx.
-            const scheduler = contextKind === "query" ? schedulerBase : withDeferredSchedules(schedulerBase, this.scheduleOutbox(), () => caller.userId);
+            const scheduler = contextKind === "query" ? schedulerBase : withDeferredSchedules(schedulerBase, this.scheduleOutbox(), () => caller.userId, this.currentShardKey());
             // Build the storage adapter once and share it between `ctx.storage`
             // and `ctx.db.system._storage` so both read the same R2 binding. The
             // `storageStub` fallback satisfies SystemReaderStorageLike structurally
@@ -1594,6 +1597,7 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
                 },
                 onBookmark: (bookmarkValue: string | undefined) => { writeBookmark = bookmarkValue; if (options.bookmarks !== undefined) { options.bookmarks.value = bookmarkValue; } },
                 onWrite: (table: string, settledLate?: boolean) => { if (settledLate === true) { this.recordLateGlobalWrite(table); } else { this.recordGlobalWrite(table, writeBookmark, globalWriteSession); } },
+                shardKey: this.currentShardKey(),
                 get userId(): string | undefined {
                     return readUserId();
                 },
@@ -1804,7 +1808,7 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
                     const mutationCtx: Record<string, unknown> = this.mutationContexts.has(target)
                         ? target
                         : (() => {
-                            const mutationScheduler = withDeferredSchedules(schedulerBase, this.scheduleOutbox(), () => caller.userId);
+                            const mutationScheduler = withDeferredSchedules(schedulerBase, this.scheduleOutbox(), () => caller.userId, this.currentShardKey());
                             const mutationDatabase = makeDatabaseContext(mutationScheduler, "mutation");
                             // The composed mutation's ids come from the action's replay key and counter, so its draws do too; a
                             // fresh factory per call would repeat the same draws across sibling mutations.

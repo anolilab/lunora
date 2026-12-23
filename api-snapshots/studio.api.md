@@ -904,7 +904,7 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 ### `ScheduledJobs` (const)
 
 ```ts
-const ScheduledJobs: ({ cancelJob, loadJobs }?: ScheduledJobsProps) => ReactElement;
+const ScheduledJobs: ({ cancelJob, instance, loadJobs }?: ScheduledJobsProps) => ReactElement;
 ```
 
 ### `ScheduledJobsProps` (interface)
@@ -914,6 +914,7 @@ interface ScheduledJobsProps {
     readonly cancelJob?: (id: string) => Promise<{
         cancelled: boolean;
     }>;
+    readonly instance?: string;
     readonly loadJobs?: () => Promise<ScheduleRecord[]>;
 }
 ```
@@ -2081,6 +2082,7 @@ const MESSAGE_IDS: readonly [
     "queued",
     "Retry",
     "Schedule view",
+    "Scheduler instance",
     "Scheduled",
     "scheduled for",
     "Scheduled jobs",

@@ -21,6 +21,9 @@ interface ScheduledJobsProps {
      */
     readonly cancelJob?: (id: string) => Promise<{ cancelled: boolean }>;
 
+    /** The scheduler instance the client calls address. Defaults to the primary one. */
+    readonly instance?: string;
+
     /**
      * Load the pending scheduled jobs. Defaults to `client.listScheduledJobs`,
      * which hits the worker's admin-gated `/_lunora/admin/scheduled` endpoint —
@@ -42,12 +45,13 @@ const jobCanceller = (
     client: ReturnType<typeof useStudioClient>,
     cancelJob: ScheduledJobsProps["cancelJob"],
     loadJobs: ScheduledJobsProps["loadJobs"],
+    instance: string | undefined,
 ): ((id: string) => Promise<{ cancelled: boolean }>) | undefined => {
     if (cancelJob !== undefined) {
         return cancelJob;
     }
 
-    return loadJobs === undefined ? (id: string) => client.cancelScheduledJob(id) : undefined;
+    return loadJobs === undefined ? (id: string) => client.cancelScheduledJob(id, { instance }) : undefined;
 };
 
 /**
@@ -59,7 +63,7 @@ const jobCanceller = (
  * admin methods; pass {@link ScheduledJobsProps.loadJobs} /
  * {@link ScheduledJobsProps.cancelJob} to override the transport.
  */
-export const ScheduledJobs = ({ cancelJob, loadJobs }: ScheduledJobsProps = {}): ReactElement => {
+export const ScheduledJobs = ({ cancelJob, instance, loadJobs }: ScheduledJobsProps = {}): ReactElement => {
     const client = useStudioClient();
     const t = useT();
 
@@ -72,8 +76,8 @@ export const ScheduledJobs = ({ cancelJob, loadJobs }: ScheduledJobsProps = {}):
 
     // The one-shot list read (HTTP, no admin-RPC path) seeds the table and drives
     // the polling fallback for the custom-loader case.
-    const jobsQuery = useClientQuery(["lunora-scheduled-jobs"], async () => {
-        const records = await (loadJobs ?? (() => client.listScheduledJobs()))();
+    const jobsQuery = useClientQuery(["lunora-scheduled-jobs", instance], async () => {
+        const records = await (loadJobs ?? (() => client.listScheduledJobs({ instance })))();
 
         return sortByDue(records);
     });
@@ -88,10 +92,13 @@ export const ScheduledJobs = ({ cancelJob, loadJobs }: ScheduledJobsProps = {}):
             return undefined;
         }
 
-        return client.subscribeScheduledJobs((records) => {
-            setLiveJobs(sortByDue(records));
-        });
-    }, [livePush, client]);
+        return client.subscribeScheduledJobs(
+            (records) => {
+                setLiveJobs(sortByDue(records));
+            },
+            { instance },
+        );
+    }, [livePush, client, instance]);
 
     // Polling fallback for the custom-loader case (no WS to subscribe to).
     useAutoRefresh(() => jobsQuery.poll(), !livePush);
@@ -99,7 +106,7 @@ export const ScheduledJobs = ({ cancelJob, loadJobs }: ScheduledJobsProps = {}):
     // Cancelling is available when the host supplies a canceller, or when the
     // panel is sourcing jobs from the client (then the client can cancel too).
     // A custom `loadJobs` without a `cancelJob` stays read-only.
-    const cancelImpl = jobCanceller(client, cancelJob, loadJobs);
+    const cancelImpl = jobCanceller(client, cancelJob, loadJobs, instance);
 
     // The live push wins once it lands; otherwise the polled one-shot read.
     const jobs = liveJobs ?? jobsQuery.data;

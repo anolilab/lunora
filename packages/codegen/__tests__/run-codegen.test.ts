@@ -241,7 +241,8 @@ describe("run-codegen", () => {
 
             // Without this list the worker passes a scheduled agent job's args straight through.
             expect(app).toContain('options.agentWorkflows = ["SupportAgentWorkflow"];');
-            expect(shard).toContain("withAgentScheduleShard(");
+            // A scheduled agent run starts on the shard that scheduled it, as every job does.
+            expect(shard).toContain("withDeferredSchedules(schedulerBase, this.scheduleOutbox(), () => caller.userId, this.currentShardKey())");
         });
 
         it("requires agents for a declared agent even without a ctx.ai read", () => {
@@ -5770,7 +5771,7 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
             // The request type declares the Sessions-API bookmark pair the DO actually
             // passes, so a direct `createShardDO({ d1 })` can read them under types.
             expect(output).toContain(
-                "d1?: (env: Record<string, unknown>, request?: { bookmark?: string; cdc?: boolean; cdcRetentionMs?: number; identity?: Record<string, unknown> | undefined; onBookmark?: (bookmark: string | undefined) => void; onWrite?: (table: string, settledLate?: boolean) => void; userId?: string | undefined }) => DatabaseWriterLike | undefined;",
+                "d1?: (env: Record<string, unknown>, request?: { bookmark?: string; cdc?: boolean; cdcRetentionMs?: number; identity?: Record<string, unknown> | undefined; onBookmark?: (bookmark: string | undefined) => void; onWrite?: (table: string, settledLate?: boolean) => void; shardKey?: string; userId?: string | undefined }) => DatabaseWriterLike | undefined;",
             );
             expect(output).toContain("const globalDbStub: DatabaseWriterLike");
             expect(output).toContain("const globalDb: DatabaseWriterLike = config.d1?.(env, globalRequest) ?? globalDbStub;");
@@ -5852,9 +5853,9 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
 
             const output = emitShard({ schema });
 
-            // The scheduler is resolved once, typed for the ctx-db options surface.
+            // The scheduler is resolved for this shard, typed for the ctx-db options surface.
             expect(output).toContain("SchedulerLike");
-            expect(output).toContain("const scheduler = (config.scheduler?.(env) ?? schedulerStub) as SchedulerLike;");
+            expect(output).toContain("(config.scheduler?.(env, this.currentShardKey()) ?? schedulerStub) as SchedulerLike");
 
             // It is passed into the ORM writer (so DO triggers get ctx.scheduler) and reused on ctx via shorthand.
             // Sliced to the call's own closing `});` rather than a fixed byte window:

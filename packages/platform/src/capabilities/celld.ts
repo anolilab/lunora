@@ -204,6 +204,10 @@ const CELLD_CAPABILITIES: PlatformCapabilities = {
             level: "emulated",
             note: "The same SchedulerDO-held flag as on Cloudflare, on cell storage and alarms: jobs are held by the alarm, the worker's router, cron and queue checks are unchanged. A queue message held while paused is re-sent as a delayed copy with a fresh attempt budget, and the registry of named scheduler instances a pause fans out to lives in the same SchedulerDO storage, so no extra host contract is needed",
         },
+        schedulerInstances: {
+            level: "emulated",
+            note: "The same as on Cloudflare: a SchedulerDO under another name, on cell storage and alarms, registered with the primary instance on first use so a pause and Studio reach it",
+        },
         scheduler: {
             level: "emulated",
             note: "SchedulerDO's `runAfter`/`runAt` half runs on cell alarms and supports `retry.forever`, and declarative crons reach `scheduled()` through celld's fleet-wide Cron Triggers. As on Cloudflare there is no runtime cron registration, and celld's cron parser rejects descending ranges and `*` inside a list",

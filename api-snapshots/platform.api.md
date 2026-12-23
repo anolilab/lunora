@@ -332,6 +332,7 @@ interface PlatformCapabilities {
         requestOrigin?: Capability;
         scheduler?: Capability;
         scheduleRateBreaker?: Capability;
+        schedulerInstances?: Capability;
         secrets?: Capability;
         secretValues?: Capability;
         serverReactors?: Capability;

@@ -1748,10 +1748,11 @@ interface ScheduleRunOptions {
     sensitive?: boolean;
 
     /**
-     * The shard the job runs on when it fires. Omitted, the job runs on the default
-     * shard, which holds none of a tenant's `.shardBy()` rows.
+     * The shard the job runs on when it fires. Omitted, it is the shard that schedules the job, so
+     * the job sees the rows its scheduler just wrote. `null` is the default shard. An HTTP action
+     * has no shard of its own and schedules as the default one.
      */
-    shardKey?: string;
+    shardKey?: string | null;
 }
 
 interface Scheduler {

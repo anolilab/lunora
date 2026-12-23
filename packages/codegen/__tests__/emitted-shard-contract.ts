@@ -105,7 +105,7 @@ class EmittedShardContract extends ShardDO {
     /**
      * Mirrors the generated `scheduleOutboxScheduler` override — the seam the
      * deferred-schedule outbox retries through. The generated body answers
-     * `config.scheduler?.(env)`, so the base's return type has to admit
+     * `config.scheduler?.(env, shardKey)`, so the base's return type has to admit
      * `undefined`; if it stops doing so, every generated shard stops compiling and
      * this is where that surfaces.
      */

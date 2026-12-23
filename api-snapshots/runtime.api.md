@@ -2644,6 +2644,7 @@ interface WorkerOptions {
     routes?: Record<string, Route>;
     sampling?: TraceSamplingConfig;
     schedulerDO?: ShardNamespaceLike;
+    schedulerInstanceForShard?: (shardKey: string) => string;
     schedulerInstanceName?: string;
     security?: SecurityOptions;
     shardDO: ShardNamespaceLike;
@@ -3705,7 +3706,7 @@ interface SchedulerRunOptions {
         maxMs?: number;
     };
     sensitive?: boolean;
-    shardKey?: string;
+    shardKey?: string | null;
 }
 ```
 

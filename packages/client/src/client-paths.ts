@@ -26,6 +26,8 @@ const SCHEDULED_JOB_PATH = "/_lunora/admin/scheduled/job";
 
 const SCHEDULED_CRON_RUNS_PATH = "/_lunora/admin/scheduled/cron-runs";
 
+const SCHEDULED_INSTANCES_PATH = "/_lunora/admin/scheduled/instances";
+
 const PAUSE_PATH = "/_lunora/admin/pause";
 
 const WORKFLOWS_INSTANCES_PATH = "/_lunora/admin/workflows/instances";
@@ -265,6 +267,7 @@ export {
     SCHEDULED_DEAD_PATH,
     SCHEDULED_DEAD_RETRY_PATH,
     SCHEDULED_HISTORY_PATH,
+    SCHEDULED_INSTANCES_PATH,
     SCHEDULED_JOB_PATH,
     SCHEDULED_PATH,
     SCHEDULED_STATUS_PATH,
