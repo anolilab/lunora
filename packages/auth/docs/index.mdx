@@ -1018,11 +1018,17 @@ table. The trail lives in the reserved
 `__lunora_auth_audit__` table (auto-hidden from the data browser); retention is
 configurable via `retention` and defaults to unbounded.
 
-Many browser flows end in a redirect whether they worked or not. A sign-in that ends in one
-(an OAuth, SSO or magic-link callback) is a success only when it opened a session. Any other
-event is a failure when the redirect carries an `error` parameter. An OAuth callback that
-links an account to a signed-in user is recorded as `account-link`, and a callback that only
-sends the browser on to the next step writes no row.
+Many browser flows end in a redirect whether they worked or not, and the target is often a
+URL the caller chose, so an `error` parameter in it proves nothing on its own. A sign-in that
+ends in a redirect (an OAuth, SSO or magic-link callback) is a success only when it opened a
+session. An OAuth callback that completes a `/link-social` flow is recorded as `account-link`,
+whether it worked or not. Every refused link names an error, so a link redirect that names
+none is a success; one that names an error and also goes to the caller's own `callbackURL` is
+a success only when the callback wrote the user's account from that provider. That last check
+needs `authAuditBeforeHook`, which `withAuthAudit` installs for you. A redirect to the
+request's own `callbackURL` (`/verify-email`, `/delete-user/callback`) is a success. A sign-out that redirects has already ended the session, except a SAML single logout
+that carried no logout data. Any other redirect is a failure when it carries an `error`
+parameter. A callback that only sends the browser on to the next step writes no row.
 
 A sign-in row also carries `targetEmail`, the identifier the request attempted. On a
 successful sign-in it is the plain address. On a **failed** one it is whatever was typed into

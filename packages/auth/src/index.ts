@@ -35,7 +35,7 @@ export type {
     ReadAuthAuditOptions,
 } from "./audit";
 export { appendAuthAuditEntry, AUTH_AUDIT_TABLE, createAuthAuditReader, createAuthAuditWriter, ensureAuthAuditTable, readAuthAuditLog } from "./audit";
-export type { AuthAuditHookConfig } from "./audit-hooks";
+export type { AuthAuditHookConfig, AuthAuditLinkOutcome } from "./audit-hooks";
 export { authAuditBeforeHook, authAuditHook, buildAuditEntry, eventForPath, registerAuthAuditHook, withAuthAudit } from "./audit-hooks";
 export type { AuthBackfills, AuthDataSchema, PrepareAuthDataOptions } from "./auth-data";
 export { prepareAuthData } from "./auth-data";

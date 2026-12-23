@@ -12,7 +12,7 @@
 
 import { decodeBasicCredentials } from "@better-auth/core/oauth2";
 import { cyrb53 } from "@lunora/values";
-import { createAuthMiddleware } from "better-auth/api";
+import { createAuthMiddleware, getOAuthState } from "better-auth/api";
 
 import { onCloudflareEdge } from "../../../shared/on-cloudflare-edge";
 import type { AppendAuthAuditEntry, AppendAuthAuditOptions, AuthAuditEvent, AuthAuditOutcome } from "./audit";
@@ -70,7 +70,7 @@ interface AuditHookContext {
     /** Path parameters, e.g. `{ userId }`. Can carry secrets, so only allow-listed keys are ever copied. */
     params?: Record<string, unknown>;
     path?: string;
-    /** The parsed query string. Can carry secrets, so it is only tested for the presence of a key, never copied. */
+    /** The parsed query string. Can carry secrets, so a value is only compared, never copied. */
     query?: Record<string, unknown>;
     request?: Request;
 }
@@ -496,18 +496,69 @@ const redirectLocationOf = (context: AuditHookContext): string | undefined => {
 const ERROR_PARAMETER = /^[^#]*[?&]error=/u;
 
 /**
+ * A redirect target as it reads back from the `Location` header, which drops the whitespace around it. A target no
+ * header can carry never became a `Location`, so it is kept as it is and matches none.
+ */
+const asLocation = (target: string): string => {
+    try {
+        return new Headers({ location: target }).get("location") ?? target;
+    } catch {
+        return target;
+    }
+};
+
+/** Whether a redirect went to `target`, a value from the request or the flow's state. */
+const redirectsTo = (location: string, target: unknown): boolean => {
+    const named = stringOf(target);
+
+    return named !== undefined && location === asLocation(named);
+};
+
+/**
+ * What an OAuth callback that links an account did, which {@link authAuditHook} reads from better-auth's parsed state
+ * for the flow and from the account table. Pass it to {@link buildAuditEntry} to record the callback as an
+ * `account-link`; a callback whose state carries no link signs in instead.
+ */
+interface AuthAuditLinkOutcome {
+    /** Whether the provider account is attached to the user who started the link. */
+    linked: boolean;
+}
+
+/** A single logout that carried neither a logout request nor a logout response: the one sign-out that redirects on failure. */
+const isEmptySingleLogout = (context: AuditHookContext): boolean =>
+    (context.path?.toLowerCase().includes("/saml2/sp/slo/") ?? false) &&
+    ["SAMLRequest", "SAMLResponse"].every((key) => stringOf(context.body?.[key]) === undefined && stringOf(context.query?.[key]) === undefined);
+
+/**
+ * Whether a redirect that ends a flow other than a sign-in or an account link reports a failure. better-auth sends a
+ * success to the target the caller named, which can carry an `error` parameter of the caller's choosing, so that
+ * parameter alone decides nothing:
+ *
+ * - Every sign-out that redirects does so once the session is gone, except a single logout that carried no logout data.
+ * - `/verify-email` sends a success to the request's own `callbackURL` and appends `error=` to it for a failure;
+ * `/delete-user/callback` redirects there only once the account is deleted.
+ */
+const redirectFailed = (context: AuditHookContext, event: AuthAuditEvent, location: string): boolean => {
+    if (event === "sign-out") {
+        return isEmptySingleLogout(context);
+    }
+
+    return !redirectsTo(location, context.query?.["callbackURL"]) && ERROR_PARAMETER.test(location);
+};
+
+/**
  * An APIError-shaped return (thrown endpoints that dispatch captures into
  * `returned`) means the operation failed. Everything else is treated as success.
  *
  * A redirect is the exception: it ends a flow that worked as well as one that failed. A sign-in worked when it set a
- * session; any other event did unless the target names an error.
+ * session; any other event is settled by {@link redirectFailed}.
  */
 const resolveOutcome = (context: AuditHookContext, event: AuthAuditEvent): AuthAuditOutcome => {
     const returned = context.context?.returned;
     const location = redirectLocationOf(context);
 
     if (location !== undefined) {
-        const succeeded = event === "sign-in" ? Boolean(context.context?.newSession) : !ERROR_PARAMETER.test(location);
+        const succeeded = event === "sign-in" ? Boolean(context.context?.newSession) : !redirectFailed(context, event, location);
 
         return succeeded ? "success" : "failure";
     }
@@ -632,8 +683,9 @@ const refineSignInRedirect = (context: AuditHookContext, path: string, location:
     // A provider that POSTs its answer is sent back to the same callback as a GET, which records the outcome.
     const isRepostedAsGet = isCallback && context.method === "POST";
     // The SAML consumer signs in on POST. Its GET only forwards a browser that is already signed in, and reading that
-    // session can refresh it, which sets `newSession` as a sign-in would.
-    const isSamlForward = path.includes("/saml2/sp/acs/") && context.method === "GET" && !hasError;
+    // session can refresh it, which sets `newSession` as a sign-in would. The forward goes to the caller's `RelayState`,
+    // which can name an error, so the session the consumer read tells it from a GET it sent to the error page.
+    const isSamlForward = path.includes("/saml2/sp/acs/") && context.method === "GET" && Boolean(context.context?.session ?? context.context?.newSession);
 
     let refined: AuthAuditEvent | undefined;
 
@@ -972,6 +1024,83 @@ const resolveDetailIds = (context: AuditHookContext, event: AuthAuditEvent): Rec
     return Object.fromEntries(entries.flatMap(([key, value]) => (value === undefined ? [] : [[key, value] as const])));
 };
 
+/** The part of better-auth's context {@link oauthLinkOf} reads the account table through. */
+interface AccountLookup {
+    context: { internalAdapter: { findAccounts: (userId: string) => Promise<ReadonlyArray<{ providerId: string; updatedAt?: unknown }>> } };
+}
+
+/**
+ * When {@link authAuditBeforeHook} saw an OAuth callback start, keyed on the per-request auth context, rounded down to
+ * the second because an adapter may store an account's `updatedAt` in seconds.
+ */
+const CALLBACK_STARTED = new WeakMap<object, number>();
+
+const isOAuthCallback = (path: string | undefined): boolean => path?.toLowerCase().includes("/callback/") ?? false;
+
+/**
+ * What an OAuth callback did when the flow it completes was started by `/link-social`, or `undefined` for any other
+ * request. Only better-auth's parsed state for the flow tells a link from a sign-in: neither sets a session, and the
+ * target a link redirects to is the caller's `callbackURL`.
+ *
+ * Every failed link redirects with `error=` appended to the flow's error URL, so a redirect that names no error is a
+ * link that worked. The caller names both URLs, though, and a `callbackURL` that reads the same as a failure's target
+ * is settled by whether the user's account from that provider was written since the callback started, to the second.
+ * A write in that second from elsewhere, or a missing start time without {@link authAuditBeforeHook}, lets an account
+ * the user already had read as linked.
+ */
+const oauthLinkOf = async (context: AccountLookup & AuditHookContext): Promise<AuthAuditLinkOutcome | undefined> => {
+    if (!isOAuthCallback(context.path)) {
+        return undefined;
+    }
+
+    let state: Awaited<ReturnType<typeof getOAuthState>>;
+
+    try {
+        state = await getOAuthState();
+    } catch {
+        // Outside a request better-auth has no state to read, as for an endpoint called directly.
+        return undefined;
+    }
+
+    const userId = stringOf(state?.link?.userId);
+    const providerId = stringOf(context.params?.["id"]);
+    const location = redirectLocationOf(context);
+
+    if (state === null || userId === undefined || providerId === undefined) {
+        return undefined;
+    }
+
+    if (location === undefined || !ERROR_PARAMETER.test(location)) {
+        return { linked: location !== undefined };
+    }
+
+    // The proxied completion (`/callback/:id/oauth-proxy`) sends a link that worked to its own query's `callbackURL`.
+    if (!redirectsTo(location, state.callbackURL) && !redirectsTo(location, context.query?.["callbackURL"])) {
+        return { linked: false };
+    }
+
+    const started = CALLBACK_STARTED.get(context.context);
+    // A failed read leaves the row to the redirect, which went to the caller's own target.
+    const accounts = await context.context.internalAdapter.findAccounts(userId).catch(() => undefined);
+    const writtenNow = (account: { providerId: string; updatedAt?: unknown }): boolean => {
+        const writtenAt = new Date(account.updatedAt as Date | number | string).getTime();
+
+        // A time that does not parse cannot rule the account out, so the provider match decides.
+        return account.providerId === providerId && (started === undefined || Number.isNaN(writtenAt) || writtenAt >= started);
+    };
+
+    return { linked: accounts?.some((account) => writtenNow(account)) ?? true };
+};
+
+/** The outcome a row records: a link by whether the account is attached, a refused consent as a failure. */
+const resolveEntryOutcome = (context: AuditHookContext, event: AuthAuditEvent, link: AuthAuditLinkOutcome | undefined): AuthAuditOutcome => {
+    if (event === "account-link" && link !== undefined) {
+        return link.linked ? "success" : "failure";
+    }
+
+    return event === "oauth-consent" && context.body?.["accept"] === false ? "failure" : resolveOutcome(context, event);
+};
+
 /**
  * Build the entry a given after-hook context should record, or `undefined` when
  * the path is not an audited security event. Exported for direct unit testing of
@@ -991,12 +1120,18 @@ const resolveDetailIds = (context: AuditHookContext, event: AuthAuditEvent): Rec
  */
 const buildAuditEntry = (
     context: AuditHookContext,
-    { now = Date.now(), trustProxyHeaders }: { now?: number; trustProxyHeaders?: boolean } = {},
+    { now = Date.now(), oauthLink, trustProxyHeaders }: { now?: number; oauthLink?: AuthAuditLinkOutcome; trustProxyHeaders?: boolean } = {},
 ): AppendAuthAuditEntry | undefined => {
     const rawGrantType = context.body?.["grant_type"];
     const grantType = typeof rawGrantType === "string" ? rawGrantType : undefined;
     const endpointEvent = context.path === undefined ? undefined : eventForPath(context.path, context.method, grantType);
-    const event = endpointEvent === undefined ? undefined : refineEvent(context, endpointEvent);
+    // A callback that completes a link sets no session, so only the flow's state tells it from a sign-in.
+    const isLink = oauthLink !== undefined && endpointEvent === "sign-in";
+    let event: AuthAuditEvent | undefined = isLink ? "account-link" : undefined;
+
+    if (!isLink && endpointEvent !== undefined) {
+        event = refineEvent(context, endpointEvent);
+    }
 
     if (event === undefined) {
         return undefined;
@@ -1009,7 +1144,7 @@ const buildAuditEntry = (
     return {
         ...resolveActor(context, event),
         event,
-        outcome: event === "oauth-consent" && context.body?.["accept"] === false ? "failure" : resolveOutcome(context, event),
+        outcome: resolveEntryOutcome(context, event, oauthLink),
         ts: now,
         ...(ip === undefined ? {} : { ip }),
         ...(targetEmail === undefined ? {} : { targetEmail }),
@@ -1071,7 +1206,7 @@ const authAuditHook = (config: AuthAuditHookConfig): ReturnType<typeof createAut
                 registerAuditRunConfig(instance, config);
             }
 
-            const entry = buildAuditEntry(context, { trustProxyHeaders: config.trustProxyHeaders });
+            const entry = buildAuditEntry(context, { oauthLink: await oauthLinkOf(context), trustProxyHeaders: config.trustProxyHeaders });
 
             if (entry !== undefined) {
                 const persisted = await appendAuthAuditEntry(config.executor, entry, {
@@ -1113,13 +1248,18 @@ const authAuditHook = (config: AuthAuditHookConfig): ReturnType<typeof createAut
  * Create the better-auth `hooks.before` middleware that reads what an audited endpoint
  * destroys: the owner of the session `/admin/revoke-user-session` deletes, so the
  * {@link authAuditHook} row can name the user as `detail.targetUserId`. Only the user id is
- * kept, never the session token. Install it as `hooks.before` next to `authAuditHook`, or let
- * {@link withAuthAudit} install both.
+ * kept, never the session token. It also notes when an OAuth callback starts, so a link's row can
+ * tell an account the callback wrote from one the user already had. Install it as `hooks.before`
+ * next to `authAuditHook`, or let {@link withAuthAudit} install both.
  */
 const authAuditBeforeHook = (): ReturnType<typeof createAuthMiddleware> => {
     const hook = createAuthMiddleware(async (context) => {
         try {
             const { sessionToken } = (context.body ?? {}) as { sessionToken?: unknown };
+
+            if (isOAuthCallback(context.path)) {
+                CALLBACK_STARTED.set(context.context, Math.floor(Date.now() / 1000) * 1000);
+            }
 
             if (eventForPath(context.path, context.method) === "admin-session-revoke" && typeof sessionToken === "string" && sessionToken !== "") {
                 const found = await context.context.internalAdapter.findSession(sessionToken);
@@ -1194,4 +1334,4 @@ const registerAuthAuditHook = (hook: object, config: AuthAuditHookConfig): void 
 };
 
 export { authAuditBeforeHook, authAuditHook, buildAuditEntry, eventForPath, registerAuthAuditHook, withAuthAudit };
-export type { AuthAuditHookConfig };
+export type { AuthAuditHookConfig, AuthAuditLinkOutcome };

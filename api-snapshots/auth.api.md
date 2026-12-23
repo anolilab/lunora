@@ -353,6 +353,14 @@ interface AuthAuditHookConfig extends AppendAuthAuditOptions {
 }
 ```
 
+### `AuthAuditLinkOutcome` (interface)
+
+```ts
+interface AuthAuditLinkOutcome {
+    linked: boolean;
+}
+```
+
 ### `AuthAuditOutcome` (type)
 
 ```ts
@@ -1231,8 +1239,9 @@ const authTables: (options: LunoraAuthOptions) => Record<string, TableDefinition
 ### `buildAuditEntry` (const)
 
 ```ts
-const buildAuditEntry: (context: AuditHookContext, { now, trustProxyHeaders }?: {
+const buildAuditEntry: (context: AuditHookContext, { now, oauthLink, trustProxyHeaders }?: {
     now?: number;
+    oauthLink?: AuthAuditLinkOutcome;
     trustProxyHeaders?: boolean;
 }) => AppendAuthAuditEntry | undefined;
 ```
