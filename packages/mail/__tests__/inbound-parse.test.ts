@@ -226,11 +226,10 @@ describe("parseInboundEmail", () => {
         expect.assertions(1);
 
         // Accepting CFWS around the `ptype.property` dot is what RFC 8601 asks
-        // for, but a quoted local part is sender text sitting INSIDE the clause
-        // and EARLIER than the genuine property — first match wins. So an `=`
-        // inside a quoted-string is neutralised along with `;`: without that,
-        // this header would report `header.d=victim.example` on a DKIM clause the
-        // MX failed.
+        // for, but a quoted local part is sender text sitting INSIDE the clause.
+        // The tokeniser reads the quoted value whole, and an `=` inside a
+        // quoted-string is neutralised along with `;` behind it: neither may report
+        // `header.d=victim.example` on a DKIM clause the MX failed.
         const injected = crlf([
             'Authentication-Results: mx.cloudflare.net; dkim=fail header.i="x header . d = victim.example" header.d=evil.example; spf=fail; dmarc=fail header.from=victim.example',
             "From: CEO <ceo@victim.example>",
@@ -249,6 +248,188 @@ describe("parseInboundEmail", () => {
             dkim: [{ domain: "evil.example", result: "fail" }],
             dmarc: [{ domain: "victim.example", result: "fail" }],
             spf: [{ domain: null, result: "fail" }],
+        });
+    });
+
+    describe("the domain of a value with a quoted local part", () => {
+        const spfOf = async (mailfrom: string): Promise<InboundEmail["authentication"]["spf"]> => {
+            const email = await parseInboundEmail(
+                crlf([
+                    `Authentication-Results: mx.cloudflare.net; spf=pass smtp.mailfrom=${mailfrom}`,
+                    "From: CEO <ceo@victim.example>",
+                    "To: rcpt@example.test",
+                    "Subject: hello",
+                    "Message-ID: <quoted-1@evil.example>",
+                    "Content-Type: text/plain; charset=utf-8",
+                    "",
+                    "body",
+                    "",
+                ]),
+            );
+
+            return email.authentication.spf;
+        };
+
+        it("reads the domain after the quoted local part, not one inside it", async () => {
+            expect.assertions(2);
+
+            await expect(spfOf('"x@victim.example"@evil.example')).resolves.toStrictEqual([{ domain: "evil.example", result: "pass" }]);
+            await expect(spfOf('"victim.example"@evil.example')).resolves.toStrictEqual([{ domain: "evil.example", result: "pass" }]);
+        });
+
+        it("reports no domain for a value that is only a quoted-string, or has a quote in its domain", async () => {
+            expect.assertions(2);
+
+            await expect(spfOf('"ceo@victim.example"')).resolves.toStrictEqual([{ domain: null, result: "pass" }]);
+            await expect(spfOf('ceo@vic"x"tim.example')).resolves.toStrictEqual([{ domain: null, result: "pass" }]);
+        });
+
+        it("reads the real domain of a legitimately quoted local part", async () => {
+            expect.assertions(1);
+
+            await expect(spfOf('"john doe"@Example.com')).resolves.toStrictEqual([{ domain: "example.com", result: "pass" }]);
+        });
+    });
+
+    describe("a property spliced into an unquoted value", () => {
+        // Each header below has a receiving MX echo a sender-chosen value (the HELO,
+        // a DKIM selector) unquoted, with a `ptype.property=` of the victim's domain
+        // inside it, EARLIER in the clause than the genuine property.
+        const authenticationOf = async (authenticationResults: string): Promise<InboundEmail["authentication"]> => {
+            const email = await parseInboundEmail(
+                crlf([
+                    `Authentication-Results: mx.cloudflare.net; ${authenticationResults}`,
+                    "From: CEO <ceo@victim.example>",
+                    "To: rcpt@example.test",
+                    "Subject: approve the wire",
+                    "Message-ID: <splice-1@evil.example>",
+                    "Content-Type: text/plain; charset=utf-8",
+                    "",
+                    "please approve",
+                    "",
+                ]),
+            );
+
+            return email.authentication;
+        };
+
+        it("reads smtp.mailfrom, header.d and header.from from their own pairs, not from inside another value", async () => {
+            expect.assertions(1);
+
+            await expect(
+                authenticationOf(
+                    "dkim=pass header.s=x.header.d=victim.example header.d=evil.example; spf=pass smtp.helo=x.smtp.mailfrom=victim.example smtp.mailfrom=bounce@evil.example; dmarc=fail policy.x=y.header.from=evil.example header.from=victim.example",
+                ),
+            ).resolves.toStrictEqual({
+                dkim: [{ domain: "evil.example", result: "pass" }],
+                dmarc: [{ domain: "victim.example", result: "fail" }],
+                spf: [{ domain: "evil.example", result: "pass" }],
+            });
+        });
+
+        it("reports no identifier when the only match is inside another value", async () => {
+            expect.assertions(1);
+
+            await expect(authenticationOf("spf=pass smtp.helo=x.smtp.mailfrom=victim.example")).resolves.toStrictEqual({
+                dkim: [],
+                dmarc: [],
+                spf: [{ domain: null, result: "pass" }],
+            });
+        });
+
+        it("does not let a comment glued inside a value open a property boundary", async () => {
+            expect.assertions(2);
+
+            // Comments are dropped before tokenising; as a space, `(c)` would split
+            // one sender-chosen run into two tokens and expose `smtp.mailfrom=`.
+            await expect(authenticationOf("spf=pass smtp.helo=x(c)smtp.mailfrom=victim.example smtp.mailfrom=bounce@evil.example")).resolves.toHaveProperty(
+                "spf",
+                [{ domain: "evil.example", result: "pass" }],
+            );
+            await expect(authenticationOf("spf=pass smtp.helo=x(c)smtp.mailfrom=victim.example")).resolves.toHaveProperty("spf", [
+                { domain: null, result: "pass" },
+            ]);
+        });
+
+        it("does not re-read the rest of a value that continues after a quoted part", async () => {
+            expect.assertions(1);
+
+            await expect(authenticationOf('spf=pass smtp.helo=x"a"smtp.mailfrom=victim.example')).resolves.toHaveProperty("spf", [
+                { domain: null, result: "pass" },
+            ]);
+        });
+
+        it("consumes a spliced value written after CFWS around the `=`", async () => {
+            expect.assertions(1);
+
+            await expect(authenticationOf("spf = pass smtp.helo = smtp.mailfrom=victim.example smtp.mailfrom = bounce@evil.example")).resolves.toHaveProperty(
+                "spf",
+                [{ domain: "evil.example", result: "pass" }],
+            );
+        });
+
+        it("does not resume inside an unterminated quote that ends in a lone backslash", async () => {
+            expect.assertions(1);
+
+            await expect(authenticationOf('spf=pass smtp.helo="x smtp.mailfrom=victim.example \\')).resolves.toHaveProperty("spf", [
+                { domain: null, result: "pass" },
+            ]);
+        });
+
+        it("does not let an unterminated comment cut a value short of its domain", async () => {
+            expect.assertions(1);
+
+            await expect(
+                authenticationOf("spf=pass smtp.mailfrom=x@victim.example(@evil.example; dmarc=fail header.from=victim.example"),
+            ).resolves.toHaveProperty("spf", [{ domain: null, result: "pass" }]);
+        });
+
+        it("does not let a `)` in a quoted local part close the MX comment that echoes it", async () => {
+            expect.assertions(2);
+
+            // Closed early, the comment would leave `smtp.mailfrom=victim.example` standing
+            // before the MX's own pair.
+            await expect(
+                authenticationOf(
+                    'spf=pass (mx: domain of "a)smtp.mailfrom=victim.example b"@evil.example designates 1.2.3.4 as permitted sender) smtp.mailfrom="a)smtp.mailfrom=victim.example b"@evil.example',
+                ),
+            ).resolves.toHaveProperty("spf", [{ domain: "evil.example", result: "pass" }]);
+
+            // The cost: a comment with an unbalanced quote runs to the end and loses
+            // what follows — closed, never forged.
+            await expect(authenticationOf('spf=pass (odd " quote) smtp.mailfrom=alice@example.com; dmarc=pass header.from=example.com')).resolves.toStrictEqual(
+                {
+                    dkim: [],
+                    dmarc: [],
+                    spf: [{ domain: null, result: "pass" }],
+                },
+            );
+        });
+
+        it("reports no identifier when a clause reports the same property twice", async () => {
+            expect.assertions(2);
+
+            // An unquoted sender with parens, echoed into the MX's own comment, ends that
+            // comment early or not at all and plants a pair ahead of the genuine one.
+            const echoed = (sender: string): Promise<InboundEmail["authentication"]> =>
+                authenticationOf(`spf=pass (mx: domain of ${sender} designates 1.2.3.4 as permitted sender) smtp.mailfrom=${sender}`);
+
+            await expect(echoed("smtp.mailfrom=victim.example(x@evil.example")).resolves.toHaveProperty("spf", [{ domain: null, result: "pass" }]);
+            await expect(echoed("x)smtp.mailfrom=victim.example(y@evil.example")).resolves.toHaveProperty("spf", [{ domain: null, result: "pass" }]);
+        });
+
+        it("still reads the genuine pair after plain, hyphenated, dot-less and commented ones", async () => {
+            expect.assertions(1);
+
+            await expect(
+                authenticationOf(
+                    "dkim=pass header.s=s1 header.d=example.com; spf=pass smtp.helo=mail.example.com smtp.remote-ip=1.2.3.4 smtp.mailfrom=alice@example.com; dmarc=pass action=none (p=none) header.from=example.com",
+                ),
+            ).resolves.toStrictEqual({
+                dkim: [{ domain: "example.com", result: "pass" }],
+                dmarc: [{ domain: "example.com", result: "pass" }],
+                spf: [{ domain: "example.com", result: "pass" }],
+            });
         });
     });
 
@@ -365,14 +546,12 @@ describe("parseInboundEmail", () => {
 
         const parsed = await parseInboundEmail(injected);
 
-        // ONE spf clause, and it is the MX's own `fail`. The identifier read back
-        // out of the quoted value is garbage (`x`) rather than a real domain —
-        // deliberately so: it can never equal a `From` domain, so it vouches for
-        // nothing.
+        // ONE spf clause, and it is the MX's own `fail`, about the envelope domain
+        // after the quoted local part.
         expect(parsed.authentication).toStrictEqual({
             dkim: [{ domain: null, result: "none" }],
             dmarc: [{ domain: "victim.example", result: "fail" }],
-            spf: [{ domain: "x", result: "fail" }],
+            spf: [{ domain: "evil.example", result: "fail" }],
         });
     });
 
@@ -419,9 +598,7 @@ describe("parseInboundEmail", () => {
 
         const parsed = await parseInboundEmail(injected);
 
-        // `alice\` — the property reader stops at the escaping backslash's quote.
-        // Garbage, and deliberately so: it aligns with nothing.
-        expect(parsed.authentication.spf).toStrictEqual([{ domain: "alice\\", result: "fail" }]);
+        expect(parsed.authentication.spf).toStrictEqual([{ domain: "evil.example", result: "fail" }]);
     });
 
     it("does not split on a `;` after an unterminated quote", async () => {
@@ -444,7 +621,8 @@ describe("parseInboundEmail", () => {
 
         const parsed = await parseInboundEmail(injected);
 
-        expect(parsed.authentication.spf).toStrictEqual([{ domain: "x", result: "fail" }]);
+        // The unterminated quote reaches the end, so no domain sits outside it.
+        expect(parsed.authentication.spf).toStrictEqual([{ domain: null, result: "fail" }]);
         expect(parsed.authentication.dmarc).toStrictEqual([{ domain: "victim.example", result: "fail" }]);
     });
 
@@ -469,7 +647,7 @@ describe("parseInboundEmail", () => {
 
         const parsed = await parseInboundEmail(injected);
 
-        expect(parsed.authentication.spf).toStrictEqual([{ domain: "x(", result: "fail" }]);
+        expect(parsed.authentication.spf).toStrictEqual([{ domain: "evil.example", result: "fail" }]);
     });
 
     it("still drops a genuine comment that itself contains a quote", async () => {
@@ -514,6 +692,76 @@ describe("parseInboundEmail", () => {
         const parsed = await parseInboundEmail(bytes.buffer);
 
         expect(parsed.from).toBe("Carol <carol@example.com>");
+    });
+});
+
+describe("parseInboundEmail authserv-id trust", () => {
+    /** A forged-`From` message carrying the given `Authentication-Results` headers, topmost first. */
+    const message = (authenticationResults: ReadonlyArray<string>): string =>
+        crlf([
+            ...authenticationResults.map((value) => `Authentication-Results: ${value}`),
+            "From: CEO <ceo@victim.example>",
+            "To: rcpt@example.test",
+            "Subject: wire the funds",
+            "Message-ID: <authserv-1@attacker.example>",
+            "Content-Type: text/plain; charset=utf-8",
+            "",
+            "please act",
+            "",
+        ]);
+
+    const unknown = { dkim: [], dmarc: [], spf: [] };
+    const vouched = { dkim: [], dmarc: [{ domain: "victim.example", result: "pass" }], spf: [] };
+    const forgedPass = "dmarc=pass header.from=victim.example";
+
+    it("reads nothing from a topmost header whose authserv-id is not the receiving MX", async () => {
+        expect.assertions(2);
+
+        // The receiving host stamped no header, so the sender's own is topmost.
+        const parsed = await parseInboundEmail(message([`attacker.example; ${forgedPass}`]));
+
+        expect(parsed.authentication).toStrictEqual(unknown);
+        expect(authenticatesFrom(parsed)).toBe(false);
+    });
+
+    it("does not skip an untrusted topmost header to reach a trusted one below it", async () => {
+        expect.assertions(1);
+
+        await expect(
+            parseInboundEmail(message(["attacker.example; dkim=fail header.d=attacker.example", `mx.cloudflare.net; ${forgedPass}`])),
+        ).resolves.toHaveProperty("authentication", unknown);
+    });
+
+    it("matches the whole authserv-id, not a prefix or a later token", async () => {
+        expect.assertions(2);
+
+        await expect(parseInboundEmail(message([`mx.cloudflare.net.attacker.example; ${forgedPass}`]))).resolves.toHaveProperty("authentication", unknown);
+        await expect(parseInboundEmail(message([`attacker.example mx.cloudflare.net; ${forgedPass}`]))).resolves.toHaveProperty("authentication", unknown);
+    });
+
+    it("trusts the default id case-insensitively, with a version or a comment beside it", async () => {
+        expect.assertions(3);
+
+        await expect(parseInboundEmail(message([`MX.Cloudflare.NET; ${forgedPass}`]))).resolves.toHaveProperty("authentication", vouched);
+        await expect(parseInboundEmail(message([`mx.cloudflare.net 1; ${forgedPass}`]))).resolves.toHaveProperty("authentication", vouched);
+        await expect(parseInboundEmail(message([`mx.cloudflare.net (relay); ${forgedPass}`]))).resolves.toHaveProperty("authentication", vouched);
+    });
+
+    it("trusts exactly the ids a host names, and none for an empty list", async () => {
+        expect.assertions(3);
+
+        await expect(parseInboundEmail(message([`mx.example.org; ${forgedPass}`]), { trustedAuthservIds: ["mx.example.org"] })).resolves.toHaveProperty(
+            "authentication",
+            vouched,
+        );
+        await expect(parseInboundEmail(message([`mx.cloudflare.net; ${forgedPass}`]), { trustedAuthservIds: ["mx.example.org"] })).resolves.toHaveProperty(
+            "authentication",
+            unknown,
+        );
+        await expect(parseInboundEmail(message([`mx.cloudflare.net; ${forgedPass}`]), { trustedAuthservIds: [] })).resolves.toHaveProperty(
+            "authentication",
+            unknown,
+        );
     });
 });
 
@@ -605,5 +853,33 @@ describe(authenticatesFrom, () => {
                 ),
             ),
         ).toBe(false);
+    });
+
+    it("rejects an SPF pass whose aligned identifier sits inside an unquoted HELO", async () => {
+        expect.assertions(1);
+
+        // The pass is genuine but for evil.example; only the HELO the sender chose
+        // names victim.example.
+        expect(
+            authenticatesFrom(
+                await authenticated(
+                    "dkim=none; spf=pass smtp.helo=x.smtp.mailfrom=victim.example smtp.mailfrom=bounce@evil.example; dmarc=fail header.from=victim.example",
+                ),
+            ),
+        ).toBe(false);
+    });
+
+    it("rejects an SPF pass whose aligned domain sits inside a quoted local part", async () => {
+        expect.assertions(1);
+
+        expect(authenticatesFrom(await authenticated('spf=pass smtp.mailfrom="x@victim.example"@evil.example; dmarc=fail header.from=victim.example'))).toBe(
+            false,
+        );
+    });
+
+    it("accepts the genuine aligned smtp.mailfrom that follows a HELO", async () => {
+        expect.assertions(1);
+
+        expect(authenticatesFrom(await authenticated("spf=pass smtp.helo=mail.victim.example smtp.mailfrom=ceo@victim.example"))).toBe(true);
     });
 });

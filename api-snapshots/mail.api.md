@@ -624,6 +624,14 @@ interface InboundEmailHandlerOptions<TEnv = Record<string, unknown>> {
 type InboundVerify<TEnv = Record<string, unknown>> = (email: InboundEmail, context: InboundDispatchContext<TEnv>) => Promise<boolean | void> | boolean | void;
 ```
 
+### `ParseInboundEmailOptions` (interface)
+
+```ts
+interface ParseInboundEmailOptions {
+    trustedAuthservIds?: ReadonlyArray<string>;
+}
+```
+
 ### `RawInboundEmail` (type)
 
 ```ts
@@ -687,7 +695,7 @@ const dispatchToLunoraFunction: <TEnv extends Record<string, unknown> = Record<s
 ### `parseInboundEmail` (const)
 
 ```ts
-const parseInboundEmail: (raw: RawInboundEmail) => Promise<InboundEmail>;
+const parseInboundEmail: (raw: RawInboundEmail, options?: ParseInboundEmailOptions) => Promise<InboundEmail>;
 ```
 
 ## `@lunora/mail/testing`

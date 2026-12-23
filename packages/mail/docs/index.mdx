@@ -398,6 +398,14 @@ throwing, so it bounces without being queued for a retry that can never succeed.
     message forging someone else's `From`.
 </Callout>
 
+The verdicts come from the **topmost** `Authentication-Results` header only, and only when its `authserv-id` is one you trust:
+`parseInboundEmail(raw, { trustedAuthservIds })`, default `["mx.cloudflare.net"]` — the id Cloudflare Email Routing stamps on the header it prepends. A
+topmost header with any other id, or with no id at all (as Exchange Online writes it), reads as "unknown" (every list empty), so `authenticatesFrom` refuses
+it; a lower one is never consulted. If mail reaches
+the worker through another MX, name that MX's id with `parse: (raw) => parseInboundEmail(raw, { trustedAuthservIds: ["mx.example.org"] })`. The id check
+stops a header the sender wrote under their own id. It cannot stop one the sender wrote under _your_ id, so it holds only when the receiving host always
+stamps its own header, as Email Routing does.
+
 The receiving function is an ordinary internal mutation/action (the default
 `resolveArgs` passes the whole `InboundEmail`, so declare the fields you use):
 
@@ -477,10 +485,10 @@ rules; that lifecycle stays in Cloudflare.
 | Type-only                                                              | `EmailTemplate`, `EmailMessages`, `EmailContent`, `EmailTemplateHelpers`, `PreparedEmail`, `RenderedEmail`, `Translate`, `TemplateSendOptions`, `AuthEmails`, `AuthEmailLocalization`, `LinkEmailVariables`, `OtpEmailVariables`, `InvitationEmailVariables`, `Mailer`, `MailTransport`, `SendOptions`, `SendPayload`, `QueueLike`, `LunoraMailOptions`, `QueuedSend`, `SentMailStore`, `ConsumeQueuedSendOptions`, `CapturedMail`, `MailboxSink`, `CloudflareSend`, `CloudflareTransportOptions`, `FromEnvOptions`, `MailEnv` |
 
 `@lunora/mail/inbound`: `createInboundEmailHandler(options)`,
-`dispatchToLunoraFunction(options)`, `parseInboundEmail(raw)`,
+`dispatchToLunoraFunction(options)`, `parseInboundEmail(raw, { trustedAuthservIds? })`,
 `authenticatesFrom(email)` (the canonical `verify` gate — true only for a
 DMARC/SPF/DKIM pass aligned with the `From` domain), and the inbound types
-(`InboundEmail`, `InboundAttachment`, `InboundAuthentication`,
+(`InboundEmail`, `InboundAttachment`, `InboundAuthentication`, `ParseInboundEmailOptions`,
 `InboundEmailHandlerOptions`, `InboundDispatch`, `InboundVerify`,
 `ForwardableEmailMessageLike`, `ShardNamespaceLike`, …).
 

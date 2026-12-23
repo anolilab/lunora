@@ -1,6 +1,7 @@
 import type { InboundEmail } from "@lunora/mail/inbound";
 import { describe, expect, it, vi } from "vitest";
 
+import type { DispatchAgentEmailOptions } from "../src/inbound";
 import { dispatchAgentEmail } from "../src/inbound";
 import type { AgentEmailMapper, AgentEmailShardInput } from "../src/types";
 
@@ -126,18 +127,36 @@ describe(dispatchAgentEmail, () => {
     });
 
     /** Run the handler over `raw` with a claiming mapper; report whether a run started and whether the message bounced. */
-    const gate = async (raw: string): Promise<{ bounced: boolean; ran: boolean }> => {
+    const gate = async (raw: string, options?: DispatchAgentEmailOptions): Promise<{ bounced: boolean; ran: boolean }> => {
         const support = fakeBinding();
         const onEmail: AgentEmailMapper = () => {
             return { input: "x", threadKey: "t" };
         };
-        const handler = dispatchAgentEmail([{ agent: { onEmail }, className: "SupportAgentWorkflow" }]);
+        const handler = dispatchAgentEmail([{ agent: { onEmail }, className: "SupportAgentWorkflow" }], options);
         const { message, rejects } = fakeMessage(raw);
 
         await handler(message, { SupportAgentWorkflow: support.binding }, {});
 
         return { bounced: rejects.length === 1, ran: support.calls.length === 1 };
     };
+
+    /** An aligned DMARC pass for the default From, stamped under the given authserv-id. */
+    const stampedBy = (authservId: string): string =>
+        rawEmail("dmarc=pass header.from=example.com").replace("Authentication-Results: mx.cloudflare.net;", `Authentication-Results: ${authservId};`);
+
+    it("refuses a message whose topmost Authentication-Results comes from another authserv-id", async () => {
+        expect.assertions(1);
+
+        // The receiving host stamped no header, so the topmost one is the sender's own.
+        await expect(gate(stampedBy("attacker.example"))).resolves.toStrictEqual({ bounced: true, ran: false });
+    });
+
+    it("believes only the authserv-ids named in trustedAuthservIds", async () => {
+        expect.assertions(2);
+
+        await expect(gate(stampedBy("mx.example.org"), { trustedAuthservIds: ["mx.example.org"] })).resolves.toStrictEqual({ bounced: false, ran: true });
+        await expect(gate(stampedBy("mx.cloudflare.net"), { trustedAuthservIds: ["mx.example.org"] })).resolves.toStrictEqual({ bounced: true, ran: false });
+    });
 
     it("refuses SPF+DKIM passes that vouch for a domain other than the forged From", async () => {
         expect.assertions(1);

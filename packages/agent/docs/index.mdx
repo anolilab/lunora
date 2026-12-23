@@ -1111,7 +1111,11 @@ DKIM clause both passes and names a `domain` equal to the `From` domain
 (`email.authentication.dkim` / `.spf` / `.dmarc` are lists, because one header
 legitimately reports a method more than once) — alignment is strict
 (`mail.example.com` does not vouch for `example.com`), and a pass with no
-reported domain is rejected. Layer any
+reported domain is rejected. The verdicts come only from the topmost
+`Authentication-Results` header, and only when its `authserv-id` is trusted
+(default `mx.cloudflare.net`, the id Email Routing stamps); a header under any
+other id reads as unauthenticated, so a sender cannot vouch for itself under its
+own id. Layer any
 stricter policy on `email.authentication` inside the mapper, and treat every
 mapped field as attacker-controlled input. A message no agent claims is
 dropped silently; a throw while parsing or dispatching bounces the message with a
@@ -1122,6 +1126,11 @@ raw message, its decoded parts and every attachment in memory at once (the
 `maxRawBytes` guard of `@lunora/mail/inbound`). The auto-wired handler uses that
 default. To accept larger mail, register the handler yourself with
 `dispatchAgentEmail(targets, { maxRawBytes })` from `@lunora/agent/inbound`.
+
+**Receiving host.** When mail reaches the worker through an MX other than
+Cloudflare Email Routing, register the handler yourself with
+`dispatchAgentEmail(targets, { trustedAuthservIds: ["mx.example.org"] })`, naming
+the `authserv-id` that MX stamps. Without it every such message bounces.
 
 **Shard.** A run started from email uses the default shard. To run a tenant's tools,
 add `resolveEmailShard`. It is called after the sender check and after `onEmail` claimed
@@ -1726,13 +1735,14 @@ with `needsApproval` when the agent can reach internal endpoints.
 
 ### Inbound triggers
 
-#### `dispatchAgentEmail(targets)`
+#### `dispatchAgentEmail(targets, options?)`
 
-**Type:** `(targets: ReadonlyArray<AgentEmailTarget>) => InboundAgentEmailHandler`
+**Type:** `(targets: ReadonlyArray<AgentEmailTarget>, options?: DispatchAgentEmailOptions) => InboundAgentEmailHandler`
 
 Imported from `@lunora/agent/inbound`. Builds the worker `email()` handler. Each
 target is `{ agent, className }`. The handler starts a run for the first agent
-whose `onEmail` mapper claims the message. See [details](#inbound-email).
+whose `onEmail` mapper claims the message. `options` takes `maxRawBytes` and
+`trustedAuthservIds`. See [details](#inbound-email).
 
 #### `dispatchAgentChannel(targets)`
 

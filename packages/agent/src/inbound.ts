@@ -65,6 +65,15 @@ interface DispatchAgentEmailOptions {
      * parts and every attachment in the isolate's memory at once.
      */
     maxRawBytes?: number;
+
+    /**
+     * The `authserv-id`s whose `Authentication-Results` verdicts the sender gate
+     * believes (see `@lunora/mail/inbound`'s `parseInboundEmail`). Default
+     * `["mx.cloudflare.net"]`, the id Cloudflare Email Routing stamps; name your
+     * own MX when mail reaches the worker any other way. A message whose topmost
+     * header carries any other id reads as unauthenticated and bounces.
+     */
+    trustedAuthservIds?: ReadonlyArray<string>;
 }
 
 /**
@@ -177,7 +186,7 @@ const dispatchAgentEmail = (targets: ReadonlyArray<AgentEmailTarget>, options: D
             }
         },
         maxRawBytes: options.maxRawBytes,
-        parse: parseInboundEmail,
+        parse: async (raw) => parseInboundEmail(raw, { trustedAuthservIds: options.trustedAuthservIds }),
         // SECURITY: fails closed BEFORE any mapper sees the message, because a
         // claimed message starts a durable run whose tools execute RLS-bypassed.
         // Cloudflare Email Routing authenticates the recipient domain, never the
@@ -190,6 +199,12 @@ const dispatchAgentEmail = (targets: ReadonlyArray<AgentEmailTarget>, options: D
         // passing clause whatever domain it vouched for; there is now one to get
         // wrong. See its docblock for why alignment and "every clause" are both
         // load-bearing.
+        //
+        // The verdicts it reads come only from a topmost `Authentication-Results`
+        // header whose authserv-id is trusted (`parse` above), so a header the
+        // sender wrote under its own id vouches for nothing. One written under the
+        // trusted id is stopped only by the receiving host stamping its own header
+        // on top, as Cloudflare Email Routing does.
         //
         // The header above tells mappers not to trust `email.from`. That is
         // advice each mapper has to remember; this is the guard every agent
