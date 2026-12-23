@@ -57,7 +57,7 @@ referrer: ({ identity }) => (typeof identity?.["activeOrganizationId"] === "stri
 
 - Write to your tables through `ctx.runMutation(internal.…)`. On a `.rls("required")` schema `ctx.db` here is limited to this item's tables, and your own mutation carries your own policies.
 - Send e-mail or call a provider through `ctx.scheduler.runAfter(0, internal.…)`. The job is sent after the commit and dropped on a rollback. A scheduled job can itself be retried, so give it `attributionId` as its idempotency key.
-- If it throws, the referral stays pending and the sign-up and steps stay recorded. `markStep` passes the error on, so a webhook that is redelivered tries again. `attribute` logs `referral.complete_failed`, because no sign-up is sent twice. Retry with `internal.referral.complete`.
+- If it throws, the referral stays pending and the sign-up and steps stay recorded. `markStep` passes the error on, so a webhook that is redelivered tries again. `attribute` logs `referral.complete_failed`, because no sign-up is sent twice. The log line carries the `referredId`, and the call returns `{ attributed: true, completed: false }`: retry with `internal.referral.complete({ referredId })`. With no steps configured nothing else retries it.
 
 ## Wire it up
 
@@ -101,6 +101,7 @@ databaseHooks: {
                         code,
                         referredId: user.id,
                         // An OAuth provider may have verified the address already.
+                        // Leave `steps` out if your config does not list "email_verified".
                         steps: user.emailVerified ? ["email_verified"] : [],
                     });
                 } catch (error) {
@@ -146,7 +147,7 @@ emailVerification: {
 },
 ```
 
-`attribute` and `markStep` are actions. From a mutation of your own on the root shard, call the two halves instead; they join its transaction: `internal.referral.recordStep` (or `recordAttribution`), then `internal.referral.complete`.
+`attribute` and `markStep` are actions. From a mutation of your own on the root shard, call the two halves instead; they join its transaction: `internal.referral.recordStep` (or `recordAttribution`), then `internal.referral.complete`. One transaction means that an `onCompleted` that throws rolls your mutation back too.
 
 A step has to arrive after the attribution. A step name that `steps` does not list is logged as `referral.unknown_step` and ignored.
 
@@ -167,7 +168,7 @@ A step has to arrive after the attribution. A step name that `steps` does not li
 | `internal.referral.setAside`, `bringBack` | mutation     | Exclude a referral from counting, and restore it                  |
 | `internal.referral.erase`                 | mutation     | Forget a deleted user or organisation                             |
 
-A referral is `pending`, `completed` or `set_aside`. Setting a completed one aside does not undo your reward, and bringing it back does not repeat it.
+A referral is `pending`, `completed` or `set_aside`. Setting a completed one aside does not undo your reward, and bringing it back does not repeat it. Bringing one back whose steps were finished meanwhile completes it in the same transaction, so if `onCompleted` throws, it stays set aside.
 
 If you shorten `steps`, a pending referral that now qualifies completes on its next step or on `internal.referral.complete`. Completed ones stay completed.
 

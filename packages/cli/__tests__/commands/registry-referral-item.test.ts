@@ -175,11 +175,12 @@ describe("registry/referral", () => {
         });
 
         it("says whether a code is usable, and blocks and unblocks it", async () => {
-            expect.assertions(6);
+            expect.assertions(7);
 
             const code = await createCode(as("ada"));
 
             await expect(checkCode(code)).resolves.toStrictEqual({ valid: true });
+            await expect(checkCode(` ${code.toUpperCase()} `)).resolves.toStrictEqual({ valid: true });
             await expect(checkCode("not-a-code")).resolves.toStrictEqual({ valid: false });
 
             await trusted("setCodeBlocked", { blocked: true, referrerId: "ada" });

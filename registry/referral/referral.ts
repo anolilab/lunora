@@ -161,8 +161,10 @@ const codeOf = async (ctx: MutationCtx | QueryCtx, referrerId: string): Promise<
         .withIndex("byReferrer", (q) => q.eq("referrerId", referrerId))
         .first()) as unknown as Code | null;
 
-/** The row of a code that records referrals: known and not blocked. */
-const usableCode = async (ctx: MutationCtx | QueryCtx, code: string): Promise<Code | null> => {
+/** The row of a code that records referrals: known and not blocked. Typed codes match whatever their case. */
+const usableCode = async (ctx: MutationCtx | QueryCtx, given: string): Promise<Code | null> => {
+    const code = given.trim().toLowerCase();
+
     if (!CODE_PATTERN.test(code)) {
         return null;
     }
@@ -247,7 +249,8 @@ const completeIfDone = async (ctx: MutationCtx, row: Attribution): Promise<boole
 
 /*
  * The two mutations the actions below compose, as the references `internal.referral.*` holds.
- * Spelled out because this file is one of the modules `_generated/internal` is typed from.
+ * Spelled out because this file is one of the modules `_generated/internal` is typed from. The
+ * `referral` in them is this file's place, `lunora/referral/index.ts`: change it if you move the file.
  */
 interface MutationReference<TArgs, TResult> {
     readonly __lunoraPhantom?: { args: TArgs; kind: "mutation"; returns: TResult };
@@ -392,7 +395,7 @@ export const attribute = internalAction
 
             return { attributed, completed };
         } catch (error) {
-            ctx.log.error("referral.complete_failed", { message: error instanceof Error ? error.message : String(error) });
+            ctx.log.error("referral.complete_failed", { message: error instanceof Error ? error.message : String(error), referredId: args.referredId });
 
             return { attributed, completed: false };
         }
@@ -419,7 +422,7 @@ export const recordAttribution = internalMutation
     .mutation(async ({ args: { code, referredId, selfIds = [], steps = [] }, ctx }): Promise<{ attributed: boolean }> => {
         requireRoot(ctx);
 
-        const referrer = await usableCode(ctx, code.trim().toLowerCase());
+        const referrer = await usableCode(ctx, code);
 
         if (!referrer || [referredId, ...selfIds].includes(referrer.referrerId) || (await attributionOf(ctx, referredId))) {
             return { attributed: false };
@@ -510,7 +513,8 @@ export const setAside = internalMutation
 
 /**
  * Bring back a referral that was set aside. One completed before is completed again, without
- * a second reward; one whose steps were finished meanwhile completes now.
+ * a second reward; one whose steps were finished meanwhile completes now, in this transaction, so
+ * an `onCompleted` that throws leaves it set aside.
  */
 export const bringBack = internalMutation
     .input({ referredId: subjectId })
