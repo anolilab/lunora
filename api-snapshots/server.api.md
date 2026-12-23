@@ -6168,8 +6168,9 @@ interface InProcessRuntime {
 ```ts
 interface InProcessRuntimeOptions {
     enforceRls?: boolean;
+    globalDb?: (identity: ResolvedIdentity) => GlobalDatabaseRouter;
     headroomScope?: HeadroomScope;
-    scheduler?: unknown;
+    scheduler?: SchedulerLike;
     sql: SqlExec;
 }
 ```

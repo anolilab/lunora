@@ -46,6 +46,54 @@ describe(createInProcessRuntime, () => {
         expect(rows[0]).toMatchObject({ body: "kept" });
     });
 
+    it("sends a .global() table to the writer globalDb builds for the identity, and its scheduler to a trigger", async () => {
+        expect.assertions(3);
+
+        const globals = defineSchema({
+            notes: defineTable({ body: v.string() }).triggers((t) => {
+                return {
+                    announce: t.afterInsert(async ({ scheduler }) => {
+                        await scheduler.runAfter(0, "notes:announce", {});
+                    }),
+                };
+            }),
+            plans: defineTable({ name: v.string() }).global(),
+        });
+        const inserted: unknown[] = [];
+        const scheduled: unknown[] = [];
+        const runtime = createInProcessRuntime(globals, {
+            globalDb: ({ userId }) => {
+                return {
+                    writerFor: (table) =>
+                        ({
+                            insert: async (_: string, document: unknown) => {
+                                inserted.push([userId, table, document]);
+
+                                return "plan-1";
+                            },
+                        }) as never,
+                };
+            },
+            scheduler: {
+                runAfter: async (_, target) => {
+                    scheduled.push(target);
+
+                    return "job-1";
+                },
+                runAt: async () => "job-2",
+            },
+            sql: nodeSqlExec(),
+        });
+        const { database } = runtime.createWriters(resolveInProcessIdentity({ userId: "ada" }));
+
+        await expect(database.insert("plans", { name: "pro" })).resolves.toBe("plan-1");
+
+        await database.insert("notes", { body: "hi" });
+
+        expect(inserted).toStrictEqual([["ada", "plans", { name: "pro" }]]);
+        expect(scheduled).toStrictEqual(["notes:announce"]);
+    });
+
     it("forwards only a non-empty subject, and its claims without it", () => {
         expect.assertions(3);
 

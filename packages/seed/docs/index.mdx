@@ -87,7 +87,7 @@ An override function receives an `OverrideContext`: `{ field, index, row, store,
 
 ## `seed` — populate a test harness
 
-`@lunora/seed/testing` runs `seedPlan` and inserts every row into a [`lunoraTest`](/docs/packages/testing) harness in FK order, preserving the planned `_id`s. It returns the inserted ids keyed by table, for assertions.
+`@lunora/seed/testing` runs `seedPlan` and inserts every row into a [`lunoraTest`](/docs/packages/testing) harness in FK order, preserving the planned `_id`s. It returns the inserted ids keyed by table, for assertions. The rows land on the shard the harness runs on; to seed another one, pass `harness.forShard(key)`.
 
 ```ts
 import { seed } from "@lunora/seed/testing";

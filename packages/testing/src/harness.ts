@@ -7,7 +7,6 @@ import type {
     ArgsValidator,
     AuthState,
     EventDefinition,
-    EventEmitter,
     InferArgsInput,
     MutationCtx,
     QueryCtx,
@@ -19,8 +18,7 @@ import type {
     ServiceCaller,
     TableDefinition,
 } from "@lunora/server";
-import { createEvents, withDeferredSchedules } from "@lunora/server";
-import { createInProcessRuntime, registeredFunctionKind, resolveInProcessIdentity, runRegisteredFunction } from "@lunora/server/in-process";
+import { registeredFunctionKind, resolveInProcessIdentity, runRegisteredFunction } from "@lunora/server/in-process";
 import type { TransactionHeadroomTracker } from "@lunora/shard-engine";
 import { decodeWire, encodeWire } from "@lunora/wire";
 
@@ -30,10 +28,10 @@ import type { FakeNotifyControls, NotifySurfaces } from "./fake-notify";
 import { createFakeNotify } from "./fake-notify";
 import type { FakeQueueControls, QueueSurface } from "./fake-queues";
 import { createFakeQueues } from "./fake-queues";
-import { createFakeScheduler } from "./fake-scheduler";
+import { createFakeScheduler, DEFAULT_SHARD_KEY } from "./fake-scheduler";
 import type { FakeTopicControls, TopicSurface } from "./fake-topics";
 import { createFakeTopics } from "./fake-topics";
-import { createSqlExec } from "./node-sqlite";
+import { createShards } from "./shards";
 
 /** The schema value produced by `@lunora/server`'s `defineSchema`. */
 type TestSchema = Schema<Record<string, TableDefinition>>;
@@ -257,9 +255,10 @@ interface LunoraTestOptions {
     services?: Record<string, object>;
 
     /**
-     * The shard every context reports as `ctx.shardKey`. The harness runs one
-     * in-process database, so this only sets what a handler that checks its
-     * shard sees; it does not partition rows.
+     * The shard the returned harness runs on, reported as `ctx.shardKey`. Every
+     * shard has its own rows; `t.forShard(key)` views another one. This does not
+     * change the default shard: a job scheduled with `shardKey: null` still runs
+     * on `"__root__"`.
      * @default "__root__"
      * @example
      * ```ts
@@ -291,9 +290,11 @@ interface LunoraTestOptions {
 /**
  * The in-memory test harness returned by {@link lunoraTest}. Mirrors the first
  * five methods of Convex's `convexTest`: `query` / `mutation` / `action` / `run`
- * / `withIdentity`. All five share one in-memory `node:sqlite` backend, so a
- * write from one method is visible to a read from another (including across a
- * `withIdentity` scope).
+ * / `withIdentity`. A harness is a view of one shard: all five use that shard's
+ * in-memory `node:sqlite` database, so a write from one method is visible to a
+ * read from another, and to every view of the same shard. `forShard` views
+ * another shard. The `.global()` tables, the scheduler, the recorders and the
+ * subscriptions' change signal are shared by every view.
  */
 interface TestHarness {
     /** Run a registered `action` (or an inline `async (context) => …`) against the harness. */
@@ -301,8 +302,21 @@ interface TestHarness {
         <A extends ArgsValidator, R>(reference: RegisteredAction<A, R>, args: InferArgsInput<A>): Promise<R>;
         <R>(inline: InlineActionFunction<R>): Promise<R>;
     };
-    /** Close the underlying in-memory SQLite database, releasing the native handle. Idempotent; safe to call on any `withIdentity` view. */
+    /** Close every in-memory SQLite database of the harness, releasing the native handles. Idempotent; safe to call on any view. */
     close: () => void;
+
+    /**
+     * Return a harness view that runs on the given shard, as a call that names this `shardKey` does. Each shard holds its own
+     * rows for every table but the `.global()` ones, which all shards share. The scheduler and the recorders are shared too,
+     * and the identity and caller of this view are kept.
+     * @example
+     * ```ts
+     * await t.forShard("org_1").mutation(createOrder, { total: 5 });
+     *
+     * expect(await t.forShard("org_2").query(listOrders, {})).toHaveLength(0);
+     * ```
+     */
+    forShard: (shardKey: string) => TestHarness;
     /** Run a registered `mutation` (or an inline `async (context) => …`) against the harness. */
     mutation: {
         <A extends ArgsValidator, R>(reference: RegisteredMutation<A, R>, args: InferArgsInput<A>): Promise<R>;
@@ -312,7 +326,7 @@ interface TestHarness {
     /**
      * What handlers delivered through `ctx.notify` / `ctx.push` (enabled by
      * `options.notify`): `sent(channel?)` in send order, `clear()` to reset.
-     * Both throw when the option was not passed. Shared with any `withIdentity` view.
+     * Both throw when the option was not passed. Shared with every view.
      */
     notify: FakeNotifyControls;
     /** Run a registered `query` (or an inline `async (context) => …`) against the harness. */
@@ -325,8 +339,8 @@ interface TestHarness {
      * What handlers enqueued through `ctx.queues` (declared by `options.queues`):
      * `sent(name?)` in send order, `clear()` to reset. Sends are not
      * transactional in production, so one made by a mutation that then threw is
-     * recorded too. Both throw when the option was not passed. Shared with any
-     * `withIdentity` view.
+     * recorded too. Both throw when the option was not passed. Shared with every
+     * view.
      */
     queues: FakeQueueControls;
 
@@ -351,8 +365,9 @@ interface TestHarness {
      * whose `scheduledFor` is now at or below virtual now.
      * - `runPending()` — execute all currently pending jobs regardless of their scheduled time.
      *
-     * Scheduled jobs run through the same `runInternal` dispatch as
-     * `ctx.runMutation`, so they share the harness SQLite database.
+     * One scheduler serves every shard. A job runs on the shard its `shardKey`
+     * names, else on the shard that scheduled it; `shardKey: null` is the default
+     * shard.
      */
     scheduler: import("./fake-scheduler").FakeSchedulerControls;
 
@@ -362,7 +377,7 @@ interface TestHarness {
      * (the current query result). Subsequent values are emitted after each
      * `mutation` / `run` call on this harness completes.
      *
-     * Subscriptions are table-agnostic — any mutation triggers a re-evaluation.
+     * Subscriptions are table-agnostic — any mutation, on any shard, triggers a re-evaluation.
      * This matches the harness's single-writer model and keeps the implementation
      * free of DO machinery.
      * @example
@@ -388,7 +403,7 @@ interface TestHarness {
      * What handlers published through `ctx.topics` (declared by `options.topics`):
      * `published(name?)` in publish order, `clear()` to reset. Like queue sends,
      * publishes are not transactional. Both throw when the option was not passed.
-     * Shared with any `withIdentity` view.
+     * Shared with every view.
      */
     topics: FakeTopicControls;
 
@@ -401,19 +416,18 @@ interface TestHarness {
      * expect(t.wideEvent().attributes["cart.items"]).toBe(3);
      * ```
      *
-     * Accumulates across calls on this view (it is not reset per run), mirroring
-     * the harness's single shared database. Shared with any `withIdentity` view.
+     * Accumulates across calls (it is not reset per run). Shared with every view.
      */
     wideEvent: () => RecordedWideEvent;
 
     /**
-     * Return a harness view that shares this harness's db but reports the given calling app on `ctx.caller`, as a request
+     * Return a harness view on the same shard that reports the given calling app on `ctx.caller`, as a request
      * that arrived over a service binding with a valid call token would; `null` is a request that carried none. The identity of
      * this view is kept: a service call has no user, so a view that is both is a test of a caller that asserts a user.
      */
     withCaller: (caller: null | ServiceCaller) => TestHarness;
 
-    /** Return a harness view that shares this harness's db but reports the given identity on `ctx.auth`. The caller of this view is kept. */
+    /** Return a harness view on the same shard that reports the given identity on `ctx.auth`. The caller of this view is kept. */
     withIdentity: (identity: TestIdentity) => TestHarness;
 }
 
@@ -427,9 +441,15 @@ interface CallerSurface {
     readonly caller: null | ServiceCaller;
 }
 
+/** One view of the harness: an identity and a caller on one shard. */
+interface HarnessView {
+    harness: TestHarness;
+    runScheduledJob: (kind: "action" | "mutation", reference: unknown, args: unknown) => Promise<unknown>;
+}
+
 /**
  * Build the `subscribe` method for a harness view. Extracted to keep
- * `makeHarness` below the 4-level function-nesting limit.
+ * `createView` below the 4-level function-nesting limit.
  *
  * Returned function signature: `(referenceOrInline, args?) => TestSubscription`
  *
@@ -685,7 +705,7 @@ const buildSubscribe = (
  * Spin up an in-memory Lunora function harness for `schema`.
  *
  * `lunoraTest(schema)` runs the migrations against a fresh `node:sqlite`
- * database, builds the same `ctx.db` writer the real Durable Object builds (via
+ * database per shard, builds the same `ctx.db` writer the real Durable Object builds (via
  * `@lunora/shard-engine`'s `createShardCtxDb`, with the same `enforceRls: true`
  * production's generated `buildCtx` passes), and returns a harness whose
  * `query` / `mutation` / `action` execute a registered function's `handler`
@@ -711,26 +731,12 @@ const buildSubscribe = (
  * - `ctx.notify` / `ctx.push` (all contexts): built from `options.notify` with
  * recorded deliveries and in-memory subscriptions; inspect via `harness.notify.sent()`.
  * - `harness.subscribe(query, args)`: async iterable that re-emits after mutations.
+ * - `.shardBy()` and `.global()` tables: `harness.forShard(key)` runs on another shard.
  *
  * **v1 stubs (still throwing):** `ctx.storage`, `ctx.vectors`, `ctx.workflows`.
  * These are clearly documented follow-ups.
  */
 const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarness => {
-    const { close, sql } = createSqlExec();
-
-    // One native SQLite handle backs every harness view (including `withIdentity`
-    // scopes); close it once and ignore repeat calls so any accessor can tear the
-    // harness down without double-closing the shared handle.
-    let closed = false;
-    const closeDatabase = (): void => {
-        if (closed) {
-            return;
-        }
-
-        closed = true;
-        close();
-    };
-
     // Build the function registry map from the options object.
     const functionRegistryMap = new Map<string, { handler: unknown; kind: string }>(
         Object.entries(options?.functions ?? {}).map(([path, function_]) => [path, function_ as { handler: unknown; kind: string }]),
@@ -753,15 +759,6 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
 
         return result;
     };
-
-    // The fake scheduler is created once per harness (not per makeHarness view).
-    // The top-level dispatch and mutationContext are not available yet at
-    // construction time, so we use thunks to resolve them lazily.
-    type ScheduledDispatch = (kind: "action" | "mutation", reference: unknown, context: unknown, args: unknown, nowMs: number) => Promise<unknown>;
-
-    let scheduledDispatchRef: ScheduledDispatch | undefined;
-    let mutationContextRef: unknown;
-    let actionContextRef: unknown;
 
     // `ctx.now` for every context. Production captures it once per execution, so
     // the harness reads the clock when a handler touches `ctx.now` — not once when
@@ -787,65 +784,28 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
     const { controls: topicControls, surfaces: topicSurfaces } = createFakeTopics(options?.topics);
     const { controls: notifyControls, surfaces: notifySurfaces } = createFakeNotify(options?.notify, options?.env ?? {});
 
-    /** Guard for the lazily-wired scheduler references: fail loudly if a sweep runs before harness construction completed. */
-    const requireReference = <T>(value: T | undefined, name: string): T => {
-        if (value === undefined) {
-            throw new LunoraError("INTERNAL", `[fake-scheduler] ${name} not yet available — scheduler.advance called before harness construction completed`);
-        }
-
-        return value;
-    };
-
+    // One scheduler and one virtual clock for every shard and view.
     const { controls: schedulerControls, scheduler: fakeScheduler } = createFakeScheduler(
-        () => requireReference(scheduledDispatchRef, "dispatch"),
-        () => requireReference(mutationContextRef, "mutationContext"),
-        () => requireReference(actionContextRef, "actionContext"),
-        () => functionRegistryMap,
+        // The whole job runs under the fire time's clock, so `ctx.now` and every composed
+        // `ctx.runQuery` / `ctx.runMutation` read the same virtual instant. No identity or caller: a
+        // scheduled dispatch is not the call that scheduled it.
+        (kind, reference, shardKey, args, nowMs) =>
+            // eslint-disable-next-line @typescript-eslint/no-use-before-define, unicorn/no-null -- invoked only by a sweep, after construction completes; `null` is the anonymous sentinel of both
+            runClock.run(nowMs, () => createView(null, null, shardKey).runScheduledJob(kind, reference, args)),
+        functionRegistryMap,
         schedulerSeedNow,
     );
 
-    // `ctx.scheduler` as production installs it on a mutation/action ctx: the
-    // deferral facade from `@lunora/server`, so a `runAfter`/`runAt` issued inside
-    // a transaction is buffered and only reaches the scheduler once that
-    // transaction commits (`runInTransaction` opens and settles the
-    // window). Without it a rolled-back mutation still leaves its job pending, and
-    // the harness would tell a test the opposite of what production does.
-    const scheduler = withDeferredSchedules(fakeScheduler);
-
-    // Each listener's path, by event, read off the registry the way codegen reads it off the
-    // `defineListener` exports, so a listener missing from `functions` is never scheduled. One
-    // path per registration, as codegen keeps: a listener under two paths still runs once. A Map,
-    // so an event named `constructor` or `__proto__` starts empty and stays an own key.
-    const eventListeners = new Map<string, string[]>();
-    const scheduledListeners = new Set<unknown>();
-
-    for (const [path, registered] of Object.entries(options?.functions ?? {})) {
-        const event = (registered as { listener?: { event?: unknown } }).listener?.event;
-
-        if (typeof event === "string" && !scheduledListeners.has(registered)) {
-            scheduledListeners.add(registered);
-            eventListeners.set(event, [...(eventListeners.get(event) ?? []), path]);
-        }
-    }
-
-    const eventSurfaces: { events?: EventEmitter } =
-        options?.events === undefined ? {} : { events: createEvents(options.events, Object.fromEntries(eventListeners), scheduler) };
-
-    // Schema → migrations → `ctx.db` writers → mutation transactions: the
-    // in-process core from `@lunora/server/in-process`, here over `node:sqlite`. Every
-    // mutation entry (`t.mutation`, `t.run`, a scheduled mutation, an action's
-    // `ctx.runMutation`) goes through its `runInTransaction`, so a
-    // mid-handler throw rolls back every write it made and the jobs it scheduled,
-    // matching production; a mutation's own `ctx.run*` composition rides the
-    // already-open span through `runInternal` instead.
-    const { createWriters, runInTransaction, runWithBudget } = createInProcessRuntime(schema, {
+    const shards = createShards(schema, {
         enforceRls: options?.enforceRls,
+        events: options?.events,
+        functions: options?.functions ?? {},
         headroomScope: dispatchBudget,
-        scheduler,
-        sql,
+        scheduler: fakeScheduler,
     });
 
-    const makeHarness = (identity: null | TestIdentity, caller: null | ServiceCaller): TestHarness => {
+    const createView = (identity: null | TestIdentity, caller: null | ServiceCaller, shardKey: string): HarnessView => {
+        const { createWriters, eventSurfaces, runInTransaction, runWithBudget, scheduler } = shards.shardFor(shardKey);
         const resolved = resolveInProcessIdentity(identity);
         const auth: AuthState = {
             getIdentity: () => Promise.resolve(resolved.claims),
@@ -868,7 +828,7 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
             // Math.random, as production's unkeyed draw does, so a test that stubs it controls the value.
             // eslint-disable-next-line sonarjs/pseudo-random -- the unkeyed draw is Math.random by design; secrets use crypto.getRandomValues
             random: () => Math.random(),
-            shardKey: options?.shardKey ?? "__root__",
+            shardKey,
             span: dispatchSpan.handle,
             trace: passthroughTrace,
 
@@ -898,7 +858,7 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
             // Math.random, as production's unkeyed draw does, so a test that stubs it controls the value.
             // eslint-disable-next-line sonarjs/pseudo-random -- the unkeyed draw is Math.random by design; secrets use crypto.getRandomValues
             random: () => Math.random(),
-            shardKey: options?.shardKey ?? "__root__",
+            shardKey,
             span: dispatchSpan.handle,
             trace: passthroughTrace,
 
@@ -915,11 +875,6 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
             vectors: stubProxy("vectors") as MutationCtx["vectors"],
             workflows: stubProxy("workflows") as MutationCtx["workflows"],
         };
-
-        // Wire the context references for the fake scheduler thunks.
-        // Only set on the first call (the base harness); withIdentity views share the
-        // same scheduler so the base mutationContext is the canonical one.
-        mutationContextRef ??= mutationContext;
 
         // The trusted escape hatch's context: same auth/env/scheduler/runMutation/
         // runQuery as `mutationContext` (composed `ctx.runMutation`/`ctx.runQuery`
@@ -960,7 +915,7 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
             // Math.random, as production's unkeyed draw does, so a test that stubs it controls the value.
             // eslint-disable-next-line sonarjs/pseudo-random -- the unkeyed draw is Math.random by design; secrets use crypto.getRandomValues
             random: () => Math.random(),
-            shardKey: options?.shardKey ?? "__root__",
+            shardKey,
             span: dispatchSpan.handle,
             trace: passthroughTrace,
 
@@ -993,12 +948,6 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
             workflows: stubProxy("workflows") as ActionCtx["workflows"],
         };
 
-        // Wire the action-context reference for the fake scheduler thunk (mirrors
-        // mutationContextRef above): only set on the first call (the base harness);
-        // withIdentity views share the same scheduler so the base actionContext is
-        // the canonical one.
-        actionContextRef ??= actionContext;
-
         // Internal (server-to-server) dispatch surface used by ctx.run*. Mirrors
         // prod's `isSystemDispatch()` branch: internal functions are reachable here.
         const runInternal = (expected: "action" | "mutation" | "query", reference: unknown, context: unknown, args: unknown): Promise<unknown> =>
@@ -1011,18 +960,16 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
         // call. A scheduled action runs unwrapped (no rollback semantics), exactly
         // as `runInternal` would. `internal*` targets are reachable here because the
         // scheduler is the trusted server-dispatch surface (allowInternal = true).
-        const runScheduledJob = (kind: "action" | "mutation", reference: unknown, context: unknown, args: unknown): Promise<unknown> => {
+        const runScheduledJob: HarnessView["runScheduledJob"] = (kind, reference, args) => {
             if (kind === "mutation") {
                 // Encoded inside the transaction, as production does, so an unencodable return rolls the job back.
-                return runInTransaction(() => runRegisteredFunction("mutation", reference as never, context, args, true).then(wireRoundTrip)).then(notifyAfter);
+                return runInTransaction(() => runRegisteredFunction("mutation", reference as never, mutationContext, args, true).then(wireRoundTrip)).then(
+                    notifyAfter,
+                );
             }
 
-            return runWithBudget(() => runInternal("action", reference, context, args));
+            return runWithBudget(() => runInternal("action", reference, actionContext, args));
         };
-
-        // The whole job runs under the fire time's clock, so `ctx.now` and every composed
-        // `ctx.runQuery` / `ctx.runMutation` read the same virtual instant.
-        scheduledDispatchRef ??= (kind, reference, context, args, nowMs) => runClock.run(nowMs, () => runScheduledJob(kind, reference, context, args));
 
         const query = ((referenceOrInline: unknown, args?: unknown): Promise<unknown> => {
             if (registeredFunctionKind(referenceOrInline)) {
@@ -1063,7 +1010,8 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
 
         const harness: TestHarness = {
             action: inRun(action),
-            close: closeDatabase,
+            close: shards.close,
+            forShard: (next) => createView(identity, caller, next).harness,
             mutation: inRun(mutation),
             notify: notifyControls,
             query: inRun(query),
@@ -1073,21 +1021,17 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
             subscribe,
             topics: topicControls,
             wideEvent: () => dispatchSpan.recorded,
-            // A scoped view shares the SAME sql/db handle (created once above), so
-            // writes performed under an identity persist for every accessor.
-            withCaller: (next) => makeHarness(identity, next),
-            withIdentity: (next) => makeHarness(next, caller),
+            // A scoped view runs on the SAME shard, so writes performed under an
+            // identity persist for every accessor.
+            withCaller: (next) => createView(identity, next, shardKey).harness,
+            withIdentity: (next) => createView(next, caller, shardKey).harness,
         };
 
-        return harness;
+        return { harness, runScheduledJob };
     };
 
-    // The canonical view carries no caller: the fake scheduler runs its jobs on this view's contexts, and a scheduled dispatch is not
-    // a service call. A suite's `caller` is a view on top of it, so direct and composed calls see it and jobs do not.
     // eslint-disable-next-line unicorn/no-null -- a fresh harness has no identity or caller; `null` is the anonymous sentinel of both
-    const base = makeHarness(null, null);
-
-    return options?.caller === undefined ? base : base.withCaller(options.caller);
+    return createView(null, options?.caller ?? null, options?.shardKey ?? DEFAULT_SHARD_KEY).harness;
 };
 
 export { lunoraTest };
