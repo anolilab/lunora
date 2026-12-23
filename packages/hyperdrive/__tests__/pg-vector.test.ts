@@ -367,6 +367,36 @@ describe("createPgVectorIndex", () => {
         expect(ok.matches.map((match) => match.id)).toStrictEqual(["mine"]);
     });
 
+    /**
+     * `{ owner: {} }` and `{ tenants: [] }` serialise to the same containment
+     * document as the refused `Map`: JSONB reads an empty object or array as "is
+     * one", so every tenant's row whose value there is an object or array matches.
+     * An empty scoping value (a user with no memberships) is the way to reach it.
+     */
+    it("rejects an empty object or array anywhere in the filter rather than matching every tenant", async () => {
+        expect.assertions(6);
+
+        const store = index();
+
+        await store.upsert([
+            { id: "mine", metadata: { owner: { org: "o1" }, tenant: "o1", tenants: ["o1"] }, values: [1, 0, 0] },
+            { id: "theirs", metadata: { owner: { org: "o2" }, tenant: "o2", tenants: ["o2"] }, values: [1, 0, 0] },
+        ]);
+
+        await expect(store.query([1, 0, 0], { filter: { owner: {} } })).rejects.toThrow(/empty object at "owner"/);
+        await expect(store.query([1, 0, 0], { filter: { tenants: [] } })).rejects.toThrow(/empty array at "tenants"/);
+        // Nested, and beside a populated key: still refused, not left to the other key to narrow.
+        await expect(store.query([1, 0, 0], { filter: { owner: { team: {} }, tenant: "o1" } })).rejects.toThrow(/empty object at "owner.team"/);
+        await expect(store.query([1, 0, 0], { filter: { tenants: [[]] } })).rejects.toThrow(/empty array at "tenants\[0\]"/);
+
+        // Populated containers still scope to one tenant, and an empty filter is still "no filter".
+        const scoped = await store.query([1, 0, 0], { filter: { owner: { org: "o1" }, tenants: ["o1"] }, topK: 5 });
+        const unfiltered = await store.query([1, 0, 0], { filter: {}, topK: 5 });
+
+        expect(scoped.matches.map((match) => match.id)).toStrictEqual(["mine"]);
+        expect(new Set(unfiltered.matches.map((match) => match.id))).toStrictEqual(new Set(["mine", "theirs"]));
+    });
+
     it("omits metadata and values unless the caller asks", async () => {
         expect.assertions(4);
 

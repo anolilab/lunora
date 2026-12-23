@@ -134,6 +134,13 @@ type RagSyncHandler = (context: RagSyncTriggerContext, event: RagSyncEvent) => P
  *     });
  * ```
  *
+ * Declare the table on the `defineRag` behind that action,
+ * `source: { field: "body", table: "docs" }`. A chunk is a copy of the row, and
+ * without `source` retrieval serves it past the table's `rls()`, `mask()` and
+ * `.rls("required")` rules; with it, `retrieve` re-reads each row through the
+ * caller's `ctx.db`. Name `metadata` keys after their columns: retrieval reads
+ * them back from the row, and drops a key that is not a column.
+ *
  * A multi-tenant table also passes `metadata` and/or `namespace` (for example
  * `metadata: (doc) => ({ orgId: doc.orgId })`). Without them, a row that moves
  * tenant keeps its old scope in the index and stays retrievable by the tenant it

@@ -377,6 +377,20 @@ substring of the column, so a custom `chunk` that rewrites text drops every chun
 Bind a context that has `db` (an action's `ctx` does). Documents you index by hand
 have no source table: leave `source` unset and gate them with `rlsFilter`.
 
+Without `source`, retrieval returns whatever was copied at index time, whatever
+the table's rules say, so declare it on every index `ragSyncTriggers` feeds.
+
+Neighbours that `chunkContext` stitches in are held to the same rule. Chunk
+metadata is read from the row as well: each key the `metadata` projection copied
+takes the row's current value of the column with the same name, masked where
+`mask()` applies, and a key that is not a column (`{ owner: doc.ownerId }`) is
+dropped, since the row cannot say what the caller may read of it. Name metadata
+keys after their columns. A `filter` key the caller passes to `retrieve` must
+still match what the row shows: a chunk whose indexed value differs (a masked or
+since-edited column, or no such column) is dropped, so a filter cannot test a
+value the caller cannot read. `rlsFilter` keys are derived on the server and are
+not checked this way.
+
 **Removing a source right after indexing it can miss chunks.** `index` and
 `remove` learn how many chunks a source has from its first chunk, and Vectorize
 serves a write only some seconds after accepting it. `remove` returns
@@ -772,12 +786,24 @@ tenant or role-based access control (RBAC) scope.
 export const docs = defineRag({
     embeddingModel: "@cf/baai/bge-base-en-v1.5",
     index: "docs",
-    rlsFilter: (auth) => ({ orgId: (auth as { orgId: string }).orgId }),
+    // `ctx.auth` is `{ userId, getIdentity }`: claims live behind getIdentity().
+    rlsFilter: async (auth) => {
+        const identity = await (auth as { getIdentity: () => Promise<{ orgId?: string } | null> }).getIdentity();
+
+        return { orgId: identity?.orgId };
+    },
 });
 
 // the retrieval is transparently scoped to the caller's org:
 const { chunks } = await docs(ctx).retrieve(question, { topK: 5 });
 ```
+
+The filter reaches Vectorize as JSON, so a value JSON drops or rewrites is
+refused with `FORBIDDEN` instead of being sent. Above, a caller with no `orgId`
+claim (or no identity) would otherwise send `{ orgId: undefined }`, which arrives
+as no tenant key at all. The same holds for a function, a symbol, a `bigint`, a
+non-finite number and a non-plain object (`Map`, `Date`) at any depth. Return
+`undefined` (or `{}`) to apply no constraint on purpose, for example for an admin.
 
 The filter applies to both the vector and lexical legs, and only to retrieval;
 indexing stays a trusted server path. It scopes by metadata you copied at index

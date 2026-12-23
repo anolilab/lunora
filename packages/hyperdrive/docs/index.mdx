@@ -694,10 +694,12 @@ a no-op.
 <Callout type="warn">
     Four deliberate differences from Vectorize. **Metadata filters are JSONB
     containment** — equality for scalars, but for containers it is containment, not
-    equality: `{ tags: ["x"] }` also matches a row whose tags are `["x", "y"]`, and
-    `{ author: {} }` matches every row carrying an `author` key. A filter value
-    JSON cannot represent (`undefined`, a function, a symbol) is rejected, because
-    dropping it would widen the filter to match every row. A comparison operator
+    equality: `{ tags: ["x"] }` also matches a row whose tags are `["x", "y"]`. An
+    empty object or array value (`{ author: {} }`, `{ tenants: [] }`) is rejected,
+    because containment reads it as "has an object (array) there" and it would match
+    every tenant's row. A filter value JSON cannot represent (`undefined`, a
+    function, a symbol) is rejected too, because dropping it would widen the filter
+    to match every row. A comparison operator
     like `{ views: { $gt: 10 } }` and Vectorize's dot-addressed `"author.role"`
     syntax throw for the same reason. **`returnMetadata: "indexed"` behaves as
     `"all"`**, since Postgres indexes the whole JSONB document — note this defeats

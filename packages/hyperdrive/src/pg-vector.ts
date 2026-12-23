@@ -246,7 +246,17 @@ const assertContainmentFilter = (filter: Record<string, unknown>, name: string):
     const walk = (value: unknown, path: string): void => {
         assertSerialisable(value, path);
 
+        // JSONB containment reads `{}` and `[]` as "is an object" / "is an array",
+        // so `{ owner: {} }` matches every row whose `owner` is any object, across
+        // tenants — the same widening the `Map` rule below refuses. An empty
+        // scoping value (a user with no memberships) has no row to match; refuse it.
+        const emptyReason = (kind: string): string => `has an empty ${kind} at "${path}", which matches every row whose value there is one`;
+
         if (Array.isArray(value)) {
+            if (value.length === 0) {
+                reject(emptyReason("array"), path);
+            }
+
             for (const [position, entry] of value.entries()) {
                 walk(entry, `${path}[${String(position)}]`);
             }
@@ -268,6 +278,10 @@ const assertContainmentFilter = (filter: Record<string, unknown>, name: string):
         // is exactly what cannot see this.
         if (!isPlainObject(value)) {
             reject(`is a ${constructorName(value)}, whose fields JSON does not preserve`, path);
+        }
+
+        if (Object.keys(value).length === 0) {
+            reject(emptyReason("object"), path);
         }
 
         for (const [key, nested] of Object.entries(value)) {

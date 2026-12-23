@@ -552,12 +552,23 @@ export interface RagConfig {
      * then applied to both the vector and the lexical legs. Return `undefined` to
      * add no constraint (e.g. an admin identity). Runs on retrieval only —
      * indexing is a trusted server path.
+     *
+     * The filter travels to Vectorize as JSON, so a value JSON drops or rewrites
+     * (`undefined`, a function, a non-finite number, a `Map`) is refused with
+     * `FORBIDDEN` rather than sent: `{ orgId: undefined }` would arrive as no
+     * tenant key at all. Claims live behind `getIdentity()`; `ctx.auth` itself
+     * carries only `userId`.
      * @example
      * ```ts
      * const docs = defineRag({
      *   index: "docs",
-     *   // only ever return the caller's own org, whatever else they ask for:
-     *   rlsFilter: (auth) => ({ orgId: (auth as { orgId: string }).orgId }),
+     *   // only ever return the caller's own org, whatever else they ask for;
+     *   // a caller without an org claim is refused, not left unscoped:
+     *   rlsFilter: async (auth) => {
+     *     const identity = await (auth as { getIdentity: () => Promise<{ orgId?: string } | null> }).getIdentity();
+     *
+     *     return { orgId: identity?.orgId };
+     *   },
      * });
      * ```
      */
@@ -573,7 +584,15 @@ export interface RagConfig {
      * the column's readable value. So the table's `rls()` policy and `mask()` decide
      * what comes back, a `.rls("required")` schema refuses the read until the
      * procedure has an `rls()` step, and a value changed since indexing is never
-     * served stale. Applies to the vector, lexical and graph legs alike.
+     * served stale. Applies to the vector, lexical and graph legs alike, and to
+     * the neighbours `chunkContext` stitches in.
+     *
+     * Chunk metadata is read from the row too: each key takes the row's (masked)
+     * value of the column of the same name, and a key that is not a column is
+     * dropped. A caller filter key whose indexed value differs from what the row
+     * now shows (a masked or since-changed column, or no such column) drops the
+     * chunk, so a filter cannot test a value the caller cannot read. `rlsFilter`
+     * keys are server-derived and exempt.
      *
      * Fails closed: a custom chunker that rewrites the text (so a chunk is not a
      * substring of the column), or a source id that is not the row's `_id`, drops

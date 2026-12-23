@@ -3,7 +3,7 @@ import { isLunoraError, LunoraError } from "@lunora/errors";
 // Repo-root inlined helper (see packages/wire/src/stable-key.ts) — the canonical
 // code-point-stable, recursively-sorted encoder, used here to give a source's
 // `metadata` one canonical form to hash (see `sourceIdentity`).
-import { stableStringify } from "@lunora/wire";
+import { isPlainObject, stableStringify } from "@lunora/wire";
 import type { EmbeddingModel } from "ai";
 
 import type { AiMetrics, AiSpan, AiTracer } from "../types";
@@ -308,6 +308,90 @@ const partitionByScore = (chunks: ReadonlyArray<RetrievedChunk>, minScore: numbe
  * merely declares an `rlsFilter` returning `{}` for an admin.
  */
 const hasFilter = (filter: Record<string, unknown> | undefined): boolean => filter !== undefined && Object.keys(filter).length > 0;
+
+/**
+ * Refuse an `rlsFilter` result that JSON cannot carry intact. The Vectorize
+ * binding sends the filter as JSON, which drops a key whose value is
+ * `undefined`, a function or a symbol, turns a non-finite number into `null`,
+ * flattens a `Map` or `Date` and throws on a `bigint`. `{ orgId: undefined }`,
+ * what a claim missing from the identity yields, would reach the service with
+ * no tenant key at all, so every tenant's chunks match, while the in-package
+ * matcher compares against `undefined` and admits only chunks without the key:
+ * the legs would disagree on who is in scope, and neither scope is the intended one.
+ */
+const assertJsonFilter = (value: unknown, path: string): void => {
+    const refuse = (reason: string): never => {
+        throw new LunoraError("FORBIDDEN", `@lunora/ai/rag: \`rlsFilter\` returned ${reason} at "${path}", which would drop the tenant scope`);
+    };
+
+    if (value === undefined || typeof value === "function" || typeof value === "symbol" || typeof value === "bigint") {
+        refuse(value === undefined ? "undefined" : `a ${typeof value}`);
+    }
+
+    if (typeof value === "number" && !Number.isFinite(value)) {
+        refuse("a non-finite number");
+    }
+
+    if (typeof value !== "object" || value === null) {
+        return;
+    }
+
+    if (Array.isArray(value)) {
+        for (const [position, entry] of value.entries()) {
+            assertJsonFilter(entry, `${path}[${String(position)}]`);
+        }
+
+        return;
+    }
+
+    if (!isPlainObject(value)) {
+        refuse("an object JSON does not preserve");
+    }
+
+    for (const [key, entry] of Object.entries(value)) {
+        assertJsonFilter(entry, path === "" ? key : `${path}.${key}`);
+    }
+};
+
+/** One `retrieve()`'s view of the {@link RagConfig.source} rows, shared by its legs. */
+interface SourceScope {
+    /** Chunk ids already admitted, with their metadata as the row shows it. */
+    readonly admitted: Map<string, Record<string, unknown> | undefined>;
+    /** Top-level keys of the caller's filter; `rlsFilter` keys are server-derived and not among them. */
+    readonly filterKeys: ReadonlyArray<string>;
+    /** Source rows by id as the bound `ctx.db` returned them; `undefined` for a row it did not return. */
+    readonly rows: Map<string, Record<string, unknown> | undefined>;
+}
+
+/** The field of `metadata` a filter key reads: the literal key when stored, else the root of a dotted path. */
+const filterRootKey = (metadata: Record<string, unknown> | undefined, key: string): string =>
+    metadata !== undefined && Object.hasOwn(metadata, key) ? key : (key.split(".")[0] as string);
+
+/** Whether `row` holds the same value under `key` as the chunk's stored metadata. "Cannot tell" is false. */
+const sameAsRow = (metadata: Record<string, unknown> | undefined, row: Record<string, unknown>, key: string): boolean => {
+    if (metadata === undefined || !Object.hasOwn(metadata, key) || !Object.hasOwn(row, key)) {
+        return false;
+    }
+
+    try {
+        return stableStringify(metadata[key]) === stableStringify(row[key]);
+    } catch {
+        return false;
+    }
+};
+
+/** Whether every filter key reads the same in the chunk's stored metadata as in the row. */
+const filterReadsAsRow = (metadata: Record<string, unknown> | undefined, row: Record<string, unknown>, keys: ReadonlyArray<string>): boolean =>
+    keys.every((key) => sameAsRow(metadata, row, filterRootKey(metadata, key)));
+
+/** A chunk's metadata as the source row shows it now: each key from the row, and a key the row lacks dropped. */
+const metadataFromRow = (metadata: Record<string, unknown> | undefined, row: Record<string, unknown>): Record<string, unknown> | undefined => {
+    const entries = Object.keys(metadata ?? {})
+        .filter((key) => Object.hasOwn(row, key))
+        .map((key) => [key, row[key]] as const);
+
+    return entries.length > 0 ? Object.fromEntries(entries) : undefined;
+};
 
 /** Split stored metadata into the caller's fields (internal `__rag*` keys stripped). */
 const userMetadataOf = (metadata: Record<string, unknown> | undefined): Record<string, unknown> | undefined => {
@@ -1044,6 +1128,17 @@ const defineRag = (config: RagConfig): ((context: RagContext) => Rag) => {
             return texts;
         };
 
+        /** Whether a `chunkContext` neighbour's text is still part of its source row's readable value. */
+        const readableNeighbour = (scope: SourceScope, sourceId: string, text: string): boolean => {
+            if (config.source === undefined) {
+                return true;
+            }
+
+            const value = scope.rows.get(sourceId)?.[config.source.field];
+
+            return typeof value === "string" && value.includes(text);
+        };
+
         /**
          * Stitch each chunk's neighbours (± `chunkContext`) into its text, in
          * document order — matches stay small for embedding quality while the
@@ -1053,6 +1148,7 @@ const defineRag = (config: RagConfig): ((context: RagContext) => Rag) => {
             chunks: ReadonlyArray<RetrievedChunk>,
             options: RetrieveOptions | undefined,
             effectiveNamespace: string | undefined,
+            scope: SourceScope,
         ): Promise<ReadonlyArray<RetrievedChunk>> => {
             const before = options?.chunkContext?.before ?? 0;
             const after = options?.chunkContext?.after ?? 0;
@@ -1082,8 +1178,9 @@ const defineRag = (config: RagConfig): ((context: RagContext) => Rag) => {
             const neighbourTexts = await textsByIds([...neighbourIds], effectiveNamespace);
             const textOf = (sourceId: string, chunkIndex: number): string | undefined => {
                 const id = chunkVectorId(effectiveNamespace, sourceId, chunkIndex);
+                const text = known.get(id) ?? neighbourTexts.get(id);
 
-                return known.get(id) ?? neighbourTexts.get(id);
+                return text !== undefined && readableNeighbour(scope, sourceId, text) ? text : undefined;
             };
 
             return chunks.map((chunk) => {
@@ -1240,7 +1337,7 @@ const defineRag = (config: RagConfig): ((context: RagContext) => Rag) => {
          * all drop it. The read is the procedure's own, so a `.rls("required")`
          * refusal surfaces here as it does for `ctx.db`.
          */
-        const readableOnly = async <Chunk extends { sourceId: string; text: string }>(chunks: ReadonlyArray<Chunk>): Promise<Chunk[]> => {
+        const readableOnly = async (chunks: ReadonlyArray<RetrievedChunk>, scope: SourceScope): Promise<RetrievedChunk[]> => {
             const { source } = config;
 
             if (source === undefined || chunks.length === 0) {
@@ -1254,23 +1351,45 @@ const defineRag = (config: RagConfig): ((context: RagContext) => Rag) => {
                 );
             }
 
-            const ids = [...new Set(chunks.map((chunk) => chunk.sourceId))];
-            const values = new Map<string, unknown>();
+            const ids = [...new Set(chunks.map((chunk) => chunk.sourceId))].filter((id) => !scope.rows.has(id));
 
             for (let start = 0; start < ids.length; start += SOURCE_READ_BATCH) {
                 const batch = ids.slice(start, start + SOURCE_READ_BATCH);
                 // eslint-disable-next-line no-await-in-loop -- one batched read per batch of ids
                 const { page } = await context.db.findMany(source.table, { limit: batch.length, where: { _id: { in: batch } } });
+                const returned = new Map(page.map((row) => [row["_id"] as string, row]));
 
-                for (const row of page) {
-                    values.set(row["_id"] as string, row[source.field]);
+                for (const id of batch) {
+                    scope.rows.set(id, returned.get(id));
                 }
             }
 
-            return chunks.filter((chunk) => {
-                const value = values.get(chunk.sourceId);
+            return chunks.flatMap((chunk) => {
+                // A later leg's copy of a chunk already admitted carries no stored metadata to
+                // check (see `hydrateFusionLeg`); it gets the admitted copy's projection.
+                if (scope.admitted.has(chunk.id)) {
+                    return [{ ...chunk, metadata: scope.admitted.get(chunk.id) }];
+                }
 
-                return typeof value === "string" && value.includes(chunk.text);
+                const row = scope.rows.get(chunk.sourceId);
+                const value = row?.[source.field];
+
+                if (row === undefined || typeof value !== "string" || !value.includes(chunk.text)) {
+                    return [];
+                }
+
+                // The store matched the caller's filter against the values copied at index time.
+                // Where the row now reads differently (a masked or since-changed column), or does
+                // not have the field, that match would answer for a value the caller cannot read.
+                if (!filterReadsAsRow(chunk.metadata, row, scope.filterKeys)) {
+                    return [];
+                }
+
+                const metadata = metadataFromRow(chunk.metadata, row);
+
+                scope.admitted.set(chunk.id, metadata);
+
+                return [{ ...chunk, metadata }];
             });
         };
 
@@ -1284,7 +1403,17 @@ const defineRag = (config: RagConfig): ((context: RagContext) => Rag) => {
             // and merge it OVER the caller's filter (RLS keys win) so a caller can
             // never widen past what RLS allows. Applied to both retrieval legs.
             const rlsFilter = config.rlsFilter ? await config.rlsFilter(context.auth) : undefined;
+
+            if (rlsFilter !== undefined) {
+                assertJsonFilter(rlsFilter, "");
+            }
+
             const effectiveFilter = rlsFilter ? { ...resolvedFilter, ...rlsFilter } : resolvedFilter;
+            const sourceScope: SourceScope = {
+                admitted: new Map(),
+                filterKeys: Object.keys(resolvedFilter ?? {}).filter((key) => rlsFilter === undefined || !Object.hasOwn(rlsFilter, key)),
+                rows: new Map(),
+            };
             const topK = Math.min(options?.topK ?? defaultTopK, topKCeiling);
 
             // Query transformation: rewrite the raw query, or expand it into
@@ -1325,7 +1454,7 @@ const defineRag = (config: RagConfig): ((context: RagContext) => Rag) => {
                     topK: candidateK,
                 });
 
-                const legChunks = await readableOnly(await hydrateFromStore(parseMatches(vectorResult, effectiveNamespace), effectiveNamespace));
+                const legChunks = await readableOnly(await hydrateFromStore(parseMatches(vectorResult, effectiveNamespace), effectiveNamespace), sourceScope);
 
                 // `minScore` is applied HERE, per leg, and nowhere else: this is
                 // the only point where a chunk's score is still the cosine
@@ -1389,7 +1518,7 @@ const defineRag = (config: RagConfig): ((context: RagContext) => Rag) => {
                 // leg and this is only an RRF boost. See `belowMinScore`.
                 const admissible = lexicalMatches.filter((match) => !belowMinScore.has(match.id) || fusedIds.has(match.id));
 
-                legs.push({ chunks: await readableOnly(await hydrateFusionLeg(admissible, fusedIds, effectiveNamespace)) });
+                legs.push({ chunks: await readableOnly(await hydrateFusionLeg(admissible, fusedIds, effectiveNamespace), sourceScope) });
             }
 
             /** Everything the search legs found — the union a fusion of them would return. */
@@ -1427,7 +1556,7 @@ const defineRag = (config: RagConfig): ((context: RagContext) => Rag) => {
                 // it, in which case this is only an RRF boost.
                 const admissible = graphMatches.filter((match) => !belowMinScore.has(match.id) || fusedIds.has(match.id));
 
-                legs.push({ chunks: await readableOnly(await hydrateFusionLeg(admissible, fusedIds, effectiveNamespace)), weight: "proximity" });
+                legs.push({ chunks: await readableOnly(await hydrateFusionLeg(admissible, fusedIds, effectiveNamespace), sourceScope), weight: "proximity" });
             }
 
             // Fuse the legs — ONCE, so `importance` is applied exactly once. A
@@ -1463,7 +1592,7 @@ const defineRag = (config: RagConfig): ((context: RagContext) => Rag) => {
             // union, blowing out the prompt context that `topK` exists to bound.
             chunks = chunks.slice(0, topK);
 
-            chunks = [...(await expandChunks(chunks, options, effectiveNamespace))];
+            chunks = [...(await expandChunks(chunks, options, effectiveNamespace, sourceScope))];
 
             const sources: RagSource[] = [];
             const seen = new Set<string>();

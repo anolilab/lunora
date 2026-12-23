@@ -145,7 +145,7 @@ const docsRag = (lexical?: ReturnType<typeof bm25LexicalStore>) =>
         ...(lexical === undefined ? {} : { lexicalStore: lexical }),
     });
 
-const setup = async (required = false, lexical?: ReturnType<typeof bm25LexicalStore>, withOwnerMetadata = false) => {
+const setup = async (required = false, lexical?: ReturnType<typeof bm25LexicalStore>, metadata?: (doc: Record<string, unknown>) => Record<string, unknown>) => {
     const schema = buildSchema(required);
     const sql = nodeSqlExec();
 
@@ -171,13 +171,7 @@ const setup = async (required = false, lexical?: ReturnType<typeof bm25LexicalSt
     const sync = ragSyncTriggers({
         action: { __lunoraRef: "notes:reindex" },
         text: (doc) => doc["body"] as string,
-        ...(withOwnerMetadata
-            ? {
-                  metadata: (doc: Record<string, unknown>) => {
-                      return { ownerId: doc["ownerId"] };
-                  },
-              }
-            : {}),
+        ...(metadata === undefined ? {} : { metadata }),
     });
     const triggerContext = {
         scheduler: {
@@ -212,7 +206,11 @@ const setup = async (required = false, lexical?: ReturnType<typeof bm25LexicalSt
     const tableOfId = (id: string): string | undefined => (id.startsWith("n_") ? "notes" : undefined);
     const db = required ? guardWriter(raw, schema as never, tableOfId) : raw;
 
-    return { db, vectors };
+    return { bare, db, vectors };
+};
+
+const ownerMetadata = (doc: Record<string, unknown>): Record<string, unknown> => {
+    return { ownerId: doc["ownerId"] };
 };
 
 const ownNotes = definePolicy<TestContext>({
@@ -283,7 +281,7 @@ describe('rag.retrieve over a table-fed index follows the source table\'s rls()/
     it("control: with metadata + the documented rlsFilter (the RAG's own gate), retrieve drops bob's chunk", async () => {
         expect.assertions(1);
 
-        const ctx = await setup(false, undefined, true);
+        const ctx = await setup(false, undefined, ownerMetadata);
         const scopedRag = defineRag({
             allowSharedNamespace: true,
             embeddingModel,
@@ -441,5 +439,218 @@ describe('rag.retrieve over a table-fed index follows the source table\'s rls()/
         );
 
         expect(texts).toStrictEqual([ALICE_BODY]);
+    });
+
+    describe("chunk metadata copied from the row", () => {
+        const maskOwner = (q: any) => q.use(mask({ notes: { ownerId: "redact" } } as never));
+
+        const retrieveWith = async (ctx: TestContext, options: Record<string, unknown> = {}, lexical?: ReturnType<typeof bm25LexicalStore>) => {
+            const { chunks, sources } = await docsRag(lexical)(ctx).retrieve("bob sesame acquisition", { topK: 10, ...options });
+
+            return { chunks, sources };
+        };
+
+        const sourceIds = async (ctx: TestContext, options: Record<string, unknown>, lexical?: ReturnType<typeof bm25LexicalStore>): Promise<string[]> => {
+            const { sources } = await retrieveWith(ctx, options, lexical);
+
+            return sources.map((source) => source.id);
+        };
+
+        it("control: with no mask, retrieve returns the metadata as the row holds it", async () => {
+            expect.assertions(2);
+
+            const ctx = await setup(false, undefined, ownerMetadata);
+            const { chunks, sources } = await run(
+                (q) => q,
+                ctx,
+                async (inner) => retrieveWith(inner),
+            );
+
+            expect(new Set(chunks.map((chunk) => chunk.metadata?.["ownerId"]))).toStrictEqual(new Set(["alice", "bob"]));
+            expect(new Set(sources.map((source) => source.metadata?.["ownerId"]))).toStrictEqual(new Set(["alice", "bob"]));
+        });
+
+        it("control: under mask(), ctx.db redacts the ownerId column", async () => {
+            expect.assertions(1);
+
+            const ctx = await setup(false, undefined, ownerMetadata);
+            const owners = await run(maskOwner, ctx, async ({ db }) => {
+                const { page } = await db.findMany("notes");
+
+                return page.map((row: any) => row.ownerId);
+            });
+
+            expect(owners).toStrictEqual([null, null]);
+        });
+
+        it("under mask(), retrieve returns a masked metadata column as the mask shows it, never raw", async () => {
+            expect.assertions(2);
+
+            const ctx = await setup(false, undefined, ownerMetadata);
+            const { chunks, sources } = await run(maskOwner, ctx, async (inner) => retrieveWith(inner));
+
+            expect(chunks.map((chunk) => chunk.metadata)).toStrictEqual([{ ownerId: null }, { ownerId: null }]);
+            expect(sources.map((source) => source.metadata)).toStrictEqual([{ ownerId: null }, { ownerId: null }]);
+        });
+
+        it("drops a metadata key that is not a column of the row, since the row cannot say what the caller may read of it", async () => {
+            expect.assertions(1);
+
+            const ctx = await setup(false, undefined, (doc) => {
+                return { owner: doc["ownerId"], ownerId: doc["ownerId"] };
+            });
+            const { chunks } = await run(maskOwner, ctx, async (inner) => retrieveWith(inner));
+
+            expect(chunks.map((chunk) => chunk.metadata)).toStrictEqual([{ ownerId: null }, { ownerId: null }]);
+        });
+
+        it("control: with no mask, a caller filter on the metadata column narrows as usual", async () => {
+            expect.assertions(2);
+
+            const ctx = await setup(false, undefined, ownerMetadata);
+            const { eq, ne } = await run(
+                (q) => q,
+                ctx,
+                async (inner) => {
+                    return {
+                        eq: await sourceIds(inner, { filter: { ownerId: "bob" } }),
+                        ne: await sourceIds(inner, { filter: { ownerId: { $ne: "bob" } } }),
+                    };
+                },
+            );
+
+            expect(eq).toStrictEqual(["n_bob"]);
+            expect(ne).toStrictEqual(["n_alice"]);
+        });
+
+        it("under mask(), a caller filter on the masked column matches nothing, so it cannot test the raw value", async () => {
+            expect.assertions(2);
+
+            const ctx = await setup(false, undefined, ownerMetadata);
+            const { eq, ne } = await run(maskOwner, ctx, async (inner) => {
+                return {
+                    eq: await sourceIds(inner, { filter: { ownerId: "bob" } }),
+                    ne: await sourceIds(inner, { filter: { ownerId: { $ne: "bob" } } }),
+                };
+            });
+
+            expect(eq).toStrictEqual([]);
+            expect(ne).toStrictEqual([]);
+        });
+
+        it("under mask(), the lexical leg alone does not answer a filter on the masked column either", async () => {
+            expect.assertions(2);
+
+            const lexical = bm25LexicalStore();
+            const ctx = await setup(false, lexical, ownerMetadata);
+            const noVectors = {
+                ...ctx,
+                vectors: {
+                    ...(ctx.vectors as object),
+                    query: async () => {
+                        return { count: 0, matches: [] };
+                    },
+                },
+            };
+            const unmasked = await run(
+                (q) => q,
+                noVectors,
+                async (inner) => sourceIds(inner, { filter: { ownerId: "bob" } }, lexical),
+            );
+            const masked = await run(maskOwner, noVectors, async (inner) => sourceIds(inner, { filter: { ownerId: "bob" } }, lexical));
+
+            expect(unmasked).toStrictEqual(["n_bob"]);
+            expect(masked).toStrictEqual([]);
+        });
+
+        it("checks a caller filter on the shared chunk when the vector and lexical legs both find it", async () => {
+            expect.assertions(2);
+
+            const lexical = bm25LexicalStore();
+            const ctx = await setup(false, lexical, ownerMetadata);
+            const unmasked = await run(
+                (q) => q,
+                ctx,
+                async (inner) => retrieveWith(inner, { filter: { ownerId: "alice" } }, lexical),
+            );
+            const masked = await run(maskOwner, ctx, async (inner) => sourceIds(inner, { filter: { ownerId: "alice" } }, lexical));
+
+            expect(unmasked.chunks.map((chunk) => [chunk.sourceId, chunk.metadata])).toStrictEqual([["n_alice", { ownerId: "alice" }]]);
+            expect(masked).toStrictEqual([]);
+        });
+
+        it("keeps an rlsFilter key on a masked column in force, since the server derives it", async () => {
+            expect.assertions(1);
+
+            const ctx = await setup(false, undefined, ownerMetadata);
+            const scopedRag = defineRag({
+                allowSharedNamespace: true,
+                embeddingModel,
+                index: "notes_rag",
+                rlsFilter: (auth) => {
+                    return { ownerId: (auth as { userId: string }).userId };
+                },
+                source: { field: "body", table: "notes" },
+            });
+            const chunks = await run(maskOwner, ctx, async (inner) => {
+                const result = await scopedRag(inner).retrieve("bob sesame acquisition", { filter: { ownerId: "bob" }, topK: 10 });
+
+                return result.chunks.map((chunk) => [chunk.sourceId, chunk.metadata]);
+            });
+
+            // The caller's `ownerId: "bob"` is overridden by the rlsFilter's `alice`, so only alice's
+            // note matches, and its metadata reads as the mask shows it.
+            expect(chunks).toStrictEqual([["n_alice", { ownerId: null }]]);
+        });
+    });
+
+    describe("chunkContext neighbours", () => {
+        const chunkedRag = defineRag({
+            allowSharedNamespace: true,
+            chunkOverlap: 0,
+            chunkSize: 10,
+            embeddingModel,
+            index: "notes_rag",
+            source: { field: "body", table: "notes" },
+        });
+        const ORIGINAL = "aaaaaaaaaabbbbbbbbbbcccccccccc";
+
+        const neighbourTexts = async (edited: string | undefined): Promise<string[]> => {
+            const ctx = await setup();
+
+            await ctx.db.insert("notes", { _id: "n_long", body: ORIGINAL, ownerId: "alice" }, { allowExplicitId: true });
+            await chunkedRag({ vectors: ctx.bare as never }).index({ id: "n_long", text: ORIGINAL });
+
+            return run(
+                (q) => q,
+                ctx,
+                async (inner) => {
+                    if (edited !== undefined) {
+                        await inner.db.patch("notes", "n_long", { body: edited });
+                    }
+
+                    const { chunks } = await chunkedRag(inner).retrieve("aaaaaaaaaa", { chunkContext: { after: 1, before: 1 }, topK: 10 });
+
+                    return chunks.filter((chunk) => chunk.sourceId === "n_long").map((chunk) => chunk.text);
+                },
+            );
+        };
+
+        it("control: an unchanged row's neighbours are stitched in", async () => {
+            expect.assertions(1);
+
+            const texts = await neighbourTexts(undefined);
+
+            expect(texts.join("|")).toContain("aaaaaaaaaa\nbbbbbbbbbb");
+        });
+
+        it("leaves out a neighbour whose text is no longer part of the row", async () => {
+            expect.assertions(2);
+
+            const texts = await neighbourTexts("aaaaaaaaaaXXXXXXXXXXcccccccccc");
+
+            expect(texts.join("|")).not.toContain("bbbbbbbbbb");
+            expect(texts.join("|")).toContain("aaaaaaaaaa");
+        });
     });
 });

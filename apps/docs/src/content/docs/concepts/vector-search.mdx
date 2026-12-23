@@ -257,7 +257,9 @@ for its own sync behind it before it returns. Run large backfills with a small
 
 <Callout type="warn">
     **Tenant isolation.** Vectorize indexes are account-global and shared by every shard. In a multi-tenant / sharded app you **must** scope writes and queries
-    with a `namespace` (the shard/tenant key). Without it, one tenant's vectors are queryable by another.
+    with a `namespace` (the shard/tenant key). Without it, one tenant's vectors are queryable by another. On the index of a `.shardBy()` table, `ctx.vectors`
+    defaults to the shard's own namespace. An explicit `namespace` always overrides that default and reads whichever tenant it names, so never pass one taken
+    from `args` until you have checked that the caller belongs to that tenant.
 </Callout>
 
 ## `ctx.vectors`
@@ -341,10 +343,26 @@ applied, rather than being silently capped at the far side.
 
 ```ts
 // lunora/searchDocs.ts
+import { LunoraError } from "lunorash/server";
 import { query, v } from "@/lunora/_generated/server";
 import { embed } from "../app/embed";
 
 export const searchDocs = query.input({ q: v.string(), workspaceId: v.id("workspaces") }).query(async ({ ctx, args: { q, workspaceId } }) => {
+    // `workspaceId` comes from the client: check membership before it scopes anything.
+    // `members` is your own table, indexed by workspace and user.
+    const { userId } = ctx.auth;
+    const membership =
+        userId === null
+            ? null
+            : await ctx.db
+                  .query("members")
+                  .withIndex("by_workspace_user", (m) => m.eq("workspaceId", workspaceId).eq("userId", userId))
+                  .first();
+
+    if (membership === null) {
+        throw new LunoraError("FORBIDDEN", "Not a member of this workspace");
+    }
+
     const { matches } = await ctx.vectors.query("docs-body", {
         input: q,
         embed,
@@ -357,6 +375,10 @@ export const searchDocs = query.input({ q: v.string(), workspaceId: v.id("worksp
 });
 ```
 
+An explicit `namespace` overrides the shard's own, so the membership check is what
+keeps a caller from naming another workspace. When the call already runs on that
+workspace's shard, leave `namespace` out and `ctx.vectors` uses the shard's.
+
 Each match carries `id`, `score`, and (by default) the index's indexed
 `metadata`. You must pass either `vector`, or both `input` and `embed`.
 
@@ -368,9 +390,12 @@ comes from the masked row, and under a `.rls("required")` schema an index over a
 protected table is refused until the procedure has an `rls()` step.
 
 This covers `ctx.vectors` on an index a table declares. A RAG index built with
-`defineRag` holds chunk text instead; declare its source table with `source` so
-`retrieve` re-reads the rows through `ctx.db`, and gate documents indexed by hand
-with `rlsFilter`.
+`defineRag` holds chunk text instead. Declare its source table with `source` and
+the same holds for `retrieve`: it re-reads the source rows through `ctx.db`,
+drops a chunk whose row the policy hides or whose text the mask or a later edit
+changed, reads chunk metadata from the masked row, and is refused under
+`.rls("required")` without an `rls()` step. Without `source`, a RAG index answers
+from its copy alone; gate documents indexed by hand with `rlsFilter`.
 
 ## RAG with `@lunora/ai`
 
@@ -381,17 +406,22 @@ feed the retrieved context into a generation call:
 
 ```ts
 // lunora/answer.ts
+import { internal } from "@/lunora/_generated/internal";
 import { action, v } from "@/lunora/_generated/server";
 import { embed, generateText } from "@lunora/ai";
 
 export const answer = action.input({ q: v.string(), workspaceId: v.id("workspaces") }).action(async ({ ctx, args: { q, workspaceId } }) => {
+    // 0. `workspaceId` comes from the client: refuse a workspace the caller is not in.
+    //    `requireMember` is your own internal query running the check from `searchDocs`.
+    await ctx.runQuery(internal.members.requireMember, { workspaceId });
+
     // 1. Embed the question.
     const { embedding } = await embed({
         model: ctx.ai.embeddingModel("@cf/baai/bge-base-en-v1.5"),
         value: q,
     });
 
-    // 2. Retrieve the nearest chunks (scoped to the tenant).
+    // 2. Retrieve the nearest chunks, scoped to the workspace checked above.
     const { matches } = await ctx.vectors.query("docs-body", {
         vector: embedding,
         topK: 5,
