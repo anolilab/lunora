@@ -487,22 +487,64 @@ is not held to them:
 
 ```ts
 import { defineRag } from "@lunora/ai/rag";
-import type { RagVectorStore } from "@lunora/ai/rag";
+import type { RagEmbedder, RagVectorMatch, RagVectorRecord, RagVectorStore } from "@lunora/ai/rag";
+import type { SqlClient } from "@lunora/hyperdrive";
 
-const pgStore = (ctx: { sql: SqlClient }): RagVectorStore => ({
+// pgvector reads a vector's text form, `[0.1,0.2,…]`, which is what JSON.stringify writes.
+const embedAsVector = async (embed: RagEmbedder | undefined, text: string | undefined): Promise<string> => {
+    if (embed === undefined || text === undefined) {
+        throw new Error("pgStore: an embedder and input text are required");
+    }
+
+    return JSON.stringify(await embed(text));
+};
+
+const pgStore = (sql: SqlClient): RagVectorStore => ({
     capabilities: {
         maxDimensions: false, // pgvector has no 1536 ceiling
+        maxIdBytes: false,
         maxMetadataBytes: false, // nor a 10 KiB metadata budget
         maxTopK: 1000,
         maxTopKWithMetadata: 1000,
     },
-    deleteByIds: (ids, namespace) => ctx.sql`delete from chunks where id = any(${ids}) ...`,
-    getByIds: (ids, namespace) => ctx.sql`select ... `,
-    query: (input) => ctx.sql`select ... order by embedding <=> ${vector} limit ${input.topK}`,
-    upsert: (input) => ctx.sql`insert into chunks ... on conflict (id) do update ...`,
+    // Every value is a bound parameter; `text` runs verbatim, so never interpolate into it.
+    deleteByIds: (ids, namespace) => sql.query("delete from chunks where id = any($1) and namespace is not distinct from $2", [ids, namespace ?? null]),
+    getByIds: (ids, namespace) =>
+        sql.query<RagVectorRecord>("select id, metadata from chunks where id = any($1) and namespace is not distinct from $2", [ids, namespace ?? null]),
+    query: async (input) => {
+        const vector = await embedAsVector(input.embed, input.input);
+        // The filter carries `rlsFilter`, so a store must apply it, never drop it. `@>` covers
+        // equality filters; an operator filter (`$in`, `$lt`, …) matches no row here.
+        const matches = await sql.query<RagVectorMatch>(
+            `select id, metadata, 1 - (embedding <=> $1::vector) as score from chunks
+             where namespace is not distinct from $2 and metadata @> $3::jsonb
+             order by embedding <=> $1::vector limit $4`,
+            [vector, input.namespace ?? null, JSON.stringify(input.filter ?? {}), input.topK ?? 5],
+        );
+
+        return { count: matches.length, matches };
+    },
+    upsert: async (input) =>
+        sql.query(
+            `insert into chunks (id, namespace, embedding, metadata) values ($1, $2, $3::vector, $4::jsonb)
+             on conflict (id) do update set namespace = excluded.namespace, embedding = excluded.embedding, metadata = excluded.metadata`,
+            [input.id, input.namespace ?? null, await embedAsVector(input.embed, input.input), JSON.stringify(input.metadata ?? {})],
+        ),
 });
 
-export const docs = defineRag({ index: "docs", store: (ctx) => pgStore(ctx) });
+// `RagContext` does not declare `sql`; the `ActionCtx` an action binds with `docs(ctx)` carries it.
+const hasSql = (ctx: object): ctx is { sql: SqlClient } => "sql" in ctx;
+
+export const docs = defineRag({
+    index: "docs",
+    store: (ctx) => {
+        if (!hasSql(ctx)) {
+            throw new Error("docs: bind from an action, where ctx.sql exists");
+        }
+
+        return pgStore(ctx.sql);
+    },
+});
 ```
 
 `store` is called **once per bound context** with that context, so a store
