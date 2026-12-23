@@ -48,7 +48,7 @@ const adminWriterMethod = (hasVectorIndexes: boolean): string => `        /**
         protected override adminWriter(headroom?: TransactionHeadroomTracker, auth?: { readonly identity: Record<string, unknown> | null; readonly userId: null | string }, options?: { replay?: boolean; vectorSync?: false }): DatabaseWriterLike {
             const env = (this.env ?? {}) as Record<string, unknown>;
             const scheduler = ${TRIGGER_SCHEDULER_SOURCE};${
-                hasVectorIndexes ? "\n            const onWrite = options?.vectorSync === false ? undefined : this.vectorSync(env)?.onWrite;" : ""
+                hasVectorIndexes ? "\n            const vectorSync = options?.vectorSync === false ? undefined : this.vectorSync(env);" : ""
             }
 
             return createShardCtxDb({
@@ -60,11 +60,7 @@ const adminWriterMethod = (hasVectorIndexes: boolean): string => `        /**
                 cdc: config.cdc ?? false,
                 ...(headroom === undefined ? {} : { headroom }),
                 // Live predicate, same as the user-facing ctx — see \`databaseOptions\`.
-                inTransaction: () => this.isInTransaction(),${
-                    hasVectorIndexes
-                        ? "\n                ...(onWrite === undefined ? {} : { onWrite: (event) => this.deferAfterCommit(() => onWrite(event)) }),"
-                        : ""
-                }
+                inTransaction: () => this.isInTransaction(),${hasVectorIndexes ? "\n                ...this.vectorSyncWriter(vectorSync)," : ""}
                 scheduler,
                 schema: schema as unknown as SchemaLike,
                 skipTriggers: options?.replay === true,

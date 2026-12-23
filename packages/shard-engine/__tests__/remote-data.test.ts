@@ -242,6 +242,7 @@ describe("remoteDataVerdict", () => {
             "requeueParkedAlerts",
             "resolveIssue",
             "retryOutboxEntry",
+            "retryVectorSync",
             "revokeAdminToken",
             "runAs",
             "runInternal",

@@ -110,6 +110,7 @@ const ADMIN_FUNCTIONS = {
     getSecurityAudit: "__lunora_admin__:getSecurityAudit",
     getSettings: "__lunora_admin__:getSettings",
     getTraces: "__lunora_admin__:getTraces",
+    getVectorSyncQueue: "__lunora_admin__:getVectorSyncQueue",
     // eslint-disable-next-line no-secrets/no-secrets -- reserved admin RPC path constant, not a credential
     getWorkflowInstanceStatus: "__lunora_admin__:getWorkflowInstanceStatus",
     ignoreIssue: "__lunora_admin__:ignoreIssue",
@@ -144,6 +145,7 @@ const ADMIN_FUNCTIONS = {
     replicaFrame: "__lunora_admin__:replicaFrame",
     requeueParkedAlerts: "__lunora_admin__:requeueParkedAlerts",
     retryOutboxEntry: "__lunora_admin__:retryOutboxEntry",
+    retryVectorSync: "__lunora_admin__:retryVectorSync",
     resolveIssue: "__lunora_admin__:resolveIssue",
     revokeAdminToken: "__lunora_admin__:revokeAdminToken",
     rlsPolicies: "__lunora_admin__:rlsPolicies",

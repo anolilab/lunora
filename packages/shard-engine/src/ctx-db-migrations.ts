@@ -36,6 +36,7 @@ import { migrateRelayShapes } from "./ctx-db-relay-shapes";
 import { migrateScheduleOutbox } from "./ctx-db-schedule-outbox";
 import { migrateSearchState } from "./ctx-db-search-state";
 import { migrateShapePokeCursor } from "./ctx-db-shape-poke-cursor";
+import { migrateVectorSync } from "./ctx-db-vector-sync";
 import applyShardRenames from "./declared-renames";
 import { runAll, runDrizzle } from "./do-exec";
 import {
@@ -858,6 +859,10 @@ export const runShardMigrations = (
     // to appear, so the table must exist before the first mutation makes one. Empty
     // (and free) on a shard that schedules nothing.
     migrateScheduleOutbox(sql);
+
+    // Always present: a write of a vectorized table records itself here, and the
+    // operator's list reads it on any shard. Empty (and free) without a vector index.
+    migrateVectorSync(sql);
 
     // Always present: the durable per-socket baseline for `.global()`-shape diff
     // pokes. Independent of CDC (global shapes are polled, not poke-live) and

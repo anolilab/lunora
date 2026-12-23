@@ -105,11 +105,9 @@ worth knowing:
   that never existed, and no vector is removed for a delete that did not happen.
 - **A sync failure does not fail the mutation.** The rows are already committed,
   so reporting the write as failed would push callers into retrying a
-  non-idempotent insert. The failure is logged server-side and the row is left
-  indexed in some indexes and not others. Upserts and deletes are keyed by row
-  id, so re-running the write converges — but nothing tells the caller to, and
-  nothing retries on its own. If a stale index is a problem for your app, re-run
-  the write from a scheduled job rather than expecting an error.
+  non-idempotent insert. The shard keeps a record of the row and retries the sync
+  until it lands; see [Failed syncs](#failed-syncs). The same holds for an action's
+  `ctx.db` write.
 
 A delete does not wait for the vector to be readable. Vectorize serves a write a
 few seconds after accepting it, so the vector of a row deleted soon after its
@@ -134,6 +132,50 @@ Admin writes sync the same way: a row edited in Studio, a data migration's
 writes and a `lunora dev --allow-remote-writes` mutation replayed on the deployed
 shard update the index once they commit. A bulk import does not (see below).
 
+### Failed syncs
+
+Every write to a table with a vector index stores a small record in the same
+transaction as the row. The record is removed when the sync succeeds. If the
+embedder or Vectorize is unreachable, or the shard is evicted between the commit
+and the sync, the record stays and the shard's alarm retries the row. The waits
+grow from 30 seconds to 4 hours. After 8 failed syncs, about eight hours, the row
+is **parked**: it stays listed, and nothing retries it on its own.
+
+A retry reads the row as it is at that moment. It never writes an older value over
+a newer one, and it removes the vectors of a row that has been deleted since.
+
+Until its record is gone, a row can carry an old vector and old metadata, or none.
+If a search must not return a row it should hide, check the row itself after the
+search instead of relying on a metadata filter alone.
+
+List the rows of a shard that are waiting or parked, with the last error of each:
+
+```sh
+lunora run '__lunora_admin__:getVectorSyncQueue'
+lunora run '__lunora_admin__:getVectorSyncQueue' --shard workspace:acme
+```
+
+A write that is syncing right now is listed too, with `attempts: 0`. Pass
+`limit` (at most 500) and the `nextCursor` of the last reply as `cursor` to page.
+
+Once the cause is fixed, sync them without a backfill: every row on the shard, one
+table's, or one row.
+
+```sh
+lunora run '__lunora_admin__:retryVectorSync'
+lunora run '__lunora_admin__:retryVectorSync' --args '{"table":"docs"}'
+lunora run '__lunora_admin__:retryVectorSync' --args '{"table":"docs","id":"<row id>"}'
+```
+
+The reply counts the rows (`{ retried }`), and the shard's alarm syncs them in
+the background. Studio's **Vectors** tab shows the same list with a **Retry now** button, and
+the MCP server's `lunora_get_vector_sync_queue` tool reads it. Writing a row again,
+or a backfill that indexes it, also clears its record.
+
+Only the sync of table rows is covered. A vector your own code writes with
+`ctx.vectors.upsert` gets one attempt, because there is no row to read it from
+again.
+
 ### Indexing existing rows
 
 Run the `backfillVectors` admin operation on each shard after deploying a new
@@ -154,8 +196,7 @@ Two kinds of failure are handled differently:
 
 - **A row that can never be indexed** is counted in `failed`, its id listed in
   `failedIds` (the first 20), and skipped. Examples: a non-string source value,
-  text the embedding model refuses, metadata Vectorize rejects. The live write
-  sync only logs these too. A row whose source text is empty or only whitespace
+  text the embedding model refuses, metadata Vectorize rejects. A row whose source text is empty or only whitespace
   is not a failure: it has nothing to embed, so its vector is removed, as when
   the field is cleared.
 - **A page that fails as a whole**, because the embedder or Vectorize is

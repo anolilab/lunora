@@ -3,6 +3,7 @@ import type { ReactElement } from "react";
 import { useState } from "react";
 
 import { ConfirmButton } from "../../components/confirm-button";
+import CursorPager from "../../components/cursor-pager";
 import { ShardInput } from "../../components/shard-input";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
@@ -118,44 +119,6 @@ const OutboxTable = ({ entries, onAct }: OutboxTableProps): ReactElement => {
     );
 };
 
-interface OutboxPagerProps {
-    readonly cursor: string | undefined;
-    readonly nextCursor: string | undefined;
-    readonly onFirst: () => void;
-    readonly onNext: (cursor: string) => void;
-}
-
-const OutboxPager = ({ cursor, nextCursor, onFirst, onNext }: OutboxPagerProps): ReactElement | undefined => {
-    const t = useT();
-
-    if (cursor === undefined && nextCursor === undefined) {
-        return undefined;
-    }
-
-    return (
-        <div className="flex justify-end gap-1.5">
-            {cursor !== undefined && (
-                <Button data-testid="outbox-first-page" onClick={onFirst} size="sm" type="button" variant="outline">
-                    {t("First page")}
-                </Button>
-            )}
-            {nextCursor !== undefined && (
-                <Button
-                    data-testid="outbox-next-page"
-                    onClick={() => {
-                        onNext(nextCursor);
-                    }}
-                    size="sm"
-                    type="button"
-                    variant="outline"
-                >
-                    {t("Next page")}
-                </Button>
-            )}
-        </div>
-    );
-};
-
 /**
  * Deferred `ctx.scheduler` jobs a shard still holds: the mutation committed, the
  * hand-off to the scheduler has not landed. They are invisible to the Scheduled
@@ -225,7 +188,7 @@ export const ScheduleOutboxJobs = ({ initialShardKey }: ScheduleOutboxJobsProps 
             {entries?.length === 0 && cursor === undefined && <OutboxEmptyState />}
             {entries !== undefined && entries.length > 0 && <OutboxTable entries={entries} onAct={act} />}
 
-            <OutboxPager
+            <CursorPager
                 cursor={cursor}
                 nextCursor={nextCursor}
                 onFirst={() => {
@@ -234,6 +197,7 @@ export const ScheduleOutboxJobs = ({ initialShardKey }: ScheduleOutboxJobsProps 
                 onNext={(next) => {
                     setPage({ cursor: next, shardKey: queryShardKey });
                 }}
+                testId="outbox"
             />
         </div>
     );

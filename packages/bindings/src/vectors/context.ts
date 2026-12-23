@@ -797,7 +797,8 @@ const planRowSync = (schema: SchemaLike, event: WriteEvent): RowSyncPlan | undef
  * indexes and not others. Nothing is compensated, deliberately: the row SURVIVES
  * a failure here, so purging the indexes that did apply would turn a partially
  * indexed row into an unsearchable one. Upserts and deletes are idempotent
- * (keyed by row id), so re-running the same write converges.
+ * (keyed by row id), so running this again for the row converges, which is what
+ * the shard does: it keeps a record of the row until this hook succeeds for it.
  */
 const createVectorSyncHook = (options: { allowSharedNamespace?: boolean; namespace?: string; schema: SchemaLike; vectors: RowVectorsLike }): WriteHook => {
     const { allowSharedNamespace, namespace, schema, vectors } = options;

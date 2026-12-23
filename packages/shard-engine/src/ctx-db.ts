@@ -440,6 +440,15 @@ interface CtxDbOptions {
     onReadRange?: (range: KeyRange) => void;
 
     /**
+     * Called for every stored or deleted row, in the same synchronous step as the
+     * write: before any trigger runs and before {@link CtxDbOptions.onWrite}, which a
+     * throwing `after` trigger skips. For bookkeeping that has to commit with the row
+     * even where no transaction is open. A throw surfaces to the caller, and rolls the
+     * row back with the transaction if there is one.
+     */
+    onRowStored?: (table: string, id: string) => void;
+
+    /**
      * Notified when `.dropStalePatches()` discards a write. The drop is otherwise
      * invisible by design — no row change, no CDC entry, no broadcast — and a
      * silent data loss with no trace is the worst of both worlds, so the shard
@@ -2974,8 +2983,10 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
         storage: options.storage,
     });
 
-    /** Append a post-image to the changelog when CDC is enabled; a no-op otherwise. */
+    /** Every row write reports here once: to `onRowStored`, and to the changelog when CDC is enabled. */
     const recordCdc = (table: string, id: string, op: CdcChange["op"], doc?: Record<string, unknown>): void => {
+        options.onRowStored?.(table, id);
+
         // A `.memory()` table never reaches the changelog. Its rows do not
         // survive the next eviction, so a CDC consumer replaying them would
         // materialize state the shard itself no longer believes in — and the log

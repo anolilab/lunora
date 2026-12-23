@@ -142,7 +142,7 @@ class VectorShard extends ShardDO {
         return Promise.reject(new Error("handleRpc must not run for admin RPCs"));
     }
 
-    /** A mutation exactly as the emitter wires it: hook held until the commit. */
+    /** A mutation whose sync is held until the commit. */
     public async mutate(write: (db: ReturnType<typeof createShardCtxDb>) => Promise<unknown>): Promise<void> {
         const db = createShardCtxDb({
             inTransaction: () => this.isInTransaction(),

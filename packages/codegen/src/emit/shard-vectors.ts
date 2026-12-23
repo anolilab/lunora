@@ -81,7 +81,6 @@ const emitVectorFragments = (
             // vector-sync hook keeps calling the bare facade.
             const bareVectors = vectorSync?.vectors ?? vectorsStub;
             const vectors = markUnvouchableReads(bareVectors, options.onRead, ["getByIds", "query"]);
-            const onWrite = vectorSync?.onWrite;
 `
         : "";
 
@@ -91,7 +90,10 @@ const emitVectorFragments = (
     // cannot drift apart. `undefined` when the app configured no `vectors`.
     const vectorSyncMethod = hasVectorIndexes
         ? `
-        private vectorSync(env: Record<string, unknown>): { backfill: VectorBackfillSync; onWrite: WriteHook; vectors: VectorSearchLike } | undefined {
+        /** The tables with a vector index: only their writes are synced and recorded. */
+        private readonly vectorTables: ReadonlySet<string> = new Set(vectorBackfillTargets(schema as unknown as VectorSchemaLike).map((target) => target.table));
+
+        private vectorSync(env: Record<string, unknown>): { backfill: VectorBackfillSync; onWrite: WriteHook; tables: ReadonlySet<string>; vectors: VectorSearchLike } | undefined {
             if (!config.vectors) {
                 return undefined;
             }
@@ -103,8 +105,14 @@ ${vectorNamespaceField}            const vectors = createContextVectors(lunora${
             return {
                 backfill: createVectorBackfillSync({ ${vectorNamespaceOption}schema: schema as unknown as VectorSchemaLike, vectors: rowVectors }),
                 onWrite: createVectorSyncHook({ ${vectorNamespaceOption}schema: schema as unknown as VectorSchemaLike, vectors: rowVectors }),
+                tables: this.vectorTables,
                 vectors,
             };
+        }
+
+        // What the shard's alarm retries a failed or lost sync through.
+        protected override vectorSyncTarget(): VectorSyncTarget | undefined {
+            return this.vectorSync((this.env ?? {}) as Record<string, unknown>);
         }
 
         // \`__lunora_admin__:backfillVectors\`: the rows that predate a vector index,

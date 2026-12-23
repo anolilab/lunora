@@ -10,6 +10,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from ".
 import useStudioClient from "../../hooks/use-studio-client";
 import { useT } from "../../i18n/i18n-context";
 import { errorMessage, fireAndForget, formatCell } from "../../lib/internal";
+import VectorSyncQueue from "./vector-sync-queue";
 
 interface VectorBrowserProps {
     /**
@@ -128,13 +129,14 @@ const VectorMatches = ({ matches }: { readonly matches: ReadonlyArray<VectorQuer
 };
 
 /**
- * Read-only **vector index browser**. Lists every Vectorize index the schema
+ * **Vector index browser**. Lists every Vectorize index the schema
  * declares (via the generated `LUNORA_VECTOR_INDEXES` registry — Vectorize can't
  * enumerate indexes at runtime), each merged with live `describe()` stats
  * (vector count, processing watermark) when the binding is reachable. Selecting
  * an index shows its declared shape and offers a similarity search: the worker
  * embeds the query text with the index's embedder and returns the nearest
  * matches. An index with no embedder lists read-only — the search reports it.
+ * Below them, the rows whose vectors are still to be synced.
  */
 
 export const VectorBrowser = ({ loadIndexes, runQuery }: VectorBrowserProps = {}): ReactElement => {
@@ -304,6 +306,8 @@ export const VectorBrowser = ({ loadIndexes, runQuery }: VectorBrowserProps = {}
                     {matches !== null && <VectorMatches matches={matches} />}
                 </section>
             )}
+
+            {indexes !== null && indexes.length > 0 && <VectorSyncQueue />}
         </div>
     );
 };

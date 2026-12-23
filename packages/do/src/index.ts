@@ -44,6 +44,7 @@ export { ROOT_DO_SIZE_WARN_BYTES, ROOT_SHARD_NAME, ShardDO, subscriptionListDelt
 export type { ShardRegistryRpc } from "./shard-registry-do";
 export { hostedShardRegistry, SHARD_REGISTRY_DO_NAME, ShardRegistryDO } from "./shard-registry-do";
 export { createStableIdFactory, createStableRandomFactory } from "./stable-id";
+export type { VectorSyncTarget } from "./vector-sync-runner";
 // Cloudflare implementations of the `@lunora/platform` host contracts. These
 // are what `@lunora/platform-cloudflare` will re-export as the default host.
 export { createShardAlarms, createShardDirectory, createShardHost, createShardKvStore, createSocketHost } from "@lunora/platform-cloudflare";
