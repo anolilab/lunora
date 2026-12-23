@@ -18,6 +18,7 @@ import {
     scoreTokens,
     searchPageScan,
     searchTermRange,
+    searchTerms,
 } from "../src/query";
 import { analyzedSearchText, analyzedSearchTokens, splitSearchTokens } from "../src/text";
 
@@ -416,6 +417,18 @@ describe(buildFtsMatch, () => {
         expect.assertions(1);
 
         expect(buildFtsMatch(["quick"])).toBe('"quick"*');
+    });
+});
+
+describe(searchTerms, () => {
+    it("counts a query as the builder does, in the index's language", () => {
+        expect.assertions(3);
+
+        const text = "The the café 東京都";
+
+        expect(searchTerms(text)).toStrictEqual(["the", "cafe", "東京", "京都"]);
+        expect(searchTerms(text, "en")).toStrictEqual(["cafe", "東京", "京都"]);
+        expect(searchTerms("  ")).toStrictEqual([]);
     });
 });
 

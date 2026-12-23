@@ -284,6 +284,9 @@ const WRITER_METHOD_GATING = {
 
     /** Schema-derived metadata: names marker columns, reaches no row. */
     softDeleteFields: "ungated",
+
+    /** Schema-derived metadata for the RLS update gate: names tables and columns, reaches no row. */
+    unsetOnNullFields: "ungated",
     replace: "inline-table-gated",
     restore: "inline-table-gated",
     /** The system-table reader: reserved tables, not user tables, so the per-table policy model does not apply. */

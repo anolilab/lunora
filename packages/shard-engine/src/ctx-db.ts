@@ -88,6 +88,8 @@ import type { GlobalDatabaseRouter } from "./global-database";
 import type { IndexFieldsByTable, SchemaColumns } from "./index-fields";
 import { describeIndexFields, describeSchemaColumns } from "./index-fields";
 import { NotFoundError } from "./not-found-error";
+import type { PatchIfOutcome } from "./patch-if";
+import { runPatchIf } from "./patch-if";
 import { assertInsertAllowed, assertPatchAllowed, operatorFields, readPatchField, resolvePatch } from "./patch-operators";
 import { applySelect, softDeleteScope } from "./query-args";
 import { encodePartitionKey, RANK_TIEBREAK, rankTableName, resolveRankPartition, sortColumnName } from "./rank";
@@ -162,6 +164,7 @@ import { ConflictError } from "./transaction";
 import type { TransactionHeadroomTracker } from "./transaction-headroom";
 import type { SchedulerLike, TriggerContextLike, TriggerEventLike, TriggerOpLike, TriggerTimingLike } from "./triggers";
 import { hasTrigger, runTriggers } from "./triggers";
+import { removeUnsetColumns, unsetOnNullColumns } from "./unset-columns";
 import type { TextFragment } from "./where-fragments";
 import { identifierText, joinText, rawText, textFragments } from "./where-fragments";
 import type { WhereSqlStrategy } from "./where-sql";
@@ -1793,15 +1796,12 @@ const beforeTriggerDocument = (row: Record<string, unknown>, stored: boolean): R
  * omitted key (not an own-enumerable property) stays a no-op, so callers who
  * never set a key keep their existing behaviour.
  */
-/** Bounded re-reads for `patchIf` when a concurrent write wins the row (see the local branch). */
-const PATCH_IF_MAX_ATTEMPTS = 5;
-
 const assertNoExplicitUndefined = (op: "patch" | "patchIf" | "replace", document: Record<string, unknown>): void => {
     for (const field of Object.keys(document)) {
         if (document[field] === undefined) {
             throw new LunoraError(
                 "INTERNAL",
-                `Cannot ${op} field '${field}' to undefined — use null to clear a nullable field, or omit the key to leave it unchanged.`,
+                `Cannot ${op} field '${field}' to undefined — use null to clear a nullable field${op === "replace" ? "" : " or remove an optional one"}, or omit the key to leave it unchanged.`,
             );
         }
     }
@@ -2072,6 +2072,7 @@ interface SchemaDerivations {
     readonly relationWrites: SchemaRelationWrites;
     readonly schemaColumns: SchemaColumns;
     readonly softDeleteFields: ReadonlyMap<string, string>;
+    readonly unsetOnNullFields: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
 const schemaDerivationCache = new WeakMap<SchemaLike, SchemaDerivations>();
@@ -2152,6 +2153,9 @@ const schemaDerivations = (schema: SchemaLike): SchemaDerivations => {
         relationWrites: describeSchemaRelationWrites(schema),
         schemaColumns: describeSchemaColumns(schema),
         softDeleteFields: readonlyMapView(deriveSoftDeleteFields(schema)),
+        unsetOnNullFields: readonlyMapView(
+            new Map(Object.entries(schema.tables).map(([tableName, definition]) => [tableName, readonlySetView(unsetOnNullColumns(definition))])),
+        ),
     };
 
     schemaDerivationCache.set(schema, derived);
@@ -2689,6 +2693,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
         relationWrites: schemaRelationWrites,
         schemaColumns,
         softDeleteFields,
+        unsetOnNullFields,
     } = schemaDerivations(schema);
 
     /**
@@ -4032,9 +4037,8 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
         tableName: string,
         id: string,
         args: { patch: Record<string, unknown>; where: WhereInput },
-        canRetry: boolean,
         patchRow: (patch: Record<string, unknown>) => Promise<void>,
-    ): Promise<{ applied: boolean; doc: Record<string, unknown> | null } | undefined> => {
+    ): Promise<PatchIfOutcome | undefined> => {
         const located = locateRowById(id, tableName);
 
         if (!located) {
@@ -4051,7 +4055,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
         try {
             await patchRow(args.patch);
         } catch (error) {
-            if (error instanceof ConflictError && error.kind === "occ" && canRetry) {
+            if (error instanceof ConflictError && error.kind === "occ") {
                 return undefined;
             }
 
@@ -5366,6 +5370,8 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
 
             const stamped = applyOnUpdate(tableDefinition, effectivePatch, mergedRow, auth);
 
+            removeUnsetColumns(unsetOnNullColumns(tableDefinition), effectivePatch, mergedRow);
+
             // Run column refinements on the merged row so a patch that flips a
             // field to an invalid value (e.g. negative amount) is rejected
             // before SQLite sees it.
@@ -5482,18 +5488,9 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // A before-update trigger's await can let a concurrent write in, and `patch`'s CAS then
             // raises an `occ` ConflictError. Re-locate and re-evaluate `where` on the new row image,
             // a bounded number of times, so a row that no longer matches reports `applied: false`.
-            for (let attempt = 1; attempt <= PATCH_IF_MAX_ATTEMPTS; attempt += 1) {
-                // eslint-disable-next-line no-await-in-loop -- each attempt re-reads the row after a conflict
-                const outcome = await patchIfAttempt(tableName, id, args, attempt < PATCH_IF_MAX_ATTEMPTS, (patch) =>
-                    writer.patch(tableName, id, patch, { verify: args.verify }),
-                );
-
-                if (outcome !== undefined) {
-                    return outcome;
-                }
-            }
-
-            throw new ConflictError(`patchIf on "${tableName}" kept conflicting; the row changed on every attempt`, "occ");
+            return runPatchIf(tableName, args.maxAttempts, async () =>
+                patchIfAttempt(tableName, id, args, (patch) => writer.patch(tableName, id, patch, { verify: args.verify })),
+            );
         },
 
         async patchMany(table, patches, batchOptions) {
@@ -5576,6 +5573,9 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
 
         /** Published so a chunked delete treats an already-soft-deleted row as gone — see `DatabaseWriterLike.softDeleteFields`. */
         softDeleteFields,
+
+        /** Published so the RLS gate judges the row a patch leaves — see `DatabaseWriterLike.unsetOnNullFields`. */
+        unsetOnNullFields,
 
         /** Published for the table facade's nested relation writes — see `DatabaseWriterLike.relationWrites`. */
         relationWrites,

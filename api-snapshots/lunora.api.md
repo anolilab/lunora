@@ -625,6 +625,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `MAX_SEARCH_TERMS` (const)
+
+Re-exported from `@lunora/shard-engine` — signature tracked at its source.
+
 ### `ManyRelation` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -1832,6 +1836,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 ### `rls` (const)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `searchTerms` (const)
+
+Re-exported from `@lunora/shard-engine` — signature tracked at its source.
 
 ### `serveStorageObject` (const)
 
@@ -6835,6 +6843,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `MAX_SEARCH_TERMS` (const)
+
+Re-exported from `@lunora/shard-engine` — signature tracked at its source.
+
 ### `ManyRelation` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -8042,6 +8054,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 ### `rls` (const)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `searchTerms` (const)
+
+Re-exported from `@lunora/shard-engine` — signature tracked at its source.
 
 ### `serveStorageObject` (const)
 

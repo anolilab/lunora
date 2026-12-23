@@ -77,8 +77,8 @@ are separable when handling errors.
 
 Conflicts surface to the caller as the `CONFLICT` error code (HTTP 409). There is
 no transparent server-side retry for a conflicting write; the caller decides, because the right response
-depends on what the mutation meant. `ctx.db.patchIf` retries internally: it re-reads the row and re-evaluates its
-`where` a bounded number of times before it raises the conflict.
+depends on what the mutation meant. `ctx.db.patchIf` is the exception, as
+[below](#how-often-patchif-retries).
 
 ```ts
 import { isConflictError } from "@lunora/client";
@@ -133,6 +133,27 @@ that constraint is what should drive your choice of shard key. When
 work genuinely must span shards, model it as a sequence of per-shard mutations
 with an explicit state machine, rather than assuming it will be all-or-nothing.
 See [Non-goals](/docs/non-goals) for why this trade-off is deliberate.
+
+## How often `patchIf` retries
+
+`ctx.db.patchIf` retries inside the call. A round reads the row, decides `where` and
+writes. When another writer changed the row in between, it starts the next round, so
+a row that no longer matches reports `applied: false`. It runs up to `maxAttempts`
+rounds (default 16) and then throws the conflict. A `.before` update trigger runs once
+per round, so keep it free of side effects.
+
+The result says how many rounds ran (`attempts`), and so does the conflict. Each
+round costs at least one read and one write, so on a `.global()` table a job with a
+query budget (D1 allows 50 queries per invocation on the Workers Free plan) lowers
+`maxAttempts` and stops early once the count adds up:
+
+```ts
+const { applied, attempts } = await ctx.db.patchIf("counters", id, {
+    maxAttempts: 3,
+    patch: { value: 1 },
+    where: { status: "open" },
+});
+```
 
 ## `.global()` tables
 

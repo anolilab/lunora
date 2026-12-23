@@ -823,18 +823,21 @@ describe("a mirror's update replayed through a deployed writer", () => {
         deployed.close();
     });
 
-    it("stores a transform column's output once, and an optional field's null as the mirror's patch did", async () => {
-        expect.assertions(2);
+    it("stores a transform column's output once, and removes an optional field the mirror's patch set to null", async () => {
+        expect.assertions(3);
 
         const mirror = await shard({ userId: "bob" });
         const deployed = await shard({ userId: "bob" });
         const writes: RemoteWrite[] = [];
 
-        // `patch` takes a null on an optional field, which a strict replace would refuse.
-        await recording(mirror, writes).patch("orders", "o1", { code: "x", memo: null });
+        const database = recording(mirror, writes);
+
+        await database.patch("orders", "o1", { memo: "kept" });
+        await database.patch("orders", "o1", { code: "x", memo: null });
         await replayRemoteWrites(deployed.writer, writes);
 
-        await expect(mirror.writer.get("orders", "o1")).resolves.toMatchObject({ code: "x!", memo: null });
+        expect(writes[1]).toMatchObject({ op: "update", unset: ["memo"] });
+        await expect(mirror.writer.get("orders", "o1")).resolves.toMatchObject({ code: "x!" });
         await expect(deployed.writer.get("orders", "o1")).resolves.toStrictEqual(await mirror.writer.get("orders", "o1"));
 
         mirror.close();

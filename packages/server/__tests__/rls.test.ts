@@ -69,7 +69,7 @@ interface FakeDatabase {
             tableName: string,
             id: string,
             args: { patch: Record<string, unknown>; where: Record<string, unknown> },
-        ) => Promise<{ applied: boolean; doc: Record<string, unknown> | null }>;
+        ) => Promise<{ applied: boolean; attempts: number; doc: Record<string, unknown> | null }>;
         patchMany: (
             table: string,
             patches: ReadonlyArray<{ id: string; patch: Record<string, unknown> }>,
@@ -101,6 +101,8 @@ interface FakeDatabase {
         restore: (table: string, id: string) => Promise<void>;
         /** Enable per-test to model a `.softDelete()` table: table → marker column. */
         softDeleteFields?: ReadonlyMap<string, string>;
+        /** Enable per-test: table → the columns a patch of `null` removes. */
+        unsetOnNullFields?: ReadonlyMap<string, ReadonlySet<string>>;
     };
 }
 
@@ -210,7 +212,7 @@ const createFakeDatabase = (rows: (Record<string, unknown> & { _id: string; tabl
             async patchIf(tableName, id, args) {
                 calls.push({ args, method: "patchIf", tableOrId: id });
 
-                return { applied: true, doc: { _id: id, table: tableName, ...args.patch } };
+                return { applied: true, attempts: 2, doc: { _id: id, table: tableName, ...args.patch } };
             },
             async patchMany(_table, patches) {
                 calls.push({ args: patches, method: "patchMany", tableOrId: "" });
@@ -1118,6 +1120,28 @@ describe("rls — write path", () => {
         await expect(run({ title: "new" })).resolves.toMatchObject({ applied: true });
     });
 
+    it("update policy sees a column a null patch removes as absent, as the store writes it", async () => {
+        expect.assertions(2);
+
+        const policy = definePolicy<TestContext>({
+            on: "update",
+            table: "documents",
+            when: ({ auth, row }) => row?.["claimedBy"] === auth.userId || !Object.hasOwn(row ?? {}, "claimedBy"),
+        });
+        const database = createFakeDatabase([{ _id: "d1", claimedBy: "u1", table: "documents" }]);
+
+        Object.assign(database.writer, { unsetOnNullFields: new Map([["documents", new Set(["claimedBy"])]]) });
+
+        const release = async (userId: string) =>
+            lunora.mutation
+                .use(rlsForTest<TestContext>([policy]))
+                .mutation(async ({ ctx }) => ctx.db.patchIf("documents", "d1", { patch: { claimedBy: null }, where: {} }))
+                .handler(makeContext(database, userId), {});
+
+        await expect(release("u2")).rejects.toMatchObject({ code: "FORBIDDEN" });
+        await expect(release("u1")).resolves.toMatchObject({ applied: true });
+    });
+
     it("withholds a conditional patch's row from a caller the read policy hides it from", async () => {
         expect.assertions(2);
 
@@ -1148,8 +1172,8 @@ describe("rls — write path", () => {
                 .mutation(async ({ ctx }) => ctx.db.patchIf("documents", "d1", { patch: { title: "new" }, where: {} }))
                 .handler(makeContext(fake, userId), {});
 
-        await expect(run("u1")).resolves.toStrictEqual({ applied: true, doc: null });
-        await expect(run("u2")).resolves.toStrictEqual({ applied: true, doc: expect.objectContaining({ _id: "d1" }) });
+        await expect(run("u1")).resolves.toStrictEqual({ applied: true, attempts: 2, doc: null });
+        await expect(run("u2")).resolves.toStrictEqual({ applied: true, attempts: 2, doc: expect.objectContaining({ _id: "d1" }) });
     });
 
     it("update policy allows patch when the row matches", async () => {

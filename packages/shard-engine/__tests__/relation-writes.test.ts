@@ -41,6 +41,13 @@ const schema: SchemaLike = {
             shape: { ownerId: col("id") },
             shardMode: { kind: "global" },
         },
+        // `.nullable()` on the `v.optional` itself, rather than on what it wraps.
+        globalPins: {
+            indexes: [],
+            relationMap: { owner: { field: "ownerId", kind: "one", references: "_id", table: "globalOwners" } },
+            shape: { ownerId: { _meta: { column: { notNull: false }, inner: col("id") }, kind: "optional" } },
+            shardMode: { kind: "global" },
+        },
         globalOwners: { indexes: [], shape: { name: col("string") }, shardMode: { kind: "global" } },
         orgs: { indexes: [], shape: { name: col("string") }, shardMode: { field: "_id", kind: "shardBy" } },
         posts: {
@@ -66,11 +73,12 @@ describe(describeRelationWrites, () => {
     const described = describeRelationWrites(schema);
 
     it("reads the foreign key's nullability off the table that holds it", () => {
-        expect.assertions(4);
+        expect.assertions(5);
 
         // to-one: the key is on THIS table
         expect(described["posts"]?.["author"]).toMatchObject({ field: "authorId", kind: "one", nullable: true, table: "users" });
         expect(described["comments"]?.["post"]).toMatchObject({ nullable: false });
+        expect(described["globalPins"]?.["owner"]).toMatchObject({ nullable: true });
         // to-many: the key is on the TARGET table
         expect(described["users"]?.["posts"]).toMatchObject({ field: "authorId", kind: "many", nullable: true, table: "posts" });
         expect(described["posts"]?.["comments"]).toMatchObject({ nullable: false });
@@ -97,6 +105,7 @@ describe(describeRelationWrites, () => {
             "audits",
             "comments",
             "globalNotes",
+            "globalPins",
             "orgPosts",
             "orgTags",
             "posts",

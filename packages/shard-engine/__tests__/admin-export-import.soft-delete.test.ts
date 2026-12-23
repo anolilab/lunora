@@ -16,7 +16,8 @@ const schema: SchemaLike = {
     tables: {
         notes: {
             indexes: [],
-            shape: { deletedAt: { kind: "optional" }, title: { kind: "string" } },
+            // The marker as `.softDelete()` declares it, `v.optional(v.number().nullable())`: `restore()` writes it `null`.
+            shape: { deletedAt: { _meta: { inner: { _meta: { column: { notNull: false } }, kind: "number" } }, kind: "optional" }, title: { kind: "string" } },
             softDeleteMode: { field: "deletedAt" },
         },
     },

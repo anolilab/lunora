@@ -90,6 +90,9 @@ type PathWhere<Doc, Paths extends string = ScalarPaths<Doc>> = [Paths] extends [
 // eslint-disable-next-line unicorn/prevent-abbreviations -- `Doc` mirrors the public Doc<T> naming; this name is rendered in the API snapshot
 type PathPatch<Doc, Paths extends string = ColumnPaths<Doc>> = [Paths] extends [never] ? unknown : { [P in Paths]?: DocPathValue<Doc, P> };
 
+/** `null` for a column a stored document may lack: patching it `null` removes the field. */
+type UnsetFor<Stored, K> = K extends keyof Stored ? (undefined extends Stored[K] ? null : never) : never;
+
 /**
  * The relation-predicate portion of {@link WhereOf}: each declared relation on
  * `T` contributes a kind-dispatched node — `one` → `{ is?; isNot? }`, `many` →
@@ -663,7 +666,7 @@ export interface TableWriterFacade<
         (values: ReadonlyArray<IM[T]>, options: { limit?: number; skipDuplicates: true }): Promise<(Id<string & T> | null)[]>;
         (values: ReadonlyArray<IM[T]>, options?: { limit?: number; skipDuplicates?: boolean }): Promise<Id<string & T>[]>;
     };
-    patch: (id: Id<string & T>, values: PatchValues<IM[T]> & RelationWrites<DM, REL, T>) => Promise<void>;
+    patch: (id: Id<string & T>, values: PatchValues<IM[T], DM[T]> & RelationWrites<DM, REL, T>) => Promise<void>;
 
     /**
      * Patch many rows in this table. Pass an array of `{ id, values }` or
@@ -671,8 +674,8 @@ export interface TableWriterFacade<
      * the actual patched count. Atomic within a mutation.
      */
     patchMany: {
-        (patches: ReadonlyArray<{ id: Id<string & T>; values: PatchValues<IM[T]> }>, options?: { limit?: number }): Promise<{ patched: number }>;
-        (args: { limit?: number; values: PatchValues<IM[T]>; where: Partial<DM[T]> }): Promise<{ patched: number }>;
+        (patches: ReadonlyArray<{ id: Id<string & T>; values: PatchValues<IM[T], DM[T]> }>, options?: { limit?: number }): Promise<{ patched: number }>;
+        (args: { limit?: number; values: PatchValues<IM[T], DM[T]>; where: Partial<DM[T]> }): Promise<{ patched: number }>;
     };
     replace: (id: Id<string & T>, values: IM[T]) => Promise<void>;
 
@@ -688,12 +691,12 @@ export interface TableWriterFacade<
     upsert: (args: {
         create: InsertValues<DM, IM, REL, T>;
         target: UpsertTargetOf<DM, T>;
-        update?: PatchValues<IM[T]> & RelationWrites<DM, REL, T>;
+        update?: PatchValues<IM[T], DM[T]> & RelationWrites<DM, REL, T>;
     }) => Promise<{ created: boolean; id: Id<string & T> }>;
 
     /** Sequential {@link TableWriterFacade.upsert} over many rows sharing one `target`; one result per input row, in order. */
     upsertMany: (args: {
-        rows: ReadonlyArray<{ create: InsertValues<DM, IM, REL, T>; update?: PatchValues<IM[T]> & RelationWrites<DM, REL, T> }>;
+        rows: ReadonlyArray<{ create: InsertValues<DM, IM, REL, T>; update?: PatchValues<IM[T], DM[T]> & RelationWrites<DM, REL, T> }>;
         target: UpsertTargetOf<DM, T>;
     }) => Promise<{ created: boolean; id: Id<string & T> }[]>;
 }
@@ -702,11 +705,12 @@ export interface TableWriterFacade<
 export type UpsertTargetOf<DM, T extends keyof DM> = ReadonlyArray<keyof DM[T] & string> | (keyof DM[T] & string);
 
 /**
- * The values a `patch` accepts: any column's own type, and for a number or boolean
- * column also an atomic operator ({@link NumberFieldOperator}, {@link BooleanFieldOperator}).
+ * The values a `patch` accepts: any column's own type, for a number or boolean
+ * column also an atomic operator ({@link NumberFieldOperator}, {@link BooleanFieldOperator}),
+ * and `null`, which removes the field, for a column that is optional in the `Stored` document.
  */
-export type PatchValues<Row> = PathPatch<Row> & {
-    [K in keyof Row]?: Row[K] | OperatorFor<NonNullable<Row[K]>>;
+export type PatchValues<Row, Stored> = PathPatch<Row> & {
+    [K in keyof Row]?: Row[K] | OperatorFor<NonNullable<Row[K]>> | UnsetFor<Stored, K>;
 };
 
 /** What `explain` returns: the SQL a read compiles to, its bound parameters, and the database's plan for it. */

@@ -50,6 +50,19 @@ you get a `DatabaseWriter` with `insert`, `patch`, `replace` and `delete` (plus
 the batch forms below). Both are typed by your schema, so
 `ctx.db.insert("messages", ...)` errors at compile time if the shape is wrong.
 
+### Removing an optional field
+
+Patching a `v.optional(...)` column with `null` removes the field, on a shard table and on a `.global()` one:
+
+```ts
+await ctx.db.items.patch(id, { note: null }); // `note: v.optional(v.string())` is now absent
+```
+
+A column whose type accepts `null`, such as `v.optional(v.union(v.string(), v.null()))` or `.nullable()`,
+stores the `null` instead. (One exception: a `.global()` table cannot tell what a `v.from(schema)` column
+accepts, so an optional one is removed there.) The same applies to `patchIf`, `patchMany`, the `update` side of `upsert` and an
+`onDelete: "set null"`. `insert` and `replace` take a whole document, so there you leave the field out.
+
 ### Atomic updates
 
 A number column accepts an operator in place of a value, and a boolean column

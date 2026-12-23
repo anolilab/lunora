@@ -160,6 +160,7 @@ describe("ctx-db .dropStalePatches()", () => {
 
         await expect(writer.patchIf?.("documents", id, { patch: { title: "mine" }, where: { body: "b" } })).resolves.toStrictEqual({
             applied: false,
+            attempts: 1,
             doc: expect.objectContaining({ title: "theirs" }),
         });
         await expect(writer.get("documents", id)).resolves.toMatchObject({ title: "theirs" });

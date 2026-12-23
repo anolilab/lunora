@@ -697,7 +697,8 @@ const softRankSchema: SchemaLike = {
             shape: {
                 archived: col("boolean"),
                 body: col("string"),
-                deletedAt: optionalCol("number"),
+                // The marker as `.softDelete()` declares it, `v.optional(v.number().nullable())`.
+                deletedAt: { _meta: { column: { notNull: true }, inner: col("number", { notNull: false }) }, kind: "optional" },
                 priority: col("number"),
                 slug: col("string"),
             },
@@ -3159,6 +3160,7 @@ describe("createSqlCtxDb — patchIf decides in one conditional UPDATE", () => {
 
         await expect(writer.patchIf?.("counters", id, { patch: { value: 2 }, where: { value: 1 } })).resolves.toStrictEqual({
             applied: true,
+            attempts: 1,
             doc: expect.objectContaining({ _id: id, name: "a", value: 2 }),
         });
         await expect(writer.get("counters", id)).resolves.toMatchObject({ value: 2 });
@@ -3172,6 +3174,7 @@ describe("createSqlCtxDb — patchIf decides in one conditional UPDATE", () => {
 
         await expect(writer.patchIf?.("counters", id, { patch: { value: 9 }, where: { value: 5 } })).resolves.toStrictEqual({
             applied: false,
+            attempts: 1,
             doc: expect.objectContaining({ _id: id, value: 1 }),
         });
         await expect(writer.get("counters", id)).resolves.toMatchObject({ value: 1 });
@@ -3194,7 +3197,11 @@ describe("createSqlCtxDb — patchIf decides in one conditional UPDATE", () => {
 
         await writer.insert("counters", { name: "a", value: 1 });
 
-        await expect(writer.patchIf?.("counters", "missing", { patch: { value: 2 }, where: {} })).resolves.toStrictEqual({ applied: false, doc: null });
+        await expect(writer.patchIf?.("counters", "missing", { patch: { value: 2 }, where: {} })).resolves.toStrictEqual({
+            applied: false,
+            attempts: 1,
+            doc: null,
+        });
     });
 
     it.each([
@@ -3227,6 +3234,53 @@ describe("createSqlCtxDb — patchIf decides in one conditional UPDATE", () => {
             code: "CONFLICT",
         });
         expect(updates()).toBe(16);
+    });
+
+    it.each([1, 3])("stops after maxAttempts rounds and says how many it ran (%i)", async (maxAttempts) => {
+        expect.assertions(2);
+
+        const { exec: contended, updates } = interceptUpdates(() => {
+            bumpVersion();
+        });
+        const id = await makeWriter().insert("counters", { name: "a", value: 0 });
+
+        await expect(
+            makeWriter(makeSqliteDialect(), contended).patchIf?.("counters", id, { maxAttempts, patch: { value: 1 }, where: { value: 0 } }),
+        ).rejects.toMatchObject({ attempts: maxAttempts, code: "CONFLICT", kind: "occ" });
+        expect(updates()).toBe(maxAttempts);
+    });
+
+    it("reports the rounds an applied patch and a late non-match took", async () => {
+        expect.assertions(2);
+
+        const id = await makeWriter().insert("counters", { name: "a", value: 0 });
+        // The first UPDATE of each call loses the row once.
+        const applied = interceptUpdates((updateNumber) => {
+            if (updateNumber === 1) {
+                bumpVersion();
+            }
+        });
+
+        await expect(
+            makeWriter(makeSqliteDialect(), applied.exec).patchIf?.("counters", id, { patch: { value: 1 }, where: { value: 0 } }),
+        ).resolves.toMatchObject({ applied: true, attempts: 2 });
+
+        const rejected = interceptUpdates(() => {
+            bumpVersion(`"value" = 9, `);
+        });
+
+        await expect(
+            makeWriter(makeSqliteDialect(), rejected.exec).patchIf?.("counters", id, { patch: { value: 2 }, where: { value: 1 } }),
+        ).resolves.toMatchObject({ applied: false, attempts: 2 });
+    });
+
+    it.each([0, 1.5, Number.NaN, Number.POSITIVE_INFINITY])("refuses maxAttempts %s before reading", async (maxAttempts) => {
+        expect.assertions(1);
+
+        const writer = makeWriter();
+        const id = await writer.insert("counters", { name: "a", value: 0 });
+
+        await expect(writer.patchIf?.("counters", id, { maxAttempts, patch: { value: 1 }, where: {} })).rejects.toMatchObject({ code: "BAD_REQUEST" });
     });
 
     describe("explain", () => {

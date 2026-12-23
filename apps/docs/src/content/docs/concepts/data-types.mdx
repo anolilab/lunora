@@ -101,9 +101,11 @@ These are different, and the difference is load-bearing:
   empty**.
 
 That distinction shows up when you write. `patch` rejects an explicit
-`undefined`: to clear a nullable field set it to `null`, and to leave a field
-untouched omit the key entirely. Setting a field to `undefined` is an error
-rather than a silent no-op, because the two intents are too easy to confuse.
+`undefined`: to clear a nullable field or
+[remove an optional one](/docs/concepts/queries-mutations#removing-an-optional-field)
+set it to `null`, and to leave a field untouched omit the key entirely. Setting a
+field to `undefined` is an error rather than a silent no-op, because the two
+intents are too easy to confuse.
 
 ## Values that JSON cannot carry
 

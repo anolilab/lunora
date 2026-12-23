@@ -181,7 +181,7 @@ describe("createShardCtxDb — patch/replace/delete", () => {
         await writer.insert("messages", { authorId: "u1", channelId: "c1", text: "hi" });
 
         await expect(writer.patch("messages", "m_1", { text: undefined })).rejects.toThrow(
-            "Cannot patch field 'text' to undefined — use null to clear a nullable field, or omit the key to leave it unchanged.",
+            "Cannot patch field 'text' to undefined — use null to clear a nullable field or remove an optional one, or omit the key to leave it unchanged.",
         );
 
         // The silent delete must not have happened: the field is untouched.

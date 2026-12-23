@@ -148,10 +148,12 @@ describe("hyperdrive global — Postgres (pglite) integration", () => {
 
             await expect(writer.patchIf?.("todos", "t1", { patch: { seq: 10 }, where: { seq: 99 } })).resolves.toStrictEqual({
                 applied: false,
+                attempts: 1,
                 doc: expect.objectContaining({ _id: "t1", seq: 1 }),
             });
             await expect(writer.patchIf?.("todos", "t1", { patch: { seq: 10 }, where: { archived: false, seq: 1 } })).resolves.toStrictEqual({
                 applied: true,
+                attempts: 1,
                 doc: expect.objectContaining({ _id: "t1", seq: 10 }),
             });
             await expect(writer.get("todos", "t1")).resolves.toMatchObject({ seq: 10 });

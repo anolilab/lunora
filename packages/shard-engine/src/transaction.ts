@@ -24,9 +24,13 @@ export class ConflictError extends LunoraError {
     /** Why the conflict fired; `occ` is the contention signal the metrics layer counts. */
     public readonly kind: ConflictKind;
 
-    public constructor(message: string = "Optimistic concurrency conflict", kind: ConflictKind = "conflict") {
+    /** How many rounds `patchIf` ran before giving up; `undefined` on every other conflict. */
+    public readonly attempts?: number;
+
+    public constructor(message: string = "Optimistic concurrency conflict", kind: ConflictKind = "conflict", attempts?: number) {
         super("CONFLICT", message, { name: "ConflictError" });
         this.kind = kind;
+        this.attempts = attempts;
     }
 }
 

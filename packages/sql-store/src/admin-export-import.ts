@@ -10,7 +10,7 @@
 
 import { toErrorBody } from "@lunora/errors";
 import type { DatabaseWriterLike, ImportConflictMode, SchemaLike } from "@lunora/shard-engine";
-import { DEFAULT_GLOBAL_DATABASE, holdsGlobalRows } from "@lunora/shard-engine";
+import { DEFAULT_GLOBAL_DATABASE, holdsGlobalRows, nullMeansAbsent } from "@lunora/shard-engine";
 import { decodeWire, encodeWire, needsWireEncoding } from "@lunora/wire";
 import type { SQL } from "drizzle-orm";
 import { sql } from "drizzle-orm";
@@ -161,36 +161,23 @@ const exportSqlGlobalRows = async function* (
 };
 
 /**
- * Structural read of a validator's `.nullable()` flag — `.nullable()` is the one
- * thing that clears `notNull`.
- */
-const acceptsNull = (validator: { readonly _meta?: { readonly column?: { readonly notNull?: boolean } } } | undefined): boolean =>
-    validator?._meta?.column?.notNull === false;
-
-/**
  * Drop `null`s that mean "this optional field was never set".
  *
  * A `.global()` table stores real columns, so an unset `v.optional(...)` field is
  * a SQL NULL. Snapshots taken before the export decoder learned that (see
- * `nullMeansAbsent` in `@lunora/sql-store`) carry `"field": null` on the wire —
+ * `nullMeansAbsent` in `@lunora/shard-engine`) carry `"field": null` on the wire —
  * and `optional(string).parse(null)` throws, so every row that simply had no
  * value for an optional column was rejected on restore and silently missing from
  * the restored table. Normalised once, here, so both the validation below and the
  * writer see the field as absent, which is what it was.
  *
- * A `.nullable()` column keeps its `null`: there it is a value, not an absence.
+ * A column whose type accepts `null` keeps it: there it is a value, not an absence.
  */
 const normalizeUnsetOptionals = (definition: SchemaLike["tables"][string], document: Record<string, unknown>): Record<string, unknown> => {
     const unset = new Set<string>();
 
     for (const [field, validator] of Object.entries(definition.shape)) {
-        if (document[field] !== null || validator.kind !== "optional" || acceptsNull(validator)) {
-            continue;
-        }
-
-        const inner = validator._meta?.inner;
-
-        if (!acceptsNull(inner)) {
+        if (document[field] === null && nullMeansAbsent(validator)) {
             unset.add(field);
         }
     }

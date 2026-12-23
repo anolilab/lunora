@@ -373,6 +373,8 @@ export { LunoraError } from "@lunora/errors";
 // package alongside query/mutation/action (it lives in @lunora/scheduler).
 export type { CronJob, CronJobsBuilder, CronScheduleKind, DailySchedule, IntervalSchedule, MonthlySchedule, WeeklySchedule } from "@lunora/scheduler";
 export { cronJobs } from "@lunora/scheduler";
+// The term count `.searchIndex()` enforces, from the module both search engines count with.
+export { MAX_SEARCH_TERMS, searchTerms } from "@lunora/shard-engine";
 export type { ColumnValidator, GeoPoint, Id, Infer, Validator, ValidatorKind } from "@lunora/values";
 export { v } from "@lunora/values";
 export { ValidationError } from "@lunora/values";

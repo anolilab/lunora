@@ -27,7 +27,7 @@ const NULL_ACCEPTING_KINDS = new Set(["any", "null"]);
 interface NullShapeReader<T> {
     kindOf: (node: T) => string | undefined;
     membersOf: (node: T) => ReadonlyArray<T> | undefined;
-    /** `.nullable()` was applied — on a union member it keeps its own kind, so the kind alone misses it. */
+    /** `.nullable()` was applied, to the node or to what its `v.optional` wraps. It leaves the kind as it was, so the kind alone misses it. */
     nullableOf: (node: T) => boolean;
 }
 
@@ -60,7 +60,7 @@ const validatorAcceptsNull = (validator: KindedValidator): boolean =>
     acceptsNullBy(validator, {
         kindOf: effectiveKind,
         membersOf: (node) => (unwrapOptional(node)._meta as ValidatorMeta | undefined)?.members,
-        nullableOf: (node) => (unwrapOptional(node)._meta as ValidatorMeta | undefined)?.column?.notNull === false,
+        nullableOf: (node) => [node, unwrapOptional(node)].some((each) => (each._meta as ValidatorMeta | undefined)?.column?.notNull === false),
     });
 
 /** Structural slice of `@lunora/codegen`'s `ValidatorIR` — kept local so `shared/` stays dependency-free. */
@@ -90,7 +90,7 @@ const irAcceptsNull = (ir: NullableIr): boolean =>
     acceptsNullBy(ir, {
         kindOf: irKind,
         membersOf: (node) => irUnwrapOptional(node).members,
-        nullableOf: (node) => irUnwrapOptional(node).column?.notNull === false,
+        nullableOf: (node) => [node, irUnwrapOptional(node)].some((each) => each.column?.notNull === false),
     });
 
 export type { NullableIr };
