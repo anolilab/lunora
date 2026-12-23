@@ -1,7 +1,11 @@
 import type { LunoraClient } from "@lunora/client";
+import type { AuthSeed, InitialAuth } from "@lunora/client/auth";
 import { LunoraError } from "@lunora/errors";
 import type { App, InjectionKey } from "vue";
 import { inject, provide } from "vue";
+
+/** Carries `initialAuth` beside the client. Provided per app, so one server request's seed never meets another's. */
+const LUNORA_AUTH_SEED_KEY: InjectionKey<AuthSeed> = Symbol.for("@lunora/vue/auth-seed");
 
 /**
  * Injection key carrying the {@link LunoraClient} down the component tree.
@@ -10,6 +14,17 @@ import { inject, provide } from "vue";
  */
 // A registered symbol, not a fresh one: a second copy of this package must inject the key the first copy provided.
 export const LUNORA_INJECTION_KEY: InjectionKey<LunoraClient> = Symbol.for("@lunora/vue/client");
+
+export interface ProvideLunoraOptions {
+    /**
+     * The session a server render already resolved, so `useAuth` and the auth gates render it on the server and
+     * through hydration instead of `loading`. Pass the same value on both sides.
+     *
+     * Display state only: `getCurrentUser()` still runs once a component subscribes and its answer replaces this, and
+     * until then no queued write is replayed and no cached read is served on it.
+     */
+    initialAuth?: InitialAuth;
+}
 
 /**
  * Vue plugin form: `app.use(createLunora(client))`. Mirrors the React
@@ -21,10 +36,14 @@ export const LUNORA_INJECTION_KEY: InjectionKey<LunoraClient> = Symbol.for("@lun
  * only wires it into Vue's `provide`/`inject` graph (read it with
  * {@link useLunora}); it adds no React, no store, and no extra reactivity layer.
  */
-export const createLunora = (client: LunoraClient): { install: (app: App) => void } => {
+export const createLunora = (client: LunoraClient, { initialAuth }: ProvideLunoraOptions = {}): { install: (app: App) => void } => {
     return {
         install(app: App): void {
             app.provide(LUNORA_INJECTION_KEY, client);
+
+            if (initialAuth !== undefined) {
+                app.provide(LUNORA_AUTH_SEED_KEY, { auth: initialAuth, client });
+            }
         },
     };
 };
@@ -35,9 +54,16 @@ export const createLunora = (client: LunoraClient): { install: (app: App) => voi
  * when you'd rather scope the client to a subtree than the whole app. Must run
  * synchronously inside `setup()` (Vue's `provide` constraint).
  */
-export const provideLunora = (client: LunoraClient): void => {
+export const provideLunora = (client: LunoraClient, { initialAuth }: ProvideLunoraOptions = {}): void => {
     provide(LUNORA_INJECTION_KEY, client);
+
+    if (initialAuth !== undefined) {
+        provide(LUNORA_AUTH_SEED_KEY, { auth: initialAuth, client });
+    }
 };
+
+/** The nearest `initialAuth`, for `useAuth` to hand the identity store. */
+export const useLunoraAuthSeed = (): AuthSeed | undefined => inject(LUNORA_AUTH_SEED_KEY, undefined);
 
 /**
  * Read the {@link LunoraClient} from the nearest provider — the Vue counterpart

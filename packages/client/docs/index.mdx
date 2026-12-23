@@ -319,6 +319,30 @@ authorizes requests; a failed identity round-trip is a fact about the network,
 not about the session. A cookie session carries no bearer token at all, so the
 first resolve always asks the server — a null token is not an answer.
 
+### Rendering the session on the server
+
+A server render often knows the session already. Every adapter's provider takes it as
+`initialAuth`, so the auth gates render their settled branch on the server and through
+hydration instead of `loading`:
+
+```ts
+const initialAuth = session ? { status: "authenticated", user: { id: session.user.id, name: session.user.name } } : { status: "unauthenticated", user: null };
+```
+
+Pass the same value on the server and in the browser, and only the user fields the UI
+shows: they are embedded in the page. The value is **display state only**.
+`getCurrentUser()` still runs on the first subscribe and its answer replaces it, and until
+then the client replays no queued write and serves no cached read on it. It also ends
+early if the app sets another user's token or signs out.
+
+| Adapter   | Where it goes                                                       |
+| --------- | ------------------------------------------------------------------- |
+| React     | `<LunoraProvider client={client} initialAuth={initialAuth}>`        |
+| Solid     | `<LunoraProvider client={client} initialAuth={initialAuth}>`        |
+| Vue, Nuxt | `createLunora(client, { initialAuth })`, `provideLunora(client, …)` |
+| Svelte    | `setLunoraClient(client, { initialAuth })`                          |
+| Angular   | `provideLunora(options, { initialAuth: () => … })`                  |
+
 ## Keeping a query warm
 
 By default a live query is unsubscribed the moment its last consumer detaches, so leaving a screen and coming back shows `loading` (or `cached`) again and seeds from the network. Set `keepWarmMs` to hold the subscription, and its latest value, for a window after the last consumer leaves. A consumer that attaches inside the window is handed the held value at once with provenance `complete`, and no new `subscribe` frame is sent.
@@ -425,6 +449,32 @@ client.subscribe(api.messages.list, { channelId }, render, {
 });
 ```
 
+### `onAnswered`
+
+**Type:** `(result: { ok: boolean }) => void`. An option of `client.subscribe`, and of every
+adapter's live-query function. It is called each time the server answers the query: with
+a value, with a `resume` or `settled` frame that says the held value is still current, or
+with a refusal (`ok: false`). `ok` is also `false` when the server
+cancels the query, and for a frame or arguments this client could not decode or encode.
+
+After a reconnect the server often answers with `resume`, which changes no value and
+leaves the provenance `complete`, so this is the signal that clears a per-query "may be
+out of date" mark:
+
+```ts
+client.onConnectionStatus((status) => {
+    if (status !== "connected") markStale();
+});
+client.subscribe(api.messages.list, { channelId }, render, {
+    onAnswered: ({ ok }) => {
+        if (ok) clearStale();
+    },
+});
+```
+
+A subscriber that joins a query already answered on the current connection is told that
+answer at once. A rate-limited subscribe that the client is about to retry is not reported.
+
 ### `subscribeLiveTopic(options)`
 
 **Type:** `(options: SubscribeLiveTopicOptions) => () => void`. Follows a live topic
@@ -446,11 +496,14 @@ sends no keepalive. A runtime whose `fetch` has no `response.body` reads the pay
 one `text()` call, so the bound does not apply there. `client.httpStream` and the React
 `useHttpStream` hook take the same `idleTimeoutMs` option.
 
-### `getIdentityStore(client)`
+### `getIdentityStore(client, seed?)`
 
-**Type:** `(client: LunoraClient) => IdentityStore`. Returns the identity store that
-`@lunora/client/auth` uses for one client. The store is created on first access and
-reused for that client, so each client makes one identity request.
+**Type:** `(client: LunoraClient, seed?: AuthSeed | null) => IdentityStore`. Returns the identity
+store that `@lunora/client/auth` uses for one client. The store is created on first access and
+reused for that client, so each client makes one identity request. With a `seed`
+(`{ auth: initialAuth, client }`) the result reports the seed until the server answers. The
+seed is never written to the shared store, so one server request's session cannot reach
+another through a shared client.
 
 ### `createUpload(options)`
 

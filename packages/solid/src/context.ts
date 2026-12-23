@@ -1,4 +1,5 @@
 import type { LunoraClient } from "@lunora/client";
+import type { AuthSeed } from "@lunora/client/auth";
 import { LunoraError } from "@lunora/errors";
 import type { Context } from "solid-js";
 import { useContext } from "solid-js";
@@ -24,6 +25,16 @@ export const LunoraContext: Context<LunoraClient | undefined> = sharedContext<Lu
  * seed it. Internal: not re-exported.
  */
 export const LunoraClientSwappedContext: Context<boolean> = sharedContext<boolean>("lunora-client-swapped", false);
+
+/**
+ * The provider's `initialAuth` with the client it came with, read by `createAuth`. Context, so one server render's seed
+ * never meets another's. Internal: not re-exported.
+ */
+// eslint-disable-next-line unicorn/no-null -- Solid 2 throws when a context whose default is `undefined` is read with no provider above
+export const LunoraAuthSeedContext: Context<AuthSeed | null> = sharedContext<AuthSeed | null>("lunora-auth-seed", null);
+
+/** The nearest `initialAuth`, for `createAuth` to hand the identity store. */
+export const useLunoraAuthSeed = (): AuthSeed | null => useContext(LunoraAuthSeedContext);
 
 /** Whether the nearest `<LunoraProvider>` has swapped its `client` since it first rendered. */
 export const useLunoraClientSwapped = (): boolean => {

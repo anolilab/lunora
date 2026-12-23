@@ -96,8 +96,11 @@ export type {
     Preloaded,
     QueryProvenance,
     ReturnOf,
+    SubscriptionAnswer,
+    SubscriptionAnswerCallback,
     SubscriptionError,
     SubscriptionErrorCallback,
     Unsubscribe,
 } from "@lunora/client";
+export type { InitialAuth } from "@lunora/client/auth";
 export type { LocalRow, LocalRowsOf, LocalValue, QuerySource, QueryValue } from "@lunora/client/query";

@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { AdapterDriver, Mounted } from "../../client/__tests__/lib/adapter-scenarios";
 import { PRESENCE, scenarios } from "../../client/__tests__/lib/adapter-scenarios";
 import { createProvenanceFixture, QUERY } from "../../client/__tests__/lib/provenance-fixture";
+import { hydratePreloaded } from "../src/hydrate-preloaded";
 import { mutation } from "../src/mutation";
 import { presence } from "../src/presence";
 import { query } from "../src/query";
@@ -48,9 +49,10 @@ const driver: AdapterDriver = {
 
         return mountStore(handle.present, handle.teardown);
     },
+    preloaded: (client, preloaded, options) => mountStore(hydratePreloaded(preloaded, client as LunoraClient, options)),
     provenance: (client, ref, args) => mountStore(queryProvenance(client as LunoraClient, ref, args)),
     query: (client, ref, args, options) => mountStore(query(client as LunoraClient, ref, args, options)),
-    subscription: (client, ref, args, { onError }) => mountStore(subscription(client as LunoraClient, ref, args, { onError }).data),
+    subscription: (client, ref, args, options) => mountStore(subscription(client as LunoraClient, ref, args, options).data),
 };
 
 describe("@lunora/svelte behavioural parity", () => {

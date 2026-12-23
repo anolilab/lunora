@@ -1,4 +1,4 @@
-import type { FunctionReference, Preloaded, SubscriptionErrorCallback } from "@lunora/client";
+import type { FunctionReference, Preloaded, SubscriptionAnswerCallback, SubscriptionErrorCallback } from "@lunora/client";
 import type { Accessor } from "solid-js";
 import { createSignal } from "solid-js";
 
@@ -39,7 +39,10 @@ import { onMounted } from "./solid-compat";
  * `Accessor<T | undefined>` type. The same holds under a `LunoraProvider` whose
  * `client` was swapped: the value was preloaded for the first client.
  */
-const hydratePreloaded = <T>(preloaded: Preloaded<T>, options: { onError?: SubscriptionErrorCallback } = {}): Accessor<T | undefined> => {
+const hydratePreloaded = <T>(
+    preloaded: Preloaded<T>,
+    options: { onAnswered?: SubscriptionAnswerCallback; onError?: SubscriptionErrorCallback } = {},
+): Accessor<T | undefined> => {
     const client = useLunora();
 
     const { args, functionPath, shardKey, value } = preloaded;
@@ -63,7 +66,11 @@ const hydratePreloaded = <T>(preloaded: Preloaded<T>, options: { onError?: Subsc
             setData(() => undefined);
         }
 
-        const unsubscribe = client.subscribe(functionRef, args, (next) => setData(() => next as T), { onError: options.onError, shardKey });
+        const unsubscribe = client.subscribe(functionRef, args, (next) => setData(() => next as T), {
+            onAnswered: options.onAnswered,
+            onError: options.onError,
+            shardKey,
+        });
 
         return () => {
             offIdentity();

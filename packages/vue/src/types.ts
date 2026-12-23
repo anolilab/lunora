@@ -1,4 +1,4 @@
-import type { SubscriptionErrorCallback } from "@lunora/client";
+import type { SubscriptionAnswerCallback, SubscriptionErrorCallback } from "@lunora/client";
 import type { QuerySource } from "@lunora/client/query";
 
 /** Options shared by the live-query composables. */
@@ -10,6 +10,12 @@ export interface UseQueryOptions {
      * same query asked for wins. `0` unsubscribes at once.
      */
     keepWarmMs?: number;
+
+    /**
+     * Called each time the server answers the query, a `resume` or `settled` that changes no value included, with
+     * `ok: false` for a refusal. See the `onAnswered` option of `LunoraClient.subscribe`.
+     */
+    onAnswered?: SubscriptionAnswerCallback;
 
     /**
      * Called when the server pushes a subscription-scoped error (an RLS denial, a
@@ -52,6 +58,8 @@ export {
     type Preloaded,
     type QueryProvenance,
     type ReturnOf,
+    type SubscriptionAnswer,
+    type SubscriptionAnswerCallback,
     type SubscriptionError,
     type SubscriptionErrorCallback,
     type Unsubscribe,

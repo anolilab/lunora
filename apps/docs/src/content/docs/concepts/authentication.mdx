@@ -427,6 +427,10 @@ cases. The four states and what each one means are tabulated in the
 [`@lunora/client` reference](/docs/packages/client); `unreachable` is the one
 worth knowing about, and it gates as **authenticated**.
 
+A server-rendered page can skip the `loading` state: pass the session it resolved as
+`initialAuth` on the provider. See
+[Rendering the session on the server](/docs/packages/client#rendering-the-session-on-the-server).
+
 `setToken(jwt, userId)` stamps the bearer on every later **query, mutation and action**;
 `setToken(null, null)` signs out. A socket is authenticated once, at upgrade. In a
 browser the session cookie authenticates it by default. On React Native the

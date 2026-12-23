@@ -2,6 +2,7 @@ import type { ConnectionStatus } from "./connection-state";
 import { deferNotification, refoldSubscription } from "./optimistic-layers";
 import type { SubscriptionState } from "./subscription";
 import { settleOwedValue } from "./subscription";
+import { awaitAnswer } from "./subscription-answer";
 
 /**
  * Advance a subscription's custom-mutator watermark. `Math.max`, never a bare
@@ -74,6 +75,7 @@ export const withdrawBase = (state: SubscriptionState): void => {
     state.serverBaseCommitted = false;
     state.serverCursor = undefined;
     /* eslint-enable no-param-reassign */
+    awaitAnswer(state);
 };
 
 /**

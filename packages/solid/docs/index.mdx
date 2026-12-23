@@ -102,6 +102,10 @@ import { LunoraProvider, useLunora } from "@lunora/solid";
 const client = useLunora(); // throws if used outside a <LunoraProvider>
 ```
 
+Pass `initialAuth` when the server render already resolved the session, so `createAuth` and
+the auth gates show it on the first paint instead of `"loading"`. See
+[Rendering the session on the server](/docs/packages/client#rendering-the-session-on-the-server).
+
 ## `createQuery(fn, args, options?)`
 
 Subscribes to a query and returns a reactive **accessor** of its value. The
@@ -118,6 +122,8 @@ Pass `keepWarmMs` in `options` to keep the subscription, and its value, for that
 milliseconds after the last consumer goes away, so coming back inside the window shows the
 value at once with no new subscribe. To warm a query before it mounts, call
 `useLunora().preload(fn, args)`. The window is read each time the query attaches, and the replica mirror of a `source` option is attached with the same one. See [Keeping a query warm](/docs/concepts/offline-first#keeping-a-query-warm).
+
+Pass `onAnswered` to hear every server answer to the query, a `resume` that changes no value included: see [`onAnswered`](/docs/packages/client#onanswered).
 
 ```tsx
 import { createQuery } from "@lunora/solid";

@@ -11,6 +11,7 @@ const subscription = (overrides: Partial<SubscriptionState> = {}): SubscriptionS
         args: {},
         argsKey: "{}",
         callbacks: new Set<SubscriptionCallback>(),
+        answerCallbacks: new Set(),
         checkpointCallbacks: new Set<(watermark: SyncWatermark) => void>(),
         errorCallbacks: new Set(),
         fn: { __lunoraRef: "todos:list" },

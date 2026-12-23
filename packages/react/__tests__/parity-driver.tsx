@@ -4,10 +4,11 @@ import type { ReactNode } from "react";
 
 import type { AdapterDriver, Mounted } from "../../client/__tests__/lib/adapter-scenarios";
 import { PRESENCE } from "../../client/__tests__/lib/adapter-scenarios";
-import type { LunoraProvider, useMutation, usePresence, useQuery, useQueryProvenance, useSubscription } from "../src";
+import type { hydratePreloaded, LunoraProvider, useMutation, usePresence, useQuery, useQueryProvenance, useSubscription } from "../src";
 
 /** The hooks a driver needs — taken as a parameter so `@lunora/react-native`'s barrel can be driven the same way. */
 interface ReactHooks {
+    hydratePreloaded: typeof hydratePreloaded;
     LunoraProvider: typeof LunoraProvider;
     useMutation: typeof useMutation;
     usePresence: typeof usePresence;
@@ -57,9 +58,10 @@ const createReactDriver = (hooks: ReactHooks): AdapterDriver => {
                         sessionId,
                     }).present,
             ),
+        preloaded: (client, preloaded, options) => mount(client, () => hooks.hydratePreloaded(preloaded, options)),
         provenance: (client, ref, args) => mount(client, () => hooks.useQueryProvenance(ref, args)),
         query: (client, ref, args, options) => mount(client, () => hooks.useQuery(ref, args, options)),
-        subscription: (client, ref, args, { onError }) => mount(client, () => hooks.useSubscription(ref, args, { onError }).data),
+        subscription: (client, ref, args, options) => mount(client, () => hooks.useSubscription(ref, args, options).data),
     };
 };
 

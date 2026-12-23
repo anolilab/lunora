@@ -51,7 +51,7 @@ const useQuery = <F extends FunctionReference, S extends QuerySource = "network"
 ): QueryValue<ReturnOf<F>, S> | undefined => {
     const client = useLunora();
     const queryClient = useLunoraQueryClient();
-    const { keepWarmMs, onError, shardKey, source = "network" } = options;
+    const { keepWarmMs, onAnswered, onError, shardKey, source = "network" } = options;
 
     const skipped = args === "skip";
     const argsRecord = skipped ? {} : (args as Record<string, unknown>);
@@ -138,6 +138,7 @@ const useQuery = <F extends FunctionReference, S extends QuerySource = "network"
         client,
         function_,
         keepWarmMs,
+        onAnswered,
         onError,
         queryClient,
         queryKey,

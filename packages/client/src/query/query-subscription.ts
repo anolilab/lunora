@@ -1,4 +1,14 @@
-import type { ArgsOf, FunctionReference, LunoraClient, QueryProvenance, ReturnOf, SubscriptionError, SubscriptionErrorCallback, Unsubscribe } from "../index";
+import type {
+    ArgsOf,
+    FunctionReference,
+    LunoraClient,
+    QueryProvenance,
+    ReturnOf,
+    SubscriptionAnswer,
+    SubscriptionError,
+    SubscriptionErrorCallback,
+    Unsubscribe,
+} from "../index";
 
 /**
  * The sentinel a framework adapter resolves its reactive args to when it wants
@@ -24,8 +34,10 @@ export type ResolvedArgs<F extends FunctionReference> = ArgsOf<F> | typeof SKIP;
  * `onProvenance` fires with where the value comes from (`loading`, `cached`, `complete`):
  * once on attach with the current answer, then on every change. A provenance-only hook
  * passes a no-op `onData`; the subscription it opens is the one a value hook shares.
+ * `onAnswered` fires each time the server answers, a value that did not change included.
  */
 export interface QuerySubscriptionSinks<T> {
+    onAnswered?: (result: SubscriptionAnswer) => void;
     onData: (value: T) => void;
     onError?: (error: SubscriptionError) => void;
     onProvenance?: (provenance: QueryProvenance) => void;
@@ -110,6 +122,14 @@ export const createQuerySubscription = <F extends FunctionReference, T = ReturnO
           }
         : undefined;
 
+    const onAnswered = sinks.onAnswered
+        ? (result: SubscriptionAnswer): void => {
+              if (!cancelled) {
+                  sinks.onAnswered?.(result);
+              }
+          }
+        : undefined;
+
     let unsubscribe: Unsubscribe;
 
     try {
@@ -123,7 +143,7 @@ export const createQuerySubscription = <F extends FunctionReference, T = ReturnO
 
                 sinks.onData(value as unknown as T);
             },
-            { keepWarmMs: options.keepWarmMs, onError, onProvenance, shardKey: options.shardKey },
+            { keepWarmMs: options.keepWarmMs, onAnswered, onError, onProvenance, shardKey: options.shardKey },
         );
     } catch (error: unknown) {
         // The attach itself threw (e.g. the client is closed). Adapters with an

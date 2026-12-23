@@ -1,10 +1,13 @@
-import type { Preloaded, SubscriptionErrorCallback } from "@lunora/client";
+import type { LunoraClient, Preloaded, SubscriptionErrorCallback } from "@lunora/client";
+import { QueryClient } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { renderToString } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
+import { createProvenanceFixture, QUERY } from "../../client/__tests__/lib/provenance-fixture";
 import { LunoraProvider } from "../src/lunora-provider";
+import { lunoraQueryKey } from "../src/query-key";
 import { hydratePreloaded, usePreloadedQuery } from "../src/use-preloaded-query";
 import { createMockClient } from "./mock-client";
 
@@ -54,6 +57,43 @@ describe("usePreloadedQuery", () => {
 
         // Without this the SSR snapshot keeps rendering as if it were live.
         expect(onError).toHaveBeenCalledWith({ code: "UNAUTHORIZED", message: "session expired" });
+    });
+
+    it("gives a second QueryClient the held value before telling its onAnswered the answer it joined", async () => {
+        expect.hasAssertions();
+
+        const fixture = createProvenanceFixture();
+        const client = fixture.makeClient() as unknown as LunoraClient;
+        const token = preloaded(QUERY.__lunoraRef, "preloaded");
+        const second = new QueryClient();
+        const read: unknown[] = [];
+        const readCache = (): void => {
+            read.push(second.getQueryData(lunoraQueryKey(QUERY, {}, undefined)));
+        };
+
+        const Opener = (): ReactElement => <>{String(usePreloadedQuery(token))}</>;
+        const Joiner = (): ReactElement => <>{String(usePreloadedQuery(token, { onAnswered: readCache }))}</>;
+
+        render(
+            <LunoraProvider client={client} queryClient={new QueryClient()}>
+                <Opener />
+            </LunoraProvider>,
+        );
+
+        await act(async () => {
+            fixture.open();
+            fixture.answer("live");
+        });
+
+        render(
+            <LunoraProvider client={client} queryClient={second}>
+                <Joiner />
+            </LunoraProvider>,
+        );
+
+        expect(read).toStrictEqual(["live"]);
+
+        client.close();
     });
 
     it("renders the preloaded value immediately with no initial HTTP fetch", () => {

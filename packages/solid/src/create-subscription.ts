@@ -58,6 +58,7 @@ const createSubscription = <F extends FunctionReference, S extends QuerySource =
             function_,
             currentArgs,
             {
+                onAnswered: options.onAnswered,
                 onData: (value: ReturnOf<F>) => {
                     setData(() => value);
                     setError(() => undefined);

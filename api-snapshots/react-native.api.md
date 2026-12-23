@@ -131,6 +131,10 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
+### `InitialAuth` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
 ### `LeaveReference` (type)
 
 Re-exported from `@lunora/react` — signature tracked at its source.
@@ -236,6 +240,14 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 Re-exported from `@visulima/storage-client` — signature tracked at its source.
 
 ### `ReturnOf` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `SubscriptionAnswer` (interface)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `SubscriptionAnswerCallback` (type)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 

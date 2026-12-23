@@ -109,7 +109,13 @@ describe("sync status", () => {
     it("tells a follower tab's listeners when its first value arrives, since it sees no acknowledgement", () => {
         expect.assertions(1);
 
-        const state = { callbacks: new Set(), optimisticLayers: [], provenanceCallbacks: new Map(), serverBase: undefined } as unknown as SubscriptionState;
+        const state = {
+            answerCallbacks: new Set(),
+            callbacks: new Set(),
+            optimisticLayers: [],
+            provenanceCallbacks: new Map(),
+            serverBase: undefined,
+        } as unknown as SubscriptionState;
         const emitConnectionStatus = vi.fn<() => void>();
         const host = {
             confirmed: () => true,
@@ -132,7 +138,7 @@ describe("sync status", () => {
         expect.assertions(3);
 
         const onError = vi.fn<() => void>();
-        const state = { errorCallbacks: new Set([onError]), valueReceived: false } as unknown as SubscriptionState;
+        const state = { answerCallbacks: new Set(), errorCallbacks: new Set([onError]), valueReceived: false } as unknown as SubscriptionState;
         const emitConnectionStatus = vi.fn<() => void>();
         const host = {
             emitConnectionStatus,

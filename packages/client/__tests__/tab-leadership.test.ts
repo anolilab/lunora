@@ -4,7 +4,7 @@ import type { ConnectionStatus } from "../src/connection-state";
 import { provenanceOf } from "../src/query-provenance";
 import type { ShapeSubscriptionState } from "../src/shape-state";
 import type { SubscriptionCallback, SubscriptionState, SyncWatermark } from "../src/subscription";
-import { owesValue } from "../src/subscription";
+import { owesValue, SubscriptionRegistry } from "../src/subscription";
 import type { LeaderMirror, TabLeadershipHost } from "../src/tab-leadership";
 import {
     onBecomeLeader,
@@ -58,6 +58,7 @@ const liveSubscription = (overrides: Partial<SubscriptionState> = {}): Subscript
         args: {},
         argsKey: "{}",
         callbacks: new Set<SubscriptionCallback>(),
+        answerCallbacks: new Set(),
         checkpointCallbacks: new Set<(watermark: SyncWatermark) => void>(),
         errorCallbacks: new Set(),
         fn: { __lunoraRef: "todos:list" },
@@ -288,6 +289,103 @@ describe("onLeaderClaimAnswered", () => {
 
         expect(leading.host.broadcastStatus).toHaveBeenCalledWith("connected", "subj:a");
         expect(following.host.broadcastStatus).not.toHaveBeenCalled();
+    });
+});
+
+describe("a follower's onAnswered", () => {
+    const answering = (overrides: Partial<SubscriptionState> = {}): { answers: boolean[]; host: TabLeadershipHost } => {
+        const answers: boolean[] = [];
+        const state = liveSubscription({
+            answerCallbacks: new Set([
+                ({ ok }: { ok: boolean }) => {
+                    answers.push(ok);
+                },
+            ]),
+            ...overrides,
+        });
+        const { host } = fakeHost({ confirmed: () => true, identityFingerprint: () => "subj:a", subscription: () => state });
+
+        return { answers, host };
+    };
+
+    it("reports the leader's value and settled checkpoint as answers, and a withdrawal as none", () => {
+        expect.assertions(1);
+
+        const { answers, host } = answering();
+
+        onFollowerSubscriptionData(host, "s1", [{ id: "a" }], 5, "e1", "subj:a");
+        onFollowerSubscriptionSettled(host, "s1", 6, "e1", undefined, undefined, "subj:a");
+        onFollowerSubscriptionData(host, "s1", undefined, undefined, undefined, "subj:a", undefined, true);
+
+        expect(answers).toStrictEqual([true, true]);
+    });
+
+    it("reports nothing once an error callback has closed the client", () => {
+        expect.assertions(2);
+
+        const registry = new SubscriptionRegistry();
+        const onError = vi.fn<() => void>(() => {
+            registry.clear();
+        });
+        const onAnswered = vi.fn<() => void>();
+        const state = liveSubscription({ answerCallbacks: new Set([onAnswered]), errorCallbacks: new Set([onError]) });
+        const { host } = fakeHost({ subscription: () => state });
+
+        registry.add(state);
+        onFollowerSubscriptionError(host, "s1", { message: "no" }, undefined);
+
+        expect(onError).toHaveBeenCalledTimes(1);
+        expect(onAnswered).not.toHaveBeenCalled();
+    });
+
+    it("reports the leader's refusal as not ok", () => {
+        expect.assertions(1);
+
+        const { answers, host } = answering();
+
+        onFollowerSubscriptionError(host, "s1", { message: "no" }, "subj:a");
+
+        expect(answers).toStrictEqual([false]);
+    });
+
+    // A follower has no socket whose drop would say so: the leader's status is the only word it gets.
+    it.each([
+        ["the leader's connection dropped", "a", "offline", {}],
+        ["its shard dropped while another keeps the aggregate connected", "a", "connected", { "": "connected", a: "offline" }],
+        ["the default shard dropped while another keeps the aggregate connected", undefined, "connected", { "": "offline", a: "connected" }],
+        ["a leader that sends no shard map lost its connection", "a", "connecting", undefined],
+    ] as const)("holds no answer for a joiner once %s, nor after it is back until the leader relays again", (_name, shardKey, status, shards) => {
+        expect.assertions(4);
+
+        const state = liveSubscription({ shardKey });
+        const { host } = fakeHost({ activeSubscriptions: () => [state], confirmed: () => true, subscription: () => state });
+
+        onLeaderStatus(host, "connected", undefined, { "": "connected", a: "connected" });
+        onFollowerSubscriptionData(host, "s1", ["one"], 5, "e1", undefined);
+
+        expect(state.lastAnswer).toBe(true);
+
+        onLeaderStatus(host, status, undefined, shards);
+
+        expect(state.lastAnswer).toBeUndefined();
+
+        onLeaderStatus(host, "connected", undefined, { "": "connected", a: "connected" });
+
+        expect(state.lastAnswer).toBeUndefined();
+
+        onFollowerSubscriptionData(host, "s1", ["one"], 6, "e1", undefined);
+
+        expect(state.lastAnswer).toBe(true);
+    });
+
+    it("says nothing about a settled checkpoint for a value this tab never received", () => {
+        expect.assertions(1);
+
+        const { answers, host } = answering();
+
+        onFollowerSubscriptionSettled(host, "s1", 6, "e1", undefined, undefined, "subj:a");
+
+        expect(answers).toStrictEqual([]);
     });
 });
 

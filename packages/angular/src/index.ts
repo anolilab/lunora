@@ -34,7 +34,7 @@ export { auth, authGate } from "./auth";
  * queue pass through to the client). `connectionStatus` is a `signal` of the
  * aggregate live-socket status.
  */
-export type { ProvideLunoraOptions } from "./client";
+export type { ProvideLunoraExtras, ProvideLunoraOptions } from "./client";
 export { injectLunoraClient, LUNORA_CLIENT, provideLunora } from "./client";
 export type { ConnectionStatusOptions } from "./connection-status";
 export { connectionStatus } from "./connection-status";
@@ -78,9 +78,12 @@ export type {
     Preloaded,
     QueryProvenance,
     ReturnOf,
+    SubscriptionAnswer,
+    SubscriptionAnswerCallback,
     SubscriptionError,
     Unsubscribe,
 } from "@lunora/client";
+export type { InitialAuth } from "@lunora/client/auth";
 // Re-export the core client contract so consumers can stay on a single import for
 // function references, args/return inference, connection status, and the `"skip"`
 // live-query sentinel.

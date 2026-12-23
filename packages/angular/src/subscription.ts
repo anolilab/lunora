@@ -1,6 +1,6 @@
 import type { Injector, Signal } from "@angular/core";
 import { DestroyRef, inject, signal } from "@angular/core";
-import type { ArgsOf, FunctionReference, LunoraClient, ReturnOf, SubscriptionError } from "@lunora/client";
+import type { ArgsOf, FunctionReference, LunoraClient, ReturnOf, SubscriptionAnswerCallback, SubscriptionError } from "@lunora/client";
 import { createQuerySubscription } from "@lunora/client/query";
 
 import { resolveLunoraClient } from "./client";
@@ -36,6 +36,12 @@ export interface SubscriptionOptions {
      * same query asked for wins. `0` unsubscribes at once.
      */
     keepWarmMs?: number;
+
+    /**
+     * Called each time the server answers the query, a `resume` or `settled` that changes no value included, with
+     * `ok: false` for a refusal. See the `onAnswered` option of `LunoraClient.subscribe`.
+     */
+    onAnswered?: SubscriptionAnswerCallback;
 
     /**
      * Called when the subscription errors after the initial attach. Without it,
@@ -110,6 +116,7 @@ export const subscription = <F extends FunctionReference>(
             reference,
             currentArgs,
             {
+                onAnswered: options.onAnswered,
                 onData: (next) => {
                     data.set(next);
                     error.set(undefined);

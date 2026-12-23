@@ -102,7 +102,7 @@ import createSnapshotPrecondition from "./snapshot-precondition";
 import { registerSnapshotSource, snapshotSourceOf } from "./snapshot-precondition-source";
 import type { StreamHandle, StreamIterable } from "./stream";
 import { createStream } from "./stream";
-import type { SubscriptionCallback, SubscriptionErrorCallback, SubscriptionState, SyncWatermark } from "./subscription";
+import type { SubscriptionAnswerCallback, SubscriptionCallback, SubscriptionErrorCallback, SubscriptionState, SyncWatermark } from "./subscription";
 import {
     failSubscription,
     fanSubscriptionError,
@@ -114,6 +114,7 @@ import {
     SubscriptionRegistry,
     wrapSubscriber,
 } from "./subscription";
+import { attachAnswer, awaitAnswer, beginAnswer } from "./subscription-answer";
 import {
     advanceWatermark,
     commitDataFrame,
@@ -3846,6 +3847,13 @@ class LunoraClient {
              * read it with SQL. One argument set per function: the replica keeps one table per function.
              */
             mirror?: boolean;
+
+            /**
+             * Called each time the server answers this query: a value (`data`), `resume` or `settled` for a value that
+             * did not change, or a refusal (`ok: false`). Use it to clear a per-query "may be out of date" mark after a
+             * reconnect. A subscriber that joins a query already answered on this connection is told that answer at once.
+             */
+            onAnswered?: SubscriptionAnswerCallback;
             onCheckpoint?: (watermark: SyncWatermark) => void;
             onError?: SubscriptionErrorCallback;
             onProvenance?: (provenance: QueryProvenance) => void;
@@ -3886,6 +3894,7 @@ class LunoraClient {
         const errorCallback = wrapSubscriber(options.onError);
         const checkpointCallback = wrapSubscriber(options.onCheckpoint);
         const provenanceCallback = wrapSubscriber(options.onProvenance);
+        const answerCallback = wrapSubscriber(options.onAnswered);
 
         if (!state) {
             this.nextSubId += 1;
@@ -3895,6 +3904,7 @@ class LunoraClient {
 
             state = {
                 ack: "idle",
+                answerCallbacks: new Set(),
                 args: argsRecord,
                 argsKey,
                 cachedAt: cached?.ts,
@@ -3966,6 +3976,8 @@ class LunoraClient {
 
         replaySubscriptionRefusal(state, errorCallback);
 
+        attachAnswer(state, answerCallback, isLiveStatus(this.shardConnectionStatus(options.shardKey)));
+
         this.ensureSocket(options.shardKey);
         this.sendSubscribeIfOpen(state);
 
@@ -3992,6 +4004,10 @@ class LunoraClient {
 
             if (provenanceCallback) {
                 subscriptionState.provenanceCallbacks.delete(provenanceCallback);
+            }
+
+            if (answerCallback) {
+                subscriptionState.answerCallbacks.delete(answerCallback);
             }
 
             this.countMirror(subscriptionState, options.mirror, -1);
@@ -9277,6 +9293,8 @@ class LunoraClient {
         // A value has landed, so the refusal a late subscriber would be handed is no longer the answer.
         state.refusal = undefined;
 
+        const reportAnswer = beginAnswer(state, true);
+
         if (firstPolledValue) {
             state.valueReceived = true;
             this.emitSyncStatus();
@@ -9312,6 +9330,7 @@ class LunoraClient {
         this.relayToFollowers(state, payload);
 
         this.settleAwaitedAnswer(state, true);
+        reportAnswer();
     }
 
     /** The leader hands its follower tabs `value` as the confirmed result of `state`, with the cursor and claims it was read under. */
@@ -9585,6 +9604,7 @@ class LunoraClient {
 
         // Read before `awaitingSnapshot` is cleared.
         const owed = owesValue(state);
+        const reportAnswer = beginAnswer(state, true);
 
         // A reconnect after a discarded run resumes from the cursor before it, which proves the base current.
         state.awaitingSnapshot = false;
@@ -9609,6 +9629,7 @@ class LunoraClient {
         }
 
         this.settleAwaitedAnswer(state, true);
+        reportAnswer();
     }
 
     /**
@@ -9645,6 +9666,8 @@ class LunoraClient {
 
         const owed = settledOwesValue(state);
         const missed = missedValue(state);
+        // `missed`: "unchanged" from the server, but this base lacks the value it counts as delivered.
+        const reportAnswer = beginAnswer(state, !missed);
 
         this.ackAndAdvanceCursor(state, missed ? undefined : message.cursor, missed ? undefined : message.epoch);
 
@@ -9684,6 +9707,8 @@ class LunoraClient {
                 state.serverClaims,
             );
         }
+
+        reportAnswer();
     }
 
     /**
@@ -10140,6 +10165,8 @@ class LunoraClient {
             setSubscriptionAck(state, "idle");
             this.emitSyncStatus();
             failSubscription(state, { code: "SUBSCRIPTION_CANCELLED", message: "subscription was cancelled by the server" });
+            // A joiner subscribes afresh, so the cancellation is not its answer.
+            awaitAnswer(state);
         }
     }
 

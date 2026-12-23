@@ -44,6 +44,7 @@ export { connectionStatus } from "./connection-status";
  * framework-neutral server contract) — import them there in your SvelteKit
  * `+page.ts` / `+layout.ts` load.
  */
+export type { SetLunoraClientOptions } from "./context";
 export { getLunoraClient, setLunoraClient } from "./context";
 export type { FlagReadOptions, FlagSchema, FlagValue } from "./flag";
 export { flag, flags } from "./flag";
@@ -80,4 +81,5 @@ export type { VoiceAgentHandle, VoiceAgentOptions, VoiceAudioFormat, VoiceRefere
 export { voiceAgent } from "./voice-agent";
 // Re-export the core types adapters lean on, so consumers import them from one place.
 export type { ArgsOf, ConnectionStatus, FunctionReference, LunoraClient, MutationCallOptions, Preloaded, QueryProvenance, ReturnOf } from "@lunora/client";
+export type { InitialAuth } from "@lunora/client/auth";
 export type { LocalRow, LocalRowsOf, LocalValue, QuerySource, QueryValue } from "@lunora/client/query";

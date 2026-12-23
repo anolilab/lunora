@@ -82,6 +82,11 @@ context. Call it once, high in the tree (typically your root `+layout.svelte` or
 component is being constructed. This is the Svelte analogue of mounting React's
 `LunoraProvider`.
 
+Pass `{ initialAuth }` as the second argument when the server render already resolved the
+session, so `auth()` and `authGate()` report it on the first paint instead of `"loading"`. An
+`auth(client)` call with an explicit client bypasses the context and does not see it. See
+[Rendering the session on the server](/docs/packages/client#rendering-the-session-on-the-server).
+
 `getLunoraClient()` reads it from the nearest ancestor and throws if no provider
 was set, so a missing client fails loudly rather than as a later `undefined`
 dereference. Most code never calls it directly; `query` / `mutation` /
@@ -103,6 +108,8 @@ underlying subscription (the client de-dupes by `(fn, args, shardKey)`). Pass `k
 `options` to keep the subscription, and its value, for that many milliseconds after the last
 subscriber goes away, so coming back inside the window shows the value at once with no new
 subscribe. To warm a query before it mounts, call `getLunoraClient().preload(fn, args)`. The window is read each time the query attaches, and the replica mirror of a `source` option is attached with the same one. See [Keeping a query warm](/docs/concepts/offline-first#keeping-a-query-warm).
+
+Pass `onAnswered` to hear every server answer to the query, a `resume` that changes no value included: see [`onAnswered`](/docs/packages/client#onanswered).
 
 ```svelte
 <script lang="ts">
@@ -346,7 +353,7 @@ A raw live subscription as a pair of readable stores, `{ data, error }`. `data`
 holds the latest server push (`undefined` until the first), `error` holds the
 last subscription error (a `LunoraError` carrying the server `code` when one was
 sent). Pass `"skip"` as `args` to keep the handle but leave the
-subscription dormant. Options: `{ shardKey, onError }`.
+subscription dormant. Options: `{ shardKey, onAnswered, onError }`.
 
 ```svelte
 <script lang="ts">

@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import type { AdapterDriver, Mounted } from "../../client/__tests__/lib/adapter-scenarios";
 import { PRESENCE, scenarios } from "../../client/__tests__/lib/adapter-scenarios";
+import { hydratePreloaded } from "../src/hydrate-preloaded";
 import { liveQuery } from "../src/live-query";
 import { liveQueryProvenance } from "../src/live-query-provenance";
 import { mutate } from "../src/mutate";
@@ -41,10 +42,12 @@ const driver: AdapterDriver = {
                     sessionId,
                 }).present,
         ),
+    preloaded: (client, preloaded, options) =>
+        mount((destroyRef) => hydratePreloaded(preloaded, { ...options, client: client as LunoraClient, destroyRef }).data),
     provenance: (client, ref, args) => mount((destroyRef) => liveQueryProvenance(ref, args, { client: client as LunoraClient, destroyRef })),
     query: (client, ref, args, options) => mount((destroyRef) => liveQuery(ref, args, { ...options, client: client as LunoraClient, destroyRef })),
-    subscription: (client, ref, args, { onError }) =>
-        mount((destroyRef) => subscription(ref, args, { client: client as LunoraClient, destroyRef, onError }).data),
+    subscription: (client, ref, args, options) =>
+        mount((destroyRef) => subscription(ref, args, { ...options, client: client as LunoraClient, destroyRef }).data),
 };
 
 describe("@lunora/angular behavioural parity", () => {

@@ -1,4 +1,4 @@
-import type { FunctionReference, LunoraClient, Preloaded, SubscriptionErrorCallback } from "@lunora/client";
+import type { FunctionReference, LunoraClient, Preloaded, SubscriptionAnswerCallback, SubscriptionErrorCallback } from "@lunora/client";
 import type { Readable } from "svelte/store";
 import { readable } from "svelte/store";
 
@@ -39,7 +39,7 @@ import { getLunoraClient } from "./context";
 export const hydratePreloaded = <T>(
     preloaded: Preloaded<T>,
     client?: LunoraClient,
-    options: { onError?: SubscriptionErrorCallback } = {},
+    options: { onAnswered?: SubscriptionAnswerCallback; onError?: SubscriptionErrorCallback } = {},
 ): Readable<T | undefined> => {
     const resolvedClient = client ?? getLunoraClient();
     const { args, functionPath, shardKey, value } = preloaded;
@@ -69,7 +69,7 @@ export const hydratePreloaded = <T>(
             (next: unknown) => {
                 set(next as T);
             },
-            { onError: options.onError, shardKey },
+            { onAnswered: options.onAnswered, onError: options.onError, shardKey },
         );
 
         return () => {

@@ -1,4 +1,4 @@
-import type { ArgsOf, FunctionReference, LunoraClient, ReturnOf, SubscriptionErrorCallback, Unsubscribe } from "@lunora/client";
+import type { ArgsOf, FunctionReference, LunoraClient, ReturnOf, SubscriptionAnswerCallback, SubscriptionErrorCallback, Unsubscribe } from "@lunora/client";
 import type { QuerySource, QueryValue } from "@lunora/client/query";
 import { createQuerySubscription } from "@lunora/client/query";
 import { getCatalogEntry, LunoraError } from "@lunora/errors";
@@ -20,6 +20,12 @@ interface SubscriptionStoreOptions<S extends QuerySource = "network"> {
      * same query asked for wins. `0` unsubscribes at once.
      */
     keepWarmMs?: number;
+
+    /**
+     * Called each time the server answers the query, a `resume` or `settled` that changes no value included, with
+     * `ok: false` for a refusal. See the `onAnswered` option of `LunoraClient.subscribe`.
+     */
+    onAnswered?: SubscriptionAnswerCallback;
 
     onError?: SubscriptionErrorCallback;
     shardKey?: string;
@@ -110,6 +116,7 @@ function subscription<F extends FunctionReference, S extends QuerySource = "netw
                 functionRef,
                 resolved,
                 {
+                    onAnswered: options.onAnswered,
                     onData: (value: ReturnOf<F>) => {
                         set(value);
                         errorStore.set(undefined);

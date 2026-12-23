@@ -1,9 +1,24 @@
 import type { LunoraClient } from "@lunora/client";
+import type { AuthSeed, InitialAuth } from "@lunora/client/auth";
+import type { Context } from "solid-js";
 import { createComponent, createMemo, untrack } from "solid-js";
 
-import { LunoraClientSwappedContext, LunoraContext } from "./context";
+import { LunoraAuthSeedContext, LunoraClientSwappedContext, LunoraContext, useLunoraAuthSeed } from "./context";
 import type { SolidChildren, SolidElement } from "./solid-compat";
 import { providerOf } from "./solid-compat";
+
+/** Render `children` under `context` holding `value`. Lazy, as JSX children are: they must be created inside the provider. */
+const within = <T>(context: Context<T>, value: T, children: () => SolidChildren): SolidChildren =>
+    createComponent(providerOf(context), {
+        get children() {
+            return children();
+        },
+        value,
+    });
+
+/** Everything one client generation of the provider puts in context. */
+const provideLunora = (client: LunoraClient, seed: AuthSeed | null, swapped: boolean, children: () => SolidChildren): SolidChildren =>
+    within(LunoraContext, client, () => within(LunoraClientSwappedContext, swapped, () => within(LunoraAuthSeedContext, seed, children)));
 
 export interface LunoraProviderProps {
     children: SolidChildren;
@@ -15,6 +30,15 @@ export interface LunoraProviderProps {
      * survives across route navigations.
      */
     client: LunoraClient;
+
+    /**
+     * The session a server render already resolved, so `createAuth` and the auth gates render it on the server and
+     * through hydration instead of `loading`. Pass the same value on both sides. Read once, when the provider is created.
+     *
+     * Display state only: `getCurrentUser()` still runs once a component subscribes and its answer replaces this, and
+     * until then no queued write is replayed and no cached read is served on it.
+     */
+    initialAuth?: InitialAuth;
 }
 
 /**
@@ -54,18 +78,9 @@ export interface LunoraProviderProps {
  */
 export const LunoraProvider = (props: LunoraProviderProps): SolidElement => {
     const client = createMemo(() => props.client);
-    const provide = (current: LunoraClient, swapped: boolean): unknown =>
-        createComponent(providerOf(LunoraContext), {
-            get children() {
-                return createComponent(providerOf(LunoraClientSwappedContext), {
-                    get children() {
-                        return props.children;
-                    },
-                    value: swapped,
-                });
-            },
-            value: current,
-        });
+    const inheritedSeed = useLunoraAuthSeed();
+    // Bound to the client the provider was created with: a swapped-in client is another session's.
+    const seed = untrack(() => (props.initialAuth === undefined ? inheritedSeed : { auth: props.initialAuth, client: props.client }));
 
     // Keyed on the client's identity, like `<Show keyed>`: a new client disposes
     // the previous generation's owner (and every subscription under it) and
@@ -80,6 +95,6 @@ export const LunoraProvider = (props: LunoraProviderProps): SolidElement => {
 
         generation += 1;
 
-        return untrack(() => provide(current, swapped));
+        return untrack(() => provideLunora(current, seed, swapped, () => props.children));
     });
 };

@@ -58,6 +58,8 @@ const profile = useQuery(api.users.me, signedIn ? {} : "skip");
 
 Pass `keepWarmMs` in `options` to keep the subscription, and its value, for that many milliseconds after the last component reading the query unmounts. Remounting inside the window shows the value at once, as `complete` for `useQueryProvenance`, with no new subscribe. The longest window any reader of the same query asked for wins, whichever mounted first, and `0` unsubscribes at once. To warm a query before it mounts, call `useLunora().preload(fn, args)`, for example on hover. The window is read each time the query attaches, and the replica mirror of a `source` option is attached with the same one. See [Keeping a query warm](/docs/concepts/offline-first#keeping-a-query-warm).
 
+Pass `onAnswered` to hear every server answer to the query, a `resume` that changes no value included: see [`onAnswered`](/docs/packages/client#onanswered).
+
 ## `useQueryProvenance(fn, args, options?)`
 
 Reports where the value of a live query comes from: `{ status: "loading" }` when
@@ -188,6 +190,10 @@ if (status === "loading") return <Spinner />;
 if (status === "unauthenticated") return <SignInForm onToken={setToken} />;
 return <Dashboard email={user?.email} />;
 ```
+
+When the server render already resolved the session, pass it as `initialAuth` on
+`LunoraProvider` so the first paint shows it instead of `"loading"`. See
+[Rendering the session on the server](/docs/packages/client#rendering-the-session-on-the-server).
 
 Resolving the session also keys the client's offline-queue identity on the
 user id rather than the token bytes, so rotating the JWT for the same user
@@ -631,15 +637,15 @@ The part the type signature does not tell you:
 
 #### `LunoraProvider`
 
-**Type:** `({ children, client, queryClient }: LunoraProviderProps) => ReactElement`
+**Type:** `({ children, client, initialAuth, queryClient }: LunoraProviderProps) => ReactElement`
 
 Mounts the shared `LunoraClient` for the subtree. See [the provider section](#lunoraprovider-client).
 
 #### `LunoraProviderProps`
 
-**Type:** `{ children: ReactNode; client: LunoraClient; queryClient?: QueryClient }`
+**Type:** `{ children: ReactNode; client: LunoraClient; initialAuth?: InitialAuth; queryClient?: QueryClient }`
 
-Props for `LunoraProvider`. `queryClient` is optional; the provider creates or reuses a TanStack `QueryClient` when you omit it.
+Props for `LunoraProvider`. `initialAuth` is the session a server render already resolved, read once on the first render. `queryClient` is optional; the provider creates or reuses a TanStack `QueryClient` when you omit it.
 
 #### `useLunora`
 
@@ -657,9 +663,9 @@ Subscribes to a query and returns its value, or `undefined` until the first resp
 
 #### `UseQueryOptions`
 
-**Type:** `{ keepWarmMs?: number; onError?: SubscriptionErrorCallback; shardKey?: string }`
+**Type:** `{ keepWarmMs?: number; onAnswered?: SubscriptionAnswerCallback; onError?: SubscriptionErrorCallback; shardKey?: string }`
 
-Options for `useQuery`, `useSubscription` and `useSuspenseQuery`. `onError` receives the server-pushed `SubscriptionError`, and `shardKey` routes the subscription to one shard. `keepWarmMs` is how long the subscription stays held after the last reader leaves; it is read when the reader attaches.
+Options for `useQuery`, `useSubscription` and `useSuspenseQuery`. `onAnswered` is called with `{ ok }` for every server answer, `onError` receives the server-pushed `SubscriptionError`, and `shardKey` routes the subscription to one shard. `keepWarmMs` is how long the subscription stays held after the last reader leaves; it is read when the reader attaches.
 
 #### `UseQuerySourceOptions`
 
@@ -961,13 +967,13 @@ Runs a query and returns a serializable `Preloaded` token. Pass the token to `us
 
 #### `usePreloadedQuery`
 
-**Type:** `<T>(preloaded: Preloaded<T>, options?: { onError?: SubscriptionErrorCallback }) => T | undefined`
+**Type:** `<T>(preloaded: Preloaded<T>, options?: { onAnswered?: SubscriptionAnswerCallback; onError?: SubscriptionErrorCallback }) => T | undefined`
 
 Reads a `Preloaded` token from a server component and then the live value. The result is `undefined` after a sign-out or user switch. See [details](#2-preload-an-explicit-token).
 
 #### `hydratePreloaded`
 
-**Type:** `<T>(preloaded: Preloaded<T>, options?: { onError?: SubscriptionErrorCallback }) => T | undefined`
+**Type:** `<T>(preloaded: Preloaded<T>, options?: { onAnswered?: SubscriptionAnswerCallback; onError?: SubscriptionErrorCallback }) => T | undefined`
 
 An alias of `usePreloadedQuery` under the name every adapter shares. It is a hook: call it from a component body, following the Rules of Hooks.
 

@@ -19,6 +19,7 @@ export { hydratePreloaded } from "./hydrate-preloaded";
  * composition (Lunora mounted inside Nitro) is `@lunora/nuxt`, not this
  * package — see [Bring your framework](/docs/frameworks/bring-your-framework).
  */
+export type { ProvideLunoraOptions } from "./lunora-provider";
 export { createLunora, LUNORA_INJECTION_KEY, provideLunora, useLunora } from "./lunora-provider";
 export type {
     ArgsOf,
@@ -37,6 +38,8 @@ export type {
     QuerySource,
     QueryValue,
     ReturnOf,
+    SubscriptionAnswer,
+    SubscriptionAnswerCallback,
     SubscriptionError,
     SubscriptionErrorCallback,
     Unsubscribe,
@@ -97,3 +100,4 @@ export type { UseSubscriptionResult } from "./use-subscription";
 export { useSubscription } from "./use-subscription";
 export type { UseVoiceAgentOptions, UseVoiceAgentResult, VoiceAudioFormat, VoiceReference, VoiceStatus } from "./use-voice-agent";
 export { useVoiceAgent } from "./use-voice-agent";
+export type { InitialAuth } from "@lunora/client/auth";

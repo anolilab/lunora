@@ -5,7 +5,7 @@ import type { Readable } from "svelte/store";
 import { derived, readable } from "svelte/store";
 
 import { isBrowser } from "../../../shared/is-browser";
-import { getLunoraClient } from "./context";
+import { getLunoraAuthSeed, getLunoraClient } from "./context";
 
 interface AuthStore {
     /** Set the auth token on the underlying `LunoraClient`. */
@@ -42,7 +42,8 @@ interface AuthStore {
  */
 const auth = (explicitClient?: ReturnType<typeof getLunoraClient>): AuthStore => {
     const client = explicitClient ?? getLunoraClient();
-    const store = getIdentityStore(client);
+    // An explicit client bypasses the context, which may not be readable at this call.
+    const store = getIdentityStore(client, explicitClient === undefined ? getLunoraAuthSeed() : undefined);
 
     const token = readable<string | null>(client.getAuthToken(), (set) => {
         set(client.getAuthToken());

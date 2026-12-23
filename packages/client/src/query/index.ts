@@ -15,7 +15,17 @@
 
 // Re-export the client contract every adapter needs so they can depend on
 // this entry for the shared types too.
-export type { ArgsOf, FunctionReference, QueryProvenance, ReturnOf, SubscriptionError, SubscriptionErrorCallback, Unsubscribe } from "../index";
+export type {
+    ArgsOf,
+    FunctionReference,
+    QueryProvenance,
+    ReturnOf,
+    SubscriptionAnswer,
+    SubscriptionAnswerCallback,
+    SubscriptionError,
+    SubscriptionErrorCallback,
+    Unsubscribe,
+} from "../index";
 export { createProvenanceSubscription, LOADING } from "./provenance-subscription";
 export type { LunoraQueryKey, LunoraQueryOptions } from "./query-options";
 export { lunoraQueryKey, lunoraQueryKeyFromArgsKey, lunoraQueryOptions } from "./query-options";

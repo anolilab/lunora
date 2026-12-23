@@ -2,6 +2,7 @@ import type { EnvironmentProviders } from "@angular/core";
 import { inject, InjectionToken, makeEnvironmentProviders } from "@angular/core";
 import type { LunoraClientOptions } from "@lunora/client";
 import { LunoraClient } from "@lunora/client";
+import type { AuthSeed, InitialAuth } from "@lunora/client/auth";
 
 /**
  * Same-origin default: the page's origin in the browser, `""` during SSR / Node
@@ -63,6 +64,12 @@ const sharedClientToken = (): InjectionToken<LunoraClient> =>
             }),
     );
 
+/** The app's `initialAuth` with the client it came with, read by `auth()`. Injector-scoped, so one server request's seed never meets another's. */
+const LUNORA_AUTH_SEED: InjectionToken<AuthSeed | undefined> = sharedToken<AuthSeed | undefined>(
+    "lunora.auth-seed",
+    () => new InjectionToken<AuthSeed | undefined>("lunora.auth-seed", { factory: () => undefined, providedIn: "root" }),
+);
+
 /**
  * DI token carrying the framework-neutral {@link LunoraClient}. Every reactive
  * primitive in this adapter (`liveQuery`, `mutate`, `connectionStatus`) reads the
@@ -76,6 +83,24 @@ const sharedClientToken = (): InjectionToken<LunoraClient> =>
  * @experimental
  */
 export const LUNORA_CLIENT: InjectionToken<LunoraClient> = sharedClientToken();
+
+/**
+ * What {@link provideLunora} takes beside the client or its options.
+ * @experimental
+ */
+export interface ProvideLunoraExtras {
+    /**
+     * Returns the session a server render already resolved, so `auth()` and `authGate()` report it on the server and
+     * through hydration instead of `loading`. It must return the same value on both sides, e.g. through `TransferState`.
+     *
+     * A function, run once per application injector and inside its injection context, because the providers array is
+     * module state on the server: a plain value there would be one request's user in every request's page.
+     *
+     * Display state only: `getCurrentUser()` still runs in the browser and its answer replaces this, and until then no
+     * queued write is replayed and no cached read is served on it.
+     */
+    initialAuth?: () => InitialAuth | undefined;
+}
 
 /**
  * Options accepted by {@link provideLunora}. Identical to {@link LunoraClientOptions}
@@ -102,7 +127,7 @@ export type ProvideLunoraOptions = Omit<LunoraClientOptions, "url"> & { url?: st
  * share one instance (e.g. a client you also preload against during SSR).
  * @experimental
  */
-export const provideLunora = (optionsOrClient: LunoraClient | ProvideLunoraOptions = {}): EnvironmentProviders =>
+export const provideLunora = (optionsOrClient: LunoraClient | ProvideLunoraOptions = {}, { initialAuth }: ProvideLunoraExtras = {}): EnvironmentProviders =>
     makeEnvironmentProviders([
         {
             provide: LUNORA_CLIENT,
@@ -114,7 +139,18 @@ export const provideLunora = (optionsOrClient: LunoraClient | ProvideLunoraOptio
                 return new LunoraClient({ ...optionsOrClient, url: optionsOrClient.url ?? sameOriginUrl() });
             },
         },
+        {
+            provide: LUNORA_AUTH_SEED,
+            useFactory: (): AuthSeed | undefined => {
+                const seed = initialAuth?.();
+
+                return seed === undefined ? undefined : { auth: seed, client: inject(LUNORA_CLIENT) };
+            },
+        },
     ]);
+
+/** The app's `initialAuth`, for `auth()` to hand the identity store. Call inside an injection context. */
+export const injectAuthSeed = (): AuthSeed | undefined => inject(LUNORA_AUTH_SEED, { optional: true }) ?? undefined;
 
 /**
  * Read the {@link LunoraClient} from the current injector. Call inside an

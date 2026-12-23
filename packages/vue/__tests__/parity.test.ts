@@ -5,6 +5,7 @@ import { createApp, effectScope, nextTick, ref as vueRef } from "vue";
 import type { AdapterDriver, Mounted } from "../../client/__tests__/lib/adapter-scenarios";
 import { PRESENCE, scenarios } from "../../client/__tests__/lib/adapter-scenarios";
 import { createProvenanceFixture, QUERY } from "../../client/__tests__/lib/provenance-fixture";
+import { hydratePreloaded } from "../src/hydrate-preloaded";
 import { LUNORA_INJECTION_KEY } from "../src/lunora-provider";
 import { useMutation } from "../src/use-mutation";
 import { usePresence } from "../src/use-presence";
@@ -52,6 +53,12 @@ const driver: AdapterDriver = {
 
             return () => present.value;
         }),
+    preloaded: (client, preloaded, options) =>
+        mount(client, () => {
+            const data = hydratePreloaded(preloaded, options);
+
+            return () => data.value;
+        }),
     provenance: (client, ref, args) =>
         mount(client, () => {
             const provenance = useQueryProvenance(ref, args);
@@ -64,9 +71,9 @@ const driver: AdapterDriver = {
 
             return () => data.value;
         }),
-    subscription: (client, ref, args, { onError }) =>
+    subscription: (client, ref, args, options) =>
         mount(client, () => {
-            const { data } = useSubscription(ref, args, { onError });
+            const { data } = useSubscription(ref, args, options);
 
             return () => data.value;
         }),

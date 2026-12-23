@@ -302,6 +302,7 @@ const stateOf = (overrides: Partial<SubscriptionState> = {}): SubscriptionState 
         args: {},
         argsKey: "{}",
         callbacks: new Set<SubscriptionCallback>(),
+        answerCallbacks: new Set(),
         checkpointCallbacks: new Set(),
         errorCallbacks: new Set(),
         fn: { __lunoraRef: "todos:list" },

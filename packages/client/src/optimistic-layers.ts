@@ -46,6 +46,9 @@ let acknowledgements = 0;
  */
 let deferredNotifications: Set<SubscriptionState | (() => void)> | undefined;
 
+/** What the batch holds until every one of {@link deferredNotifications} has run. */
+let deferredReports: (() => void)[] = [];
+
 /** Every callback gets `value`, the one that moved: a listener that writes optimistically must not change what the next one hears. */
 const fanValue = (callbacks: Iterable<(value: unknown) => void>, value: unknown): void => {
     for (const callback of callbacks) {
@@ -87,6 +90,18 @@ export const deferNotification = (notify: () => void): void => {
         notify();
     } else {
         deferredNotifications.add(notify);
+    }
+};
+
+/**
+ * Run `report` now, or after every value of the batch has been delivered when inside {@link withDeferredNotifications}:
+ * its listener may read a sibling query, whose own listener has to have heard first.
+ */
+export const deferReport = (report: () => void): void => {
+    if (deferredNotifications === undefined) {
+        report();
+    } else {
+        deferredReports.push(report);
     }
 };
 
@@ -170,6 +185,9 @@ export const withDeferredNotifications = (apply: () => void, live: () => boolean
         deferredNotifications = undefined;
 
         const pending = [...moved].map((item) => (typeof item === "function" ? item : heldValueNotification(item)));
+
+        pending.push(...deferredReports);
+        deferredReports = [];
 
         for (const notify of pending) {
             // A callback that closed the client ends the batch, as a closed socket ends a stream of frames.

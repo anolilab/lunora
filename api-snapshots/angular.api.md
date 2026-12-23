@@ -174,6 +174,10 @@ _Tagged `@experimental` — signature not tracked; churn here does not fail the 
 
 _Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
 
+### `InitialAuth` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
 ### `LUNORA_CLIENT` (const)
 
 _Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
@@ -238,6 +242,10 @@ _Tagged `@experimental` — signature not tracked; churn here does not fail the 
 
 _Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
 
+### `ProvideLunoraExtras` (interface)
+
+_Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
+
 ### `ProvideLunoraOptions` (type)
 
 _Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
@@ -277,6 +285,14 @@ _Tagged `@experimental` — signature not tracked; churn here does not fail the 
 ### `StreamStatus` (type)
 
 _Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
+
+### `SubscriptionAnswer` (interface)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `SubscriptionAnswerCallback` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `SubscriptionError` (interface)
 

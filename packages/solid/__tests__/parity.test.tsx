@@ -11,6 +11,7 @@ import { createPresence } from "../src/create-presence";
 import { createQuery } from "../src/create-query";
 import { createQueryProvenance } from "../src/create-query-provenance";
 import { createSubscription } from "../src/create-subscription";
+import hydratePreloaded from "../src/hydrate-preloaded";
 import { LunoraProvider } from "../src/lunora-provider";
 
 const mount = <T,>(client: unknown, setup: () => () => T): Mounted<T> => {
@@ -50,9 +51,10 @@ const driver: AdapterDriver = {
                     sessionId,
                 }).present,
         ),
+    preloaded: (client, preloaded, options) => mount(client, () => hydratePreloaded(preloaded, options)),
     provenance: (client, ref, args) => mount(client, () => createQueryProvenance(ref, args)),
     query: (client, ref, args, options) => mount(client, () => createQuery(ref, args, options)),
-    subscription: (client, ref, args, { onError }) => mount(client, () => createSubscription(ref, args, { onError }).data),
+    subscription: (client, ref, args, options) => mount(client, () => createSubscription(ref, args, options).data),
 };
 
 describe("@lunora/solid behavioural parity", () => {

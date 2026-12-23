@@ -5,7 +5,7 @@ import type { DeepReadonly, Ref } from "vue";
 import { onScopeDispose, readonly, ref } from "vue";
 
 import { isBrowser } from "../../../shared/is-browser";
-import { useLunora } from "./lunora-provider";
+import { useLunora, useLunoraAuthSeed } from "./lunora-provider";
 
 interface UseAuthResult {
     setToken: (token: string | null, subject: string | null) => void;
@@ -40,7 +40,7 @@ interface UseAuthResult {
  */
 const useAuth = (): UseAuthResult => {
     const client = useLunora();
-    const store = getIdentityStore(client);
+    const store = getIdentityStore(client, useLunoraAuthSeed());
 
     const tokenRef = ref<string | null>(client.getAuthToken());
 
