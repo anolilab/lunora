@@ -270,44 +270,45 @@ export const VectorBrowser = ({ loadIndexes, runQuery }: VectorBrowserProps = {}
             {indexes !== null && indexes.length > 0 && <VectorIndexTable indexes={indexes} onSelect={onSelect} selected={selected} />}
 
             {selectedIndex !== null && (
-                <section className="border border-border bg-card p-3" data-testid="vector-detail">
-                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                        <Detail label={t("field")} value={selectedIndex.field} />
-                        <Detail label={t("dimensions")} value={selectedIndex.dimensions} />
-                        <Detail label={t("metric")} value={selectedIndex.metric} />
-                        <Detail label={t("vectors")} value={selectedIndex.vectorsCount} />
-                    </div>
+                <>
+                    <section className="border border-border bg-card p-3" data-testid="vector-detail">
+                        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                            <Detail label={t("field")} value={selectedIndex.field} />
+                            <Detail label={t("dimensions")} value={selectedIndex.dimensions} />
+                            <Detail label={t("metric")} value={selectedIndex.metric} />
+                            <Detail label={t("vectors")} value={selectedIndex.vectorsCount} />
+                        </div>
 
-                    {selectedIndex.metadata !== undefined && selectedIndex.metadata.length > 0 && (
-                        <p className="mt-3 text-xs text-muted-foreground" data-testid="vector-metadata">
-                            {t("metadata")}: <span className="font-mono">{selectedIndex.metadata.join(", ")}</span>
-                        </p>
-                    )}
+                        {selectedIndex.metadata !== undefined && selectedIndex.metadata.length > 0 && (
+                            <p className="mt-3 text-xs text-muted-foreground" data-testid="vector-metadata">
+                                {t("metadata")}: <span className="font-mono">{selectedIndex.metadata.join(", ")}</span>
+                            </p>
+                        )}
 
-                    <div className="mt-3 flex flex-wrap items-center gap-2">
-                        <Input
-                            className="min-w-[18rem] flex-1"
-                            data-testid="vector-query-input"
-                            onChange={onQueryTextChange}
-                            placeholder={t("Search by similarity…")}
-                            value={queryText}
-                        />
-                        <Button data-testid="vector-search" disabled={searching || queryText.trim() === ""} onClick={onSearch}>
-                            {searching ? t("Searching…") : t("Search")}
-                        </Button>
-                    </div>
+                        <div className="mt-3 flex flex-wrap items-center gap-2">
+                            <Input
+                                className="min-w-[18rem] flex-1"
+                                data-testid="vector-query-input"
+                                onChange={onQueryTextChange}
+                                placeholder={t("Search by similarity…")}
+                                value={queryText}
+                            />
+                            <Button data-testid="vector-search" disabled={searching || queryText.trim() === ""} onClick={onSearch}>
+                                {searching ? t("Searching…") : t("Search")}
+                            </Button>
+                        </div>
 
-                    {queryError !== null && (
-                        <p className="mt-2 text-sm text-destructive" data-testid="vector-query-error" role="alert">
-                            {queryError}
-                        </p>
-                    )}
+                        {queryError !== null && (
+                            <p className="mt-2 text-sm text-destructive" data-testid="vector-query-error" role="alert">
+                                {queryError}
+                            </p>
+                        )}
 
-                    {matches !== null && <VectorMatches matches={matches} />}
-                </section>
+                        {matches !== null && <VectorMatches matches={matches} />}
+                    </section>
+                    <VectorSyncQueue />
+                </>
             )}
-
-            {indexes !== null && indexes.length > 0 && <VectorSyncQueue />}
         </div>
     );
 };
