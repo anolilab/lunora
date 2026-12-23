@@ -1156,12 +1156,15 @@ export interface AgentRunInput {
     input: string;
 
     /**
-     * Verified identity of the thread owner — pass `ctx.auth.userId` from the
-     * mutation/action starting the run. An owned thread's public queries
-     * (`agents:agentThread` / `agents:agentMessages`) only answer for this
-     * identity; omitting it leaves the thread readable by anyone who knows the
-     * key (only appropriate for single-tenant/anonymous apps). Immutable after
-     * the first run.
+     * Verified identity of the thread owner. Every call the run dispatches carries it:
+     * the thread gate, the history and memory reads, and each tool's `ctx.auth.userId`.
+     * Set only by the boundary that starts the run, from a source it trusts:
+     * `ctx.agents.<name>.run` uses the caller of the mutation or action that calls it
+     * (or its `owner` option), a scheduled run the user who scheduled it. An owned
+     * thread's public queries (`agents:agentThread` / `agents:agentMessages`) only
+     * answer for this identity; without one the thread is readable by anyone who knows
+     * the key (only appropriate for single-tenant/anonymous apps). Immutable after the
+     * first run.
      */
     owner?: string;
     /** Where a triggered run sends its answer — see {@link AgentReplyRef}. */
@@ -1267,8 +1270,9 @@ export interface AgentFunctionPaths {
 
     /**
      * The public `agents:agentRun` mutation an HTTP-only client (e.g. the
-     * `@lunora/mcp` server) calls to START a durable run — owner-scoped to
-     * `ctx.auth.userId`, deterministic (the caller supplies `threadKey`).
+     * `@lunora/mcp` server) calls to START a durable run — owner-scoped to the
+     * caller's `ctx.auth.userId` (an admin bearer alone resolves to none, so its
+     * runs are ownerless), deterministic (the caller supplies `threadKey`).
      */
     run: string;
     /** The internal `agents:agentSetState` mutation the loop dispatches for `setState`. */
@@ -1611,8 +1615,15 @@ export interface AgentHandle {
      * callers. Does not affect the server-side `run(...)` path below.
      */
     publicRun: boolean;
-    /** Start a durable agent run for a thread. */
-    run: (input: AgentRunInput, options?: { id?: string }) => Promise<AgentRunHandle>;
+
+    /**
+     * Start a durable agent run for a thread, owned by the verified caller of the ctx
+     * that starts it (`ctx.auth.userId`; ownerless when there is none). `options.owner`
+     * names another owner, for server code acting for a user it has checked itself (a
+     * webhook, a scheduled function); never pass a value a client chose. An `owner` or
+     * `shardKey` key in `input` is dropped.
+     */
+    run: (input: Omit<AgentRunInput, "owner">, options?: { id?: string; owner?: string }) => Promise<AgentRunHandle>;
 
     /**
      * Deliver an external event to a run by its workflow instance id — the path

@@ -661,6 +661,36 @@ describe("schedulerDO dispatch dedup key", () => {
         expect(second?.dedupKey).not.toBe(first?.dedupKey);
     });
 
+    it("stores a workflow job's runOwner and sends it on dispatch, keeps none for a function job, and shows it to no reader", async () => {
+        expect.assertions(4);
+
+        const at = 1_700_000_000_000;
+
+        pinClock(at);
+
+        const owners: unknown[] = [];
+
+        vi.spyOn(globalThis, "fetch").mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => {
+            owners.push((JSON.parse(typeof init?.body === "string" ? init.body : "{}") as { runOwner?: unknown }).runOwner);
+
+            return new Response(null, { status: 200 });
+        });
+
+        const state = createFakeState();
+        const scheduler = new SchedulerDO(state, env);
+
+        await scheduler.fetch(post("/schedule", { args: {}, id: "agent-job", runOwner: "user-1", scheduledFor: at, workflow: "SupportAgentWorkflow" }));
+        await scheduler.fetch(post("/schedule", { args: {}, functionPath: "jobs.first", id: "fn-job", runOwner: "user-1", scheduledFor: at }));
+
+        expect((state.storageMap.get("id:agent-job") as ScheduleRecord | undefined)?.runOwner).toBe("user-1");
+        expect(state.storageMap.get("id:fn-job")).not.toHaveProperty("runOwner");
+        await expect(getJob(scheduler, "agent-job")).resolves.not.toHaveProperty("runOwner");
+
+        await scheduler.alarm();
+
+        expect(owners.toSorted((left, right) => String(left).localeCompare(String(right)))).toStrictEqual(["user-1", undefined]);
+    });
+
     it("stores the scheduling user's dedupScope and sends it on every attempt", async () => {
         expect.assertions(3);
 

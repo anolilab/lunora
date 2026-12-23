@@ -40,7 +40,7 @@ import { RELAY_NAME_INFIX, relayName } from "../../../shared/relay-name";
 import { parseMinSeq, REPLICA_NAME_INFIX, replicaName } from "../../../shared/replica-name";
 import type { RestExposure } from "../../../shared/rest-surface";
 import { CREDENTIAL_HEADERS } from "../../../shared/rest-surface";
-import { withRunShard } from "../../../shared/run-shard";
+import { withRunOwner, withRunShard } from "../../../shared/run-shard";
 import type { TraceSamplingConfig } from "../../../shared/sampling";
 import { SAMPLE_ERRORS_HEADER } from "../../../shared/sampling";
 import { DEDUP_SCOPE_GRAMMAR_MESSAGE, dedupScopeOf, isDedupScope, scheduledMutationId } from "../../../shared/scheduled-mutation-id";
@@ -1133,11 +1133,11 @@ interface WorkerOptions {
 
     /**
      * The generated class names of the app's agent workflows (`SupportAgentWorkflow`).
-     * Codegen wires it. A scheduled job that starts one of them gets its run shard
-     * (`AgentRunInput.shardKey`) from the scheduler record, never from the job's args:
-     * the record's `shardKey` is stamped server-side by the scheduling shard and signed
-     * with the dispatch, while the args may carry a public mutation's client input. A
-     * plain workflow's params are passed through untouched.
+     * Codegen wires it. A scheduled job that starts one of them gets its run shard and owner
+     * (`AgentRunInput.shardKey` / `owner`) from the scheduler record, never from the job's
+     * args: the record's `shardKey` and `runOwner` are stamped server-side from the scheduling
+     * shard and user and signed with the dispatch, while the args may carry a public
+     * mutation's client input. A plain workflow's params are passed through untouched.
      */
     agentWorkflows?: ReadonlyArray<string>;
 
@@ -4409,20 +4409,26 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
     };
 
     /**
-     * A scheduled agent run's shard is the record's, which the scheduling shard stamped and
-     * the dispatch signature covers; a `shardKey` in the args may be a client's (see
-     * {@link WorkerOptions.agentWorkflows}). A declared list says which workflows are agents,
-     * and a plain workflow's params are its own. Without a list, any scheduled workflow may be
-     * an agent run, so the args' `shardKey` is never trusted: only the record's shard is kept.
+     * A scheduled agent run's shard and owner are the record's, which the scheduling side
+     * stamped (the shard it ran on, the user it ran for) and the dispatch signature covers; a
+     * `shardKey` or `owner` in the args may be a client's (see {@link WorkerOptions.agentWorkflows}).
+     * A declared list says which workflows are agents, and a plain workflow's params are its
+     * own. Without a list, any scheduled workflow may be an agent run, so neither key in the
+     * args is ever trusted: only the record's are kept.
      */
-    const scheduledWorkflowParams = (workflow: string, args: Record<string, unknown>, recordShard: unknown): Record<string, unknown> => {
-        const runShard = typeof recordShard === "string" && recordShard.length > 0 ? recordShard : undefined;
+    const scheduledWorkflowParams = (
+        workflow: string,
+        args: Record<string, unknown>,
+        record: { runOwner?: unknown; shardKey?: unknown },
+    ): Record<string, unknown> => {
+        const runShard = typeof record.shardKey === "string" && record.shardKey.length > 0 ? record.shardKey : undefined;
+        const runOwner = typeof record.runOwner === "string" && record.runOwner.length > 0 ? record.runOwner : undefined;
 
         if (options.agentWorkflows !== undefined && !options.agentWorkflows.includes(workflow)) {
             return args;
         }
 
-        return withRunShard(args, runShard);
+        return withRunOwner(withRunShard(args, runShard), runOwner);
     };
 
     /**
@@ -4823,6 +4829,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
             id?: unknown;
             instanceName?: unknown;
             pool?: unknown;
+            runOwner?: unknown;
             scheduledFor?: unknown;
             shardKey?: unknown;
             workflow?: unknown;
@@ -4870,7 +4877,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
             // handler reads `params`.
             await startWorkflowInstance(
                 candidate.workflow,
-                scheduledWorkflowParams(candidate.workflow, args, candidate.shardKey),
+                scheduledWorkflowParams(candidate.workflow, args, candidate),
                 { context, env },
                 "scheduled workflow",
                 dedupKey,
@@ -5572,8 +5579,11 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
                 args: encodeArgsOrThrow("ctx.scheduler", String(fields["functionPath"] ?? fields["workflow"]), args),
                 // Validated by the SchedulerDO, which refuses a key the receivers cannot carry (400).
                 dedupKey: runOptions?.dedupKey,
-                // The key is deduped per scheduling user; only the digest leaves this Worker.
-                ...(identity?.userId === undefined || identity.userId.length === 0 ? {} : { dedupScope: await dedupScopeOf(identity.userId) }),
+                // The key is deduped per scheduling user; only the digest leaves this Worker, except
+                // for a workflow target, whose agent run is owned by (and dispatches as) that user.
+                ...(identity?.userId === undefined || identity.userId.length === 0
+                    ? {}
+                    : { dedupScope: await dedupScopeOf(identity.userId), ...(fields["workflow"] === undefined ? {} : { runOwner: identity.userId }) }),
                 // Whole milliseconds, rounded up: the SchedulerDO refuses a
                 // fractional instant (`runAfter(1500.5)`), as `@lunora/scheduler`'s
                 // `runAt` also rounds.

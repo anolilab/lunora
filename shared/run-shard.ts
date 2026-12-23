@@ -23,4 +23,27 @@ const withRunShard = <Params extends object>(input: Params, shardKey: string | u
     return params as Params & { shardKey?: string };
 };
 
-export { withRunShard };
+/**
+ * The params an agent run starts with, its owner set from `owner` alone. Applied where the run's
+ * input may be a client's: `ctx.agents` and a scheduled agent job. A sub-agent (`agentAsTool`)
+ * inherits its parent run's owner, and an inbound email or channel run takes the owner the app's
+ * mapper derived from the verified sender, so those boundaries set it themselves. The owner is the
+ * identity every dispatch of the run carries: the thread gate in `agentEnsureThread`, the
+ * history and memory reads, and each tool's `ctx.auth.userId`. So, like the shard, a value
+ * in the input is dropped, since the input may be a client's, and only the boundary's own
+ * verified caller (or an owner the server code chose explicitly) is kept; `undefined`
+ * leaves the run ownerless.
+ */
+const withRunOwner = <Params extends object>(input: Params, owner: string | undefined): Params & { owner?: string } => {
+    const params: Record<string, unknown> = { ...(input as Record<string, unknown>) };
+
+    delete params["owner"];
+
+    if (owner !== undefined && owner.length > 0) {
+        params["owner"] = owner;
+    }
+
+    return params as Params & { owner?: string };
+};
+
+export { withRunOwner, withRunShard };

@@ -1,4 +1,7 @@
-import type { FunctionReference, LunoraClient } from "@lunora/client";
+import type { FunctionReference } from "@lunora/client";
+// eslint-disable-next-line import/no-extraneous-dependencies -- @lunora/dispatch is a devDependency on purpose: packem inlines it into this bundle, so it is not a published runtime dep
+import { createDispatchRunner } from "@lunora/dispatch";
+import { LunoraError } from "@lunora/errors";
 
 import { errorFromThrown, errorResult } from "./tool-result";
 import type { ToolDefinition, ToolInputSchema, ToolResult } from "./tools";
@@ -181,6 +184,39 @@ interface CallAgentToolOptions {
     wait?: (ms: number) => Promise<void>;
 }
 
+/** The two calls the agent tools make: the admin client, or {@link userAgentClient} for one verified user. */
+interface AgentToolClient {
+    mutation: (reference: FunctionReference, args: Record<string, unknown>) => Promise<unknown>;
+    query: (reference: FunctionReference, args: Record<string, unknown>) => Promise<unknown>;
+}
+
+/**
+ * The agent tools' client for a server that acts for one verified user: each call goes
+ * through `/_lunora/scheduler/dispatch` with that user forwarded, so `agents:agentRun` owns
+ * the thread by them and the owner-gated `agents:agentThread` / `agents:agentMessages`
+ * answer only them. The admin client resolves to no user, so a thread it starts is
+ * ownerless: anyone holding its key could read and continue it.
+ */
+const userAgentClient = (options: { fetch?: typeof fetch; token: string | undefined; url: string; userId: string }): AgentToolClient => {
+    // The dispatch route takes the deployment's root admin token (or a scheduler signature) and
+    // nothing else: a named admin token or an Access-gated client works for the other tools only.
+    if (options.token === undefined || options.token.length === 0) {
+        const refuse = (): Promise<never> =>
+            Promise.reject(new LunoraError("UNAUTHENTICATED", "agent tools acting for a signed-in user need the deployment's root admin token as `token`"));
+
+        return { mutation: refuse, query: refuse };
+    }
+
+    const run = createDispatchRunner({
+        env: { LUNORA_ADMIN_TOKEN: options.token, LUNORA_ORIGIN_URL: options.url },
+        identity: { userId: options.userId },
+        label: "@lunora/mcp",
+        ...(options.fetch === undefined ? {} : { fetchImpl: options.fetch }),
+    });
+
+    return { mutation: run, query: run };
+};
+
 /** A durable `crypto.randomUUID`-backed thread key (Node side — never workerd). */
 const freshThreadKey = (): string => `mcp-${crypto.randomUUID()}`;
 
@@ -236,7 +272,7 @@ const readThreadStatus = (thread: unknown): string => {
 };
 
 /** Read the thread row + its final answer, returning the terminal payload for `threadKey`. */
-const readTerminal = async (client: LunoraClient, threadKey: string, status: string, thread: unknown): Promise<ToolResult> => {
+const readTerminal = async (client: AgentToolClient, threadKey: string, status: string, thread: unknown): Promise<ToolResult> => {
     const messages = (await client.query(reference(AGENT_MESSAGES_PATH), { key: threadKey })) as Record<string, unknown>[];
 
     if (status === "error") {
@@ -266,7 +302,7 @@ const readTerminal = async (client: LunoraClient, threadKey: string, status: str
  * and, once terminal, its final answer — the caller's resume path after a
  * pending result.
  */
-const callAgentStatus = async (client: LunoraClient, input: Record<string, unknown>): Promise<ToolResult> => {
+const callAgentStatus = async (client: AgentToolClient, input: Record<string, unknown>): Promise<ToolResult> => {
     const threadKey = readString(input, "threadKey");
 
     if (threadKey === undefined) {
@@ -293,7 +329,7 @@ const callAgentStatus = async (client: LunoraClient, input: Record<string, unkno
  * `allowWrites` guard — starting a run is a side effect and must not ride the
  * read-only default.
  */
-const callAgentTool = async (client: LunoraClient, name: string, input: Record<string, unknown>, options: CallAgentToolOptions): Promise<ToolResult> => {
+const callAgentTool = async (client: AgentToolClient, name: string, input: Record<string, unknown>, options: CallAgentToolOptions): Promise<ToolResult> => {
     try {
         // eslint-disable-next-line @typescript-eslint/no-unnecessary-boolean-literal-compare -- intentional runtime guard at an exported API boundary against non-boolean callers
         if (options.allowAgents !== true) {
@@ -355,5 +391,5 @@ const callAgentTool = async (client: LunoraClient, name: string, input: Record<s
     }
 };
 
-export type { CallAgentToolOptions, McpAgentExposure };
-export { AGENT_RUN_INPUT_SCHEMA, AGENT_STATUS_TOOL_NAME, agentToolDefinitions, callAgentTool, finalAnswer, isAgentToolName, parseAgentsEnv };
+export type { AgentToolClient, CallAgentToolOptions, McpAgentExposure };
+export { AGENT_RUN_INPUT_SCHEMA, AGENT_STATUS_TOOL_NAME, agentToolDefinitions, callAgentTool, finalAnswer, isAgentToolName, parseAgentsEnv, userAgentClient };

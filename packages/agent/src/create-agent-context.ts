@@ -3,7 +3,7 @@ import { createDispatchRunner } from "@lunora/dispatch";
 import { LunoraError } from "@lunora/errors";
 
 import { BRANCH_MARKER_REJECTION, hasBranchMarker } from "../../../shared/branch-marker";
-import { withRunShard } from "../../../shared/run-shard";
+import { withRunOwner, withRunShard } from "../../../shared/run-shard";
 import { resolveWorkflowHandle } from "../../../shared/workflow-binding";
 import { DEFAULT_AGENT_FUNCTION_PATHS, toFunctionReference } from "./paths";
 import { releaseAndWake } from "./run-release";
@@ -25,14 +25,19 @@ import type { AgentBindingSpec, AgentHandle, AgentRunFunction, AgentRunInput, Ag
  * `shardKey` is the shard of the ctx this producer rides (the generated shard passes
  * its own). Every run started here carries it, so the run's tools reach the same
  * tenant's `.shardBy(...)` data the starting mutation could; absent for the default shard.
+ *
+ * `userId` reads the verified caller of that same ctx. It is called only when a run starts,
+ * so building `ctx.agents` does not count as reading the caller (that would stop a live
+ * query of the app sharing one run across subscribers). The run is owned by that caller
+ * unless the server code names an owner in `run`'s options.
  * @experimental
  */
 const createAgentContext = (
     env: Record<string, unknown>,
     specs: ReadonlyArray<AgentBindingSpec>,
-    context: { dispatch?: AgentRunFunction; exports?: unknown; shardKey?: string } = {},
+    context: { dispatch?: AgentRunFunction; exports?: unknown; shardKey?: string; userId?: () => string | undefined } = {},
 ): Record<string, AgentHandle> => {
-    const { dispatch, exports, shardKey } = context;
+    const { dispatch, exports, shardKey, userId } = context;
     const agents: Record<string, AgentHandle> = {};
     const releaseRun = toFunctionReference(DEFAULT_AGENT_FUNCTION_PATHS.releaseRun);
     const resolveDispatch = (): AgentRunFunction => dispatch ?? createDispatchRunner({ env, label: "@lunora/agent" });
@@ -72,7 +77,7 @@ const createAgentContext = (
             // Gates the public `agents:agentRun` mutation fail-closed; the
             // server-side `run(...)` below is unaffected.
             publicRun: spec.publicRun === true,
-            run: async (input: AgentRunInput, options?: { id?: string }) => {
+            run: async (input: Omit<AgentRunInput, "owner">, options?: { id?: string; owner?: string }) => {
                 // `input` is reachable from the public `agents:agentRun` mutation
                 // when `publicRun: true` — reject the reserved workflow
                 // branch-marker key at this trust boundary before it ever reaches
@@ -81,10 +86,12 @@ const createAgentContext = (
                     throw new LunoraError("BAD_REQUEST", `@lunora/agent: run input ${BRANCH_MARKER_REJECTION}`);
                 }
 
-                // The starting shard replaces a caller-supplied one: an app mutation forwarding
-                // its args may hand a client's input through, and that client was authorized
-                // for this shard, not the one it names.
-                const instance = await resolve().create({ ...(options?.id === undefined ? {} : { id: options.id }), params: withRunShard(input, shardKey) });
+                // The starting shard and caller replace caller-supplied ones: an app mutation
+                // forwarding its args may hand a client's input through, and that client was
+                // authorized for this shard as itself, not as the shard or owner it names.
+                const named = options?.owner;
+                const params = withRunShard(withRunOwner(input, named === undefined || named.length === 0 ? userId?.() : named), shardKey);
+                const instance = await resolve().create({ ...(options?.id === undefined ? {} : { id: options.id }), params });
 
                 return { id: instance.id };
             },

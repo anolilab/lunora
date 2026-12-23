@@ -329,6 +329,42 @@ describe("createWorker — scheduled workflow/agent dispatch", () => {
         expect(created).toStrictEqual([{ input: "follow up", shardKey: "org-a", threadKey: "t-1" }, { input: "follow up", threadKey: "t-1" }, forged]);
     });
 
+    it("starts a scheduled agent run owned by the record's scheduling user, ignoring an owner in its args", async () => {
+        expect.assertions(1);
+
+        const created: Record<string, unknown>[] = [];
+        const binding = {
+            create: async (options: { params?: Record<string, unknown> }) => {
+                created.push(options.params ?? {});
+
+                return { id: "wf-1" };
+            },
+        };
+        const env = { ReportWorkflow: binding, SupportAgentWorkflow: binding };
+        const worker = createWorker({ adminToken: ADMIN, agentWorkflows: ["SupportAgentWorkflow"], schedulerDO: schedulerSpy().namespace, shardDO: okShard() });
+        // A public mutation may schedule a client's args verbatim, `owner` included; the
+        // record's `runOwner` is the user the scheduling side ran for.
+        const forged = { input: "follow up", owner: "victim", threadKey: "t-1" };
+
+        await dispatchWithEnv(worker, { args: forged, id: "job-a", runOwner: "attacker", workflow: "SupportAgentWorkflow" }, env);
+        await dispatchWithEnv(
+            worker,
+            { args: { input: "follow up", owner: "user-a", threadKey: "t-1" }, id: "job-b", runOwner: "user-a", workflow: "SupportAgentWorkflow" },
+            env,
+        );
+        // No user scheduled it: the run is ownerless, whatever the args claim.
+        await dispatchWithEnv(worker, { args: forged, id: "job-c", workflow: "SupportAgentWorkflow" }, env);
+        // A plain workflow's params are its own; an `owner` among them is not a run owner.
+        await dispatchWithEnv(worker, { args: forged, id: "job-d", runOwner: "attacker", workflow: "ReportWorkflow" }, env);
+
+        expect(created).toStrictEqual([
+            { input: "follow up", owner: "attacker", threadKey: "t-1" },
+            { input: "follow up", owner: "user-a", threadKey: "t-1" },
+            { input: "follow up", threadKey: "t-1" },
+            forged,
+        ]);
+    });
+
     it("does not trust a shardKey in a scheduled workflow's args when the worker declares no agent list", async () => {
         expect.assertions(1);
 

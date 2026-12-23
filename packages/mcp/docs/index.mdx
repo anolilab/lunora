@@ -77,7 +77,9 @@ Configuration comes from the environment, so the spawn config stays a plain
   least-privilege token returns `ADMIN_FORBIDDEN` on the first tool call. The
   binary refuses to start without it rather than advertising tools that can only 403.
   A named admin token (`lunora admin-token create mcp`) works here too and can
-  be revoked on its own without rotating the root token.
+  be revoked on its own without rotating the root token, except for the agent
+  tools behind the OAuth-protected handler: they dispatch as the signed-in user
+  through `/_lunora/scheduler/dispatch`, which takes the root token only.
 - `LUNORA_MCP_ALLOW_WRITES` (optional): set to `1`/`true`/`yes`/`on` to expose
   the mutation/action run tools. Default: **read-only** (writes disabled).
 - `LUNORA_MCP_DIGEST_WRITES` (optional): set to `1`/`true`/`yes`/`on` to confirm a
@@ -924,7 +926,10 @@ run finishes.
 **Limit:** a run paused for a tool approval or a secret request (`requestSecretTool`) cannot be resumed through MCP. MCP has no operation to approve, reject, supply or decline it, so the run waits for its owner to answer it in the app and otherwise expires. The status reports the run as `awaiting_input`, and that result's `hint` says the decision belongs in the app.
 
 <Callout type="warn">
-    Agent runs are **owner-scoped** to the identity the configured `token` resolves to — the deployment's **admin** identity, since that is the only token every
-    tool works with. Every thread this server starts therefore shares one owner; run a separate MCP server per deployment to keep threads isolated. If the token
-    resolves to no identity, threads are not owner-isolated at all.
+    Behind the OAuth-protected `createAuthedMcpFetchHandler`, an agent run is **owned by the access token's user** (its `sub`): the agent tools dispatch with
+    that user forwarded beside the admin bearer, so only that user can read or continue the thread, over MCP or in the app. That route takes the deployment's
+    root admin token, not a named one. A token with no `sub` gets no agent tools, and a thread started before runs were owned this way has no owner, so it can
+    no longer be continued here. An unauthenticated server (stdio, or `createMcpFetchHandler`) calls with the admin bearer alone, which resolves to **no** user:
+    the threads it starts have no owner, and anyone who holds a `threadKey` can read and continue them. Set `agentUserId` to a user you have verified, or treat
+    the `threadKey` as a secret.
 </Callout>

@@ -2677,6 +2677,52 @@ describe("createWorker — HTTP actions", () => {
         expect(bodies.map((body) => body["dedupKey"])).toStrictEqual(["daily", "daily", "daily"]);
     });
 
+    it("posts the scheduling user as the runOwner of a workflow job, and of no function job or anonymous caller", async () => {
+        expect.assertions(1);
+
+        const bodies: Record<string, unknown>[] = [];
+        const schedulerNamespace: ShardNamespaceLike = {
+            get: () => {
+                return {
+                    fetch: async (request: Request) => {
+                        const body: Record<string, unknown> = await request.json();
+
+                        bodies.push(body);
+
+                        return Response.json({ id: "job-1", scheduledFor: body["scheduledFor"] });
+                    },
+                };
+            },
+            idFromName: (name) => {
+                return { __name: name };
+            },
+        };
+
+        const worker = createWorker({
+            httpRouter: honoApp((app) =>
+                app.post("/jobs", async (c) => {
+                    // A client's body, `owner` included, scheduled verbatim.
+                    await c.var.lunora.scheduler?.runAfter(0, { binding: "SupportAgentWorkflow" }, { input: "hi", owner: "victim", threadKey: "t-1" });
+                    await c.var.lunora.scheduler?.runAfter(0, { __lunoraRef: "jobs:run" }, {});
+
+                    return Response.json(null);
+                }),
+            ),
+            resolveIdentity: (request) => {
+                const userId = request.headers.get("x-test-user");
+
+                return userId === null ? null : { userId };
+            },
+            schedulerDO: schedulerNamespace,
+            shardDO: shard.namespace,
+        });
+
+        await worker.fetch(new Request("https://app.example/jobs", { headers: { "x-test-user": "user-1" }, method: "POST" }), {}, fakeContext);
+        await worker.fetch(new Request("https://app.example/jobs", { method: "POST" }), {}, fakeContext);
+
+        expect(bodies.map((body) => body["runOwner"])).toStrictEqual(["user-1", undefined, undefined, undefined]);
+    });
+
     it("forwards a runAfter shardKey to the SchedulerDO's /schedule so the job runs on that shard", async () => {
         expect.assertions(2);
 

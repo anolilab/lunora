@@ -1879,7 +1879,7 @@ const fakeRunAgents = (
 ): {
     agents: Record<
         string,
-        { publicRun: boolean; run: (input: { input: string; owner?: string; threadKey: string; title?: string }) => Promise<{ id: string }> }
+        { publicRun: boolean; run: (input: { input: string; threadKey: string; title?: string }, options?: { owner?: string }) => Promise<{ id: string }> }
     >;
     started: { input: string; owner?: string; threadKey: string; title?: string }[];
 } => {
@@ -1889,8 +1889,9 @@ const fakeRunAgents = (
         agents: {
             support: {
                 publicRun,
-                run: async (input) => {
-                    started.push(input);
+                // The owner rides `run`'s options, which `ctx.agents` trusts over the input.
+                run: async (input, options) => {
+                    started.push({ ...input, ...options });
 
                     return { id: "wf-run-1" };
                 },

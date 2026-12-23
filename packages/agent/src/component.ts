@@ -11,7 +11,7 @@ import { ABANDONED_APPROVAL_MS, AGENT_EXTENSION_KEY, AGENT_SECRET_TTL_MS, asInte
 import { episodeTables, episodicComponent } from "./episodic-component";
 import { graphComponent, graphTables } from "./graph-component";
 import type { RunRelease } from "./run-release";
-import type { EnsureThreadOutcome } from "./types";
+import type { AgentHandle, EnsureThreadOutcome } from "./types";
 
 /** Bare table names — auto-prefixed with the extension key at merge time. */
 const THREADS_BARE_TABLE = "threads";
@@ -2163,12 +2163,7 @@ export const agentComponent = (): AgentComponent => {
             title: v.optional(v.string()),
         })
         .mutation(async ({ args, ctx: context }): Promise<{ id: string; threadKey: string }> => {
-            const { agents } = context as {
-                agents?: Record<
-                    string,
-                    { publicRun?: boolean; run?: (input: { input: string; owner?: string; threadKey: string; title?: string }) => Promise<{ id: string }> }
-                >;
-            };
+            const { agents } = context as { agents?: Record<string, Partial<Pick<AgentHandle, "publicRun" | "run">>> };
             const handle = agents?.[args.agent];
 
             if (typeof handle?.run !== "function") {
@@ -2241,12 +2236,14 @@ export const agentComponent = (): AgentComponent => {
                 }
             }
 
-            const { id } = await handle.run({
-                input: args.input,
-                threadKey: args.threadKey,
-                ...(owner === undefined ? {} : { owner }),
-                ...(args.title === undefined ? {} : { title: args.title }),
-            });
+            const { id } = await handle.run(
+                {
+                    input: args.input,
+                    threadKey: args.threadKey,
+                    ...(args.title === undefined ? {} : { title: args.title }),
+                },
+                owner === undefined ? undefined : { owner },
+            );
 
             return { id, threadKey: args.threadKey };
         });

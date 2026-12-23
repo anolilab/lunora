@@ -4996,9 +4996,15 @@ importers:
       '@better-auth/oauth-provider':
         specifier: catalog:auth
         version: 1.7.31(@better-auth/core@1.7.31(@better-auth/utils@0.5.3)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.6(zod@4.6.7))(jose@6.3.1)(kysely@0.29.10)(nanostores@1.5.5))(@better-auth/utils@0.5.3)(@better-fetch/fetch@1.3.3)(better-auth@1.7.31(084568497105d32862e6d2503fc9f0d2))(better-call@1.4.6(zod@4.6.7))
+      '@lunora/agent':
+        specifier: workspace:*
+        version: link:../agent
       '@lunora/auth':
         specifier: workspace:*
         version: link:../auth
+      '@lunora/dispatch':
+        specifier: workspace:*
+        version: link:../dispatch
       '@lunora/x402':
         specifier: workspace:*
         version: link:../x402

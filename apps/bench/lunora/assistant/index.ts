@@ -13,7 +13,7 @@ import { orgMutation, requireWriter } from "../lib/crpc";
 export const ask = orgMutation.input({ message: v.string().min(1).max(4000) }).mutation(async ({ args, ctx }) => {
     const { organizationId, userId } = await requireWriter(ctx);
     const threadKey = `${organizationId}:${userId}`;
-    const { id } = await ctx.agents.support.run({ input: args.message, owner: userId, threadKey, title: "Task assistant" });
+    const { id } = await ctx.agents.support.run({ input: args.message, threadKey, title: "Task assistant" });
 
     return { runId: id, threadKey };
 });

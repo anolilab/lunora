@@ -97,6 +97,7 @@ interface LunoraMcpServerOptions {
     agentMaxWaitMs?: number;
     agentPollIntervalMs?: number;
     agents?: ReadonlyArray<McpAgentExposure>;
+    agentUserId?: string;
     allowAgents?: boolean;
     allowDataReads?: boolean;
     allowObservability?: boolean;
@@ -282,7 +283,7 @@ const agentToolDefinitions: (exposures: ReadonlyArray<McpAgentExposure>, allowAg
 ### `callAgentTool` (const)
 
 ```ts
-const callAgentTool: (client: LunoraClient, name: string, input: Record<string, unknown>, options: CallAgentToolOptions) => Promise<ToolResult>;
+const callAgentTool: (client: AgentToolClient, name: string, input: Record<string, unknown>, options: CallAgentToolOptions) => Promise<ToolResult>;
 ```
 
 ### `callTool` (const)
@@ -924,6 +925,15 @@ const toolDefinitions: (gates?: ToolGates) => ReadonlyArray<ToolDefinition>;
 Not exported, and reachable only through a signature above. Their members
 are part of that signature's meaning, so a change here is a change to the
 public API and is gated as one. Listed once per package, sorted by name.
+
+### `AgentToolClient` (interface)
+
+```ts
+interface AgentToolClient {
+    mutation: (reference: FunctionReference, args: Record<string, unknown>) => Promise<unknown>;
+    query: (reference: FunctionReference, args: Record<string, unknown>) => Promise<unknown>;
+}
+```
 
 ### `ReadOnlyToolAnnotations` (interface)
 

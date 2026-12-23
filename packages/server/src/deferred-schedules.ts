@@ -304,8 +304,9 @@ const handOffAll = async (outbox: ScheduleOutbox | undefined, draining: Readonly
 
 /**
  * The caller's options with the scheduling user's id set as `dedupUserId`, which `@lunora/scheduler`'s
- * client hashes into the key's dedup scope. A `dedupUserId` the caller passed itself is dropped when
- * there is no user, so app code cannot choose the scope its key is deduped in.
+ * client hashes into the key's dedup scope and, for a workflow job, also posts raw as the owner of the
+ * agent run it starts. A `dedupUserId` the caller passed itself is dropped when there is no user, so
+ * app code can choose neither the scope its key is deduped in nor whom a scheduled run belongs to.
  */
 const withDedupUser = (options: Record<string, unknown> | undefined, userId: (() => string | undefined) | undefined): Record<string, unknown> | undefined => {
     const user = userId?.();

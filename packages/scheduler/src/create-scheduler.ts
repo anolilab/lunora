@@ -25,7 +25,8 @@ const targetLabel = (target: CronTarget): string => {
 /**
  * The scheduling user's id, set only by `@lunora/server`'s deferred-schedule facade, which reads it
  * from the shard's caller. Kept off the public {@link RunOptions} so app code cannot choose the scope
- * its key is deduped in. The raw id is never posted: it is hashed into `dedupScope` here.
+ * its key is deduped in. It is posted hashed into `dedupScope`, and raw only as a workflow job's
+ * `runOwner`, since the agent run that job starts dispatches as that user.
  */
 interface ScopedRunOptions extends RunOptions {
     dedupUserId?: unknown;
@@ -40,6 +41,16 @@ const dedupScopeField = async (options: ScopedRunOptions): Promise<{ dedupScope?
     const userId = Object.hasOwn(options, "dedupUserId") ? options.dedupUserId : undefined;
 
     return typeof userId === "string" && userId.length > 0 ? { dedupScope: await dedupScopeOf(userId) } : {};
+};
+
+/**
+ * The `runOwner` a workflow/agent call is posted with: the facade's `dedupUserId`, raw, since an
+ * agent run the job starts is owned by and dispatches as that user. Own property only, as above.
+ */
+const runOwnerField = (options: ScopedRunOptions): { runOwner?: string } => {
+    const userId = Object.hasOwn(options, "dedupUserId") ? options.dedupUserId : undefined;
+
+    return typeof userId === "string" && userId.length > 0 ? { runOwner: userId } : {};
 };
 
 /**
@@ -122,7 +133,7 @@ const createScheduler = (options: LunoraSchedulerOptions): Scheduler => {
                 );
             }
 
-            const scheduled = await callDO<{ id: string }>(options, "/schedule", { ...base, workflow: target.className });
+            const scheduled = await callDO<{ id: string }>(options, "/schedule", { ...base, ...runOwnerField(options_), workflow: target.className });
 
             return scheduled.id;
         }

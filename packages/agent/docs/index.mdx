@@ -91,7 +91,7 @@ The following snippets start a run from a mutation or action, then subscribe to 
 
 ```ts
 // inside a mutation or action:
-const { id } = await ctx.agents.support.run({ input: message, owner: ctx.auth.userId, threadKey, title: "Support chat" });
+const { id } = await ctx.agents.support.run({ input: message, threadKey, title: "Support chat" });
 
 // client: subscribe to the thread — user turns, tool calls, tool results and
 // assistant replies stream in as they persist (reactive subscription, so it
@@ -307,9 +307,10 @@ later turn, so a decision names the slot of the approval it answers, and one nam
 another call's slot is refused with `CONFLICT`. A late decision on an earlier call
 therefore cannot approve a later call's arguments.
 It is owner-scoped: an anonymous caller gets `[]`, and ownerless threads are
-never listed. The React `useAgentApprovals` hook subscribes to it. The inbox is not
-exposed over the Model Context Protocol (MCP): MCP clients authenticate with a static deployment token, so a run
-started over MCP has no owner and would never be listed.
+never listed. The React `useAgentApprovals` hook subscribes to it. The Model Context Protocol (MCP) server
+has no operation to answer an approval: a run that the OAuth-protected MCP handler starts is owned by the
+token's user, who answers it in the app; a run that an unauthenticated (stdio) MCP server starts has no
+owner and is never listed.
 
 ## Human-supplied secrets (`requestSecretTool`)
 
@@ -388,7 +389,7 @@ Supplying is owner-only and fails closed: an anonymous caller, and any caller on
 an ownerless thread, is refused, because an ownerless thread is readable by anyone
 who knows its key. A run with no `owner` that asks for a secret has nobody who can answer, so the call
 is refused at once with a tool result saying so, rather than waiting out its deadline;
-pass an `owner` to any run that uses `requestSecretTool`. A second supply, a supply after a decline or after a timeout,
+start any run that uses `requestSecretTool` from a ctx with a signed-in caller (or name one in `run`'s `owner` option). A second supply, a supply after a decline or after a timeout,
 or a supply on a thread paused before the request table existed, is a `CONFLICT`
 and stores nothing.
 
@@ -1060,6 +1061,13 @@ single durable run when the timer fires, with the trailing object as its
 await ctx.scheduler.runAfter(5 * 60_000, agents.support, { input: "follow up", threadKey: "t-1" });
 ```
 
+The run is owned by the user who scheduled it (the caller of the mutation or
+action that called `runAfter`), and carries the shard it was scheduled from. An
+`owner` or `shardKey` in the trailing object is dropped, since that object may
+be a client's. A job scheduled with no caller starts an ownerless run; to run
+one for a user from such a context, schedule a function that calls
+`ctx.agents.<name>.run(input, { owner })` instead.
+
 ## Inbound email
 
 Give an agent an `onEmail` mapper and codegen wires it onto the worker's
@@ -1235,11 +1243,22 @@ onInbound: {
 
 ## Access control
 
-Pass `owner: ctx.auth.userId` when starting a run. An **owned** thread's public
-queries (`agents:agentThread`, `agents:agentMessages`) answer only for a caller
-with that verified identity; for anyone else the thread is indistinguishable
-from one that doesn't exist, so key-guessing leaks nothing. The owner is
-immutable after the first run. Omitting `owner` leaves the thread readable by
+A run started with `ctx.agents.<name>.run(input)` is owned by the verified
+caller of that mutation or action (`ctx.auth.userId`). The owner is the identity
+every call of the run carries: the thread gate, the history and memory reads,
+and each tool's `ctx.auth`. So it never comes from `input`: an `owner` key there
+is dropped, the same way `shardKey` is, because a mutation that forwards its
+args may be handing a client's values through. Server code that acts for a user
+it has checked itself (a webhook, a scheduled function with no caller) names the
+owner explicitly: `run(input, { owner })`. Never pass a client's value there. A
+run scheduled with `ctx.scheduler` is owned by the user who scheduled it, and is
+ownerless when no user did.
+
+An **owned** thread's public queries (`agents:agentThread`,
+`agents:agentMessages`) answer only for a caller with that verified identity;
+for anyone else the thread is indistinguishable from one that doesn't exist, so
+key-guessing leaks nothing. The owner is immutable after the first run. A run
+started with no caller and no `owner` option leaves the thread readable by
 anyone who knows its key, which is only appropriate for single-tenant or
 anonymous apps.
 

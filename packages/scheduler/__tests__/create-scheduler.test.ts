@@ -108,6 +108,22 @@ describe("createScheduler", () => {
         expect(JSON.stringify(calls.map((call) => call.body))).not.toContain("user-1");
     });
 
+    it("posts the deferral facade's dedupUserId as the runOwner of a workflow target, and of nothing else", async () => {
+        expect.assertions(1);
+
+        const { calls, namespace } = fakeNamespace();
+        const scheduler = createScheduler({ namespace });
+        const scoped = (dedupUserId: string): never => ({ dedupUserId }) as never;
+        const inherited = Object.create({ dedupUserId: "user-3" }) as never;
+
+        await scheduler.runAfter(1000, agentRef, { owner: "victim", prompt: "summarize" }, scoped("user-1"));
+        await scheduler.runAfter(1000, fnRef, {}, scoped("user-2"));
+        await scheduler.runAfter(1000, agentRef, { prompt: "summarize" }, inherited);
+        await scheduler.runAfter(1000, agentRef, { prompt: "summarize" });
+
+        expect(calls.map((call) => call.body["runOwner"])).toStrictEqual(["user-1", undefined, undefined, undefined]);
+    });
+
     it("ignores a dedupUserId reached through the options' prototype", async () => {
         expect.assertions(1);
 

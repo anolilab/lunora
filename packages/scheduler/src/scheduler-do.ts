@@ -345,11 +345,17 @@ const REDACTED_ARGUMENT = "[redacted]";
 /**
  * A record as the SchedulerDO answers it to a reader. A job scheduled `sensitive` shows each
  * top-level argument as {@link REDACTED_ARGUMENT}; storage keeps the args, which the dispatch posts
- * to the job's function. The admin routes forward these answers verbatim to Studio and the admin
- * client, so masking here covers every reader.
+ * to the job's function. A workflow job's raw `runOwner` is left out too: only the dispatch needs
+ * it, and a reader has the hashed `dedupScope`. The admin routes forward these answers verbatim to
+ * Studio and the admin client, so masking here covers every reader.
  */
-const readerView = <T extends ScheduleRecord>(record: T): T =>
-    record.sensitive === true ? { ...record, args: Object.fromEntries(Object.keys(record.args).map((name) => [name, REDACTED_ARGUMENT])) } : record;
+const readerView = <T extends ScheduleRecord>(record: T): T => {
+    const shown = { ...record };
+
+    delete shown.runOwner;
+
+    return shown.sensitive === true ? { ...shown, args: Object.fromEntries(Object.keys(shown.args).map((name) => [name, REDACTED_ARGUMENT])) } : shown;
+};
 
 interface ScheduleRequestBody {
     args: Record<string, unknown>;
@@ -396,6 +402,8 @@ interface ScheduleRequestBody {
     pool?: string;
     /** Per-job retry policy; overrides the DO's built-in defaults when present. */
     retry?: RetryPolicy;
+    /** The scheduling user of a workflow/agent job (see `ScheduleRecord.runOwner`); ignored for a function target. */
+    runOwner?: string;
     scheduledFor: number;
     /** The args hold `v.sensitive` values: readers see them masked (see {@link readerView}). */
     sensitive?: boolean;
@@ -657,6 +665,13 @@ class SchedulerDO {
         }
 
         return Object.keys(policy).length === 0 ? undefined : policy;
+    }
+
+    /** Only a workflow target can start an agent run, so only there is the scheduling user's raw id stored. */
+    private static runOwnerField(body: ScheduleRequestBody, workflow: string | undefined): { runOwner?: string } {
+        const runOwner = workflow === undefined ? undefined : optionalName(body.runOwner);
+
+        return runOwner === undefined ? {} : { runOwner };
     }
 
     /** A request's dedup key and scope, or the 400 refusing one the receivers could not carry. */
@@ -1134,6 +1149,9 @@ class SchedulerDO {
             // completion back to the SchedulerDO (`POST /complete { pool, id, dedupKey, attempt }`)
             // so the pool's concurrency slot is released — see handleComplete().
             pool: record.pool,
+            // Who owns the agent run a workflow job starts; the receiver puts it on the run in
+            // place of any `owner` in the args. `undefined` (dropped) for every other job.
+            runOwner: record.runOwner,
             scheduledFor: record.firstDueAt ?? record.scheduledFor,
             shardKey: record.shardKey,
             // Present instead of `functionPath` for a workflow/agent target; the
@@ -2310,6 +2328,7 @@ class SchedulerDO {
             ...(instanceName === undefined ? {} : { instanceName }),
             ...(pool === undefined ? {} : { pool }),
             ...(retry === undefined ? {} : { retry }),
+            ...SchedulerDO.runOwnerField(body, workflow),
             scheduledFor: body.scheduledFor,
             ...(body.sensitive === true ? { sensitive: true as const } : {}),
             shardKey: body.shardKey,

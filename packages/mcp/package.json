@@ -83,7 +83,9 @@
     "devDependencies": {
         "@better-auth/mcp": "catalog:auth",
         "@better-auth/oauth-provider": "catalog:auth",
+        "@lunora/agent": "^0.1.0-alpha.1",
         "@lunora/auth": "^1.0.0-alpha.298",
+        "@lunora/dispatch": "workspace:*",
         "@lunora/x402": "^1.0.0-alpha.120",
         "@types/node": "catalog:types",
         "@visulima/packem": "catalog:build",

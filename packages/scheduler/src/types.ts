@@ -269,6 +269,14 @@ export interface ScheduleRecord {
     pool?: string;
     /** Per-job retry policy (see {@link RetryPolicy}); absent means DO defaults. */
     retry?: RetryPolicy;
+
+    /**
+     * The id of the user who scheduled a workflow/agent job. An agent run the job starts is
+     * owned by this user, never by an `owner` in {@link ScheduleRecord.args}, which may be a
+     * client's. Unlike {@link ScheduleRecord.dedupScope} it is the raw id, because the run
+     * dispatches as that user. Absent for a function target and for a job no user scheduled.
+     */
+    runOwner?: string;
     scheduledFor: number;
 
     /**

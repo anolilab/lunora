@@ -4,7 +4,8 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 
 import pkg from "../package.json";
-import { agentToolDefinitions, callAgentTool, isAgentToolName } from "./agent-tools";
+import type { AgentToolClient } from "./agent-tools";
+import { agentToolDefinitions, callAgentTool, isAgentToolName, userAgentClient } from "./agent-tools";
 import { humanApprovalFor } from "./elicitation";
 import type { LunoraMcpServerOptions } from "./server-options";
 import { resolveClient } from "./server-options";
@@ -36,6 +37,16 @@ const createLunoraMcpServer = async (options: LunoraMcpServerOptions): Promise<S
     const allowAgents = options.allowAgents ?? false;
     const elicitWrites = options.elicitWrites === true;
     const agents = options.agents ?? [];
+    // Built on an agent tool call only: the other tools never need it.
+    const agentClient = (): AgentToolClient =>
+        options.agentUserId === undefined || options.agentUserId.length === 0
+            ? client
+            : userAgentClient({
+                  fetch: options.fetch ?? client.configuredFetch,
+                  token: options.token ?? client.getAuthToken() ?? undefined,
+                  url: options.url ?? client.url,
+                  userId: options.agentUserId,
+              });
     // The observability tools' gate: BOTH an explicit opt-in and a resolved admin
     // bearer. The bearer alone is not enough — every tool already needs it, so
     // deriving the gate from it made the privileged reads on by default on every
@@ -61,7 +72,7 @@ const createLunoraMcpServer = async (options: LunoraMcpServerOptions): Promise<S
         // SDK's open-ended index signature (passthrough zod schema) which a
         // closed interface can't satisfy by inference alone.
         const result = isAgentToolName(name, agents)
-            ? await callAgentTool(client, name, input, {
+            ? await callAgentTool(agentClient(), name, input, {
                   allowAgents,
                   exposures: agents,
                   ...(options.agentMaxWaitMs === undefined ? {} : { maxWaitMs: options.agentMaxWaitMs }),

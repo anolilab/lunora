@@ -333,7 +333,14 @@ const createAuthedMcpFetchHandler = (options: AuthedMcpFetchHandlerOptions): Mcp
         }
 
         // Resolved after the step-up screen so a misconfigured `server` still fails where it did.
-        const resolved = withTokenScopes({ ...base, client: await clientOf(base) }, scopes);
+        // The agent tools run as the token's user, never as one `server` named; a token with no
+        // subject gets no agent tools, since a run it started would be ownerless and open to
+        // anyone holding the thread key.
+        const subject = typeof claims.sub === "string" && claims.sub.length > 0 ? claims.sub : undefined;
+        const resolved = withTokenScopes(
+            { ...base, agentUserId: subject, client: await clientOf(base), ...(subject === undefined ? { allowAgents: false } : {}) },
+            scopes,
+        );
 
         // `import()`ed here, not at module scope: see `createMcpFetchHandler`.
         const { createLunoraMcpServer } = await import("./server");

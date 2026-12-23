@@ -371,7 +371,7 @@ Each exposed agent gets an `agent_<name>` tool taking `prompt` (required), an op
 
 **Limit:** a run paused for a tool approval or a secret request (`requestSecretTool`) cannot be resumed through MCP. MCP has no operation to approve, reject, supply or decline it, so the run waits for its owner to answer it in the app and otherwise expires. The status reports the run as `awaiting_input`, and that result's `hint` says the decision belongs in the app.
 
-Runs are **owner-scoped** to the identity the configured token resolves to — which is the deployment's **admin** identity, because `LUNORA_ADMIN_TOKEN` is what every tool needs (see [Tokens](#tokens)). Every agent thread this server starts therefore belongs to that one identity; run a separate MCP server per deployment if you need them kept apart.
+Who owns a run depends on how the server is reached. Behind the OAuth-protected `createAuthedMcpFetchHandler`, a run is **owned by the access token's user** (its `sub`): the agent tools dispatch with that user forwarded beside the admin bearer, so only that user can read or continue the thread, over MCP or in the app. That route takes the deployment's root admin token, not a named one. A token with no `sub` gets no agent tools, and a thread started before runs were owned this way has no owner, so it can no longer be continued here. An unauthenticated server (stdio, or `createMcpFetchHandler`) calls with the admin bearer alone, which resolves to **no** user, so the threads it starts have no owner and anyone who holds a `threadKey` can read and continue them; set `agentUserId` to a user you have verified to change that, and treat the `threadKey` as a secret otherwise.
 
 ### Tokens
 

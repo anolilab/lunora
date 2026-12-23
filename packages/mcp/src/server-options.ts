@@ -19,6 +19,19 @@ interface LunoraMcpServerOptions {
     agents?: ReadonlyArray<McpAgentExposure>;
 
     /**
+     * The verified user the agent tools start and read runs as. Set, `agents:agentRun`,
+     * `agents:agentThread` and `agents:agentMessages` are dispatched with this user forwarded
+     * beside the admin bearer, so each thread the tools start is owned by them and only they
+     * can read or continue it. `createAuthedMcpFetchHandler` sets it from the access token's
+     * `sub`, over whatever `server` returned. Unset, the tools call through the admin client,
+     * which resolves to no user, so every thread they start is ownerless and readable by
+     * anyone who holds its key. Only pass an id you have verified. The dispatch route takes
+     * the deployment's root admin token only, so with it set `token` must be that token: a
+     * named admin token is refused there with `DISPATCH_UNAUTHENTICATED`.
+     */
+    agentUserId?: string;
+
+    /**
      * Expose the per-agent tools (`agent_<name>` + the generic
      * `lunora_agent_status`). Defaults to `false`, mirroring `allowWrites`:
      * starting a durable agent run is a side effect, so the agent tools are
