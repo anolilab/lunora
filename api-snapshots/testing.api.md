@@ -402,6 +402,7 @@ interface TestHarness {
         <R>(inline: InlineActionFunction<R>): Promise<R>;
     };
     close: () => void;
+    forShard: (shardKey: string) => TestHarness;
     mutation: {
         <A extends ArgsValidator, R>(reference: RegisteredMutation<A, R>, args: InferArgsInput<A>): Promise<R>;
         <R>(inline: InlineMutationFunction<R>): Promise<R>;

@@ -82,8 +82,8 @@ test("sends and lists a message", async () => {
 });
 ```
 
-Each `lunoraTest(...)` opens one native in-memory database. Call `t.close()`
-(idempotent) to release it, typically in an `afterEach`:
+Each `lunoraTest(...)` opens native in-memory databases. Call `t.close()`
+(idempotent) to release them, typically in an `afterEach`:
 
 ```ts
 import { afterEach } from "vitest";
@@ -111,7 +111,8 @@ afterEach(() => {
 | `action(inline)`            | Run an inline `(ctx) => …` with an `ActionCtx`.                                                   |
 | `run(fn)`                   | Direct db access at mutation level (read + write), mirroring Convex's `run`.                      |
 | `withIdentity(identity)`    | A harness view sharing this db but reporting the given identity on `ctx.auth`.                    |
-| `close()`                   | Close the in-memory database. Idempotent.                                                         |
+| `forShard(shardKey)`        | A harness view that runs on the given shard, with its own rows. See [Shards](#shards).            |
+| `close()`                   | Close the in-memory databases. Idempotent.                                                        |
 
 Each method accepts **either** a registered function reference plus its args,
 **or** a bare inline handler, handy for poking at `ctx.db` directly without
@@ -181,6 +182,24 @@ test("reflects the injected identity", async () => {
 Writes made under the scoped view persist for every accessor; the view is a
 lens onto identity, not a separate database.
 
+### Shards
+
+In a [sharded](/docs/concepts/sharding) app, `t.forShard(key)` returns a view that
+runs on the shard `key`. Shards share the `.global()` tables and nothing else, so a
+write that lands on the wrong shard, or a read that expects another tenant's rows,
+fails the test instead of the deploy:
+
+```ts
+await t.forShard("org_1").mutation(placeOrder, { total: 5 });
+
+expect(await t.forShard("org_1").query(listOrders, {})).toHaveLength(1);
+expect(await t.forShard("org_2").query(listOrders, {})).toHaveLength(0);
+```
+
+A scheduled job runs on the shard
+[it runs on in production](/docs/concepts/scheduling). See the
+[package reference](/docs/packages/testing#shards) for what the shards share.
+
 ### Internal functions
 
 `internalQuery` / `internalMutation` / `internalAction` are unreachable from the
@@ -215,7 +234,7 @@ test("internal functions are only reachable via ctx.run*", async () => {
 clearly-throwing stubs. A handler that never touches one runs fine; one that
 does fails with a descriptive error the first time it reaches for it (e.g.
 `ctx.storage is not available in the in-memory @lunora/testing harness (v1)`).
-HTTP actions, real R2 storage, `.global()` / D1 tables, and Vectorize are
+HTTP actions, real R2 storage, and Vectorize are
 deferred to a follow-up; exercise those over a running worker instead.
 
 Several are **not** stubs. `ctx.scheduler` is a working fake with a virtual clock —

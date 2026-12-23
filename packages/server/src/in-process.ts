@@ -13,7 +13,7 @@
  * is the consumer's decision.
  */
 import { LunoraError } from "@lunora/errors";
-import type { SchemaLike, SqlExec } from "@lunora/shard-engine";
+import type { GlobalDatabaseRouter, SchedulerLike, SchemaLike, SqlExec } from "@lunora/shard-engine";
 import { createShardCtxDb, RLS_UNWRAP_SYMBOL, runShardMigrations } from "@lunora/shard-engine";
 
 import { beginDeferredSchedules } from "./deferred-schedules";
@@ -76,6 +76,13 @@ interface InProcessRuntimeOptions {
     enforceRls?: boolean;
 
     /**
+     * The writers behind the schema's `.global()` tables, for one identity. They must run over a
+     * different database than `sql`: a global write is outside the shard's transaction, so it stays
+     * when the mutation that made it rolls back. Absent, touching a `.global()` table throws.
+     */
+    globalDb?: (identity: ResolvedIdentity) => GlobalDatabaseRouter;
+
+    /**
      * Where each dispatch's resource budget lives. Supply an `AsyncLocalStorage` when queries or
      * actions can overlap, so a dispatch resumed after an await keeps its own budget; without one
      * the budget is swapped at each entry, which is only right for entries that do not overlap.
@@ -86,9 +93,10 @@ interface InProcessRuntimeOptions {
      * The `ctx.scheduler` the consumer installs, when it installs one. A
      * scheduler wrapped with `withDeferredSchedules` has the jobs a mutation
      * schedules held until its COMMIT and dropped on its ROLLBACK, exactly as the
-     * generated shard's `runMutationTransaction` does.
+     * generated shard's `runMutationTransaction` does. Schema triggers and
+     * `ctx.db.system` reach it too.
      */
-    scheduler?: unknown;
+    scheduler?: SchedulerLike;
 
     /** The synchronous SQLite engine the store runs on. */
     sql: SqlExec;
@@ -164,8 +172,10 @@ const createInProcessRuntime = (schema: Schema, options: InProcessRuntimeOptions
         const database = createShardCtxDb({
             auth: { identity: identity.claims, userId: identity.userId },
             enforceRls: options.enforceRls ?? true,
+            ...(options.globalDb === undefined ? {} : { globalDb: options.globalDb(identity) }),
             headroom,
             inTransaction: () => transactionOpen,
+            ...(scheduler === undefined ? {} : { scheduler }),
             schema: ddlSchema,
             sql,
         }) as unknown as DatabaseWriter;

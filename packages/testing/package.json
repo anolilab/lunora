@@ -64,6 +64,7 @@
     "dependencies": {
         "@lunora/agent": "^0.1.0-alpha.0",
         "@lunora/bindings": "^1.0.0-alpha.157",
+        "@lunora/d1": "^1.0.0-alpha.252",
         "@lunora/errors": ">=1.0.0-alpha.51 <2.0.0-0",
         "@lunora/mail": "^1.0.0-alpha.146",
         "@lunora/notify": "^1.0.0-alpha.126",
@@ -71,6 +72,7 @@
         "@lunora/queue": "^1.0.0-alpha.154",
         "@lunora/scheduler": "^1.0.0-alpha.183",
         "@lunora/server": "^1.0.0-alpha.325",
+        "@lunora/shard-engine": "^1.0.0-alpha.252",
         "@lunora/wire": "^1.0.0-alpha.10",
         "@visulima/notification": "catalog:notify"
     },
@@ -78,7 +80,6 @@
         "@ai-sdk/provider-utils": "catalog:ai",
         "@lunora/observability": "^1.0.0-alpha.218",
         "@lunora/ratelimit": "^1.0.0-alpha.203",
-        "@lunora/shard-engine": "^1.0.0-alpha.252",
         "@types/node": "catalog:types",
         "@visulima/packem": "catalog:build",
         "@vitest/coverage-v8": "catalog:test",

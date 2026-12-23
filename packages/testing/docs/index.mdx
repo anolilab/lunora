@@ -49,7 +49,8 @@ database, builds the same `ctx.db` writer the real Durable Object builds, and
 returns a harness whose methods execute a registered function's `handler`
 directly. All
 of its methods share one database, so a write from a mutation is visible to a later
-query.
+query. An app with `.shardBy()` tables has one database per shard: see
+[Shards](#shards).
 
 ```ts
 import { defineSchema, defineTable, initLunora, v } from "lunorash/server";
@@ -80,8 +81,8 @@ test("sends and lists a message", async () => {
 });
 ```
 
-Each `lunoraTest(...)` opens one in-memory database backed by a native handle.
-Call `t.close()` (typically in an `afterEach`) to release it when a test
+Each `lunoraTest(...)` opens in-memory databases backed by native handles.
+Call `t.close()` (typically in an `afterEach`) to release them when a test
 finishes. It is idempotent, so closing any view of the harness is safe.
 
 ```ts
@@ -109,7 +110,7 @@ afterEach(() => {
 | `notify`            | `undefined`   | The `lunora/notify.ts` default export that builds `ctx.notify` and `ctx.push`.                                                                                                                              |
 | `events`            | `undefined`   | The `lunora/events.ts` default export that builds `ctx.events`. See [Application events](#application-events).                                                                                              |
 | `now`               | wall clock    | Epoch ms that `ctx.now` returns in every context. Defaults to the wall clock when the harness is created.                                                                                                   |
-| `shardKey`          | `"__root__"`  | What `ctx.shardKey` reports. The harness runs one database, so this does not partition rows.                                                                                                                |
+| `shardKey`          | `"__root__"`  | The shard the harness starts on, which `ctx.shardKey` reports. See [Shards](#shards).                                                                                                                       |
 
 ### Harness API
 
@@ -130,8 +131,9 @@ afterEach(() => {
 | `topics`                     | What handlers published through `ctx.topics` (`published(name?)` / `clear()`).                                                                                                                                    |
 | `notify`                     | What handlers delivered through `ctx.notify` / `ctx.push` (`sent(channel?)` / `clear()`).                                                                                                                         |
 | `withIdentity(identity)`     | Return a harness view sharing this db but reporting the given identity on `ctx.auth`.                                                                                                                             |
+| `forShard(shardKey)`         | Return a harness view that runs on the given shard, with its own rows. See [Shards](#shards).                                                                                                                     |
 | `wideEvent()`                | The wide event that handlers built through `ctx.span` during this harness's runs, so a test can assert the instrumentation. Accumulates across calls.                                                             |
-| `close()`                    | Close the underlying in-memory SQLite database. Idempotent.                                                                                                                                                       |
+| `close()`                    | Close the in-memory SQLite databases of every shard. Idempotent.                                                                                                                                                  |
 
 Each `query` / `mutation` / `action` accepts **either** a registered function
 reference plus its args, **or** a bare inline handler:
@@ -217,6 +219,46 @@ test("internal functions are only reachable via ctx.run*", async () => {
     t.close();
 });
 ```
+
+### Shards
+
+In a [sharded](/docs/concepts/sharding) app each shard is its own database, and
+the harness keeps them apart the same way. `t.forShard(key)` returns a view that
+runs on the shard `key`, as a call with that `shardKey` does:
+
+```ts
+const schema = defineSchema({
+    orders: defineTable({ orgId: v.string(), total: v.number() }).shardBy("orgId"),
+    plans: defineTable({ name: v.string() }).global(),
+});
+
+test("one org never sees another's orders", async () => {
+    const t = lunoraTest(schema);
+
+    await t.forShard("org_1").mutation(placeOrder, { total: 5 });
+
+    expect(await t.forShard("org_1").query(listOrders, {})).toHaveLength(1);
+    expect(await t.forShard("org_2").query(listOrders, {})).toHaveLength(0);
+
+    t.close();
+});
+```
+
+- **`lunoraTest(schema)` starts on the default shard**, `"__root__"`. Pass
+  `{ shardKey: "org_1" }` to start on another one.
+- **Every table is per shard except the `.global()` ones**, a table with neither
+  modifier included. A table without `.shardBy()` that you write on `org_1` is
+  empty on `org_2`, as it is when deployed.
+- **`.global()` tables are shared by every shard.** They live in a separate
+  database, served by the D1 writer your app uses, so the same limits apply: read
+  them with `findMany`, not the fluent `query()` reader, and a mutation that throws
+  **keeps** the global rows it already wrote, and the jobs their triggers scheduled. A
+  table on another global backend runs on the D1 writer here too.
+- **A view keeps the identity and the caller** of the one it came from, and all views
+  share one scheduler and the recorders (`queues`, `topics`, `notify`, `wideEvent()`).
+
+Loading a shard-local relation from a `.global()` row throws here. When deployed, that
+read fans out over the shards; test it against a running worker.
 
 ### Injecting `ctx.fetch`
 
@@ -395,9 +437,22 @@ await t.scheduler.advance(1_000_000, { throwOnError: false });
 expect(t.scheduler.failures()).toHaveLength(1);
 ```
 
-Jobs run through
-the same dispatch as `ctx.runMutation`, so they share the harness database, and
 `ctx.now` inside a job is the virtual clock at fire time.
+
+A job runs on [the shard it runs on in production](/docs/concepts/scheduling): the one
+that scheduled it, the one its `shardKey` option names, or the default shard for
+`shardKey: null`. Assert on the shard to catch a job that lands where its rows are not:
+
+```ts
+await t.forShard("org_1").mutation(placeOrder, { total: 5 }); // schedules "orders:bill"
+await t.scheduler.runPending();
+
+expect(await t.forShard("org_1").query(listInvoices, {})).toHaveLength(1);
+```
+
+All shards share one scheduler, so `t.scheduler.list()`, and `ctx.scheduler.list` /
+`get` / `cancel` on any shard, reach every job. An app that sets `instanceName` gives
+shards schedulers of their own; the harness does not model that.
 
 ### Subscriptions
 
@@ -420,9 +475,10 @@ test("subscription re-emits after a mutation", async () => {
 });
 ```
 
-Subscriptions are table-agnostic: any mutation triggers a re-evaluation. The
-iterable buffers at most one pending result, so if several mutations fire
-between two `next()` calls the next read reflects the most recent state.
+Subscriptions are table-agnostic: any mutation, on any shard, triggers a
+re-evaluation. The iterable buffers at most one pending result, so if several
+mutations fire between two `next()` calls the next read reflects the most recent
+state.
 
 ### v1 scope
 

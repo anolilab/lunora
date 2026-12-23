@@ -62,7 +62,8 @@ pnpm add @lunora/testing ai @ai-sdk/provider-utils
 an in-memory `node:sqlite` backend — no Durable Object, no `wrangler`, no
 network. It exposes `query` / `mutation` / `action` /
 `run` / `withIdentity`, all sharing one database so a write is visible to a
-later read.
+later read. In a `.shardBy()` app, `t.forShard(key)` runs on another shard, with its
+own rows.
 
 In your app, `query` / `mutation` / `action` are imported from
 `@/lunora/_generated/server` — the codegen-emitted module. A self-contained test
@@ -103,8 +104,21 @@ test("sees the injected identity", async () => {
 });
 ```
 
-Each `lunoraTest(...)` opens an in-memory SQLite database; call `t.close()`
-(e.g. in an `afterEach`) to release the native handle when a test finishes.
+Each `lunoraTest(...)` opens in-memory SQLite databases; call `t.close()`
+(e.g. in an `afterEach`) to release the native handles when a test finishes.
+
+#### Shards
+
+`t.forShard(key)` views the shard `key`. Shards share the `.global()` tables and
+nothing else, and a scheduled job runs on the shard that scheduled it unless its
+`shardKey` names another one, as in production:
+
+```ts
+await t.forShard("org_1").mutation(placeOrder, { total: 5 });
+
+expect(await t.forShard("org_1").query(listOrders, {})).toHaveLength(1);
+expect(await t.forShard("org_2").query(listOrders, {})).toHaveLength(0);
+```
 
 #### Injectable `ctx.fetch`
 
@@ -216,7 +230,7 @@ test("subscription re-emits after mutation", async () => {
 });
 ```
 
-Subscriptions are **table-agnostic** — any mutation triggers a re-evaluation.
+Subscriptions are **table-agnostic** — any mutation, on any shard, triggers a re-evaluation.
 Multiple independent subscriptions each maintain their own snapshot stream.
 
 > **v1 stubs (still throwing).** `ctx.storage`, `ctx.vectors`, and `ctx.workflows`

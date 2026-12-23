@@ -1,10 +1,14 @@
 import { LunoraError } from "@lunora/errors";
+import type { RunOptions } from "@lunora/scheduler";
 import { assertDedupKey, assertScheduleDelay, MAX_RETRY_ATTEMPTS, RETRY_BASE_DELAY_MS, TERMINAL_RETENTION_MS } from "@lunora/scheduler";
-import type { RetryPolicy, ScheduledJob, ScheduledJobView, Scheduler } from "@lunora/server";
+import type { ScheduledJob, ScheduledJobView, Scheduler } from "@lunora/server";
 import { decodeWire, encodeWire } from "@lunora/wire";
 
 /** How long a shard keeps a dispatch's replay row, and so how long a dedup key answers a repeat. */
 const DEDUP_RETENTION_MS = 86_400_000;
+
+/** The shard a call that names none runs on, and so a job scheduled with `shardKey: null`. */
+const DEFAULT_SHARD_KEY = "__root__";
 
 /** A pending job entry in the fake scheduler queue. */
 interface FakeScheduledJob extends ScheduledJob {
@@ -122,9 +126,10 @@ interface SweepOptions {
  * production dispatches it back to the Worker as its own RPC, so a scheduled
  * `mutation` runs inside its own BEGIN/COMMIT span and notifies subscription
  * listeners on success. The harness supplies a callback that reproduces those
- * semantics (mutations wrapped + notified; actions run unwrapped).
+ * semantics (mutations wrapped + notified; actions run unwrapped), on the shard
+ * the job names.
  */
-type ScheduledDispatch = (kind: "action" | "mutation", reference: unknown, context: unknown, args: unknown, nowMs: number) => Promise<unknown>;
+type ScheduledDispatch = (kind: "action" | "mutation", reference: unknown, shardKey: string, args: unknown, nowMs: number) => Promise<unknown>;
 
 /** A job as `ctx.scheduler.get`/`list` answer it: the SchedulerDO's `readerView`, which shows each argument of a sensitive job as `"[redacted]"`. */
 const readerView = <T extends { args: Record<string, unknown>; sensitive?: true }>(job: T): T =>
@@ -139,25 +144,21 @@ const readerView = <T extends { args: Record<string, unknown>; sensitive?: true 
  * `mutationContext` and `actionContext`. The controls half is exposed as
  * `harness.scheduler`.
  *
- * Jobs hit real handlers and share the same in-memory SQLite database. A
+ * Jobs hit real handlers, on the database of the shard each one names. A
  * scheduled `mutation` runs through the harness's top-level mutation dispatch —
  * the same BEGIN/COMMIT span + subscription notification a `t.mutation(...)`
  * call gets — so a mid-batch throw rolls back exactly as production does.
  *
- * The dispatch callback and per-context objects are only available after the
- * harness is fully constructed. Because `createFakeScheduler` is called once at
- * construction time, we take thunks so the references are resolved lazily at
- * dispatch time.
+ * One instance serves every shard, as one SchedulerDO does by default, so
+ * `list` / `get` / `cancel` reach a job from any of them.
  *
  * The retry budget is not configurable: it is `@lunora/scheduler`'s
  * `MAX_RETRY_ATTEMPTS` / `RETRY_BASE_DELAY_MS` verbatim, so a harness retries
  * exactly the way production does.
  */
 const createFakeScheduler = (
-    getDispatch: () => ScheduledDispatch,
-    getMutationContext: () => unknown,
-    getActionContext: () => unknown,
-    getFunctionRegistry: () => Map<string, { handler: unknown; kind: string }>,
+    dispatch: ScheduledDispatch,
+    functionRegistry: ReadonlyMap<string, { handler: unknown; kind: string }>,
     now: number,
 ): { controls: FakeSchedulerControls; scheduler: Scheduler } => {
     // Seed the virtual clock from the harness's `now` (which honours
@@ -180,20 +181,15 @@ const createFakeScheduler = (
     const recordedFailures: ScheduledJobFailure[] = [];
 
     /**
-     * When each caller-fixed dedup key last ran to completion, per target function. The receiver
+     * When each caller-fixed dedup key last ran to completion, per shard and target function. The receiver
      * answers a later dispatch of the same function under the same key from its replay row instead of
      * running the handler, and keeps that row for {@link DEDUP_RETENTION_MS}; this mirrors both. The
      * receiver also scopes the key by the scheduling user, which this fake cannot see.
      */
     const completedKeys = new Map<string, number>();
 
-    const enqueue = (
-        scheduledFor: number,
-        functionPath: string,
-        args: Record<string, unknown> = {},
-        options: { dedupKey?: string; id?: string; sensitive?: boolean } = {},
-    ): string => {
-        const { dedupKey, id: requestedId, sensitive } = options;
+    const enqueue = (scheduledFor: number, functionPath: string, args: Record<string, unknown> = {}, options: RunOptions = {}): string => {
+        const { dedupKey, id: requestedId, sensitive, shardKey } = options;
 
         // Outside a transaction (an action) the deferral facade hands the call straight through
         // without its key check, so the fake applies the SchedulerDO's own grammar here.
@@ -238,6 +234,9 @@ const createFakeScheduler = (
             id,
             scheduledFor,
             ...(sensitive === true ? { sensitive: true as const } : {}),
+            // `withDeferredSchedules` has settled the key by now, so an absent one asked for the default shard.
+            // An empty one is the default shard too, as the worker reads it.
+            ...(typeof shardKey === "string" && shardKey.length > 0 ? { shardKey } : {}),
         });
 
         return id;
@@ -301,12 +300,7 @@ const createFakeScheduler = (
         // a mutation handler can be handed it synchronously) and is deliberately off
         // the public `Scheduler` type. `retry` is accepted but not modelled: every
         // job here walks the default budget, as documented on `createFakeScheduler`.
-        runAfter: (
-            delayMs: number,
-            target: Parameters<Scheduler["runAfter"]>[1],
-            args?: Record<string, unknown>,
-            options?: { dedupKey?: string; id?: string; retry?: RetryPolicy; sensitive?: boolean },
-        ) => {
+        runAfter: (delayMs: number, target: Parameters<Scheduler["runAfter"]>[1], args?: Record<string, unknown>, options?: RunOptions) => {
             // The same guard `@lunora/scheduler`'s `createScheduler().runAfter`
             // runs before the call reaches the DO — imported, not restated, so a
             // test cannot pass on a delay production refuses.
@@ -317,12 +311,7 @@ const createFakeScheduler = (
             return Promise.resolve(id);
         },
 
-        runAt: (
-            timestampMs: number,
-            target: Parameters<Scheduler["runAt"]>[1],
-            args?: Record<string, unknown>,
-            options?: { dedupKey?: string; id?: string; retry?: RetryPolicy; sensitive?: boolean },
-        ) => {
+        runAt: (timestampMs: number, target: Parameters<Scheduler["runAt"]>[1], args?: Record<string, unknown>, options?: RunOptions) => {
             const id = enqueue(timestampMs, targetPath(target), args, options);
 
             return Promise.resolve(id);
@@ -336,13 +325,12 @@ const createFakeScheduler = (
     const dispatchJob = async (job: FakeScheduledJob): Promise<void> => {
         pending.delete(job.id);
 
-        const registry = getFunctionRegistry();
         // `functionPath` is absent when the job targets a durable workflow/agent
         // (exactly one of `functionPath` / `workflow` is set). This fake dispatches
         // registered functions only, so a workflow-targeted job has nothing to look
         // up — treat it as unknown and warn, rather than indexing the registry with
         // `undefined`.
-        const entry = job.functionPath === undefined ? undefined : registry.get(job.functionPath);
+        const entry = job.functionPath === undefined ? undefined : functionRegistry.get(job.functionPath);
 
         // A path the app does not export is a job FAILURE in production: the DO
         // fires it back at the Worker, which answers `FUNCTION_NOT_FOUND`, and the
@@ -361,7 +349,8 @@ const createFakeScheduler = (
             );
         }
 
-        const completedKey = job.dedupKey === undefined ? undefined : `${job.functionPath ?? ""}\u0000${job.dedupKey}`;
+        const shardKey = job.shardKey ?? DEFAULT_SHARD_KEY;
+        const completedKey = job.dedupKey === undefined ? undefined : JSON.stringify([shardKey, job.functionPath, job.dedupKey]);
         const ranAt = completedKey === undefined ? undefined : completedKeys.get(completedKey);
 
         // Answered from the receiver's replay row: the handler does not run again.
@@ -369,14 +358,11 @@ const createFakeScheduler = (
             return;
         }
 
-        const dispatch = getDispatch();
-        const context = entry.kind === "action" ? getActionContext() : getMutationContext();
-
         // The fire time is passed so the harness runs the whole job, composed calls
         // included, under the VIRTUAL clock at fire time: production dispatches the job
         // as its own RPC and captures `Date.now()` then, so a TTL handler that woke after
         // `advance(3_600_000)` must see an hour of elapsed time rather than zero.
-        await dispatch(entry.kind, entry, context, job.args, nowMs);
+        await dispatch(entry.kind, entry, shardKey, job.args, nowMs);
 
         if (completedKey !== undefined) {
             completedKeys.set(completedKey, nowMs);
@@ -516,5 +502,5 @@ const createFakeScheduler = (
     return { controls, scheduler };
 };
 
-export { createFakeScheduler };
+export { createFakeScheduler, DEFAULT_SHARD_KEY };
 export type { FakeScheduledJob, FakeSchedulerControls, ScheduledJobFailure, SweepOptions };

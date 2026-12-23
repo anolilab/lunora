@@ -7,9 +7,7 @@
  * touches it, and each signing action wraps that in its own "object storage did
  * not answer". That makes it a usable oracle — a call refused BEFORE that error
  * proves the guard ran first, and one that reaches it proves the handler got as
- * far as signing a key it resolved server-side. Harness v1 also creates only
- * the sharded tables, so the `.global()` `profiles` row cannot be read here;
- * `avatarUrl` is pinned at its argument boundary instead.
+ * far as signing a key it resolved server-side.
  */
 // eslint-disable-next-line n/no-unsupported-features/node-builtins -- `@lunora/testing` already runs on node:sqlite; this only observes it
 import { StatementSync } from "node:sqlite";
@@ -518,8 +516,7 @@ describe("team chat membership", () => {
 
         // The old shape took `{ key }` and let anything under `files/avatars/`
         // through. Validation runs before the handler, so these are refused without
-        // the bucket — or the `.global()` profiles table, which harness v1 does not
-        // create — being reachable at all.
+        // the bucket being reachable at all.
         await expect(ada.action(avatarUrl, { key: "files/avatars/u-grace" } as unknown as { userId: string })).rejects.toThrow(MISSING_USER_ID_RE);
         await expect(ada.action(avatarUrl, {} as unknown as { userId: string })).rejects.toThrow(MISSING_USER_ID_RE);
     });
