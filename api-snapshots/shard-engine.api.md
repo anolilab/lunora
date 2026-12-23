@@ -256,7 +256,7 @@ interface AggregateOptions extends RestrictableQueryOptions {
 ### `AggregateResult` (type)
 
 ```ts
-type AggregateResult = null | number;
+type AggregateResult = null | number | string;
 ```
 
 ### `AggregateTally` (interface)

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { DatabaseWriterLike, SchemaLike } from "../src/ctx-db";
 import { createShardCtxDb as createShardContextDatabase, runShardMigrations } from "../src/ctx-db";
-import type { AggregateIndexDefinitionLike, RankIndexDefinitionLike } from "../src/schema-types";
+import type { AggregateIndexDefinitionLike, AggregateResult, RankIndexDefinitionLike } from "../src/schema-types";
 import createSqliteExec from "./_helpers/node-sqlite";
 
 /**
@@ -81,7 +81,7 @@ describe("ctx-db triggers — aggregates and rank", () => {
         it("after-insert trigger reads aggregate() and groupBy()", async () => {
             expect.assertions(2);
 
-            const aggSeen: (null | number)[] = [];
+            const aggSeen: AggregateResult[] = [];
             const groupSeen: { count: number; projectId: unknown }[] = []; // gitleaks:allow — kingfisher false positive on a structural TS type
 
             const schema: SchemaLike = {

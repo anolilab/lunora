@@ -225,6 +225,9 @@ interface TtlDefinition {
 /** Reducer applied by an aggregate index. */
 type AggregateOp = "avg" | "count" | "max" | "min" | "sum";
 
+/** What an `op` reduces to: `min`/`max` over a text column keep the string; every other reducer is a number. */
+type AggregateValueOf<O extends AggregateOp = AggregateOp> = O extends "max" | "min" ? null | number | string : null | number;
+
 /**
  * Declared aggregate index — the schema-level seam that lets the runtime keep
  * O(1) counters/sums in step with row writes (via the trigger runner) and
@@ -2051,17 +2054,17 @@ interface TriggerQueryArgs {
  * `@lunora/do`'s `AggregateOptions`, kept local so trigger handlers in
  * `@lunora/server` don't take a hard dep on the DO runtime.
  */
-interface TriggerAggregateOptions {
+interface TriggerAggregateOptions<O extends AggregateOp = AggregateOp> {
     baseWhere?: Record<string, unknown>;
     field?: string;
-    op: AggregateOp;
+    op: O;
     restrictsCounts?: boolean;
     where?: Record<string, unknown>;
 }
 
 /** Args accepted by {@link TriggerDatabase.groupBy}. */
-interface TriggerGroupByOptions {
-    agg?: { field?: string; op: AggregateOp };
+interface TriggerGroupByOptions<O extends AggregateOp = AggregateOp> {
+    agg?: { field?: string; op: O };
     baseWhere?: Record<string, unknown>;
     by: ReadonlyArray<string>;
     restrictsCounts?: boolean;
@@ -2069,9 +2072,9 @@ interface TriggerGroupByOptions {
 }
 
 /** One entry returned by {@link TriggerDatabase.groupBy}. */
-interface TriggerGroupByEntry {
+interface TriggerGroupByEntry<O extends AggregateOp = AggregateOp> {
     key: Record<string, unknown>;
-    value: null | number;
+    value: AggregateValueOf<O>;
 }
 
 /** Args accepted by {@link TriggerDatabase.rank}. */
@@ -2110,13 +2113,13 @@ interface TriggerRankPageOptions {
  * fires).
  */
 interface TriggerDatabase {
-    aggregate: (tableName: string, options: TriggerAggregateOptions) => Promise<null | number>;
+    aggregate: <O extends AggregateOp>(tableName: string, options: TriggerAggregateOptions<O>) => Promise<AggregateValueOf<O>>;
     count: (tableName: string, where?: Record<string, unknown>) => Promise<number>;
     delete: (table: string, id: string) => Promise<void>;
     findFirst: (tableName: string, args?: TriggerQueryArgs) => Promise<Record<string, unknown> | null>;
     findMany: (tableName: string, args?: TriggerQueryArgs) => Promise<TriggerQueryPage>;
     get: (table: string, id: string) => Promise<Record<string, unknown> | null>;
-    groupBy: (tableName: string, options: TriggerGroupByOptions) => Promise<ReadonlyArray<TriggerGroupByEntry>>;
+    groupBy: <O extends AggregateOp = "count">(tableName: string, options: TriggerGroupByOptions<O>) => Promise<ReadonlyArray<TriggerGroupByEntry<O>>>;
     insert: (tableName: string, document: Record<string, unknown>) => Promise<string>;
     patch: (table: string, id: string, patch: Record<string, unknown>) => Promise<void>;
     rank: (tableName: string, indexName: string, options: TriggerRankOptions) => Promise<null | TriggerRankResult>;

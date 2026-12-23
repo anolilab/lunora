@@ -644,8 +644,8 @@ export interface AggregateOptions extends RestrictableQueryOptions {
     op: AggregateOp;
 }
 
-/** Result of `aggregate` — the scalar reduction, or `null` when no rows matched. */
-export type AggregateResult = null | number;
+/** Result of `aggregate` — the scalar reduction (a string for `min`/`max` over a text column), or `null` when no rows matched. */
+export type AggregateResult = null | number | string;
 
 /** Args for `DatabaseWriterLike.groupBy`. */
 export interface GroupByOptions extends RestrictableQueryOptions {

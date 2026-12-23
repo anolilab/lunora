@@ -491,9 +491,22 @@ const applyOnUpdate = (
     }
 };
 
-/** Coerce a SQL aggregate scalar into `GroupByEntry.value` (`number | null`). */
+/** Coerce a SQL aggregate scalar into a number (`null` for an empty reduction). */
 // eslint-disable-next-line unicorn/no-null -- GroupByEntry.value / AggregateResult are `number | null`; an empty reduction is null.
 const aggregateScalar = (value: unknown): null | number => (value === null || value === undefined ? null : Number(value));
+
+/**
+ * Read the value of a scanned `min`/`max`/`sum`/`avg` reduction. `min`/`max` over a text column
+ * (`string`, `id`) yield the extreme string itself, as the shard store does; every other
+ * reduction stays numeric (a driver may hand a `sum` back as a string, which `Number` normalises).
+ */
+const aggregateScanValue = (definition: TableDefinitionLike, op: string, field: string | undefined, value: unknown): AggregateResult => {
+    const validator = field === undefined ? undefined : definition.shape[field];
+    const kind = validator && effectiveColumnKind(validator);
+    const keepsText = typeof value === "string" && (op === "min" || op === "max") && (kind === "string" || kind === "id");
+
+    return keepsText ? value : aggregateScalar(value);
+};
 
 /**
  * Map raw `GROUP BY` result rows into `GroupByEntry` records, rebuilding each
@@ -507,7 +520,12 @@ const aggregateScalar = (value: unknown): null | number => (value === null || va
  * aggregate index happened to cover the request, and a caller's
  * `groups.find((group) => group.key.flag === true)` was `undefined` on the scan.
  */
-const mapGroupByRows = (definition: TableDefinitionLike, by: ReadonlyArray<string>, rows: ReadonlyArray<Record<string, unknown>>): GroupByEntry[] =>
+const mapGroupByRows = (
+    definition: TableDefinitionLike,
+    by: ReadonlyArray<string>,
+    rows: ReadonlyArray<Record<string, unknown>>,
+    agg: { field?: string; op: string },
+): GroupByEntry[] =>
     rows.map((row) => {
         const key: Record<string, unknown> = {};
 
@@ -518,7 +536,7 @@ const mapGroupByRows = (definition: TableDefinitionLike, by: ReadonlyArray<strin
             key[field] = sqliteDecode(row[field] ?? null, validator && effectiveColumnKind(validator));
         }
 
-        return { key, value: aggregateScalar((row as { value: unknown }).value) };
+        return { key, value: aggregateScanValue(definition, agg.op, agg.field, (row as { value: unknown }).value) };
     });
 
 /**
@@ -4434,8 +4452,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             const rows = await queryAll(exec, dialect, whereCondition ? sql`${query} WHERE ${whereCondition}` : query);
             const value = rows[0]?.["value"];
 
-            // eslint-disable-next-line unicorn/no-null -- AggregateResult is `number | null`; an empty reduction returns null per the public contract.
-            return value === null || value === undefined ? null : Number(value);
+            return aggregateScanValue(definition, aggOptions.op, aggOptions.field, value);
         },
 
         async count(tableName, whereOrOptions) {
@@ -4983,7 +5000,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
 
             const rows = await queryAll(exec, dialect, query);
 
-            return mapGroupByRows(definition, groupOptions.by, rows);
+            return mapGroupByRows(definition, groupOptions.by, rows, agg);
         },
 
         /**

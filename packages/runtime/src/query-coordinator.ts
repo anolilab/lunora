@@ -1572,20 +1572,56 @@ const mergeConcat = (values: ReadonlyArray<unknown>): unknown[] => values.flatMa
 
 type GroupByMergeOp = "max" | "min" | "sum";
 
-type GroupByMergedValue = null | number;
+type GroupByMergedValue = null | number | string;
 
-const combineGroupByValue = (current: number, incoming: number, op: GroupByMergeOp): number => {
+/** A value a `min` / `max` reducer can answer with: a finite number, or a text column's string. */
+const isExtremum = (value: unknown): value is number | string => typeof value === "string" || (typeof value === "number" && Number.isFinite(value));
+
+/**
+ * Order two extrema the way the shards' SQLite does: every number before every string, numbers by value, strings by
+ * code point (the order of their UTF-8 bytes, SQLite's `BINARY` collation; `<` on JS strings compares UTF-16 code
+ * units, which puts astral characters before U+E000–U+FFFF).
+ */
+const compareExtrema = (left: number | string, right: number | string): number => {
+    if (typeof left === "number" || typeof right === "number") {
+        if (typeof left === "number" && typeof right === "number") {
+            return left - right;
+        }
+
+        return typeof left === "number" ? -1 : 1;
+    }
+
+    let leftIndex = 0;
+    let rightIndex = 0;
+
+    while (leftIndex < left.length && rightIndex < right.length) {
+        const leftPoint = left.codePointAt(leftIndex) ?? 0;
+        const rightPoint = right.codePointAt(rightIndex) ?? 0;
+
+        if (leftPoint !== rightPoint) {
+            return leftPoint - rightPoint;
+        }
+
+        leftIndex += leftPoint > 0xff_ff ? 2 : 1;
+        rightIndex += rightPoint > 0xff_ff ? 2 : 1;
+    }
+
+    return left.length - leftIndex - (right.length - rightIndex);
+};
+
+const combineGroupByValue = (current: number | string, incoming: number | string, op: GroupByMergeOp): number | string => {
     switch (op) {
         case "max": {
-            return Math.max(current, incoming);
+            return compareExtrema(incoming, current) > 0 ? incoming : current;
         }
 
         case "min": {
-            return Math.min(current, incoming);
+            return compareExtrema(incoming, current) < 0 ? incoming : current;
         }
 
         case "sum": {
-            return current + incoming;
+            // `sum` only ever reduces numbers; a string from a misbehaving shard leaves the running total alone.
+            return typeof current === "number" && typeof incoming === "number" ? current + incoming : current;
         }
 
         default: {
@@ -1648,13 +1684,13 @@ const mergeGroupBy = (values: ReadonlyArray<unknown>, op: GroupByMergeOp): Reado
     return [...merged.values()];
 };
 
-const mergeNumeric = (values: ReadonlyArray<unknown>, pick: (best: number, candidate: number) => number): GroupByMergedValue => {
-    // eslint-disable-next-line unicorn/no-null -- numeric merge returns `null` when no shard reported a finite value; this `null` is the wire response
+const mergeExtremum = (values: ReadonlyArray<unknown>, op: "max" | "min"): GroupByMergedValue => {
+    // eslint-disable-next-line unicorn/no-null -- the merge returns `null` when no shard reported a value; this `null` is the wire response
     let best: GroupByMergedValue = null;
 
     for (const v of values) {
-        if (typeof v === "number" && Number.isFinite(v)) {
-            best = best === null ? v : pick(best, v);
+        if (isExtremum(v)) {
+            best = best === null ? v : combineGroupByValue(best, v, op);
         }
     }
 
@@ -1814,11 +1850,11 @@ const mergeShardResults = (values: ReadonlyArray<unknown>, strategy: MergeStrate
         }
 
         case "max": {
-            return mergeNumeric(values, Math.max);
+            return mergeExtremum(values, "max");
         }
 
         case "min": {
-            return mergeNumeric(values, Math.min);
+            return mergeExtremum(values, "min");
         }
 
         case "rank": {
