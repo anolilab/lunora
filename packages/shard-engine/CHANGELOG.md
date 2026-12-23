@@ -1,3 +1,7 @@
+## @lunora/shard-engine [1.0.0-alpha.253](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.252...@lunora/shard-engine@1.0.0-alpha.253) (2026-12-23)
+
+- fix(do)!: retry vector syncs that fail after their write committed (#2163)
+
 ## @lunora/shard-engine [1.0.0-alpha.252](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.251...@lunora/shard-engine@1.0.0-alpha.252) (2026-12-23)
 
 - feat(shard-engine)!: let patch unset optional fields and cap patchIf retries (#2159)

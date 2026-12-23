@@ -1,6 +1,6 @@
 {
     "name": "@lunora/seed",
-    "version": "1.0.0-alpha.288",
+    "version": "1.0.0-alpha.289",
     "description": "Schema-driven, deterministic database seeding for Lunora: realistic fake data from defineSchema",
     "keywords": [
         "cloudflare",
@@ -63,8 +63,8 @@
         "@lunora/errors": ">=1.0.0-alpha.51 <2.0.0-0"
     },
     "devDependencies": {
-        "@lunora/server": "^1.0.0-alpha.325",
-        "@lunora/testing": "^1.0.0-alpha.352",
+        "@lunora/server": "^1.0.0-alpha.326",
+        "@lunora/testing": "^1.0.0-alpha.353",
         "@lunora/values": "^1.0.0-alpha.102",
         "@lunora/wire": "^1.0.0-alpha.10",
         "@types/node": "catalog:types",

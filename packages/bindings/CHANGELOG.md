@@ -1,3 +1,7 @@
+## @lunora/bindings [1.0.0-alpha.159](https://github.com/anolilab/lunora/compare/@lunora/bindings@1.0.0-alpha.158...@lunora/bindings@1.0.0-alpha.159) (2026-12-23)
+
+- fix(do)!: retry vector syncs that fail after their write committed (#2163)
+
 ## @lunora/bindings [1.0.0-alpha.158](https://github.com/anolilab/lunora/compare/@lunora/bindings@1.0.0-alpha.157...@lunora/bindings@1.0.0-alpha.158) (2026-12-22)
 
 - fix(saas-ui,bindings)!: show the base plan as current and stop emitting invalid image URLs (#2093)

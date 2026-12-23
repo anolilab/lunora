@@ -1,3 +1,8 @@
+## @lunora/testing [1.0.0-alpha.353](https://github.com/anolilab/lunora/compare/@lunora/testing@1.0.0-alpha.352...@lunora/testing@1.0.0-alpha.353) (2026-12-23)
+
+- feat(testing): give every shard its own rows in lunoraTest (#2170)
+- feat(release)!: version the experimental tier 0.x and make channel cuts work (#2155)
+
 ## @lunora/testing [1.0.0-alpha.352](https://github.com/anolilab/lunora/compare/@lunora/testing@1.0.0-alpha.351...@lunora/testing@1.0.0-alpha.352) (2026-12-23)
 
 - fix(agent,ai,testing)!: take the AI SDK as a peer dependency (#2162)

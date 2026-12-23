@@ -1,3 +1,8 @@
+## @lunora/codegen [1.0.0-alpha.505](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.504...@lunora/codegen@1.0.0-alpha.505) (2026-12-23)
+
+- feat(release)!: version the experimental tier 0.x and make channel cuts work (#2155)
+- fix(do)!: retry vector syncs that fail after their write committed (#2163)
+
 ## @lunora/codegen [1.0.0-alpha.504](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.503...@lunora/codegen@1.0.0-alpha.504) (2026-12-23)
 
 - security(runtime)!: keep declared auth tables from named admin tokens (#2156)

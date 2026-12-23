@@ -1,3 +1,7 @@
+## @lunora/platform-celld [0.1.0-alpha.1](https://github.com/anolilab/lunora/compare/@lunora/platform-celld@0.1.0-alpha.0...@lunora/platform-celld@0.1.0-alpha.1) (2026-12-23)
+
+- feat(release)!: version the experimental tier 0.x and make channel cuts work (#2155)
+
 ## @lunora/platform-celld [1.0.0-alpha.49](https://github.com/anolilab/lunora/compare/@lunora/platform-celld@1.0.0-alpha.48...@lunora/platform-celld@1.0.0-alpha.49) (2026-12-22)
 
 - build(deps)!: update dependencies and fix all audit findings (#2113)

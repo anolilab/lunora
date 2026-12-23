@@ -1,3 +1,8 @@
+## @lunora/platform-node [0.1.0-alpha.1](https://github.com/anolilab/lunora/compare/@lunora/platform-node@0.1.0-alpha.0...@lunora/platform-node@0.1.0-alpha.1) (2026-12-23)
+
+- feat(release)!: version the experimental tier 0.x and make channel cuts work (#2155)
+- fix(do)!: retry vector syncs that fail after their write committed (#2163)
+
 ## @lunora/platform-node [1.0.0-alpha.249](https://github.com/anolilab/lunora/compare/@lunora/platform-node@1.0.0-alpha.248...@lunora/platform-node@1.0.0-alpha.249) (2026-12-23)
 
 - feat(scheduler): run jobs on the tenant's shard and stop failing committed mutations (#2160)

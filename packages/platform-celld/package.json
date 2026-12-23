@@ -1,6 +1,6 @@
 {
     "name": "@lunora/platform-celld",
-    "version": "0.1.0-alpha.0",
+    "version": "0.1.0-alpha.1",
     "description": "celld implementation of the Lunora platform contracts: the Cloudflare host adapters recomposed for celld (self-hosted distributed Durable Objects) under an honest capability matrix",
     "keywords": [
         "celld",
@@ -55,23 +55,23 @@
         "fallow:health": "fallow health --score"
     },
     "dependencies": {
-        "@lunora/platform": "^1.0.0-alpha.99",
+        "@lunora/platform": "^1.0.0-alpha.101",
         "@lunora/platform-cloudflare": "^1.0.0-alpha.129"
     },
     "devDependencies": {
         "@cloudflare/workers-types": "catalog:cloudflare",
         "@codspeed/vitest-plugin": "catalog:test",
-        "@lunora/agent": "^0.1.0-alpha.0",
-        "@lunora/ai": "^0.1.0-alpha.0",
-        "@lunora/bindings": "^1.0.0-alpha.158",
-        "@lunora/container": "^0.1.0-alpha.0",
+        "@lunora/agent": "^0.1.0-alpha.1",
+        "@lunora/ai": "^0.1.0-alpha.1",
+        "@lunora/bindings": "^1.0.0-alpha.159",
+        "@lunora/container": "^0.1.0-alpha.1",
         "@lunora/d1": "^1.0.0-alpha.252",
-        "@lunora/do": "^1.0.0-alpha.344",
+        "@lunora/do": "^1.0.0-alpha.347",
         "@lunora/queue": "^1.0.0-alpha.154",
         "@lunora/runtime": "^1.0.0-alpha.332",
         "@lunora/scheduler": "^1.0.0-alpha.182",
-        "@lunora/server": "^1.0.0-alpha.324",
-        "@lunora/shard-engine": "^1.0.0-alpha.251",
+        "@lunora/server": "^1.0.0-alpha.326",
+        "@lunora/shard-engine": "^1.0.0-alpha.253",
         "@lunora/storage": "^1.0.0-alpha.179",
         "@types/node": "catalog:types",
         "@visulima/packem": "catalog:build",

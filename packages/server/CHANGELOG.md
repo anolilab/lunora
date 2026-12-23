@@ -1,3 +1,7 @@
+## @lunora/server [1.0.0-alpha.326](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.325...@lunora/server@1.0.0-alpha.326) (2026-12-23)
+
+- feat(testing): give every shard its own rows in lunoraTest (#2170)
+
 ## @lunora/server [1.0.0-alpha.325](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.324...@lunora/server@1.0.0-alpha.325) (2026-12-23)
 
 - feat(shard-engine)!: let patch unset optional fields and cap patchIf retries (#2159)

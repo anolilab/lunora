@@ -1,3 +1,7 @@
+## @lunora/mcp [1.0.0-alpha.311](https://github.com/anolilab/lunora/compare/@lunora/mcp@1.0.0-alpha.310...@lunora/mcp@1.0.0-alpha.311) (2026-12-23)
+
+- fix(do)!: retry vector syncs that fail after their write committed (#2163)
+
 ## @lunora/mcp [1.0.0-alpha.310](https://github.com/anolilab/lunora/compare/@lunora/mcp@1.0.0-alpha.309...@lunora/mcp@1.0.0-alpha.310) (2026-12-22)
 
 - fix(mcp): refuse a wrong-typed shardKey and accept bigint and bytes arguments (#2086)

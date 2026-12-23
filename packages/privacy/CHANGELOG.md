@@ -1,3 +1,7 @@
+## @lunora/privacy [0.1.0-alpha.1](https://github.com/anolilab/lunora/compare/@lunora/privacy@0.1.0-alpha.0...@lunora/privacy@0.1.0-alpha.1) (2026-12-23)
+
+- feat(release)!: version the experimental tier 0.x and make channel cuts work (#2155)
+
 ## @lunora/privacy [1.0.0-alpha.63](https://github.com/anolilab/lunora/compare/@lunora/privacy@1.0.0-alpha.62...@lunora/privacy@1.0.0-alpha.63) (2026-12-22)
 
 - fix(privacy)!: remove two dataset options that did nothing (#2092)

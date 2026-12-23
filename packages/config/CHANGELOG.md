@@ -1,3 +1,7 @@
+## @lunora/config [1.0.0-alpha.511](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.510...@lunora/config@1.0.0-alpha.511) (2026-12-23)
+
+- feat(release)!: version the experimental tier 0.x and make channel cuts work (#2155)
+
 ## @lunora/config [1.0.0-alpha.510](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.509...@lunora/config@1.0.0-alpha.510) (2026-12-22)
 
 - security: escape emitted literals, hide studio endpoint errors, escape README cells (#2139)

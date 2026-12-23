@@ -1,3 +1,7 @@
+## @lunora/seed [1.0.0-alpha.289](https://github.com/anolilab/lunora/compare/@lunora/seed@1.0.0-alpha.288...@lunora/seed@1.0.0-alpha.289) (2026-12-23)
+
+- feat(testing): give every shard its own rows in lunoraTest (#2170)
+
 ## @lunora/seed [1.0.0-alpha.288](https://github.com/anolilab/lunora/compare/@lunora/seed@1.0.0-alpha.287...@lunora/seed@1.0.0-alpha.288) (2026-12-23)
 
 - fix(agent,ai,testing)!: take the AI SDK as a peer dependency (#2162)

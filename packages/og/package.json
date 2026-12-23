@@ -1,6 +1,6 @@
 {
     "name": "@lunora/og",
-    "version": "0.1.0-alpha.1",
+    "version": "0.1.0-alpha.2",
     "description": "Open Graph images for Lunora apps: render an element tree to a PNG inside a Cloudflare Worker.",
     "keywords": [
         "cloudflare-workers",

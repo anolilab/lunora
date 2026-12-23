@@ -1,3 +1,7 @@
+## @lunora/ai [0.1.0-alpha.1](https://github.com/anolilab/lunora/compare/@lunora/ai@0.1.0-alpha.0...@lunora/ai@0.1.0-alpha.1) (2026-12-23)
+
+- feat(release)!: version the experimental tier 0.x and make channel cuts work (#2155)
+
 ## @lunora/ai [1.0.0-alpha.171](https://github.com/anolilab/lunora/compare/@lunora/ai@1.0.0-alpha.170...@lunora/ai@1.0.0-alpha.171) (2026-12-23)
 
 - fix(agent,ai,testing)!: take the AI SDK as a peer dependency (#2162)

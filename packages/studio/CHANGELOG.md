@@ -1,3 +1,7 @@
+## @lunora/studio [1.0.0-alpha.415](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.414...@lunora/studio@1.0.0-alpha.415) (2026-12-23)
+
+- fix(do)!: retry vector syncs that fail after their write committed (#2163)
+
 ## @lunora/studio [1.0.0-alpha.414](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.413...@lunora/studio@1.0.0-alpha.414) (2026-12-23)
 
 - feat(scheduler): run jobs on the tenant's shard and stop failing committed mutations (#2160)

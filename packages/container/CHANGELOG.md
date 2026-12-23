@@ -1,3 +1,7 @@
+## @lunora/container [0.1.0-alpha.1](https://github.com/anolilab/lunora/compare/@lunora/container@0.1.0-alpha.0...@lunora/container@0.1.0-alpha.1) (2026-12-23)
+
+- feat(release)!: version the experimental tier 0.x and make channel cuts work (#2155)
+
 ## @lunora/container [1.0.0-alpha.119](https://github.com/anolilab/lunora/compare/@lunora/container@1.0.0-alpha.118...@lunora/container@1.0.0-alpha.119) (2026-12-22)
 
 - fix(config): apply defineContainer edits to an existing wrangler config (#2081)

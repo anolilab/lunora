@@ -1,3 +1,7 @@
+## @lunora/do [1.0.0-alpha.347](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.346...@lunora/do@1.0.0-alpha.347) (2026-12-23)
+
+- fix(do)!: retry vector syncs that fail after their write committed (#2163)
+
 ## @lunora/do [1.0.0-alpha.346](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.345...@lunora/do@1.0.0-alpha.346) (2026-12-23)
 
 - feat(cli)!: run internal functions with the root admin token, and fix global reader types (#2161)

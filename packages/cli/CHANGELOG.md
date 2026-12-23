@@ -1,3 +1,7 @@
+## @lunora/cli [1.0.0-alpha.566](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.565...@lunora/cli@1.0.0-alpha.566) (2026-12-23)
+
+- feat(release)!: version the experimental tier 0.x and make channel cuts work (#2155)
+
 ## @lunora/cli [1.0.0-alpha.565](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.564...@lunora/cli@1.0.0-alpha.565) (2026-12-23)
 
 - security(runtime)!: keep declared auth tables from named admin tokens (#2156)
