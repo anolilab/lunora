@@ -1,3 +1,7 @@
+## @lunora/client [1.0.0-alpha.346](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.345...@lunora/client@1.0.0-alpha.346) (2026-12-23)
+
+- feat(scheduler): run jobs on the tenant's shard and stop failing committed mutations (#2160)
+
 ## @lunora/client [1.0.0-alpha.345](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.344...@lunora/client@1.0.0-alpha.345) (2026-12-23)
 
 - feat(client): report every query answer and seed auth from ssr (#2158)

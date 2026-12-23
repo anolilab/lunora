@@ -1,3 +1,9 @@
+## @lunora/server [1.0.0-alpha.325](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.324...@lunora/server@1.0.0-alpha.325) (2026-12-23)
+
+- feat(shard-engine)!: let patch unset optional fields and cap patchIf retries (#2159)
+- feat(cli)!: run internal functions with the root admin token, and fix global reader types (#2161)
+- feat(scheduler): run jobs on the tenant's shard and stop failing committed mutations (#2160)
+
 ## @lunora/server [1.0.0-alpha.324](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.323...@lunora/server@1.0.0-alpha.324) (2026-12-22)
 
 - build(deps)!: update dependencies and fix all audit findings (#2113)

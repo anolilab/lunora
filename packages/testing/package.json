@@ -1,6 +1,6 @@
 {
     "name": "@lunora/testing",
-    "version": "1.0.0-alpha.351",
+    "version": "1.0.0-alpha.352",
     "description": "Testing toolkit for Lunora: an in-memory harness for queries, mutations, and actions",
     "keywords": [
         "cloudflare",
@@ -62,15 +62,15 @@
         "fallow:health": "fallow health --score"
     },
     "dependencies": {
-        "@lunora/agent": "^1.0.0-alpha.294",
+        "@lunora/agent": "^1.0.0-alpha.297",
         "@lunora/bindings": "^1.0.0-alpha.157",
         "@lunora/errors": ">=1.0.0-alpha.51 <2.0.0-0",
         "@lunora/mail": "^1.0.0-alpha.146",
         "@lunora/notify": "^1.0.0-alpha.126",
-        "@lunora/platform": "^1.0.0-alpha.96",
+        "@lunora/platform": "^1.0.0-alpha.100",
         "@lunora/queue": "^1.0.0-alpha.154",
-        "@lunora/scheduler": "^1.0.0-alpha.182",
-        "@lunora/server": "^1.0.0-alpha.321",
+        "@lunora/scheduler": "^1.0.0-alpha.183",
+        "@lunora/server": "^1.0.0-alpha.325",
         "@lunora/wire": "^1.0.0-alpha.10",
         "@visulima/notification": "catalog:notify"
     },
@@ -78,7 +78,7 @@
         "@ai-sdk/provider-utils": "catalog:ai",
         "@lunora/observability": "^1.0.0-alpha.218",
         "@lunora/ratelimit": "^1.0.0-alpha.203",
-        "@lunora/shard-engine": "^1.0.0-alpha.248",
+        "@lunora/shard-engine": "^1.0.0-alpha.252",
         "@types/node": "catalog:types",
         "@visulima/packem": "catalog:build",
         "@vitest/coverage-v8": "catalog:test",

@@ -1,3 +1,7 @@
+## @lunora/testing [1.0.0-alpha.352](https://github.com/anolilab/lunora/compare/@lunora/testing@1.0.0-alpha.351...@lunora/testing@1.0.0-alpha.352) (2026-12-23)
+
+- fix(agent,ai,testing)!: take the AI SDK as a peer dependency (#2162)
+
 ## @lunora/testing [1.0.0-alpha.351](https://github.com/anolilab/lunora/compare/@lunora/testing@1.0.0-alpha.350...@lunora/testing@1.0.0-alpha.351) (2026-12-22)
 
 - release every package

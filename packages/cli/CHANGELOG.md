@@ -1,3 +1,10 @@
+## @lunora/cli [1.0.0-alpha.565](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.564...@lunora/cli@1.0.0-alpha.565) (2026-12-23)
+
+- security(runtime)!: keep declared auth tables from named admin tokens (#2156)
+- feat(cli)!: run internal functions with the root admin token, and fix global reader types (#2161)
+- fix(agent,ai,testing)!: take the AI SDK as a peer dependency (#2162)
+- feat(scheduler): run jobs on the tenant's shard and stop failing committed mutations (#2160)
+
 ## @lunora/cli [1.0.0-alpha.564](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.563...@lunora/cli@1.0.0-alpha.564) (2026-12-22)
 
 - fix(config): write wrangler configs that deploy and read the whole schema (#2108)

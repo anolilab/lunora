@@ -1,3 +1,7 @@
+## @lunora/platform-node [1.0.0-alpha.249](https://github.com/anolilab/lunora/compare/@lunora/platform-node@1.0.0-alpha.248...@lunora/platform-node@1.0.0-alpha.249) (2026-12-23)
+
+- feat(scheduler): run jobs on the tenant's shard and stop failing committed mutations (#2160)
+
 ## @lunora/platform-node [1.0.0-alpha.248](https://github.com/anolilab/lunora/compare/@lunora/platform-node@1.0.0-alpha.247...@lunora/platform-node@1.0.0-alpha.248) (2026-12-22)
 
 - fix(platform-node)!: make workflows wake, time out and roll back as on Cloudflare (#2071)

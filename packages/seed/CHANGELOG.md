@@ -1,3 +1,7 @@
+## @lunora/seed [1.0.0-alpha.288](https://github.com/anolilab/lunora/compare/@lunora/seed@1.0.0-alpha.287...@lunora/seed@1.0.0-alpha.288) (2026-12-23)
+
+- fix(agent,ai,testing)!: take the AI SDK as a peer dependency (#2162)
+
 ## @lunora/seed [1.0.0-alpha.287](https://github.com/anolilab/lunora/compare/@lunora/seed@1.0.0-alpha.286...@lunora/seed@1.0.0-alpha.287) (2026-12-22)
 
 - fix(seed)!: seed tables with bigint, bytes, geo and unique boolean columns (#2080)

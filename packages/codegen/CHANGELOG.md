@@ -1,3 +1,11 @@
+## @lunora/codegen [1.0.0-alpha.504](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.503...@lunora/codegen@1.0.0-alpha.504) (2026-12-23)
+
+- security(runtime)!: keep declared auth tables from named admin tokens (#2156)
+- feat(shard-engine)!: let patch unset optional fields and cap patchIf retries (#2159)
+- feat(cli)!: run internal functions with the root admin token, and fix global reader types (#2161)
+- fix(agent,ai,testing)!: take the AI SDK as a peer dependency (#2162)
+- feat(scheduler): run jobs on the tenant's shard and stop failing committed mutations (#2160)
+
 ## @lunora/codegen [1.0.0-alpha.503](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.502...@lunora/codegen@1.0.0-alpha.503) (2026-12-22)
 
 - security: escape emitted literals, hide studio endpoint errors, escape README cells (#2139)

@@ -1,3 +1,7 @@
+## @lunora/studio [1.0.0-alpha.414](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.413...@lunora/studio@1.0.0-alpha.414) (2026-12-23)
+
+- feat(scheduler): run jobs on the tenant's shard and stop failing committed mutations (#2160)
+
 ## @lunora/studio [1.0.0-alpha.413](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.412...@lunora/studio@1.0.0-alpha.413) (2026-12-22)
 
 - fix(config): write wrangler configs that deploy and read the whole schema (#2108)

@@ -1,3 +1,7 @@
+## @lunora/scheduler [1.0.0-alpha.183](https://github.com/anolilab/lunora/compare/@lunora/scheduler@1.0.0-alpha.182...@lunora/scheduler@1.0.0-alpha.183) (2026-12-23)
+
+- feat(scheduler): run jobs on the tenant's shard and stop failing committed mutations (#2160)
+
 ## @lunora/scheduler [1.0.0-alpha.182](https://github.com/anolilab/lunora/compare/@lunora/scheduler@1.0.0-alpha.181...@lunora/scheduler@1.0.0-alpha.182) (2026-12-22)
 
 - release every package

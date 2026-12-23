@@ -1,3 +1,7 @@
+## @lunora/hyperdrive [1.0.0-alpha.242](https://github.com/anolilab/lunora/compare/@lunora/hyperdrive@1.0.0-alpha.241...@lunora/hyperdrive@1.0.0-alpha.242) (2026-12-23)
+
+- feat(shard-engine)!: let patch unset optional fields and cap patchIf retries (#2159)
+
 ## @lunora/hyperdrive [1.0.0-alpha.241](https://github.com/anolilab/lunora/compare/@lunora/hyperdrive@1.0.0-alpha.240...@lunora/hyperdrive@1.0.0-alpha.241) (2026-12-22)
 
 - fix(sql-store): let isolates that start together on postgres all come up (#2105)

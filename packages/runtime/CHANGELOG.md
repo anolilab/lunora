@@ -1,3 +1,9 @@
+## @lunora/runtime [1.0.0-alpha.333](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.332...@lunora/runtime@1.0.0-alpha.333) (2026-12-23)
+
+- security(runtime)!: keep declared auth tables from named admin tokens (#2156)
+- feat(cli)!: run internal functions with the root admin token, and fix global reader types (#2161)
+- feat(scheduler): run jobs on the tenant's shard and stop failing committed mutations (#2160)
+
 ## @lunora/runtime [1.0.0-alpha.332](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.331...@lunora/runtime@1.0.0-alpha.332) (2026-12-22)
 
 - fix(auth): keep guards and the audit log correct for large organizations and redirects (#2103)

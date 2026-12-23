@@ -1,3 +1,7 @@
+## @lunora/sql-store [1.0.0-alpha.272](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.271...@lunora/sql-store@1.0.0-alpha.272) (2026-12-23)
+
+- feat(shard-engine)!: let patch unset optional fields and cap patchIf retries (#2159)
+
 ## @lunora/sql-store [1.0.0-alpha.271](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.270...@lunora/sql-store@1.0.0-alpha.271) (2026-12-22)
 
 - fix(sql-store): let isolates that start together on postgres all come up (#2105)

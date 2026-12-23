@@ -1,3 +1,8 @@
+## @lunora/db [1.0.0-alpha.294](https://github.com/anolilab/lunora/compare/@lunora/db@1.0.0-alpha.293...@lunora/db@1.0.0-alpha.294) (2026-12-23)
+
+- feat(shard-engine)!: let patch unset optional fields and cap patchIf retries (#2159)
+- feat(cli)!: run internal functions with the root admin token, and fix global reader types (#2161)
+
 ## @lunora/db [1.0.0-alpha.293](https://github.com/anolilab/lunora/compare/@lunora/db@1.0.0-alpha.292...@lunora/db@1.0.0-alpha.293) (2026-12-22)
 
 - release every package

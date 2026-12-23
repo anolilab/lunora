@@ -1,3 +1,8 @@
+## @lunora/do [1.0.0-alpha.346](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.345...@lunora/do@1.0.0-alpha.346) (2026-12-23)
+
+- feat(cli)!: run internal functions with the root admin token, and fix global reader types (#2161)
+- feat(scheduler): run jobs on the tenant's shard and stop failing committed mutations (#2160)
+
 ## @lunora/do [1.0.0-alpha.345](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.344...@lunora/do@1.0.0-alpha.345) (2026-12-23)
 
 - feat(client): report every query answer and seed auth from ssr (#2158)

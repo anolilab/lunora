@@ -1,3 +1,9 @@
+## @lunora/shard-engine [1.0.0-alpha.252](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.251...@lunora/shard-engine@1.0.0-alpha.252) (2026-12-23)
+
+- feat(shard-engine)!: let patch unset optional fields and cap patchIf retries (#2159)
+- feat(cli)!: run internal functions with the root admin token, and fix global reader types (#2161)
+- feat(scheduler): run jobs on the tenant's shard and stop failing committed mutations (#2160)
+
 ## @lunora/shard-engine [1.0.0-alpha.251](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.250...@lunora/shard-engine@1.0.0-alpha.251) (2026-12-22)
 
 - fix(sql-store)!: make tables with a min or max index writable on postgres and mysql (#2102)

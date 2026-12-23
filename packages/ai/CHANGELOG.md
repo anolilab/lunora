@@ -1,3 +1,7 @@
+## @lunora/ai [1.0.0-alpha.171](https://github.com/anolilab/lunora/compare/@lunora/ai@1.0.0-alpha.170...@lunora/ai@1.0.0-alpha.171) (2026-12-23)
+
+- fix(agent,ai,testing)!: take the AI SDK as a peer dependency (#2162)
+
 ## @lunora/ai [1.0.0-alpha.170](https://github.com/anolilab/lunora/compare/@lunora/ai@1.0.0-alpha.169...@lunora/ai@1.0.0-alpha.170) (2026-12-22)
 
 - build(deps)!: update dependencies and fix all audit findings (#2113)

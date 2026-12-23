@@ -1,3 +1,7 @@
+## @lunora/errors [1.0.0-alpha.118](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.117...@lunora/errors@1.0.0-alpha.118) (2026-12-23)
+
+- feat(scheduler): run jobs on the tenant's shard and stop failing committed mutations (#2160)
+
 ## @lunora/errors [1.0.0-alpha.117](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.116...@lunora/errors@1.0.0-alpha.117) (2026-12-22)
 
 - release every package
