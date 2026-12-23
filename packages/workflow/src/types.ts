@@ -493,7 +493,7 @@ export interface WorkflowBranch<Output = unknown> {
      * fan-out (fail-fast, no rollback).
      */
     readonly compensateWith?: string;
-    /** Optional explicit child instance id (defaults to a deterministic parent-derived id). */
+    /** Optional explicit child instance id (defaults to a replay-stable parent-derived id nothing outside the run can compute). An existing instance under an explicit id is attached to and its output taken as this branch's result — use one only callers cannot pre-create. */
     readonly id?: string;
     /** The params the child instance is created with — surfaced as the child's `ctx.params`. */
     readonly params?: Record<string, unknown>;
@@ -544,7 +544,7 @@ export type WorkflowParallelFunction = <const B extends ReadonlyArray<WorkflowBr
 
 /** Per-call options for {@link WorkflowSpawnFunction}. */
 export interface WorkflowSpawnOptions {
-    /** Explicit child instance id (defaults to a deterministic parent-derived id). */
+    /** Explicit child instance id (defaults to a replay-stable parent-derived id nothing outside the run can compute). An existing instance under an explicit id is attached to and returned. */
     id?: string;
 }
 

@@ -39,6 +39,22 @@ interface RunContextOptions<Params> {
     step: WorkflowStepLike;
 }
 
+/** Durable-step name holding the run's child-id key. */
+const CHILD_ID_KEY_STEP = "lunora:child-id-key";
+
+const toHex = (bytes: Uint8Array): string => Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+
+/** 128 random bits, minted once per run. */
+const mintChildIdKey = (): string => toHex(crypto.getRandomValues(new Uint8Array(16)));
+
+/**
+ * 96 bits of SHA-256 over the run key and the child's counter: one-way, so a child id
+ * seen outside the run reveals neither the key nor any sibling's id. Hex keeps it in the
+ * engine's id alphabet and leaves most of the 100-character ceiling to the parent id.
+ */
+const childIdDigest = async (key: string, counter: number): Promise<string> =>
+    toHex(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${key}:${String(counter)}`)))).slice(0, 24);
+
 /** The logger a workflow's run context carries, for a host that needs one before the context exists. */
 const createWorkflowLogger = (exportName: string): WorkflowLogger => createDispatchLogger(`[workflow:${exportName}]`);
 
@@ -135,36 +151,49 @@ const createWorkflowRunContext = <Params = Record<string, unknown>>(options: Run
         return binding;
     };
 
-    // Deterministic child-id allocator: the handler replays in the same order, so
-    // a per-invocation counter yields replay-stable ids and `step.do` memoization
-    // re-attaches to the existing children instead of double-spawning.
+    // Child-id allocator. A derived id is `<parentId>-<parentWorkflow>-<digest>-c<n>`.
+    //
+    // It must be replay-stable: the handler replays in the same order, so the
+    // per-invocation counter plus a key memoized in a durable step reproduce every
+    // id, and `step.do` memoization re-attaches to the existing children instead
+    // of double-spawning. A full `instance.restart()` wipes the key step with the
+    // rest of the parent's cache, so a restarted parent spawns fresh children —
+    // the same re-execution its own steps get; a restart `from` a later step keeps
+    // the key and re-attaches.
+    //
+    // It must be impossible to compute from outside the run: `createOrAttach`
+    // takes an existing instance under the id as this parent's own earlier attempt
+    // and `ctx.parallel` adopts its terminal output as the branch result. An id
+    // computable from the parent id let whoever can create instances of the child
+    // workflow (an app that forwards a caller-chosen `id`) plant that result
+    // before the parent spawned — and a shared tag with a plain counter would let
+    // one exposed child id give away its siblings, hence a digest per child.
+    //
+    // The parent's export name is kept for a dashboard reader, folded to the
+    // engine's id alphabet so a `$` in an export name cannot make the id
+    // uncreatable.
     //
     // Deliberately unbounded: `options.event.instanceId` is the HOST's id, at
     // whatever length and in whatever alphabet it mints (`@lunora/platform-node`
     // issues `<definitionId>:<uuid>`), and an explicit id is returned verbatim.
     // The engine's 100-character ceiling is applied where the id reaches `create`
     // — `boundInstanceId` in `fan-out.ts` — so both `ctx.parallel` and `ctx.spawn`
-    // fold through one place and neither this allocator nor any other
-    // `nextChildId` implementation has to restate the rule.
-    //
-    // The parent's export name sits in the id for the reason it sits in the
-    // dedup namespace: an instance id is unique only within its own workflow, so
-    // two parents of different workflows running as `order-42` would both mint
-    // `order-42-c0` on the SAME child binding, and `createOrAttach` would take
-    // the second create's "already exists" as its own earlier attempt and attach
-    // to the other parent's child. Anything outside the engine's id alphabet is
-    // folded to `_` so a `$` in an export name cannot make the id uncreatable.
+    // fold through one place and no `nextChildId` implementation restates the rule.
     const childScope = options.exportName.replaceAll(/\W/gu, "_");
     let childCounter = 0;
-    const nextChildId = (explicit?: string): string => {
+    let childKey: Promise<string> | undefined;
+    const nextChildId = async (explicit?: string): Promise<string> => {
         if (explicit !== undefined) {
             return explicit;
         }
 
-        const id = `${options.event.instanceId}-${childScope}-c${String(childCounter)}`;
-        childCounter += 1;
+        // Reserved before the await: concurrent fan-out calls replay in call order, and so must their counters.
+        const counter = childCounter;
 
-        return id;
+        childCounter += 1;
+        childKey ??= options.step.do(CHILD_ID_KEY_STEP, () => Promise.resolve(mintChildIdKey()));
+
+        return `${options.event.instanceId}-${childScope}-${await childIdDigest(await childKey, counter)}-c${String(counter)}`;
     };
 
     const fanOutDeps = {

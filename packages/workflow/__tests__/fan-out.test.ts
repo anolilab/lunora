@@ -131,10 +131,11 @@ const makeLog = (): { debug: ReturnType<typeof vi.fn>; error: ReturnType<typeof 
  * Build fan-out deps over a single shared binding double, with a deterministic id
  * counter.
  *
- * `parentId` mirrors the run context's own allocator exactly — it returns an
- * explicit id verbatim and otherwise appends `-c<n>` with NO ceiling of its own —
- * so a long host-issued parent produces the same over-long derived child here as it
- * does in production.
+ * `parentId` mirrors the run context's own allocator in the respect these tests
+ * need — it returns an explicit id verbatim and otherwise appends to the parent id
+ * with NO ceiling of its own — so a long host-issued parent produces an over-long
+ * derived child here as it does in production. The run context's per-child digest is
+ * left out so the expected ids stay readable.
  */
 const makeDeps = (
     step: WorkflowStepLike,
@@ -153,7 +154,7 @@ const makeDeps = (
         deps: {
             env: {},
             instanceId: parentId,
-            nextChildId: (explicit?: string) => {
+            nextChildId: async (explicit?: string) => {
                 if (explicit !== undefined) {
                     return explicit;
                 }
@@ -515,11 +516,10 @@ describe("createParallel", () => {
     it("takes an already-finished attached child's status as its outcome instead of waiting for an event that will never come", async () => {
         expect.assertions(3);
 
-        // `instance.restart()` on a parent that already fanned out: the restart wipes
-        // the parent's step cache AND its event map, so the spawn steps re-run and
-        // re-attach to children that have already sent — and consumed — their
-        // completion events. Waiting on those events hibernates until the branch
-        // timeout (24 h by default) and then fails the group.
+        // A spawn step re-run after its create landed re-attaches to children that
+        // have already finished, and whose completion signal may never arrive (a
+        // send that exhausted its retries). Waiting on those events hibernates until
+        // the branch timeout (24 h by default) and then fails the group.
         const step = makeNeverJoiningStep();
         const { create, deps, get } = makeDeps(step);
 
@@ -611,7 +611,7 @@ describe("createParallel", () => {
         const hostDeps: FanOutDeps = {
             ...deps,
             instanceId: hostId,
-            nextChildId: (explicit?: string) => {
+            nextChildId: async (explicit?: string) => {
                 if (explicit !== undefined) {
                     return explicit;
                 }
@@ -666,7 +666,7 @@ describe("createParallel", () => {
             env: {},
             instanceId: "parent-1",
             log: log as unknown as FanOutDeps["log"],
-            nextChildId: (explicit?: string) => {
+            nextChildId: async (explicit?: string) => {
                 if (explicit !== undefined) {
                     return explicit;
                 }

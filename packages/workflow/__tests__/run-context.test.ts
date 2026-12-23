@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { defineWorkflowEvent } from "../src/define-event";
 import { defineStep } from "../src/define-step";
+import { branch } from "../src/fan-out";
 import { createWorkflowRunContext } from "../src/run-context";
 import type { WorkflowEventLike, WorkflowStepContextLike, WorkflowStepLike } from "../src/types";
 
@@ -361,5 +362,140 @@ describe("createWorkflowRunContext — undecodable params", () => {
         expect(thrown).toBeInstanceOf(Error);
         expect((thrown as Error).name).toBe("NonRetryableError");
         expect((thrown as Error).message).toMatch(/orderPipeline/u);
+    });
+});
+
+describe("createWorkflowRunContext — fan-out child ids", () => {
+    /** The child's own logic: approve only small amounts. */
+    const approve = (params?: Record<string, unknown>): { approved: boolean } => {
+        return { approved: typeof params?.["amount"] === "number" && params["amount"] < 100 };
+    };
+
+    /**
+     * A child binding that runs each child to completion inside `create` (as the
+     * Node host does) and rejects a taken id with the engine's duplicate error.
+     */
+    const makeChildBinding = () => {
+        const instances = new Map<string, unknown>();
+        const handle = (id: string) => {
+            return {
+                id,
+                status: async () => {
+                    return { output: instances.get(id), status: "complete" };
+                },
+            };
+        };
+
+        return {
+            create: async (options?: { id?: string; params?: Record<string, unknown> }) => {
+                const id = options?.id ?? "auto";
+
+                if (instances.has(id)) {
+                    throw new Error(`instance.create: instance with id "${id}" already exists`);
+                }
+
+                instances.set(id, approve(options?.params));
+
+                return handle(id);
+            },
+            get: async (id: string) => handle(id),
+            instances,
+        };
+    };
+
+    /** A durable step that memoizes `do` by name, as the engine does across replays of one run. */
+    const makeDurableStep = (cache = new Map<string, unknown>()): WorkflowStepLike =>
+        ({
+            ...makeStep(),
+            do: async (name: string, callback: () => Promise<unknown>) => {
+                if (!cache.has(name)) {
+                    cache.set(name, await callback());
+                }
+
+                return cache.get(name);
+            },
+        }) as unknown as WorkflowStepLike;
+
+    const event = { ...makeEvent(), instanceId: "order-42" };
+    const contextFor = (binding: ReturnType<typeof makeChildBinding>, step: WorkflowStepLike) =>
+        createWorkflowRunContext({ env: { FraudCheckWorkflow: binding }, event, exportName: "orderPipeline", step });
+
+    it("returns each branch's own child output", async () => {
+        expect.assertions(1);
+
+        const binding = makeChildBinding();
+
+        await expect(contextFor(binding, makeDurableStep()).parallel([branch("fraudCheck", { amount: 10_000 })])).resolves.toStrictEqual([{ approved: false }]);
+    });
+
+    it("does not adopt an instance created beforehand under an id derivable from the parent id", async () => {
+        expect.assertions(2);
+
+        // An app that forwards a caller-chosen id to `create` on the child workflow
+        // lets the caller plant an instance before the parent spawns, under the id
+        // a parent-derived allocator would pick for its first child.
+        const binding = makeChildBinding();
+
+        await binding.create({ id: "order-42-orderPipeline-c0", params: { amount: 1 } });
+
+        await expect(contextFor(binding, makeDurableStep()).parallel([branch("fraudCheck", { amount: 10_000 })])).resolves.toStrictEqual([{ approved: false }]);
+        expect(binding.instances.size).toBe(2);
+    });
+
+    it("does not hand ctx.spawn an instance created beforehand under an id derivable from the parent id", async () => {
+        expect.assertions(1);
+
+        const binding = makeChildBinding();
+
+        await binding.create({ id: "order-42-orderPipeline-c0", params: { amount: 1 } });
+
+        const child = await contextFor(binding, makeDurableStep()).spawn("fraudCheck", { amount: 10_000 });
+
+        expect(child.id).not.toBe("order-42-orderPipeline-c0");
+    });
+
+    it("re-attaches a replay of the same run to the children it already spawned", async () => {
+        expect.assertions(3);
+
+        const binding = makeChildBinding();
+        const cache = new Map<string, unknown>();
+        const branches = [branch("fraudCheck", { amount: 10_000 }), branch("fraudCheck", { amount: 5 })];
+
+        const first = await contextFor(binding, makeDurableStep(cache)).parallel(branches);
+        // A replay whose spawn steps were not yet persisted: only the run's earlier steps (the id key) survive.
+        const replay = await contextFor(binding, makeDurableStep(new Map([...cache].filter(([name]) => !name.startsWith("lunora:spawn:"))))).parallel(branches);
+
+        expect(first).toStrictEqual([{ approved: false }, { approved: true }]);
+        expect(replay).toStrictEqual(first);
+        expect(binding.instances.size).toBe(2);
+    });
+
+    it("does not let one child id give away its sibling's", async () => {
+        expect.assertions(2);
+
+        // A child sees its own id as `event.instanceId`, and a `ctx.spawn` handle carries it — either can leave the run.
+        const binding = makeChildBinding();
+        const context = contextFor(binding, makeDurableStep());
+
+        const first = await context.spawn("fraudCheck", {});
+        const second = await context.spawn("fraudCheck", {});
+
+        expect(second.id).toMatch(/-c1$/u);
+        expect(second.id).not.toBe(first.id.replace(/-c0$/u, "-c1"));
+    });
+
+    it("gives two runs of one parent id different child ids", async () => {
+        expect.assertions(2);
+
+        // The ids must not be a function of the parent id alone — that is what made them plantable.
+        const binding = makeChildBinding();
+
+        await contextFor(binding, makeDurableStep()).spawn("fraudCheck", {});
+        await contextFor(binding, makeDurableStep()).spawn("fraudCheck", {});
+
+        const ids = [...binding.instances.keys()];
+
+        expect(new Set(ids).size).toBe(2);
+        expect(ids.every((id) => /^order-42-orderPipeline-[\da-f]{24}-c0$/u.test(id))).toBe(true);
     });
 });

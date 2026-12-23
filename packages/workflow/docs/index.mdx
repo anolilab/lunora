@@ -387,9 +387,14 @@ export const mediaPipeline = defineWorkflow<{ key: string }>({
   error (non-retryable, because retrying the join can't re-run an already-failed
   child). Still-running siblings are left to finish (Cloudflare can't cleanly
   cancel a running instance).
-- **Replay-safe**: child instance ids are derived deterministically from the
-  parent, so a parent replay re-attaches to the existing children instead of
-  double-spawning. There is a cap of `MAX_BRANCHES` (100) per call.
+- **Replay-safe**: child instance ids are derived from the parent and a random
+  per-run key held in a durable step, so a parent replay re-attaches to the
+  existing children instead of double-spawning, while nothing outside the run can
+  compute a child id ahead of the parent. A full `instance.restart()` clears that
+  key with the rest of the run's steps, so a restarted parent spawns fresh
+  children. An explicit `branch(…, { id })` is used as given: an instance already
+  under it is attached to and its output taken as the branch result, so pick one
+  callers cannot create first. There is a cap of `MAX_BRANCHES` (100) per call.
 - **Bounded branch output**: a branch reports back over Cloudflare's event
   channel, which caps a payload at **1 MiB**. A larger return value can never
   reach the parent, so the branch is failed immediately with

@@ -74,9 +74,9 @@ const DIGEST_WIDTH = 17;
  * check is `id.length > 100` FIRST and only then the character pattern. Both halves
  * of the id are caller-controlled right up to that ceiling — an explicit
  * `branch(…, { id })` / `ctx.spawn(…, { id })` is taken verbatim by the run
- * context's allocator, and its derived `<parentId>-<parentWorkflow>-c<n>` form appends
+ * context's allocator, and its derived form (workflow, digest and counter) appends
  * to a parent id the host issued at whatever length it likes. So even the shortest
- * derived suffix, `-x-c0`, puts a 96-character parent over, and `+ "-compensate"`
+ * derived suffix, `-x-<24-hex digest>-c0`, puts a 71-character parent over, and `+ "-compensate"`
  * pushes a rollback over sooner still. Every one of those is a hard `create` rejection, and neither surfaces
  * as one. For a CHILD, the spawn `Promise.all` sits outside {@link createParallel}'s
  * try, so the rejection is not a `BranchJoinFailure` and the group-saga rollback is
@@ -156,8 +156,13 @@ interface FanOutDeps {
     instanceId: string;
     /** Optional structured logger — used to surface best-effort failures (e.g. a stranded group-saga compensation) without aborting the flow. */
     log?: WorkflowLogger;
-    /** Allocate the next deterministic child instance id (replay-stable; honors an explicit id). Free to return any length — every result is folded through {@link boundInstanceId} before it reaches `create`. */
-    nextChildId: (explicit?: string) => string;
+
+    /**
+     * Allocate the next child instance id: replay-stable, unguessable from outside the run when derived, an explicit id verbatim.
+     * Must take its slot synchronously, before its first await, because calls are made in declaration order and resolve in any.
+     * Free to return any length — every result is folded through {@link boundInstanceId} before it reaches `create`.
+     */
+    nextChildId: (explicit?: string) => Promise<string>;
     /** The running workflow's own export key — passed to children so they can signal back. */
     parentClassName: string;
     /** Resolve a child workflow's binding by export name. */
@@ -325,14 +330,17 @@ const createOrAttach = async (
  * while it is still running.
  *
  * Read on every spawn (one `status()` call): a first spawn on a host that runs
- * the child synchronously inside `create()` is already terminal. It is also what
- * makes `instance.restart()` on a fanned-out parent recoverable: a restart wipes
- * the parent's step cache *and* its event map, so the re-run spawn steps
- * re-attach to children that have already sent — and had consumed — their
- * completion events. Waiting on those events hibernates the parent until the
- * per-branch timeout (24 hours by default) and then fails the group, with the
- * finished children's results sitting unread on their handles the whole time.
- * The same read also recovers a join whose signal was lost for any other reason.
+ * the child synchronously inside `create()` is already terminal. It also
+ * recovers a re-run spawn step that re-attaches to a child which finished but
+ * whose completion signal never arrived: waiting on that event hibernates the
+ * parent until the per-branch timeout (24 hours by default) and then fails the
+ * group, with the finished child's result sitting unread on its handle the whole
+ * time.
+ *
+ * Trusting the attached instance's output is sound only because a derived child
+ * id cannot be computed outside the parent's run (see the run context's
+ * allocator), so the instance under it is this parent's own. An explicit
+ * `branch(…, { id })` is the caller's id and the caller's guarantee.
  */
 const attachedOutcome = async (instance: WorkflowInstanceLike): Promise<BranchOutcome | undefined> => {
     const { error, output, status } = await instance.status();
@@ -482,14 +490,16 @@ const createParallel = (deps: FanOutDeps): WorkflowParallelFunction => {
             );
         }
 
-        // Assign deterministic ids + event types synchronously, in declaration
-        // order, BEFORE any await — so a parent replay reproduces the exact same
-        // ids and re-attaches to the existing children rather than spawning new ones.
-        const planned: PlannedBranch[] = branches.map((item, index) => {
-            const childId = boundInstanceId(deps.nextChildId(item.id));
+        // Allocate ids + event types in declaration order — `map` calls the
+        // allocator synchronously, so a parent replay reproduces the exact same ids
+        // and re-attaches to the existing children rather than spawning new ones.
+        const planned: PlannedBranch[] = await Promise.all(
+            branches.map(async (item, index) => {
+                const childId = boundInstanceId(await deps.nextChildId(item.id));
 
-            return { childId, eventType: `${BRANCH_EVENT_PREFIX}${childId}`, index, item };
-        });
+                return { childId, eventType: `${BRANCH_EVENT_PREFIX}${childId}`, index, item };
+            }),
+        );
 
         // Reject duplicate child ids up front. Two branches resolving to the same id
         // (a repeated explicit `id`, or an explicit id colliding with a derived one)
@@ -509,7 +519,7 @@ const createParallel = (deps: FanOutDeps): WorkflowParallelFunction => {
         }
 
         // 1. Spawn all branches concurrently. `step.do` memoizes by name, so the
-        //    create runs exactly once across replays/restarts. A step whose child
+        //    create runs exactly once across replays of a run. A step whose child
         //    has already finished (attached, or run inline by `create()`) reports
         //    its outcome, so the join below skips an event that will not arrive.
         const spawned = await Promise.all(
@@ -633,7 +643,7 @@ const createSpawn =
             throw new LunoraError("BAD_REQUEST", `@lunora/workflow: params ${BRANCH_MARKER_REJECTION}`);
         }
 
-        const childId = boundInstanceId(deps.nextChildId(options?.id));
+        const childId = boundInstanceId(await deps.nextChildId(options?.id));
 
         await deps.step.do(`${SPAWN_STEP_PREFIX}${childId}`, async (): Promise<string> => {
             const binding = deps.resolveBinding(workflow);
