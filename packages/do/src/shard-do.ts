@@ -14505,8 +14505,9 @@ abstract class ShardDO {
 
     /**
      * Append one durable audit entry for a state-changing admin op, folding the
-     * acting user (from `getCurrentUserId`) and the named admin token the call
-     * (`call` is its decoded args) was authorized with into `detail`.
+     * named admin token the call (`call` is its decoded args) was authorized with
+     * into `detail`. Never `getCurrentUserId`: an admin call has no user, so that
+     * field would name whoever's `/rpc` is parked on this shard.
      * Called on the success path, so a rejected/validated op leaves no trace; the
      * exceptions are a partly applied bulk op and a failed `runInternal`, whose
      * effects can outlive the throw. Best-effort: the write happens after the
@@ -14514,12 +14515,8 @@ abstract class ShardDO {
      */
     private recordAudit(call: Record<string, unknown>, op: string, fields: { detail?: Record<string, unknown>; id?: string; table?: string } = {}): void {
         const sql = this.shardHost.sql as unknown as SqlExec;
-        const userId = this.getCurrentUserId();
         const adminToken = this.adminCallTokens.get(call);
-        const detail =
-            userId === undefined && adminToken === undefined
-                ? fields.detail
-                : { ...fields.detail, ...(userId === undefined ? {} : { userId }), ...(adminToken === undefined ? {} : { adminToken }) };
+        const detail = adminToken === undefined ? fields.detail : { ...fields.detail, adminToken };
 
         appendAuditEntry(sql, { detail, id: fields.id, op, table: fields.table, ts: Date.now() });
     }

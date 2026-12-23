@@ -272,6 +272,13 @@ describe("remoteDataVerdict", () => {
         expect(error.code).toBe("REMOTE_DATA_READ_ONLY");
         expect(error.message).toMatch(/posts:create.*staging/u);
     });
+
+    it("suggests --allow-remote-writes only for a write that flag allows", () => {
+        expect.assertions(2);
+
+        expect(remoteDataReadOnlyError("staging", "posts:create").message).toContain("--allow-remote-writes");
+        expect(remoteDataReadOnlyError("staging", ADMIN_FUNCTIONS.runInternal).message).not.toContain("--allow-remote-writes");
+    });
 });
 
 describe("remote-data follower", () => {

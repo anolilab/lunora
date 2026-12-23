@@ -6444,8 +6444,12 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
                 throw new LunoraError("runInternal runs on one shard; it cannot fan out", { code: "BAD_REQUEST", status: 400 });
             }
 
-            // Its target is nested, so the envelope's own agent-run check never sees it.
-            assertAgentRunOnDefaultShard(String(envelope.args?.["functionPath"]), envelope.shardKey ?? defaultShard);
+            const target = envelope.args?.["functionPath"];
+
+            // Its target is nested, so the envelope's own agent-run check never sees it. The shard refuses a malformed one.
+            if (typeof target === "string") {
+                assertAgentRunOnDefaultShard(target, envelope.shardKey ?? defaultShard);
+            }
         }
     };
 

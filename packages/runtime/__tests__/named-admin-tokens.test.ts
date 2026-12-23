@@ -1537,6 +1537,21 @@ describe("named admin token fan-out", () => {
         expect(seen.filter((request) => request.body.includes("runInternal"))).toHaveLength(1);
     });
 
+    it("leaves a malformed runInternal target for the shard to refuse", async () => {
+        expect.assertions(2);
+
+        const { namespace, seen } = fakeShards();
+        const worker = createWorker({ adminToken: ROOT, functions: REGISTRY, shardDO: namespace });
+        // An object whose string conversion throws.
+        const response = await call(worker, `${ORIGIN}/_lunora/rpc`, ROOT, {
+            body: JSON.stringify({ args: { functionPath: { toString: null } }, functionPath: "__lunora_admin__:runInternal" }),
+            method: "POST",
+        });
+
+        expect(response.status).toBe(200);
+        expect(seen.filter((request) => request.body.includes("runInternal"))).toHaveLength(1);
+    });
+
     it("refuses runInternal on agents:agentRun off the default shard, as for any other dispatch", async () => {
         expect.assertions(2);
 

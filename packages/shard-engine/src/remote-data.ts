@@ -397,11 +397,14 @@ const remoteDataVerdict = (functionPath: string, kind: "action" | "mutation" | "
     return "follow";
 };
 
-/** The refusal a write gets, naming the environment so nobody reads it as a local bug. */
+/**
+ * The refusal a write gets, naming the environment so nobody reads it as a local bug. An admin op stays refused with
+ * `--allow-remote-writes` (see {@link remoteDataVerdict}), so it is not pointed there.
+ */
 const remoteDataReadOnlyError = (environment: string, functionPath?: string): LunoraError =>
     new LunoraError(
         "REMOTE_DATA_READ_ONLY",
-        `${functionPath === undefined ? "a mutation" : `"${functionPath}"`} writes, and this dev session reads live data from ${environment} read-only; restart \`lunora dev\` without --remote-data to write local data, or with --allow-remote-writes to write ${environment}`,
+        `${functionPath === undefined ? "a mutation" : `"${functionPath}"`} writes, and this dev session reads live data from ${environment} read-only; restart \`lunora dev\` without --remote-data to write local data${functionPath?.startsWith("__lunora_admin__:") === true ? "" : `, or with --allow-remote-writes to write ${environment}`}`,
     );
 
 /**

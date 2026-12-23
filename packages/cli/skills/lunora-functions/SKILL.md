@@ -202,8 +202,8 @@ ctx.db.query("t").withIndex("by_x", (q) => q.eq("x", v)); // indexed query
   .paginate({ numItems, cursor }); // { page, isDone, continueCursor }
 ```
 
-On a `.global()` table `ctx.db.query("t")` offers only `.withSearchIndex()`; read
-it with `ctx.db.t.findMany({ where })` / `findFirst`, which pick the index.
+On a `.global()` table `ctx.db.query("t")` reads only through
+`.withSearchIndex()`; for everything else use `ctx.db.t.findMany({ where })` / `findFirst`, which pick the index.
 
 Writes (mutations, and autocommitting in actions):
 
