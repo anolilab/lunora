@@ -128,7 +128,7 @@ import {
     WORKERD_SQLITE_LIMITS,
 } from "@lunora/shard-engine";
 import type { WhereSqlStrategy } from "@lunora/shard-engine/sql";
-import { compileWhereSql, rankPivotConditionSql, serverInList, unionAll } from "@lunora/shard-engine/sql";
+import { assertNoForgedRelationMarker, compileWhereSql, rankPivotConditionSql, serverInList, unionAll } from "@lunora/shard-engine/sql";
 import { decodeWire, encodeWire, needsWireEncoding, parseWire } from "@lunora/wire";
 import { SQL, sql } from "drizzle-orm";
 
@@ -3866,6 +3866,11 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
         }
 
         const where = mergeWhere(childArgs?.baseWhere, childArgs?.where);
+
+        // Forwarded verbatim to the shard reader, which would refuse it too; refuse here so no hop is made first.
+        assertNoForgedRelationMarker(where);
+        assertNoForgedRelationMarker(childArgs?.with);
+
         const relationPolicies = childArgs?.relationBaseWhere
             ? projectRelationPolicies(childTable, childArgs.with, where, schema, childArgs.relationBaseWhere)
             : {};

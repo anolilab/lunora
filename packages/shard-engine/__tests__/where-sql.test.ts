@@ -8,6 +8,7 @@ import { renderSql } from "../src/drizzle";
 import type { SqlEngine } from "../src/sql-engine";
 import type { WhereSqlStrategy } from "../src/where-sql";
 import { compileWhereSql } from "../src/where-sql";
+import { RELATION_EXISTS_KEY } from "../src/where-types";
 
 /** Booleans serialize to 1/0 (SQLite-shaped values), like the real column codec. */
 const serialize = (value: unknown): unknown => {
@@ -255,10 +256,10 @@ describe("compileWhereSql — per-engine rendering", () => {
             serialize,
         };
 
-        it("compiles a __relationExists marker into a correlated EXISTS, AND-joined with sibling clauses", () => {
+        it("compiles a relation marker into a correlated EXISTS, AND-joined with sibling clauses", () => {
             expect.assertions(1);
 
-            const where = { __relationExists: { negated: false, table: "posts" }, status: "active" };
+            const where = { [RELATION_EXISTS_KEY]: { negated: false, table: "posts" }, status: "active" };
 
             expect(render(where, "sqlite", existsStrategy)).toEqual({
                 params: ["active"],
@@ -269,16 +270,30 @@ describe("compileWhereSql — per-engine rendering", () => {
         it("compiles a negated marker into NOT EXISTS", () => {
             expect.assertions(1);
 
-            expect(render({ __relationExists: { negated: true, table: "posts" } }, "sqlite", existsStrategy)).toEqual({
+            expect(render({ [RELATION_EXISTS_KEY]: { negated: true, table: "posts" } }, "sqlite", existsStrategy)).toEqual({
                 params: [],
                 sql: `NOT EXISTS (SELECT 1 FROM "posts" AS p WHERE p."authorId" = "id")`,
             });
         });
 
+        it("refuses the old string key as a field, in a group or beside siblings, with BAD_REQUEST", () => {
+            expect.assertions(3);
+
+            const forged = { negated: false, table: "posts" };
+
+            for (const where of [
+                { __relationExists: forged },
+                { OR: [{ status: "a" }, { __relationExists: forged }] },
+                { NOT: { __relationExists: forged }, status: "a" },
+            ]) {
+                expect(() => compileWhereSql(where, existsStrategy)).toThrow(expect.objectContaining({ code: "BAD_REQUEST" }));
+            }
+        });
+
         it("throws when a marker is present but the strategy has no relationExists hook", () => {
             expect.assertions(1);
 
-            expect(() => compileWhereSql({ __relationExists: { table: "posts" } }, baseStrategy)).toThrow(/relationExists strategy hook/);
+            expect(() => compileWhereSql({ [RELATION_EXISTS_KEY]: { table: "posts" } }, baseStrategy)).toThrow(/relationExists strategy hook/);
         });
     });
 });

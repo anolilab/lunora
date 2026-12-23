@@ -9,7 +9,7 @@
  * strings. Bound values are always interpolated (never concatenated), so it is
  * injection-safe by construction.
  *
- * The DO's relation push-down is handled here too: a `__relationExists` marker
+ * The DO's relation push-down is handled here too: a {@link RELATION_EXISTS_KEY} marker
  * node is delegated to the optional {@link WhereSqlStrategy.relationExists} hook,
  * which compiles it into a correlated `[NOT] EXISTS (...)`. The global column
  * path resolves relations to flat clauses upstream and omits the hook.
@@ -25,7 +25,7 @@ import { WORKERD_SQLITE_LIMITS } from "./sql-engine";
 import type { WhereFragments } from "./where-fragments";
 import { drizzleFragments } from "./where-fragments";
 import type { FieldOperators, WhereInput } from "./where-types";
-import { RELATION_EXISTS_KEY, SEEK_RANGE } from "./where-types";
+import { FORGED_RELATION_EXISTS_FIELD, RELATION_EXISTS_KEY, SEEK_RANGE } from "./where-types";
 
 /** Maps a logical field name to its dialect SQL reference (already a drizzle `SQL`). */
 type FieldRefSql<T> = (field: string) => T;
@@ -542,18 +542,46 @@ const compileGroup = <T>(value: unknown, connector: "AND" | "OR", strategy: Wher
     return joinClauses(parts, connector, fragments);
 };
 
-const STRUCTURAL_KEYS = new Set<string>(["AND", "NOT", "OR", RELATION_EXISTS_KEY]);
+const STRUCTURAL_KEYS = new Set<string>(["AND", "NOT", "OR"]);
 
-/** Compile a structural key (`AND`/`OR`/`NOT`/`__relationExists`) → its SQL, or `undefined` when the branch is vacuous. */
-const compileStructuralKey = <T>(key: string, value: unknown, strategy: WhereSqlStrategy<T>, fragments: WhereFragments<T>): T | undefined => {
-    if (key === RELATION_EXISTS_KEY) {
-        if (!strategy.relationExists) {
-            throw new LunoraError("INTERNAL", "encountered a relation EXISTS marker without a relationExists strategy hook");
-        }
+/**
+ * Refuse the key the relation marker used to be written under. The marker is a symbol now, so a string key of
+ * this name is a caller's attempt to forge one (or a column that happens to share the name, which a field-name
+ * rule is the place to catch); either way it must not be read as a field.
+ */
+const refuseForgedMarker = (): never => {
+    throw new LunoraError("BAD_REQUEST", `where: "${FORGED_RELATION_EXISTS_FIELD}" is reserved and cannot be used as a field name`);
+};
 
-        return strategy.relationExists(value);
+/**
+ * Deep scan of a caller-supplied value for the reserved string key, at any depth (boolean groups, operator
+ * objects, relation nodes, nested `with` hops). The compiler refuses it where it meets it; this is for the
+ * paths that hand a caller's `where` on without compiling it first, so the refusal comes before any read.
+ */
+const assertNoForgedRelationMarker = (value: unknown): void => {
+    if (value === null || typeof value !== "object") {
+        return;
     }
 
+    if (Array.isArray(value)) {
+        for (const item of value) {
+            assertNoForgedRelationMarker(item);
+        }
+
+        return;
+    }
+
+    for (const [key, nested] of Object.entries(value)) {
+        if (key === FORGED_RELATION_EXISTS_FIELD) {
+            refuseForgedMarker();
+        }
+
+        assertNoForgedRelationMarker(nested);
+    }
+};
+
+/** Compile a structural key (`AND`/`OR`/`NOT`) → its SQL, or `undefined` when the branch is vacuous. */
+const compileStructuralKey = <T>(key: string, value: unknown, strategy: WhereSqlStrategy<T>, fragments: WhereFragments<T>): T | undefined => {
     if (key === "NOT") {
         if (typeof value !== "object" || value === null || Array.isArray(value)) {
             throw new LunoraError("BAD_REQUEST", `\`NOT\` expects a predicate object, received ${describeOperand(value)}`);
@@ -569,12 +597,31 @@ const compileStructuralKey = <T>(key: string, value: unknown, strategy: WhereSql
     return compileGroup(value, key as "AND" | "OR", strategy, fragments);
 };
 
+const compileRelationMarker = <T>(marker: unknown, strategy: WhereSqlStrategy<T>): T => {
+    if (!strategy.relationExists) {
+        throw new LunoraError("INTERNAL", "encountered a relation EXISTS marker without a relationExists strategy hook");
+    }
+
+    return strategy.relationExists(marker);
+};
+
 const compileNode = <T>(where: WhereInput, strategy: WhereSqlStrategy<T>, fragments: WhereFragments<T>): T | undefined => {
     const clauses: T[] = [];
 
+    // Own symbol keys are invisible to `Object.entries`, which is what keeps the marker out of a caller's JSON.
+    const marker = where[RELATION_EXISTS_KEY];
+
+    if (marker !== undefined) {
+        clauses.push(compileRelationMarker(marker, strategy));
+    }
+
     for (const [key, value] of Object.entries(where)) {
+        if (key === FORGED_RELATION_EXISTS_FIELD) {
+            refuseForgedMarker();
+        }
+
         // An `undefined` AND/OR/NOT is an absent key (JSON drops it too): no constraint.
-        if (value === undefined && key !== RELATION_EXISTS_KEY && STRUCTURAL_KEYS.has(key)) {
+        if (value === undefined && STRUCTURAL_KEYS.has(key)) {
             continue;
         }
 
@@ -592,6 +639,9 @@ const compileNode = <T>(where: WhereInput, strategy: WhereSqlStrategy<T>, fragme
     return joinClauses(clauses, "AND", fragments);
 };
 
+/** The relation marker is a symbol key, so `Object.entries` never reaches it; it counts as one bound parameter. */
+const markerParams = (node: WhereInput): number => (node[RELATION_EXISTS_KEY] === undefined ? 0 : 1);
+
 /**
  * What the tree spends: how many `in`/`notIn` lists it holds (so the budget above
  * can be split between them) and how many placeholders everything ELSE binds.
@@ -605,7 +655,7 @@ const compileNode = <T>(where: WhereInput, strategy: WhereSqlStrategy<T>, fragme
  *
  * Deliberately approximate, and only ever in the direction that TIGHTENS the
  * list budget: `isNull` binds nothing but is counted as one, and a
- * `__relationExists` marker counts as one rather than recursing into the
+ * relation EXISTS marker counts as one rather than recursing into the
  * subquery it compiles to. An over-count narrows a list; an under-count would be
  * the failure this exists to prevent.
  */
@@ -631,6 +681,8 @@ const countParams = (node: unknown): { lists: number; scalars: number } => {
     if (node === null || typeof node !== "object") {
         return { lists, scalars };
     }
+
+    scalars += markerParams(node as WhereInput);
 
     for (const [key, value] of Object.entries(node)) {
         if (key === "in" || key === "notIn") {
@@ -704,7 +756,8 @@ export const compileWhereSql = <T = SQL>(
     // search's term predicates, say — taken off the list budget up front.
     reservedParams = 0,
 ): T | undefined => {
-    if (!where || Object.keys(where).length === 0) {
+    // `ownKeys`, not `keys`: a tree holding only the relation marker has a symbol key and no string key.
+    if (!where || Reflect.ownKeys(where).length === 0) {
         return undefined;
     }
 
@@ -737,7 +790,7 @@ export const compileWhereSql = <T = SQL>(
     return compileDelimited(where, { ...strategy, inList: (reference, items, negated) => inList(reference, items, negated, perList) }, fragments);
 };
 
-export { serverInList };
+export { assertNoForgedRelationMarker, serverInList };
 export type { WhereSqlStrategy };
 
 export { type RangeOperandType } from "../../../shared/json-field-path";

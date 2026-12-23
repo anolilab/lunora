@@ -13,4 +13,4 @@ export type { FtsWriteOptions } from "./fts-companion";
 export { ftsCompanionDdl, ftsPurgeDocument, ftsUnmappedPage, ftsWriteDocument } from "./fts-companion";
 export { default as rankPivotConditionSql } from "./rank-sql";
 export type { WhereSqlStrategy } from "./where-sql";
-export { compileWhereSql, serverInList } from "./where-sql";
+export { assertNoForgedRelationMarker, compileWhereSql, serverInList } from "./where-sql";

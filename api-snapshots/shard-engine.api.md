@@ -2104,7 +2104,7 @@ const RELATED_MAX_LIMIT = 200;
 ### `RELATION_EXISTS_KEY` (const)
 
 ```ts
-const RELATION_EXISTS_KEY = "__relationExists";
+const RELATION_EXISTS_KEY: unique symbol;
 ```
 
 ### `RELATION_FUNCTION_PREFIX` (const)
@@ -4230,6 +4230,7 @@ interface WhereInput {
     AND?: WhereInput[];
     NOT?: WhereInput;
     OR?: WhereInput[];
+    [RELATION_EXISTS_KEY]?: unknown;
 }
 ```
 
@@ -6752,6 +6753,12 @@ interface WhereSqlStrategy<T = SQL> {
 
 ```ts
 const aggUpsertSql: (aggTable: string, key: unknown, value: unknown, count: unknown, set: SQL) => SQL;
+```
+
+### `assertNoForgedRelationMarker` (const)
+
+```ts
+const assertNoForgedRelationMarker: (value: unknown) => void;
 ```
 
 ### `compileWhereSql` (const)

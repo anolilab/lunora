@@ -54,6 +54,7 @@ import type {
     TableDefinitionLike,
     ThroughRelationDefinitionLike,
 } from "./schema-types";
+import { assertNoForgedRelationMarker } from "./where-sql";
 import type { WhereInput } from "./where-types";
 import { RELATION_EXISTS_KEY } from "./where-types";
 
@@ -707,6 +708,13 @@ const resolveForTable = async (where: WhereInput, tableName: string, context: Re
         clauses.push(await resolveKey(key, where[key], tableName, context));
     }
 
+    // A symbol key is not in `Object.keys`: carry an already-resolved marker through, or a re-resolved tree loses its EXISTS.
+    const marker = where[RELATION_EXISTS_KEY];
+
+    if (marker !== undefined) {
+        clauses.push({ [RELATION_EXISTS_KEY]: marker });
+    }
+
     return combineAnd(clauses);
 };
 
@@ -717,6 +725,9 @@ const resolveForTable = async (where: WhereInput, tableName: string, context: Re
  * and issues no extra query).
  */
 const resolveRelationPredicates = async (where: WhereInput | undefined, options: ResolveRelationPredicatesOptions): Promise<WhereInput | undefined> => {
+    // Before any child read: a caller's `where` may not carry the key the marker used to be written under.
+    assertNoForgedRelationMarker(where);
+
     if (!where || !containsRelationPredicate(where, options.schema, options.tableName)) {
         return where;
     }

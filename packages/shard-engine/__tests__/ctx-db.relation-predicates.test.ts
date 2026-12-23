@@ -669,7 +669,7 @@ describe("ctx-db relation predicates", () => {
             // The probe fetch ran (that's how overflow is detected) and the node
             // came back as an EXISTS marker, not a flat key clause.
             expect(fetched).toBe(1);
-            expect(Object.keys(resolved ?? {})).toContain(RELATION_EXISTS_KEY);
+            expect(Reflect.ownKeys(resolved ?? {})).toContain(RELATION_EXISTS_KEY);
         });
 
         it("auto stays on the cheap semijoin (no EXISTS marker) when the key set is under the cap", async () => {
@@ -690,7 +690,7 @@ describe("ctx-db relation predicates", () => {
                 { canPushExists: () => true, fetcher, maxRelationKeys: 5, schema, tableName: "users" },
             );
 
-            expect(Object.keys(resolved ?? {})).not.toContain(RELATION_EXISTS_KEY);
+            expect(Reflect.ownKeys(resolved ?? {})).not.toContain(RELATION_EXISTS_KEY);
         });
     });
 });

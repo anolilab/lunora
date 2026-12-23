@@ -441,8 +441,8 @@ const MAX_WHERE_DEPTH = 64;
  * mask masks on any table) once a relation node has been crossed. `AND`/`OR`/`NOT` stay at the same level
  * whatever their shape, nested arrays and object-valued groups included, so
  * the guard does not depend on how an engine compiles a malformed group; a
- * relation node (`{ author: { is: {…} } }`) descends one. `__`-prefixed structural markers are engine internals, not
- * columns, so they're skipped. A clause nested past {@link MAX_WHERE_DEPTH}
+ * relation node (`{ author: { is: {…} } }`) descends one. The engine's own relation marker is a symbol key, which
+ * `Object.entries` never yields, so every string key here is a caller's and is checked as a column. A clause nested past {@link MAX_WHERE_DEPTH}
  * is refused rather than walked: the guard cannot clear what it has not read.
  */
 const assertWhereScope = (where: unknown, scope: ReadonlySet<string>, anywhere: ReadonlySet<string>, label: string, method: string, depth = 0): void => {
@@ -471,7 +471,7 @@ const assertWhereScope = (where: unknown, scope: ReadonlySet<string>, anywhere: 
     }
 };
 
-/** One `where` entry: a logical connector, a structural marker, a column, or a relation node. */
+/** One `where` entry: a logical connector, a column, or a relation node. */
 const assertWhereEntry = (
     key: string,
     value: unknown,
@@ -487,8 +487,10 @@ const assertWhereEntry = (
         return;
     }
 
-    if (key.startsWith("__")) {
-        return;
+    // The engine's relation marker used to be this string key; it reads another table without this guard's scope,
+    // so a caller's copy is refused here too, whatever engine sits underneath.
+    if (key === "__relationExists") {
+        throw new LunoraError("BAD_REQUEST", `${method}() where: "${key}" is reserved and cannot be used as a field name`);
     }
 
     // Column check FIRST: a masked column is refused whatever its value looks
