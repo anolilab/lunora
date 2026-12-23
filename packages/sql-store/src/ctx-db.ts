@@ -104,11 +104,13 @@ import {
     rankTableName,
     readAggregateValue,
     relationHooks,
+    removeUnsetColumns,
     resolvePatch,
     resolveRankPartition,
     resolveRankSeekTuple,
     resolveRelationPredicates,
     resolveWith,
+    runPatchIf,
     runRowValidators,
     runTriggers,
     selectIndexForAggregate,
@@ -120,6 +122,7 @@ import {
     throwingScheduler,
     tiebreakDirectionFor,
     uniqueIndexFields,
+    unsetOnNullColumns,
     whereOfFilter,
     WORKERD_SQLITE_LIMITS,
 } from "@lunora/shard-engine";
@@ -1577,7 +1580,7 @@ const throwIfRowTooBig = (dialect: SqlDialect, error: unknown, table: string): v
 };
 
 /**
- * Reads-and-decides a `patchIf` or an operator `patch` makes before giving up with `ConflictError`.
+ * Reads-and-decides an operator `patch` makes before giving up with `ConflictError`.
  * Each miss means another writer changed the row in between, so a run of this
  * length is sustained contention on one row, not bad luck.
  */
@@ -3473,6 +3476,9 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
 
         applyOnUpdate(definition, effectivePatch, mergedRow, auth);
 
+        // The returned document, the trigger's and the change record are what a later `get` reads back.
+        removeUnsetColumns(unsetOnNullColumns(definition), effectivePatch, mergedRow);
+
         // Refinement checks fire on the merged row so a patch that flips
         // a field to an invalid value is rejected before D1 sees it. A transform
         // column (`v.from` anywhere inside) is stored as its parsed output, and is
@@ -5158,25 +5164,22 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
          * The read before it fetches the row and evaluates `where` in the same
          * `SELECT`, so a non-matching row returns without firing a trigger. When
          * the UPDATE then misses, the row moved after that read: it is read and
-         * decided again, a bounded number of times, then `ConflictError`.
+         * decided again, up to `maxAttempts` rounds, then `ConflictError`.
          */
         async patchIf(table, id, args) {
             assertNoExplicitUndefined("patchIf", args.patch);
 
-            const pinned = await resolveGlobalTable(table);
-            const definition = pinned === undefined ? undefined : schema.tables[pinned];
+            const tableName = await resolveGlobalTable(table);
+            const definition = tableName === undefined ? undefined : schema.tables[tableName];
+            const condition = definition === undefined ? undefined : (compileWhereSql(args.where, whereSqlStrategyFor(definition)) ?? sql`1 = 1`);
 
-            // A table that keeps no rows here has no row to match.
-            if (pinned === undefined || !definition) {
-                // eslint-disable-next-line unicorn/no-null -- no such row: nothing to match, nothing written
-                return { applied: false, doc: null };
-            }
+            return runPatchIf(tableName ?? table, args.maxAttempts, async () => {
+                // A table that keeps no rows here has no row to match.
+                if (tableName === undefined || definition === undefined || condition === undefined) {
+                    // eslint-disable-next-line unicorn/no-null -- no such row: nothing to match, nothing written
+                    return { applied: false, doc: null };
+                }
 
-            const tableName = pinned;
-            const condition = compileWhereSql(args.where, whereSqlStrategyFor(definition)) ?? sql`1 = 1`;
-
-            for (let attempt = 0; attempt < OCC_RETRY_ATTEMPTS; attempt += 1) {
-                // eslint-disable-next-line no-await-in-loop -- each attempt re-reads the row a lost race moved
                 const [read] = await queryAll(
                     writeSnapshotExec,
                     dialect,
@@ -5195,18 +5198,10 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
                     return { applied: false, doc: decodeRow(definition, snapshot) ?? null };
                 }
 
-                // eslint-disable-next-line no-await-in-loop -- see above
                 const merged = await writePatch(tableName, definition, id, args.patch, snapshot, condition, { verify: args.verify });
 
-                if (merged) {
-                    return { applied: true, doc: merged };
-                }
-            }
-
-            throw new ConflictError(
-                `patchIf on "${tableName}" lost the row to concurrent writes ${String(OCC_RETRY_ATTEMPTS)} times in a row; retry the operation`,
-                "occ",
-            );
+                return merged && { applied: true, doc: merged };
+            });
         },
 
         async restore(table, id, restoreOptions) {

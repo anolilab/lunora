@@ -1398,11 +1398,10 @@ const runRowValidators = (definition: TableDefinitionLike, document: Record<stri
 
         // A `null` on an OPTIONAL field is skipped like an absent field, but ONLY on
         // the patch path, where the document is `{...existing, ...patch}` and the null
-        // may well be one the store itself produced: `onDelete: "set null"` writes the
-        // FK as null by design, and a `.global()` read returns SQL NULL for every
-        // column that was never set. `v.optional(x)` admits `undefined` and rejects
-        // `null`, so validating those would fail a patch of one field because of a
-        // *different* column nobody touched.
+        // may be one already stored. `v.optional(x)` admits `undefined` and rejects
+        // `null`, so validating it would fail a patch of one field because of a
+        // *different* column nobody touched. A `null` the patch itself writes to such
+        // a column never gets here: `removeUnsetColumns` drops the key first.
         //
         // Insert and replace stay strict, because there the whole document is
         // caller-supplied — tolerating null on those paths would let a caller persist
@@ -1441,6 +1440,7 @@ export {
     CASCADE_MAX_ROWS,
     distinctValues,
     fanOutScalarCounts,
+    hasTransform,
     MAX_LINK_ROWS,
     relationHooks,
     resolveWith,

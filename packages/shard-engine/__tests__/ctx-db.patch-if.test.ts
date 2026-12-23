@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import type { BroadcastDelta, DatabaseWriterLike, SqlExec } from "../src/ctx-db";
+import type { BroadcastDelta, DatabaseWriterLike, SchemaLike, SqlExec } from "../src/ctx-db";
 import { createShardCtxDb as createShardContextDatabase, runShardMigrations } from "../src/ctx-db";
 import messagesSchema from "./_helpers/messages-schema";
 import createSqliteExec from "./_helpers/node-sqlite";
@@ -52,7 +52,7 @@ describe("ctx-db patchIf (shard-local)", () => {
 
         const result = await writer.patchIf("messages", id, { patch: { text: "edited" }, where: { text: "hello" } });
 
-        expect(result).toStrictEqual({ applied: true, doc: expect.objectContaining({ _id: id, authorId: "a1", text: "edited" }) });
+        expect(result).toStrictEqual({ applied: true, attempts: 1, doc: expect.objectContaining({ _id: id, authorId: "a1", text: "edited" }) });
         await expect(writer.get("messages", id)).resolves.toStrictEqual(expect.objectContaining({ text: "edited" }));
         expect(deltas.map((delta) => delta.op)).toStrictEqual(["update"]);
     });
@@ -67,7 +67,7 @@ describe("ctx-db patchIf (shard-local)", () => {
 
         const result = await writer.patchIf("messages", id, { patch: { text: "edited" }, where: { text: "something else" } });
 
-        expect(result).toStrictEqual({ applied: false, doc: expect.objectContaining({ _id: id, text: "hello" }) });
+        expect(result).toStrictEqual({ applied: false, attempts: 1, doc: expect.objectContaining({ _id: id, text: "hello" }) });
         await expect(writer.get("messages", id)).resolves.toStrictEqual(expect.objectContaining({ text: "hello" }));
         expect(deltas).toHaveLength(0);
     });
@@ -89,6 +89,7 @@ describe("ctx-db patchIf (shard-local)", () => {
 
         await expect(writer.patchIf("messages", "00000000-0000-4000-8000-000000000000", { patch: { text: "x" }, where: {} })).resolves.toStrictEqual({
             applied: false,
+            attempts: 1,
             doc: null,
         });
     });
@@ -121,17 +122,96 @@ describe("ctx-db patchIf (shard-local)", () => {
     });
 });
 
+describe("ctx-db patchIf (shard-local) under contention", () => {
+    /** `messages` whose before-update trigger lets another write take the row, `losses` times. */
+    const setupContended = (losses: number) => {
+        const harness = createSqliteExec();
+        let remaining = losses;
+        let taken = 0;
+        const contendedSchema: SchemaLike = {
+            tables: {
+                messages: {
+                    ...(messagesSchema.tables["messages"] as SchemaLike["tables"][string]),
+                    triggerMap: {
+                        race: {
+                            handler: () => {
+                                if (remaining > 0) {
+                                    remaining -= 1;
+                                    taken += 1;
+                                    harness.sql.exec(`UPDATE "messages" SET "__doc__" = json_set("__doc__", '$.authorId', ?)`, `other-${String(taken)}`);
+                                }
+                            },
+                            op: "update",
+                            timing: "before",
+                        },
+                    },
+                },
+            },
+        };
+
+        runShardMigrations(harness.sql, contendedSchema);
+
+        const writer = createShardContextDatabase({ schema: contendedSchema, sql: harness.sql }) as ConditionalWriter;
+
+        return { taken: () => taken, writer };
+    };
+
+    const insertMessage = async (writer: ConditionalWriter): Promise<string> => writer.insert("messages", { authorId: "a1", channelId: "c1", text: "hello" });
+
+    it("runs 16 rounds by default, then throws a conflict carrying the count", async () => {
+        expect.assertions(2);
+
+        const { taken, writer } = setupContended(Number.POSITIVE_INFINITY);
+        const id = await insertMessage(writer);
+
+        await expect(writer.patchIf("messages", id, { patch: { text: "edited" }, where: { text: "hello" } })).rejects.toMatchObject({
+            attempts: 16,
+            code: "CONFLICT",
+            kind: "occ",
+        });
+        expect(taken()).toBe(16);
+    });
+
+    it("stops after maxAttempts rounds", async () => {
+        expect.assertions(2);
+
+        const { taken, writer } = setupContended(Number.POSITIVE_INFINITY);
+        const id = await insertMessage(writer);
+
+        await expect(writer.patchIf("messages", id, { maxAttempts: 2, patch: { text: "edited" }, where: {} })).rejects.toMatchObject({ attempts: 2 });
+        expect(taken()).toBe(2);
+    });
+
+    it("reports the rounds an applied patch took", async () => {
+        expect.assertions(1);
+
+        const { writer } = setupContended(2);
+        const id = await insertMessage(writer);
+
+        await expect(writer.patchIf("messages", id, { patch: { text: "edited" }, where: {} })).resolves.toMatchObject({ applied: true, attempts: 3 });
+    });
+
+    it("refuses a maxAttempts below 1", async () => {
+        expect.assertions(1);
+
+        const { writer } = setupContended(0);
+        const id = await insertMessage(writer);
+
+        await expect(writer.patchIf("messages", id, { maxAttempts: 0, patch: { text: "edited" }, where: {} })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    });
+});
+
 describe("ctx-db patchIf (.global() routing)", () => {
     it("forwards a global table's conditional patch to the global writer", async () => {
         expect.assertions(2);
 
         const patchIf = vi.fn<NonNullable<DatabaseWriterLike["patchIf"]>>(async () => {
-            return { applied: true, doc: { _id: "p1", userId: "u2" } };
+            return { applied: true, attempts: 1, doc: { _id: "p1", userId: "u2" } };
         });
         const { writer } = setupWriter({ patchIf } as unknown as DatabaseWriterLike);
         const args = { patch: { userId: "u2" }, where: { userId: "u1" } };
 
-        await expect(writer.patchIf("profiles", "p1", args)).resolves.toStrictEqual({ applied: true, doc: { _id: "p1", userId: "u2" } });
+        await expect(writer.patchIf("profiles", "p1", args)).resolves.toStrictEqual({ applied: true, attempts: 1, doc: { _id: "p1", userId: "u2" } });
         expect(patchIf).toHaveBeenCalledWith("profiles", "p1", args);
     });
 

@@ -87,6 +87,7 @@ const RESERVED_TABLE_NAMES = new Set([
     "schemaColumns",
     "softDeleteFields",
     "system",
+    "unsetOnNullFields",
     "wipeShard",
 ]);
 

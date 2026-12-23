@@ -534,7 +534,8 @@ interface CompanionSyncDeps {
 ```ts
 class ConflictError extends LunoraError {
     readonly kind: ConflictKind;
-    constructor(message?: string, kind?: ConflictKind);
+    readonly attempts?: number;
+    constructor(message?: string, kind?: ConflictKind, attempts?: number);
 }
 ```
 
@@ -770,11 +771,13 @@ interface DatabaseWriterLike {
     normalizeId: (tableName: string, id: string) => null | string;
     patch: (table: string, id: string, patch: Record<string, unknown>, options?: PatchWriteOptions) => Promise<void>;
     patchIf?: (tableName: string, id: string, args: {
+        maxAttempts?: number;
         patch: Record<string, unknown>;
         verify?: PatchVerifier;
         where: WhereInput;
     }) => Promise<{
         applied: boolean;
+        attempts: number;
         doc: Record<string, unknown> | null;
     }>;
     patchMany?: (table: string, patches: ReadonlyArray<{
@@ -810,6 +813,7 @@ interface DatabaseWriterLike {
     schemaColumns?: SchemaColumns;
     softDeleteFields?: ReadonlyMap<string, string>;
     system?: SystemDatabaseReader;
+    unsetOnNullFields?: ReadonlyMap<string, ReadonlySet<string>>;
     wipeShard?: (options?: {
         chunkSize?: number;
         exclude?: ReadonlyArray<string>;
@@ -1612,6 +1616,12 @@ const MAX_DURABLE_STREAM_CHUNKS = 50000;
 
 ```ts
 const MAX_PAGE_SIZE = 500;
+```
+
+### `MAX_SEARCH_TERMS` (const)
+
+```ts
+const MAX_SEARCH_TERMS = 16;
 ```
 
 ### `MAX_SQL_ROWS` (const)
@@ -3229,6 +3239,12 @@ interface SearchIndexDefinitionLike {
     readonly staged?: boolean;
     readonly strategy?: string;
 }
+```
+
+### `SearchLanguage` (type)
+
+```ts
+type SearchLanguage = (typeof SEARCH_LANGUAGES)[number];
 ```
 
 ### `SearchScoredDocument` (interface)
@@ -5363,6 +5379,12 @@ const normalizeSourceDocument: (document: Record<string, unknown>) => Record<str
 const normalizeSourceValue: (value: unknown) => unknown;
 ```
 
+### `nullMeansAbsent` (const)
+
+```ts
+const nullMeansAbsent: (validator: ValidatorLike) => boolean;
+```
+
 ### `nullsFirstOf` (const)
 
 ```ts
@@ -5864,6 +5886,12 @@ const remoteWriteRefusedError: (environment: string, what: string) => LunoraErro
 const remoteWriteRetries: (env: unknown) => number;
 ```
 
+### `removeUnsetColumns` (const)
+
+```ts
+const removeUnsetColumns: (unsetOnNull: ReadonlySet<string> | undefined, patch: Record<string, unknown>, row: Record<string, unknown>) => void;
+```
+
 ### `replaceRefusal` (const)
 
 ```ts
@@ -5960,6 +5988,14 @@ const runExternalSourceTick: (sql: SqlExec, writer: DatabaseWriterLike, pulled: 
 }) => Promise<MaterializeResult>;
 ```
 
+### `runPatchIf` (const)
+
+```ts
+const runPatchIf: (tableName: string, maxAttempts: number | undefined, round: () => Promise<PatchIfOutcome | undefined>) => Promise<PatchIfOutcome & {
+    attempts: number;
+}>;
+```
+
 ### `runReadonlySql` (const)
 
 ```ts
@@ -6001,6 +6037,12 @@ const runSql: <Row = Record<string, unknown>>(sql: SqlExec, query: string, ...pa
 
 ```ts
 const runTriggers: (options: RunTriggersOptions) => Promise<void>;
+```
+
+### `searchTerms` (const)
+
+```ts
+const searchTerms: (text: string, language?: SearchLanguage) => string[];
 ```
 
 ### `selectExpiredIds` (const)
@@ -6294,6 +6336,12 @@ const uniqueIndexFields: (indexes: ReadonlyArray<{
     fields: ReadonlyArray<string>;
     unique?: boolean;
 }> | undefined, shape: Record<string, ValidatorLike> | undefined) => ReadonlyArray<ReadonlyArray<string>>;
+```
+
+### `unsetOnNullColumns` (const)
+
+```ts
+const unsetOnNullColumns: (definition: TableDefinitionLike) => ReadonlySet<string>;
 ```
 
 ### `validateImportRow` (const)
@@ -6750,6 +6798,15 @@ type OwnerRefusal = {
 };
 ```
 
+### `PatchIfOutcome` (interface)
+
+```ts
+interface PatchIfOutcome {
+    applied: boolean;
+    doc: Record<string, unknown> | null;
+}
+```
+
 ### `REGION_HINTS` (const)
 
 ```ts
@@ -6998,6 +7055,21 @@ interface RowValidatorOptions {
     tolerateStoredNull?: boolean;
     trusted?: boolean;
 }
+```
+
+### `SEARCH_LANGUAGES` (const)
+
+```ts
+const SEARCH_LANGUAGES: readonly [
+    "de",
+    "en",
+    "es",
+    "fr",
+    "it",
+    "nl",
+    "none",
+    "pt"
+];
 ```
 
 ### `SchemaVersionRow` (interface)

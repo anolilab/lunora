@@ -226,8 +226,8 @@ interface MaskDatabase {
     patchIf?: (
         tableName: string,
         id: string,
-        args: { patch: Record<string, unknown>; where: Record<string, unknown> },
-    ) => Promise<{ applied: boolean; doc: Record<string, unknown> | null }>;
+        args: { maxAttempts?: number; patch: Record<string, unknown>; where: Record<string, unknown> },
+    ) => Promise<{ applied: boolean; attempts: number; doc: Record<string, unknown> | null }>;
     patchMany: (
         table: string,
         patches: ReadonlyArray<{ id: string; patch: Record<string, unknown> }>,
@@ -1017,7 +1017,7 @@ const wrapDatabase = <Context>(
             const result = await base.patchIf(tableName, id, args);
             const columns = perTable.get(tableName);
 
-            return result.doc && columns ? { applied: result.applied, doc: maskRow(result.doc, columns, context) } : result;
+            return result.doc && columns ? { ...result, doc: maskRow(result.doc, columns, context) } : result;
         },
 
         async patchWhere(tableName, args, options) {

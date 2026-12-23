@@ -20,6 +20,8 @@
 import { LunoraError } from "@lunora/errors";
 
 import type { SearchAnalyzer } from "./analyzer";
+import { createSearchAnalyzer } from "./analyzer";
+import type { SearchLanguage } from "./languages";
 
 /**
  * One page of search results, structurally identical to the runtime's generic
@@ -84,6 +86,13 @@ export const MAX_SEARCH_SCAN = 1024;
  * term stays final and still gets prefix matching.
  */
 export const tokenizeSearch = (query: string, analyzer: SearchAnalyzer): string[] => analyzer.query(query);
+
+/**
+ * The terms `.search()` counts `text` as, on an index declared with `language` (omit it for an index without one):
+ * lower-cased, accent-folded, CJK runs split into character pairs, repeats and the language's stopwords removed. A
+ * search whose terms number more than {@link MAX_SEARCH_TERMS} is refused, so an app trims its input until they fit.
+ */
+export const searchTerms = (text: string, language?: SearchLanguage): string[] => tokenizeSearch(text, createSearchAnalyzer(language));
 
 /**
  * Render tokens as an FTS5 MATCH expression: each token is a quoted literal

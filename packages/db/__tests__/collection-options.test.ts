@@ -96,6 +96,27 @@ const recordingWriter = (): { ops: WriterOp[]; writer: { begin: () => void; comm
 /** Grab the `sync.sync` starter off a built config (returns the cleanup fn each call). */
 const syncStarterOf = (config: { sync?: unknown }): ((writer: never) => () => void) => (config.sync as { sync: (writer: never) => () => void }).sync;
 
+describe("a field the server removed", () => {
+    it("leaves the synced row when the next snapshot no longer carries it", async () => {
+        expect.assertions(2);
+
+        const { client, shapeSubscribes } = makeClient();
+        const collection = createCollection(lunoraCollectionOptions({ client, shape: { name: "items" } }).config);
+
+        collection.subscribeChanges(() => {});
+        await flush();
+        shapeSubscribes[0]?.onRows([{ _id: "i1", name: "a", note: "x" }]);
+        await flush();
+
+        expect(collection.toArray).toMatchObject([{ _id: "i1", name: "a", note: "x" }]);
+
+        shapeSubscribes[0]?.onRows([{ _id: "i1", name: "a" }]);
+        await flush();
+
+        expect(Object.hasOwn(collection.toArray[0] as object, "note")).toBe(false);
+    });
+});
+
 /**
  * Phase 6 — the checkpoint registry that drops a TanStack optimistic overlay
  * exactly when the server confirms the write's watermark. The gates are

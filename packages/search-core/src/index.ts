@@ -68,6 +68,7 @@ export {
     scoreTokens,
     searchPageScan,
     searchTermRange,
+    searchTerms,
     tokenizeSearch,
 } from "./query";
 export {

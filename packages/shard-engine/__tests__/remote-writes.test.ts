@@ -807,6 +807,25 @@ describe("a mirror's update replayed through a deployed writer", () => {
         deployed.close();
     });
 
+    it("removes a column the handler cleared that only the deployed row holds", async () => {
+        expect.assertions(2);
+
+        const mirror = await shard({ userId: "bob" });
+        const deployed = await shard({ userId: "bob" });
+        const writes: RemoteWrite[] = [];
+
+        // Stands in for a deployed trigger that set the column where the mirror's run of it did not.
+        await deployed.writer.patch("orders", "o1", { memo: "from a trigger" });
+        await recording(mirror, writes).patch("orders", "o1", { memo: null });
+        await replayRemoteWrites(deployed.writer, writes);
+
+        expect(writes[0]).toMatchObject({ op: "update", unset: ["memo"] });
+        expect(Object.hasOwn((await deployed.writer.get("orders", "o1")) ?? {}, "memo")).toBe(false);
+
+        mirror.close();
+        deployed.close();
+    });
+
     it("refuses an update whose new parent the deployed shard does not hold", async () => {
         expect.assertions(2);
 
@@ -823,18 +842,21 @@ describe("a mirror's update replayed through a deployed writer", () => {
         deployed.close();
     });
 
-    it("stores a transform column's output once, and an optional field's null as the mirror's patch did", async () => {
-        expect.assertions(2);
+    it("stores a transform column's output once, and removes an optional field the mirror's patch set to null", async () => {
+        expect.assertions(3);
 
         const mirror = await shard({ userId: "bob" });
         const deployed = await shard({ userId: "bob" });
         const writes: RemoteWrite[] = [];
 
-        // `patch` takes a null on an optional field, which a strict replace would refuse.
-        await recording(mirror, writes).patch("orders", "o1", { code: "x", memo: null });
+        const database = recording(mirror, writes);
+
+        await database.patch("orders", "o1", { memo: "kept" });
+        await database.patch("orders", "o1", { code: "x", memo: null });
         await replayRemoteWrites(deployed.writer, writes);
 
-        await expect(mirror.writer.get("orders", "o1")).resolves.toMatchObject({ code: "x!", memo: null });
+        expect(writes[1]).toMatchObject({ op: "update", unset: ["memo"] });
+        await expect(mirror.writer.get("orders", "o1")).resolves.toMatchObject({ code: "x!" });
         await expect(deployed.writer.get("orders", "o1")).resolves.toStrictEqual(await mirror.writer.get("orders", "o1"));
 
         mirror.close();

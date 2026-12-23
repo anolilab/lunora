@@ -635,6 +635,7 @@ export const DOC_TOPICS: ReadonlyArray<{
             "Handling a conflict on the client",
             "Diagnosing a persistent conflict",
             "Atomicity across shards",
+            "How often patchIf retries",
             ".global() tables",
             "Fence a write against global state",
         ],

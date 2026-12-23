@@ -46,7 +46,7 @@ const check = (): unknown[] => {
         { "profile.address": { city: "x" } },
     ];
 
-    const patches: ReadonlyArray<PatchValues<Row>> = [
+    const patches: ReadonlyArray<PatchValues<Row, Row>> = [
         { "profile.plan": "team" },
         { "profile.address.geo.lat": 2 },
         { "profile.address": { city: "x", geo: { deep: { x: 1 }, lat: 1 } } },

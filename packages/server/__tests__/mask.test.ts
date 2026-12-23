@@ -125,7 +125,7 @@ interface FakeDatabase {
             tableName: string,
             id: string,
             args: { patch: Record<string, unknown>; where: Record<string, unknown> },
-        ) => Promise<{ applied: boolean; doc: Record<string, unknown> | null }>;
+        ) => Promise<{ applied: boolean; attempts: number; doc: Record<string, unknown> | null }>;
         patchWhere: (
             tableName: string,
             args: { patch: Record<string, unknown>; where: Record<string, unknown> },
@@ -238,7 +238,7 @@ const createFakeDatabase = (rows: (Record<string, unknown> & { _id: string; tabl
 
                 const row = rowsOfTable(tableName).find((candidate) => candidate["_id"] === id);
 
-                return { applied: true, doc: row ? { ...row, ...args.patch } : null };
+                return { applied: true, attempts: 2, doc: row ? { ...row, ...args.patch } : null };
             },
             async patchWhere(tableName, args, options) {
                 calls.push({ args: { ...args, options }, method: "patchWhere", tableOrId: tableName });
@@ -1644,6 +1644,7 @@ describe("mask — value oracle via filter/sort fails closed (regression)", () =
 
         await expect(handler.handler(makeContext(database, "u1"), {})).resolves.toStrictEqual({
             applied: true,
+            attempts: 2,
             doc: expect.not.objectContaining({ ssn: "123-45-6789" }),
         });
     });

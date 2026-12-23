@@ -163,6 +163,18 @@ row, so a search page has no bounded (`endCursor`) form: pass `cursor` and
 | `filterFields` per index                 | 16    |
 | Documents returned per search            | 1024  |
 
+The term limit counts analyzed terms, not words: a CJK run becomes one term per
+character pair, and stopwords and repeats do not count. To keep free text under the
+limit, run it through the analyzer the search uses, passing the index's `language`
+if it declares one, and keep the first terms. Terms joined by spaces analyze back to
+themselves:
+
+```ts
+import { MAX_SEARCH_TERMS, searchTerms } from "lunorash/server";
+
+const term = searchTerms(input, "en").slice(0, MAX_SEARCH_TERMS).join(" ");
+```
+
 All of them throw when exceeded. That includes `.collect()` over a result set
 larger than 1024 and `.take(n)` / `.paginate()` reaching past it; a truncated
 result set is never handed back as if it were the whole one. Narrow the query,

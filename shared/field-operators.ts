@@ -147,7 +147,8 @@ const resolveFieldOperators = (
  * write gate previewing the post-image a policy is checked against, and the client applying a plan to its local
  * copy. The kind of an operator column is taken from the row's current value. Each field is resolved on its own
  * and one that cannot be applied is left as it was, since the store that performs the write is authoritative and
- * raises the error; dotted paths are folded into their columns the same way.
+ * raises the error; dotted paths are folded into their columns the same way. A `null` stays `null`: that the store
+ * removes an optional column on one is a rule of the schema.
  */
 const previewPatch = (patch: Record<string, unknown>, current: Record<string, unknown>): Record<string, unknown> => {
     const kindOf = (field: string): OperatorKind | undefined => {

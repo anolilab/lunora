@@ -64,7 +64,7 @@ import { isLunoraError, LunoraError } from "@lunora/errors";
 // and every package that builds against `@lunora/server` without declaring
 // `@lunora/shard-engine` then resolves it through pnpm's hoist — which packem
 // fails the build over, by design.
-import { findRelated, whereFilter } from "@lunora/shard-engine";
+import { findRelated, removeUnsetColumns, whereFilter } from "@lunora/shard-engine";
 import { isPlainObject } from "@lunora/wire";
 
 // `isPlainObject` comes from the wire codec rather than being re-declared here;
@@ -389,8 +389,8 @@ interface DatabaseWriterLike {
     patchIf?: (
         tableName: string,
         id: string,
-        args: { patch: Record<string, unknown>; verify?: PatchVerifier; where: WhereInput },
-    ) => Promise<{ applied: boolean; doc: Record<string, unknown> | null }>;
+        args: { maxAttempts?: number; patch: Record<string, unknown>; verify?: PatchVerifier; where: WhereInput },
+    ) => Promise<{ applied: boolean; attempts: number; doc: Record<string, unknown> | null }>;
     /** An entry's `options.verify` is taken by the store on the row it reads, as `patch`'s is. */
     patchMany: (
         table: string,
@@ -458,6 +458,12 @@ interface DatabaseWriterLike {
      * counting it.
      */
     softDeleteFields?: ReadonlyMap<string, string>;
+
+    /**
+     * The columns of each table that a patch of `null` removes. Published by the writer (see `@lunora/shard-engine`'s
+     * `DatabaseWriterLike`), so the update gate judges the row the store writes.
+     */
+    unsetOnNullFields?: ReadonlyMap<string, ReadonlySet<string>>;
 
     /**
      * Whole-shard erase. The RLS wrapper deliberately **fails this closed** rather
@@ -1394,6 +1400,15 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
         return new Map(located);
     };
 
+    /** The row `patch` leaves, as the store writes it: a `null` that removes its column leaves no key behind. */
+    const previewPatchedRow = (table: string, patch: Record<string, unknown>, current: Record<string, unknown>): Record<string, unknown> => {
+        const next = { ...current, ...previewPatch(patch, current) };
+
+        removeUnsetColumns(raw.unsetOnNullFields?.get(table), patch, next);
+
+        return next;
+    };
+
     /**
      * Refuse a repeated id's patch the policy would deny, before the batch writes anything. Each repeat is checked on
      * the row the earlier patches of its id would leave, so a later patch sees what it would really see, and an
@@ -1418,7 +1433,7 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
                 continue;
             }
 
-            const next = { ...current, ...previewPatch(entry.patch, current) };
+            const next = previewPatchedRow(table, entry.patch, current);
 
             if (!allowsWrite(table, "update", current, next)) {
                 // Same table-agnostic message as `decideById`.
@@ -1632,15 +1647,7 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
         patch: Record<string, unknown>,
         prefetched?: LocatedRow,
     ): Promise<{ options: PatchWriteOptions; writer: RlsDatabase }> => {
-        const { owner, writer } = await decideById(
-            table,
-            id,
-            "update",
-            (preRow) => {
-                return { ...preRow, ...previewPatch(patch, preRow) };
-            },
-            prefetched,
-        );
+        const { owner, writer } = await decideById(table, id, "update", (preRow) => previewPatchedRow(table, patch, preRow), prefetched);
 
         return { options: { verify: owner === undefined ? undefined : (previous, next) => allowsWrite(owner, "update", previous, next) }, writer };
     };
@@ -2085,7 +2092,7 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
             }
 
             // eslint-disable-next-line unicorn/no-null -- `doc` is `Record | null`; the read policy hides this row from the caller
-            return { applied: result.applied, doc: null };
+            return { ...result, doc: null };
         },
 
         async patchMany(table, patches, options) {

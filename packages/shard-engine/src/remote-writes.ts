@@ -359,7 +359,8 @@ const storedUpdateOf = (delta: MutationDelta, write: RowWriteDetail): StoredUpda
             )
             .map(([field, value]) => [field, structuredClone(value)]),
     );
-    const unset = Object.keys(previous).filter((field) => !SYSTEM_FIELDS.has(field) && !Object.hasOwn(row, field));
+    // A column the write cleared counts even when the mirror did not hold it: a trigger may have set it deployed-side.
+    const unset = [...new Set([...Object.keys(previous), ...written])].filter((field) => !SYSTEM_FIELDS.has(field) && !Object.hasOwn(row, field));
 
     return { id: delta.key, op: "update", set, table: delta.table, ...(unset.length === 0 ? {} : { unset }) };
 };

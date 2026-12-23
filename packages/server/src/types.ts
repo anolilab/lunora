@@ -1450,6 +1450,9 @@ interface InsertManyOptions extends BatchWriteOptions {
 /** What {@link DatabaseWriter.patchIf} resolves: whether the patch applied, and the row as it now stands (`null` when there is no such row). */
 interface PatchIfResult {
     applied: boolean;
+
+    /** Rounds the call ran: 1 unless a concurrent write made it read and decide again. */
+    attempts: number;
     doc: Record<string, unknown> | null;
 }
 
@@ -1566,6 +1569,11 @@ interface DatabaseWriter extends DatabaseReader {
      * companions, CDC and live queries see an applied patch exactly as they see
      * `patch`.
      *
+     * A write that loses the row to a concurrent one reads and decides again, up
+     * to `args.maxAttempts` rounds (a whole number of at least 1, default 16),
+     * then throws `ConflictError` with `attempts` on it. A round costs one read,
+     * and one write when the row matches, so lower it where queries are budgeted.
+     *
      * Platform mapping (`conditionalWrites` in `PlatformCapabilities`):
      * - shard-local tables: Cloudflare `storage.sql`, Node `better-sqlite3` and
      *   celld's SQLite decide in one synchronous step; native everywhere.
@@ -1575,7 +1583,11 @@ interface DatabaseWriter extends DatabaseReader {
      * - A backend without a conditional write refuses with `INTERNAL` instead of
      *   reading and then writing.
      */
-    patchIf: <T extends string>(tableName: T, id: Id<T>, args: { patch: Record<string, unknown>; where: Record<string, unknown> }) => Promise<PatchIfResult>;
+    patchIf: <T extends string>(
+        tableName: T,
+        id: Id<T>,
+        args: { maxAttempts?: number; patch: Record<string, unknown>; where: Record<string, unknown> },
+    ) => Promise<PatchIfResult>;
 
     /**
      * Patch many rows by id in one call. Each `{ id, patch }` is applied like a

@@ -1092,6 +1092,10 @@ export interface DatabaseWriterLike {
      * `UPDATE … WHERE id = ? AND <version> AND (<where>)`, re-reading and
      * re-deciding when the version moved underneath.
      *
+     * A round is one read and decision. `maxAttempts` bounds them (default 16),
+     * `attempts` reports how many ran, and a call that loses every one throws
+     * `ConflictError` (`occ`) carrying `attempts`.
+     *
      * Optional because a writer that cannot decide atomically must not offer a
      * read-then-write substitute; callers raise an explicit unsupported error
      * when it is absent.
@@ -1099,8 +1103,8 @@ export interface DatabaseWriterLike {
     patchIf?: (
         tableName: string,
         id: string,
-        args: { patch: Record<string, unknown>; verify?: PatchVerifier; where: WhereInput },
-    ) => Promise<{ applied: boolean; doc: Record<string, unknown> | null }>;
+        args: { maxAttempts?: number; patch: Record<string, unknown>; verify?: PatchVerifier; where: WhereInput },
+    ) => Promise<{ applied: boolean; attempts: number; doc: Record<string, unknown> | null }>;
 
     /**
      * `onStored` is called synchronously with the ids of rows durably patched: after each committed batch, or after
@@ -1194,6 +1198,13 @@ export interface DatabaseWriterLike {
      * type applies and callers stop asserting their way past it.
      */
     system?: SystemDatabaseReader;
+
+    /**
+     * The columns of each table that a patch of `null` removes instead of storing: the optional ones that do not
+     * accept `null`. Published so a wrapper that previews the row a patch leaves (the RLS update gate) judges the
+     * row the store writes. Metadata only: it names columns and reaches no row.
+     */
+    unsetOnNullFields?: ReadonlyMap<string, ReadonlySet<string>>;
     wipeShard?: (options?: { chunkSize?: number; exclude?: ReadonlyArray<string>; tables?: ReadonlyArray<string> }) => Promise<{
         deleted: number;
         tables: Record<string, number>;

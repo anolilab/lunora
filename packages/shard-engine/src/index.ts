@@ -314,6 +314,7 @@ export { LiveTopicLog } from "./live-topic-log";
 export type { CapturedMailRow, RecordMailInput } from "./mail-catcher";
 export { clearCapturedMail, ensureMailTable, MAIL_RETENTION, MAIL_TABLE, readCapturedMail, recordCapturedMail } from "./mail-catcher";
 export { NotFoundError } from "./not-found-error";
+export { runPatchIf } from "./patch-if";
 export { assertInsertAllowed, assertPatchAllowed, operatorFields, patchDependsOnRow, readPatchField, resolvePatch } from "./patch-operators";
 export type { PitrBookmarkResult, PitrRestoreArgs, PitrRestoreResult, PitrStorage } from "./pitr";
 export { armRestore, readBookmark } from "./pitr";
@@ -584,7 +585,12 @@ export type {
     SubscriptionIdentity,
     SubscriptionQuery,
 } from "./types";
+export { nullMeansAbsent, removeUnsetColumns, unsetOnNullColumns } from "./unset-columns";
 export type { VectorBackfillProgress } from "./vector-backfill";
 export { backfillVectorIndexes, VECTOR_BACKFILL_MAX_PAGES } from "./vector-backfill";
 export type { FieldOperators, WhereInput } from "./where-types";
 export { RELATION_EXISTS_KEY } from "./where-types";
+// The analyzer the `.searchIndex()` term limit counts with, for app code to stay under it (`@lunora/server` re-exports it).
+export type { SearchLanguage } from "@lunora/search-core";
+// eslint-disable-next-line import/no-extraneous-dependencies -- @lunora/search-core is a devDependency on purpose: packem inlines it into this bundle, so it is not a published runtime dep
+export { MAX_SEARCH_TERMS, searchTerms } from "@lunora/search-core";

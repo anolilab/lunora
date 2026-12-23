@@ -349,6 +349,7 @@ interface DatabaseWriter extends DatabaseReader {
     }) => Promise<Id<T>[]>;
     patch: <T extends string>(table: T, id: Id<T>, patch: Record<string, unknown>) => Promise<void>;
     patchIf: <T extends string>(tableName: T, id: Id<T>, args: {
+        maxAttempts?: number;
         patch: Record<string, unknown>;
         where: Record<string, unknown>;
     }) => Promise<PatchIfResult>;
@@ -1637,6 +1638,10 @@ type LunoraTracer = <T>(name: string, function_: (trace: LunoraTracer, span: Spa
 type LunoraWideEvent = SpanHandle;
 ```
 
+### `MAX_SEARCH_TERMS` (const)
+
+Re-exported from `@lunora/shard-engine` — signature tracked at its source.
+
 ### `ManyRelation` (interface)
 
 ```ts
@@ -1964,6 +1969,7 @@ interface PaginationResult<T = Record<string, unknown>> {
 ```ts
 interface PatchIfResult {
     applied: boolean;
+    attempts: number;
     doc: Record<string, unknown> | null;
 }
 ```
@@ -4461,6 +4467,10 @@ const redactSecrets: (message: string) => string;
 const rls: <Context extends RlsContextIn = RlsContextIn>(policies: ReadonlyArray<Policy<Context>>, options?: RlsOptions) => PolicyMiddleware<Omit<Context, "db">>;
 ```
 
+### `searchTerms` (const)
+
+Re-exported from `@lunora/shard-engine` — signature tracked at its source.
+
 ### `serveStorageObject` (const)
 
 ```ts
@@ -4654,8 +4664,8 @@ type OrderBy<TDocument> = Partial<Record<keyof TDocument | ScalarPaths<TDocument
 ### `PatchValues` (type)
 
 ```ts
-type PatchValues<Row> = PathPatch<Row> & {
-    [K in keyof Row]?: Row[K] | OperatorFor<NonNullable<Row[K]>>;
+type PatchValues<Row, Stored> = PathPatch<Row> & {
+    [K in keyof Row]?: Row[K] | OperatorFor<NonNullable<Row[K]>> | UnsetFor<Stored, K>;
 };
 ```
 
@@ -4921,11 +4931,11 @@ interface TableWriterFacade<DM, IM extends Record<keyof DM, object>, REL extends
             skipDuplicates?: boolean;
         }): Promise<Id<string & T>[]>;
     };
-    patch: (id: Id<string & T>, values: PatchValues<IM[T]> & RelationWrites<DM, REL, T>) => Promise<void>;
+    patch: (id: Id<string & T>, values: PatchValues<IM[T], DM[T]> & RelationWrites<DM, REL, T>) => Promise<void>;
     patchMany: {
         (patches: ReadonlyArray<{
             id: Id<string & T>;
-            values: PatchValues<IM[T]>;
+            values: PatchValues<IM[T], DM[T]>;
         }>, options?: {
             limit?: number;
         }): Promise<{
@@ -4933,7 +4943,7 @@ interface TableWriterFacade<DM, IM extends Record<keyof DM, object>, REL extends
         }>;
         (args: {
             limit?: number;
-            values: PatchValues<IM[T]>;
+            values: PatchValues<IM[T], DM[T]>;
             where: Partial<DM[T]>;
         }): Promise<{
             patched: number;
@@ -4944,7 +4954,7 @@ interface TableWriterFacade<DM, IM extends Record<keyof DM, object>, REL extends
     upsert: (args: {
         create: InsertValues<DM, IM, REL, T>;
         target: UpsertTargetOf<DM, T>;
-        update?: PatchValues<IM[T]> & RelationWrites<DM, REL, T>;
+        update?: PatchValues<IM[T], DM[T]> & RelationWrites<DM, REL, T>;
     }) => Promise<{
         created: boolean;
         id: Id<string & T>;
@@ -4952,7 +4962,7 @@ interface TableWriterFacade<DM, IM extends Record<keyof DM, object>, REL extends
     upsertMany: (args: {
         rows: ReadonlyArray<{
             create: InsertValues<DM, IM, REL, T>;
-            update?: PatchValues<IM[T]> & RelationWrites<DM, REL, T>;
+            update?: PatchValues<IM[T], DM[T]> & RelationWrites<DM, REL, T>;
         }>;
         target: UpsertTargetOf<DM, T>;
     }) => Promise<{
@@ -7164,11 +7174,13 @@ interface DatabaseWriterLike {
     }>;
     patch: (table: string, id: string, patch: Record<string, unknown>, options?: PatchWriteOptions) => Promise<void>;
     patchIf?: (tableName: string, id: string, args: {
+        maxAttempts?: number;
         patch: Record<string, unknown>;
         verify?: PatchVerifier;
         where: WhereInput;
     }) => Promise<{
         applied: boolean;
+        attempts: number;
         doc: Record<string, unknown> | null;
     }>;
     patchMany: (table: string, patches: ReadonlyArray<{
@@ -7204,6 +7216,7 @@ interface DatabaseWriterLike {
     replace: (table: string, id: string, document: Record<string, unknown>, options?: PatchWriteOptions) => Promise<void>;
     restore?: (table: string, id: string, options?: PatchWriteOptions) => Promise<void>;
     softDeleteFields?: ReadonlyMap<string, string>;
+    unsetOnNullFields?: ReadonlyMap<string, ReadonlySet<string>>;
     wipeShard?: (options?: {
         chunkSize?: number;
         exclude?: ReadonlyArray<string>;
@@ -7583,10 +7596,12 @@ interface MaskDatabase {
     }>;
     patch: (table: string, id: string, patch: Record<string, unknown>) => Promise<void>;
     patchIf?: (tableName: string, id: string, args: {
+        maxAttempts?: number;
         patch: Record<string, unknown>;
         where: Record<string, unknown>;
     }) => Promise<{
         applied: boolean;
+        attempts: number;
         doc: Record<string, unknown> | null;
     }>;
     patchMany: (table: string, patches: ReadonlyArray<{
@@ -8419,6 +8434,12 @@ interface Tracer {
     startActiveSpan<F extends (span: Span) => unknown>(name: string, options: SpanOptions, fn: F): ReturnType<F>;
     startActiveSpan<F extends (span: Span) => unknown>(name: string, options: SpanOptions, context: Context, fn: F): ReturnType<F>;
 }
+```
+
+### `UnsetFor` (type)
+
+```ts
+type UnsetFor<Stored, K> = K extends keyof Stored ? (undefined extends Stored[K] ? null : never) : never;
 ```
 
 ### `UpsertArgs` (interface)

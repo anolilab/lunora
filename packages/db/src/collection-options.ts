@@ -880,6 +880,9 @@ export const lunoraCollectionOptions = <TRow extends Row>(options: LunoraCollect
         // byte-identical to the lazy default (sync on first subscriber).
         ...(options.load === "eager" ? { startSync: true } : {}),
         sync: {
+            // Every synced row is whole. TanStack's default merges an update into the row it holds, which would
+            // keep the old value of a field the server removed.
+            rowUpdateMode: "full",
             sync: (writer) => {
                 emit = makeDiffEmit<TRow>(syncedJson, writer);
 
