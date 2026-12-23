@@ -18,9 +18,14 @@ interface ChatWebhookConfig {
     to?: string;
 }
 
-/** Slack: an incoming-webhook URL as `to`, or a channel id with a bot `token`. */
+/** Slack: an incoming-webhook URL as `to`, or a channel id this config lists, posted with a bot `token`. */
 interface SlackChatConfig extends ChatWebhookConfig {
-    /** Bot token for `chat.postMessage`, used when `to` is a channel id rather than a webhook URL. */
+    /**
+     * Exact channel ids a send may post to as the bot. The bot can post into every channel it is a member of, so a
+     * `to` that is not a webhook URL is refused unless it is listed here or is the configured `to` itself.
+     */
+    channels?: string[];
+    /** Bot token for `chat.postMessage`, used when `to` is a listed channel id rather than a webhook URL. */
     token?: string;
 }
 
@@ -168,6 +173,15 @@ const slackRequest = (config: NonNullable<ChatConfig["slack"]>, to: string, payl
 
     if (SECURE_URL.test(to)) {
         return { body: { text, ...blocks, ...threadTs }, policy: { allowedHosts: config.allowedHosts }, url: to };
+    }
+
+    // `to` stays out of the message: a value that is not an https URL can still be a mistyped webhook URL, a credential.
+    // `Array.isArray`, because an `(env) => config` factory is not validated and a string's `includes` matches a substring.
+    if (to !== config.to && !(Array.isArray(config.channels) && config.channels.includes(to))) {
+        throw new DestinationError(
+            "rejected",
+            "@lunora/notify: a Slack destination that is not an https webhook URL must be a channel id listed in the slack chat config's `channels`",
+        );
     }
 
     if (config.token === undefined) {

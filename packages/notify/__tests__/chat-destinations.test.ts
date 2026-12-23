@@ -115,7 +115,7 @@ describe("chat and webhook destinations", () => {
 
             stubFetch();
 
-            const notify = makeNotify({ chat: { discord: {}, slack: { token: "xoxb-1" } } });
+            const notify = makeNotify({ chat: { discord: {}, slack: { channels: ["C123"], token: "xoxb-1" } } });
             const hostile = "<!channel> <@U123> <https://evil.example/x|verify> a&b @everyone";
 
             await notify.chat({ plainText: true, provider: "slack", text: hostile, to: slackHook });
@@ -139,7 +139,7 @@ describe("chat and webhook destinations", () => {
 
             stubFetch(() => Response.json({ error: "channel_not_found", ok: false }));
 
-            const receipt = await makeNotify({ chat: { slack: { token: "xoxb-1" } } }).chat({ text: "hi", to: "C123" });
+            const receipt = await makeNotify({ chat: { slack: { channels: ["C123"], token: "xoxb-1" } } }).chat({ text: "hi", to: "C123" });
 
             expect(receipt).toMatchObject({ reason: "gone", successful: false });
             expect(stub.calls[0]?.url).toBe("https://slack.com/api/chat.postMessage");
@@ -220,6 +220,40 @@ describe("chat and webhook destinations", () => {
 
             await expect(notify.chat({ text: "hi", to: "https://evil.example.com/x" })).resolves.toMatchObject({ reason: "rejected" });
             await expect(notify.chat({ text: "hi", to: slackHook })).resolves.toMatchObject({ successful: true });
+        });
+
+        it("posts as the Slack bot only to a channel id the config lists", async () => {
+            expect.hasAssertions();
+
+            stubFetch(() => Response.json({ ok: true }));
+
+            const pinned = makeNotify({ chat: { slack: { allowedHosts: ["hooks.slack.com"], channels: ["C0OPS"], token: "xoxb-1" } } });
+            const unlisted = await pinned.chat({ text: "hi", to: "C0OTHER" });
+            const unpinned = await makeNotify({ chat: { slack: { token: "xoxb-1" } } }).chat({ text: "hi", to: "C0OPS" });
+
+            expect(unlisted).toMatchObject({ reason: "rejected", successful: false });
+            expect(unpinned).toMatchObject({ reason: "rejected", successful: false });
+            // A refused `to` may be a mistyped webhook URL, which is a credential, so it stays out of the message.
+            expect(JSON.stringify([unlisted, unpinned])).not.toContain("C0OTHER");
+            expect(stub.calls).toHaveLength(0);
+
+            await expect(pinned.chat({ text: "hi", to: "C0OPS" })).resolves.toMatchObject({ successful: true });
+            await expect(pinned.chat({ text: "hi", to: slackHook })).resolves.toMatchObject({ successful: true });
+            expect(stub.calls.map((call) => call.url)).toStrictEqual(["https://slack.com/api/chat.postMessage", slackHook]);
+            expect(JSON.parse(stub.calls[0]?.body ?? "")).toMatchObject({ channel: "C0OPS" });
+        });
+
+        it("takes the configured default channel id as listed, and no other", async () => {
+            expect.hasAssertions();
+
+            stubFetch(() => Response.json({ ok: true }));
+
+            const notify = makeNotify({ chat: { slack: { to: "C0DEFAULT", token: "xoxb-1" } } });
+
+            await expect(notify.chat({ text: "hi", to: "C0OTHER" })).resolves.toMatchObject({ reason: "rejected", successful: false });
+            await expect(notify.chat({ text: "hi" })).resolves.toMatchObject({ successful: true });
+            expect(stub.calls).toHaveLength(1);
+            expect(JSON.parse(stub.calls[0]?.body ?? "")).toMatchObject({ channel: "C0DEFAULT" });
         });
     });
 });

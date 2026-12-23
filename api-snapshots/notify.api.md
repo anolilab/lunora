@@ -478,6 +478,7 @@ interface RoutingPushOptions {
 
 ```ts
 interface SlackChatConfig extends ChatWebhookConfig {
+    channels?: string[];
     token?: string;
 }
 ```

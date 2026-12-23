@@ -1,5 +1,7 @@
 import type { NotifyConfig, NotifyDefinition } from "./types";
 
+const isStringArray = (value: unknown): value is string[] => Array.isArray(value) && value.every((entry) => typeof entry === "string");
+
 const assertDestinationConfig = (key: "chat" | "webhook", value: unknown): void => {
     if (value === undefined || typeof value === "function") {
         return;
@@ -15,9 +17,15 @@ const assertDestinationConfig = (key: "chat" | "webhook", value: unknown): void 
     for (const [name, config] of configs) {
         const { allowedHosts } = (config ?? {}) as { allowedHosts?: unknown };
 
-        if (allowedHosts !== undefined && (!Array.isArray(allowedHosts) || allowedHosts.some((host) => typeof host !== "string"))) {
+        if (allowedHosts !== undefined && !isStringArray(allowedHosts)) {
             throw new TypeError(`defineNotify: \`${key === "chat" ? `chat.${name}` : key}.allowedHosts\` must be an array of hostnames when provided`);
         }
+    }
+
+    const channels = key === "chat" ? (value as { slack?: { channels?: unknown } }).slack?.channels : undefined;
+
+    if (channels !== undefined && !isStringArray(channels)) {
+        throw new TypeError("defineNotify: `chat.slack.channels` must be an array of channel ids when provided");
     }
 };
 
@@ -61,10 +69,7 @@ const defineNotify = (config: NotifyConfig): NotifyDefinition => {
         throw new TypeError("defineNotify: `store` must be a function `(env) => SubscriptionStore` when provided");
     }
 
-    if (
-        config.allowedPushOrigins !== undefined &&
-        (!Array.isArray(config.allowedPushOrigins) || config.allowedPushOrigins.some((origin) => typeof origin !== "string"))
-    ) {
+    if (config.allowedPushOrigins !== undefined && !isStringArray(config.allowedPushOrigins)) {
         throw new TypeError('defineNotify: `allowedPushOrigins` must be an array of origin strings (e.g. ["https://fcm.googleapis.com"]) when provided');
     }
 

@@ -11,7 +11,11 @@ interface AlertChatChannel {
     kind: "chat";
     /** Which configured chat service; needed only when `lunora/notify.ts` wires more than one. */
     provider?: AlertChatProvider;
-    /** Destination (a webhook URL or a chat id); falls back to the one in `lunora/notify.ts`. */
+
+    /**
+     * Destination (a webhook URL, a Telegram chat id, or a Slack channel id listed in `slack.channels`); falls
+     * back to the one in `lunora/notify.ts`.
+     */
     to?: string;
 }
 

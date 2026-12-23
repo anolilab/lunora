@@ -448,8 +448,8 @@ export type PushContent = Omit<PushPayload, "to"> & {
 export interface LunoraNotify {
     /**
      * Post to a chat service (Slack, Teams, Discord, Telegram, Google Chat). `to` is the destination: a webhook
-     * URL, or a chat id for Telegram and Slack's bot API. It may be a tenant's own, so the destination guard
-     * applies to it (see {@link ChatConfig}).
+     * URL, a Telegram chat id, or a Slack channel id listed in `slack.channels`. A webhook URL may be a tenant's
+     * own, so the destination guard applies to it (see {@link ChatConfig}).
      */
     chat: (payload: LunoraChatPayload) => Promise<DeliveryReceipt>;
     /** Deliver an in-app inbox notification. */
@@ -518,7 +518,8 @@ export interface NotifyConfig {
     /**
      * The chat services `ctx.notify.chat` can post to (Slack, Teams, Discord, Telegram, Google Chat), as an
      * object or an `(env) => config` function. Several can be wired at once; a send names one with `provider`.
-     * Each may carry a default destination, and a send's own `to` (a tenant's webhook URL or chat id) wins.
+     * Each may carry a default destination, and a send's own `to` (a tenant's webhook URL, a Telegram chat id, or
+     * a Slack channel id listed in `slack.channels`) wins.
      * Every request goes through the destination guard: https only, no IP literals, the host resolved over
      * DoH and refused if any address is private, redirects not followed, a timeout and a body cap.
      */

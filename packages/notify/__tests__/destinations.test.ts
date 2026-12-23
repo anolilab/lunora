@@ -122,7 +122,7 @@ describe("chat and webhook destinations", () => {
 
             stubFetch();
 
-            await makeNotify({ webhook: { headers: { Authorization: "Bearer config" } } }).webhook({
+            await makeNotify({ webhook: { headers: { Authorization: "Bearer config" }, url: "https://case.example.com/default" } }).webhook({
                 body: "a=1",
                 headers: { "Content-Type": "application/x-www-form-urlencoded", authorization: "Bearer send" },
                 url: "https://case.example.com/x",
@@ -132,7 +132,7 @@ describe("chat and webhook destinations", () => {
             expect(Object.keys(stub.calls[0]?.headers ?? {}).filter((name) => name.toLowerCase() === "content-type")).toHaveLength(1);
         });
 
-        it("keeps the configured default headers off a send that opts out of them, whatever its destination", async () => {
+        it("keeps the configured default headers off a send that opts out of them, even on the default origin", async () => {
             expect.hasAssertions();
 
             stubFetch();
@@ -141,15 +141,47 @@ describe("chat and webhook destinations", () => {
                 webhook: { headers: { authorization: "configured-default", "x-api-key": "configured-key" }, url: "https://default.example.com/hook" },
             });
 
-            await notify.webhook({ body: {}, headers: { "idempotency-key": "one" }, omitDefaultHeaders: true, url: "https://other.example.com/hook" });
-            await notify.webhook({ body: {}, headers: { "idempotency-key": "two" }, url: "https://default.example.com/hook" });
+            await notify.webhook({ body: {}, headers: { "idempotency-key": "one" }, omitDefaultHeaders: true, url: "https://default.example.com/tenant" });
+            await notify.webhook({ body: {}, headers: { "idempotency-key": "two" }, url: "https://default.example.com/tenant" });
 
-            expect(stub.calls[0]?.url).toBe("https://other.example.com/hook");
             expect(stub.calls[0]?.headers).toMatchObject({ "idempotency-key": "one" });
             expect(stub.calls[0]?.headers).not.toHaveProperty("authorization");
             expect(stub.calls[0]?.headers).not.toHaveProperty("x-api-key");
-            // Without the opt-out the defaults still ride along, so this guards the test against passing for the wrong reason.
+            // Without the opt-out the same destination gets the defaults, so the opt-out is what kept them off the first.
             expect(stub.calls[1]?.headers).toMatchObject({ authorization: "configured-default", "x-api-key": "configured-key" });
+        });
+
+        it("sends the configured default headers only to the configured url's origin", async () => {
+            expect.hasAssertions();
+
+            stubFetch();
+
+            const notify = makeNotify({ webhook: { headers: { authorization: "configured-default" }, url: "https://ops.example.com/hook" } });
+
+            await notify.webhook({ body: {}, secret: "whsec_tenant", url: "https://tenant.example.net/hook" });
+            await notify.webhook({ body: {}, url: "https://ops.example.com.tenant.example.net/hook" });
+            await notify.webhook({ body: {}, url: "https://ops.example.com:8443/hook" });
+
+            await notify.webhook({ body: {}, url: "https://OPS.example.com:443/other" });
+            await notify.webhook({ body: {} });
+
+            expect(stub.calls.slice(0, 3).map((call) => call.headers.authorization)).toStrictEqual([undefined, undefined, undefined]);
+            // The default origin, however it is spelled, and the default url itself still get them.
+            expect(stub.calls.slice(3).map((call) => [call.url, call.headers.authorization])).toStrictEqual([
+                ["https://ops.example.com/other", "configured-default"],
+                ["https://ops.example.com/hook", "configured-default"],
+            ]);
+        });
+
+        it("sends no default headers when no default url is configured", async () => {
+            expect.hasAssertions();
+
+            stubFetch();
+
+            await makeNotify({ webhook: { headers: { authorization: "configured-default" } } }).webhook({ body: {}, url: "https://any.example.com/hook" });
+
+            expect(stub.calls[0]?.url).toBe("https://any.example.com/hook");
+            expect(stub.calls[0]?.headers).not.toHaveProperty("authorization");
         });
 
         it("signs an empty body when the method sends none, so the receiver can verify it", async () => {

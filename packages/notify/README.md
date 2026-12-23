@@ -195,7 +195,8 @@ await ctx.notify.send({
 export default defineNotify({
     webPush: (env) => webPushFromEnv(env),
     chat: (env) => ({
-        slack: { token: env.SLACK_BOT_TOKEN as string }, // `to` may be a channel id when a token is set
+        // `to` may be a channel id only when it is listed in `channels` (or is the configured `to`)
+        slack: { token: env.SLACK_BOT_TOKEN as string, channels: [env.SLACK_OPS_CHANNEL as string] },
         msteams: {}, // `to` is always a webhook URL
         telegram: { botToken: env.TELEGRAM_BOT_TOKEN as string, to: env.TELEGRAM_DEFAULT_CHAT as string },
     }),
@@ -209,6 +210,10 @@ await ctx.notify.webhook({ url: tenant.hookUrl, body: { event: "build.finished" 
 ```
 
 A webhook `body` that is a string is sent as it is with `content-type: text/plain`; anything else is sent as JSON.
+
+**Slack channel ids.** A Slack `to` that is not an `https://` webhook URL is a channel id, posted with the bot `token` to `chat.postMessage`. The bot can post into every channel it is a member of, so a channel id is sent only when it is listed in `slack.channels` or is the configured `to`; any other is refused as `rejected`. A tenant's `to` therefore reaches Slack only as a webhook URL, under `allowedHosts`.
+
+**Default headers.** `webhook.headers` belong to the default `url`. They are sent only to a destination on that URL's origin (scheme, host and port), so a send to a tenant's `url` on another host never carries them, and they are never sent when no `url` is configured. A send's own `headers` win. Pass `omitDefaultHeaders: true` to leave them off a send that shares the default origin but not its owner, such as another account's path on the same hosted service.
 
 Chat services: `slack`, `msteams`, `discord`, `telegram`, `googlechat`. A webhook URL is a credential, so it is never put in a log line, an error message or a circuit key.
 

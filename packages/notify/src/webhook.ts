@@ -11,7 +11,12 @@ interface WebhookConfig {
      * over DoH and refuses private, loopback, link-local and metadata addresses.
      */
     allowedHosts?: string[];
-    /** Headers sent with every request. A send's own `headers` win. */
+
+    /**
+     * Credentials and other headers for the default `url`. They go only to a destination on that URL's origin
+     * (scheme, host and port), so a send that names another host never carries them, and without a `url` they are
+     * never sent. A send's own `headers` win.
+     */
     headers?: Record<string, string>;
     /** Largest response body read from a destination, in bytes (default 65536). */
     maxResponseBytes?: number;
@@ -36,8 +41,9 @@ interface LunoraWebhookPayload extends WebhookPayload {
     breakerKey?: string;
 
     /**
-     * Leaves out the configured default `headers`, so the request carries only this send's own. For a sender that
-     * names its own destination and so cannot be trusted with the credentials the config holds for its default one.
+     * Leaves out the configured default `headers` even on the default `url`'s origin, so the request carries only
+     * this send's own. For a destination that shares that origin but not its owner, such as another account's path on
+     * the same hosted service.
      */
     omitDefaultHeaders?: boolean;
 
@@ -64,6 +70,18 @@ const bodylessMethods = new Set(["GET", "HEAD"]);
 
 const destinationOf = (config: WebhookConfig, payload: LunoraWebhookPayload): string | undefined => payload.url ?? config.url;
 
+/** `url`'s origin, or `undefined` for a string that is not a URL (the guard refuses that one itself). */
+const originOf = (url: string | undefined): string | undefined => (url === undefined ? undefined : URL.parse(url)?.origin);
+
+/** The configured default `headers` when this send may carry them: they hold credentials for the default `url`'s origin only. */
+const defaultHeadersFor = (
+    config: WebhookConfig,
+    defaultOrigin: string | undefined,
+    sent: LunoraWebhookPayload,
+    url: string,
+): Record<string, string> | undefined =>
+    sent.omitDefaultHeaders !== true && defaultOrigin !== undefined && originOf(url) === defaultOrigin ? config.headers : undefined;
+
 /**
  * The circuit-breaker key of one webhook send: the destination's origin and path, hashed (the URL is a
  * credential and a key is printed), or the caller's own `breakerKey`. `undefined` when the send names no
@@ -85,6 +103,7 @@ const webhookBreakerKey = (config: WebhookConfig, payload: LunoraWebhookPayload)
  */
 const webhookProvider = (config: WebhookConfig): Provider<unknown, WebhookPayload> => {
     const signatureHeader = (config.signature?.header ?? `x-${config.signature?.prefix ?? "lunora"}-signature`).toLowerCase();
+    const defaultOrigin = originOf(config.url);
 
     return {
         channel: "webhook",
@@ -116,7 +135,7 @@ const webhookProvider = (config: WebhookConfig): Provider<unknown, WebhookPayloa
                         : undefined;
                 const headers = mergeWebhookHeaders(
                     { "content-type": typeof sent.body === "string" ? "text/plain; charset=utf-8" : "application/json" },
-                    sent.omitDefaultHeaders === true ? undefined : config.headers,
+                    defaultHeadersFor(config, defaultOrigin, sent, url),
                     sent.headers,
                     signature,
                 );

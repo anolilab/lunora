@@ -47,7 +47,12 @@ describe("chat and webhook destinations", () => {
             vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
             stubFetch();
 
-            await makeNotify({ webhook: { headers: { "Content-Type": "application/x-config", "X-Config": "c", "X-Lunora-Signature": "forged" } } }).webhook({
+            await makeNotify({
+                webhook: {
+                    headers: { "Content-Type": "application/x-config", "X-Config": "c", "X-Lunora-Signature": "forged" },
+                    url: "https://sign.example.com/default",
+                },
+            }).webhook({
                 body: { a: 1 },
                 headers: { "X-Send": "s", "x-config": "overridden" },
                 secret,

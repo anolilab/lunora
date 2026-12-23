@@ -173,7 +173,7 @@ can name its own destination, so each tenant can use its own Slack channel or en
 ```ts
 export default defineNotify({
     webPush: (env) => webPushFromEnv(env),
-    chat: (env) => ({ slack: { token: env.SLACK_BOT_TOKEN as string }, msteams: {} }),
+    chat: (env) => ({ slack: { token: env.SLACK_BOT_TOKEN as string, channels: [env.SLACK_OPS_CHANNEL as string] }, msteams: {} }),
     webhook: { timeoutMs: 3000 },
 });
 
@@ -185,6 +185,10 @@ The services are `slack`, `msteams`, `discord`, `telegram` and `googlechat`. `pr
 than one is wired, and a service's configured `to` is only the default. Telegram's `parseMode` applies to every
 send, and Telegram refuses text it cannot parse as that markup (an unescaped `.` under `MarkdownV2`, a `<` under
 `HTML`); a send that carries machine-written text, such as an alert, sets `plainText: true` to go without it.
+
+A Slack `to` that is not an `https://` webhook URL is a channel id, posted as the bot with `token`. The bot can post
+into every channel it is a member of, so a channel id is sent only when it is listed in `slack.channels` or is the
+configured `to`; any other is refused as `rejected`. A tenant's `to` reaches Slack only as a webhook URL.
 
 A chat or webhook send also takes a `signal` (an `AbortSignal`). Aborting it cancels the request, so a caller that
 gave up waiting cannot have the message arrive later and then send it again on its own retry. A cancelled send
@@ -209,10 +213,12 @@ fails as `rejected`: the notify retry does not repeat it and the circuit breaker
   `verifyWebhookSignature(secret, rawBody, header)`, which also refuses a timestamp more than 300 seconds
   old and accepts several `v1` values while a secret is rotated. Header names are compared in lowercase and
   the signature is written last, so a `headers` entry with the same name cannot replace it.
-- **Default headers.** The `headers` set in `lunora/notify.ts` belong to the default destination. Pass
-  `omitDefaultHeaders: true` in a send that names its own `url` and the request carries only that send's
-  `headers`, so the credentials configured for the default destination never reach another host. Alert
-  channels that name their own `url` are sent this way.
+- **Default headers.** The `headers` set in `lunora/notify.ts` belong to the default `url`. They go only
+  to a destination on that URL's origin (scheme, host and port), so a send that names a `url` on another
+  host never carries them, and without a `url` they are never sent. A send's own `headers` win. Pass
+  `omitDefaultHeaders: true` to leave them off a send that shares the default origin but not its owner,
+  such as another account's path on the same hosted service. Alert channels that name their own `url` are
+  sent this way.
 
 A destination URL is a credential: it is kept out of errors, logs and circuit keys.
 

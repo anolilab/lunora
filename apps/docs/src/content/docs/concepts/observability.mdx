@@ -1009,7 +1009,8 @@ Apps that depend on the `lunorash` umbrella import `defineAlerts` from `lunorash
 sends through the `ctx.notify` setup in [`lunora/notify.ts`](/docs/concepts/notifications), so the chat
 service, the destination guard and the webhook defaults are the ones you already configured. `defineNotify`
 still requires a push channel (`webPush` or `fcm`) today, so an app that only wants chat alerts configures one
-there too. A rule with no `channels` list uses every channel. `defineAlerts` rejects a duplicate rule name, a
+there too. A chat channel's `to` follows the rules of any chat send, so a Slack channel id must be listed in
+`slack.channels`. A rule with no `channels` list uses every channel. `defineAlerts` rejects a duplicate rule name, a
 window under one minute, or a channel a rule names but the file does not declare, when the app loads. At codegen
 time the `alert_rule_unknown_reference` advisor lint reports a rule scoped to a function path that does not
 exist, a channel a rule lists that `defineAlerts` does not declare, and declared channels with no

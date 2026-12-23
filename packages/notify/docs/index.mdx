@@ -51,7 +51,8 @@ reference them without restating string literals.
 - `chat`, `webhook`: a config object or an `(env) => config` function for `ctx.notify.chat`
   and `ctx.notify.webhook`. `chat` wires any of `slack`, `msteams`, `discord`, `telegram` and
   `googlechat`, each with an optional default `to`; a send passes its own `to` (a tenant's
-  webhook URL or chat id) and, with several services wired, a `provider`. Both sends go through
+  webhook URL, a Telegram chat id, or a Slack channel id listed in `slack.channels`) and, with
+  several services wired, a `provider`. Both sends go through
   a destination guard: `https` only, no IP literals, the host resolved over DNS-over-HTTPS and
   refused if any address is private, loopback, link-local or a metadata address, no redirects,
   a timeout (`timeoutMs`, default 5000) and a response cap (`maxResponseBytes`, default 64 KiB).
@@ -64,7 +65,8 @@ reference them without restating string literals.
   `rejected`: it is not retried and the circuit does not count it. A webhook sent with a
   `secret` is signed `x-lunora-signature: t=<ts>,v1=<HMAC-SHA256(secret, "<ts>.<body>")>`;
   `signature: { prefix | header }` renames the header, and `verifyWebhookSignature` checks it
-  on the receiving end. `@lunora/runtime`'s `webhookExportSink` signs differently (`v2`, over the
+  on the receiving end. `webhook.headers` go only to a destination on the configured `url`'s
+  origin, never without a `url`; `omitDefaultHeaders: true` leaves them off one send. `@lunora/runtime`'s `webhookExportSink` signs differently (`v2`, over the
   body and the delivery identity headers) and is verified with its own `verifyWebhookDelivery`;
   the two verifiers refuse each other's signatures.
 - `inApp`: an `(env) => provider` factory for `ctx.notify.inApp`, using `createInAppProvider`

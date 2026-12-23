@@ -869,6 +869,19 @@ pnpm add @lunora/agent@alpha @lunora/ai@alpha   # …and every other one you use
 
 A project left on `@lunora/agent@1.0.0-alpha.*` gets no further releases.
 
+### `@lunora/notify`: Slack channel ids are listed, and default webhook headers stay on their origin
+
+A Slack `to` that is not an `https://` webhook URL was posted as the bot to whatever channel it named.
+It is now refused as `rejected` unless it is listed in the new `slack.channels`, or is the configured
+`slack.to`. The `webhook.headers` in `lunora/notify.ts` used to ride along on every send unless it passed
+`omitDefaultHeaders`; they now go only to a destination on the configured `webhook.url`'s origin, and
+nowhere when no `url` is configured.
+
+**Migration:** list the channel ids your app posts to in `chat: { slack: { token, channels: ["C0123"] } }`.
+Put a header that every webhook destination needs in each send's own `headers`, and set `webhook.url`
+for headers that belong to a default endpoint. See
+[Notifications](/docs/concepts/notifications#chat-and-webhook-destinations).
+
 ## Recommended (non-breaking) follow-ups
 
 - **Enforce ephemeral WS admin tokens.** The worker can now reject the raw

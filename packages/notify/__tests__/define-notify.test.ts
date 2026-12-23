@@ -83,6 +83,9 @@ describe("defineNotify", () => {
         expect(() => defineNotify({ chat: { slack: {} }, webhook: { allowedHosts: [1] }, webPush })).toThrow(/`webhook.allowedHosts`/u);
         // @ts-expect-error — allowedHosts must be strings
         expect(() => defineNotify({ chat: { slack: { allowedHosts: "hooks.slack.com" } }, webPush })).toThrow(/`chat.slack.allowedHosts`/u);
+        // @ts-expect-error — channels must be strings
+        expect(() => defineNotify({ chat: { slack: { channels: "C123" } }, webPush })).toThrow(/`chat.slack.channels` must be an array/u);
+        expect(isNotifyDefinition(defineNotify({ chat: { slack: { channels: ["C123"] } }, webPush }))).toBe(true);
     });
 
     it("rejects non-definition values in the brand guard", () => {
