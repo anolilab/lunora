@@ -1,4 +1,4 @@
-import type { EventEmitter } from "@lunora/server";
+import type { EventEmitter, MutationCtx } from "@lunora/server";
 import { defineEvents, defineListener, defineSchema, defineTable, initLunora, v } from "@lunora/server";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -248,6 +248,37 @@ describe("lunoraTest shards", () => {
             await expect(subscription.next()).resolves.toMatchObject({ value: ["pro by nobody"] });
 
             await subscription.return();
+        });
+
+        it.each([
+            ["a mutation that rolls back", async (view: TestHarness) => view.mutation(addPlan, { fail: true, name: "pro" }).catch(() => undefined)],
+            ["an action", async (view: TestHarness) => view.action(async (ctx) => (ctx as unknown as MutationCtx).db.insert("plans", { name: "pro" }))],
+        ])("written by %s reach a subscriber that holds an older snapshot", async (_, write) => {
+            expect.assertions(2);
+
+            const t = start();
+            const subscription = t.subscribe(plans, {});
+
+            await expect(subscription.next()).resolves.toMatchObject({ value: [] });
+
+            // Buffers an empty snapshot, which only a new notification replaces.
+            await t.mutation(place, { note: "unrelated" });
+            await write(t.forShard("org_1"));
+
+            await expect(subscription.next()).resolves.toMatchObject({ value: ["pro by nobody"] });
+
+            await subscription.return();
+        });
+    });
+
+    describe("an empty shard key", () => {
+        it("is refused, since its jobs would run on the default shard", () => {
+            expect.assertions(2);
+
+            const t = start();
+
+            expect(() => t.forShard("")).toThrow("a shard key must not be empty");
+            expect(() => start({ shardKey: "" })).toThrow("a shard key must not be empty");
         });
     });
 

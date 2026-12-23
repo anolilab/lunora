@@ -19,6 +19,8 @@ interface ShardsOptions extends Pick<InProcessRuntimeOptions, "enforceRls" | "he
     events?: Readonly<Record<string, EventDefinition>>;
     /** The registered functions by path, which the event listeners are found in. */
     functions: Readonly<Record<string, unknown>>;
+    /** Hears of each stored `.global()` row, which stays whether or not the entry that wrote it fails. */
+    onGlobalWrite: () => void;
     /** The one scheduler every shard schedules through. */
     scheduler: Scheduler;
 }
@@ -54,15 +56,20 @@ const listenerPaths = (functions: Readonly<Record<string, unknown>>): Map<string
 };
 
 const createShards = (schema: Schema, options: ShardsOptions): HarnessShards => {
-    const { enforceRls, events, functions, headroomScope, scheduler: sharedScheduler } = options;
+    const { enforceRls, events, functions, headroomScope, onGlobalWrite, scheduler: sharedScheduler } = options;
     const eventListeners = Object.fromEntries(listenerPaths(functions));
-    const globalDatabases = createFakeGlobalDatabases(schema as unknown as SchemaLike);
+    const globalDatabases = createFakeGlobalDatabases(schema as unknown as SchemaLike, onGlobalWrite);
     const shards = new Map<string, HarnessShard>();
     let closed = false;
 
     const openShard = (shardKey: string): HarnessShard => {
         if (closed) {
             throw new LunoraError("INTERNAL", `cannot open shard "${shardKey}": this harness is closed`);
+        }
+
+        // The worker sends a job with an empty key to the default shard, so a shard under one would never see its own jobs.
+        if (shardKey === "") {
+            throw new LunoraError("INVALID_INPUT", 'a shard key must not be empty; the default shard is "__root__"');
         }
 
         const { close, sql } = createSqlExec();

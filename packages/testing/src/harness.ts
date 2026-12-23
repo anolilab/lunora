@@ -747,9 +747,22 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
     // and should re-evaluate its query snapshot.
     const mutationListeners = new Set<() => void>();
 
+    // Set while a stored `.global()` row has not been announced: it stays when its mutation rolls back, and an action
+    // commits it with no mutation at all.
+    let globalWritePending = false;
+
     const notifyMutationListeners = (): void => {
+        globalWritePending = false;
+
         for (const listener of mutationListeners) {
             listener();
+        }
+    };
+
+    /** Notify the listeners after an entry that committed no mutation, if it stored a `.global()` row. */
+    const announceGlobalWrites = (): void => {
+        if (globalWritePending) {
+            notifyMutationListeners();
         }
     };
 
@@ -801,11 +814,20 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
         events: options?.events,
         functions: options?.functions ?? {},
         headroomScope: dispatchBudget,
+        onGlobalWrite: () => {
+            globalWritePending = true;
+        },
         scheduler: fakeScheduler,
     });
 
     const createView = (identity: null | TestIdentity, caller: null | ServiceCaller, shardKey: string): HarnessView => {
         const { createWriters, eventSurfaces, runInTransaction, runWithBudget, scheduler } = shards.shardFor(shardKey);
+
+        /** Run one top-level mutation entry, then notify the subscriptions of what it left behind. */
+        const runMutationEntry = <R>(body: () => Promise<R> | R): Promise<R> => runInTransaction(body).then(notifyAfter).finally(announceGlobalWrites);
+        /** Run one top-level action entry. Its own shard writes notify nobody; a `.global()` write does. */
+        const runActionEntry = <R>(body: () => Promise<R>): Promise<R> => runWithBudget(body).finally(announceGlobalWrites);
+
         const resolved = resolveInProcessIdentity(identity);
         const auth: AuthState = {
             getIdentity: () => Promise.resolve(resolved.claims),
@@ -932,10 +954,10 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
             // transactional work in a mutation and call it from the action" recipe
             // promises.
             runMutation: ((reference: never, args: never) =>
-                runInTransaction(() =>
+                runMutationEntry(() =>
                     // eslint-disable-next-line @typescript-eslint/no-use-before-define -- lazy closure: invoked only when a handler calls ctx.runMutation, after construction completes
                     runInternal("mutation", reference, mutationContext, args),
-                ).then(notifyAfter) as Promise<never>) as unknown as MutationCtx["runMutation"],
+                ) as Promise<never>) as unknown as MutationCtx["runMutation"],
 
             runQuery: ((reference: never, args: never) =>
                 // eslint-disable-next-line @typescript-eslint/no-use-before-define -- lazy closure: invoked only when a handler calls ctx.runQuery, after construction completes
@@ -963,12 +985,10 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
         const runScheduledJob: HarnessView["runScheduledJob"] = (kind, reference, args) => {
             if (kind === "mutation") {
                 // Encoded inside the transaction, as production does, so an unencodable return rolls the job back.
-                return runInTransaction(() => runRegisteredFunction("mutation", reference as never, mutationContext, args, true).then(wireRoundTrip)).then(
-                    notifyAfter,
-                );
+                return runMutationEntry(() => runRegisteredFunction("mutation", reference as never, mutationContext, args, true).then(wireRoundTrip));
             }
 
-            return runWithBudget(() => runInternal("action", reference, actionContext, args));
+            return runActionEntry(() => runInternal("action", reference, actionContext, args));
         };
 
         const query = ((referenceOrInline: unknown, args?: unknown): Promise<unknown> => {
@@ -984,15 +1004,15 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
                 ? (): Promise<unknown> => runRegisteredFunction("mutation", referenceOrInline as never, mutationContext, args, false).then(wireRoundTrip)
                 : (): unknown => (referenceOrInline as InlineMutationFunction<unknown>)(mutationContext);
 
-            return runInTransaction(body).then(notifyAfter);
+            return runMutationEntry(body);
         }) as TestHarness["mutation"];
 
         const action = ((referenceOrInline: unknown, args?: unknown): Promise<unknown> => {
             if (registeredFunctionKind(referenceOrInline)) {
-                return runWithBudget(() => runRegisteredFunction("action", referenceOrInline as never, actionContext, args, false).then(wireRoundTrip));
+                return runActionEntry(() => runRegisteredFunction("action", referenceOrInline as never, actionContext, args, false).then(wireRoundTrip));
             }
 
-            return runWithBudget(() => Promise.resolve((referenceOrInline as InlineActionFunction<unknown>)(actionContext)));
+            return runActionEntry(() => Promise.resolve((referenceOrInline as InlineActionFunction<unknown>)(actionContext)));
         }) as TestHarness["action"];
 
         // A subscription re-run is its own top-level dispatch (production re-dispatches
@@ -1005,8 +1025,7 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
         );
 
         // The inline `t.run` body, hoisted so the harness object stays shallow.
-        const runTopLevelInline = (function_: InlineMutationFunction<unknown>): Promise<unknown> =>
-            runInTransaction(() => function_(rawMutationContext)).then(notifyAfter);
+        const runTopLevelInline = (function_: InlineMutationFunction<unknown>): Promise<unknown> => runMutationEntry(() => function_(rawMutationContext));
 
         const harness: TestHarness = {
             action: inRun(action),

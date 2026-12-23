@@ -19,8 +19,9 @@ const settle = <T>(run: () => T): Promise<T> => Promise.resolve().then(run);
 /**
  * One in-memory SQLite database per `.global()` database of `schema`, served by the writer `@lunora/d1` serves D1
  * with. They are separate from the shards' databases because D1 is: a mutation that rolls back keeps its global writes.
+ * `onWrite` hears of each stored row.
  */
-const createFakeGlobalDatabases = (schema: SchemaLike): FakeGlobalDatabases => {
+const createFakeGlobalDatabases = (schema: SchemaLike, onWrite: () => void): FakeGlobalDatabases => {
     const names = new Set(
         Object.values(schema.tables)
             .filter((table) => table.shardMode?.kind === "global")
@@ -78,6 +79,7 @@ const createFakeGlobalDatabases = (schema: SchemaLike): FakeGlobalDatabases => {
                         crossDatabaseReader,
                         database: name,
                         exec,
+                        onWrite,
                         // Every shard and identity shares the tables, so they are created once per harness.
                         provisionScope: exec,
                         // The statement deadline is a timer, and a suite's fake timers would fire it.
