@@ -51,7 +51,7 @@ import {
     SCHEDULER_DISPATCH_PATH,
     verifySchedulerDispatch,
 } from "../../../shared/scheduler-dispatch";
-import { registerSchedulerInstance } from "../../../shared/scheduler-instance";
+import { ensureSchedulerInstance } from "../../../shared/scheduler-instance";
 import type { ServiceCaller } from "../../../shared/service-call-token";
 import { CALL_TOKEN_HEADER, CALLER_HEADER, encodeCallerHeader } from "../../../shared/service-call-token";
 import { CLAIMS_FINGERPRINT_PATH, SOCKET_REAUTH_PATH } from "../../../shared/socket-reauth";
@@ -5406,14 +5406,12 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
 
         const call = async <R>(path: string, init: RequestInit): Promise<R> => {
             // As `@lunora/scheduler`'s client does, so a pause and Studio reach the instance.
-            if (instanceName !== primarySchedulerInstance && !registeredSchedulerInstances.has(instanceName)) {
-                await registerSchedulerInstance(
-                    async (instance, route, body) => callInstance(instance, route, jsonPost(body)),
-                    primarySchedulerInstance,
-                    instanceName,
-                );
-                registeredSchedulerInstances.add(instanceName);
-            }
+            await ensureSchedulerInstance(
+                async (instance, route, body) => callInstance(instance, route, jsonPost(body)),
+                primarySchedulerInstance,
+                instanceName,
+                registeredSchedulerInstances,
+            );
 
             return await callInstance<R>(instanceName, path, init);
         };

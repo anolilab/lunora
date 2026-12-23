@@ -117,7 +117,9 @@ interface ScheduleOutbox {
     /**
      * Run one post-commit hand-off under the store's eye and release custody when it lands, so an
      * operator who drops the entry while the call is still awaiting the scheduler is seen, and the
-     * job is taken back out when it lands. When absent the facade runs the call and `forget`s the id.
+     * job is taken back out when it lands. A failure it will retry is its own to log, and it
+     * resolves: the write is durable and the job is kept. It rejects with one the caller has to see.
+     * When absent the facade runs the call and `forget`s the id, and every failure is the caller's.
      */
     handOff?: (id: string, run: () => Promise<unknown>, token?: string) => Promise<void>;
 
@@ -131,12 +133,6 @@ interface ScheduleOutbox {
      * to reproduce the fire time the caller asked for, not the wait.
      */
     record: (id: string, envelope: ScheduleOutboxEnvelope) => string | undefined;
-
-    /**
-     * Whether a hand-off that failed after the commit will be offered again. `true` means custody
-     * keeps the job and the store has logged the failure.
-     */
-    retryLater?: (id: string, error: unknown, token?: string) => boolean;
 
     /** Ask the host to wake its retry loop — called when a dispatch left entries behind. */
     wake: () => void;

@@ -3109,7 +3109,6 @@ interface ScheduleOutbox {
     forget: (id: string) => void;
     handOff?: (id: string, run: () => Promise<unknown>, token?: string) => Promise<void>;
     record: (id: string, envelope: ScheduleOutboxEnvelope) => string | undefined;
-    retryLater?: (id: string, error: unknown, token?: string) => boolean;
     wake: () => void;
 }
 ```

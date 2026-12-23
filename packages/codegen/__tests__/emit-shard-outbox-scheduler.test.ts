@@ -12,7 +12,7 @@ describe(dispatchMethods, () => {
         expect.assertions(1);
 
         expect(dispatchMethods()).toContain(
-            "return config.scheduler?.((this.env ?? {}) as Record<string, unknown>, this.currentShardKey()) as SchedulerLike | undefined;",
+            "return config.scheduler?.((this.env ?? {}) as Record<string, unknown>, this.schedulerShardKey()) as SchedulerLike | undefined;",
         );
     });
 });
@@ -25,7 +25,7 @@ describe("the scheduler of a write made outside a dispatch", () => {
 
         // Studio edits, imports and the TTL sweep: a tenant's trigger fires here with no mutation ctx to take a scheduler from.
         expect(shard).toContain(
-            "const scheduler = withDeferredSchedules((config.scheduler?.(env, this.currentShardKey()) ?? schedulerStub) as SchedulerLike, undefined, undefined, this.currentShardKey());",
+            "const scheduler = withDeferredSchedules((config.scheduler?.(env, this.schedulerShardKey()) ?? schedulerStub) as SchedulerLike, undefined, undefined, this.currentShardKey());",
         );
         // Every resolution names the shard; one that did not would pick the default instance and shard.
         expect(shard).not.toContain("config.scheduler?.(env)");

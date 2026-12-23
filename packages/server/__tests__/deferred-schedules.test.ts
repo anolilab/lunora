@@ -723,87 +723,76 @@ describe("withDeferredSchedules — schedule-rate budget", () => {
 });
 
 describe("deferred schedules — a hand-off that fails after the commit", () => {
-    /** An outbox that keeps what it was given and answers `retryLater` as told. */
-    const custody = (retries: boolean) => {
+    /** An outbox that records what it was given, and hands off through `handOff` when it has one. */
+    const custody = (handOff?: (id: string, run: () => Promise<unknown>) => Promise<void>) => {
         const recorded: unknown[] = [];
-        const retried: string[] = [];
         let woken = 0;
 
         return {
             outbox: {
                 admit: () => undefined,
                 forget: () => {},
+                ...(handOff === undefined ? {} : { handOff }),
                 record: (_id: string, envelope: { args: unknown }) => {
                     recorded.push(envelope.args);
 
                     return undefined;
-                },
-                retryLater: (id: string) => {
-                    retried.push(id);
-
-                    return retries;
                 },
                 wake: () => {
                     woken += 1;
                 },
             },
             recorded,
-            retried,
             wakes: () => woken,
         };
     };
 
-    /** A scheduler that refuses every job with `code`, or a transport failure without one. */
-    const refusingWith = (code?: string) => {
-        const refuse = (_when: number, _target: string, _args: unknown, _options?: { id?: string }): Promise<string> =>
-            Promise.reject(code === undefined ? new Error("refused: unreachable") : new LunoraError(code, `refused: ${code}`));
+    /** A scheduler that refuses every job as a duplicate. */
+    const refuse = (_when: number, _target: string, _args: unknown, _options?: { id?: string }): Promise<string> =>
+        Promise.reject(new LunoraError("DUPLICATE_SCHEDULE_ID", "taken"));
+    const refusing = { runAfter: refuse, runAt: refuse };
 
-        return { runAfter: refuse, runAt: refuse };
-    };
-
-    const settleOne = async (scheduler: ReturnType<typeof refusingWith>, outbox?: ReturnType<typeof custody>["outbox"]): Promise<void> => {
-        const facade = withDeferredSchedules(scheduler, outbox);
+    const settleOne = async (outbox?: ReturnType<typeof custody>["outbox"]): Promise<void> => {
+        const facade = withDeferredSchedules(refusing, outbox);
         const settle = beginDeferredSchedules({ scheduler: facade });
 
         await facade.runAfter(0, "mail:send", {}, { id: "job-1" });
         await settle(true);
     };
 
-    it.each([undefined, "ORIGIN_NOT_CONFIGURED"])("answers normally when custody will retry (%s)", async (code) => {
-        expect.assertions(3);
-
-        const { outbox, retried, wakes } = custody(true);
-
-        await expect(settleOne(refusingWith(code), outbox)).resolves.toBeUndefined();
-
-        expect(retried).toStrictEqual(["job-1"]);
-        expect(wakes()).toBe(1);
-    });
-
-    it.each(["DUPLICATE_SCHEDULE_ID", "INVALID_INPUT", "INVALID_SCHEDULE_ID"])("raises %s, which no retry changes, marked committed", async (code) => {
+    it("answers normally when the outbox keeps the job, and leaves waking the retry loop to it", async () => {
         expect.assertions(2);
 
-        const { outbox, wakes } = custody(true);
+        const { outbox, wakes } = custody(async (_id, run) => {
+            await run().catch(() => undefined);
+        });
 
-        await expect(settleOne(refusingWith(code), outbox)).rejects.toMatchObject({ code, committed: true });
+        await expect(settleOne(outbox)).resolves.toBeUndefined();
+        expect(wakes()).toBe(0);
+    });
 
+    it("raises what the outbox does not keep, marked committed", async () => {
+        expect.assertions(2);
+
+        const { outbox, wakes } = custody(async (_id, run) => {
+            await run();
+        });
+
+        await expect(settleOne(outbox)).rejects.toMatchObject({ code: "DUPLICATE_SCHEDULE_ID", committed: true });
         expect(wakes()).toBe(1);
     });
 
-    it.each([
-        ["custody will not retry", custody(false).outbox],
-        ["there is no outbox", undefined],
-    ])("raises the failure marked committed when %s", async (_label, outbox) => {
+    it("raises every failure marked committed when nothing keeps the job", async () => {
         expect.assertions(1);
 
-        await expect(settleOne(refusingWith(), outbox)).rejects.toMatchObject({ committed: true, message: "refused: unreachable" });
+        await expect(settleOne()).rejects.toMatchObject({ code: "DUPLICATE_SCHEDULE_ID", committed: true });
     });
 
     it("records `{}` for a call with no args, so the retry loop can replay it", async () => {
         expect.assertions(1);
 
-        const { outbox, recorded } = custody(true);
-        const facade = withDeferredSchedules(refusingWith(), outbox);
+        const { outbox, recorded } = custody();
+        const facade = withDeferredSchedules(refusing, outbox);
         const settle = beginDeferredSchedules({ scheduler: facade });
 
         await (facade.runAfter as (delayMs: number, target: string) => Promise<string>)(0, "mail:send");

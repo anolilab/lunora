@@ -20,6 +20,7 @@ interface GlobalRequest {
     cdc?: boolean;
     onBookmark?: (bookmark: string | undefined) => void;
     onWrite?: (table: string, settledLate?: boolean) => void;
+    shardKey?: string;
 }
 
 const OWNER = "owner-1";
@@ -167,5 +168,17 @@ describe("emitted shard — a schema that names two global databases", () => {
         expect(auditRequests.every((request) => request.bookmark === "first-primary" && request.onBookmark === undefined && request.cdc === false)).toBe(true);
         expect(defaultRequests.length).toBeGreaterThan(0);
         expect(defaultRequests.every((request) => request.bookmark !== "first-primary" && request.onBookmark !== undefined)).toBe(true);
+    });
+
+    it("tells every global writer which shard writes, so a job its triggers schedule belongs to that shard", async () => {
+        expect.assertions(2);
+
+        const { auditRequests, defaultRequests, shard } = setup();
+
+        await call(shard, "notes:add", { body: "hello", boardId: "b1" });
+        await call(shard, "notes:createBoard", { name: "board" });
+
+        expect(new Set(defaultRequests.map((request) => request.shardKey))).toStrictEqual(new Set(["shard-a"]));
+        expect(new Set(auditRequests.map((request) => request.shardKey))).toStrictEqual(new Set(["shard-a"]));
     });
 });

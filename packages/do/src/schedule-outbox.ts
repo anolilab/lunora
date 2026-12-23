@@ -9,6 +9,7 @@
  * `scheduleOutbox`/`pollScheduleOutbox` surface the generated subclass calls, the
  * `scheduleOutboxScheduler` hook, and the admin RPC wrappers.
  */
+import type { LunoraErrorLike } from "@lunora/errors";
 import { isLunoraError, LunoraError } from "@lunora/errors";
 import type { LogBuffer } from "@lunora/observability";
 import type { ScheduleOutbox, ScheduleOutboxEnvelope, ScheduleOutboxRow, SchedulerLike, SqlExec } from "@lunora/shard-engine";
@@ -268,6 +269,10 @@ const retriesForever = (envelope: ScheduleOutboxEnvelope): boolean => {
     return isPlainObject(retry) && retry["forever"] === true;
 };
 
+/** A refusal of the call itself, which no later attempt can change. */
+const isRefusedAsInvalid = (error: unknown): error is LunoraErrorLike =>
+    isLunoraError(error) && (error.code === "INVALID_INPUT" || error.code === "INVALID_SCHEDULE_ID");
+
 /**
  * Why a failed attempt ends custody, or `undefined` to retry it. A `retry.forever`
  * entry parks only on a refusal no retry can change; anything else parks once the
@@ -275,9 +280,7 @@ const retriesForever = (envelope: ScheduleOutboxEnvelope): boolean => {
  */
 const scheduleOutboxParkReason = (error: unknown, forever: boolean, attempts: number): string | undefined => {
     if (forever) {
-        return isLunoraError(error) && (error.code === "INVALID_INPUT" || error.code === "INVALID_SCHEDULE_ID")
-            ? `the scheduler refused the stored call: ${error.code}`
-            : undefined;
+        return isRefusedAsInvalid(error) ? `the scheduler refused the stored call: ${error.code}` : undefined;
     }
 
     if (attempts >= SCHEDULE_OUTBOX_MAX_ATTEMPTS) {
@@ -431,15 +434,8 @@ class ScheduleOutboxRunner {
                 return String(this.lastScheduleOutboxRecordAt);
             },
             wake: (): void => {
-                // Fire-and-forget: this is called from a settle that is about to
-                // throw, and arming the alarm is not allowed to change what it
-                // throws. `scheduleGlobalPoll` already no-ops when an earlier wake
-                // is pending and absorbs a host that cannot arm.
-                this.host.scheduleGlobalPoll(Date.now() + SCHEDULE_OUTBOX_FIRST_RETRY_MS).catch(() => {
-                    /* the host could not arm; the next cold start probes again */
-                });
+                this.armFirstScheduleOutboxRetry();
             },
-            retryLater: (id, error, token): boolean => this.retriesFailedScheduleOutboxHandOff(id, error, token),
             admit: (target: string): number | undefined => this.host.admitScheduleRate(target),
         };
     }
@@ -537,9 +533,7 @@ class ScheduleOutboxRunner {
     public armScheduleOutboxRetry(): void {
         try {
             if (probeScheduleOutbox(this.host.sql()).dueAt !== undefined) {
-                this.host.scheduleGlobalPoll(Date.now() + SCHEDULE_OUTBOX_FIRST_RETRY_MS).catch(() => {
-                    /* the host could not arm; the next cold start probes again */
-                });
+                this.armFirstScheduleOutboxRetry();
             }
         } catch {
             // No table, no custody to resume.
@@ -694,27 +688,26 @@ class ScheduleOutboxRunner {
     }
 
     /**
-     * Whether a post-commit hand-off that failed is still this shard's to deliver, which decides
-     * whether the mutation answers normally or raises. Never throws: it runs between hand-offs, and
-     * the ones behind it still have to go out.
+     * Whether a failed post-commit hand-off needs no answer from the caller: the shard retries the
+     * job, or it was settled while the call was awaiting. Otherwise the caller has to see the failure.
      */
-    private retriesFailedScheduleOutboxHandOff(id: string, error: unknown, token: string | undefined): boolean {
-        let row: ReturnType<typeof readScheduleOutboxState>;
+    private absorbsFailedScheduleOutboxHandOff(id: string, error: unknown, token: number | undefined): boolean {
+        const row = readScheduleOutboxState(this.host.sql(), id);
 
-        try {
-            row = readScheduleOutboxState(this.host.sql(), id);
-        } catch {
-            return false;
-        }
-
-        // An operator dropped it, or the retry loop settled it, while the call was awaiting. Both reported themselves.
+        // An operator dropped it, or the retry loop delivered or parked it (a duplicate refusal then
+        // means the loop's own delivery got there first). Both reported themselves.
         if (row === undefined || row.parked) {
             return true;
         }
 
         // Another call recorded over this one under the same explicit id, so the row retries that call and not this one.
-        // And with no scheduler the retry loop has nothing to offer the row to.
-        if (row.createdAt !== Number(token) || this.host.scheduler() === undefined) {
+        // With no scheduler the retry loop has nothing to offer the row to, and no retry changes a refusal of the call itself.
+        if (
+            row.createdAt !== token ||
+            this.host.scheduler() === undefined ||
+            isRefusedAsInvalid(error) ||
+            (isLunoraError(error) && error.code === "DUPLICATE_SCHEDULE_ID")
+        ) {
             return false;
         }
 
@@ -723,8 +716,17 @@ class ScheduleOutboxRunner {
         // eslint-disable-next-line no-console -- the log ring below dies with the instance, and the caller is not told
         console.warn(`[@lunora/do] ${message}`);
         this.host.logs().push({ functionPath: "scheduler:outbox", level: "warn", message, timestamp: Date.now() });
+        this.armFirstScheduleOutboxRetry();
 
         return true;
+    }
+
+    /** Wake the retry loop one first-retry interval out. Never throws or rejects: nothing that asks for it may fail over it. */
+    private armFirstScheduleOutboxRetry(): void {
+        // `scheduleGlobalPoll` already no-ops when an earlier wake is pending.
+        this.host.scheduleGlobalPoll(Date.now() + SCHEDULE_OUTBOX_FIRST_RETRY_MS).catch(() => {
+            /* the host could not arm; the next cold start probes again */
+        });
     }
 
     /**
@@ -860,7 +862,8 @@ class ScheduleOutboxRunner {
      * The post-commit hand-off of a deferred schedule, run as a recorded attempt like every retry:
      * a drop that arrives while the call awaits the scheduler is seen here and the job is cancelled
      * when it lands (the row stays parked if that cancel fails). A failure leaves the row for the
-     * retry loop, unless a drop already ended the entry, in which case the row goes.
+     * retry loop, unless a drop already ended the entry, in which case the row goes. It rejects only
+     * with a failure the caller has to see.
      */
     private async runScheduleOutboxHandOff(id: string, run: () => Promise<unknown>, token: number | undefined): Promise<void> {
         try {
@@ -870,14 +873,16 @@ class ScheduleOutboxRunner {
             if (!this.isScheduleOutboxTokenDropped(id, token) && !(await this.awaitScheduleOutboxFences(id))) {
                 // Still fenced at the deadline. The call stays in custody, live, and the retry loop
                 // hands it off once the fences clear; the reply does not wait on another job's RPC.
-                this.host.scheduleGlobalPoll(Date.now() + SCHEDULE_OUTBOX_FIRST_RETRY_MS).catch(() => {
-                    /* the host could not arm; the next cold start probes again */
-                });
+                this.armFirstScheduleOutboxRetry();
 
                 return;
             }
 
             await this.handOffRecordedScheduleOutboxCall(id, run, token);
+        } catch (error) {
+            if (!this.absorbsFailedScheduleOutboxHandOff(id, error, token)) {
+                throw error;
+            }
         } finally {
             this.finishScheduleOutboxHandOff(id);
         }

@@ -1,5 +1,6 @@
+import { LunoraError } from "@lunora/errors";
 import type { ScheduleOutbox, SchedulerLike, SchemaLike } from "@lunora/shard-engine";
-import { runShardMigrations } from "@lunora/shard-engine";
+import { forgetScheduleOutbox, readScheduleOutboxState, runShardMigrations } from "@lunora/shard-engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ShardDOState } from "../src/shard-do";
@@ -60,17 +61,57 @@ describe("schedule outbox — a failed post-commit hand-off", () => {
     const record = (shard: OutboxShard, target: unknown = "jobs:run"): string | undefined =>
         shard.outbox().record("job-1", { args: {}, options: undefined, target, when: 1 });
 
-    it("says it will retry, and logs the failure", () => {
+    /** Hand the recorded call off to a scheduler that fails with `error`. */
+    const handOff = async (shard: OutboxShard, token: string | undefined, error: Error, meanwhile: () => void = () => {}): Promise<void> =>
+        shard.outbox().handOff?.(
+            "job-1",
+            () => {
+                meanwhile();
+
+                return Promise.reject(error);
+            },
+            token,
+        );
+
+    it.each([new Error("scheduler unreachable"), new LunoraError("ORIGIN_NOT_CONFIGURED", "scheduler unreachable")])(
+        "keeps the job, logs and answers normally when a retry can deliver it (%s)",
+        async (error) => {
+            expect.assertions(3);
+
+            const shard = new OutboxShard(makeState(), {});
+            const token = record(shard);
+
+            await expect(handOff(shard, token, error)).resolves.toBeUndefined();
+            expect(warn).toHaveBeenCalledWith(expect.stringContaining("job-1 was not handed to the scheduler: scheduler unreachable"));
+            expect(readScheduleOutboxState(harness.sql, "job-1")?.parked).toBe(false);
+        },
+    );
+
+    it.each(["DUPLICATE_SCHEDULE_ID", "INVALID_INPUT", "INVALID_SCHEDULE_ID"])("raises %s, which no retry changes", async (code) => {
+        expect.assertions(1);
+
+        const shard = new OutboxShard(makeState(), {});
+        const token = record(shard);
+
+        await expect(handOff(shard, token, new LunoraError(code, "refused"))).rejects.toMatchObject({ code });
+    });
+
+    it("answers normally when the duplicate is the retry loop's own delivery of the job", async () => {
         expect.assertions(2);
 
         const shard = new OutboxShard(makeState(), {});
         const token = record(shard);
 
-        expect(shard.outbox().retryLater?.("job-1", new Error("scheduler unreachable"), token)).toBe(true);
-        expect(warn).toHaveBeenCalledWith(expect.stringContaining("job-1 was not handed to the scheduler: scheduler unreachable"));
+        // The loop delivers the due row, and releases it, while this call is still awaiting the scheduler.
+        await expect(
+            handOff(shard, token, new LunoraError("DUPLICATE_SCHEDULE_ID", "taken"), () => {
+                forgetScheduleOutbox(harness.sql, "job-1");
+            }),
+        ).resolves.toBeUndefined();
+        expect(warn).not.toHaveBeenCalled();
     });
 
-    it("says nothing will retry when no scheduler is configured", () => {
+    it("raises when no scheduler is configured to retry through", async () => {
         expect.assertions(1);
 
         const shard = new OutboxShard(makeState(), {});
@@ -78,30 +119,18 @@ describe("schedule outbox — a failed post-commit hand-off", () => {
 
         shard.configured = undefined;
 
-        expect(shard.outbox().retryLater?.("job-1", new Error("no scheduler"), token)).toBe(false);
+        await expect(handOff(shard, token, new Error("no scheduler"))).rejects.toThrow("no scheduler");
     });
 
-    it("says nothing will retry a call that another one replaced under the same id", () => {
+    it("raises for a call that another one replaced under the same id, and keeps the one that did", async () => {
         expect.assertions(2);
 
         const shard = new OutboxShard(makeState(), {});
         const replaced = record(shard);
         const kept = record(shard);
 
-        expect(shard.outbox().retryLater?.("job-1", new Error("scheduler unreachable"), replaced)).toBe(false);
-        expect(shard.outbox().retryLater?.("job-1", new Error("scheduler unreachable"), kept)).toBe(true);
-    });
-
-    it("does not claim a retry for a job an operator dropped while its hand-off was awaiting", () => {
-        expect.assertions(2);
-
-        const shard = new OutboxShard(makeState(), {});
-        const token = record(shard);
-
-        shard.outbox().forget("job-1");
-
-        expect(shard.outbox().retryLater?.("job-1", new Error("response lost"), token)).toBe(true);
-        expect(warn).not.toHaveBeenCalled();
+        await expect(handOff(shard, replaced, new Error("scheduler unreachable"))).rejects.toThrow("scheduler unreachable");
+        await expect(handOff(shard, kept, new Error("scheduler unreachable"))).resolves.toBeUndefined();
     });
 
     it("refuses a target the retry loop could not read back, while the mutation can still roll back", () => {

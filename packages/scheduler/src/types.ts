@@ -481,7 +481,7 @@ export interface EnqueueOptions {
     delayMs?: number;
     /** Per-job retry policy. Falls back to the DO's built-in defaults when omitted. */
     retry?: RetryPolicy;
-    /** Routing hint — forwarded to the Worker so the call lands on the right shard. */
+    /** The shard the job runs on. Omitted, the default shard: a pool has no shard of its own. */
     shardKey?: string;
 }
 

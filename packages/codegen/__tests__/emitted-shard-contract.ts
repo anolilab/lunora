@@ -116,11 +116,12 @@ class EmittedShardContract extends ShardDO {
 
     /**
      * Mirrors the generated `buildCtx`'s scheduler wiring: the facade is handed
-     * `this.scheduleOutbox()`, which is `protected` for exactly this call, and a
-     * getter for the caller's user id, which the generated body reads off `caller`.
+     * `this.scheduleOutbox()`, which is `protected` for exactly this call, a
+     * getter for the caller's user id, which the generated body reads off `caller`,
+     * and the shard a job that names none runs on.
      */
     protected wrapScheduler(scheduler: SchedulerLike, userId: () => string | undefined): SchedulerLike {
-        return withDeferredSchedules(scheduler, this.scheduleOutbox(), userId);
+        return withDeferredSchedules(scheduler, this.scheduleOutbox(), userId, this.currentShardKey());
     }
 
     /**

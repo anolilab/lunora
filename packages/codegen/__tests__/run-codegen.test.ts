@@ -5855,7 +5855,7 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
 
             // The scheduler is resolved for this shard, typed for the ctx-db options surface.
             expect(output).toContain("SchedulerLike");
-            expect(output).toContain("(config.scheduler?.(env, this.currentShardKey()) ?? schedulerStub) as SchedulerLike");
+            expect(output).toContain("(config.scheduler?.(env, this.schedulerShardKey()) ?? schedulerStub) as SchedulerLike");
 
             // It is passed into the ORM writer (so DO triggers get ctx.scheduler) and reused on ctx via shorthand.
             // Sliced to the call's own closing `});` rather than a fixed byte window:

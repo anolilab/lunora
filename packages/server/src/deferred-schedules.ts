@@ -1,4 +1,3 @@
-import { isLunoraError } from "@lunora/errors";
 import { assertDedupKey, assertScheduleDelay, assertScheduleInstant, resolveScheduleId } from "@lunora/scheduler";
 import { encodeArgsOrThrow } from "@lunora/wire";
 
@@ -132,7 +131,9 @@ interface ScheduleOutbox {
     /**
      * Run one post-commit hand-off under the store's eye and release custody when it lands, so an
      * operator who drops the entry while the call is still awaiting the scheduler is seen, and the
-     * job is taken back out when it lands. When absent the facade runs the call and `forget`s the id.
+     * job is taken back out when it lands. A failure it will retry is its own to log, and it
+     * resolves: the write is durable and the job is kept. It rejects with one the caller has to see.
+     * When absent the facade runs the call and `forget`s the id, and every failure is the caller's.
      */
     handOff?: (id: string, run: () => Promise<unknown>, token?: string) => Promise<void>;
 
@@ -146,13 +147,6 @@ interface ScheduleOutbox {
      * to reproduce the fire time the caller asked for, not the wait.
      */
     record: (id: string, envelope: { args: unknown; options: Record<string, unknown> | undefined; target: unknown; when: number }) => string | undefined;
-
-    /**
-     * Ask whether a hand-off that failed after the commit will be offered again. `true` means custody
-     * keeps the job (and the store has logged the failure), so the mutation that queued it is answered
-     * normally. `false`, or an outbox without this, raises the failure to the caller.
-     */
-    retryLater?: (id: string, error: unknown, token?: string) => boolean;
 
     /** Ask the host to wake its retry loop — called when a dispatch left entries behind. */
     wake: () => void;
@@ -207,11 +201,6 @@ const scheduleTargetLabel = (target: unknown): string => {
 
     return typeof named === "string" ? named : "<unknown>";
 };
-
-/** Scheduler refusals that no later attempt can change, so they reach the caller even though custody keeps the row. */
-const PERMANENT_REFUSALS: ReadonlySet<string> = new Set(["DUPLICATE_SCHEDULE_ID", "INVALID_INPUT", "INVALID_SCHEDULE_ID"]);
-
-const isPermanentRefusal = (error: unknown): boolean => isLunoraError(error) && PERMANENT_REFUSALS.has(error.code);
 
 /**
  * Mark an error raised after the commit, so a caller can tell it from a rolled-back mutation and does
@@ -291,31 +280,26 @@ const handOffDeferred = async (outbox: ScheduleOutbox | undefined, { id, run, to
 
 /**
  * Hand over every buffered call, in declaration order.
- * @returns the failures the caller has to see: the ones no retry will put right
+ * @returns the failures the caller has to see; an outbox that keeps the job absorbs its own
  */
 const handOffAll = async (outbox: ScheduleOutbox | undefined, draining: ReadonlyArray<PendingSchedule>): Promise<unknown[]> => {
-    const raised: unknown[] = [];
-    let leftBehind = false;
+    const failures: unknown[] = [];
 
     for (const pendingSchedule of draining) {
         try {
             // eslint-disable-next-line no-await-in-loop -- declaration order is the contract: `runAfter(0, a)` then `runAfter(0, b)` must enqueue a before b
             await handOffDeferred(outbox, pendingSchedule);
         } catch (error) {
-            leftBehind = true;
-
-            if (isPermanentRefusal(error) || outbox?.retryLater?.(pendingSchedule.id, error, pendingSchedule.token) !== true) {
-                raised.push(error);
-            }
+            failures.push(error);
         }
     }
 
-    if (leftBehind) {
+    if (failures.length > 0) {
         // Entries survived this drain, so the host's retry loop has work.
         outbox?.wake();
     }
 
-    return raised;
+    return failures;
 };
 
 /**

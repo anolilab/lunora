@@ -736,6 +736,7 @@ ${broadcastBody}
             : `            const namedGlobalRequest = {
                 bookmark: "first-primary",
                 cdc: false,
+                shardKey: this.currentShardKey(),
                 get identity(): Record<string, unknown> | undefined {
                     return readIdentity();
                 },

@@ -8066,7 +8066,6 @@ interface ScheduleOutbox {
         target: unknown;
         when: number;
     }) => string | undefined;
-    retryLater?: (id: string, error: unknown, token?: string) => boolean;
     wake: () => void;
 }
 ```

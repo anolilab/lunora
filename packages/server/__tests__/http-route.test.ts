@@ -34,6 +34,19 @@ describe("httpRoute error response", () => {
     });
 });
 
+describe("httpRoute error after a commit", () => {
+    it("tells the HTTP caller that the write is durable", async () => {
+        expect.assertions(1);
+
+        const route = httpRoute.get("/api/create").handler(() => {
+            throw Object.assign(new LunoraError("DUPLICATE_SCHEDULE_ID", "taken"), { committed: true });
+        });
+        const response = await dispatch(route, "GET", "/api/create", new Request("https://x/api/create"));
+
+        await expect(response.json()).resolves.toMatchObject({ code: "DUPLICATE_SCHEDULE_ID", committed: true });
+    });
+});
+
 describe("httpRoute terminal shape", () => {
     it("yields a hono handler mountable on httpRouter", async () => {
         expect.assertions(2);

@@ -137,6 +137,11 @@ retry reuses the id you were handed, so a job that did land is recognised rather
 than scheduled twice, and the `cancel(id)` you stored on a row keeps working
 throughout.
 
+A missing `LUNORA_ORIGIN_URL` or dispatch credential on the `SchedulerDO` counts as
+such a failure: the mutation returns, the shard logs `ORIGIN_NOT_CONFIGURED` or
+`SCHEDULER_AUTH_NOT_CONFIGURED`, and the job runs once you fix the setting. Watch the
+Outbox view after a first deploy.
+
 A refusal that no retry can change still reaches the caller:
 `DUPLICATE_SCHEDULE_ID` (your `options.id` is taken) or `INVALID_INPUT`. The
 mutation has committed by then, so the error carries `committed: true`. Don't
@@ -154,7 +159,8 @@ try {
 The same flag is on the error an action or HTTP action gets from
 `ctx.runMutation`, and on the one a queue or workflow step gets from `ctx.run`.
 A composed `ctx.runMutation` records no replay-dedup row, so nothing else stops a
-repeat from writing again. An app with no scheduler configured (and the
+repeat from writing again. A write replayed from the client's offline queue settles as
+rejected with this error, so check the flag there too. An app with no scheduler configured (and the
 `lunoraTest` harness, which has no outbox) has nothing to retry with, and raises
 every failed hand-off, marked the same way.
 
@@ -259,7 +265,11 @@ binding: an instance is a `SchedulerDO` under another name.
   picker once a job has been scheduled through it. The Health page counts the
   backlog of the `default` instance only.
 - **Crons and the pause switch stay on `default`.** Cron leases and run history are
-  kept there. `lunora pause` reaches every instance.
+  kept there. `lunora pause` reaches every instance, but writes to them all in one
+  request, and an instance stays registered after its tenant is gone. With thousands
+  of shards, map them to a fixed number of names (a hash of the key, for example).
+- **A [workpool](/docs/packages/scheduler) is separate.** `createWorkpool` takes its own
+  `instanceName`, and its jobs run on the default shard unless you pass `shardKey`.
 
 Jobs scheduled before you set or change `instanceName` stay in the instance they
 were scheduled through and still fire on time. `ctx.scheduler.cancel` no longer

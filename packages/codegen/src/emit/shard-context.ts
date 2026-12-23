@@ -218,7 +218,7 @@ ${vectorsBuild}${everyContextBuild}${containersBuild}${workflowsBuild}${queuesBu
             // reaches through, and pending jobs live in the SchedulerDO — nothing the
             // CDC changelog records — so reading them must forfeit a delta resume.
             // The scheduler's own \`runAfter\`/\`runAt\`/\`cancel\` are writes and stay unstamped.
-            const schedulerBase = markUnvouchableReads((config.scheduler?.(env, this.currentShardKey()) ?? schedulerStub) as SchedulerLike, options.onRead, ["get", "list"]);
+            const schedulerBase = markUnvouchableReads((config.scheduler?.(env, this.schedulerShardKey()) ?? schedulerStub) as SchedulerLike, options.onRead, ["get", "list"]);
             // \`ctx.scheduler.runAfter(0, ...)\` is documented as the deterministic
             // equivalent of an \`afterCommit\` hook, and the SchedulerDO persists the
             // job the moment it is called — so inside a mutation the call is BUFFERED

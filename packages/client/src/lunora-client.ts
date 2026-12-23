@@ -12,7 +12,7 @@ import { CLAIMS_FINGERPRINT_PATH, IDENTITY_CHANGED_CLOSE_REASON, IDENTITY_STALE_
 import { randomId } from "../../../shared/uuid";
 import { encodeBearerProtocol, LUNORA_WS_PROTOCOL } from "../../../shared/ws-bearer-protocol";
 import type { AdminHost } from "./admin/host";
-import { decodeRecordArgs, schedulerPath } from "./admin/scheduler";
+import { decodeRecordArgs } from "./admin/scheduler";
 import createInMemoryBookmarkStorage from "./bookmark";
 import type { BatchSlot } from "./call-wire";
 import { demuxBatchResults, encodeCallArgs, isEncodable, replayExpectation } from "./call-wire";
@@ -35,7 +35,7 @@ import {
     RESUBSCRIBE_CONCURRENCY,
     SOCKET_STABLE_MS,
 } from "./client-tuning";
-import { deriveWsUrl, joinUrl, parseSocketUrl, serializeSocketUrl } from "./client-urls";
+import { deriveWsUrl, joinUrl, parseSocketUrl, serializeSocketUrl, withQuery } from "./client-urls";
 import type { ConnectionStatus, ManagedSocketState, ShardConnection, WSState } from "./connection-state";
 import {
     AGGREGATE_STATUS_ORDER,
@@ -3750,7 +3750,7 @@ class LunoraClient {
         }
 
         // The admin socket lives on the shard's own origin, as it always has: a custom `wsUrl` (a proxy, a query) does not move it.
-        const channel = this.openSupplementarySocket(joinUrl(deriveWsUrl(this.url), schedulerPath(SCHEDULED_WS_PATH, { instance })), {
+        const channel = this.openSupplementarySocket(joinUrl(deriveWsUrl(this.url), withQuery(SCHEDULED_WS_PATH, { instance })), {
             onMessage: (event: MessageEvent) => {
                 // `lastFrameAt` is stamped by `openManagedSocket` itself (its
                 // `message` listener) for every caller — nothing to do here

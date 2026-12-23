@@ -544,7 +544,7 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
         // `ctx.scheduler` call that reached the buffer in the first place.
         protected override scheduleOutboxScheduler(): SchedulerLike | undefined {
             // The same instance the live call used: a job handed over to another one could not be cancelled from here.
-            return config.scheduler?.((this.env ?? {}) as Record<string, unknown>, this.currentShardKey()) as SchedulerLike | undefined;
+            return config.scheduler?.((this.env ?? {}) as Record<string, unknown>, this.schedulerShardKey()) as SchedulerLike | undefined;
         }
 
         protected override async executeSubscription(functionPath: string, args: Record<string, unknown>, identity?: SubscriptionIdentity, readBookmark?: string): Promise<{ identityTracked?: boolean; ranges?: Map<string, KeyRange[]>; result: unknown; tables: Set<string> } | null> {
@@ -763,7 +763,7 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
          */
         protected override adminWriter(headroom?: TransactionHeadroomTracker, auth?: { readonly identity: Record<string, unknown> | null; readonly userId: null | string }, options?: { replay?: boolean; vectorSync?: false }): DatabaseWriterLike {
             const env = (this.env ?? {}) as Record<string, unknown>;
-            const scheduler = withDeferredSchedules((config.scheduler?.(env, this.currentShardKey()) ?? schedulerStub) as SchedulerLike, undefined, undefined, this.currentShardKey());
+            const scheduler = withDeferredSchedules((config.scheduler?.(env, this.schedulerShardKey()) ?? schedulerStub) as SchedulerLike, undefined, undefined, this.currentShardKey());
 
             return createShardCtxDb({
                 ...this.ctxDbTuning(),
@@ -1105,7 +1105,7 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
             // reaches through, and pending jobs live in the SchedulerDO — nothing the
             // CDC changelog records — so reading them must forfeit a delta resume.
             // The scheduler's own `runAfter`/`runAt`/`cancel` are writes and stay unstamped.
-            const schedulerBase = markUnvouchableReads((config.scheduler?.(env, this.currentShardKey()) ?? schedulerStub) as SchedulerLike, options.onRead, ["get", "list"]);
+            const schedulerBase = markUnvouchableReads((config.scheduler?.(env, this.schedulerShardKey()) ?? schedulerStub) as SchedulerLike, options.onRead, ["get", "list"]);
             // `ctx.scheduler.runAfter(0, ...)` is documented as the deterministic
             // equivalent of an `afterCommit` hook, and the SchedulerDO persists the
             // job the moment it is called — so inside a mutation the call is BUFFERED

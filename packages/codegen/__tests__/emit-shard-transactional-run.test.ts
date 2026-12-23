@@ -140,7 +140,7 @@ describe("emitShard — deferred scheduling", () => {
         const emitted = shard();
 
         expect(emitted).toContain(
-            'const schedulerBase = markUnvouchableReads((config.scheduler?.(env, this.currentShardKey()) ?? schedulerStub) as SchedulerLike, options.onRead, ["get", "list"]);',
+            'const schedulerBase = markUnvouchableReads((config.scheduler?.(env, this.schedulerShardKey()) ?? schedulerStub) as SchedulerLike, options.onRead, ["get", "list"]);',
         );
         expect(emitted.indexOf("const schedulerBase =")).toBeLessThan(emitted.indexOf("withDeferredSchedules(schedulerBase,"));
     });

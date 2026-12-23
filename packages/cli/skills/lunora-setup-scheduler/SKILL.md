@@ -54,8 +54,10 @@ export { SchedulerDO } from "../lunora/_generated/scheduler.js";
 
 The `SchedulerDO` calls back into the Worker at `LUNORA_ORIGIN_URL`. It reads
 that value from its own env and never from the request, so a caller can't point
-dispatch at an arbitrary URL. Without it, every `runAfter`/`runAt` fails with
-`ORIGIN_NOT_CONFIGURED`, and nothing provisions it for you:
+dispatch at an arbitrary URL. Without it, the `SchedulerDO` refuses every job with
+`ORIGIN_NOT_CONFIGURED`: a `runAfter`/`runAt` in an action throws, while a mutation
+returns normally, logs a warning, and has its job parked in the Studio's Outbox
+after eight attempts. Nothing provisions the variable for you:
 
 - dev: `LUNORA_ORIGIN_URL="http://localhost:5173"` in `.dev.vars` (your dev
   server's URL)

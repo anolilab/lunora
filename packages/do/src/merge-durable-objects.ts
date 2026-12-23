@@ -103,6 +103,9 @@ const mergeDurableObjects = <Env = unknown>(roles: MergedRoles): MergedDurableOb
         }
     };
 
+/** The views {@link roleNamespace} already made, so a binding has one per role however often its selector runs. */
+const roleViews = new WeakMap<RoleNamespaceTarget, Map<MergedRole, RoleNamespaceTarget>>();
+
 /**
  * `namespace` seen as one role of a {@link mergeDurableObjects} class: every name
  * it resolves is prefixed with `__lunora_do__:<role>:`, so the scheduler's
@@ -115,11 +118,20 @@ const mergeDurableObjects = <Env = unknown>(roles: MergedRoles): MergedDurableOb
  * (`get`, `idFromString`, …) passes through untouched. Methods are bound to the
  * namespace: workerd rejects a native method called on another receiver
  * ("Illegal invocation").
+ *
+ * One namespace and role always answer the same view: `@lunora/scheduler` remembers what it has
+ * registered per namespace object, and a fresh view per call would register again on every dispatch.
  */
 const roleNamespace = <Namespace extends RoleNamespaceTarget>(namespace: Namespace, role: MergedRole): Namespace => {
-    const prefix = `${LUNORA_ROLE_PREFIX}${role}:`;
+    const views = roleViews.get(namespace) ?? new Map<MergedRole, RoleNamespaceTarget>();
+    const known = views.get(role);
 
-    return new Proxy(namespace, {
+    if (known !== undefined) {
+        return known as Namespace;
+    }
+
+    const prefix = `${LUNORA_ROLE_PREFIX}${role}:`;
+    const roleView = new Proxy(namespace, {
         get: (target, property) => {
             const member: unknown = Reflect.get(target, property);
 
@@ -142,6 +154,11 @@ const roleNamespace = <Namespace extends RoleNamespaceTarget>(namespace: Namespa
             return member.bind(target);
         },
     });
+
+    views.set(role, roleView);
+    roleViews.set(namespace, views);
+
+    return roleView;
 };
 
 export type { DurableObjectHandlers, MergedDurableObject, MergedRole, MergedRoles, RoleClass, RoleNamespaceTarget };

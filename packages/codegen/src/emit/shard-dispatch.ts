@@ -340,7 +340,7 @@ __PREPARE_FUNCTION__            const registered = LUNORA_FUNCTIONS[functionPath
         // \`ctx.scheduler\` call that reached the buffer in the first place.
         protected override scheduleOutboxScheduler(): SchedulerLike | undefined {
             // The same instance the live call used: a job handed over to another one could not be cancelled from here.
-            return config.scheduler?.((this.env ?? {}) as Record<string, unknown>, this.currentShardKey()) as SchedulerLike | undefined;
+            return config.scheduler?.((this.env ?? {}) as Record<string, unknown>, this.schedulerShardKey()) as SchedulerLike | undefined;
         }`;
 
 const SUBSCRIPTION_METHODS = `        protected override async executeSubscription(functionPath: string, args: Record<string, unknown>, identity?: SubscriptionIdentity, readBookmark?: string): Promise<{ identityTracked?: boolean; ranges?: Map<string, KeyRange[]>; result: unknown; tables: Set<string> } | null> {

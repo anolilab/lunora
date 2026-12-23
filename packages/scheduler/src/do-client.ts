@@ -1,7 +1,7 @@
 import { LunoraError } from "@lunora/errors";
 
 import { resolveJurisdiction } from "../../../shared/jurisdiction-pin";
-import { registerSchedulerInstance } from "../../../shared/scheduler-instance";
+import { ensureSchedulerInstance } from "../../../shared/scheduler-instance";
 import applyJurisdiction from "./jurisdiction";
 import type { DurableObjectNamespaceLike, LunoraSchedulerOptions } from "./types";
 
@@ -78,26 +78,16 @@ const DEFAULT_INSTANCE = "default";
  */
 const registered = new WeakMap<object, Set<string>>();
 
-/** Register a named instance with the primary one the first time it is addressed. Nothing is memoised on failure. */
 const ensureRegistered = async (options: LunoraSchedulerOptions): Promise<void> => {
     const name = options.instanceName ?? DEFAULT_INSTANCE;
     const primary = options.primaryInstanceName ?? DEFAULT_INSTANCE;
-
-    if (name === primary) {
-        return;
-    }
-
     const known = registered.get(options.namespace) ?? new Set<string>();
-    const key = JSON.stringify([resolveJurisdiction(options.jurisdiction) ?? "", primary, name]);
 
     registered.set(options.namespace, known);
 
-    if (known.has(key)) {
-        return;
-    }
-
-    const namespace = applyJurisdiction(options.namespace, options.jurisdiction, options.env);
     const post = async (instance: string, path: string, body: unknown): Promise<unknown> => {
+        // Pinned here, not up front: the common call is already registered, or goes to the primary, and needs no pin of its own.
+        const namespace = applyJurisdiction(options.namespace, options.jurisdiction, options.env);
         const response = await namespace.get(namespace.idFromName(instance)).fetch(`https://scheduler.internal${path}`, {
             body: JSON.stringify(body),
             headers: { "content-type": "application/json" },
@@ -111,8 +101,7 @@ const ensureRegistered = async (options: LunoraSchedulerOptions): Promise<void> 
         return await response.json();
     };
 
-    await registerSchedulerInstance(post, primary, name);
-    known.add(key);
+    await ensureSchedulerInstance(post, primary, name, known, JSON.stringify([resolveJurisdiction(options.jurisdiction) ?? "", primary, name]));
 };
 
 const requestDO = async <T>(options: LunoraSchedulerOptions, path: string, init: RequestInit): Promise<T> => {

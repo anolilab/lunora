@@ -637,6 +637,7 @@ abstract class ShardDO {
     protected scheduleOutboxScheduler(): SchedulerLike | undefined;
     protected pollScheduleOutbox(trace?: TraceRefLike): Promise<number | undefined>;
     protected currentShardKey(): string;
+    protected schedulerShardKey(): string;
     protected publishLiveEvent(stream: string, topic: string, wireData: unknown): number;
     protected liveRetention(stream: string, topic: string): ResolvedLiveRetention | undefined;
     protected loadLiveStream(_stream: string): Promise<void> | undefined;

@@ -38,7 +38,9 @@ endpoint with `functionPath`, `args` and `scheduledFor`. The origin it is called
 back on is NOT on that request: the DO reads it from its own
 `env.LUNORA_ORIGIN_URL`, because a caller-supplied dispatch target would be a
 server-side request forgery (SSRF) vector. Set that var (in `vars` for local dev, as a secret in production) or
-every schedule is refused with `ORIGIN_NOT_CONFIGURED`.
+every schedule is refused with `ORIGIN_NOT_CONFIGURED`. A schedule from an action
+throws that; one from a mutation is logged on the shard and retried, then parked, because
+the mutation has already committed.
 
 The DO authenticates each dispatch to that origin, so the receiver can refuse anonymous
 callers. With `LUNORA_SCHEDULER_SECRET` set (a shared HMAC secret, preferred), it signs
@@ -184,6 +186,9 @@ const { id } = await pool.enqueue(internal.stripe.sync, { invoiceId }, { retry: 
 const { inFlight, queued, maxConcurrency } = await pool.status();
 await pool.cancel(id);
 ```
+
+A pool has no shard of its own, so a job runs on the default shard unless `enqueue` gets a
+`shardKey`. In a sharded app pass `{ shardKey: ctx.shardKey }` for work on a tenant's rows.
 
 ### What bounds a drain
 

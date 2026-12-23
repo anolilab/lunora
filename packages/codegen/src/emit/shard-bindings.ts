@@ -646,7 +646,7 @@ const emitCapabilityShardWiring = (capabilities: ReadonlySet<CapabilityKey>): Ca
  * No deferral window is ever opened on it, so a job goes out at once.
  */
 const TRIGGER_SCHEDULER_SOURCE =
-    "withDeferredSchedules((config.scheduler?.(env, this.currentShardKey()) ?? schedulerStub) as SchedulerLike, undefined, undefined, this.currentShardKey())";
+    "withDeferredSchedules((config.scheduler?.(env, this.schedulerShardKey()) ?? schedulerStub) as SchedulerLike, undefined, undefined, this.currentShardKey())";
 
 export {
     emitAlertsFragments,

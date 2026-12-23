@@ -101,7 +101,7 @@ describe("admin modules: request shape", () => {
         expect(calls.map((call) => call.path)).toStrictEqual([
             "/_lunora/admin/scheduled?instance=tenant%2Fa",
             // eslint-disable-next-line no-secrets/no-secrets -- false positive: an admin route with its query, not a credential
-            "/_lunora/admin/scheduled/job?id=job%201&instance=tenant%2Fa",
+            "/_lunora/admin/scheduled/job?id=job+1&instance=tenant%2Fa",
             "/_lunora/admin/scheduled/history?cursor=c1&instance=tenant%2Fa",
             "/_lunora/admin/scheduled/cancel?instance=tenant%2Fa",
             "/_lunora/admin/scheduled/dead?instance=tenant%2Fa",
@@ -136,7 +136,7 @@ describe("admin modules: request shape", () => {
         const miss = recordingHost();
 
         await expect(getScheduledJob(miss.host, "job 1")).resolves.toBeNull();
-        expect(miss.calls[0]).toMatchObject({ method: "GET", path: `${SCHEDULED_JOB_PATH}?id=job%201` });
+        expect(miss.calls[0]).toMatchObject({ method: "GET", path: `${SCHEDULED_JOB_PATH}?id=job+1` });
 
         const hit = recordingHost({ record: { args: {}, completedAt: 5, enqueuedAt: 1, id: "job-1", scheduledFor: 2, state: "succeeded" } });
 

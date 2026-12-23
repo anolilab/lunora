@@ -22,6 +22,11 @@ class RoleShard extends ShardDO {
         return { ok: true };
     }
 
+    /** The key the generated shard picks its scheduler by. */
+    public schedulerKey(): string {
+        return this.schedulerShardKey();
+    }
+
     /** Drive the alarm entry the runner delegates to. */
     public async driveAlarm(): Promise<void> {
         await this.handleAlarmCloudflare();
@@ -167,5 +172,13 @@ describe("shardDO replica role", () => {
         await shard.fetch(rpc());
 
         expect(shard.dispatched).toStrictEqual(["posts:list"]);
+    });
+
+    it("picks its scheduler by the owner's key, which is where the owner's jobs are", () => {
+        expect.assertions(3);
+
+        expect(shardNamed("tenant-7::replica::weur").schedulerKey()).toBe("tenant-7");
+        expect(shardNamed("tenant-7").schedulerKey()).toBe("tenant-7");
+        expect(shardNamed().schedulerKey()).toBe("__root__");
     });
 });
