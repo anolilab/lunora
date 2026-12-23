@@ -130,8 +130,8 @@ const emitAuthModule = (hasAuth: boolean, hasGlobal: boolean): string => {
         "handleAuthRequest",
         "lunoraD1Adapter",
         "resolveSessionIdentity",
-        // Only an app with D1 `.global()` tables has a schema that can own the auth tables.
-        ...(hasGlobal ? ["createSchemaOwnedAuth"] : []),
+        // Only an app with D1 `.global()` tables has a schema that can declare the auth tables.
+        ...(hasGlobal ? ["createSchemaOwnedAuth", "declaredAuthTables"] : []),
     ].toSorted((a, b) => a.localeCompare(b));
 
     return `${GENERATED_HEADER}export { ${names.join(", ")} } from "@lunora/auth/worker";\n`;

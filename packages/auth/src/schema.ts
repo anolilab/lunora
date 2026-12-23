@@ -125,7 +125,7 @@ const fieldValidator = (attribute: AuthFieldAttribute): Validator => {
  *
  * `user.emailCanonical` is among the columns: Lunora's uniquely indexed, case- and
  * Unicode-folded copy of `email`, which the admin plane's duplicate-address check matches
- * on. Because these tables are ordinary schema tables, the admin-token import writes their
+ * on. Because these tables are ordinary schema tables, the root-token import writes their
  * rows as given, and that includes `emailCanonical`. Such an import is trusted operator
  * input. A `NULL` value is refilled from `email` by the backfill (Durable Object, `ensureMigrated`),
  * which reads `IS NULL` only: an empty string is kept, so supply `null` for a missing value. A value

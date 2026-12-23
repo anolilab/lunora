@@ -17,6 +17,7 @@
  * and the coordinator / connector-format types.
  */
 import { exportEndLine } from "../../../shared/export-end";
+import type { AuthorizeImport, AuthTableGate } from "./auth-table-gate";
 import { readJsonBodyWithLimit, readLooseJsonBody } from "./body-readers";
 import { decodeConnectorCursor, encodeConnectorCursor, foldCdcPage, RESEED_CODES, shardCdcPageSize } from "./connector-cdc";
 import type { ConnectorChange, ConnectorSyncPage } from "./connector-format";
@@ -127,6 +128,8 @@ interface DataMovementAdminRouteDeps {
     assertAdmin: (request: Request) => void;
     /** Enforce the root admin token: moving the auth tables outlives a named token's revocation. */
     assertRootAdmin: (request: Request) => void;
+    /** Refuses a named token the auth tables the schema declares, which travel as ordinary rows rather than as the auth section. */
+    authTableGate: AuthTableGate;
     /** The worker's default shard, so an empty discovery still reaches the root DO. */
     defaultShardKey: string;
     /** Durable per-shard cursor store backing the continuous export tap; absent → the tap route reports not-configured. */
@@ -140,20 +143,20 @@ interface DataMovementAdminRouteDeps {
     /** The staged replace import (`./import-session`), bound to the worker options. */
     importSession: {
         abort: (headers: Record<string, string>, session: string) => Promise<{ aborted: boolean }>;
-        commit: (headers: Record<string, string>, session: string, assertAuthSectionAllowed: () => void) => Promise<CommitImportResult>;
+        commit: (headers: Record<string, string>, session: string, authorizeImport: AuthorizeImport) => Promise<CommitImportResult>;
         /** A replace in one request: stage, then commit (or abort on a refusal). */
         replace: (
             request: Request,
             headers: Record<string, string>,
             tables: ReadonlyArray<string>,
-            assertAuthSectionAllowed: () => void,
+            authorizeImport: AuthorizeImport,
         ) => Promise<ImportResponse>;
         stage: (
             request: Request,
             headers: Record<string, string>,
             session: string,
             tables: ReadonlyArray<string>,
-            assertAuthSectionAllowed: () => void,
+            authorizeImport: AuthorizeImport,
         ) => Promise<StageImportResult>;
     };
 
@@ -179,7 +182,7 @@ interface DataMovementAdminRouteDeps {
         resolveHeaders: () => Promise<Record<string, string>>,
         dryRun: boolean,
         onConflict: "replace" | "skip",
-        assertAuthSectionAllowed: () => void,
+        authorizeImport: AuthorizeImport,
     ) => Promise<{
         conflicts: number;
         /** Stored rows removed by `op: "delete"` rows. */
@@ -210,6 +213,7 @@ const buildDataMovementAdminRoutes = (deps: DataMovementAdminRouteDeps): Record<
         queryCoordinator: coordinator,
         assertAdmin,
         assertRootAdmin,
+        authTableGate,
         resolveForwardContext,
         shardDO,
         prepareExportRows,
@@ -217,10 +221,16 @@ const buildDataMovementAdminRoutes = (deps: DataMovementAdminRouteDeps): Record<
         syncGlobals,
     } = deps;
 
-    // An import learns it carries the auth section only from its body (or, at commit, from the staged manifest).
-    const authSectionGate = (request: Request) => (): void => {
-        assertRootAdmin(request);
-    };
+    // An import learns what it carries only from its body (or, at commit, from the staged manifest).
+    const importGate =
+        (request: Request): AuthorizeImport =>
+        ({ carriesAuth, tables }) => {
+            if (carriesAuth) {
+                assertRootAdmin(request);
+            }
+
+            authTableGate.assertAllowed(request, tables);
+        };
 
     const handleExport = async (request: Request, env: unknown): Promise<Response> => {
         const wrongMethod = methodGuard(request, ["POST"]);
@@ -241,6 +251,8 @@ const buildDataMovementAdminRoutes = (deps: DataMovementAdminRouteDeps): Record<
         if (requestedSections.includes("auth")) {
             assertRootAdmin(request);
         }
+
+        authTableGate.assertAllowed(request, body.tables);
 
         const { headers: forwardedHeaders } = await resolveForwardContext(request, env);
 
@@ -349,7 +361,8 @@ const buildDataMovementAdminRoutes = (deps: DataMovementAdminRouteDeps): Record<
             tables: probeTables,
         });
 
-        const global = syncGlobals ? await syncGlobals({ limit, sinceSeq: globalCursor }) : undefined;
+        const page = syncGlobals ? await syncGlobals({ limit, sinceSeq: globalCursor }) : undefined;
+        const global = page && { ...page, changes: authTableGate.readableChanges(request, page.changes) };
 
         return Response.json({ global, shards: shardResult.shards }, { status: 200 });
     };
@@ -444,7 +457,8 @@ const buildDataMovementAdminRoutes = (deps: DataMovementAdminRouteDeps): Record<
             // The global plane's page cap belongs to the host's `syncGlobals`, so
             // an absent `limit` leaves it genuinely unknown — unlike a shard's,
             // it cannot be inferred here.
-            hasMore = foldCdcPage(changes, global.changes, limit) || hasMore;
+            hasMore = (limit !== undefined && global.changes.length >= limit) || hasMore;
+            foldCdcPage(changes, authTableGate.readableChanges(request, global.changes), undefined);
             nextGlobalCursor = global.cursor;
         }
 
@@ -484,6 +498,11 @@ const buildDataMovementAdminRoutes = (deps: DataMovementAdminRouteDeps): Record<
                     batch !== null && typeof batch === "object" && typeof batch.shardKey === "string" && Array.isArray(batch.changes),
             );
         const globalChanges = Array.isArray(raw["globalChanges"]) ? (raw["globalChanges"] as ReadonlyArray<Record<string, unknown>>) : [];
+
+        authTableGate.assertAllowed(
+            request,
+            [...globalChanges, ...batches.flatMap((batch) => batch.changes)].map((change) => String((change as Record<string, unknown> | null)?.["table"])),
+        );
 
         const { headers: forwardedHeaders } = await resolveForwardContext(request, env);
 
@@ -546,12 +565,12 @@ const buildDataMovementAdminRoutes = (deps: DataMovementAdminRouteDeps): Record<
         const { headers: forwardedHeaders } = await resolveForwardContext(request, env);
 
         if (session !== undefined) {
-            const staged = await importSession.stage(request, forwardedHeaders, session, replaceTables, authSectionGate(request));
+            const staged = await importSession.stage(request, forwardedHeaders, session, replaceTables, importGate(request));
 
             return Response.json(staged, { status: staged.failed.length > 0 ? 207 : 200 });
         }
 
-        const replaced = await importSession.replace(request, forwardedHeaders, replaceTables, authSectionGate(request));
+        const replaced = await importSession.replace(request, forwardedHeaders, replaceTables, importGate(request));
 
         if (replaced.status === "partial") {
             return Response.json(replaced, { status: 502 });
@@ -605,7 +624,7 @@ const buildDataMovementAdminRoutes = (deps: DataMovementAdminRouteDeps): Record<
             },
             dryRun,
             onConflictParameter,
-            authSectionGate(request),
+            importGate(request),
         );
 
         // A client sends a dry run only to a worker that honours the flag, and an
@@ -654,7 +673,7 @@ const buildDataMovementAdminRoutes = (deps: DataMovementAdminRouteDeps): Record<
 
         const session = await readSession(request);
         const { headers: forwardedHeaders } = await resolveForwardContext(request, env);
-        const result = await importSession.commit(forwardedHeaders, session, authSectionGate(request));
+        const result = await importSession.commit(forwardedHeaders, session, importGate(request));
         // An outcome outside the three is a bug, never a success: 500, not `Response.json`'s default 200.
         const status: number = ({ committed: 200, partial: 502, refused: 409 } as Record<string, number | undefined>)[result.status] ?? 500;
 

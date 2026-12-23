@@ -76,7 +76,7 @@ export type { LunoraAuthApiContext, WithAuthPluginsMiddleware, WithAuthPluginsOp
 export { LunoraAuthHeadersError, withAuthPlugins } from "./middleware";
 export { default as authTables } from "./schema";
 export type { AuthOwnershipSchema, SchemaOwnedAuthSettings } from "./schema-owned";
-export { createSchemaOwnedAuth } from "./schema-owned";
+export { createSchemaOwnedAuth, declaredAuthTables } from "./schema-owned";
 export type { SessionPolicy } from "./session";
 export { sessionPresets, validateSessionPolicy } from "./session";
 export type { SessionIdentity } from "./session-identity";

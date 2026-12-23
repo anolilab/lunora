@@ -182,7 +182,7 @@ it, and sign-up invitations are stored in the same form.
   stored key describing the old address. Change addresses through the patch itself (your
   own `databaseHooks` may rewrite it; that result is seen).
 - **Rows imported through your own `authTables(...)` are trusted operator input.** The
-  admin-token import writes tables declared in `lunora/schema.ts` as given, so a user row
+  import, which needs the root admin token for these tables, writes tables declared in `lunora/schema.ts` as given, so a user row
   keeps the `emailCanonical` it carries. A `NULL` value is refilled by the backfill; an
   empty string is not, so pass `null` for a missing value. A value that does not match its
   `email` is kept. The auth data port's own import and restore recompute the value from
