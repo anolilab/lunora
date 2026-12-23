@@ -34,7 +34,7 @@
  * `cronTriggers`, `cronWorkflowTriggers`, `crossShardFanout`, `deliveryAuthorization`,
  * `durableStreams`, `events`, `globalDatabases`, `globalTables`, `hyperdrive`, `images`, `keyValueStore`,
  * `mail`, `objectStorage`, `pipelines`, `queues`, `relationGraph`,
- * `scheduler`, `secretValues`, `secrets`, `serviceIdentity`, `services`, `topics`, `vectorStore`, `workerLoaders`, `workflowRollback`,
+ * `scheduler`, `schedulerInstances`, `secretValues`, `secrets`, `serviceIdentity`, `services`, `topics`, `vectorStore`, `workerLoaders`, `workflowRollback`,
  * `workflowSchedules`, `workflows`.
  *
  * Every other key here — `adminTokenRevocation`, `authJurisdictionMove`, `conditionalWrites`, `dataExportSections`, `edgeRequestMetadata`, `hostTraceFusion`, `httpCache`,
@@ -98,7 +98,7 @@
  * (`agents`, `commitOrderedTables`, `containerEgressPolicy`,
  * `containerRuntimeScheduling`, `containerSandboxTools`, `cronTriggers`,
  * `cronWorkflowTriggers`, `crossShardFanout`, `deliveryAuthorization`, `durableStreams`, `events`, `globalDatabases`, `globalTables`, `queues`,
- * `relationGraph`, `secretValues`, `secrets`, `serviceIdentity`, `services`, `topics`, `vectorStore`, `workflowRollback`,
+ * `relationGraph`, `schedulerInstances`, `secretValues`, `secrets`, `serviceIdentity`, `services`, `topics`, `vectorStore`, `workflowRollback`,
  * `workflowSchedules`).
  * Promoting one is three lines there: a `PlatformSignals` field, plus its entry
  * in that module's signal-key list and its human-readable label — and then
@@ -725,6 +725,14 @@ export interface PlatformCapabilities {
          * so a host rates it by its SQL contract. Engine-internal and advisory.
          */
         scheduleRateBreaker?: Capability;
+
+        /**
+         * More than one scheduler instance per app: `.scheduler({ instanceName: (shardKey) => … })`, so one
+         * tenant's slow jobs hold up no other tenant's. Carried by the `ShardDirectory` namespace seam the
+         * scheduler is addressed through (an instance is a name), so a host rates it by whether its scheduler
+         * is a named object. Codegen withholds the option on a host that rates it `unsupported`.
+         */
+        schedulerInstances?: Capability;
 
         /** Secrets management. */
         secrets?: Capability;

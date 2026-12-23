@@ -117,6 +117,10 @@ const CLOUDFLARE_CAPABILITIES: PlatformCapabilities = {
             level: "native",
             note: "Cloudflare Workflows declared in wrangler `exports` (no workflows[] binding) and reached through `ctx.exports.<Class>` from the shard DO, the Worker and every WorkflowEntrypoint; needs Wrangler >= 4.142 / @cloudflare/vite-plugin >= 1.61 locally",
         },
+        schedulerInstances: {
+            level: "emulated",
+            note: "Lunora's own: an instance is a SchedulerDO addressed by another name, with its own alarm, storage and concurrency. Each registers with the primary instance the first time it is used, which is how a deployment pause and Studio reach it. Cron leases, run history and the pause flag stay on the primary",
+        },
         scheduler: {
             level: "emulated",
             note: "SchedulerDO (Lunora, on DO alarms, supports `retry.forever`) + declarative Cron Triggers; no runtime cron registration",

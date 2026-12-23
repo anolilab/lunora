@@ -262,6 +262,7 @@ const errorResponse = (error: unknown): Response => {
         return Response.json(
             {
                 code: body.code,
+                ...(body.committed === undefined ? {} : { committed: body.committed }),
                 ...(body.data === undefined ? {} : { data: body.data }),
                 ...(body.docsUrl === undefined ? {} : { docsUrl: body.docsUrl }),
                 error: body.message,

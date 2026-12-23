@@ -57,7 +57,7 @@ A value with no supported encoding — a `RegExp`, a class instance — throws i
 
 **On a `.shardBy(...)` deployment this snapshot is partial, and nothing in its result says so** — `rows` and `tables` count what the default shard holds, which looks perfectly healthy. `snapshot` therefore logs a warning on every run. Delete that line from `lunora/backup/index.ts` once you have confirmed your schema declares no `.shardBy()` table.
 
-Fanning out is not something this item can do: shard discovery lives behind the query coordinator, and neither `ctx.db` nor `ctx.scheduler` accepts a shard key. If your deployment is sharded, take whole-deployment snapshots with `lunora backup create --bucket` or the platform's built-in `backupCron` — both fan out over every shard — and use this item's `prune` for retention.
+Fanning out is not something this item can do: shard discovery lives behind the query coordinator, so an action has no list of shards to schedule itself onto. If your deployment is sharded, take whole-deployment snapshots with `lunora backup create --bucket` or the platform's built-in `backupCron` — both fan out over every shard — and use this item's `prune` for retention.
 
 ### You MUST list your tables
 

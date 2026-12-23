@@ -809,6 +809,28 @@ A one-row poke on a 20,000-row view now takes 1.1 ms instead of 7.3 ms.
 names one. A handler that keeps rows past the call clones the rows it keeps:
 `rows.iter().copied().cloned().collect::<Vec<WireValue>>()` replaces `rows.to_vec()`.
 
+### `ctx.scheduler`: a job runs on the shard that scheduled it
+
+`runAfter` / `runAt` without a `shardKey` used to run the job on the default shard, where none of a
+tenant's `.shardBy()` rows are. The job now runs on the shard that schedules it. Apps without
+`.shardBy()` see no difference, and neither do HTTP actions, which schedule as the default shard.
+
+**Migration:** delete `shardKey: ctx.shardKey` where you passed it. Pass `shardKey: null` for a job
+that has to run on the default shard. A hand-wired `createShardDO({ scheduler })` thunk now also
+receives the shard key as its second argument. `withAgentScheduleShard` is gone from `@lunora/agent`;
+the default covers agent targets too.
+
+### A mutation no longer fails when its job reaches the scheduler late
+
+A mutation whose job could not be handed to the scheduler after the commit used to throw, although
+the write was durable and the shard went on to deliver the job. It now returns its result and the
+failure is logged. A job the scheduler refuses for good (`DUPLICATE_SCHEDULE_ID`, `INVALID_INPUT`)
+still raises, and the error carries `committed: true`.
+
+**Migration:** where a caller retries a failed mutation, check `error.committed` first and do not
+repeat the call when it is `true`. See
+[scheduling](/docs/concepts/scheduling#if-the-job-cant-reach-the-scheduler).
+
 ## Recommended (non-breaking) follow-ups
 
 - **Enforce ephemeral WS admin tokens.** The worker can now reject the raw

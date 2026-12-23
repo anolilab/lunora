@@ -93,6 +93,15 @@ describe("createDispatchRunner", () => {
         });
     });
 
+    it("keeps `committed` on the rebuilt error, so a consumer does not run the write again", async () => {
+        expect.assertions(1);
+
+        const fetchImpl = (async () =>
+            Response.json({ error: { code: "DUPLICATE_SCHEDULE_ID", committed: true, message: "taken" } }, { status: 409 })) as unknown as typeof fetch;
+
+        await expect(createDispatchRunner({ env: ENV, fetchImpl, label: "@lunora/queue" })(REF)).rejects.toMatchObject({ committed: true });
+    });
+
     it("preserves the dispatch endpoint's structured code/status/data on a non-ok response", async () => {
         expect.assertions(4);
 

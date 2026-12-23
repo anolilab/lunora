@@ -20,6 +20,16 @@ type ShardConfig = NonNullable<Parameters<typeof createShardDO>[0]>;
 interface SchedulerDeclaration<Env> {
     /** The `SchedulerDO` namespace binding (typically `env.SCHEDULER`). */
     namespace: Selector<Env, DurableObjectNamespaceLike & ShardNamespaceLike>;
+
+    /**
+     * Which `SchedulerDO` instance a shard schedules through, by the shard's key. Each instance has its own alarm and
+     * concurrency, so one tenant's slow jobs do not hold up another's: `instanceName: (shardKey) => shardKey`. The
+     * instance follows the shard that SCHEDULES a job, not the shard it runs on, and `ctx.scheduler.cancel` / `get` /
+     * `list` see that instance only. Must answer the same name for the same key every time: a job scheduled under
+     * another name is out of the shard's reach. Omitted, every shard shares the `default` instance, which also holds the
+     * cron leases and the pause flag either way.
+     */
+    instanceName?: (shardKey: string) => string;
 }
 
 /** The composed app: a Cloudflare module worker (`fetch` / `scheduled` / optional `email`) plus the `ShardDO` class binding. */
@@ -181,7 +191,7 @@ class AppBuilder<Env extends object> {
             ...(this.relationExistsPushDownMode === undefined ? {} : { relationExistsPushDown: this.relationExistsPushDownMode }),
             ...(this.schedulerDeclaration
                 ? {
-                      scheduler: (rawEnv: Record<string, unknown>) => this.resolveScheduler(rawEnv as Env),
+                      scheduler: (rawEnv: Record<string, unknown>, shardKey: string) => this.resolveScheduler(rawEnv as Env, shardKey),
                   }
                 : {}),
         });
@@ -222,11 +232,12 @@ class AppBuilder<Env extends object> {
         return composed;
     }
 
-    /** Resolve the `SchedulerDO`-backed scheduler for this env; `undefined` until the namespace is wired. */
-    private resolveScheduler(env: Env): ReturnType<typeof createScheduler> | undefined {
+    /** Resolve the `SchedulerDO`-backed scheduler `shardKey` schedules through; `undefined` until the namespace is wired. */
+    private resolveScheduler(env: Env, shardKey: string | undefined): ReturnType<typeof createScheduler> | undefined {
         const namespace = this.schedulerDeclaration?.namespace(env);
+        const instanceName = shardKey === undefined ? undefined : this.schedulerDeclaration?.instanceName?.(shardKey);
 
-        return namespace ? createScheduler({ jurisdiction: false, namespace }) : undefined;
+        return namespace ? createScheduler({ jurisdiction: false, ...(instanceName === undefined ? {} : { instanceName }), namespace }) : undefined;
     }
 
     /** Fan the recorded declarations into the worker-side `createWorker` options. */
@@ -265,6 +276,10 @@ class AppBuilder<Env extends object> {
 
         if (this.schedulerDeclaration) {
             options.schedulerDO = this.schedulerDeclaration.namespace(env);
+
+            if (this.schedulerDeclaration.instanceName) {
+                options.schedulerInstanceForShard = this.schedulerDeclaration.instanceName;
+            }
         }
 
         const logArchive = resolveLogArchiveFromEnv(env);

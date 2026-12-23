@@ -764,7 +764,7 @@ class LunoraClient {
         imported: number;
         queued: number;
     }>;
-    subscribeScheduledJobs(onJobs: (jobs: ScheduleRecord[]) => void): Unsubscribe;
+    subscribeScheduledJobs(onJobs: (jobs: ScheduleRecord[]) => void, { instance }?: SchedulerInstanceOptions): Unsubscribe;
     resnapshot<F extends FunctionReference>(function_: F, args: ArgsOf<F>, options?: {
         shardKey?: string;
     }): void;
@@ -819,6 +819,7 @@ class LunoraClient {
 ```ts
 type LunoraClientError = Error & {
     code?: LunoraErrorCode | (string & {});
+    committed?: true;
     data?: unknown;
     docsUrl?: string;
     headers?: Readonly<Record<string, string>>;
@@ -1330,6 +1331,14 @@ type ScheduledJobState = "canceled" | "failed" | "pending" | "running" | "succee
 interface ScheduledJobView extends ScheduleRecord {
     completedAt?: number;
     state: ScheduledJobState;
+}
+```
+
+### `SchedulerInstanceOptions` (interface)
+
+```ts
+interface SchedulerInstanceOptions {
+    instance?: string;
 }
 ```
 
@@ -1976,21 +1985,22 @@ class LunoraAdminClient extends LunoraClient {
     shardTraffic(table: string): Promise<ShardTrafficResult>;
     getDeploymentPause(): Promise<DeploymentPauseStatus>;
     setDeploymentPause(paused: boolean, reason?: string): Promise<DeploymentPauseStatus>;
-    listScheduledJobs(): Promise<ScheduleRecord[]>;
-    schedulerStatus(): Promise<SchedulerStatus>;
-    getScheduledJob(id: string): Promise<ScheduledJobView | null>;
-    listScheduledHistory(options?: {
+    listSchedulerInstances(): Promise<string[]>;
+    listScheduledJobs(options?: SchedulerInstanceOptions): Promise<ScheduleRecord[]>;
+    schedulerStatus(options?: SchedulerInstanceOptions): Promise<SchedulerStatus>;
+    getScheduledJob(id: string, options?: SchedulerInstanceOptions): Promise<ScheduledJobView | null>;
+    listScheduledHistory(options?: SchedulerInstanceOptions & {
         cursor?: string;
     }): Promise<ScheduledHistoryPage>;
     listCronRuns(): Promise<CronRunsResult>;
-    cancelScheduledJob(id: string): Promise<{
+    cancelScheduledJob(id: string, options?: SchedulerInstanceOptions): Promise<{
         cancelled: boolean;
     }>;
-    listDeadJobs(): Promise<ScheduleRecord[]>;
-    retryDeadJob(id: string): Promise<{
+    listDeadJobs(options?: SchedulerInstanceOptions): Promise<ScheduleRecord[]>;
+    retryDeadJob(id: string, options?: SchedulerInstanceOptions): Promise<{
         retried: boolean;
     }>;
-    removeDeadJob(id: string): Promise<{
+    removeDeadJob(id: string, options?: SchedulerInstanceOptions): Promise<{
         removed: boolean;
     }>;
     listWorkflowInstances(options: {

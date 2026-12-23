@@ -640,6 +640,14 @@ const emitCapabilityShardWiring = (capabilities: ReadonlySet<CapabilityKey>): Ca
     return { actionBuild, actionFields, configFields, everyBuild, everyFields, importLines, stubs };
 };
 
+/**
+ * The scheduler for a write made outside a dispatch (a Studio edit, an import, a TTL sweep, source ingest), whose
+ * triggers have no mutation ctx to take one from. What they schedule belongs to this shard, as it does from a mutation.
+ * No deferral window is ever opened on it, so a job goes out at once.
+ */
+const TRIGGER_SCHEDULER_SOURCE =
+    "withDeferredSchedules((config.scheduler?.(env, this.schedulerShardKey()) ?? schedulerStub) as SchedulerLike, undefined, undefined, this.currentShardKey())";
+
 export {
     emitAlertsFragments,
     emitCapabilityShardWiring,
@@ -650,4 +658,5 @@ export {
     emitRelationFanout,
     emitShardRegistryFragments,
     renderThrowingStub,
+    TRIGGER_SCHEDULER_SOURCE,
 };

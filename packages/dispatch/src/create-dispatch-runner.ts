@@ -132,7 +132,13 @@ const toDispatchError = (label: string, response: Response, rawBody: string, mes
         const errorBody = parsed?.error;
 
         if (typeof errorBody === "object" && errorBody !== null && typeof (errorBody as { code?: unknown }).code === "string") {
-            const { code, data, docsUrl, message } = errorBody as { code: string; data?: unknown; docsUrl?: unknown; message?: unknown };
+            const { code, committed, data, docsUrl, message } = errorBody as {
+                code: string;
+                committed?: unknown;
+                data?: unknown;
+                docsUrl?: unknown;
+                message?: unknown;
+            };
             const error = markAsDispatchFailure(
                 new LunoraError(code, typeof message === "string" ? message : undefined, { data, ...(typeof docsUrl === "string" ? { docsUrl } : {}), status }),
                 messageId,
@@ -140,6 +146,11 @@ const toDispatchError = (label: string, response: Response, rawBody: string, mes
 
             if (response.headers.get(DISPATCH_DECLINED_HEADER) === "1") {
                 Object.defineProperty(error, DISPATCH_DECLINE_BRAND, { value: true });
+            }
+
+            // The mutation's writes are durable, so the caller must be able to tell before running it again.
+            if (committed === true) {
+                Object.assign(error, { committed: true });
             }
 
             return error;

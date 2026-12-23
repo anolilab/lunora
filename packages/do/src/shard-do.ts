@@ -2085,8 +2085,8 @@ const hasRootSpanContent = (entry: DispatchSpanEntry | undefined): boolean =>
     entry !== undefined && (entry.collector !== undefined || nonEmptyTallies(entry).length > 0);
 
 /**
- * Whether a mutation's failure happened after its writes committed. The generated dispatcher
- * marks such an error `committed`, because the rows it failed to follow up on are already durable.
+ * Whether a mutation's failure happened after its writes committed. `@lunora/server`'s deferred-schedule
+ * settle marks such an error `committed`, because the rows it failed to follow up on are already durable.
  */
 const isCommittedFailure = (error: unknown): boolean => typeof error === "object" && error !== null && (error as { committed?: unknown }).committed === true;
 
@@ -7256,6 +7256,17 @@ abstract class ShardDO {
     /** This DO's shard key (its DO name), or `__root__` for the single-DO default. The `tenantBy` mapper binds it into the source query. */
     protected currentShardKey(): string {
         return this.runner.shardKey ?? ROOT_SHARD_NAME;
+    }
+
+    /**
+     * The shard key this DO's scheduler is picked by: its own, or on a read replica the owner's. A
+     * query served by a replica reads the jobs the owner scheduled, and the replica's own name would
+     * pick, and register, an instance no job is ever in.
+     */
+    protected schedulerShardKey(): string {
+        const shardKey = this.currentShardKey();
+
+        return parseReplicaName(shardKey)?.ownerKey ?? shardKey;
     }
 
     /**

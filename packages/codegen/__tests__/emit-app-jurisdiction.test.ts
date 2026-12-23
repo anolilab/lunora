@@ -26,7 +26,7 @@ describe("emitApp — schema jurisdiction", () => {
 
         const output = emitApp({ ...baseOptions, hasScheduler: true, jurisdiction: "eu" });
 
-        expect(output).toContain('createScheduler({ jurisdiction: "eu", ...{ env }, namespace })');
+        expect(output).toContain('createScheduler({ jurisdiction: "eu", ...{ env }, ...(instanceName === undefined ? {} : { instanceName }), namespace })');
     });
 
     it("keeps ctx.scheduler un-pinned with an explicit `false` when no jurisdiction is declared", () => {
@@ -34,7 +34,7 @@ describe("emitApp — schema jurisdiction", () => {
 
         const output = emitApp({ ...baseOptions, hasScheduler: true });
 
-        expect(output).toContain("createScheduler({ jurisdiction: false, namespace })");
+        expect(output).toContain("createScheduler({ jurisdiction: false, ...(instanceName === undefined ? {} : { instanceName }), namespace })");
     });
 
     it.each([

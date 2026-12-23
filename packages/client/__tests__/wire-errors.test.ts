@@ -38,6 +38,13 @@ describe("reconstructError", () => {
         expect(error.docsUrl).toBeUndefined();
     });
 
+    it("keeps `committed`, so a caller can tell a durable write from a rollback", () => {
+        expect.assertions(2);
+
+        expect(reconstructError({ code: "DUPLICATE_SCHEDULE_ID", committed: true }).committed).toBe(true);
+        expect(reconstructError({ code: "DUPLICATE_SCHEDULE_ID" }).committed).toBeUndefined();
+    });
+
     it("wire-decodes a valid data value", () => {
         expect.assertions(2);
 

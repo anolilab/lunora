@@ -35,7 +35,7 @@ import {
     RESUBSCRIBE_CONCURRENCY,
     SOCKET_STABLE_MS,
 } from "./client-tuning";
-import { deriveWsUrl, joinUrl, parseSocketUrl, serializeSocketUrl } from "./client-urls";
+import { deriveWsUrl, joinUrl, parseSocketUrl, serializeSocketUrl, withQuery } from "./client-urls";
 import type { ConnectionStatus, ManagedSocketState, ShardConnection, WSState } from "./connection-state";
 import {
     AGGREGATE_STATUS_ORDER,
@@ -161,6 +161,7 @@ import type {
     ReturnOf,
     RoomRef,
     ScheduleRecord,
+    SchedulerInstanceOptions,
     ServerDataMessage,
     ServerErrorMessage,
     ServerIdentityMessage,
@@ -3738,10 +3739,11 @@ class LunoraClient {
      * configured backoff. Requires `wsTicket` to be set to an admin credential
      * (the browser can't send an `Authorization` header on a WS) — a
      * {@link WsTokenProvider} minting the ephemeral sub-token, so the master
-     * credential stays out of the URL. Returns an
-     * unsubscribe function that closes the socket and stops reconnecting.
+     * credential stays out of the URL. `instance` picks a scheduler instance, as on
+     * `listScheduledJobs`. Returns an unsubscribe function that closes the socket
+     * and stops reconnecting.
      */
-    public subscribeScheduledJobs(onJobs: (jobs: ScheduleRecord[]) => void): Unsubscribe {
+    public subscribeScheduledJobs(onJobs: (jobs: ScheduleRecord[]) => void, { instance }: SchedulerInstanceOptions = {}): Unsubscribe {
         this.assertOpen();
 
         if (this.WebSocketImpl === undefined) {
@@ -3749,7 +3751,7 @@ class LunoraClient {
         }
 
         // The admin socket lives on the shard's own origin, as it always has: a custom `wsUrl` (a proxy, a query) does not move it.
-        const channel = this.openSupplementarySocket(joinUrl(deriveWsUrl(this.url), SCHEDULED_WS_PATH), {
+        const channel = this.openSupplementarySocket(joinUrl(deriveWsUrl(this.url), withQuery(SCHEDULED_WS_PATH, { instance })), {
             onMessage: (event: MessageEvent) => {
                 // `lastFrameAt` is stamped by `openManagedSocket` itself (its
                 // `message` listener) for every caller — nothing to do here

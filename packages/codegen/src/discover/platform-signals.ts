@@ -40,6 +40,8 @@ interface PlatformCodeSignals {
     liveContext: boolean;
     /** A `defineLiveStream` call: a topic SSE stream the shard serves over its subscriber registry. */
     liveStreams: boolean;
+    /** A `.scheduler({ instanceName })` call on the app builder: a `SchedulerDO` instance per shard. */
+    schedulerInstances: boolean;
     /** A `ctx.secrets` read — the Secrets Store facade, which needs a host binding. */
     secrets: boolean;
     /** A `defineWebSocket` route alone, not a room: the delivery-authorization refusal covers routes, and rooms are disabled rather than refused. */
@@ -125,6 +127,7 @@ const declaresKey = (node: Node | undefined, keys: ReadonlySet<string>): boolean
 const DURABLE_KEY = new Set(["durable"]);
 const ROLLBACK_KEY = new Set(["rollback"]);
 const BROWSER_KEY = new Set(["browser"]);
+const INSTANCE_NAME_KEY: ReadonlySet<string> = new Set(["instanceName"]);
 
 /** The called function's name: `stream`, `defineStep`, also through a namespace (`workflow.defineStep`). */
 const calleeName = (call: CallExpression): string => {
@@ -346,6 +349,12 @@ const isAppBuilderCall = (sourceFile: SourceFile, call: CallExpression, method: 
 
 const isDeliveryAuthorizationCall = (sourceFile: SourceFile, call: CallExpression): boolean => isAppBuilderCall(sourceFile, call, "deliveryAuthorization");
 
+/** True for `<app builder>.scheduler({ instanceName, … })`. The member is checked first, because resolving a receiver walks declarations. */
+const isSchedulerInstancesCall = (sourceFile: SourceFile, call: CallExpression): boolean =>
+    memberAccessOf(call.getExpression())?.member === "scheduler" &&
+    call.getArguments().some((argument) => declaresKey(resolveObjectLiteral(sourceFile, argument), INSTANCE_NAME_KEY)) &&
+    isAppBuilderCall(sourceFile, call, "scheduler");
+
 /** The option keys that make each signal call a declaration. */
 const SIGNAL_CALLS: ReadonlyMap<string, { keys: ReadonlySet<string>; signal: Exclude<keyof PlatformCodeSignals, "secrets"> }> = new Map([
     ["defineContainer", { keys: EGRESS_POLICY_KEYS, signal: "containerEgressPolicy" }],
@@ -380,6 +389,10 @@ const declarationSignal = (sourceFile: SourceFile, call: CallExpression): keyof 
     if (memberAccessOf(call.getExpression())?.member === "browser") {
         // Name check first: resolving the receiver walks declarations, which is quadratic over every call in a large file.
         return isAppBuilderCall(sourceFile, call, "browser") ? "browserConfigured" : undefined;
+    }
+
+    if (isSchedulerInstancesCall(sourceFile, call)) {
+        return "schedulerInstances";
     }
 
     return DECLARATION_SIGNALS[name] ?? (isDeliveryAuthorizationCall(sourceFile, call) ? "deliveryAuthorization" : undefined);
@@ -429,7 +442,10 @@ const isAppHookImported = (configFile: SourceFile): boolean => {
  * too, so the source walk never reaches either. Only the builder calls are read here: the name-only declarations
  * are a `lunora/` concern.
  */
-const readOutsideFileSignals = (project: Project, outsideFile: string): Pick<PlatformCodeSignals, "browserConfigured" | "deliveryAuthorization"> => {
+const readOutsideFileSignals = (
+    project: Project,
+    outsideFile: string,
+): Pick<PlatformCodeSignals, "browserConfigured" | "deliveryAuthorization" | "schedulerInstances"> => {
     // Syntax only, in a throwaway Project: a file added to the shared Project after it is built
     // throws the program and its type checker away, and the next refresh would drop it again.
     const configFile =
@@ -447,6 +463,7 @@ const readOutsideFileSignals = (project: Project, outsideFile: string): Pick<Pla
             isAppHookImported(configFile) ||
             configCalls.some((call) => isAppBuilderCall(configFile, call, "browser") || callSignal(configFile, call) === "browserConfigured"),
         deliveryAuthorization: configCalls.some((call) => isDeliveryAuthorizationCall(configFile, call)),
+        schedulerInstances: configCalls.some((call) => isSchedulerInstancesCall(configFile, call)),
     };
 };
 
@@ -477,6 +494,7 @@ const discoverPlatformSignals = (project: Project, lunoraDirectory: string, proj
         durableStreams: false,
         liveContext: false,
         liveStreams: false,
+        schedulerInstances: false,
         secrets: false,
         socketRoutes: false,
         typedWebSockets: false,
@@ -524,7 +542,11 @@ const discoverPlatformSignals = (project: Project, lunoraDirectory: string, proj
     signals.typedWebSockets = signals.typedWebSockets || signals.socketRoutes;
 
     for (const outsideFile of new Set([projectConfigFile, workerEntry])) {
-        if (outsideFile === undefined || !existsSync(outsideFile) || (signals.deliveryAuthorization && signals.browserConfigured)) {
+        if (
+            outsideFile === undefined ||
+            !existsSync(outsideFile) ||
+            (signals.deliveryAuthorization && signals.browserConfigured && signals.schedulerInstances)
+        ) {
             continue;
         }
 
@@ -532,6 +554,7 @@ const discoverPlatformSignals = (project: Project, lunoraDirectory: string, proj
 
         signals.browserConfigured = signals.browserConfigured || fromFile.browserConfigured;
         signals.deliveryAuthorization = signals.deliveryAuthorization || fromFile.deliveryAuthorization;
+        signals.schedulerInstances = signals.schedulerInstances || fromFile.schedulerInstances;
     }
 
     return signals;

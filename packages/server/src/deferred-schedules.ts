@@ -1,6 +1,8 @@
 import { assertDedupKey, assertScheduleDelay, assertScheduleInstant, resolveScheduleId } from "@lunora/scheduler";
 import { encodeArgsOrThrow } from "@lunora/wire";
 
+import { AGENT_RUN_FUNCTION_PATH } from "../../../shared/scheduler-dispatch";
+
 /**
  * `ctx.scheduler.runAfter(0, …)` — documented as "the deterministic equivalent
  * of an `afterCommit` hook" — held until the mutation's transaction has actually
@@ -129,7 +131,9 @@ interface ScheduleOutbox {
     /**
      * Run one post-commit hand-off under the store's eye and release custody when it lands, so an
      * operator who drops the entry while the call is still awaiting the scheduler is seen, and the
-     * job is taken back out when it lands. When absent the facade runs the call and `forget`s the id.
+     * job is taken back out when it lands. A failure it will retry is its own to log, and it
+     * resolves: the write is durable and the job is kept. It rejects with one the caller has to see.
+     * When absent the facade runs the call and `forget`s the id, and every failure is the caller's.
      */
     handOff?: (id: string, run: () => Promise<unknown>, token?: string) => Promise<void>;
 
@@ -143,6 +147,7 @@ interface ScheduleOutbox {
      * to reproduce the fire time the caller asked for, not the wait.
      */
     record: (id: string, envelope: { args: unknown; options: Record<string, unknown> | undefined; target: unknown; when: number }) => string | undefined;
+
     /** Ask the host to wake its retry loop — called when a dispatch left entries behind. */
     wake: () => void;
 }
@@ -195,6 +200,18 @@ const scheduleTargetLabel = (target: unknown): string => {
     const named = reference.__lunoraRef ?? reference.binding;
 
     return typeof named === "string" ? named : "<unknown>";
+};
+
+/**
+ * Mark an error raised after the commit, so a caller can tell it from a rolled-back mutation and does
+ * not run the write again.
+ */
+const markCommitted = (error: unknown): Error => {
+    if (typeof error === "object" && error !== null) {
+        Object.assign(error, { committed: true });
+    }
+
+    return error as Error;
 };
 
 /** The nearest window up the chain that has not settled yet, if any. */
@@ -262,6 +279,30 @@ const handOffDeferred = async (outbox: ScheduleOutbox | undefined, { id, run, to
 };
 
 /**
+ * Hand over every buffered call, in declaration order.
+ * @returns the failures the caller has to see; an outbox that keeps the job absorbs its own
+ */
+const handOffAll = async (outbox: ScheduleOutbox | undefined, draining: ReadonlyArray<PendingSchedule>): Promise<unknown[]> => {
+    const failures: unknown[] = [];
+
+    for (const pendingSchedule of draining) {
+        try {
+            // eslint-disable-next-line no-await-in-loop -- declaration order is the contract: `runAfter(0, a)` then `runAfter(0, b)` must enqueue a before b
+            await handOffDeferred(outbox, pendingSchedule);
+        } catch (error) {
+            failures.push(error);
+        }
+    }
+
+    if (failures.length > 0) {
+        // Entries survived this drain, so the host's retry loop has work.
+        outbox?.wake();
+    }
+
+    return failures;
+};
+
+/**
  * The caller's options with the scheduling user's id set as `dedupUserId`, which `@lunora/scheduler`'s
  * client hashes into the key's dedup scope. A `dedupUserId` the caller passed itself is dropped when
  * there is no user, so app code cannot choose the scope its key is deduped in.
@@ -280,6 +321,23 @@ const withDedupUser = (options: Record<string, unknown> | undefined, userId: (()
 };
 
 /**
+ * The caller's options with the shard the job runs on settled: the one it named, else the shard that
+ * schedules it, because that is where the rows the job is about are. `null` asks for the default
+ * shard, which only the worker knows, so it is sent as no key at all. Settled before custody is
+ * taken, so a replay runs where the live call would have.
+ */
+const withScheduleShard = (label: string, options: Record<string, unknown> | undefined, shardKey: string | undefined): Record<string, unknown> | undefined => {
+    const named = options?.["shardKey"];
+
+    if (named === null) {
+        return { ...options, shardKey: undefined };
+    }
+
+    // The agent run-start mutation reads the agent threads, which only the default shard has; the worker refuses it anywhere else.
+    return named !== undefined || shardKey === undefined || label === AGENT_RUN_FUNCTION_PATH ? options : { ...options, shardKey };
+};
+
+/**
  * Wrap a scheduler so `runAfter`/`runAt` can be held for a transaction.
  *
  * Call once per dispatch, OUTSIDE the read-stamping wrapper: the spread reads
@@ -293,8 +351,14 @@ const withDedupUser = (options: Record<string, unknown> | undefined, userId: (()
  * @param outbox durable custody for buffered calls; absent on a harness with no store
  * @param userId reads the user the call is scheduled for, at each call; the raw id is fixed in
  * the custody record, so a replay with no identity still lands in the same dedup scope
+ * @param shardKey the shard this scheduler belongs to: where a job that names no `shardKey` runs
  */
-export const withDeferredSchedules = <S extends SchedulerLike>(scheduler: S, outbox?: ScheduleOutbox, userId?: () => string | undefined): S => {
+export const withDeferredSchedules = <S extends SchedulerLike>(
+    scheduler: S,
+    outbox?: ScheduleOutbox,
+    userId?: () => string | undefined,
+    shardKey?: string,
+): S => {
     const inner = scheduler as unknown as Record<string, unknown>;
     const queue: ScheduleQueue = { decisions: new Map(), innermost: undefined, outbox };
 
@@ -308,13 +372,12 @@ export const withDeferredSchedules = <S extends SchedulerLike>(scheduler: S, out
         args: unknown,
         callerOptions: Record<string, unknown> | undefined,
     ): Promise<string> => {
-        const options = withDedupUser(callerOptions, userId);
+        const label = scheduleTargetLabel(target);
+        const options = withDedupUser(withScheduleShard(label, callerOptions, shardKey), userId);
         // The schedule-rate budget, decided once per target per dispatch. A fan-out of many
         // jobs to one target from one invocation is one decision, so it is never deferred
         // piecemeal. A deferral only moves the job later: a job already due after the
         // deferral keeps its time. See schedule-rate-breaker.ts in `@lunora/do`.
-        const label = scheduleTargetLabel(target);
-
         if (!queue.decisions.has(label)) {
             queue.decisions.set(label, queue.outbox?.admit(label));
         }
@@ -353,7 +416,8 @@ export const withDeferredSchedules = <S extends SchedulerLike>(scheduler: S, out
         // mutation that had already succeeded. Encoded here it rolls the mutation
         // back, which is the answer a caller can act on.
         const token = queue.outbox?.record(id, {
-            args: encodeArgsOrThrow(`ctx.scheduler.${method}`, scheduleTargetLabel(target), args),
+            // `?? {}`: an absent `args` would be dropped from the stored JSON, and the retry loop refuses a row without one.
+            args: encodeArgsOrThrow(`ctx.scheduler.${method}`, scheduleTargetLabel(target), args ?? {}),
             options: custodied,
             target,
             // Whole milliseconds, rounded up — the instant `@lunora/scheduler`'s
@@ -418,15 +482,16 @@ export const withDeferredSchedules = <S extends SchedulerLike>(scheduler: S, out
  * enqueue can no longer fail the write that queued it — and abandoning the rest
  * of the batch on the first failure loses jobs the caller was told (by the id it
  * was handed) were scheduled. So every buffered call is attempted, in declaration
- * order, and what failed is reported once at the end — as itself when one job
- * failed, so its code and status survive, and as an `AggregateError` when several
- * did.
+ * order.
  *
- * A failure still throws, and that is deliberate: a caller error the scheduler
- * refuses (`DUPLICATE_SCHEDULE_ID`, `INVALID_INPUT`) must reach the developer who
- * caused it. What changed is that the throw is no longer the only thing standing
- * between the job and oblivion — the outbox entry survives it, so the answer to
- * "the caller swallowed that error" is a retry rather than a lost job.
+ * A failure the outbox will retry is not raised: the write is durable and the job
+ * is still in custody, so an error would read as "nothing happened" and a caller
+ * that repeated the call would write twice. What is raised, marked
+ * `committed: true`, is a refusal no retry can change (`DUPLICATE_SCHEDULE_ID`,
+ * `INVALID_INPUT`), and any failure nothing will retry (no outbox, or no
+ * scheduler to retry through) — as itself when one job failed, so its code and
+ * status survive, and as an `AggregateError` when several did.
+ *
  * The caller's own post-commit work must still run: a settle that throws does not
  * excuse skipping the deferred-delete flush behind it.
  * @param context the dispatch context whose `scheduler` carries the queue
@@ -486,35 +551,23 @@ export const beginDeferredSchedules = (context: DeferredScheduleContext): ((comm
             return;
         }
 
-        const failures: unknown[] = [];
-
-        for (const pendingSchedule of draining) {
-            try {
-                // eslint-disable-next-line no-await-in-loop -- declaration order is the contract: `runAfter(0, a)` then `runAfter(0, b)` must enqueue a before b
-                await handOffDeferred(queue.outbox, pendingSchedule);
-            } catch (error) {
-                failures.push(error);
-            }
-        }
-
+        const failures = await handOffAll(queue.outbox, draining);
         const [first, ...rest] = failures;
 
         if (first !== undefined) {
-            // Entries survived this drain, so the host's retry loop has work. Asked
-            // for before the throw, which is the only other exit from here.
-            queue.outbox?.wake();
-
             // A lone failure is rethrown AS ITSELF: the SchedulerDO's refusals are
             // coded (`DUPLICATE_SCHEDULE_ID`, `INVALID_INPUT`) and that code decides
             // the status and whether the message survives redaction, all of which an
             // aggregate would bury. Several become one error naming them together,
             // because there is no single answer to give.
-            throw rest.length === 0
-                ? (first as Error)
-                : new AggregateError(
-                      failures,
-                      `ctx.scheduler: ${String(failures.length)} of ${String(draining.length)} deferred jobs failed to reach the scheduler after the commit`,
-                  );
+            throw markCommitted(
+                rest.length === 0
+                    ? first
+                    : new AggregateError(
+                          failures,
+                          `ctx.scheduler: ${String(failures.length)} of ${String(draining.length)} deferred jobs failed to reach the scheduler after the commit`,
+                      ),
+            );
         }
     };
 };

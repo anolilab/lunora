@@ -15,6 +15,8 @@ import { resolveHint } from "./hints";
 /** The client-facing error envelope body. */
 export interface ErrorBody {
     code: string;
+    /** Set when a mutation failed after its writes committed: the call must not be repeated. */
+    committed?: true;
     data?: unknown;
     docsUrl?: string;
     hint?: ErrorHint;
@@ -53,13 +55,15 @@ export interface ToErrorBodyResult {
  */
 export const toErrorBody = (error: unknown, options: ToErrorBodyOptions = {}): ToErrorBodyResult => {
     const redactedMessage = options.redactedMessage ?? "Internal error";
+    // Kept on a redacted body too: it says nothing about the failure, only that the write is durable.
+    const committed = (error as { committed?: unknown } | null | undefined)?.committed === true ? { committed: true as const } : {};
 
     if (isLunoraError(error)) {
         if (isInternalCode(error.code)) {
-            return { body: { code: error.code, message: redactedMessage }, redacted: true, status: error.status };
+            return { body: { code: error.code, message: redactedMessage, ...committed }, redacted: true, status: error.status };
         }
 
-        const body: ErrorBody = { code: error.code, message: error.message };
+        const body: ErrorBody = { code: error.code, message: error.message, ...committed };
 
         if (error.data !== undefined && options.encodeData !== undefined) {
             body.data = options.encodeData(error.data);
@@ -86,5 +90,5 @@ export const toErrorBody = (error: unknown, options: ToErrorBodyOptions = {}): T
         return { body, redacted: false, status: error.status };
     }
 
-    return { body: { code: options.fallbackCode ?? "INTERNAL", message: redactedMessage }, redacted: true, status: 500 };
+    return { body: { code: options.fallbackCode ?? "INTERNAL", message: redactedMessage, ...committed }, redacted: true, status: 500 };
 };

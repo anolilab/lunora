@@ -45,7 +45,7 @@ interface AcceptedJob {
 }
 
 /** Every option the fake scheduler was handed, accepted or not, in call order. */
-type ReceivedOptions = Record<string, unknown> | undefined;
+type ReceivedOptions = (Record<string, unknown> & { id?: string }) | undefined;
 
 /**
  * The DO state the shard is constructed with. `transaction` is the host primitive
@@ -132,6 +132,8 @@ interface Harness {
     outbox: () => { attempts: number; dead: number; id: string }[];
     /** Options the scheduler was handed on each call. */
     received: ReceivedOptions[];
+    /** The shard key the scheduler was built for, on each call it took. */
+    receivedBy: string[];
     /** Make `cancel` answer `{ cancelled: false }` whatever the scheduler holds. */
     refuseCancels: (refuse: boolean) => void;
     /** Make a confirmed `cancel` remove the job, as the real scheduler does, so a second cancel finds nothing. */
@@ -156,6 +158,7 @@ interface Harness {
 const createHarness = (configuration: { scheduler?: boolean } = {}): Harness => {
     const scheduled: AcceptedJob[] = [];
     const received: ReceivedOptions[] = [];
+    const receivedBy: string[] = [];
     const alarms: number[] = [];
     const cancelled: string[] = [];
     const cancelOutcomes: boolean[] = [];
@@ -190,8 +193,9 @@ const createHarness = (configuration: { scheduler?: boolean } = {}): Harness => 
         };
     };
 
-    const accept = async (target: unknown, args: unknown, options?: { id?: string }): Promise<string> => {
+    const accept = async (target: unknown, args: unknown, options: ReceivedOptions, shardKey: string): Promise<string> => {
         received.push(options);
+        receivedBy.push(shardKey);
         order.push("run");
 
         if (held !== undefined) {
@@ -228,7 +232,7 @@ const createHarness = (configuration: { scheduler?: boolean } = {}): Harness => 
     const ShardClass = createShardDO({
         scheduler:
             (configuration.scheduler ?? true)
-                ? () => {
+                ? (_env, shardKey) => {
                       return {
                           cancel: async (id: string): Promise<{ cancelled: boolean }> => {
                               if (heldCancel !== undefined) {
@@ -265,9 +269,9 @@ const createHarness = (configuration: { scheduler?: boolean } = {}): Harness => 
                               return { cancelled: holds };
                           },
                           runAfter: async (_delayMs: number, target: unknown, args: unknown, options?: { id?: string }): Promise<string> =>
-                              accept(target, args, options),
+                              accept(target, args, options, shardKey),
                           runAt: async (_timestampMs: number, target: unknown, args: unknown, options?: { id?: string }): Promise<string> =>
-                              accept(target, args, options),
+                              accept(target, args, options, shardKey),
                       };
                   }
                 : undefined,
@@ -411,6 +415,7 @@ const createHarness = (configuration: { scheduler?: boolean } = {}): Harness => 
                     return { attempts: row.attempts, dead: row.dead, id: row.id };
                 }),
         received,
+        receivedBy,
         retry: () => shard.retry(),
         run,
         scheduled,
@@ -420,6 +425,9 @@ const createHarness = (configuration: { scheduler?: boolean } = {}): Harness => 
         },
     };
 };
+
+/** The log line a failed post-commit hand-off leaves: the caller is answered normally, so this is where it shows. */
+const HAND_OFF_FAILED = { level: "warn", message: expect.stringContaining("was not handed to the scheduler: SchedulerDO unreachable") as string };
 
 const register = (path: string, kind: "action" | "mutation" | "query", handler: (ctx: TestCtx) => unknown): void => {
     (LUNORA_FUNCTIONS as unknown as Record<string, unknown>)[path] = { args: {}, handler, kind };
@@ -478,6 +486,16 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
             return { ok: true };
         });
 
+        for (const [name, options] of [
+            ["Own", undefined],
+            ["Other", { shardKey: "shard-b" }],
+            ["Default", { shardKey: null }],
+        ] as const) {
+            register(`outbox:toShard${name}`, "mutation", async (ctx) => {
+                await ctx.scheduler.runAfter(0, { __lunoraRef: "outbox:charge" }, {}, options);
+            });
+        }
+
         register("outbox:countNotes", "query", async (ctx) => {
             const rows = await ctx.db.query("notes").collect();
 
@@ -493,7 +511,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
         harness.setReachable(false);
         harness.shard.underMutationId("m-1");
 
-        await expect(harness.shard.handleRpc("outbox:orderPlaced", {})).rejects.toThrow("SchedulerDO unreachable");
+        await expect(harness.shard.handleRpc("outbox:orderPlaced", {})).resolves.toMatchObject({ ok: true });
 
         // The mutation's writes are durable...
         await expect(harness.shard.handleRpc("outbox:countNotes", {})).resolves.toBe(1);
@@ -518,6 +536,26 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
 
         expect(harness.scheduled).toStrictEqual([{ args: { orderId: "o-1" }, id: cached?.value.jobId, target: { __lunoraRef: "outbox:charge" } }]);
         expect(harness.outbox()).toStrictEqual([]);
+    });
+
+    it.each([
+        ["the shard that scheduled it", "outbox:toShardOwn", "shard-a"],
+        ["the shard the call named", "outbox:toShardOther", "shard-b"],
+        ["the default shard for `null`", "outbox:toShardDefault", undefined],
+    ])("sends a job to %s, live and on the replay, through the same scheduler", async (_label, path, expected) => {
+        expect.assertions(2);
+
+        const harness = createHarness();
+
+        harness.setReachable(false);
+        await harness.shard.handleRpc(path, {});
+        harness.setReachable(true);
+        harness.makeDue();
+        await harness.retry();
+
+        expect(harness.received.map((options) => (options as { shardKey?: string } | undefined)?.shardKey)).toStrictEqual([expected, expected]);
+        // Built for this shard both times: another shard's instance would hold a job this one cannot cancel.
+        expect(harness.receivedBy).toStrictEqual(["shard-a", "shard-a"]);
     });
 
     it("takes no custody at all when the dispatch succeeds", async () => {
@@ -567,7 +605,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
 
         harness.setReachable(false);
 
-        await expect(harness.shard.handleRpc("outbox:orderPlaced", {})).rejects.toThrow("SchedulerDO unreachable");
+        await expect(harness.shard.handleRpc("outbox:orderPlaced", {})).resolves.toMatchObject({ ok: true });
 
         const id = harness.outbox()[0]?.id ?? "<no entry>";
         const { entered, release } = harness.hold();
@@ -583,7 +621,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
 
         // The reset stands: the stale attempt neither counted itself nor pushed the entry out.
         expect(harness.outbox()).toStrictEqual([{ attempts: 0, dead: 0, id }]);
-        expect(harness.logs("scheduler:outbox")).toStrictEqual([]);
+        expect(harness.logs("scheduler:outbox")).toStrictEqual([HAND_OFF_FAILED]);
     });
 
     it("ends custody with the job at the scheduler when a Retry now races an attempt that then lands", async () => {
@@ -593,7 +631,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
 
         harness.setReachable(false);
 
-        await expect(harness.shard.handleRpc("outbox:orderPlaced", {})).rejects.toThrow("SchedulerDO unreachable");
+        await expect(harness.shard.handleRpc("outbox:orderPlaced", {})).resolves.toMatchObject({ ok: true });
 
         const id = harness.outbox()[0]?.id ?? "<no entry>";
         const { entered, release } = harness.hold();
@@ -622,7 +660,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
 
         harness.setReachable(false);
 
-        await expect(harness.shard.handleRpc("outbox:orderPlaced", {})).rejects.toThrow("SchedulerDO unreachable");
+        await expect(harness.shard.handleRpc("outbox:orderPlaced", {})).resolves.toMatchObject({ ok: true });
 
         const id = harness.outbox()[0]?.id ?? "<no entry>";
         const older = harness.hold();
@@ -658,7 +696,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
 
         harness.setReachable(false);
 
-        await expect(harness.shard.handleRpc("outbox:orderPlaced", {})).rejects.toThrow("SchedulerDO unreachable");
+        await expect(harness.shard.handleRpc("outbox:orderPlaced", {})).resolves.toMatchObject({ ok: true });
 
         const id = harness.outbox()[0]?.id ?? "<no entry>";
 
@@ -675,7 +713,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
 
         harness.setReachable(false);
 
-        await expect(harness.shard.handleRpc("outbox:orderPlaced", {})).rejects.toThrow("SchedulerDO unreachable");
+        await expect(harness.shard.handleRpc("outbox:orderPlaced", {})).resolves.toMatchObject({ ok: true });
 
         const id = harness.outbox()[0]?.id ?? "<no entry>";
 
@@ -684,7 +722,10 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
 
         // The scheduler answered "not found": never accepted, or accepted with the answer lost and already run.
         expect(harness.outbox()).toStrictEqual([]);
-        expect(harness.logs("scheduler:outbox")).toStrictEqual([{ level: "warn", message: expect.stringContaining("the job may already have run") }]);
+        expect(harness.logs("scheduler:outbox")).toStrictEqual([
+            { level: "warn", message: expect.stringContaining("the job may already have run") },
+            HAND_OFF_FAILED,
+        ]);
         expect(harness.audit().at(-1)).toStrictEqual({ detail: JSON.stringify({ outcome: "applied", schedulerHeld: false }), op: "dropOutboxEntry" });
     });
 
@@ -696,7 +737,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
         harness.setReachable(false);
         harness.failCancel(new Error("SchedulerDO unreachable"));
 
-        await expect(harness.shard.handleRpc("outbox:orderPlacedForever", {})).rejects.toThrow("SchedulerDO unreachable");
+        await expect(harness.shard.handleRpc("outbox:orderPlacedForever", {})).resolves.toMatchObject({ ok: true });
 
         const id = harness.outbox()[0]?.id ?? "<no entry>";
 
@@ -724,7 +765,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
 
         harness.setReachable(false);
 
-        await expect(harness.shard.handleRpc("outbox:orderPlaced", {})).rejects.toThrow("SchedulerDO unreachable");
+        await expect(harness.shard.handleRpc("outbox:orderPlaced", {})).resolves.toMatchObject({ ok: true });
 
         const id = harness.outbox()[0]?.id ?? "<no entry>";
         const { entered, release } = harness.hold();
@@ -752,7 +793,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
 
         harness.setReachable(false);
 
-        await expect(harness.shard.handleRpc("outbox:orderPlacedForever", {})).rejects.toThrow("SchedulerDO unreachable");
+        await expect(harness.shard.handleRpc("outbox:orderPlacedForever", {})).resolves.toMatchObject({ ok: true });
 
         const id = harness.outbox()[0]?.id ?? "<no entry>";
         const { entered, release } = harness.hold();
@@ -782,7 +823,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
 
         harness.setReachable(false);
 
-        await expect(harness.shard.handleRpc("outbox:orderPlacedForever", {})).rejects.toThrow("SchedulerDO unreachable");
+        await expect(harness.shard.handleRpc("outbox:orderPlacedForever", {})).resolves.toMatchObject({ ok: true });
 
         const id = harness.outbox()[0]?.id ?? "<no entry>";
         const { entered, release } = harness.hold();
@@ -808,7 +849,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
 
         harness.setReachable(false);
 
-        await expect(harness.shard.handleRpc("outbox:orderPlacedForever", {})).rejects.toThrow("SchedulerDO unreachable");
+        await expect(harness.shard.handleRpc("outbox:orderPlacedForever", {})).resolves.toMatchObject({ ok: true });
 
         const id = harness.outbox()[0]?.id ?? "<no entry>";
 
@@ -856,7 +897,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
 
         harness.setReachable(false);
 
-        await expect(harness.shard.handleRpc("outbox:orderPlacedForever", {})).rejects.toThrow("SchedulerDO unreachable");
+        await expect(harness.shard.handleRpc("outbox:orderPlacedForever", {})).resolves.toMatchObject({ ok: true });
 
         const id = harness.outbox()[0]?.id ?? "<no entry>";
         const { entered, release } = harness.holdCancel();
@@ -890,7 +931,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
         harness.failWith(new Error("response lost"));
         release();
 
-        await expect(rpc).rejects.toThrow("response lost");
+        await expect(rpc).resolves.toMatchObject({ ok: true });
 
         expect(harness.cancelled).toStrictEqual([id]);
         expect(harness.outbox()).toStrictEqual([]);
@@ -1035,7 +1076,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
 
         harness.setReachable(false);
 
-        await expect(harness.shard.handleRpc("outbox:sameId", {})).rejects.toThrow("2 of 2 deferred jobs failed");
+        await expect(harness.shard.handleRpc("outbox:sameId", {})).rejects.toMatchObject({ committed: true, message: "SchedulerDO unreachable" });
 
         await harness.drop("dup-id");
         harness.setReachable(true);
@@ -1096,7 +1137,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
 
         harness.setReachable(false);
 
-        await expect(harness.shard.handleRpc("outbox:sameId", {})).rejects.toThrow("2 of 2 deferred jobs failed");
+        await expect(harness.shard.handleRpc("outbox:sameId", {})).rejects.toMatchObject({ committed: true, message: "SchedulerDO unreachable" });
 
         const { entered, release } = harness.holdCancel();
         const drop = harness.drop("dup-id");
@@ -1125,7 +1166,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
 
         harness.setReachable(false);
 
-        await expect(harness.shard.handleRpc("outbox:sameId", {})).rejects.toThrow("2 of 2 deferred jobs failed");
+        await expect(harness.shard.handleRpc("outbox:sameId", {})).rejects.toMatchObject({ committed: true, message: "SchedulerDO unreachable" });
 
         const handOff = harness.hold();
 
@@ -1158,7 +1199,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
         cancel.release();
         await attempt;
 
-        await expect(replacement).rejects.toThrow("2 of 2 deferred jobs failed");
+        await expect(replacement).rejects.toMatchObject({ committed: true, message: "SchedulerDO unreachable" });
 
         expect(harness.cancelled.at(-1)).toBe("dup-id");
         expect(harness.outbox()).toStrictEqual([{ attempts: 0, dead: 0, id: "dup-id" }]);
@@ -1171,7 +1212,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
 
         harness.setReachable(false);
 
-        await expect(harness.shard.handleRpc("outbox:sameId", {})).rejects.toThrow("2 of 2 deferred jobs failed");
+        await expect(harness.shard.handleRpc("outbox:sameId", {})).rejects.toMatchObject({ committed: true, message: "SchedulerDO unreachable" });
 
         const handOff = harness.hold();
 
@@ -1217,7 +1258,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
 
         harness.setReachable(false);
 
-        await expect(harness.shard.handleRpc("outbox:orderPlacedForever", {})).rejects.toThrow("SchedulerDO unreachable");
+        await expect(harness.shard.handleRpc("outbox:orderPlacedForever", {})).resolves.toMatchObject({ ok: true });
 
         const id = harness.outbox()[0]?.id ?? "<no entry>";
         const landing = harness.hold();
@@ -1252,7 +1293,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
 
         harness.setReachable(false);
 
-        await expect(harness.shard.handleRpc("outbox:sameId", {})).rejects.toThrow("2 of 2 deferred jobs failed");
+        await expect(harness.shard.handleRpc("outbox:sameId", {})).rejects.toMatchObject({ committed: true, message: "SchedulerDO unreachable" });
 
         const { entered, release } = harness.holdCancel();
         const drop = harness.drop("dup-id");
@@ -1288,7 +1329,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
 
         harness.setReachable(false);
 
-        await expect(harness.shard.handleRpc("outbox:sameId", {})).rejects.toThrow("2 of 2 deferred jobs failed");
+        await expect(harness.shard.handleRpc("outbox:sameId", {})).rejects.toMatchObject({ committed: true, message: "SchedulerDO unreachable" });
 
         const { entered, release } = harness.hold();
 
@@ -1299,7 +1340,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
         await entered;
 
         // Scheduled anew under the same id while the old attempt is awaiting the scheduler.
-        await expect(harness.shard.handleRpc("outbox:sameId", {})).rejects.toThrow("2 of 2 deferred jobs failed");
+        await expect(harness.shard.handleRpc("outbox:sameId", {})).rejects.toMatchObject({ committed: true, message: "SchedulerDO unreachable" });
 
         release();
         await attempt;
@@ -1315,7 +1356,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
 
         harness.setReachable(false);
 
-        await expect(harness.shard.handleRpc("outbox:sameId", {})).rejects.toThrow("2 of 2 deferred jobs failed");
+        await expect(harness.shard.handleRpc("outbox:sameId", {})).rejects.toMatchObject({ committed: true, message: "SchedulerDO unreachable" });
 
         harness.setReachable(true);
 
@@ -1330,7 +1371,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
         // Scheduled anew under the same id while the old attempt is awaiting the scheduler, and not handed off.
         harness.setReachable(false);
 
-        await expect(harness.shard.handleRpc("outbox:sameId", {})).rejects.toThrow("2 of 2 deferred jobs failed");
+        await expect(harness.shard.handleRpc("outbox:sameId", {})).rejects.toMatchObject({ committed: true, message: "SchedulerDO unreachable" });
 
         harness.setReachable(true);
         release();
@@ -1353,7 +1394,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
 
         harness.failOrder("b");
 
-        await expect(harness.shard.handleRpc("outbox:sameId", {})).rejects.toThrow("SchedulerDO unreachable");
+        await expect(harness.shard.handleRpc("outbox:sameId", {})).resolves.toStrictEqual({ ok: true });
 
         // The second call recorded over the first before either was handed off, so the row is the
         // second call's custody: the first call's acknowledgement must not release it.
@@ -1451,7 +1492,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
 
         harness.setReachable(false);
 
-        await expect(harness.shard.handleRpc("outbox:sameId", {})).rejects.toThrow("2 of 2 deferred jobs failed");
+        await expect(harness.shard.handleRpc("outbox:sameId", {})).rejects.toMatchObject({ committed: true, message: "SchedulerDO unreachable" });
 
         const { entered, release } = harness.holdCancel();
         const drop = harness.drop("dup-id");
@@ -1489,7 +1530,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
 
         harness.setReachable(false);
 
-        await expect(harness.shard.handleRpc("outbox:sameId", {})).rejects.toThrow("2 of 2 deferred jobs failed");
+        await expect(harness.shard.handleRpc("outbox:sameId", {})).rejects.toMatchObject({ committed: true, message: "SchedulerDO unreachable" });
 
         harness.setReachable(true);
 
@@ -1540,7 +1581,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
 
         harness.setReachable(false);
 
-        await expect(harness.shard.handleRpc("outbox:sameId", {})).rejects.toThrow("2 of 2 deferred jobs failed");
+        await expect(harness.shard.handleRpc("outbox:sameId", {})).rejects.toMatchObject({ committed: true, message: "SchedulerDO unreachable" });
 
         harness.setReachable(true);
 
@@ -1587,7 +1628,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
         harness.removeOnCancel();
         harness.setReachable(false);
 
-        await expect(harness.shard.handleRpc("outbox:sameId", {})).rejects.toThrow("2 of 2 deferred jobs failed");
+        await expect(harness.shard.handleRpc("outbox:sameId", {})).rejects.toMatchObject({ committed: true, message: "SchedulerDO unreachable" });
 
         harness.setReachable(true);
 
@@ -1617,7 +1658,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
         harness.removeOnCancel();
         harness.setReachable(false);
 
-        await expect(harness.shard.handleRpc("outbox:sameId", {})).rejects.toThrow("2 of 2 deferred jobs failed");
+        await expect(harness.shard.handleRpc("outbox:sameId", {})).rejects.toMatchObject({ committed: true, message: "SchedulerDO unreachable" });
 
         harness.setReachable(true);
 
@@ -1656,7 +1697,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
 
         harness.setReachable(false);
 
-        await expect(harness.shard.handleRpc("outbox:sameId", {})).rejects.toThrow("2 of 2 deferred jobs failed");
+        await expect(harness.shard.handleRpc("outbox:sameId", {})).rejects.toMatchObject({ committed: true, message: "SchedulerDO unreachable" });
 
         harness.setReachable(true);
 
@@ -1781,7 +1822,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
 
         harness.setReachable(false);
 
-        await expect(harness.shard.handleRpc("outbox:sameId", {})).rejects.toThrow("2 of 2 deferred jobs failed");
+        await expect(harness.shard.handleRpc("outbox:sameId", {})).rejects.toMatchObject({ committed: true, message: "SchedulerDO unreachable" });
 
         const { entered, release } = harness.holdCancel();
         const drop = harness.drop("dup-id");
@@ -1811,7 +1852,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
 
         harness.setReachable(false);
 
-        await expect(harness.shard.handleRpc("outbox:sameId", {})).rejects.toThrow("2 of 2 deferred jobs failed");
+        await expect(harness.shard.handleRpc("outbox:sameId", {})).rejects.toMatchObject({ committed: true, message: "SchedulerDO unreachable" });
 
         harness.setReachable(true);
 
@@ -1858,7 +1899,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
 
         harness.setReachable(false);
 
-        await expect(harness.shard.handleRpc("outbox:sameId", {})).rejects.toThrow("2 of 2 deferred jobs failed");
+        await expect(harness.shard.handleRpc("outbox:sameId", {})).rejects.toMatchObject({ committed: true, message: "SchedulerDO unreachable" });
 
         harness.setReachable(true);
 
@@ -1888,7 +1929,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
 
         harness.setReachable(false);
 
-        await expect(harness.shard.handleRpc("outbox:orderPlacedForever", {})).rejects.toThrow("SchedulerDO unreachable");
+        await expect(harness.shard.handleRpc("outbox:orderPlacedForever", {})).resolves.toMatchObject({ ok: true });
 
         const id = harness.outbox()[0]?.id ?? "<no entry>";
 
@@ -1925,7 +1966,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
 
         harness.setReachable(false);
 
-        await expect(harness.shard.handleRpc("outbox:orderPlacedForever", {})).rejects.toThrow("SchedulerDO unreachable");
+        await expect(harness.shard.handleRpc("outbox:orderPlacedForever", {})).resolves.toMatchObject({ ok: true });
 
         const id = harness.outbox()[0]?.id ?? "<no entry>";
         const firstGate = harness.holdCancel();
@@ -1957,8 +1998,8 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
 
         harness.setReachable(false);
 
-        await expect(harness.shard.handleRpc("outbox:orderPlaced", {})).rejects.toThrow("SchedulerDO unreachable");
-        await expect(harness.shard.handleRpc("outbox:orderPlaced", {})).rejects.toThrow("SchedulerDO unreachable");
+        await expect(harness.shard.handleRpc("outbox:orderPlaced", {})).resolves.toMatchObject({ ok: true });
+        await expect(harness.shard.handleRpc("outbox:orderPlaced", {})).resolves.toMatchObject({ ok: true });
 
         const [first, second] = harness.outbox().map((entry) => entry.id);
         const { entered, release } = harness.hold();
@@ -1986,7 +2027,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
 
         harness.setReachable(false);
 
-        await expect(harness.shard.handleRpc("outbox:orderPlaced", {})).rejects.toThrow("SchedulerDO unreachable");
+        await expect(harness.shard.handleRpc("outbox:orderPlaced", {})).resolves.toMatchObject({ ok: true });
 
         const id = harness.outbox()[0]?.id ?? "<no entry>";
 
@@ -2011,7 +2052,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
 
         harness.setReachable(false);
 
-        await expect(harness.shard.handleRpc("outbox:orderPlaced", {})).rejects.toThrow("SchedulerDO unreachable");
+        await expect(harness.shard.handleRpc("outbox:orderPlaced", {})).resolves.toMatchObject({ ok: true });
 
         // Seven attempts fail and each pushes the entry out along the ladder; the
         // test skips the wait rather than the attempt, so the ceiling being
@@ -2159,13 +2200,14 @@ describe("emitted shard — a retry.forever deferred schedule", () => {
 
         harness.setReachable(false);
 
-        await expect(harness.shard.handleRpc("outbox:orderPlacedForever", {})).rejects.toThrow("SchedulerDO unreachable");
+        await expect(harness.shard.handleRpc("outbox:orderPlacedForever", {})).resolves.toMatchObject({ ok: true });
 
         await drive(harness, 12);
 
         expect(harness.outbox()).toStrictEqual([{ attempts: 12, dead: 0, id: expect.any(String) }]);
         expect(harness.logs("scheduler:outbox")).toStrictEqual([
             { level: "warn", message: expect.stringContaining("still waiting for the scheduler after 8 attempts") },
+            HAND_OFF_FAILED,
         ]);
 
         // The policy travels with the replay, so the scheduler retries it the same way once it has it.
@@ -2173,7 +2215,7 @@ describe("emitted shard — a retry.forever deferred schedule", () => {
         await drive(harness, 1);
 
         // …and the dedup key fixed with the custody record, so a replay is deduped at the receiver.
-        expect(harness.received.at(-1)).toStrictEqual({ dedupKey: expect.any(String), id: expect.any(String), retry: { forever: true } });
+        expect(harness.received.at(-1)).toStrictEqual({ dedupKey: expect.any(String), id: expect.any(String), retry: { forever: true }, shardKey: "shard-a" });
     });
 
     it("derives a replay key from a fractional created_at, which the outbox records to keep rows ordered", async () => {
@@ -2223,7 +2265,11 @@ describe("emitted shard — a retry.forever deferred schedule", () => {
 
         harness.failWith(new LunoraError("INVALID_INPUT", "bad args"));
 
-        await expect(harness.shard.handleRpc("outbox:orderPlacedForever", {})).rejects.toThrow("bad args");
+        await expect(harness.shard.handleRpc("outbox:orderPlacedForever", {})).rejects.toMatchObject({
+            code: "INVALID_INPUT",
+            committed: true,
+            message: "bad args",
+        });
 
         await drive(harness, 1);
 

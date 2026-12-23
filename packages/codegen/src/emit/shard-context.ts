@@ -12,8 +12,6 @@ interface BuildContextParts {
     actionOnlyFields: ReadonlyArray<string>;
     agentsBuild: string;
     agentsContextField: string;
-    /** The expression the scheduler is built from — the agent wrapper's, when the app declares agents. */
-    agentsSchedulerSource: string;
     containersBuild: string;
     containersContextField: string;
     databaseOptions: string;
@@ -74,7 +72,6 @@ const renderBuildContext = ({
     actionOnlyFields,
     agentsBuild,
     agentsContextField,
-    agentsSchedulerSource,
     containersBuild,
     containersContextField,
     databaseOptions,
@@ -221,7 +218,7 @@ ${vectorsBuild}${everyContextBuild}${containersBuild}${workflowsBuild}${queuesBu
             // reaches through, and pending jobs live in the SchedulerDO — nothing the
             // CDC changelog records — so reading them must forfeit a delta resume.
             // The scheduler's own \`runAfter\`/\`runAt\`/\`cancel\` are writes and stay unstamped.
-            const schedulerBase = markUnvouchableReads(${agentsSchedulerSource}, options.onRead, ["get", "list"]);
+            const schedulerBase = markUnvouchableReads((config.scheduler?.(env, this.schedulerShardKey()) ?? schedulerStub) as SchedulerLike, options.onRead, ["get", "list"]);
             // \`ctx.scheduler.runAfter(0, ...)\` is documented as the deterministic
             // equivalent of an \`afterCommit\` hook, and the SchedulerDO persists the
             // job the moment it is called — so inside a mutation the call is BUFFERED
@@ -251,9 +248,11 @@ ${vectorsBuild}${everyContextBuild}${containersBuild}${workflowsBuild}${queuesBu
             // transaction and releases it once the scheduler has the job; what
             // survives is retried by \`pollScheduleOutbox\` on the shared poll alarm.
             //
+            // The shard key is where a job that names none runs: the shard scheduling it, whose rows it is about.
+            //
             // \`caller.userId\` is read directly, not through \`readUserId()\`: that reader marks the path
             // identity-reading to keep live queries apart, and this facade is never on a query ctx.
-            const scheduler = contextKind === "query" ? schedulerBase : withDeferredSchedules(schedulerBase, this.scheduleOutbox(), () => caller.userId);
+            const scheduler = contextKind === "query" ? schedulerBase : withDeferredSchedules(schedulerBase, this.scheduleOutbox(), () => caller.userId, this.currentShardKey());
             // Build the storage adapter once and share it between \`ctx.storage\`
             // and \`ctx.db.system._storage\` so both read the same R2 binding. The
             // \`storageStub\` fallback satisfies SystemReaderStorageLike structurally
@@ -473,7 +472,7 @@ ${
                     const mutationCtx: Record<string, unknown> = this.mutationContexts.has(target)
                         ? target
                         : (() => {
-                            const mutationScheduler = withDeferredSchedules(schedulerBase, this.scheduleOutbox(), () => caller.userId);
+                            const mutationScheduler = withDeferredSchedules(schedulerBase, this.scheduleOutbox(), () => caller.userId, this.currentShardKey());
                             const mutationDatabase = makeDatabaseContext(mutationScheduler, "mutation");
                             // The composed mutation's ids come from the action's replay key and counter, so its draws do too; a
                             // fresh factory per call would repeat the same draws across sibling mutations.

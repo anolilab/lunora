@@ -282,9 +282,7 @@ const LUNORA_EVENT_LISTENERS: Readonly<Record<string, readonly string[]>> = ${re
         build: agentsBuild,
         contextField: agentsContextField,
         importLines: agentImportLines,
-        schedulerSource: agentsSchedulerSource,
         specs: agentSpecs,
-        stampsOutbox: agentsStampOutbox,
     } = emitAgentFragments(agents, hasSecretValues && agents.length > 0);
     const {
         build: paymentsBuild,
@@ -550,7 +548,7 @@ ${declaredStreams.map((stream) => `            [${JSON.stringify(stream.id)}, ()
     // field under `noImplicitAny`. The Hyperdrive thunk below stays narrow on
     // purpose — it is handed the same object and simply never reads the extras.
     const d1Thunk =
-        "(env: Record<string, unknown>, request?: { bookmark?: string; cdc?: boolean; cdcRetentionMs?: number; identity?: Record<string, unknown> | undefined; onBookmark?: (bookmark: string | undefined) => void; onWrite?: (table: string, settledLate?: boolean) => void; userId?: string | undefined }) => DatabaseWriterLike | undefined";
+        "(env: Record<string, unknown>, request?: { bookmark?: string; cdc?: boolean; cdcRetentionMs?: number; identity?: Record<string, unknown> | undefined; onBookmark?: (bookmark: string | undefined) => void; onWrite?: (table: string, settledLate?: boolean) => void; shardKey?: string; userId?: string | undefined }) => DatabaseWriterLike | undefined";
     // A named database's writer comes from its own thunk: one binding per database, each its own provisioning scope.
     // The shard hands it a request with no bookmark callbacks, because a D1 bookmark names one database only.
     const namedDatabases = hasD1Global ? namedGlobalDatabases(schema.tables) : [];
@@ -562,7 +560,7 @@ ${declaredStreams.map((stream) => `            [${JSON.stringify(stream.id)}, ()
     // `hyperdriveGlobal` thunk (mirrors `d1`); the host builds it with the global
     // writer factory from `@lunora/hyperdrive/global` over a Hyperdrive driver.
     const hyperdriveGlobalConfigField = hasHyperdriveGlobal
-        ? `\n    hyperdriveGlobal?: (env: Record<string, unknown>, request?: { cdc?: boolean; cdcRetentionMs?: number; identity?: Record<string, unknown> | undefined; onWrite?: (table: string, settledLate?: boolean) => void; userId?: string | undefined }) => DatabaseWriterLike | undefined;`
+        ? `\n    hyperdriveGlobal?: (env: Record<string, unknown>, request?: { cdc?: boolean; cdcRetentionMs?: number; identity?: Record<string, unknown> | undefined; onWrite?: (table: string, settledLate?: boolean) => void; shardKey?: string; userId?: string | undefined }) => DatabaseWriterLike | undefined;`
         : "";
 
     // External-source ingest (plan 077): the host supplies one resolver that turns a
@@ -738,6 +736,7 @@ ${broadcastBody}
             : `            const namedGlobalRequest = {
                 bookmark: "first-primary",
                 cdc: false,
+                shardKey: this.currentShardKey(),
                 get identity(): Record<string, unknown> | undefined {
                     return readIdentity();
                 },
@@ -788,6 +787,7 @@ ${namedDatabases.map((name) => `                ${renderObjectKey(name)}: this.h
                 },
                 onBookmark: (bookmarkValue: string | undefined) => { writeBookmark = bookmarkValue; if (options.bookmarks !== undefined) { options.bookmarks.value = bookmarkValue; } },
                 onWrite: (table: string, settledLate?: boolean) => { if (settledLate === true) { this.recordLateGlobalWrite(table); } else { this.recordGlobalWrite(table, writeBookmark, globalWriteSession); } },
+                shardKey: this.currentShardKey(),
                 get userId(): string | undefined {
                     return readUserId();
                 },
@@ -1039,7 +1039,7 @@ ${ipReaderBootstrap}${sourceBootstrap}${ttlBootstrap}        }
         ? '            const preparation = this.prepareFunction(functionPath, "subscription");\n            if (preparation !== undefined) await preparation;\n'
         : "";
     const subscriptionMethods = renderSubscriptionMethods(sensitiveArgs).replace("__PREPARE_FUNCTION__", prepareFunctionCall);
-    const shardDispatchMethods = dispatchMethods(hasRooms, lazyFunctions, agentsStampOutbox);
+    const shardDispatchMethods = dispatchMethods(lazyFunctions);
 
     // Always bind through `db` (the shard ctx-db) — even for `.global()`
     // tables. `createShardCtxDb` routes global ops to the D1 `globalDb`
@@ -1199,8 +1199,8 @@ export interface ShardDOConfig {
     relationExistsPushDown?: "always" | "auto" | "never";
     /** Optional telemetry sink. When supplied, each \`ctx.log.*\` call is forwarded to \`sink.onLog\`. Pass the SAME sink you give \`createWorker({ observability })\` (which drives \`onRpc\`) to route both RPC and log events. */
     observability?: (env: Record<string, unknown>) => TelemetrySink | undefined;
-    /** \`unknown\` because \`@lunora/scheduler\`'s \`Scheduler\` is not assignable to \`SchedulerLike\`; the shard casts it. */
-    scheduler?: (env: Record<string, unknown>) => unknown;
+    /** \`shardKey\` is the shard the scheduler is built for, to pick a \`SchedulerDO\` instance by. \`unknown\` because \`@lunora/scheduler\`'s \`Scheduler\` is not assignable to \`SchedulerLike\`; the shard casts it. */
+    scheduler?: (env: Record<string, unknown>, shardKey: string) => unknown;
     /** \`origin\` is the origin the current \`/rpc\` request reached the worker on — the fallback base for signed object URLs when no \`publicBaseUrl\` is configured. \`undefined\` off the synchronous dispatch path. */
     storage?: (env: Record<string, unknown>, origin?: string) => unknown;${vectorsConfigField}${capabilityWiring.configFields}${flagsFragments.configField}${paymentsConfigField}${d1ConfigField}${hyperdriveGlobalConfigField}${sourceClientConfigField}${shardRegistryFragments.configField}
 }
@@ -1388,7 +1388,7 @@ ${
 `
         : ""
 }${vectorSyncMethod}
-${renderBuildContext({ hasEvents: eventListeners !== undefined, hasIncomingCalls: serviceIdentity?.incomingCalls !== undefined, hasSensitiveArgs: sensitiveArgs, lazyFunctions, actionOnlyFields, agentsBuild, agentsContextField, agentsSchedulerSource, containersBuild, containersContextField, databaseOptions, everyContextBuild, everyContextField, facadeBlock, globalDatabaseLine, notifyBuild, ormContextField, paymentsBuild, paymentsContextField, queuesBuild, queuesContextField, topicsBuild, topicsContextField, vectorsBuild, vectorsContextField, workflowsBuild, workflowsContextField, actionOnlyBuild })}
+${renderBuildContext({ hasEvents: eventListeners !== undefined, hasIncomingCalls: serviceIdentity?.incomingCalls !== undefined, hasSensitiveArgs: sensitiveArgs, lazyFunctions, actionOnlyFields, agentsBuild, agentsContextField, containersBuild, containersContextField, databaseOptions, everyContextBuild, everyContextField, facadeBlock, globalDatabaseLine, notifyBuild, ormContextField, paymentsBuild, paymentsContextField, queuesBuild, queuesContextField, topicsBuild, topicsContextField, vectorsBuild, vectorsContextField, workflowsBuild, workflowsContextField, actionOnlyBuild })}
     };
 `;
 };

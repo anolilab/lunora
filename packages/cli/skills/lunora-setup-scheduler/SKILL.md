@@ -54,8 +54,10 @@ export { SchedulerDO } from "../lunora/_generated/scheduler.js";
 
 The `SchedulerDO` calls back into the Worker at `LUNORA_ORIGIN_URL`. It reads
 that value from its own env and never from the request, so a caller can't point
-dispatch at an arbitrary URL. Without it, every `runAfter`/`runAt` fails with
-`ORIGIN_NOT_CONFIGURED`, and nothing provisions it for you:
+dispatch at an arbitrary URL. Without it, the `SchedulerDO` refuses every job with
+`ORIGIN_NOT_CONFIGURED`: a `runAfter`/`runAt` in an action throws, while a mutation
+returns normally, logs a warning, and has its job parked in the Studio's Outbox
+after eight attempts. Nothing provisions the variable for you:
 
 - dev: `LUNORA_ORIGIN_URL="http://localhost:5173"` in `.dev.vars` (your dev
   server's URL)
@@ -85,8 +87,8 @@ export const startTrial = mutation.mutation(async ({ ctx }) => {
 });
 ```
 
-- The full `ctx.scheduler` surface is `runAfter(delayMs, target, args?)`,
-  `runAt(timestampMs, target, args?)` (epoch ms), `cancel(id)`, `get(id)`, and `list()`.
+- The full `ctx.scheduler` surface is `runAfter(delayMs, target, args?, options?)`,
+  `runAt(timestampMs, target, args?, options?)` (epoch ms), `cancel(id)`, `get(id)`, and `list()`.
   It is not available in a `query`, because queries are deterministic and re-run.
 - `target` is a generated `internal.*` / `api.*` mutation or action reference, a
   `"file:fn"` string, or a `workflows.<name>` / `agents.<name>` reference.
@@ -97,12 +99,19 @@ export const startTrial = mutation.mutation(async ({ ctx }) => {
   dispatched only after the mutation commits. If the mutation rolls back (OCC
   conflict, validation error), the job is dropped too. The returned id is final
   immediately, so you can store it on the row you're writing and `cancel` it later.
+  A scheduler outage after the commit does not fail the mutation: the shard keeps the
+  job and retries. An error marked `committed: true` means the write is durable and
+  only its job was refused, so never repeat the call.
+- **In a sharded app the job runs on the shard that scheduled it.** Pass
+  `{ shardKey }` for another shard or `{ shardKey: null }` for the default one. An HTTP
+  action has no shard, so it schedules as the default shard.
+- One tenant's slow jobs delay the others, because all shards share one `SchedulerDO`.
+  `.scheduler({ namespace, instanceName: (shardKey) => shardKey })` gives each shard its
+  own. `cancel`/`get`/`list` then see only that shard's jobs.
 - Retries use the DO defaults: 5 retries, exponential backoff from 30 s. A job
-  that exhausts them is dead-lettered (visible in the studio), not dropped. To set
-  a per-job `retry` policy (`{ maxAttempts, backoff: "exponential" | "linear",
-baseMs, maxMs }`) or a `shardKey`, build your own client with
-  `createScheduler({ namespace })` from `@lunora/scheduler`. Its `runAfter`/`runAt`
-  take a fourth `RunOptions` argument and add `dead()` / `deadRetry(id)`.
+  that exhausts them is dead-lettered (visible in the studio), not dropped. Set a
+  per-job policy with `{ retry: { maxAttempts, backoff: "exponential" | "linear",
+baseMs, maxMs } }` as the fourth argument.
 
 ## Recurring jobs: crons
 

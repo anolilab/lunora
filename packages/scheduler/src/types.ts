@@ -201,8 +201,13 @@ export interface RunOptions {
      * event whose payload validator holds a marked field.
      */
     sensitive?: boolean;
-    /** Routing hint — forwarded to the Worker so the call lands on the right shard. */
-    shardKey?: string;
+
+    /**
+     * The shard the job runs on when it fires. `null` is the default shard. Omitted, `ctx.scheduler`
+     * fills in the shard that schedules the job; a scheduler built with `createScheduler` and used
+     * directly has no shard of its own, so there an omitted key is the default shard too.
+     */
+    shardKey?: string | null;
 }
 
 export interface ScheduleRecord {
@@ -436,7 +441,11 @@ export interface LunoraSchedulerOptions {
      */
     env?: unknown;
 
-    /** Optional named instance — useful for tenant isolation. Default `default`. */
+    /**
+     * The `SchedulerDO` instance this scheduler talks to. Each has its own alarm, storage and
+     * concurrency, and `cancel`/`get`/`list` see only the jobs scheduled through the same one.
+     * Default `default`.
+     */
     instanceName?: string;
 
     /**
@@ -472,7 +481,7 @@ export interface EnqueueOptions {
     delayMs?: number;
     /** Per-job retry policy. Falls back to the DO's built-in defaults when omitted. */
     retry?: RetryPolicy;
-    /** Routing hint — forwarded to the Worker so the call lands on the right shard. */
+    /** The shard the job runs on. Omitted, the default shard: a pool has no shard of its own. */
     shardKey?: string;
 }
 

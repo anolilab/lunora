@@ -99,7 +99,9 @@ export const importContacts = action.input({ url: v.string() }).action(async ({ 
 `runQuery` from an action returns a point-in-time snapshot, not a live
 subscription, so re-call it if you need fresh data. Each `runMutation` is its
 own transaction. A partial failure mid-loop does not roll back the mutations
-that already committed.
+that already committed. An error marked `committed: true` comes from a mutation
+whose own writes are durable, so don't call it again; see
+[scheduling](/docs/concepts/scheduling#if-the-job-cant-reach-the-scheduler).
 
 ### Await everything you start
 

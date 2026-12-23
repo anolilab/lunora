@@ -187,7 +187,7 @@ const referencePath = (reference: unknown): string => {
  * machine-readable `code` and any wire-encoded `data`, so a server-side caller can
  * branch on the verdict exactly like a browser caller.
  */
-const reconstructShardError = (error: { code: string; data?: unknown; message: string; why?: unknown }, status: number): LunoraError => {
+const reconstructShardError = (error: { code: string; committed?: unknown; data?: unknown; message: string; why?: unknown }, status: number): LunoraError => {
     const rebuilt = new LunoraError(error.code, error.message, { status });
 
     if (error.data !== undefined) {
@@ -196,6 +196,10 @@ const reconstructShardError = (error: { code: string; data?: unknown; message: s
 
     if (typeof error.why === "string") {
         (rebuilt as LunoraError & { why?: string }).why = error.why;
+    }
+
+    if (error.committed === true) {
+        Object.assign(rebuilt, { committed: true });
     }
 
     return rebuilt;

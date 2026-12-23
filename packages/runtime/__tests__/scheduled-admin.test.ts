@@ -585,3 +585,152 @@ describe("createWorker — scheduled admin endpoints", () => {
         expect(calls).toEqual([]);
     });
 });
+
+describe("scheduler instances", () => {
+    /** SchedulerDO instances by name: a registry on each, and the requests every one received. */
+    const instancedScheduler = (
+        paused = false,
+    ): { namespace: ShardNamespaceLike; registered: string[]; requests: { body: unknown; name: string; path: string }[] } => {
+        const registered: string[] = [];
+        const requests: { body: unknown; name: string; path: string }[] = [];
+
+        return {
+            namespace: {
+                get: (id) => {
+                    const name = (id as { __name: string }).__name;
+
+                    return {
+                        fetch: async (request: Request) => {
+                            const { pathname, search } = new URL(request.url);
+                            const body: unknown = request.method === "POST" ? await request.json() : undefined;
+
+                            requests.push({ body, name, path: `${pathname}${search}` });
+
+                            if (pathname === "/instances") {
+                                return Response.json({ instances: registered });
+                            }
+
+                            if (pathname === "/instances/register") {
+                                registered.push((body as { name: string }).name);
+
+                                return Response.json(paused ? { paused: true, reason: "incident" } : { paused: false });
+                            }
+
+                            return Response.json(pathname === "/schedule" ? { id: "job-1" } : { cancelled: true, records: [] });
+                        },
+                    };
+                },
+                idFromName: (name) => {
+                    return { __name: name };
+                },
+            },
+            registered,
+            requests,
+        };
+    };
+
+    const adminRequest = (path: string, body?: unknown): Request =>
+        new Request(`https://app.example${path}`, {
+            headers: { authorization: `Bearer ${ADMIN_TOKEN}`, "content-type": "application/json" },
+            ...(body === undefined ? {} : { body: JSON.stringify(body), method: "POST" }),
+        });
+
+    it("lists every instance, the primary first", async () => {
+        expect.assertions(1);
+
+        const scheduler = instancedScheduler();
+
+        scheduler.registered.push("tenant-a", "tenant-b");
+
+        const worker = createWorker({ adminToken: ADMIN_TOKEN, schedulerDO: scheduler.namespace, shardDO: noopNamespace });
+        const response = await worker.fetch(adminRequest("/_lunora/admin/scheduled/instances"), {}, fakeContext);
+
+        await expect(response.json()).resolves.toStrictEqual({ instances: ["default", "tenant-a", "tenant-b"] });
+    });
+
+    it("refuses the instance list without the admin token", async () => {
+        expect.assertions(2);
+
+        const scheduler = instancedScheduler();
+        const worker = createWorker({ adminToken: ADMIN_TOKEN, schedulerDO: scheduler.namespace, shardDO: noopNamespace });
+        const response = await worker.fetch(new Request("https://app.example/_lunora/admin/scheduled/instances"), {}, fakeContext);
+
+        expect(response.status).toBe(403);
+        expect(scheduler.requests).toStrictEqual([]);
+    });
+
+    it.each([
+        ["", undefined, "/list"],
+        ["/status", undefined, "/status"],
+        ["/dead", undefined, "/dead"],
+        ["/history", undefined, "/history"],
+        ["/job?id=job-1", undefined, "/get?id=job-1"],
+        ["/cancel", { id: "job-1" }, "/cancel"],
+        ["/dead/retry", { id: "job-1" }, "/dead/retry"],
+        ["/dead/cancel", { id: "job-1" }, "/dead/cancel"],
+        ["/pool/release", { pool: "mail" }, "/complete"],
+    ])("sends `/scheduled%s` to the instance the request names, else to the primary", async (route, body, path) => {
+        expect.assertions(1);
+
+        const scheduler = instancedScheduler();
+        const worker = createWorker({ adminToken: ADMIN_TOKEN, schedulerDO: scheduler.namespace, shardDO: noopNamespace });
+        const url = `/_lunora/admin/scheduled${route}`;
+
+        await worker.fetch(adminRequest(`${url}${url.includes("?") ? "&" : "?"}instance=tenant-a`, body), {}, fakeContext);
+        await worker.fetch(adminRequest(url, body), {}, fakeContext);
+
+        expect(scheduler.requests.map((request) => [request.name, request.path])).toStrictEqual([
+            ["tenant-a", path],
+            ["default", path],
+        ]);
+    });
+
+    it("opens the live job list on the instance the socket names", async () => {
+        expect.assertions(1);
+
+        const scheduler = instancedScheduler();
+        const worker = createWorker({ adminToken: ADMIN_TOKEN, schedulerDO: scheduler.namespace, shardDO: noopNamespace });
+
+        await worker.fetch(
+            new Request("https://app.example/_lunora/admin/scheduled/ws?instance=tenant-a", {
+                headers: { authorization: `Bearer ${ADMIN_TOKEN}`, upgrade: "websocket" },
+            }),
+            {},
+            fakeContext,
+        );
+
+        expect(scheduler.requests.map((request) => request.name)).toStrictEqual(["tenant-a"]);
+    });
+
+    it("schedules an HTTP action's job through the default shard's instance, registered first and once", async () => {
+        expect.assertions(2);
+
+        const scheduler = instancedScheduler(true);
+        const worker = createWorker({
+            httpRouter: {
+                fetch: async (_request: Request, env: { __lunoraCtx: { scheduler: { runAfter: (...arguments_: unknown[]) => Promise<string> } } }) => {
+                    const { scheduler: jobs } = env.__lunoraCtx;
+
+                    await jobs.runAfter(0, { __lunoraRef: "mail:send" }, {}, { shardKey: null });
+                    await jobs.runAfter(0, { __lunoraRef: "mail:send" }, {});
+
+                    return new Response("ok");
+                },
+            },
+            schedulerDO: scheduler.namespace,
+            schedulerInstanceForShard: (shardKey) => `shard:${shardKey}`,
+            shardDO: noopNamespace,
+        });
+
+        await worker.fetch(new Request("https://app.example/hook", { method: "POST" }), {}, fakeContext);
+
+        // An instance first used while the deployment is paused starts paused.
+        expect(scheduler.requests.map((request) => [request.name, request.path])).toStrictEqual([
+            ["default", "/instances/register"],
+            ["shard:__root__", "/pause"],
+            ["shard:__root__", "/schedule"],
+            ["shard:__root__", "/schedule"],
+        ]);
+        expect(scheduler.requests.at(-1)?.body).toMatchObject({ functionPath: "mail:send", instanceName: "shard:__root__" });
+    });
+});

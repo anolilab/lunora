@@ -155,9 +155,19 @@ const namedDatabaseImports = (options: ResolvedAppOptions): string[] =>
           ]
         : [];
 
+/** The scheduler client, and for an app whose `.global()` triggers schedule through it, the facade that keeps their jobs on the writing shard. */
+const buildSchedulerImports = ({ hasGlobal, hasHyperdriveGlobal, hasScheduler, useUmbrella }: ResolvedAppOptions): string[] =>
+    hasScheduler
+        ? [
+              `import type { DurableObjectNamespaceLike } from "@lunora/scheduler";`,
+              `import { createScheduler } from "@lunora/scheduler";`,
+              ...(hasGlobal || hasHyperdriveGlobal ? [`import { withDeferredSchedules } from "${useUmbrella ? "lunorash/server" : "@lunora/server"}";`] : []),
+          ]
+        : [];
+
 /** Import lines — only what the enabled capabilities need. Add-ons via `@lunora/*`; the runtime via the umbrella subpath when the app depends on `lunora`. */
 const buildImportLines = (options: ResolvedAppOptions): string[] => {
-    const { hasAccess, hasAuth, hasGlobal, hasHyperdriveGlobal, hasKvIntrospector, hasQueue, hasScheduler, hasStorage, hasWorkflow } = options;
+    const { hasAccess, hasAuth, hasGlobal, hasHyperdriveGlobal, hasKvIntrospector, hasQueue, hasStorage, hasWorkflow } = options;
     return [
         ...(hasAuth
             ? [
@@ -177,9 +187,7 @@ const buildImportLines = (options: ResolvedAppOptions): string[] => {
             : []),
         ...buildKvImports(hasKvIntrospector),
         ...buildVectorImports(options.hasVectors),
-        ...(hasScheduler
-            ? [`import type { DurableObjectNamespaceLike } from "@lunora/scheduler";`, `import { createScheduler } from "@lunora/scheduler";`]
-            : []),
+        ...buildSchedulerImports(options),
         ...(hasStorage
             ? [
                   `import type { R2BucketLike, R2S3Credentials, Storage } from "@lunora/storage";`,

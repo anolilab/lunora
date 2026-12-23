@@ -239,6 +239,16 @@ describe("createShardClient", () => {
         await expect(createShardClient(namespace, { shardKey: "u1" }).call("mcp:listNodes", {})).rejects.toThrow(/failed \(status 502/);
     });
 
+    it("keeps `committed`, so a server-side caller does not repeat a durable write", async () => {
+        expect.assertions(1);
+
+        const { namespace } = createNamespace(() =>
+            Response.json({ error: { code: "DUPLICATE_SCHEDULE_ID", committed: true, message: "taken" } }, { status: 409 }),
+        );
+
+        await expect(createShardClient(namespace, { shardKey: "u1" }).call("items:create", {})).rejects.toMatchObject({ committed: true });
+    });
+
     it("keeps the shard's why explanation on the error a server-side caller throws", async () => {
         expect.assertions(2);
 

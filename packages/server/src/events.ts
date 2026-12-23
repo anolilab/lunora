@@ -432,8 +432,7 @@ const defineListener = <Event extends EventDefinition>(event: Event, config: Lis
  * Build `ctx.events` over a ctx's scheduler. `listeners` maps each event name to
  * the function paths of its listeners, in the order codegen found them. It is keyed by the
  * events' own names, so a misspelt key, which no emit would ever read, is a type error.
- * `shardKey` is the emitting ctx's shard: a job scheduled without one runs on the default
- * shard, where a listener would not see the tenant's `.shardBy()` rows.
+ * `shardKey` is the emitting ctx's shard, where the listener sees the tenant's `.shardBy()` rows.
  */
 const createEvents = <Catalog extends Readonly<Record<string, EventDefinition>>>(
     catalog: Catalog,

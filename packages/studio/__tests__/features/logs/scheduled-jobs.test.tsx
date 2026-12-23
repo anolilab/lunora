@@ -95,7 +95,7 @@ describe("scheduledJobs", () => {
 
         await screen.findByTestId("sj-cancel-a");
 
-        expect(mock.listScheduledJobs).toHaveBeenCalledWith();
+        expect(mock.listScheduledJobs).toHaveBeenCalledWith({ instance: undefined });
 
         fireEvent.click(screen.getByTestId("sj-cancel-a"));
         fireEvent.click(screen.getByTestId("sj-cancel-a-confirm"));
@@ -106,7 +106,7 @@ describe("scheduledJobs", () => {
             }
         });
 
-        expect(mock.cancelScheduledJob).toHaveBeenCalledWith("a");
+        expect(mock.cancelScheduledJob).toHaveBeenCalledWith("a", { instance: undefined });
     });
 
     it("says so when the job to cancel had already run", async () => {
@@ -211,7 +211,7 @@ describe("scheduledJobs", () => {
         });
 
         // The cancel went through…
-        expect(mock.cancelScheduledJob).toHaveBeenCalledWith("a");
+        expect(mock.cancelScheduledJob).toHaveBeenCalledWith("a", { instance: undefined });
         // …but no extra listScheduledJobs() refetch fired — the WS push covers it.
         expect(mock.listScheduledJobs).toHaveBeenCalledTimes(listCallsBefore);
     });

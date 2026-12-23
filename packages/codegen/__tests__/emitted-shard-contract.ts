@@ -105,7 +105,7 @@ class EmittedShardContract extends ShardDO {
     /**
      * Mirrors the generated `scheduleOutboxScheduler` override — the seam the
      * deferred-schedule outbox retries through. The generated body answers
-     * `config.scheduler?.(env)`, so the base's return type has to admit
+     * `config.scheduler?.(env, shardKey)`, so the base's return type has to admit
      * `undefined`; if it stops doing so, every generated shard stops compiling and
      * this is where that surfaces.
      */
@@ -116,11 +116,12 @@ class EmittedShardContract extends ShardDO {
 
     /**
      * Mirrors the generated `buildCtx`'s scheduler wiring: the facade is handed
-     * `this.scheduleOutbox()`, which is `protected` for exactly this call, and a
-     * getter for the caller's user id, which the generated body reads off `caller`.
+     * `this.scheduleOutbox()`, which is `protected` for exactly this call, a
+     * getter for the caller's user id, which the generated body reads off `caller`,
+     * and the shard a job that names none runs on.
      */
     protected wrapScheduler(scheduler: SchedulerLike, userId: () => string | undefined): SchedulerLike {
-        return withDeferredSchedules(scheduler, this.scheduleOutbox(), userId);
+        return withDeferredSchedules(scheduler, this.scheduleOutbox(), userId, this.currentShardKey());
     }
 
     /**
@@ -233,12 +234,6 @@ class EmittedShardContract extends ShardDO {
 
         try {
             await settleSchedules(true);
-        } catch (error) {
-            if (typeof error === "object" && error !== null) {
-                Object.assign(error, { committed: true });
-            }
-
-            throw error;
         } finally {
             await this.deferPastResponse(flushDeferredDeletes(context));
         }

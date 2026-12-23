@@ -77,7 +77,7 @@ carries:
 - `ctx.runQuery` / `ctx.runMutation` / `ctx.runAction`: reach the data layer; these forward an RPC to the **default** shard.
 - `ctx.forShard(key)`: the same trio bound to another shard.
 - `ctx.waitUntil`: keep work alive past the response, when the host supplies one.
-- `ctx.scheduler`: present when the app declared `.scheduler(...)`.
+- `ctx.scheduler`: present when the app declared `.scheduler(...)`. It schedules as the default shard, so pass `shardKey` for a job about a tenant's rows.
 - `ctx.storage`: present when the app declared `.storage(...)`.
 
 An HTTP action runs in the worker, one hop away from every shard, so unlike a

@@ -288,7 +288,7 @@ class AppBuilder<Env extends object> {
 
     /** The writer thunk of one `.global()` database, resolved against its own D1 binding. */
     private globalWriter(databaseName: string): NonNullable<ShardConfig["d1"]> {
-        return (rawEnv: Record<string, unknown>, request?: { bookmark?: string; cdc?: boolean; cdcRetentionMs?: number; identity?: Record<string, unknown> | undefined; onBookmark?: (bookmark: string | undefined) => void; onWrite?: (table: string, settledLate?: boolean) => void; userId?: string | null | undefined }) => {
+        return (rawEnv: Record<string, unknown>, request?: { bookmark?: string; cdc?: boolean; cdcRetentionMs?: number; identity?: Record<string, unknown> | undefined; onBookmark?: (bookmark: string | undefined) => void; onWrite?: (table: string, settledLate?: boolean) => void; shardKey?: string; userId?: string | null | undefined }) => {
                           const env = rawEnv as Env;
                           const database = this.resolveGlobalD1(env, databaseName);
 

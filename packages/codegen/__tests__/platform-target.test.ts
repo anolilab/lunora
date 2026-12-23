@@ -917,6 +917,37 @@ describe("app-declared surfaces, gated end-to-end through runCodegen", () => {
         expect(messages.some((message) => message.includes("container egress policies"))).toBe(true);
     });
 
+    it("withholds `.scheduler({ instanceName })` on node, whose scheduler is one instance, and diagnoses an app that sets it", () => {
+        expect.assertions(4);
+
+        // Events are delivered as scheduled jobs, so declaring one is what emits `.scheduler()`.
+        writeFileSync(
+            join(workdir, "lunora", "events.ts"),
+            'import { defineEvents, v } from "@lunora/server";\nexport default defineEvents({ ping: { name: "ping", payload: v.object({}) } });\n',
+            "utf8",
+        );
+
+        const configWith = (target: string): void => {
+            writeFileSync(
+                join(workdir, "lunora.config.ts"),
+                `export default {\n    target: "${target}",\n    app: (app: { scheduler: (declaration: unknown) => unknown }) => app.scheduler({ instanceName: (shardKey: string) => shardKey }),\n};\n`,
+                "utf8",
+            );
+        };
+
+        configWith("node");
+        const node = codegen();
+
+        expect(node.platformDiagnostics.map((diagnostic) => diagnostic.message).join("\n")).toContain("a scheduler instance per shard");
+        expect(node.generated.app).not.toContain("instanceName");
+
+        configWith("cloudflare");
+        const cloudflare = codegen();
+
+        expect(cloudflare.platformDiagnostics).toStrictEqual([]);
+        expect(cloudflare.generated.app).toContain("instanceName?: (shardKey: string) => string;");
+    });
+
     it("withholds the .deliveryAuthorization() builder on node and celld, and keeps it on cloudflare", () => {
         expect.assertions(9);
 

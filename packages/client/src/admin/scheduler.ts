@@ -10,6 +10,7 @@ import {
     SCHEDULED_DEAD_PATH,
     SCHEDULED_DEAD_RETRY_PATH,
     SCHEDULED_HISTORY_PATH,
+    SCHEDULED_INSTANCES_PATH,
     SCHEDULED_JOB_PATH,
     SCHEDULED_PATH,
     SCHEDULED_STATUS_PATH,
@@ -19,11 +20,13 @@ import {
     WORKFLOWS_INSTANCES_PATH,
     WORKFLOWS_STATUS_PATH,
 } from "../client-paths";
+import { withQuery } from "../client-urls";
 import type {
     CronRunsResult,
     DeploymentPauseStatus,
     ScheduledJobView,
     ScheduleRecord,
+    SchedulerInstanceOptions,
     SchedulerStatus,
     WorkflowInstanceCreated,
     WorkflowInstanceDetail,
@@ -56,29 +59,44 @@ const toPauseStatus = (body: Partial<DeploymentPauseStatus>): DeploymentPauseSta
 export const decodeRecordArgs = <T extends ScheduleRecord>(record: T): T =>
     "args" in record ? { ...record, args: decodeWire(record.args) as Record<string, unknown> } : record;
 
-export const listScheduledJobs = async (host: AdminHost): ReturnType<LunoraAdminClient["listScheduledJobs"]> => {
+export const listScheduledJobs = async (host: AdminHost, { instance }: SchedulerInstanceOptions = {}): ReturnType<LunoraAdminClient["listScheduledJobs"]> => {
     host.assertOpen();
 
-    const body = (await host.adminFetch(SCHEDULED_PATH, "GET")) as { records?: ScheduleRecord[] };
+    const body = (await host.adminFetch(withQuery(SCHEDULED_PATH, { instance }), "GET")) as { records?: ScheduleRecord[] };
 
     return (body.records ?? []).map((record) => decodeRecordArgs(record));
 };
 
-export const getScheduledJob = async (host: AdminHost, id: string): ReturnType<LunoraAdminClient["getScheduledJob"]> => {
+export const listSchedulerInstances = async (host: AdminHost): ReturnType<LunoraAdminClient["listSchedulerInstances"]> => {
     host.assertOpen();
 
-    const body = (await host.adminFetch(`${SCHEDULED_JOB_PATH}?id=${encodeURIComponent(id)}`, "GET")) as { record?: ScheduledJobView };
+    const body = (await host.adminFetch(SCHEDULED_INSTANCES_PATH, "GET")) as { instances?: string[] };
+
+    return body.instances ?? [];
+};
+
+export const getScheduledJob = async (
+    host: AdminHost,
+    id: string,
+    { instance }: SchedulerInstanceOptions = {},
+): ReturnType<LunoraAdminClient["getScheduledJob"]> => {
+    host.assertOpen();
+
+    const body = (await host.adminFetch(withQuery(SCHEDULED_JOB_PATH, { id, instance }), "GET")) as { record?: ScheduledJobView };
 
     // eslint-disable-next-line unicorn/no-null -- `null` is the documented "never scheduled, or past retention" answer
     return body.record === undefined ? null : decodeRecordArgs(body.record);
 };
 
-export const listScheduledHistory = async (host: AdminHost, options: { cursor?: string } = {}): ReturnType<LunoraAdminClient["listScheduledHistory"]> => {
+export const listScheduledHistory = async (
+    host: AdminHost,
+    options: SchedulerInstanceOptions & { cursor?: string } = {},
+): ReturnType<LunoraAdminClient["listScheduledHistory"]> => {
     host.assertOpen();
 
     // One page per call, not every page: seven days of outcomes is unbounded,
     // so the caller asks for older ones with the returned `cursor`.
-    const path = options.cursor === undefined ? SCHEDULED_HISTORY_PATH : `${SCHEDULED_HISTORY_PATH}?cursor=${encodeURIComponent(options.cursor)}`;
+    const path = withQuery(SCHEDULED_HISTORY_PATH, { cursor: options.cursor, instance: options.instance });
     const body = (await host.adminFetch(path, "GET")) as { cursor?: string; records?: ScheduledJobView[]; truncated?: boolean };
     const records = (body.records ?? []).map((record) => decodeRecordArgs(record));
 
@@ -105,10 +123,10 @@ export const setDeploymentPause = async (host: AdminHost, paused: boolean, reaso
     return toPauseStatus((await host.adminFetch(PAUSE_PATH, "POST", reason === undefined ? { paused } : { paused, reason })) as Partial<DeploymentPauseStatus>);
 };
 
-export const schedulerStatus = async (host: AdminHost): ReturnType<LunoraAdminClient["schedulerStatus"]> => {
+export const schedulerStatus = async (host: AdminHost, { instance }: SchedulerInstanceOptions = {}): ReturnType<LunoraAdminClient["schedulerStatus"]> => {
     host.assertOpen();
 
-    const body = (await host.adminFetch(SCHEDULED_STATUS_PATH, "GET")) as Partial<SchedulerStatus>;
+    const body = (await host.adminFetch(withQuery(SCHEDULED_STATUS_PATH, { instance }), "GET")) as Partial<SchedulerStatus>;
 
     return {
         backlog: body.backlog ?? 0,
@@ -120,15 +138,16 @@ export const schedulerStatus = async (host: AdminHost): ReturnType<LunoraAdminCl
 export const cancelScheduledJob = async (
     host: AdminHost,
     id: Parameters<LunoraAdminClient["cancelScheduledJob"]>[0],
+    { instance }: SchedulerInstanceOptions = {},
 ): ReturnType<LunoraAdminClient["cancelScheduledJob"]> => {
     host.assertOpen();
 
-    const body = (await host.adminFetch(SCHEDULED_CANCEL_PATH, "POST", { id })) as { cancelled?: boolean };
+    const body = (await host.adminFetch(withQuery(SCHEDULED_CANCEL_PATH, { instance }), "POST", { id })) as { cancelled?: boolean };
 
     return { cancelled: body.cancelled === true };
 };
 
-export const listDeadJobs = async (host: AdminHost): ReturnType<LunoraAdminClient["listDeadJobs"]> => {
+export const listDeadJobs = async (host: AdminHost, { instance }: SchedulerInstanceOptions = {}): ReturnType<LunoraAdminClient["listDeadJobs"]> => {
     host.assertOpen();
 
     // Walk every page. `/dead` became a bounded, cursored read so a shard
@@ -140,7 +159,7 @@ export const listDeadJobs = async (host: AdminHost): ReturnType<LunoraAdminClien
     // truncate the moment the route grew its limit.
     const records = await collectPages<ScheduleRecord>(
         async (cursor) =>
-            (await host.adminFetch(cursor === undefined ? SCHEDULED_DEAD_PATH : `${SCHEDULED_DEAD_PATH}?cursor=${encodeURIComponent(cursor)}`, "GET")) as {
+            (await host.adminFetch(withQuery(SCHEDULED_DEAD_PATH, { cursor, instance }), "GET")) as {
                 cursor?: string;
                 records?: ScheduleRecord[];
                 truncated?: boolean;
@@ -150,18 +169,26 @@ export const listDeadJobs = async (host: AdminHost): ReturnType<LunoraAdminClien
     return records.map((record) => decodeRecordArgs(record));
 };
 
-export const retryDeadJob = async (host: AdminHost, id: Parameters<LunoraAdminClient["retryDeadJob"]>[0]): ReturnType<LunoraAdminClient["retryDeadJob"]> => {
+export const retryDeadJob = async (
+    host: AdminHost,
+    id: Parameters<LunoraAdminClient["retryDeadJob"]>[0],
+    { instance }: SchedulerInstanceOptions = {},
+): ReturnType<LunoraAdminClient["retryDeadJob"]> => {
     host.assertOpen();
 
-    const body = (await host.adminFetch(SCHEDULED_DEAD_RETRY_PATH, "POST", { id })) as { retried?: boolean };
+    const body = (await host.adminFetch(withQuery(SCHEDULED_DEAD_RETRY_PATH, { instance }), "POST", { id })) as { retried?: boolean };
 
     return { retried: body.retried === true };
 };
 
-export const removeDeadJob = async (host: AdminHost, id: Parameters<LunoraAdminClient["removeDeadJob"]>[0]): ReturnType<LunoraAdminClient["removeDeadJob"]> => {
+export const removeDeadJob = async (
+    host: AdminHost,
+    id: Parameters<LunoraAdminClient["removeDeadJob"]>[0],
+    { instance }: SchedulerInstanceOptions = {},
+): ReturnType<LunoraAdminClient["removeDeadJob"]> => {
     host.assertOpen();
 
-    const body = (await host.adminFetch(SCHEDULED_DEAD_CANCEL_PATH, "POST", { id })) as { removed?: boolean };
+    const body = (await host.adminFetch(withQuery(SCHEDULED_DEAD_CANCEL_PATH, { instance }), "POST", { id })) as { removed?: boolean };
 
     return { removed: body.removed === true };
 };

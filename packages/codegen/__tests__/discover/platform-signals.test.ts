@@ -44,11 +44,27 @@ describe("discoverPlatformSignals", () => {
             durableStreams: false,
             liveContext: false,
             liveStreams: false,
+            schedulerInstances: false,
             secrets: false,
             socketRoutes: false,
             typedWebSockets: false,
             workflowRollback: false,
         });
+    });
+
+    it.each([
+        ["defineApp().scheduler({ instanceName: (key) => key, namespace })", true],
+        ["defineApp().scheduler({ namespace })", false],
+        ["queue.scheduler({ instanceName: (key) => key })", false],
+    ])("reads %s as a scheduler instance per shard: %s", (call, expected) => {
+        expect.assertions(1);
+
+        write(
+            "server.ts",
+            `import { defineApp } from "./_generated/app";\n\ndeclare const namespace: never;\ndeclare const queue: any;\n\nexport default ${call};\n`,
+        );
+
+        expect(signals().schedulerInstances).toBe(expected);
     });
 
     it("detects a ctx.live read", () => {

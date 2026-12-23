@@ -2335,6 +2335,10 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
+### `SchedulerInstanceOptions` (interface)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
 ### `SchedulerPoolStatus` (interface)
 
 Re-exported from `@lunora/client` — signature tracked at its source.

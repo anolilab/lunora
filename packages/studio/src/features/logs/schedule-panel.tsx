@@ -11,6 +11,7 @@ import { JobHistory } from "./job-history";
 import { ScheduleOutboxJobs } from "./schedule-outbox-jobs";
 import type { ScheduledJobsProps } from "./scheduled-jobs";
 import { ScheduledJobs } from "./scheduled-jobs";
+import SchedulerInstancePicker from "./scheduler-instance-picker";
 import { SchedulerPoolsPanel } from "./scheduler-pools-panel";
 
 interface SchedulePanelProps {
@@ -31,6 +32,9 @@ type ScheduleView = "cron" | "dead" | "history" | "jobs" | "outbox" | "pools";
 
 const VIEW_KEYS: ReadonlyArray<ScheduleView> = ["jobs", "outbox", "history", "dead", "pools", "cron"];
 
+/** The views that read one scheduler instance. The outbox is a shard's, and cron runs are all on the primary. */
+const INSTANCE_VIEWS: ReadonlySet<ScheduleView> = new Set(["dead", "history", "jobs", "pools"]);
+
 /**
  * The studio's Schedule tab. Hosts complementary surfaces behind a segmented
  * toggle. **Scheduled jobs** is the dynamic, in-flight queue — functions enqueued
@@ -47,6 +51,7 @@ const VIEW_KEYS: ReadonlyArray<ScheduleView> = ["jobs", "outbox", "history", "de
 export const SchedulePanel = ({ initialShardKey, loadCronJobs, scheduledCancel, scheduledLoad }: SchedulePanelProps = {}): ReactElement => {
     const t = useT();
     const [view, setView] = useState<ScheduleView>("jobs");
+    const [instance, setInstance] = useState<string | undefined>(undefined);
 
     const viewLabel = {
         cron: t("Cron triggers"),
@@ -83,11 +88,14 @@ export const SchedulePanel = ({ initialShardKey, loadCronJobs, scheduledCancel, 
                 ))}
             </div>
 
-            {view === "jobs" && <ScheduledJobs cancelJob={scheduledCancel} loadJobs={scheduledLoad} />}
+            {INSTANCE_VIEWS.has(view) && <SchedulerInstancePicker onChange={setInstance} value={instance} />}
+
+            {/* Keyed by instance, so rows, older pages and errors of one never show under another. */}
+            {view === "jobs" && <ScheduledJobs cancelJob={scheduledCancel} instance={instance} key={instance} loadJobs={scheduledLoad} />}
             {view === "outbox" && <ScheduleOutboxJobs initialShardKey={initialShardKey} />}
-            {view === "history" && <JobHistory />}
-            {view === "dead" && <DeadLetterJobs />}
-            {view === "pools" && <SchedulerPoolsPanel initialShardKey={initialShardKey} />}
+            {view === "history" && <JobHistory instance={instance} key={instance} />}
+            {view === "dead" && <DeadLetterJobs instance={instance} key={instance} />}
+            {view === "pools" && <SchedulerPoolsPanel initialShardKey={initialShardKey} instance={instance} key={instance} />}
             {view === "cron" && <CronTriggersPanel loadCronJobs={loadCronJobs} />}
         </div>
     );

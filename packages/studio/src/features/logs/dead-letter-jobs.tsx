@@ -14,6 +14,9 @@ import { useT } from "../../i18n/i18n-context";
 import { errorMessage, fireAndForget, formatTimestamp } from "../../lib/internal";
 
 interface DeadLetterJobsProps {
+    /** The scheduler instance the client calls address. Defaults to the primary one. */
+    readonly instance?: string;
+
     /** Load the dead-letter records. Defaults to `client.listDeadJobs`. Override to source from elsewhere. */
     readonly loadJobs?: () => Promise<ScheduleRecord[]>;
     /** Permanently drop a dead-letter record by id. Defaults to `client.removeDeadJob`. */
@@ -38,7 +41,7 @@ const formatScheduledFor = (value: number): string => (Number.isFinite(value) ? 
  * admin methods; pass the props to override the transport (e.g. a read-only
  * view supplies only `loadJobs`).
  */
-export const DeadLetterJobs = ({ loadJobs, removeJob, retryJob }: DeadLetterJobsProps = {}): ReactElement => {
+export const DeadLetterJobs = ({ instance, loadJobs, removeJob, retryJob }: DeadLetterJobsProps = {}): ReactElement => {
     const client = useStudioClient();
     const t = useT();
 
@@ -46,8 +49,8 @@ export const DeadLetterJobs = ({ loadJobs, removeJob, retryJob }: DeadLetterJobs
     // `useClientQuery` over the supplied loader (or `client.listDeadJobs`).
     // Most-attempted first — the jobs that fought hardest before dying are the
     // ones worth triaging.
-    const jobsQuery = useClientQuery(["lunora-dead-jobs"], async () => {
-        const records = await (loadJobs ?? (() => client.listDeadJobs()))();
+    const jobsQuery = useClientQuery(["lunora-dead-jobs", instance], async () => {
+        const records = await (loadJobs ?? (() => client.listDeadJobs({ instance })))();
 
         return records.toSorted((a, b) => (b.attempts ?? 0) - (a.attempts ?? 0));
     });
@@ -62,8 +65,8 @@ export const DeadLetterJobs = ({ loadJobs, removeJob, retryJob }: DeadLetterJobs
     // client can act too) or when the host supplies explicit handlers. A custom
     // `loadJobs` without handlers stays read-only.
     const clientOwned = loadJobs === undefined;
-    const retryImpl = retryJob ?? (clientOwned ? (id: string) => client.retryDeadJob(id) : undefined);
-    const removeImpl = removeJob ?? (clientOwned ? (id: string) => client.removeDeadJob(id) : undefined);
+    const retryImpl = retryJob ?? (clientOwned ? (id: string) => client.retryDeadJob(id, { instance }) : undefined);
+    const removeImpl = removeJob ?? (clientOwned ? (id: string) => client.removeDeadJob(id, { instance }) : undefined);
 
     useAutoRefresh(() => jobsQuery.poll(), true);
 

@@ -293,7 +293,7 @@ const toNdjson = (table: string, rows: ReadonlyArray<Record<string, unknown>>): 
  * out of hundreds.
  *
  * Fanning out is not reachable from here: shard discovery lives behind the
- * query coordinator, and neither `ctx.db` nor `ctx.scheduler` takes a shard key.
+ * query coordinator, so an action has no list of shards to schedule itself onto.
  * So the run says so out loud instead ({@link snapshot} logs a warning every
  * time), and a sharded deployment should take its whole-deployment snapshots
  * with `lunora backup create --bucket` or the platform's `backupCron`, both of

@@ -77,6 +77,22 @@ durable instance with the args as its run input. For a **recurring** agent, give
 `cronJobs()` the same `agents.<name>` target; see
 [recurring jobs](#recurring-jobs-cron-triggers) below.
 
+### Which shard the job runs on
+
+In a [sharded](/docs/concepts/sharding) app a job runs on **the shard that scheduled
+it**, so it finds the rows its scheduler just wrote. Pass `shardKey` to run it
+elsewhere, or `shardKey: null` for the default shard:
+
+```ts
+await ctx.scheduler.runAfter(0, internal.orders.notify, { orderId }); // this tenant's shard
+await ctx.scheduler.runAfter(0, internal.orders.notify, { orderId }, { shardKey: otherTenant });
+await ctx.scheduler.runAfter(0, internal.stats.recount, {}, { shardKey: null }); // the default shard
+```
+
+An [HTTP action](/docs/concepts/http-endpoints) runs in the worker, on no shard, so a
+job it schedules without a `shardKey` runs on the default shard. So does a cron whose
+target is a function.
+
 ### Scheduling from a mutation vs. an action
 
 The two contexts schedule identically, but the intent differs:
@@ -114,12 +130,39 @@ job is not, and rolling back is no longer on the table.
 
 So the shard takes **durable custody** of each deferred job as the handler
 schedules it — a row written inside the same transaction as the writes, released
-once the scheduler has the job. A hand-off that fails still raises (a caller
-error like a duplicate job id has to reach you), but what it can no longer do is
-lose the job: the entry survives, and the shard re-offers it on a backoff ladder
-until the scheduler accepts it. The retry reuses the id you were handed, so a job
-that did land is recognised rather than scheduled twice, and the `cancel(id)` you
-stored on a row keeps working throughout.
+once the scheduler has the job. A hand-off that fails is logged and the mutation
+**returns its result as usual**: the write happened, the job is still in custody,
+and the shard re-offers it on a backoff ladder until the scheduler accepts it. The
+retry reuses the id you were handed, so a job that did land is recognised rather
+than scheduled twice, and the `cancel(id)` you stored on a row keeps working
+throughout.
+
+A missing `LUNORA_ORIGIN_URL` or dispatch credential on the `SchedulerDO` counts as
+such a failure: the mutation returns, the shard logs `ORIGIN_NOT_CONFIGURED` or
+`SCHEDULER_AUTH_NOT_CONFIGURED`, and the job runs once you fix the setting. Watch the
+Outbox view after a first deploy.
+
+A refusal that no retry can change still reaches the caller:
+`DUPLICATE_SCHEDULE_ID` (your `options.id` is taken) or `INVALID_INPUT`. The
+mutation has committed by then, so the error carries `committed: true`. Don't
+treat it as a rollback:
+
+```ts
+try {
+    await client.mutation(api.reminders.create, { id });
+} catch (error) {
+    // The row exists; only the job was refused. Calling `create` again would write twice.
+    if (!(error as { committed?: boolean }).committed) throw error;
+}
+```
+
+The same flag is on the error an action or HTTP action gets from
+`ctx.runMutation`, and on the one a queue or workflow step gets from `ctx.run`.
+A composed `ctx.runMutation` records no replay-dedup row, so nothing else stops a
+repeat from writing again. A write replayed from the client's offline queue settles as
+rejected with this error, so check the flag there too. An app with no scheduler configured (and the
+`lunoraTest` harness, which has no outbox) has nothing to retry with, and raises
+every failed hand-off, marked the same way.
 
 A job the scheduler refuses eight times over is **parked**: it stops being
 retried, is logged at `error` naming its id and target, and is kept for a week from then so
@@ -193,6 +236,47 @@ lists them under **History**.
 You can also read pending jobs from a query via the `_scheduled_functions`
 [system table](/docs/concepts/system-tables) (`ctx.db.system`), which is
 read-only and eventually consistent.
+
+## One scheduler per shard
+
+Every shard shares one `SchedulerDO` by default, and with it one alarm and one set
+of concurrency lanes, so one tenant's slow jobs delay everyone's. Give each shard
+its own instance with `instanceName`:
+
+```ts
+const app = defineApp<Env>()
+    .shard((env) => env.SHARD)
+    .scheduler({ namespace: (env) => env.SCHEDULER, instanceName: (shardKey) => shardKey })
+    .build();
+```
+
+The function gets the key of the shard that **schedules** the job, not the shard the
+job runs on. Return the same name for the same key every time. To group shards
+instead of splitting them all, map several keys to one name. It needs no new
+binding: an instance is a `SchedulerDO` under another name.
+
+- **`ctx.scheduler` sees its own instance.** `cancel(id)`, `get(id)` and `list()`
+  (and the `_scheduled_functions` system table) cover the jobs scheduled from shards
+  that share the instance, and no others.
+- **HTTP actions schedule as the default shard.** To cancel a tenant's job from a
+  route, call a mutation on that shard:
+  `ctx.forShard(tenant).runMutation(internal.reminders.cancel, { id })`.
+- **Studio's Schedule tab picks one instance at a time.** An instance appears in the
+  picker once a job has been scheduled through it. The Health page counts the
+  backlog of the `default` instance only.
+- **Crons and the pause switch stay on `default`.** Cron leases and run history are
+  kept there. `lunora pause` reaches every instance, but writes to them all in one
+  request, and an instance stays registered after its tenant is gone. With thousands
+  of shards, map them to a fixed number of names (a hash of the key, for example).
+- **A [workpool](/docs/packages/scheduler) is separate.** `createWorkpool` takes its own
+  `instanceName`, and its jobs run on the default shard unless you pass `shardKey`.
+
+Jobs scheduled before you set or change `instanceName` stay in the instance they
+were scheduled through and still fire on time. `ctx.scheduler.cancel` no longer
+finds them from their shard, so cancel those from Studio.
+
+The option is not available on the Node target, whose scheduler is a single job
+table.
 
 ## Recurring jobs (Cron Triggers)
 

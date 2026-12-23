@@ -116,4 +116,14 @@ describe(roleNamespace, () => {
             "bound get:opaque-id",
         ]);
     });
+
+    it("answers one view per namespace and role, so what is remembered per namespace outlives the call", () => {
+        expect.assertions(3);
+
+        const namespace = createNamespace([]);
+
+        expect(roleNamespace(namespace, "scheduler")).toBe(roleNamespace(namespace, "scheduler"));
+        expect(roleNamespace(namespace, "scheduler")).not.toBe(roleNamespace(namespace, "shardRegistry"));
+        expect(roleNamespace(namespace, "scheduler")).not.toBe(roleNamespace(createNamespace([]), "scheduler"));
+    });
 });

@@ -210,6 +210,7 @@ const loadSloData = async (client: ReturnType<typeof useStudioClient>, rootShard
     );
 
     const rootOptions = callOptions(rootShard);
+    // The primary scheduler instance only: with one per shard, reading them all would wake every tenant's on each poll.
     // `schedulerStatus` is a client method (not an admin RPC), absent on an older
     // client build, so guard it rather than let an undefined call throw.
     const schedulerStatus = typeof client.schedulerStatus === "function" ? client.schedulerStatus() : Promise.reject(new Error("scheduler status unavailable"));

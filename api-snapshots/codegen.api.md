@@ -340,6 +340,7 @@ interface EmitAppOptions {
     hasNotify: boolean;
     hasQueue: boolean;
     hasScheduler: boolean;
+    hasSchedulerInstances?: boolean;
     hasSourcedTables: boolean;
     hasStorage: boolean;
     hasVectors?: boolean;

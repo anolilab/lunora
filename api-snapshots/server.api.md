@@ -2646,7 +2646,7 @@ interface ScheduleRunOptions {
     dedupKey?: string;
     retry?: RetryPolicy;
     sensitive?: boolean;
-    shardKey?: string;
+    shardKey?: string | null;
 }
 ```
 
@@ -4497,7 +4497,7 @@ const withDeferredDeletes: (storage: unknown) => unknown;
 ### `withDeferredSchedules` (const)
 
 ```ts
-const withDeferredSchedules: <S extends SchedulerLike>(scheduler: S, outbox?: ScheduleOutbox, userId?: () => string | undefined) => S;
+const withDeferredSchedules: <S extends SchedulerLike>(scheduler: S, outbox?: ScheduleOutbox, userId?: () => string | undefined, shardKey?: string) => S;
 ```
 
 ## `@lunora/server/data-model`

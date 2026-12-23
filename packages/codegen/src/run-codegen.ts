@@ -699,6 +699,7 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
     // Judged on the matrix, not the usage: the builder method is emitted whether
     // or not the app calls it, so a host that cannot back it withholds it anyway.
     const deliveryAuthorizationSupported = platformFeatureAvailable(resolveCodegenTarget(options.projectRoot, options.target), "deliveryAuthorization");
+    const schedulerInstancesSupported = platformFeatureAvailable(resolveCodegenTarget(options.projectRoot, options.target), "schedulerInstances");
     // Workers Static Assets exist on Cloudflare only; Node and celld keep the documents as modules.
     const studioAssets = resolveCodegenTarget(options.projectRoot, options.target) === "cloudflare" ? options.studioAssets : undefined;
 
@@ -928,6 +929,7 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
         // site used to pass the CONJUNCTION under the same prop name, so the one
         // flag meant two different things depending on which emitter read it.
         hasDeliveryAuthorization: deliveryAuthorizationSupported,
+        hasSchedulerInstances: schedulerInstancesSupported,
         hasVectors: vectorStoreSupported,
         hasWorkflow: workflows.length > 0,
         // The single `defineIdentity(...)` contract (Plan 080). Wires

@@ -638,6 +638,7 @@ const MESSAGE_IDS = [
     "queued",
     "Retry",
     "Schedule view",
+    "Scheduler instance",
     "Scheduled",
     "scheduled for",
     "Scheduled jobs",

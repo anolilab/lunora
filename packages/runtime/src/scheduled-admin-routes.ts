@@ -5,10 +5,12 @@
  * per-pool `{ queued, inFlight, maxConcurrency }` + app-wide totals), list the
  * dead-letter records, subscribe to the live job list over a WebSocket, and
  * cancel / retry / purge a job by id. Each one proxies a single SchedulerDO
- * route on the resolved scheduler instance.
+ * route on one scheduler instance: the one `?instance=` names, else the primary.
+ * An app with an instance per shard may have thousands, so the routes never read
+ * them all; `/instances` lists their names and the operator picks one.
  *
  * Every handler is closure-free of the worker's internals — it reaches the
- * admin-token gate, the scheduler-namespace requirement, and the resolved stub
+ * admin-token gate and the scheduler-namespace requirement
  * through the injected {@link ScheduledAdminRouteDeps}, so this module imports no
  * runtime values from `create-worker`.
  */
@@ -27,23 +29,33 @@ const SCHEDULED_CRON_RUNS_PATH = "/_lunora/admin/scheduled/cron-runs";
 const SCHEDULED_JOB_PATH = "/_lunora/admin/scheduled/job";
 const SCHEDULED_DEAD_RETRY_PATH = "/_lunora/admin/scheduled/dead/retry";
 const SCHEDULED_DEAD_CANCEL_PATH = "/_lunora/admin/scheduled/dead/cancel";
+const SCHEDULED_INSTANCES_PATH = "/_lunora/admin/scheduled/instances";
 const SCHEDULED_POOL_RELEASE_PATH = "/_lunora/admin/scheduled/pool/release";
 
 /** The worker internals the scheduled routes reach through injection rather than closure. */
 interface ScheduledAdminRouteDeps {
+    /** Admin-gate the request, then answer the scheduler namespace (throws `SCHEDULER_NOT_CONFIGURED` without one). */
+    authorizeSchedulerNamespace: (request: Request) => ShardNamespaceLike;
     /** Accept the admin credential from either the `Authorization` header or the `?token=` WS query param — the master token or an ephemeral minted sub-token (resolves `true` when authorized). Async because the sub-token verify is WebCrypto HMAC. */
     checkWsAdmin: (request: Request) => Promise<boolean>;
+    /** The instance a request that names none addresses, which also holds the registry of the others. */
+    primaryInstanceName: string;
     /** Require a configured `schedulerDO` namespace, else throw `SCHEDULER_NOT_CONFIGURED`. */
     requireSchedulerNamespace: () => ShardNamespaceLike;
-    /** Admin-gate the request, then resolve the scheduler-instance stub. */
-    resolveSchedulerStub: (request: Request) => ResolvedShard;
-    /** The scheduler-instance name to address (off `WorkerOptions`, defaulting to `"default"`). */
-    schedulerInstanceName: string;
 }
 
 /** Build the `/_lunora/admin/scheduled*` route map merged into the worker's internal route table. */
 const buildScheduledAdminRoutes = (deps: ScheduledAdminRouteDeps): Record<string, (request: Request) => Promise<Response> | Response> => {
-    const { checkWsAdmin, requireSchedulerNamespace, resolveSchedulerStub, schedulerInstanceName } = deps;
+    const { authorizeSchedulerNamespace, checkWsAdmin, primaryInstanceName, requireSchedulerNamespace } = deps;
+
+    /** The instance `?instance=` names, else the primary one. */
+    const instanceStub = (namespace: ShardNamespaceLike, request: Request): ResolvedShard => {
+        const named = new URL(request.url).searchParams.get("instance");
+
+        return resolveShard(namespace, named === null || named === "" ? primaryInstanceName : named);
+    };
+
+    const resolveSchedulerStub = (request: Request): ResolvedShard => instanceStub(authorizeSchedulerNamespace(request), request);
 
     /**
      * Admin-gated GET proxy to one SchedulerDO route; `label` names the endpoint
@@ -169,6 +181,25 @@ const buildScheduledAdminRoutes = (deps: ScheduledAdminRouteDeps): Record<string
         );
     };
 
+    /** `GET /instances` — every scheduler instance's name, the primary first. */
+    const handleInstances = async (request: Request): Promise<Response> => {
+        if (request.method !== "GET") {
+            throw new LunoraError("Scheduled-instances endpoint requires GET", { code: "METHOD_NOT_ALLOWED", status: 405 });
+        }
+
+        const response = await resolveShard(authorizeSchedulerNamespace(request), primaryInstanceName).fetch(
+            new Request("https://scheduler.internal/instances"),
+        );
+
+        if (!response.ok) {
+            return response;
+        }
+
+        const { instances = [] }: { instances?: string[] } = await response.json();
+
+        return Response.json({ instances: [primaryInstanceName, ...instances.filter((name) => name !== primaryInstanceName)] });
+    };
+
     /**
      * Proxy a browser WebSocket upgrade to the SchedulerDO's `/ws` so the
      * studio can subscribe to the live job list. A browser `WebSocket` can't
@@ -186,8 +217,7 @@ const buildScheduledAdminRoutes = (deps: ScheduledAdminRouteDeps): Record<string
             throw new LunoraError("admin authorization required", { code: "ADMIN_FORBIDDEN", status: 403 });
         }
 
-        const namespace = requireSchedulerNamespace();
-        const stub = resolveShard(namespace, schedulerInstanceName);
+        const stub = instanceStub(requireSchedulerNamespace(), request);
 
         return stub.fetch(new Request("https://scheduler.internal/ws", { headers: { Upgrade: "websocket" } }));
     };
@@ -199,6 +229,7 @@ const buildScheduledAdminRoutes = (deps: ScheduledAdminRouteDeps): Record<string
         [SCHEDULED_DEAD_PATH]: proxyGet("/dead", "Scheduled dead-letter"),
         [SCHEDULED_DEAD_RETRY_PATH]: proxyPost("/dead/retry", "Scheduled dead-letter action"),
         [SCHEDULED_HISTORY_PATH]: proxyGet("/history", "Scheduled-history"),
+        [SCHEDULED_INSTANCES_PATH]: handleInstances,
         [SCHEDULED_JOB_PATH]: handleJob,
         [SCHEDULED_PATH]: proxyGet("/list", "Scheduled-list"),
         [SCHEDULED_POOL_RELEASE_PATH]: handlePoolRelease,
@@ -216,6 +247,7 @@ export {
     SCHEDULED_DEAD_PATH,
     SCHEDULED_DEAD_RETRY_PATH,
     SCHEDULED_HISTORY_PATH,
+    SCHEDULED_INSTANCES_PATH,
     SCHEDULED_JOB_PATH,
     SCHEDULED_PATH,
     SCHEDULED_POOL_RELEASE_PATH,

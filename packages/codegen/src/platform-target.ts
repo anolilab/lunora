@@ -368,6 +368,8 @@ interface PlatformSignals {
     queues?: boolean;
     /** At least one `v.id("target")` column — the schema declares a relation graph `ctx.db.related` can walk. */
     relationGraph?: boolean;
+    /** A `.scheduler({ instanceName })` call on the app builder. */
+    schedulerInstances?: boolean;
     /** A `ctx.secrets` read. */
     secrets?: boolean;
 
@@ -412,6 +414,7 @@ const PLATFORM_SIGNAL_KEYS = [
     "liveStreams",
     "queues",
     "relationGraph",
+    "schedulerInstances",
     "secrets",
     "secretValues",
     "serviceIdentity",
@@ -432,6 +435,7 @@ const PLATFORM_SIGNAL_LABELS: Readonly<Record<keyof PlatformSignals, string>> = 
     containerRuntimeScheduling: 'per-instance container images and snapshots (`defineContainer({ schedulingPolicy: "durable_object" })`)',
     containerSandboxTools: "container sandbox helpers — files, directory backups, bucket mounts (`defineContainer({ sandbox: true })`)",
     deliveryAuthorization: "delivery authorization (`.deliveryAuthorization(...)` on the app builder)",
+    schedulerInstances: "a scheduler instance per shard (`.scheduler({ instanceName })` on the app builder)",
     cronTriggers: "declared cron triggers (`cronJobs()`)",
     cronWorkflowTriggers: "declared cron jobs that start a workflow (`cronJobs()` with a workflow target)",
     crossShardFanout: "cross-shard fan-out queries (a `.shardBy(...)` schema)",

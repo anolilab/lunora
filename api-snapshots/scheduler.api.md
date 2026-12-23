@@ -392,7 +392,7 @@ interface RunOptions {
     pool?: string;
     retry?: RetryPolicy;
     sensitive?: boolean;
-    shardKey?: string;
+    shardKey?: string | null;
 }
 ```
 

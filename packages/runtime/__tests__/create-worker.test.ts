@@ -2882,6 +2882,27 @@ describe("createWorker — HTTP actions", () => {
         await expect(res.text()).resolves.toBe("true");
     });
 
+    it("c.var.lunora.runMutation keeps `committed` on a mutation that failed after its writes", async () => {
+        expect.assertions(1);
+
+        shard.response = Response.json({ error: { code: "DUPLICATE_SCHEDULE_ID", committed: true, message: "taken" } }, { status: 409 });
+
+        const worker = createWorker({
+            httpRouter: honoApp((app) =>
+                app.post("/webhook", async (c) => {
+                    const failure = await c.var.lunora.runMutation({ __lunoraRef: "messages:send" }, {}).catch((error: unknown) => error);
+
+                    return Response.json({ committed: (failure as { committed?: boolean }).committed === true });
+                }),
+            ),
+            shardDO: shard.namespace,
+        });
+
+        const res = await worker.fetch(new Request("https://app.example/webhook", { method: "POST" }), {}, fakeContext);
+
+        await expect(res.json()).resolves.toStrictEqual({ committed: true });
+    });
+
     it("c.var.lunora.runMutation forwards an RPC envelope to the default shard and unwraps `{ result }`", async () => {
         expect.assertions(6);
 

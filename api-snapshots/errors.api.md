@@ -1208,6 +1208,7 @@ const ERROR_REFERENCE_URL = "https://lunora.sh/docs/errors";
 ```ts
 interface ErrorBody {
     code: string;
+    committed?: true;
     data?: unknown;
     docsUrl?: string;
     hint?: ErrorHint;

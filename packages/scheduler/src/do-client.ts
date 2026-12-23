@@ -1,6 +1,7 @@
 import { LunoraError } from "@lunora/errors";
 
 import { resolveJurisdiction } from "../../../shared/jurisdiction-pin";
+import { ensureSchedulerInstance } from "../../../shared/scheduler-instance";
 import applyJurisdiction from "./jurisdiction";
 import type { DurableObjectNamespaceLike, LunoraSchedulerOptions } from "./types";
 
@@ -77,33 +78,16 @@ const DEFAULT_INSTANCE = "default";
  */
 const registered = new WeakMap<object, Set<string>>();
 
-/**
- * Register a named instance with the primary one the first time it is addressed,
- * and bring it to the deployment's pause state. The primary answers under the
- * same input gate that serialises a pause, so an instance registered before a
- * pause is reached by that pause's fan-out and one registered after it is told
- * here. Nothing is memoised on failure, and the failure is raised: running an
- * unregistered instance would let a later pause miss its jobs.
- */
 const ensureRegistered = async (options: LunoraSchedulerOptions): Promise<void> => {
     const name = options.instanceName ?? DEFAULT_INSTANCE;
     const primary = options.primaryInstanceName ?? DEFAULT_INSTANCE;
-
-    if (name === primary) {
-        return;
-    }
-
     const known = registered.get(options.namespace) ?? new Set<string>();
-    const key = JSON.stringify([resolveJurisdiction(options.jurisdiction) ?? "", primary, name]);
 
     registered.set(options.namespace, known);
 
-    if (known.has(key)) {
-        return;
-    }
-
-    const namespace = applyJurisdiction(options.namespace, options.jurisdiction, options.env);
-    const post = async <T>(instance: string, path: string, body: unknown): Promise<T> => {
+    const post = async (instance: string, path: string, body: unknown): Promise<unknown> => {
+        // Pinned here, not up front: the common call is already registered, or goes to the primary, and needs no pin of its own.
+        const namespace = applyJurisdiction(options.namespace, options.jurisdiction, options.env);
         const response = await namespace.get(namespace.idFromName(instance)).fetch(`https://scheduler.internal${path}`, {
             body: JSON.stringify(body),
             headers: { "content-type": "application/json" },
@@ -116,13 +100,8 @@ const ensureRegistered = async (options: LunoraSchedulerOptions): Promise<void> 
 
         return await response.json();
     };
-    const state = await post<{ paused?: boolean; reason?: string }>(primary, "/instances/register", { name });
 
-    if (state.paused === true) {
-        await post(name, "/pause", { paused: true, ...(state.reason === undefined ? {} : { reason: state.reason }) });
-    }
-
-    known.add(key);
+    await ensureSchedulerInstance(post, primary, name, known, JSON.stringify([resolveJurisdiction(options.jurisdiction) ?? "", primary, name]));
 };
 
 const requestDO = async <T>(options: LunoraSchedulerOptions, path: string, init: RequestInit): Promise<T> => {
