@@ -219,6 +219,51 @@ describe("sync status of an ackless subscription", () => {
         client.close();
     });
 
+    it("hands a joiner no polled answer once the origin stops answering", async () => {
+        expect.assertions(4);
+
+        vi.useFakeTimers();
+
+        const { sockets, WebSocket } = createSocketHarness();
+        let reachable = true;
+        const client = new LunoraClient({
+            fetch: vi.fn<typeof fetch>(async () => {
+                if (!reachable) {
+                    throw new TypeError("Failed to fetch");
+                }
+
+                return jsonResponse({ results: [{ body: { result: 1 }, id: 0, status: 200 }] });
+            }),
+            heartbeatIntervalMs: 0,
+            pollingFallback: { afterFailedAttempts: 2, intervalMs: 1000 },
+            reconnect: FAST_RECONNECT,
+            url: "https://app.example",
+            WebSocket,
+        });
+        const join = (): { ok: boolean }[] => {
+            const answers: { ok: boolean }[] = [];
+
+            client.subscribe(fnRef("messages:list"), {}, () => undefined, { onAnswered: (answer) => answers.push(answer) });
+
+            return [...answers];
+        };
+
+        join();
+        await failOpens(sockets, 2);
+        await settle();
+
+        expect(client.connectionStatus()).toBe("polling");
+        expect(join()).toStrictEqual([{ ok: true }]);
+
+        reachable = false;
+        await vi.advanceTimersByTimeAsync(1000);
+
+        expect(client.connectionStatus()).not.toBe("polling");
+        expect(join()).toStrictEqual([]);
+
+        client.close();
+    });
+
     it("does not count a cached value as the answer of a polling connection", async () => {
         expect.assertions(5);
 

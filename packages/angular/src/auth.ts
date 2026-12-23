@@ -4,7 +4,8 @@ import type { LunoraClient, User } from "@lunora/client";
 import type { AuthStatus } from "@lunora/client/auth";
 import { getIdentityStore, isAuthenticatedStatus, isLoadingStatus } from "@lunora/client/auth";
 
-import { resolveLunoraClient } from "./client";
+import { injectAuthSeed, resolveLunoraClient } from "./client";
+import { shouldOpenSubscription } from "./platform";
 
 /**
  * `AuthOptions` is part of the experimental `@lunora/angular` API and may change without a major version bump.
@@ -58,26 +59,32 @@ export interface AuthResult {
  */
 export const auth = (options: AuthOptions = {}): AuthResult => {
     const client = resolveLunoraClient(options.client);
+    const fromInjectionContext = options.destroyRef === undefined;
     const destroyRef = options.destroyRef ?? inject(DestroyRef);
-    const store = getIdentityStore(client);
+    // With both given explicitly the call may sit outside an injection context, where there is no seed to read.
+    const store = getIdentityStore(client, fromInjectionContext || options.client === undefined ? injectAuthSeed() : undefined);
 
     const token = signal<string | null>(client.getAuthToken());
     const user = signal<User | null>(store.getUser());
     const status = signal<AuthStatus>(store.getStatus());
 
-    const unsubToken = client.onAuthTokenChange(() => {
-        token.set(client.getAuthToken());
-    });
+    // Not on the server platform: the store's first subscriber asks `getCurrentUser()`, and there that question carries
+    // no session. Its "nobody" would then be this client's answer for every later render that shares it.
+    if (shouldOpenSubscription(fromInjectionContext)) {
+        const unsubToken = client.onAuthTokenChange(() => {
+            token.set(client.getAuthToken());
+        });
 
-    const unsubUser = store.subscribe(() => {
-        user.set(store.getUser());
-        status.set(store.getStatus());
-    });
+        const unsubUser = store.subscribe(() => {
+            user.set(store.getUser());
+            status.set(store.getStatus());
+        });
 
-    destroyRef.onDestroy(() => {
-        unsubToken();
-        unsubUser();
-    });
+        destroyRef.onDestroy(() => {
+            unsubToken();
+            unsubUser();
+        });
+    }
 
     const setToken = (next: string | null, subject: string | null): void => {
         client.setAuthToken(next, subject);

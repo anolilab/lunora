@@ -1,4 +1,4 @@
-import type { LunoraClient } from "@lunora/client";
+import type { LunoraClient, SubscriptionAnswerCallback } from "@lunora/client";
 import { act, render, screen } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { Suspense } from "react";
@@ -10,8 +10,8 @@ import useSuspenseQuery from "../src/use-suspense-query";
 
 const NO_ARGS = {};
 
-const Rows = (): ReactElement => {
-    const rows = useSuspenseQuery(QUERY, NO_ARGS) as string[];
+const Rows = ({ onAnswered }: { onAnswered?: SubscriptionAnswerCallback }): ReactElement => {
+    const rows = useSuspenseQuery(QUERY, NO_ARGS, { onAnswered }) as string[];
 
     return <div data-testid="rows">{rows.join(",")}</div>;
 };
@@ -42,6 +42,33 @@ describe("useSuspenseQuery over a value the client already holds", () => {
         expect(screen.queryByTestId("fallback")).toBeNull();
         expect(screen.getByTestId("rows").textContent).toBe("held");
         expect(fetchMock).not.toHaveBeenCalled();
+
+        client.close();
+    });
+
+    it("tells onAnswered the answer the held value came with", async () => {
+        expect.hasAssertions();
+
+        const fixture = createProvenanceFixture();
+        const client = fixture.makeClient(undefined, { client: { keepWarmMs: 600_000 } }) as unknown as LunoraClient;
+        const onAnswered = vi.fn<SubscriptionAnswerCallback>();
+
+        client.preload(QUERY, NO_ARGS);
+        fixture.open();
+
+        await act(async () => {
+            fixture.answer(["held"]);
+        });
+
+        render(
+            <LunoraProvider client={client}>
+                <Suspense>
+                    <Rows onAnswered={onAnswered} />
+                </Suspense>
+            </LunoraProvider>,
+        );
+
+        expect(onAnswered.mock.calls).toStrictEqual([[{ ok: true }]]);
 
         client.close();
     });

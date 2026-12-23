@@ -1,20 +1,19 @@
-import type { SubscriptionErrorCallback } from "@lunora/client";
 import { useCallback, useEffect, useRef } from "react";
 
 /**
- * `onError` as a function whose identity never changes and that calls the latest one, so an inline handler does not
+ * A callback whose identity never changes and that calls the latest one, so an inline `onError`/`onAnswered` does not
  * re-attach the effect that registers it. The ref is read only when the returned function runs, which is why it is
  * built here: handed on from a component body, the compiler would see a ref-reading function passed along during render.
  */
-const useLatestCallback = (onError: SubscriptionErrorCallback | undefined): SubscriptionErrorCallback => {
-    const onErrorRef = useRef(onError);
+const useLatestCallback = function <A>(callback: ((argument: A) => void) | undefined): (argument: A) => void {
+    const callbackRef = useRef(callback);
 
     useEffect(() => {
-        onErrorRef.current = onError;
+        callbackRef.current = callback;
     });
 
-    return useCallback<SubscriptionErrorCallback>((error) => {
-        onErrorRef.current?.(error);
+    return useCallback((argument: A): void => {
+        callbackRef.current?.(argument);
     }, []);
 };
 

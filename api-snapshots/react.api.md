@@ -255,6 +255,10 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
+### `InitialAuth` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
 ### `LeaveReference` (type)
 
 ```ts
@@ -295,7 +299,7 @@ Re-exported from `@lunora/errors` — signature tracked at its source.
 ### `LunoraProvider` (const)
 
 ```ts
-const LunoraProvider: ({ children, client, queryClient }: LunoraProviderProps) => ReactElement;
+const LunoraProvider: ({ children, client, initialAuth, queryClient }: LunoraProviderProps) => ReactElement;
 ```
 
 ### `LunoraProviderProps` (interface)
@@ -304,6 +308,7 @@ const LunoraProvider: ({ children, client, queryClient }: LunoraProviderProps) =
 interface LunoraProviderProps {
     children: ReactNode;
     client: LunoraClient;
+    initialAuth?: InitialAuth;
     queryClient?: QueryClient;
 }
 ```
@@ -414,6 +419,14 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 Re-exported from `@visulima/storage-client` — signature tracked at its source.
 
 ### `ReturnOf` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `SubscriptionAnswer` (interface)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `SubscriptionAnswerCallback` (type)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
@@ -828,6 +841,7 @@ interface UsePresenceResult<L extends ListPresentReference> {
 ```ts
 interface UseQueryOptions {
     keepWarmMs?: number;
+    onAnswered?: SubscriptionAnswerCallback;
     onError?: SubscriptionErrorCallback;
     shardKey?: string;
 }
@@ -1003,6 +1017,7 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 
 ```ts
 const hydratePreloaded: <T>(preloaded: Preloaded<T>, options?: {
+    onAnswered?: SubscriptionAnswerCallback;
     onError?: SubscriptionErrorCallback;
 }) => T | undefined;
 ```
@@ -1188,6 +1203,7 @@ Re-exported from `@visulima/storage-client` — signature tracked at its source.
 
 ```ts
 const usePreloadedQuery: <T>(preloaded: Preloaded<T>, options?: {
+    onAnswered?: SubscriptionAnswerCallback;
     onError?: SubscriptionErrorCallback;
 }) => T | undefined;
 ```

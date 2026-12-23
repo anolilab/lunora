@@ -1,4 +1,4 @@
-import type { ArgsOf, FunctionReference, ReturnOf, SubscriptionErrorCallback } from "@lunora/client";
+import type { ArgsOf, FunctionReference, ReturnOf, SubscriptionAnswerCallback, SubscriptionErrorCallback } from "@lunora/client";
 import type { QuerySource, QueryValue } from "@lunora/client/query";
 import { createQuerySubscription } from "@lunora/client/query";
 import type { Accessor } from "solid-js";
@@ -16,6 +16,12 @@ export interface CreateQueryOptions {
      * same query asked for wins. `0` unsubscribes at once.
      */
     keepWarmMs?: number;
+
+    /**
+     * Called each time the server answers the query, a `resume` or `settled` that changes no value included, with
+     * `ok: false` for a refusal. See the `onAnswered` option of `LunoraClient.subscribe`.
+     */
+    onAnswered?: SubscriptionAnswerCallback;
 
     /**
      * Called when the server pushes a subscription-scoped error (an RLS denial, a
@@ -80,7 +86,7 @@ export const createQuery = <F extends FunctionReference, S extends QuerySource =
     options: CreateQuerySourceOptions<S> = {},
 ): Accessor<QueryValue<ReturnOf<F>, S> | undefined> => {
     const client = useLunora();
-    const { onError } = options;
+    const { onAnswered, onError } = options;
 
     const [value, setValue] = createSignal<ReturnOf<F> | undefined>(undefined);
 
@@ -107,6 +113,7 @@ export const createQuery = <F extends FunctionReference, S extends QuerySource =
             function_,
             current,
             {
+                onAnswered,
                 onData: (next) => {
                     setValue(() => next);
                 },

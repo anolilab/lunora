@@ -77,6 +77,22 @@ const isAuthenticatedStatus = (status: AuthStatus): boolean => status === "authe
 /** Whether a gate should render its loading branch — the first resolve only. */
 const isLoadingStatus = (status: AuthStatus): boolean => status === "loading";
 
+/**
+ * What a server render already knows about the session, for an adapter's `initialAuth`: the gate can then render its
+ * settled branch on the server and through hydration instead of the loading one.
+ *
+ * Display state only. It names nobody to the client: no queued write is replayed and no cached read is served on it,
+ * and `getCurrentUser()` still runs on the first subscribe and replaces it. The `user` is embedded in the page by
+ * whatever carries it to the browser, so pass only the fields the UI shows.
+ */
+type InitialAuth = { readonly status: "authenticated"; readonly user: User } | { readonly status: "unauthenticated"; readonly user: null };
+
+/** An {@link InitialAuth} and the client it was given with. Carried in an adapter's own context, never on the client. */
+interface AuthSeed {
+    readonly auth: InitialAuth;
+    readonly client: LunoraClient;
+}
+
 interface IdentityStore {
     /** The current {@link AuthStatus} — what a gate branches on. */
     getStatus: () => AuthStatus;
@@ -89,6 +105,9 @@ interface IdentityStore {
      */
     getUser: () => User | null;
 
+    /** What a server render shows, and the hydration render that has to match it: the seed, or `loading`. */
+    readonly initial: { readonly status: AuthStatus; readonly user: User | null };
+
     /**
      * Subscribe to identity changes. `onChange` is called whenever the user or
      * the status changes. Returns an unsubscribe handle.
@@ -96,10 +115,21 @@ interface IdentityStore {
     subscribe: (onChange: () => void) => () => void;
 }
 
-// WeakMap keyed by client so a discarded client's store is GC'd with it.
-const stores = new WeakMap<LunoraClient, IdentityStore>();
+interface SharedIdentityStore extends IdentityStore {
+    /** Whether the server has answered this store at least once, which outranks any seed. */
+    isAnswered: () => boolean;
+}
 
-const createIdentityStore = (client: LunoraClient): IdentityStore => {
+// WeakMap keyed by client so a discarded client's store is GC'd with it.
+const stores = new WeakMap<LunoraClient, SharedIdentityStore>();
+
+// One view per seed object, so a tree reads the same store on every call and two requests' seeds stay two views.
+const seededStores = new WeakMap<AuthSeed, IdentityStore>();
+
+// eslint-disable-next-line unicorn/no-null -- `user` is `User | null`; `null` is "no user record held"
+const UNSEEDED: IdentityStore["initial"] = Object.freeze({ status: "loading", user: null });
+
+const createIdentityStore = (client: LunoraClient): SharedIdentityStore => {
     const listeners = new Set<() => void>();
     // eslint-disable-next-line unicorn/no-null -- `user` is `User | null`; `null` is "no user record held"
     let user: User | null = null;
@@ -135,6 +165,14 @@ const createIdentityStore = (client: LunoraClient): IdentityStore => {
     // Generation guards against a slow fetch resolving after a newer token
     // change has superseded it (last-write-wins across network races).
     let generation = 0;
+
+    // A credential or identity change can end a seed (see `seededStore`) while this store itself stays `loading`, which
+    // `setState` rightly calls no change. Past the first answer no seed is left to end.
+    const notifySeeded = (): void => {
+        if (!answered) {
+            notify();
+        }
+    };
 
     const setState = (nextStatus: AuthStatus, nextUser: User | null): void => {
         if (status !== nextStatus || user !== nextUser) {
@@ -215,6 +253,7 @@ const createIdentityStore = (client: LunoraClient): IdentityStore => {
     // Registered once for the store's lifetime, independent of UI framework subscribers.
     client.onAuthTokenChange(() => {
         refresh();
+        notifySeeded();
     });
 
     // ...and when the client retires a cookie session on the server's word. No
@@ -241,6 +280,8 @@ const createIdentityStore = (client: LunoraClient): IdentityStore => {
             askedFor = identity;
             refresh(true);
         }
+
+        notifySeeded();
     });
 
     // Recover from `unreachable` when the live socket comes back — nothing else
@@ -261,6 +302,8 @@ const createIdentityStore = (client: LunoraClient): IdentityStore => {
     return {
         getStatus: () => status,
         getUser: () => user,
+        initial: UNSEEDED,
+        isAnswered: () => answered,
         subscribe: (onChange: () => void) => {
             listeners.add(onChange);
 
@@ -280,13 +323,54 @@ const createIdentityStore = (client: LunoraClient): IdentityStore => {
 };
 
 /**
+ * `store` as seen by one tree that was given an {@link InitialAuth}.
+ *
+ * A view, never a write into the shared store: a client a server keeps across requests would carry one request's user
+ * into the next, and a store that held the user could be mistaken for one the server had answered.
+ */
+const seededStore = (store: SharedIdentityStore, { auth, client }: AuthSeed): IdentityStore => {
+    // eslint-disable-next-line unicorn/no-null -- the fingerprint of nobody, as `currentIdentity()` spells it
+    const seededIdentity = auth.user === null ? null : `subj:${auth.user.id}`;
+
+    // Until the server answers, unless the page's session has ended or the app named someone else meanwhile.
+    const stands = (): boolean => {
+        if (store.isAnswered() || client.identityEpoch() !== 0) {
+            return false;
+        }
+
+        const identity = client.currentIdentity();
+
+        return identity === null || identity === seededIdentity;
+    };
+
+    return {
+        getStatus: () => {
+            const status = store.getStatus();
+
+            if (!stands()) {
+                return status;
+            }
+
+            // "Could not ask" contradicts neither seed, but only a signed-in one has a session to be out of reach.
+            return status === "unreachable" && auth.status === "authenticated" ? status : auth.status;
+        },
+        getUser: () => (stands() ? auth.user : store.getUser()),
+        initial: auth,
+        subscribe: store.subscribe,
+    };
+};
+
+/**
  * Return the per-client identity store, creating it on first access.
  *
  * The store is cached via a `WeakMap` so it is GC'd when the client is dropped,
  * and creation is idempotent — calling this multiple times with the same client
  * returns the same store, keeping the single-fetch / fan-out invariant.
+ *
+ * With a `seed` for the same client the result is a view that reports the seed until the server answers. A seed given
+ * with another client (the provider's `client` was swapped, or a nested provider has its own) is ignored.
  */
-const getIdentityStore = (client: LunoraClient): IdentityStore => {
+const getIdentityStore = (client: LunoraClient, seed?: AuthSeed | null): IdentityStore => {
     let store = stores.get(client);
 
     if (!store) {
@@ -294,7 +378,18 @@ const getIdentityStore = (client: LunoraClient): IdentityStore => {
         stores.set(client, store);
     }
 
-    return store;
+    if (seed?.client !== client) {
+        return store;
+    }
+
+    let view = seededStores.get(seed);
+
+    if (!view) {
+        view = seededStore(store, seed);
+        seededStores.set(seed, view);
+    }
+
+    return view;
 };
 
 export type { AdminAuthList, AdminAuthListQueryOptions, AuthUsersListFilter } from "./admin-auth-lists";
@@ -312,5 +407,5 @@ export {
     nextAdminAuthLimit,
     subscribeAdminAuthIdentity,
 } from "./admin-auth-lists";
-export type { AuthStatus, IdentityStore };
+export type { AuthSeed, AuthStatus, IdentityStore, InitialAuth };
 export { AUTH_STATUSES, getIdentityStore, isAuthenticatedStatus, isLoadingStatus };

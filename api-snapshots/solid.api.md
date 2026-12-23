@@ -399,6 +399,7 @@ interface CreatePresenceResult<L extends ListPresentReference> {
 ```ts
 interface CreateQueryOptions {
     keepWarmMs?: number;
+    onAnswered?: SubscriptionAnswerCallback;
     onError?: SubscriptionErrorCallback;
     shardKey?: string;
 }
@@ -556,6 +557,10 @@ type HeartbeatReference = FunctionReference<"mutation", {
 }>;
 ```
 
+### `InitialAuth` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
 ### `LeaveReference` (type)
 
 ```ts
@@ -603,6 +608,7 @@ const LunoraProvider: (props: LunoraProviderProps) => SolidElement;
 interface LunoraProviderProps {
     children: SolidChildren;
     client: LunoraClient;
+    initialAuth?: InitialAuth;
 }
 ```
 
@@ -693,6 +699,14 @@ type SolidChildren = SolidChildrenArray | boolean | null | number | (object & {
     readonly call?: never;
 }) | (string & {}) | undefined;
 ```
+
+### `SubscriptionAnswer` (interface)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `SubscriptionAnswerCallback` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `SubscriptionError` (interface)
 
@@ -885,6 +899,7 @@ const createVoiceAgent: (options: CreateVoiceAgentOptions) => CreateVoiceAgentRe
 
 ```ts
 const hydratePreloaded: <T>(preloaded: Preloaded<T>, options?: {
+    onAnswered?: SubscriptionAnswerCallback;
     onError?: SubscriptionErrorCallback;
 }) => Accessor<T | undefined>;
 ```

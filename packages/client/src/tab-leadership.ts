@@ -1,8 +1,10 @@
 import type { ConnectionStatus } from "./connection-state";
+import { connectionKey, isLiveStatus } from "./connection-state";
 import { dropConfirmedLayers, refoldSubscription } from "./optimistic-layers";
 import type { ShapeSubscriptionState } from "./shape-state";
 import type { SubscriptionError, SubscriptionState } from "./subscription";
 import { fanSubscriptionError, owesValue, setSubscriptionAck, settleOwedValue, SubscriptionRegistry } from "./subscription";
+import { awaitAnswer, beginAnswer } from "./subscription-answer";
 import {
     advanceWatermark,
     commitDataFrame,
@@ -204,6 +206,14 @@ export const onLeaderStatus = (
         mirror.wasEverConnected = true;
     }
 
+    // This tab has no socket whose drop would say so: what the leader relayed over a connection it has lost is not the
+    // answer it will get on the next one. Per shard, because one can be down while the aggregate stays `connected`.
+    for (const state of host.activeSubscriptions()) {
+        if (!isLiveStatus(shards === undefined ? status : (shards[connectionKey(state.shardKey)] ?? "idle"))) {
+            awaitAnswer(state);
+        }
+    }
+
     host.emitConnectionStatus();
 
     if (transitioned) {
@@ -296,6 +306,13 @@ export const onFollowerSubscriptionData = (
 
     state.refusal = undefined;
 
+    // A withdrawal is the leader taking a value back, not the server answering.
+    if (blank === true) {
+        awaitAnswer(state);
+    }
+
+    const report = blank === true ? undefined : beginAnswer(state, true);
+
     if (cursor !== undefined) {
         dropConfirmedLayers(state, cursor);
     }
@@ -310,6 +327,7 @@ export const onFollowerSubscriptionData = (
 
     // Last, so a held write is judged against the value just committed.
     host.settleAwaitedAnswer(state, true);
+    report?.();
 };
 
 /** The leader reported an error for `key`. Fan it to this tab's subscribers. */
@@ -344,6 +362,9 @@ export const onFollowerSubscriptionError = (
         state.refusal = error;
         // Its subscribers drop their data on the error; the value is owed to them even if it comes back unchanged.
         state.redeliverValue = true;
+
+        const report = beginAnswer(state, false);
+
         fanSubscriptionError(state.errorCallbacks, error);
 
         if (firstAnswer) {
@@ -351,6 +372,7 @@ export const onFollowerSubscriptionError = (
         }
 
         host.settleAwaitedAnswer(state, false);
+        report();
     }
 };
 
@@ -397,6 +419,8 @@ export const onFollowerSubscriptionSettled = (
 
     const owed = settledOwesValue(state);
     const missed = missedValue(state);
+    // Only for a value this tab was handed: "unchanged" says nothing to a follower that holds none.
+    const report = state.valueReceived ? beginAnswer(state, !missed) : undefined;
 
     host.ackAndAdvanceCursor(state, missed ? undefined : cursor, missed ? undefined : epoch);
 
@@ -409,6 +433,7 @@ export const onFollowerSubscriptionSettled = (
     }
 
     fanCheckpoints(state);
+    report?.();
 };
 
 /**

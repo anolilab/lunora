@@ -77,6 +77,7 @@ const useSubscription = <F extends FunctionReference, S extends QuerySource = "n
                 function_,
                 currentArgs,
                 {
+                    onAnswered: options.onAnswered,
                     onData: (value: ReturnOf<F>) => {
                         data.value = value;
                         error.value = undefined;

@@ -9,6 +9,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useLunora } from "./lunora-provider";
 import { stableWireKey } from "./query-key";
 import type { UseQuerySourceOptions, UseSubscriptionResult } from "./types";
+import useLatestCallback from "./use-latest-callback";
 import useLocalRows from "./use-local-rows";
 
 /** What a subscription holds: its result, and whether it ever pushed a value, which ends the replica's stand-in for good. */
@@ -60,13 +61,9 @@ const useSubscription = <F extends FunctionReference, S extends QuerySource = "n
     // Whether the current subscription has pushed: set by its first value, and cleared whenever the effect starts over.
     const pushedRef = useRef(false);
 
-    // The subscribe effect keys off the serialized args, so an inline `onError`
-    // must not change its identity — read the latest handler through a ref.
-    const onErrorRef = useRef(options.onError);
-
-    useEffect(() => {
-        onErrorRef.current = options.onError;
-    });
+    // The subscribe effect keys off the serialized args, so an inline handler must not change its identity.
+    const reportAnswer = useLatestCallback(options.onAnswered);
+    const reportError = useLatestCallback(options.onError);
 
     // Latest subscribe inputs. The dependency array keys off `fn.__lunoraRef`
     // and the serialized args, which already capture every meaningful change;
@@ -111,6 +108,7 @@ const useSubscription = <F extends FunctionReference, S extends QuerySource = "n
             currentFunction,
             currentArgs as ArgsOf<F>,
             {
+                onAnswered: reportAnswer,
                 onData: (value: ReturnOf<F>) => {
                     if (cancelled) {
                         return;
@@ -131,7 +129,7 @@ const useSubscription = <F extends FunctionReference, S extends QuerySource = "n
                         error.why === undefined ? {} : { why: error.why },
                     );
 
-                    onErrorRef.current?.(error);
+                    reportError(error);
 
                     queueMicrotask(() => {
                         if (!cancelled) {
@@ -151,7 +149,7 @@ const useSubscription = <F extends FunctionReference, S extends QuerySource = "n
             // key would match it again (and it may predate a sign-out).
             setState(undefined);
         };
-    }, [client, function_.__lunoraRef, key, serialized, options.shardKey, skipped]);
+    }, [client, function_.__lunoraRef, key, reportAnswer, reportError, serialized, options.shardKey, skipped]);
 
     const current = state?.client === client && state.key === key ? state : undefined;
     const network = current?.result ?? (EMPTY as UseSubscriptionResult<ReturnOf<F>>);

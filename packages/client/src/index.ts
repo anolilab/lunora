@@ -63,7 +63,14 @@ export { default as createSnapshotPrecondition } from "./snapshot-precondition";
 export type { StreamHandle, StreamIterable } from "./stream";
 export { createStream, DEFAULT_MAX_BUFFER } from "./stream";
 export type { SyncWatermark } from "./subscription";
-export type { SubscriptionCallback, SubscriptionError, SubscriptionErrorCallback, SubscriptionState } from "./subscription";
+export type {
+    SubscriptionAnswer,
+    SubscriptionAnswerCallback,
+    SubscriptionCallback,
+    SubscriptionError,
+    SubscriptionErrorCallback,
+    SubscriptionState,
+} from "./subscription";
 export { SubscriptionRegistry } from "./subscription";
 export type {
     AdminTokenIdentity,

@@ -1,6 +1,7 @@
 "use client";
 
 import type { LunoraClient } from "@lunora/client";
+import type { AuthSeed, InitialAuth } from "@lunora/client/auth";
 import { LunoraError } from "@lunora/errors";
 import { QueryClient, QueryClientContext, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactElement, ReactNode } from "react";
@@ -26,9 +27,21 @@ const LunoraTanStackOwnerContext = sharedContext<typeof QueryClientContext | nul
  */
 const LunoraClientSwappedContext = sharedContext("lunora-client-swapped", false);
 
+/** The provider's `initialAuth` with the client it came with, read by `useAuth`. Context, so it lives and dies with one render tree. */
+const LunoraAuthSeedContext = sharedContext<AuthSeed | null>("lunora-auth-seed", null);
+
 interface LunoraProviderProps {
     children: ReactNode;
     client: LunoraClient;
+
+    /**
+     * The session a server render already resolved, so `useAuth` and the auth gates render it on the server and
+     * through hydration instead of `loading`. Pass the same value on both sides. Read once, on the first render.
+     *
+     * Display state only: `getCurrentUser()` still runs once a component subscribes and its answer replaces this, and
+     * until then no queued write is replayed and no cached read is served on it.
+     */
+    initialAuth?: InitialAuth;
 
     /**
      * Bring-your-own QueryClient. When omitted, the provider creates one with
@@ -61,7 +74,7 @@ const createDefaultQueryClient = (): QueryClient =>
  * tree. The detection logic for a parent QueryClientProvider keeps this safe to
  * drop into an app that already runs TanStack Query for its own purposes.
  */
-const LunoraProvider = ({ children, client, queryClient }: LunoraProviderProps): ReactElement => {
+const LunoraProvider = ({ children, client, initialAuth, queryClient }: LunoraProviderProps): ReactElement => {
     const parentQueryClient = use(QueryClientContext);
 
     // The TanStack client we'll *render* with. Priority:
@@ -111,13 +124,19 @@ const LunoraProvider = ({ children, client, queryClient }: LunoraProviderProps):
     // react-doctor-disable-next-line react-doctor/no-derived-useState -- intentional: the FIRST `client` is the point, never re-synced to the prop
     const [firstClient] = useState(client);
 
+    // Bound to that first client for the same reason: a swapped-in client is another session's.
+    const inheritedSeed = use(LunoraAuthSeedContext);
+    const [ownSeed] = useState<AuthSeed | undefined>(() => (initialAuth === undefined ? undefined : { auth: initialAuth, client }));
+
     // The TanStack client rides the shared registry as well as TanStack's own context: a hook from another copy of this
     // package reads its TanStack context from that copy's module, which the provider's `QueryClientProvider` never reaches.
     const content = (
         <LunoraTanStackOwnerContext value={QueryClientContext}>
             <LunoraQueryClientContext value={effectiveClient}>
                 <LunoraContext value={client}>
-                    <LunoraClientSwappedContext value={client !== firstClient}>{children}</LunoraClientSwappedContext>
+                    <LunoraClientSwappedContext value={client !== firstClient}>
+                        <LunoraAuthSeedContext value={ownSeed ?? inheritedSeed}>{children}</LunoraAuthSeedContext>
+                    </LunoraClientSwappedContext>
                 </LunoraContext>
             </LunoraQueryClientContext>
         </LunoraTanStackOwnerContext>
@@ -157,6 +176,9 @@ const useLunoraQueryClient = (): QueryClient => {
 /** Whether the nearest `<LunoraProvider>` has swapped its `client` since it first rendered. */
 const useLunoraClientSwapped = (): boolean => use(LunoraClientSwappedContext);
 
+/** The nearest `initialAuth`, for `useAuth` to hand the identity store. */
+const useLunoraAuthSeed = (): AuthSeed | null => use(LunoraAuthSeedContext);
+
 /**
  * Read the {@link LunoraClient} from the nearest `<LunoraProvider>`. Kept
  * colocated with the provider for back-compat.
@@ -173,4 +195,4 @@ const useLunora = (): LunoraClient => {
 
 export type { LunoraProviderProps };
 // eslint-disable-next-line react-refresh/only-export-components -- useLunora is a hook kept colocated with the provider component for back-compat; splitting it into its own module would break existing imports.
-export { LunoraProvider, useLunora, useLunoraClientSwapped, useLunoraQueryClient };
+export { LunoraProvider, useLunora, useLunoraAuthSeed, useLunoraClientSwapped, useLunoraQueryClient };

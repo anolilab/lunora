@@ -1,6 +1,7 @@
 import { LunoraError } from "@lunora/errors";
 import { expect, vi } from "vitest";
 
+import type { Preloaded } from "../../src/types";
 import { createProvenanceFixture, QUERY, SAVED_AT } from "./provenance-fixture";
 
 /**
@@ -67,6 +68,9 @@ interface AdapterDriver {
     act: (fn: () => Promise<void> | void) => Promise<void>;
     mutation: (client: unknown, ref: FakeRef) => Mounted<(args: Record<string, unknown>) => Promise<unknown>>;
 
+    /** Mounts the adapter's `hydratePreloaded`. */
+    preloaded: (client: unknown, preloaded: Preloaded, options: { onAnswered: (result: { ok: boolean }) => void }) => Mounted<unknown>;
+
     /**
      * Mounts presence on {@link PRESENCE}'s room, as {@link PRESENCE}'s session unless `sessionId` names another;
      * must throw synchronously when the adapter rejects `intervalMs`.
@@ -75,8 +79,18 @@ interface AdapterDriver {
 
     /** Mounts the adapter's provenance primitive; the client here is a real one (see {@link createProvenanceFixture}), not the fake. */
     provenance: (client: unknown, ref: FakeRef, args: Record<string, unknown> | "skip") => Mounted<unknown>;
-    query: (client: unknown, ref: FakeRef, args: Record<string, unknown>, options?: { keepWarmMs?: number; shardKey?: string }) => Mounted<unknown>;
-    subscription: (client: unknown, ref: FakeRef, args: Record<string, unknown>, options: { onError: (error: unknown) => void }) => Mounted<unknown>;
+    query: (
+        client: unknown,
+        ref: FakeRef,
+        args: Record<string, unknown>,
+        options?: { keepWarmMs?: number; onAnswered?: (result: { ok: boolean }) => void; shardKey?: string },
+    ) => Mounted<unknown>;
+    subscription: (
+        client: unknown,
+        ref: FakeRef,
+        args: Record<string, unknown>,
+        options: { onAnswered?: (result: { ok: boolean }) => void; onError: (error: unknown) => void },
+    ) => Mounted<unknown>;
 }
 
 const PRESENCE = {
@@ -455,6 +469,57 @@ const provenanceOfSkipHoldsNothing = async (driver: AdapterDriver): Promise<void
     client.close();
 };
 
+// A `resume` changes no value, so `onAnswered` is the only way a consumer hears that the query was confirmed.
+const answersReachOnAnswered = async (driver: AdapterDriver): Promise<void> => {
+    const mounts: ((client: unknown, onAnswered: (result: { ok: boolean }) => void) => Mounted<unknown>)[] = [
+        (client, onAnswered) => driver.query(client, QUERY, {}, { onAnswered }),
+        (client, onAnswered) => driver.subscription(client, QUERY, {}, { onAnswered, onError: () => undefined }),
+        (client, onAnswered) =>
+            driver.preloaded(client, { __lunoraPreloaded: true, args: {}, functionPath: QUERY.__lunoraRef, value: ["seed"] }, { onAnswered }),
+    ];
+
+    for (const mountOne of mounts) {
+        const fixture = createProvenanceFixture();
+        const client = fixture.makeClient();
+        const first: boolean[] = [];
+        const joined: boolean[] = [];
+        const mounted = mountOne(client, ({ ok }) => {
+            first.push(ok);
+        });
+
+        // eslint-disable-next-line no-await-in-loop -- one adapter primitive after the other, each on its own client
+        await driver.act(() => {
+            fixture.open();
+            fixture.answer(["server"]);
+        });
+        // eslint-disable-next-line no-await-in-loop -- as above
+        await driver.act(() => {
+            fixture.socket()?.receive({ cursor: 5, id: fixture.subscribeId(), type: "resume" });
+        });
+
+        expect(first).toStrictEqual([true, true]);
+
+        const joiner = mountOne(client, ({ ok }) => {
+            joined.push(ok);
+        });
+
+        expect(joined).toStrictEqual([true]);
+
+        // The reader that opened the subscription leaves: the one that joined it still hears, and it alone.
+        mounted.dispose();
+        // eslint-disable-next-line no-await-in-loop -- as above
+        await driver.act(() => {
+            fixture.socket()?.receive({ cursor: 6, id: fixture.subscribeId(), type: "resume" });
+        });
+
+        expect(first).toStrictEqual([true, true]);
+        expect(joined).toStrictEqual([true, true]);
+
+        joiner.dispose();
+        client.close();
+    }
+};
+
 const mutationsOf = (fake: ParityClient, ref: FakeRef): unknown[] =>
     fake.mutation.mock.calls.filter(([called]) => called.__lunoraRef === ref.__lunoraRef).map(([, args]) => args);
 
@@ -549,6 +614,7 @@ const scenarios: Scenario[] = [
     { name: "provenance of a skipped query is loading and opens no socket", run: provenanceOfSkipHoldsNothing },
     { name: "provenance stays complete when the socket drops and reconnects", run: provenanceStaysCompleteAcrossAReconnect },
     { name: "presence heartbeats once when its shard's connection is open again, and not after dispose", run: presenceRejoinsOnReconnect },
+    { name: "onAnswered hears a resume that changes no value, and a later reader hears the answer it joined", run: answersReachOnAnswered },
 ];
 
 export type { AdapterDriver, FakeRef, Mounted, ParityClient, Scenario, WireError };

@@ -2395,6 +2395,14 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
+### `SubscriptionAnswer` (interface)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `SubscriptionAnswerCallback` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
 ### `SubscriptionCallback` (type)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
@@ -2643,6 +2651,10 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
+### `AuthSeed` (interface)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
 ### `AuthStatus` (type)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
@@ -2652,6 +2664,10 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `IdentityStore` (interface)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `InitialAuth` (type)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
@@ -2848,6 +2864,14 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `SKIP` (const)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `SubscriptionAnswer` (interface)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `SubscriptionAnswerCallback` (type)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 

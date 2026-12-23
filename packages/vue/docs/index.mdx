@@ -103,6 +103,8 @@ subscription, and its value, for that many milliseconds after the last consumer 
 coming back inside the window shows the value at once with no new subscribe. To warm a query
 before it mounts, call `useLunora().preload(fn, args)`. The window is read each time the query attaches, and the replica mirror of a `source` option is attached with the same one. See [Keeping a query warm](/docs/concepts/offline-first#keeping-a-query-warm).
 
+Pass `onAnswered` to hear every server answer to the query, a `resume` that changes no value included: see [`onAnswered`](/docs/packages/client#onanswered).
+
 ```vue
 <script setup lang="ts">
 import { useQuery } from "@lunora/vue";
@@ -286,7 +288,7 @@ const posts = hydratePreloaded(props.preloaded);
 </template>
 ```
 
-`subscribeToQuery(client, fn, args, { seed?, shardKey?, onError? })` is the lower-level
+`subscribeToQuery(client, fn, args, { seed?, shardKey?, onAnswered?, onError? })` is the lower-level
 primitive `hydratePreloaded` builds on: it subscribes with **fixed** args
 (never reactive) and seeds the ref synchronously. Reach for it only when you
 already hold a client and immutable args; otherwise prefer `useQuery` or
@@ -470,6 +472,11 @@ Returns `token`, `user` and `status` as readonly refs, plus `setToken`. `user` r
 is null both when signed out and while a held credential's identity has not resolved. See
 [Auth status](/docs/packages/client#auth-status). Call `setToken(jwt, userId)` after sign-in so later RPC calls carry the
 `Authorization` header. Instances in the same effect scope share one identity store.
+
+Pass `initialAuth` to `createLunora` or `provideLunora` when the server render already resolved
+the session, so the first paint shows it instead of `"loading"`. In Nuxt, carry the value to the
+browser with `useState`. See
+[Rendering the session on the server](/docs/packages/client#rendering-the-session-on-the-server).
 
 ### `useLiveTopic(topic, options?)`
 

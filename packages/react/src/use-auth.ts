@@ -3,7 +3,7 @@
 import { getIdentityStore } from "@lunora/client/auth";
 import { useSyncExternalStore } from "react";
 
-import { useLunora } from "./lunora-provider";
+import { useLunora, useLunoraAuthSeed } from "./lunora-provider";
 import type { UseAuthResult } from "./types";
 
 /**
@@ -24,7 +24,7 @@ import type { UseAuthResult } from "./types";
  */
 const useAuth = (): UseAuthResult => {
     const client = useLunora();
-    const store = getIdentityStore(client);
+    const store = getIdentityStore(client, useLunoraAuthSeed());
 
     // No manual memoization: React Compiler (enabled in the build) stabilises
     // these callbacks, and the store's own members are stable per client, so
@@ -35,18 +35,11 @@ const useAuth = (): UseAuthResult => {
         () => client.getAuthToken(),
     );
 
-    const user = useSyncExternalStore(
-        store.subscribe,
-        store.getUser,
-        // Server snapshot: no identity resolved during SSR.
-        // eslint-disable-next-line unicorn/no-null -- `UseAuthResult.user` contract is `User | null`
-        () => null,
-    );
-
-    // Server snapshot: SSR renders the loading branch, and the first hydration
-    // render agrees with it, so no signed-out UI flashes in before the store's
-    // first resolve lands.
-    const status = useSyncExternalStore(store.subscribe, store.getStatus, () => "loading" as const);
+    // Server snapshot: the provider's `initialAuth`, or the loading branch. Never
+    // the store's live value: a boundary that hydrates after the first resolve
+    // landed still has to agree with the markup the server sent.
+    const user = useSyncExternalStore(store.subscribe, store.getUser, () => store.initial.user);
+    const status = useSyncExternalStore(store.subscribe, store.getStatus, () => store.initial.status);
 
     const setToken = (next: string | null, subject: string | null): void => {
         client.setAuthToken(next, subject);

@@ -1,4 +1,4 @@
-import type { OptimisticUpdate, SubscriptionError, SubscriptionErrorCallback, User } from "@lunora/client";
+import type { OptimisticUpdate, SubscriptionAnswerCallback, SubscriptionError, SubscriptionErrorCallback, User } from "@lunora/client";
 import type { AuthStatus } from "@lunora/client/auth";
 import type { PaginationStatus } from "@lunora/client/pagination";
 import type { QuerySource } from "@lunora/client/query";
@@ -13,6 +13,12 @@ export interface UseQueryOptions {
      * next reader that attaches.
      */
     keepWarmMs?: number;
+
+    /**
+     * Called each time the server answers the query, a `resume` or `settled` that changes no value included, with
+     * `ok: false` for a refusal. See the `onAnswered` option of `LunoraClient.subscribe`.
+     */
+    onAnswered?: SubscriptionAnswerCallback;
 
     /**
      * Called when the server pushes a subscription-scoped error (an RLS denial, a
@@ -154,6 +160,8 @@ export {
     type Preloaded,
     type QueryProvenance,
     type ReturnOf,
+    type SubscriptionAnswer,
+    type SubscriptionAnswerCallback,
     type SubscriptionError,
     type SubscriptionErrorCallback,
     type User,

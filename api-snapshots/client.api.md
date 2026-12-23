@@ -771,6 +771,7 @@ class LunoraClient {
     subscribe<F extends FunctionReference>(function_: F, args: ArgsOf<F>, callback: (data: ReturnOf<F>) => void, options?: {
         keepWarmMs?: number;
         mirror?: boolean;
+        onAnswered?: SubscriptionAnswerCallback;
         onCheckpoint?: (watermark: SyncWatermark) => void;
         onError?: SubscriptionErrorCallback;
         onProvenance?: (provenance: QueryProvenance) => void;
@@ -1487,6 +1488,20 @@ interface SubscribeLiveTopicOptions extends ConnectLiveStreamOptions {
 }
 ```
 
+### `SubscriptionAnswer` (interface)
+
+```ts
+interface SubscriptionAnswer {
+    readonly ok: boolean;
+}
+```
+
+### `SubscriptionAnswerCallback` (type)
+
+```ts
+type SubscriptionAnswerCallback = (result: SubscriptionAnswer) => void;
+```
+
 ### `SubscriptionCallback` (type)
 
 ```ts
@@ -1531,6 +1546,7 @@ class SubscriptionRegistry {
 ```ts
 interface SubscriptionState {
     ack: "acked" | "idle" | "inflight";
+    readonly answerCallbacks: Set<SubscriptionAnswerCallback>;
     readonly args: Record<string, unknown>;
     readonly argsKey: string;
     awaitingSnapshot?: boolean;
@@ -1543,6 +1559,7 @@ interface SubscriptionState {
     readonly fn: FunctionReference;
     readonly id: string;
     keepWarmMs?: number;
+    lastAnswer?: boolean;
     lastMutationId?: number;
     lastValue: unknown;
     mirrors?: number;
@@ -2344,6 +2361,15 @@ interface AdminAuthListQueryOptions<T> {
 }
 ```
 
+### `AuthSeed` (interface)
+
+```ts
+interface AuthSeed {
+    readonly auth: InitialAuth;
+    readonly client: LunoraClient;
+}
+```
+
 ### `AuthStatus` (type)
 
 ```ts
@@ -2369,8 +2395,24 @@ interface AuthUsersListFilter {
 interface IdentityStore {
     getStatus: () => AuthStatus;
     getUser: () => User | null;
+    readonly initial: {
+        readonly status: AuthStatus;
+        readonly user: User | null;
+    };
     subscribe: (onChange: () => void) => () => void;
 }
+```
+
+### `InitialAuth` (type)
+
+```ts
+type InitialAuth = {
+    readonly status: "authenticated";
+    readonly user: User;
+} | {
+    readonly status: "unauthenticated";
+    readonly user: null;
+};
 ```
 
 ### `adminAuthImpersonateMutation` (const)
@@ -2434,7 +2476,7 @@ const authUsersList: (client: LunoraAdminClient, filter?: AuthUsersListFilter) =
 ### `getIdentityStore` (const)
 
 ```ts
-const getIdentityStore: (client: LunoraClient) => IdentityStore;
+const getIdentityStore: (client: LunoraClient, seed?: AuthSeed | null) => IdentityStore;
 ```
 
 ### `isAuthenticatedStatus` (const)
@@ -2678,6 +2720,7 @@ interface QuerySubscriptionOptions {
 
 ```ts
 interface QuerySubscriptionSinks<T> {
+    onAnswered?: (result: SubscriptionAnswer) => void;
     onData: (value: T) => void;
     onError?: (error: SubscriptionError) => void;
     onProvenance?: (provenance: QueryProvenance) => void;
@@ -2706,6 +2749,14 @@ Re-exported from `@lunora/client` — signature tracked in that section.
 ```ts
 const SKIP: "skip";
 ```
+
+### `SubscriptionAnswer` (interface)
+
+Re-exported from `@lunora/client` — signature tracked in that section.
+
+### `SubscriptionAnswerCallback` (type)
+
+Re-exported from `@lunora/client` — signature tracked in that section.
 
 ### `SubscriptionError` (interface)
 

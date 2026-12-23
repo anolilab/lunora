@@ -4,7 +4,8 @@ import { getIdentityStore, isAuthenticatedStatus, isLoadingStatus } from "@lunor
 import type { Accessor } from "solid-js";
 import { createComponent, createSignal, onCleanup, Show } from "solid-js";
 
-import { useLunora } from "./context";
+import { isBrowser } from "../../../shared/is-browser";
+import { useLunora, useLunoraAuthSeed } from "./context";
 import type { SolidChildren, SolidElement } from "./solid-compat";
 
 interface UseAuthResult {
@@ -28,26 +29,30 @@ interface UseAuthResult {
  */
 const createAuth = (): UseAuthResult => {
     const client = useLunora();
-    const store = getIdentityStore(client);
+    const store = getIdentityStore(client, useLunoraAuthSeed());
 
     const [token, setTokenSignal] = createSignal<string | null>(client.getAuthToken());
 
     const [user, setUserSignal] = createSignal<User | null>(store.getUser());
     const [status, setStatusSignal] = createSignal<AuthStatus>(store.getStatus());
 
-    const unsubToken = client.onAuthTokenChange((next) => {
-        setTokenSignal(() => next);
-    });
+    // Client-only: the store's first subscriber asks `getCurrentUser()`, and on the server that question carries no
+    // session. Its "nobody" would then be this client's answer for every later render that shares it.
+    if (isBrowser()) {
+        const unsubToken = client.onAuthTokenChange((next) => {
+            setTokenSignal(() => next);
+        });
 
-    const unsubUser = store.subscribe(() => {
-        setUserSignal(() => store.getUser());
-        setStatusSignal(() => store.getStatus());
-    });
+        const unsubUser = store.subscribe(() => {
+            setUserSignal(() => store.getUser());
+            setStatusSignal(() => store.getStatus());
+        });
 
-    onCleanup(() => {
-        unsubToken();
-        unsubUser();
-    });
+        onCleanup(() => {
+            unsubToken();
+            unsubUser();
+        });
+    }
 
     const setToken = (next: string | null, subject: string | null): void => {
         client.setAuthToken(next, subject);

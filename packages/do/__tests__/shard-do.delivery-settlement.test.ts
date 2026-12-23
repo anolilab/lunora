@@ -38,6 +38,7 @@ const clientState = (): SubscriptionState => {
         args: {},
         argsKey: "{}",
         callbacks: new Set(),
+        answerCallbacks: new Set(),
         checkpointCallbacks: new Set(),
         errorCallbacks: new Set(),
         fn: { __lunoraRef: "messages:list" },

@@ -391,6 +391,10 @@ interface InfiniteQueryOptions {
 }
 ```
 
+### `InitialAuth` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
 ### `LeaveReference` (type)
 
 ```ts
@@ -563,6 +567,7 @@ type QueryStore<F extends FunctionReference, S extends QuerySource = "network"> 
 ```ts
 interface QueryStoreOptions<S extends QuerySource = "network"> {
     keepWarmMs?: number;
+    onAnswered?: SubscriptionAnswerCallback;
     onError?: SubscriptionErrorCallback;
     shardKey?: string;
     source?: S;
@@ -612,6 +617,14 @@ type ReactivePaginatedArgs<F extends FunctionReference> = "skip" | PaginatedArgs
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
+### `SetLunoraClientOptions` (interface)
+
+```ts
+interface SetLunoraClientOptions {
+    initialAuth?: InitialAuth;
+}
+```
+
 ### `StreamHandle` (interface)
 
 ```ts
@@ -654,6 +667,7 @@ interface SubscriptionHandle<T> {
 ```ts
 interface SubscriptionStoreOptions<S extends QuerySource = "network"> {
     keepWarmMs?: number;
+    onAnswered?: SubscriptionAnswerCallback;
     onError?: SubscriptionErrorCallback;
     shardKey?: string;
     source?: S;
@@ -798,6 +812,7 @@ const getLunoraClient: () => LunoraClient;
 
 ```ts
 const hydratePreloaded: <T>(preloaded: Preloaded<T>, client?: LunoraClient, options?: {
+    onAnswered?: SubscriptionAnswerCallback;
     onError?: SubscriptionErrorCallback;
 }) => Readable<T | undefined>;
 ```
@@ -871,7 +886,7 @@ const rateLimit: (config: RateLimitConfig, options?: RateLimitOptions) => RateLi
 ### `setLunoraClient` (const)
 
 ```ts
-const setLunoraClient: (client: LunoraClient) => LunoraClient;
+const setLunoraClient: (client: LunoraClient, { initialAuth }?: SetLunoraClientOptions) => LunoraClient;
 ```
 
 ### `stream` (function)

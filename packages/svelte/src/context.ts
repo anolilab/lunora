@@ -1,4 +1,5 @@
 import type { LunoraClient } from "@lunora/client";
+import type { AuthSeed, InitialAuth } from "@lunora/client/auth";
 import { LunoraError } from "@lunora/errors";
 import { getContext, setContext } from "svelte";
 
@@ -8,6 +9,20 @@ import { getContext, setContext } from "svelte";
  */
 // A registered symbol, not a fresh one: a second copy of this package must read the key the first copy wrote (see `react/src/shared-context.ts`).
 const LUNORA_CONTEXT_KEY = Symbol.for("@lunora/svelte/client");
+
+/** Carries `initialAuth` beside the client. Component context, so one server render's seed never meets another's. */
+const LUNORA_AUTH_SEED_KEY = Symbol.for("@lunora/svelte/auth-seed");
+
+export interface SetLunoraClientOptions {
+    /**
+     * The session a server render already resolved, so `auth()` and `authGate()` report it on the server and through
+     * hydration instead of `loading`. Pass the same value on both sides.
+     *
+     * Display state only: `getCurrentUser()` still runs once a store is read in the browser and its answer replaces
+     * this, and until then no queued write is replayed and no cached read is served on it.
+     */
+    initialAuth?: InitialAuth;
+}
 
 /**
  * Publish a {@link LunoraClient} on the Svelte component context so that
@@ -19,8 +34,12 @@ const LUNORA_CONTEXT_KEY = Symbol.for("@lunora/svelte/client");
  * the component is being constructed, exactly like React's provider mounts once.
  * This is the Svelte analogue of mounting `LunoraProvider`.
  */
-export const setLunoraClient = (client: LunoraClient): LunoraClient => {
+export const setLunoraClient = (client: LunoraClient, { initialAuth }: SetLunoraClientOptions = {}): LunoraClient => {
     setContext(LUNORA_CONTEXT_KEY, client);
+
+    if (initialAuth !== undefined) {
+        setContext<AuthSeed>(LUNORA_AUTH_SEED_KEY, { auth: initialAuth, client });
+    }
 
     return client;
 };
@@ -44,3 +63,6 @@ export const getLunoraClient = (): LunoraClient => {
 
     return client;
 };
+
+/** The nearest `initialAuth`, for `auth()` to hand the identity store. Same call-time constraint as {@link getLunoraClient}. */
+export const getLunoraAuthSeed = (): AuthSeed | undefined => getContext<AuthSeed | undefined>(LUNORA_AUTH_SEED_KEY);

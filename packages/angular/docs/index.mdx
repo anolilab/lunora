@@ -60,7 +60,8 @@ too — see the sections below and the package's `src/index.ts` for the full lis
 
 Re-exported types: `ArgsOf`, `ConnectionStatus`, `FunctionReference`,
 `LunoraClient`, `LunoraClientOptions`, `MutationCallOptions`, `Preloaded`, `ReturnOf`,
-`SubscriptionError`, `Unsubscribe`, plus `ProvideLunoraOptions`,
+`SubscriptionAnswer`, `SubscriptionAnswerCallback`, `SubscriptionError`, `Unsubscribe`, `InitialAuth`,
+plus `ProvideLunoraOptions`, `ProvideLunoraExtras`,
 `LiveQueryOptions`, `ConnectionStatusOptions`, `MutateOptions`, and
 `RunActionOptions`. The `SKIP` sentinel (`"skip"`) is re-exported from
 `@lunora/client/query`.
@@ -79,6 +80,17 @@ import type { ApplicationConfig } from "@angular/core";
 export const appConfig: ApplicationConfig = {
     providers: [provideLunora(/* { url: "https://api.example.com" } */)],
 };
+```
+
+When the server render already resolved the session, return it from `initialAuth` in the
+second argument, so `auth()` and `authGate()` report it on the first paint instead of
+`"loading"`. It is a function because the providers array is module state on the server:
+it runs once per application injector, inside its injection context, so it can read the
+request and `TransferState`. See
+[Rendering the session on the server](/docs/packages/client#rendering-the-session-on-the-server).
+
+```ts
+provideLunora({}, { initialAuth: () => inject(TransferState).get(SESSION_KEY, undefined) });
 ```
 
 `LUNORA_CLIENT` (the underlying `InjectionToken`) has a root-scoped default
@@ -153,7 +165,9 @@ context needs an explicit `injector` alongside `client`/`destroyRef`.
 `{ shardKey }` to route to a specific shard when the target
 function is `.shardBy(...)`-partitioned, and `{ onError }` to observe a
 post-attach subscription failure (without it, a failure after the initial
-attach is dropped silently and the signal stops updating). To call
+attach is dropped silently and the signal stops updating). `{ onAnswered }` hears every
+server answer, a `resume` that changes no value included: see
+[`onAnswered`](/docs/packages/client#onanswered). To call
 outside an injection context (e.g. lazily in `ngOnInit`), supply `client` and
 `destroyRef` explicitly via the options object.
 
@@ -164,7 +178,7 @@ Reports where the value of a live query comes from, as an Angular `Signal`:
 for a saved copy from the durable read cache that no server frame has confirmed
 (`cachedAt` is in epoch milliseconds), and `{ status: "complete" }` once a server
 frame answered this session. It takes the arguments and options of `liveQuery`
-(except `onError` and `keepWarmMs`: it holds no value to keep warm), joins the subscription `liveQuery` opened for the same
+(except `onAnswered`, `onError` and `keepWarmMs`: it holds no value to keep warm), joins the subscription `liveQuery` opened for the same
 `(fn, args, shardKey)`, and goes back to `loading` when reactive args change.
 
 ```ts

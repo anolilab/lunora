@@ -1,4 +1,4 @@
-import type { FunctionReference, LunoraClient, SubscriptionErrorCallback, Unsubscribe } from "@lunora/client";
+import type { FunctionReference, LunoraClient, SubscriptionAnswerCallback, SubscriptionErrorCallback, Unsubscribe } from "@lunora/client";
 import type { Query, QueryClient, QueryKey } from "@tanstack/react-query";
 import { replaceEqualDeep } from "@tanstack/react-query";
 
@@ -446,11 +446,18 @@ class LunoraSubscriptionRegistry {
         function_: FunctionReference,
         args: Record<string, unknown>,
         shardKey: string | undefined,
-        options: { keepWarmMs?: number; onError?: SubscriptionErrorCallback } = {},
+        options: { keepWarmMs?: number; onAnswered?: SubscriptionAnswerCallback; onError?: SubscriptionErrorCallback } = {},
     ): () => void {
         const key = keyHash(queryKey);
         let entry = this.entries.get(key);
         const isOpening = entry === undefined;
+
+        // Single-shot guard: a second call of THIS detach must be a genuine
+        // no-op. Without it, a stale second call re-reads `entries.get(key)` and
+        // would decrement whatever entry now lives under the hash — possibly a
+        // DIFFERENT consumer's fresh entry (same key re-attached after this one
+        // fully detached) — closing a live subscription that is still in use.
+        let detached = false;
 
         if (!entry) {
             // Seeded before subscribing so a synchronous replay reaches this client; the count below is taken once, after.
@@ -486,6 +493,13 @@ class LunoraSubscriptionRegistry {
                         settle(live, true);
                     },
                     {
+                        // The opener's own. A joiner's rides its own subscription below, which outlives the opener's detach
+                        // and hands it the answer it missed.
+                        onAnswered: (result) => {
+                            if (!detached) {
+                                options.onAnswered?.(result);
+                            }
+                        },
                         onError: (error) => {
                             const live = this.liveFor(key);
 
@@ -516,7 +530,9 @@ class LunoraSubscriptionRegistry {
         // reach the client through it. A joiner holds a subscription of its own that ignores the values, and the
         // client applies the one rule it applies to every adapter: the longest window asked for wins, and a consumer
         // that names none counts as the client's own, whichever mounted first. Taken before the count, so a refusal leaves none.
-        const releaseJoin = isOpening ? undefined : this.client.subscribe(function_, args, () => {}, { keepWarmMs: options.keepWarmMs, shardKey });
+        const releaseJoin = isOpening
+            ? undefined
+            : this.client.subscribe(function_, args, () => {}, { keepWarmMs: options.keepWarmMs, onAnswered: options.onAnswered, shardKey });
 
         entry.clients.set(queryClient, (entry.clients.get(queryClient) ?? 0) + 1);
 
@@ -533,13 +549,6 @@ class LunoraSubscriptionRegistry {
         if (onError) {
             entry.errorCallbacks.add(onError);
         }
-
-        // Single-shot guard: a second call of THIS detach must be a genuine
-        // no-op. Without it, a stale second call re-reads `entries.get(key)` and
-        // would decrement whatever entry now lives under the hash — possibly a
-        // DIFFERENT consumer's fresh entry (same key re-attached after this one
-        // fully detached) — closing a live subscription that is still in use.
-        let detached = false;
 
         return () => {
             if (detached) {

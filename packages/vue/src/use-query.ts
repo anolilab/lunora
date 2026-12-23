@@ -1,4 +1,4 @@
-import type { ArgsOf, FunctionReference, LunoraClient, ReturnOf, SubscriptionErrorCallback, Unsubscribe } from "@lunora/client";
+import type { ArgsOf, FunctionReference, LunoraClient, ReturnOf, SubscriptionAnswerCallback, SubscriptionErrorCallback, Unsubscribe } from "@lunora/client";
 import type { QuerySource, QueryValue } from "@lunora/client/query";
 import { createQuerySubscription } from "@lunora/client/query";
 import { stableWireKey } from "@lunora/wire";
@@ -35,7 +35,7 @@ export const subscribeToQuery = <F extends FunctionReference, T = ReturnOf<F>>(
     client: LunoraClient,
     function_: F,
     args: ArgsOf<F>,
-    options: { onError?: SubscriptionErrorCallback; seed?: T; shardKey?: string } = {},
+    options: { onAnswered?: SubscriptionAnswerCallback; onError?: SubscriptionErrorCallback; seed?: T; shardKey?: string } = {},
 ): Ref<T | undefined> => {
     // `shallowRef` — query results are replaced wholesale on every push, never
     // mutated in place, so deep reactivity would only add overhead.
@@ -51,7 +51,7 @@ export const subscribeToQuery = <F extends FunctionReference, T = ReturnOf<F>>(
             (value) => {
                 data.value = value as T;
             },
-            { onError: options.onError, shardKey: options.shardKey },
+            { onAnswered: options.onAnswered, onError: options.onError, shardKey: options.shardKey },
         );
 
         onScopeDisposeOrWarn(
@@ -137,6 +137,7 @@ export const useQuery = <F extends FunctionReference, S extends QuerySource = "n
                 function_,
                 resolved,
                 {
+                    onAnswered: options.onAnswered,
                     onData: (value) => {
                         data.value = value;
                     },

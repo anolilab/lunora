@@ -1,6 +1,7 @@
 import type { LunoraErrorCodeInput } from "@lunora/errors";
 import { stableWireKey } from "@lunora/wire";
 
+import { awaitAnswer, beginAnswer } from "./subscription-answer";
 import type { FunctionReference, QueryProvenance } from "./types";
 
 export type SubscriptionCallback = (data: unknown) => void;
@@ -55,6 +56,13 @@ export interface SubscriptionError {
 
 export type SubscriptionErrorCallback = (error: SubscriptionError) => void;
 
+/** One server answer to a live query: `ok` is `false` for a refusal, or an answer this client could not apply. */
+export interface SubscriptionAnswer {
+    readonly ok: boolean;
+}
+
+export type SubscriptionAnswerCallback = (result: SubscriptionAnswer) => void;
+
 /**
  * One active per-call optimistic transform layered onto a subscription. The
  * displayed value is the authoritative {@link SubscriptionState.serverBase}
@@ -87,6 +95,9 @@ export interface SubscriptionState {
      * the server (`"acked"`). Written only through {@link setSubscriptionAck}.
      */
     ack: "acked" | "idle" | "inflight";
+    /** Told of every server answer, a value that did not change included: see `beginAnswer`. */
+    readonly answerCallbacks: Set<SubscriptionAnswerCallback>;
+
     readonly args: Record<string, unknown>;
 
     /**
@@ -143,9 +154,9 @@ export interface SubscriptionState {
      * one is), so a blank need not clear it; a cache seed and a cold reconnect reset it.
      */
     confirmed?: boolean;
+
     /** Notified when the server rejects this subscription (e.g. admin auth). */
     readonly errorCallbacks: Set<SubscriptionErrorCallback>;
-
     readonly fn: FunctionReference;
 
     readonly id: string;
@@ -156,6 +167,12 @@ export interface SubscriptionState {
      * until a consumer attaches.
      */
     keepWarmMs?: number;
+
+    /**
+     * The `ok` of the last answer on the query's current connection, for a subscriber that joins after it. Written by
+     * `subscription-answer.ts` only.
+     */
+    lastAnswer?: boolean;
 
     /**
      * The highest custom-mutator `mutationId` from this client the server has
@@ -364,6 +381,10 @@ export const setSubscriptionAck = (state: SubscriptionState, next: SubscriptionS
     state.ack = next;
     // eslint-disable-next-line no-param-reassign -- a re-armed subscription no longer holds the refusal it was answered with
     state.refusal = undefined;
+
+    if (next !== "acked") {
+        awaitAnswer(state);
+    }
 };
 
 /**
@@ -440,7 +461,11 @@ export const failSubscription = (state: SubscriptionState, error: SubscriptionEr
     state.awaitingSnapshot = false;
     // eslint-disable-next-line no-param-reassign -- the flag is the shared subscription's own state
     state.redeliverValue = true;
+
+    const report = beginAnswer(state, false);
+
     fanSubscriptionError(state.errorCallbacks, error);
+    report();
 };
 
 /**

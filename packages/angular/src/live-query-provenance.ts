@@ -11,7 +11,7 @@ import { attachReactiveArgs, shouldOpenSubscription } from "./platform";
  * `LiveQueryProvenanceOptions` is part of the experimental `@lunora/angular` API and may change without a major version bump.
  * @experimental
  */
-export type LiveQueryProvenanceOptions = Omit<LiveQueryOptions, "keepWarmMs" | "onError">;
+export type LiveQueryProvenanceOptions = Omit<LiveQueryOptions, "keepWarmMs" | "onAnswered" | "onError">;
 
 /**
  * Where the value of a live query comes from, as an Angular `signal`: `loading` (nothing held

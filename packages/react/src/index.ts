@@ -45,6 +45,8 @@ export type {
     QuerySource,
     QueryValue,
     ReturnOf,
+    SubscriptionAnswer,
+    SubscriptionAnswerCallback,
     SubscriptionError,
     SubscriptionErrorCallback,
     UseAuthResult,
@@ -147,16 +149,15 @@ export { default as useSubscription } from "./use-subscription";
 export { default as useSuspenseQuery } from "./use-suspense-query";
 export type { UseVoiceAgentOptions, UseVoiceAgentResult, VoiceAudioFormat, VoiceReference, VoiceStatus } from "./use-voice-agent";
 export { useVoiceAgent } from "./use-voice-agent";
-
 // Framework-neutral error discriminators re-exported from `@lunora/client` so a
 // React-only user gets them without a second import (see the header note).
 export type { LunoraErrorCode } from "@lunora/client";
 export { getErrorCode, getRetryAfterMs, isConflictError, isForbiddenError, isRateLimitedError, isUnauthorizedError } from "@lunora/client";
-
 // Local client-query refs — the createClientQuery factory + the ref type are
 // re-exported so a React-only user imports everything from one package.
 export type { ClientQueryRef } from "@lunora/client";
 export { createClientQuery } from "@lunora/client";
+export type { InitialAuth } from "@lunora/client/auth";
 
 // The TanStack options factory, for driving a Lunora query through TanStack's
 // own hooks (`useSuspenseQuery`, `useQueries`, `ensureQueryData`).

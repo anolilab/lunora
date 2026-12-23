@@ -185,6 +185,40 @@ constructing the client here keeps it strictly browser-side, which is what the
 RSC handoff needs: the server fetches over HTTP, and the live feed attaches
 after hydration.
 
+### Signed-in UI on the first paint
+
+Without help, `useAuth()` reads `"loading"` until the browser has asked the server who is
+signed in. Resolve the session in the layout and pass it down as `initialAuth`:
+
+```tsx title="app/layout.tsx"
+import { getServerSession } from "@lunora/react/server";
+import { headers } from "next/headers";
+
+import { auth } from "@/lib/auth";
+import { Providers } from "./providers";
+
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+    const session = await getServerSession(await headers(), auth);
+    // Only the fields the UI shows: this is embedded in the page.
+    const initialAuth = session
+        ? ({ status: "authenticated", user: { id: session.user.id, name: session.user.name } } as const)
+        : ({ status: "unauthenticated", user: null } as const);
+
+    return (
+        <html lang="en">
+            <body>
+                <Providers initialAuth={initialAuth}>{children}</Providers>
+            </body>
+        </html>
+    );
+}
+```
+
+`Providers` takes the prop (`initialAuth?: InitialAuth`, from `@lunora/react`) and hands it to
+`<LunoraProvider client={client} initialAuth={initialAuth}>`. It is display state only: the
+browser still asks, and the answer replaces it. See
+[Rendering the session on the server](/docs/packages/client#rendering-the-session-on-the-server).
+
 ## Developing
 
 Two processes, because there are two workers:

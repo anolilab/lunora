@@ -1,6 +1,6 @@
 import type { Signal } from "@angular/core";
 import { DestroyRef, inject, signal } from "@angular/core";
-import type { FunctionReference, LunoraClient, Preloaded, SubscriptionError } from "@lunora/client";
+import type { FunctionReference, LunoraClient, Preloaded, SubscriptionAnswerCallback, SubscriptionError } from "@lunora/client";
 
 import { resolveLunoraClient } from "./client";
 import { shouldOpenSubscription } from "./platform";
@@ -15,6 +15,9 @@ export interface HydratePreloadedOptions {
 
     /** `DestroyRef` whose `onDestroy` tears the subscription down. Defaults to `inject(DestroyRef)`. */
     destroyRef?: DestroyRef;
+
+    /** Called each time the server answers the query; see the `onAnswered` option of `LunoraClient.subscribe`. */
+    onAnswered?: SubscriptionAnswerCallback;
 }
 
 /**
@@ -78,6 +81,7 @@ export const hydratePreloaded = <T>(preloaded: Preloaded<T>, options: HydratePre
                 error.set(undefined);
             },
             {
+                onAnswered: options.onAnswered,
                 onError: (error_) => {
                     error.set(error_);
                 },

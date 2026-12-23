@@ -200,6 +200,10 @@ type HeartbeatReference = FunctionReference<"mutation", {
 }>;
 ```
 
+### `InitialAuth` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
 ### `LUNORA_INJECTION_KEY` (const)
 
 ```ts
@@ -309,6 +313,14 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
+### `ProvideLunoraOptions` (interface)
+
+```ts
+interface ProvideLunoraOptions {
+    initialAuth?: InitialAuth;
+}
+```
+
 ### `QueryProvenance` (type)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
@@ -322,6 +334,14 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `ReturnOf` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `SubscriptionAnswer` (interface)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `SubscriptionAnswerCallback` (type)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
@@ -597,6 +617,7 @@ interface UsePresenceResult<L extends ListPresentReference> {
 ```ts
 interface UseQueryOptions {
     keepWarmMs?: number;
+    onAnswered?: SubscriptionAnswerCallback;
     onError?: SubscriptionErrorCallback;
     shardKey?: string;
 }
@@ -737,7 +758,7 @@ type VoiceStatus = "idle" | "listening" | "speaking" | "thinking";
 ### `createLunora` (const)
 
 ```ts
-const createLunora: (client: LunoraClient) => {
+const createLunora: (client: LunoraClient, { initialAuth }?: ProvideLunoraOptions) => {
     install: (app: App) => void;
 };
 ```
@@ -746,6 +767,7 @@ const createLunora: (client: LunoraClient) => {
 
 ```ts
 const hydratePreloaded: <T>(preloaded: Preloaded<T>, options?: {
+    onAnswered?: SubscriptionAnswerCallback;
     onError?: SubscriptionErrorCallback;
 }) => Ref<T | undefined>;
 ```
@@ -753,13 +775,14 @@ const hydratePreloaded: <T>(preloaded: Preloaded<T>, options?: {
 ### `provideLunora` (const)
 
 ```ts
-const provideLunora: (client: LunoraClient) => void;
+const provideLunora: (client: LunoraClient, { initialAuth }?: ProvideLunoraOptions) => void;
 ```
 
 ### `subscribeToQuery` (const)
 
 ```ts
 const subscribeToQuery: <F extends FunctionReference, T = ReturnOf<F>>(client: LunoraClient, function_: F, args: ArgsOf<F>, options?: {
+    onAnswered?: SubscriptionAnswerCallback;
     onError?: SubscriptionErrorCallback;
     seed?: T;
     shardKey?: string;

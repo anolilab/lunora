@@ -1,6 +1,6 @@
 "use client";
 
-import type { FunctionReference, Preloaded, SubscriptionErrorCallback } from "@lunora/client";
+import type { FunctionReference, Preloaded, SubscriptionAnswerCallback, SubscriptionErrorCallback } from "@lunora/client";
 import { useQuery as useTanStackQuery } from "@tanstack/react-query";
 import { useEffect, useState, useSyncExternalStore } from "react";
 
@@ -37,12 +37,16 @@ import useLatestCallback from "./use-latest-callback";
  * ignored too and costs a loading flash: the hook cannot tell which identity a
  * token was read under.
  */
-const usePreloadedQuery = function <T>(preloaded: Preloaded<T>, options: { onError?: SubscriptionErrorCallback } = {}): T | undefined {
+const usePreloadedQuery = function <T>(
+    preloaded: Preloaded<T>,
+    options: { onAnswered?: SubscriptionAnswerCallback; onError?: SubscriptionErrorCallback } = {},
+): T | undefined {
     const client = useLunora();
     const queryClient = useLunoraQueryClient();
 
     // The attach effect keys on the serialized query key, so an inline `onError`
     // must not change its identity.
+    const stableOnAnswered = useLatestCallback(options.onAnswered);
     const stableOnError = useLatestCallback(options.onError);
 
     // Read from the client itself, not counted per instance or per registry: a
@@ -95,9 +99,9 @@ const usePreloadedQuery = function <T>(preloaded: Preloaded<T>, options: { onErr
     /* eslint-enable @tanstack/query/exhaustive-deps */
 
     useEffect(
-        () => registry.attach(queryClient, queryKey, functionRef, args, shardKey, { onError: stableOnError }),
-        // react-doctor-disable-next-line react-doctor/exhaustive-deps -- intentional: the WS subscription re-attaches only when the serialized query key (a stable content hash) or the client changes — not on every fresh `functionRef`/`args`/`shardKey` identity. `stableOnError` is ref-backed and never changes. `client` is a dependency, so a provider `client` swap re-attaches to the new client.
-        [client, queryClient, serializeQueryKey(queryKey), stableOnError],
+        () => registry.attach(queryClient, queryKey, functionRef, args, shardKey, { onAnswered: stableOnAnswered, onError: stableOnError }),
+        // react-doctor-disable-next-line react-doctor/exhaustive-deps -- intentional: the WS subscription re-attaches only when the serialized query key (a stable content hash) or the client changes — not on every fresh `functionRef`/`args`/`shardKey` identity. `stableOnAnswered` and `stableOnError` are ref-backed and never change. `client` is a dependency, so a provider `client` swap re-attaches to the new client.
+        [client, queryClient, serializeQueryKey(queryKey), stableOnAnswered, stableOnError],
     );
 
     // TanStack types `data` as `T | undefined` even with `initialData` because
@@ -122,7 +126,10 @@ const usePreloadedQuery = function <T>(preloaded: Preloaded<T>, options: { onErr
  * It carries React's Rules-of-Hooks contract (it calls hooks internally), so
  * call it like a hook — at the top level of a component, unconditionally.
  */
-const hydratePreloaded = function <T>(preloaded: Preloaded<T>, options: { onError?: SubscriptionErrorCallback } = {}): T | undefined {
+const hydratePreloaded = function <T>(
+    preloaded: Preloaded<T>,
+    options: { onAnswered?: SubscriptionAnswerCallback; onError?: SubscriptionErrorCallback } = {},
+): T | undefined {
     // react-doctor-disable-next-line react-doctor/rules-of-hooks -- `hydratePreloaded` is a deliberate hook alias (documented above): it carries React's Rules-of-Hooks contract and must be called like a hook. The lowercase name is the framework-neutral public primitive every adapter exposes; renaming it to `use*` would break the cross-adapter API.
     return usePreloadedQuery(preloaded, options);
 };
