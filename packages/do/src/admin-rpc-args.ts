@@ -938,34 +938,62 @@ interface RunAsArgs {
     userId: string;
 }
 
+/** The function an admin op dispatches, and its args. */
+interface AdminDispatchTarget {
+    args: Record<string, unknown>;
+    functionPath: string;
+}
+
 /**
- * Validate the `__lunora_admin__:runAs` payload. `functionPath` and `userId`
- * must be non-empty strings; `args` defaults to `{}` and `identity` (if present)
- * must be a plain object of claims. The target `functionPath` must NOT itself be
- * a reserved admin path — forging an identity to re-enter the admin plane is
- * never allowed. Anything malformed throws a 400 `LunoraError`, matching the
- * other admin parsers.
+ * Validate the dispatch target `op` carries. `functionPath` must be a non-empty
+ * string and must NOT itself be a reserved admin path: re-entering the admin
+ * plane from a dispatch is never allowed. `args` defaults to `{}`.
  */
-const parseRunAsArgs = (args: Record<string, unknown>): RunAsArgs => {
+const parseDispatchTarget = (op: string, args: Record<string, unknown>): AdminDispatchTarget => {
     const functionPath = typeof args["functionPath"] === "string" ? args["functionPath"] : "";
-    const userId = typeof args["userId"] === "string" ? args["userId"] : "";
 
     if (functionPath.trim() === "") {
-        throw new LunoraError("BAD_REQUEST", "runAs: `functionPath` is required");
+        throw new LunoraError("BAD_REQUEST", `${op}: \`functionPath\` is required`);
     }
 
     if (functionPath.startsWith(ADMIN_FUNCTION_PREFIX)) {
-        throw new LunoraError("BAD_REQUEST", "runAs: cannot target a reserved admin function");
-    }
-
-    if (userId.trim() === "") {
-        throw new LunoraError("BAD_REQUEST", "runAs: `userId` is required");
+        throw new LunoraError("BAD_REQUEST", `${op}: cannot target a reserved admin function`);
     }
 
     const rawArgs = args["args"];
 
     if (rawArgs !== undefined && (typeof rawArgs !== "object" || rawArgs === null || Array.isArray(rawArgs))) {
-        throw new LunoraError("BAD_REQUEST", "runAs: `args` must be an object");
+        throw new LunoraError("BAD_REQUEST", `${op}: \`args\` must be an object`);
+    }
+
+    return { args: rawArgs === undefined ? {} : (rawArgs as Record<string, unknown>), functionPath };
+};
+
+/**
+ * Validate the `__lunora_admin__:runInternal` payload. An identity is refused
+ * rather than ignored: the op runs as the system, and a caller who sent one
+ * would otherwise believe RLS had applied to it.
+ */
+const parseRunInternalArgs = (args: Record<string, unknown>): AdminDispatchTarget => {
+    if (args["userId"] !== undefined || args["identity"] !== undefined) {
+        throw new LunoraError("BAD_REQUEST", "runInternal: runs as the system and takes no identity; use runAs to act as a user");
+    }
+
+    return parseDispatchTarget("runInternal", args);
+};
+
+/**
+ * Validate the `__lunora_admin__:runAs` payload: a {@link parseDispatchTarget}
+ * target, a non-empty `userId`, and an `identity` that (if present) is a plain
+ * object of claims. Anything malformed throws a 400 `LunoraError`, matching the
+ * other admin parsers.
+ */
+const parseRunAsArgs = (args: Record<string, unknown>): RunAsArgs => {
+    const target = parseDispatchTarget("runAs", args);
+    const userId = typeof args["userId"] === "string" ? args["userId"] : "";
+
+    if (userId.trim() === "") {
+        throw new LunoraError("BAD_REQUEST", "runAs: `userId` is required");
     }
 
     const rawIdentity = args["identity"];
@@ -975,8 +1003,7 @@ const parseRunAsArgs = (args: Record<string, unknown>): RunAsArgs => {
     }
 
     return {
-        args: rawArgs === undefined ? {} : (rawArgs as Record<string, unknown>),
-        functionPath,
+        ...target,
         userId,
         ...(rawIdentity === undefined ? {} : { identity: rawIdentity as Record<string, unknown> }),
     };
@@ -1806,6 +1833,7 @@ export {
     parseReleaseShardRegistrationArgs,
     parseReplayQueueMessageArgs,
     parseRunAsArgs,
+    parseRunInternalArgs,
     parseRunMigrationArgs,
     parseSampleErrorsHeader,
     parseSampleRate,

@@ -179,7 +179,9 @@ Templates also map `#lunora/*` to `./lunora/*` in `package.json` `imports`, so
   than sequencing several from the action.
 - **`internal*` variants** (`internalQuery`, `internalMutation`,
   `internalAction`) are not exposed to clients — use them for server-only logic
-  called from actions, crons, or other functions.
+  called from actions, crons, or other functions. An operator runs one with
+  `lunora run <module>:<fn> --internal` (root admin token), so a backfill needs
+  no HTTP route.
 - **Throw `LunoraError(code, message?, options?)`** from `lunorash/server` for
   expected failures (`"UNAUTHORIZED"`, `"NOT_FOUND"`, …); it serializes with its
   code to the client, where `isUnauthorizedError` and friends branch on it.
@@ -199,6 +201,9 @@ ctx.db.query("t").withIndex("by_x", (q) => q.eq("x", v)); // indexed query
   .unique();    // the one match, null if none; throws if more than one
   .paginate({ numItems, cursor }); // { page, isDone, continueCursor }
 ```
+
+On a `.global()` table `ctx.db.query("t")` offers only `.withSearchIndex()`; read
+it with `ctx.db.t.findMany({ where })` / `findFirst`, which pick the index.
 
 Writes (mutations, and autocommitting in actions):
 

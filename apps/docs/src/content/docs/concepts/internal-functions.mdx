@@ -12,9 +12,10 @@ related:
 Every `query`, `mutation`, and `action` you export is **public** by default,
 reachable from clients through the generated `api`. An **internal** function is
 identical except for its visibility: it is never exposed on `api`, the Durable
-Object's external RPC path rejects it, and it is reachable only server-side via
-`ctx.runQuery` / `ctx.runMutation` / `ctx.runAction` against the `internal`
-reference.
+Object's external RPC path rejects it, and your code reaches it only server-side
+via `ctx.runQuery` / `ctx.runMutation` / `ctx.runAction` against the `internal`
+reference. An operator who holds the root admin token can also
+[run one from the terminal](#running-one-from-the-terminal).
 
 Use them for privileged logic you don't want a client to call directly:
 post-webhook writes, scheduled jobs, fan-out helpers, anything that assumes a
@@ -51,7 +52,7 @@ another mutation it rides the caller's.
 ## Calling internal functions
 
 Internal functions are addressed through the generated `internal` namespace
-(the sibling of `api`), and can only be invoked from another function's `ctx`:
+(the sibling of `api`), and are invoked from another function's `ctx`:
 
 ```ts
 import { action, v } from "@/lunora/_generated/server";
@@ -69,6 +70,20 @@ There is no client equivalent: `internal.*` references exist only in
 server-side generated code. A client that tries to invoke an internal function
 by name is rejected at the RPC boundary, so visibility is a real security
 boundary, not just a naming convention.
+
+## Running one from the terminal
+
+A backfill or a one-off repair needs no HTTP route of its own. Write it as an
+internal function and run it with `--internal`:
+
+```bash
+lunora run backfills:fillSlugs --internal --args '{"batch":500}' --shard workspace:acme
+```
+
+This needs the root `LUNORA_ADMIN_TOKEN`; a named admin token is refused. The
+function runs as the system on one shard, with no user, and the run is recorded
+in that shard's audit log. See
+[the CLI reference](/docs/packages/cli#calling-an-internal-function).
 
 ## Internal functions and scheduling
 

@@ -128,7 +128,8 @@ scoped value names.
   `lunora import` the file: import re-buckets each row by the table's `.shardBy`
   field and keeps its `_id`, skipping any `_id` the target shard already holds.
   Import deletes nothing, so then remove the default shard's copies with a
-  one-off mutation run via `lunora run <fn> --shard __root__`.
+  one-off internal mutation run via
+  `lunora run <fn> --internal --shard __root__`.
 
 See [Upgrading](https://lunora.sh/docs/packages/db#upgrading-scoped-collections-now-use-their-shard)
 for the full recipe.

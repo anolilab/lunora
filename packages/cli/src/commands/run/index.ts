@@ -13,6 +13,7 @@ const runCommand: Command = {
         ['lunora run messages:send --args \'{"text":"hi"}\'', "Call a function with JSON args"],
         ["lunora run messages:list --shard channel:demo", "Target a specific shard"],
         ["lunora run messages:list --as user_123", "Run as an authenticated user (needed when the app gates on identity)"],
+        ["lunora run backfills:fillSlugs --internal", "Run an internal function with the root admin token"],
         ["lunora run messages:list --format json", "Emit the RPC result as a single JSON document on stdout"],
     ],
     group: "Develop",
@@ -29,11 +30,18 @@ const runCommand: Command = {
             type: String,
         },
         { description: 'JSON-encoded extra identity claims to forge alongside --as (e.g. \'{"org":"acme"}\')', name: "claims", type: String },
+        {
+            description:
+                "Run as the system, so an internal function is reachable — dispatches through the admin-gated `runInternal` op (root admin token only)",
+            name: "internal",
+            type: Boolean,
+        },
         { description: "Explicit shard key", name: "shard", type: String },
         OUTPUT_FORMAT_OPTION,
         { description: "Worker URL (defaults to the running dev server, else http://localhost:8787)", name: "url", type: String },
         {
-            description: "Admin bearer for --as (prefer LUNORA_ADMIN_TOKEN or .dev.vars; --token is visible to other local processes via the process table)",
+            description:
+                "Admin bearer for --as and --internal (prefer LUNORA_ADMIN_TOKEN or .dev.vars; --token is visible to other local processes via the process table)",
             name: "token",
             type: String,
         },
@@ -47,6 +55,7 @@ export type RunRpcOptions = CreateOptions<{
     as: string | undefined;
     claims: string | undefined;
     format: string | undefined;
+    internal: boolean | undefined;
     shard: string | undefined;
     token: string | undefined;
     url: string | undefined;

@@ -103,6 +103,7 @@ const ADMIN_FUNCTIONS: {
     readonly schemaHistory: "__lunora_admin__:schemaHistory";
     readonly schemaVersion: "__lunora_admin__:schemaVersion";
     readonly runAs: "__lunora_admin__:runAs";
+    readonly runInternal: "__lunora_admin__:runInternal";
     readonly runMigration: "__lunora_admin__:runMigration";
     readonly runSql: "__lunora_admin__:runSql";
     readonly sendQueueMessage: "__lunora_admin__:sendQueueMessage";

@@ -30,6 +30,7 @@ const makeGeneratedShard = async (
     schemaSource = "export default { tables: [], vectorIndexes: [] };\n",
     schema?: SchemaIR,
     capabilities: NonNullable<Parameters<typeof emitShard>[0]["capabilities"]> = new Set(),
+    entryVisibility?: FunctionIR["visibility"],
 ): Promise<new (state: unknown, env: unknown) => GeneratedShard> => {
     // esbuild rewrites the absolute externals below relative to `outdir`, but Node resolves them
     // from the importer's real path; a symlinked tmp dir (macOS /var -> /private/var) breaks that.
@@ -38,7 +39,14 @@ const makeGeneratedShard = async (
     const generated = join(root, "lunora", "_generated");
     mkdirSync(join(generated, "fn"), { recursive: true });
     const functions: FunctionIR[] = [
-        { args: {}, exportName: "run", filePath: "action", kind: entryKind, returnType: "unknown" },
+        {
+            args: {},
+            exportName: "run",
+            filePath: "action",
+            kind: entryKind,
+            returnType: "unknown",
+            ...(entryVisibility === undefined ? {} : { visibility: entryVisibility }),
+        },
         { args: {}, exportName: "write", filePath: "cold", kind: coldKind, returnType: "unknown" },
         { args: {}, exportName: "block", filePath: "blocker", kind: "mutation", returnType: "unknown" },
     ];

@@ -596,6 +596,7 @@ interface RunCommandOptions {
     fetchImpl?: FetchLike;
     format?: OutputFormat;
     functionPath: string;
+    internal?: boolean;
     logger: Logger;
     shard?: string;
     token?: string;

@@ -234,27 +234,27 @@ describe("lunora run", () => {
     });
 });
 
-describe("lunora run --as", () => {
-    /** Capture the single request a run makes, answering with `status`/`text`. */
-    const capturing = (
-        calls: { body: Record<string, unknown>; headers?: Record<string, string>; url: string }[],
-        replyStatus = 200,
-        replyText = "{}",
-    ): FetchLike => {
-        const reply = { status: replyStatus, text: replyText };
+/** Capture the single request a run makes, answering with `status`/`text`. */
+const capturing = (
+    calls: { body: Record<string, unknown>; headers?: Record<string, string>; url: string }[],
+    replyStatus = 200,
+    replyText = "{}",
+): FetchLike => {
+    const reply = { status: replyStatus, text: replyText };
 
-        return async (url, init) => {
-            calls.push({ body: init?.body ? (JSON.parse(init.body) as Record<string, unknown>) : {}, headers: init?.headers, url });
+    return async (url, init) => {
+        calls.push({ body: init?.body ? (JSON.parse(init.body) as Record<string, unknown>) : {}, headers: init?.headers, url });
 
-            return {
-                json: async () => JSON.parse(reply.text) as unknown,
-                ok: reply.status < 400,
-                status: reply.status,
-                text: async () => reply.text,
-            };
+        return {
+            json: async () => JSON.parse(reply.text) as unknown,
+            ok: reply.status < 400,
+            status: reply.status,
+            text: async () => reply.text,
         };
     };
+};
 
+describe("lunora run --as", () => {
     it("dispatches through the admin runAs op, nesting the target call", async () => {
         expect.assertions(3);
 
@@ -371,5 +371,85 @@ describe("lunora run --as", () => {
         });
 
         expect(messages.some((message) => message.includes("--as"))).toBe(true);
+    });
+});
+
+describe("lunora run --internal", () => {
+    it("dispatches through the admin runInternal op on the named shard", async () => {
+        expect.assertions(2);
+
+        const calls: { body: Record<string, unknown>; headers?: Record<string, string>; url: string }[] = [];
+
+        await runRpcCommand({
+            args: JSON.stringify({ batch: 10 }),
+            fetchImpl: capturing(calls),
+            functionPath: "backfills:fillSlugs",
+            internal: true,
+            logger: silentLogger(),
+            shard: "channel:demo",
+            token: "admin-secret",
+            url: "http://localhost:9999",
+        });
+
+        expect(calls[0]?.body).toStrictEqual({
+            args: { args: { batch: 10 }, functionPath: "backfills:fillSlugs" },
+            functionPath: "__lunora_admin__:runInternal",
+            shardKey: "channel:demo",
+        });
+        expect(calls[0]?.headers?.["authorization"]).toBe("Bearer admin-secret");
+    });
+
+    it("needs the admin bearer", async () => {
+        expect.assertions(2);
+
+        const { called, fetchImpl } = recordingFetch();
+        // A remote target never falls back to `.dev.vars`, so this has no source.
+        const result = await runRpcCommand({
+            fetchImpl,
+            functionPath: "backfills:fillSlugs",
+            internal: true,
+            logger: silentLogger(),
+            url: "https://app.example.com",
+        });
+
+        expect(result.code).toBe(EXIT_CODE.AUTH);
+        expect(called()).toBe(false);
+    });
+
+    it.each([
+        ["--as", { as: "user_123" }],
+        ["--claims", { claims: "{}" }],
+        ["a reserved admin path", { functionPath: "__lunora_admin__:listTables" }],
+    ])("refuses %s", async (_label, options) => {
+        expect.assertions(2);
+
+        const { called, fetchImpl } = recordingFetch();
+        const result = await runRpcCommand({
+            fetchImpl,
+            functionPath: "backfills:fillSlugs",
+            internal: true,
+            logger: silentLogger(),
+            token: "admin-secret",
+            url: "http://localhost:9999",
+            ...options,
+        });
+
+        expect(result.code).toBe(EXIT_CODE.USAGE);
+        expect(called()).toBe(false);
+    });
+
+    it("points an unknown function on a plain run at --internal", async () => {
+        expect.assertions(1);
+
+        const messages: string[] = [];
+
+        await runRpcCommand({
+            fetchImpl: capturing([], 404, '{"error":{"code":"FUNCTION_NOT_FOUND","message":"function not registered: backfills:fillSlugs"}}'),
+            functionPath: "backfills:fillSlugs",
+            logger: { ...silentLogger(), info: (message: string) => messages.push(message) },
+            url: "http://localhost:9999",
+        });
+
+        expect(messages.some((message) => message.includes("--internal"))).toBe(true);
     });
 });

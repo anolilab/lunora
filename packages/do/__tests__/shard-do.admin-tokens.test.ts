@@ -192,6 +192,7 @@ describe("shardDO named admin tokens", () => {
         ADMIN_FUNCTIONS.verifyAdminToken,
         ADMIN_FUNCTIONS.pitrRestore,
         ADMIN_FUNCTIONS.runAs,
+        ADMIN_FUNCTIONS.runInternal,
         ADMIN_FUNCTIONS.recordAuthEvent,
         ADMIN_FUNCTIONS.recordContainerEvent,
         ADMIN_FUNCTIONS.recordMail,
