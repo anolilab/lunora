@@ -120,16 +120,18 @@ export const memoryData = (initial: Readonly<Record<string, number>> = {}): Data
     };
 };
 
-/** Tombstones in a map. `add` overwrites, so it is the idempotent upsert the port contract asks for. */
+/** Tombstones in a map. `add` keeps the later time, the upsert the port contract asks for. */
 export const memoryTombstones = (): TombstonePort & { stored: Map<string, Date> } => {
     const stored = new Map<string, Date>();
 
     return {
         add: async (key, erasedAt) => {
-            stored.set(key, erasedAt);
+            const current = stored.get(key);
+
+            stored.set(key, current !== undefined && current.getTime() > erasedAt.getTime() ? current : erasedAt);
         },
-        has: async (key) => stored.has(key),
-        keys: async () => new Set(stored.keys()),
+        erasedAt: async (key) => stored.get(key),
+        list: async () => new Map(stored),
         stored,
     };
 };

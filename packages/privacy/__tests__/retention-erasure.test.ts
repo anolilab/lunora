@@ -220,8 +220,8 @@ describe("retention during erasure", () => {
 
                 return memory.add(key, at);
             },
-            has: memory.has,
-            keys: memory.keys,
+            erasedAt: memory.erasedAt,
+            list: memory.list,
         };
         const { operator, privacy, store } = setup({ data: failingData, datasets: [billing], presets: [germany()], tombstones });
         const erasure = await privacy.requestErasure();

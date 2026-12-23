@@ -29,32 +29,36 @@ const tombstoneKeyOf = (subjectId: string, secret: string): string => {
  */
 interface TombstonePort {
     /**
-     * Record that the subject was erased at this time. Must be an idempotent upsert keyed by `key`:
-     * a workflow step that fails after the write is retried and writes the same tombstone again, and a
-     * second row for one key must not appear.
+     * Record that the subject was erased at this time. Must be an upsert keyed by `key` that keeps the later of the stored and
+     * the given time: an erasure writes its tombstone before it deletes and again when it completes, a retried step writes it
+     * once more, and a second erasure of a returning subject moves it forward. A second row for one key must not appear.
      */
     readonly add: (key: string, erasedAt: Date) => Promise<void>;
-    /** Whether one key is on record. Answers for one subject without listing every tombstone. */
-    readonly has: (key: string) => Promise<boolean>;
-    /** Every tombstone key on record. */
-    readonly keys: () => Promise<ReadonlySet<string>>;
+    /** When one key's subject was last erased, or `undefined` when the key is not on record. Answers without listing every tombstone. */
+    readonly erasedAt: (key: string) => Promise<Date | undefined>;
+    /** Every tombstone on record, keyed by tombstone key, with the time its subject was last erased. */
+    readonly list: () => Promise<ReadonlyMap<string, Date>>;
 }
 
 /**
- * The subject ids in a restored backup that were erased after it was taken, so they
- * must be erased again. A row whose subject is not tombstoned is left alone.
+ * The subject ids in a restored backup that were erased after it was taken, so they must be erased again. A subject erased at
+ * the backup's time or later counts: the backup may hold rows that erasure removed. A subject erased only before the backup was
+ * taken is left alone: the rows the backup holds for them were created after the erasure, by a subject who came back under the
+ * same id.
  */
-const subjectsToReerase = async (restoredSubjectIds: ReadonlyArray<string>, tombstones: TombstonePort, secret: string): Promise<ReadonlyArray<string>> => {
-    const keys = await tombstones.keys();
-    const pending: string[] = [];
+const subjectsToReerase = async (
+    restoredSubjectIds: ReadonlyArray<string>,
+    tombstones: TombstonePort,
+    secret: string,
+    backupTakenAt: Date,
+): Promise<ReadonlyArray<string>> => {
+    const erased = await tombstones.list();
 
-    for (const subjectId of new Set(restoredSubjectIds)) {
-        if (keys.has(tombstoneKeyOf(subjectId, secret))) {
-            pending.push(subjectId);
-        }
-    }
+    return [...new Set(restoredSubjectIds)].filter((subjectId) => {
+        const erasedAt = erased.get(tombstoneKeyOf(subjectId, secret));
 
-    return pending;
+        return erasedAt !== undefined && erasedAt.getTime() >= backupTakenAt.getTime();
+    });
 };
 
 export { subjectsToReerase, tombstoneKeyOf };

@@ -95,7 +95,7 @@ describe("retention on erasure and the sweep", () => {
         await privacyWorkflows.restoreHandler(
             workflowContext({
                 env: { DB: d1.db, PRIVACY_TOMBSTONES: tombstones },
-                params: { restoredSubjectIds: [] },
+                params: { backupTakenAt: Date.now(), restoredSubjectIds: [] },
                 run: async (_reference, args) => t.run(async (ctx) => appCtx(ctx).runMutation(privacyPort, args)),
             }),
         );

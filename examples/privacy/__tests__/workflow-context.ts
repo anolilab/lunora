@@ -7,7 +7,11 @@ import type { WorkflowRunContext } from "@lunora/workflow";
 
 /** The in-memory tombstone store: the namespace surface the app's port reads, and the keys it holds. */
 interface TombstoneNamespaceDouble {
-    readonly get: () => { add: (key: string, erasedAt: number) => Promise<void>; has: (key: string) => Promise<boolean>; keys: () => Promise<string[]> };
+    readonly get: () => {
+        add: (key: string, erasedAt: number) => Promise<void>;
+        erasedAt: (key: string) => Promise<number | undefined>;
+        list: () => Promise<[string, number][]>;
+    };
     readonly idFromName: (name: string) => string;
     readonly keys: Map<string, number>;
 }
@@ -17,10 +21,10 @@ const tombstoneNamespace = (): TombstoneNamespaceDouble => {
     const keys = new Map<string, number>();
     const stub = {
         add: async (key: string, erasedAt: number) => {
-            keys.set(key, erasedAt);
+            keys.set(key, Math.max(keys.get(key) ?? erasedAt, erasedAt));
         },
-        has: async (key: string) => keys.has(key),
-        keys: async () => [...keys.keys()],
+        erasedAt: async (key: string) => keys.get(key),
+        list: async () => [...keys],
     };
 
     return { get: () => stub, idFromName: (name: string) => name, keys };

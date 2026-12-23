@@ -114,14 +114,14 @@ describe("admin", () => {
         // The operator's mutation cannot reach the store, as in the example app; the workflow can.
         const mutationBound: TombstonePort = {
             add: tombstones.add,
-            has: async (key) => {
+            erasedAt: async (key) => {
                 if (!reachable) {
                     throw new Error("tombstone store unreachable");
                 }
 
-                return tombstones.has(key);
+                return tombstones.erasedAt(key);
             },
-            keys: tombstones.keys,
+            list: tombstones.list,
         };
         const { operator, privacy, runExportWorkflow, store } = setup({ data: flaky, tombstones: mutationBound });
         const opened = await privacy.requestExport();

@@ -24,13 +24,13 @@ import type { ErasureOutcome, ExportOutcome, RunScope, StepRunner } from "./run"
 import {
     archiveBlocked,
     eraseDataset,
-    erasureBlocksSubject,
     erasureRun,
     expireRequestFiles,
     exportRun,
     inlineSteps,
     requireTombstones,
     retireSubjectRequests,
+    subjectErasureBlocks,
 } from "./run";
 import { subjectsToReerase, tombstoneKeyOf } from "./tombstones";
 
@@ -135,8 +135,13 @@ interface Privacy {
     readonly myRequests: () => Promise<ReadonlyArray<RequestRecord>>;
     readonly requestErasure: () => Promise<RequestRecord>;
     readonly requestExport: () => Promise<RequestRecord>;
-    /** Erase again any restored subject that was erased after the backup. Returns the subject ids it re-erased. */
-    readonly restore: (input: { restoredSubjectIds: ReadonlyArray<string> }) => Promise<ReadonlyArray<string>>;
+
+    /**
+     * Erase again any restored subject that was erased at or after `backupTakenAt`, the time the restored backup was taken.
+     * A subject erased only before then is left alone: their rows in the backup were created after the erasure. Run it before the
+     * restored database serves traffic, since an export opened in between collects the restored rows. Returns the re-erased ids.
+     */
+    readonly restore: (input: { backupTakenAt: Date; restoredSubjectIds: ReadonlyArray<string> }) => Promise<ReadonlyArray<string>>;
     readonly runErasure: (requestId: string) => Promise<ErasureOutcome>;
     readonly runExport: (requestId: string) => Promise<ExportOutcome>;
     /** The deadline sweep: requests due within seven days, and those already overdue. Run it from a cron. */
@@ -221,7 +226,9 @@ const retryRequest = async (scope: Scope, requestId: string): Promise<RetryResul
     }
 
     // An erasure of the subject has begun or completed; a run now would collect data the erasure has removed or is removing.
-    if (record.type === "export" && (await erasureBlocksSubject(scope.ports.store, record.subjectId, scope.tombstoneSecret))) {
+    // Only the id the record carries: a re-keyed export finds its erasure under the key, and the workflow's `erased` step reads
+    // the tombstone time for a raw-id export.
+    if (record.type === "export" && (await subjectErasureBlocks(scope.ports.store, record.subjectId))) {
         throw new LunoraError("UNPROCESSABLE", "This export's subject is being erased or was erased; it cannot be retried.");
     }
 
@@ -374,9 +381,9 @@ const erasureIdsOf = async (scope: Scope, subjectId: string): Promise<ReadonlyAr
 };
 
 /** Erase again the subjects a restore brought back, each in the same dataset order as a first erasure. */
-const restoreSubjects = async (scope: Scope, restoredSubjectIds: ReadonlyArray<string>): Promise<ReadonlyArray<string>> => {
+const restoreSubjects = async (scope: Scope, restoredSubjectIds: ReadonlyArray<string>, backupTakenAt: Date): Promise<ReadonlyArray<string>> => {
     const tombstones = requireTombstones(scope);
-    const subjects = await subjectsToReerase(restoredSubjectIds, tombstones.port, tombstones.secret);
+    const subjects = await subjectsToReerase(restoredSubjectIds, tombstones.port, tombstones.secret, backupTakenAt);
     // Listed before the loop: the rekey below takes the raw id off these requests, and each subject's rows are only its own.
     const erasureIdsBySubject = await Promise.all(subjects.map(async (subjectId) => erasureIdsOf(scope, subjectId)));
 
@@ -395,6 +402,11 @@ const restoreSubjects = async (scope: Scope, restoredSubjectIds: ReadonlyArray<s
 
         // eslint-disable-next-line no-await-in-loop -- one subject at a time, like the erasure above
         await retireSubjectRequests(scope.ports, subjectId, key);
+
+        // Until now the database held the restored rows, so a backup taken since holds them too. The new time makes a later
+        // restore of that backup erase them again.
+        // eslint-disable-next-line no-await-in-loop -- one subject at a time, like the erasure above
+        await tombstones.port.add(key, scope.ports.now());
     }
 
     return subjects;
@@ -461,7 +473,7 @@ const bind = (settings: Settings, ports: PrivacyPorts, identity: PrivacyIdentity
                 type: "export",
             }),
 
-        restore: async ({ restoredSubjectIds }) => restoreSubjects(scope, restoredSubjectIds),
+        restore: async ({ backupTakenAt, restoredSubjectIds }) => restoreSubjects(scope, restoredSubjectIds, backupTakenAt),
 
         runErasure: async (requestId) => runErasureNow(scope, requestId),
 

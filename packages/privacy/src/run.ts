@@ -365,11 +365,14 @@ const blocksExports = (request: RequestRecord): boolean =>
     request.type === "erasure" && ERASURE_BLOCKING.has(request.status) && !(request.status === "failed" && request.nothingErased === true);
 
 /**
- * Whether the subject's erasure has begun or completed, read from the subject's request records. An erasure that is
- * processing or failed may have deleted some of the data, and it still carries the raw id, so its own record finds it. A
- * failed erasure can also have failed before it deleted anything (the tombstone step runs first); it blocks until an
- * operator retries it. A completed erasure has re-keyed the subject's requests to the tombstone key, so the requests that
- * carry that key find it.
+ * Whether an erasure blocks requests that carry this subject id, read from the request records under that id. An erasure that is
+ * processing or failed may have deleted some of the data, and it still carries the raw id, so its own record finds it. A failed
+ * erasure can also have failed before it deleted anything (the tombstone step runs first); it blocks until an operator retries
+ * it. A completed erasure has re-keyed the subject's requests to the tombstone key, so a request that carries that key finds it.
+ *
+ * A request that still carries the raw id next to a completed erasure is not held back by it: completion re-keys every request it
+ * lists, so a request it left under the raw id was opened after the erasure had drained and verified the subject's data. That is
+ * a subject who came back under the same id, and the data an export collects for them is what they created since.
  */
 const subjectErasureBlocks = async (store: RequestStore, subjectId: string): Promise<boolean> => {
     const requests = await store.listForSubject(subjectId);
@@ -384,31 +387,30 @@ const subjectErasureBlocks = async (store: RequestStore, subjectId: string): Pro
 const archiveBlocked = (requests: ReadonlyArray<RequestRecord>): boolean => requests.some((request) => blocksExports(request));
 
 /**
- * Whether an erasure of the subject has begun or completed, found from the request store alone. A completed erasure rekeys its
- * requests to the tombstone key, so the raw id misses it: the key is derived from the secret, so this needs no tombstone port and
- * runs wherever the secret is set. Without a secret no erasure can have completed (`requireTombstones` refuses one), so only the raw
- * id is read.
+ * Whether the tombstone store says the request's subject was erased after the request was received. A request an erasure
+ * re-keyed carries the tombstone key itself, so it is found by that key and always blocks. A request that carries the raw id
+ * is looked up under its HMAC: a restore can roll back the erasure request the store check relies on, and the tombstone survives
+ * the restore. Only an erasure at or after the request's receipt blocks it; an earlier one erased data the request never asked for.
  */
-const erasureBlocksSubject = async (store: RequestStore, subjectId: string, secret: string | undefined): Promise<boolean> => {
-    if (await subjectErasureBlocks(store, subjectId)) {
+const tombstoneBlocks = async (tombstones: TombstonePort, request: RequestRecord, secret: string): Promise<boolean> => {
+    if ((await tombstones.erasedAt(request.subjectId)) !== undefined) {
         return true;
     }
 
-    if (secret === undefined || secret === "") {
-        return false;
-    }
+    const erasedAt = await tombstones.erasedAt(tombstoneKeyOf(request.subjectId, secret));
 
-    return subjectErasureBlocks(store, tombstoneKeyOf(subjectId, secret));
+    return erasedAt !== undefined && erasedAt.getTime() >= request.receivedAt.getTime();
 };
 
 /**
  * Export the subject's data: collect each dataset as its own step, assemble, and mark the request
  * ready. A failure marks it `failed` for an operator to retry; the Art. 12(3) clock keeps running.
  *
- * Every path checks the request store for a begun or completed erasure (`erasureBlocksSubject`). `tombstones` is passed by the
- * workflow only. Its probe answers for a request an erasure re-keyed, whose erasure may no longer be found under its key; a fresh
- * request carries the raw id, which no tombstone matches. The one-call path cannot reach the tombstone store from a mutation, so it
- * does not pass one; it refuses a failed export, and `admin.retry` sends those to the workflow.
+ * Every path checks the request store for a begun or completed erasure (`subjectErasureBlocks`). `tombstones` is passed by the
+ * workflow only (`tombstoneBlocks`). It answers for a request an erasure re-keyed, whose erasure may no longer be found under its
+ * key, and for a raw-id request whose subject was erased after it was received and whose erasure request a restore rolled back. The
+ * one-call path cannot reach the tombstone store from a mutation, so it does not pass one; it refuses a failed export, and
+ * `admin.retry` sends those to the workflow.
  */
 const exportRun = async (scope: RunScope, steps: StepRunner, requestId: string, tombstones?: TombstonePort): Promise<ExportOutcome> => {
     const step = async <T>(name: string, run: (request: RequestRecord) => Promise<T>): Promise<Checked<T>> =>
@@ -455,25 +457,18 @@ const exportRun = async (scope: RunScope, steps: StepRunner, requestId: string, 
         // Checked after the claim: a failed export that an erasure re-keyed can be claimed later, and by then its tombstone key
         // is on record. Checking before the claim would let such a run collect under that key and publish an empty archive.
         const erased = await steps.do("erased", async () => {
-            const { subjectId } = await requireRequest(scope.ports.store, requestId);
+            const request = await requireRequest(scope.ports.store, requestId);
 
-            if (await erasureBlocksSubject(scope.ports.store, subjectId, scope.tombstoneSecret)) {
+            if (await subjectErasureBlocks(scope.ports.store, request.subjectId)) {
                 return true;
             }
 
-            // The tombstone is keyed by HMAC. A request an erasure re-keyed carries that key, so the probe asks for it as stored.
-            // A request that still carries the raw id is probed under its HMAC too: a restore can roll back the erasure request
-            // the store check relies on, and the tombstone survives the restore.
             if (tombstones === undefined || scope.tombstoneSecret === undefined || scope.tombstoneSecret === "") {
                 return false;
             }
 
             try {
-                if (await tombstones.has(subjectId)) {
-                    return true;
-                }
-
-                return await tombstones.has(tombstoneKeyOf(subjectId, scope.tombstoneSecret));
+                return await tombstoneBlocks(tombstones, request, scope.tombstoneSecret);
             } catch (error) {
                 // An app with no tombstone store leaves the port unbound, so the answer is "not tombstoned". Only that error
                 // is absorbed: the request store check above has already run, and any other failure stops the export.
@@ -553,7 +548,7 @@ const exportRun = async (scope: RunScope, steps: StepRunner, requestId: string, 
         const expired = await steps.do("recheck", async () => {
             const { subjectId } = await requireRequest(scope.ports.store, requestId);
 
-            if (!(await erasureBlocksSubject(scope.ports.store, subjectId, scope.tombstoneSecret))) {
+            if (!(await subjectErasureBlocks(scope.ports.store, subjectId))) {
                 return false;
             }
 
@@ -806,7 +801,12 @@ const erasureRun = async (scope: RunScope, steps: StepRunner, requestId: string)
             };
         }
 
-        const completed = await step("complete", async (request) => completeErasure(scope.ports, requestId, request.subjectId, keyOf(request)));
+        // The tombstone takes the completion time too. A backup taken while the erasure ran is later than the first write but
+        // still holds rows the drain removed afterwards, and `restore` re-erases only subjects erased at or after the backup.
+        const completed = await step("complete", async (request) => {
+            await tombstones.port.add(keyOf(request), scope.ports.now());
+            await completeErasure(scope.ports, requestId, request.subjectId, keyOf(request));
+        });
 
         return { leftover: [], status: completed.status === "processing" ? "completed" : completed.status };
     } catch (error) {
@@ -820,7 +820,6 @@ const erasureRun = async (scope: RunScope, steps: StepRunner, requestId: string)
 export {
     archiveBlocked,
     eraseDataset,
-    erasureBlocksSubject,
     type ErasureOutcome,
     erasureRun,
     expireRequestFiles,

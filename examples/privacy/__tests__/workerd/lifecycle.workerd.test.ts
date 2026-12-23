@@ -213,6 +213,9 @@ describe("privacy example lifecycle (workerd)", () => {
     it("erases a restored subject again, because the tombstones live outside the shard", async () => {
         expect.assertions(4);
 
+        // The backup the restore goes back to is from before the erasure.
+        const backupTakenAt = Date.now();
+
         // Erase the subject in the live shard. The workflow writes the tombstone to its own Durable Object.
         await withShard(async (db) => {
             await seed(db);
@@ -233,7 +236,7 @@ describe("privacy example lifecycle (workerd)", () => {
             const reerased = await privacyWorkflows.restoreHandler(
                 workflowContext({
                     env: { DB: env.DB, PRIVACY_TOMBSTONES: testTombstones() },
-                    params: { restoredSubjectIds: [SUBJECT, OTHER] },
+                    params: { backupTakenAt, restoredSubjectIds: [SUBJECT, OTHER] },
                     run: async (_reference, args) => dispatchPort(privacyConfig, localPorts(appCtx(db)), args.method, args.payload),
                 }),
             );

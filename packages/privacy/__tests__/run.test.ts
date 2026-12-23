@@ -11,6 +11,7 @@ import { dispatchPort, remotePorts } from "../src/workflow";
 import type { MemoryFiles } from "./harness";
 import {
     codeOf,
+    DAY_MS,
     durableStep,
     exportFileOf,
     memoryFiles,
@@ -160,8 +161,8 @@ describe("runExport", () => {
         let listed = 0;
         const port: TombstonePort = {
             add: tombstones.add,
-            has: tombstones.has,
-            keys: async () => {
+            erasedAt: tombstones.erasedAt,
+            list: async () => {
                 listed += 1;
 
                 throw new Error("an export must not list every tombstone");
@@ -181,12 +182,12 @@ describe("runExport", () => {
         let checks = 0;
         const port: TombstonePort = {
             add: tombstones.add,
-            has: async (key) => {
+            erasedAt: async (key) => {
                 checks += 1;
 
-                return tombstones.has(key);
+                return tombstones.erasedAt(key);
             },
-            keys: tombstones.keys,
+            list: tombstones.list,
         };
         const { privacy, runExportWorkflow, store } = setup({ data: memoryData({}).port, tombstones: port });
         const opened = await privacy.requestExport();
@@ -222,16 +223,41 @@ describe("runExport", () => {
         expect(details.join("|")).not.toContain("INTERNAL");
     });
 
-    it("refuses a raw-id export whose subject is tombstoned when no erasure request is on record", async () => {
+    it("refuses a raw-id export received before its subject's erasure when no erasure request is on record", async () => {
         const tombstones = memoryTombstones();
         const { privacy, runExportWorkflow, store } = setup({ data: memoryData({}).port, tombstones });
         const opened = await privacy.requestExport();
 
-        // A restore from before the erasure rolls the erasure request back. The tombstone survives it, under the HMAC of the raw id.
+        // A restore from before the erasure rolls the erasure request back. The tombstone survives it, under the HMAC of the raw id,
+        // and it is later than the export's receipt, so the restored rows the export would collect are erased data.
+        await tombstones.add(tombstoneKeyOf(SUBJECT.subjectId, SECRET), new Date(NOW.getTime() + 60_000));
+        await runExportWorkflow(opened.id);
+
+        expect(store.rows.get(opened.id)?.status).toBe("failed");
+    });
+
+    it("refuses a raw-id export received at the same instant as its subject's tombstone", async () => {
+        const tombstones = memoryTombstones();
+        const { privacy, runExportWorkflow, store } = setup({ data: memoryData({}).port, tombstones });
+        const opened = await privacy.requestExport();
+
         await tombstones.add(tombstoneKeyOf(SUBJECT.subjectId, SECRET), NOW);
         await runExportWorkflow(opened.id);
 
         expect(store.rows.get(opened.id)?.status).toBe("failed");
+    });
+
+    it("exports a raw-id subject whose tombstone is older than the request", async () => {
+        const tombstones = memoryTombstones();
+        const { privacy, runExportWorkflow, store } = setup({ data: memoryData({}).port, tombstones });
+
+        await tombstones.add(tombstoneKeyOf(SUBJECT.subjectId, SECRET), new Date(NOW.getTime() - DAY_MS));
+
+        const opened = await privacy.requestExport();
+
+        await runExportWorkflow(opened.id);
+
+        expect(store.rows.get(opened.id)?.status).toBe("ready");
     });
 
     it("completes an inline export when the tombstone store is unreachable, as from a mutation", async () => {
@@ -239,10 +265,10 @@ describe("runExport", () => {
             add: async () => {
                 throw new Error("tombstone store unreachable");
             },
-            has: async () => {
+            erasedAt: async () => {
                 throw new Error("tombstone store unreachable");
             },
-            keys: async () => {
+            list: async () => {
                 throw new Error("tombstone store unreachable");
             },
         };
@@ -468,8 +494,8 @@ describe("runExport", () => {
             add: async () => {
                 throw new Error("tombstone store unavailable");
             },
-            has: async () => false,
-            keys: async () => new Set(),
+            erasedAt: async () => undefined,
+            list: async () => new Map(),
         };
         const { files, privacy, runErasureWorkflow, runExportWorkflow, store } = setup({
             data: port,
@@ -497,8 +523,8 @@ describe("runExport", () => {
             add: async () => {
                 throw new Error("tombstone store unavailable");
             },
-            has: async () => false,
-            keys: async () => new Set(),
+            erasedAt: async () => undefined,
+            list: async () => new Map(),
         };
         const { privacy, runErasureWorkflow, runExportWorkflow, store } = setup({ data: port, erasure: NO_GRACE, tombstones: refusing });
         const erasure = await privacy.requestErasure();
@@ -1283,31 +1309,62 @@ describe("run entries", () => {
 });
 
 describe("export after an erasure", () => {
-    it("refuses an inline export of a subject whose erasure completed, with no tombstone port", async () => {
-        const { files, privacy, runErasureWorkflow, store } = setup();
-        const erasure = await privacy.requestErasure();
+    /** A subject whose erasure completed, back a month later under the same id (a stable identity-provider id) with new rows. */
+    const returningSubject = async () => {
+        const harness = setup({ rows: { tasks: 3 } });
+        const erasure = await harness.privacy.requestErasure();
 
-        await runErasureWorkflow(erasure.id);
+        await harness.runErasureWorkflow(erasure.id);
 
-        expect(store.rows.get(erasure.id)?.status).toBe("completed");
+        expect(harness.store.rows.get(erasure.id)?.status).toBe("completed");
 
+        harness.advance(30);
+        harness.rows.tasks = 2;
+
+        return harness;
+    };
+
+    it("exports, through the workflow, for a subject who came back after their erasure completed", async () => {
+        const { files, privacy, runExportWorkflow, store } = await returningSubject();
         const exported = await privacy.requestExport();
 
-        await expect(privacy.runExport(exported.id)).resolves.toStrictEqual({ status: "failed" });
-        expect(store.rows.get(exported.id)?.status).toBe("failed");
-        expect([...files.files.keys()].filter((key) => key.startsWith(`${exported.id}/`))).toStrictEqual([]);
+        await runExportWorkflow(exported.id);
+
+        const record = store.rows.get(exported.id);
+
+        expect(record?.status).toBe("ready");
+        expect(files.files.has(record?.storageKey ?? "")).toBe(true);
     });
 
-    it("refuses an admin retry of a failed export whose subject's erasure completed", async () => {
-        const { operator, privacy, runErasureWorkflow, store } = setup();
-        const erasure = await privacy.requestErasure();
+    it("exports inline, with no tombstone store to read, for a subject who came back after their erasure completed", async () => {
+        const { privacy, store } = await returningSubject();
+        const exported = await privacy.requestExport();
 
-        await runErasureWorkflow(erasure.id);
+        await expect(privacy.runExport(exported.id)).resolves.toMatchObject({ status: "ready" });
+        expect(store.rows.get(exported.id)?.status).toBe("ready");
+    });
 
+    it("retries a failed export of a subject who came back after their erasure completed", async () => {
+        const { operator, privacy, runExportWorkflow, store } = await returningSubject();
         const exported = await privacy.requestExport();
 
         store.rows.set(exported.id, { ...exported, status: "failed" });
 
+        await expect(operator.admin.retry(exported.id)).resolves.toStrictEqual({ requestId: exported.id, type: "export" });
+
+        await runExportWorkflow(exported.id);
+
+        expect(store.rows.get(exported.id)?.status).toBe("ready");
+    });
+
+    it("still refuses a retry of an export opened before the erasure, which the erasure re-keyed", async () => {
+        const { operator, privacy, runErasureWorkflow, store } = setup({ rows: { tasks: 3 } });
+        const exported = await privacy.requestExport();
+        const erasure = await privacy.requestErasure();
+
+        await runErasureWorkflow(erasure.id);
+
+        expect(store.rows.get(exported.id)).toMatchObject({ status: "failed", subjectId: tombstoneKeyOf(SUBJECT.subjectId, SECRET) });
         await expect(codeOf(operator.admin.retry(exported.id))).resolves.toBe("UNPROCESSABLE");
         expect(store.rows.get(exported.id)?.status).toBe("failed");
     });

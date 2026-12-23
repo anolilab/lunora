@@ -3,7 +3,11 @@ import { describe, expect, it } from "vitest";
 
 import type { TombstonePort } from "../src/tombstones";
 import { tombstoneKeyOf } from "../src/tombstones";
-import { memoryTombstones, SECRET, setup } from "./harness";
+import type { Harness } from "./harness";
+import { DAY_MS, memoryTombstones, NOW, SECRET, setup } from "./harness";
+
+/** A backup taken a minute before the harness clock, so before every erasure these tests run. */
+const BACKUP_TAKEN_AT = new Date(NOW.getTime() - 60_000);
 
 /** `null` leaves the secret out of the config, as an app that never set it would. */
 const build = (tombstones: TombstonePort | null = null, tombstoneSecret: string | null = SECRET) =>
@@ -29,8 +33,60 @@ describe("restore", () => {
         // The backup brings the rows back.
         rows.tasks = 150;
 
-        await expect(operator.restore({ restoredSubjectIds: ["u1", "u2"] })).resolves.toStrictEqual(["u1"]);
+        await expect(operator.restore({ backupTakenAt: BACKUP_TAKEN_AT, restoredSubjectIds: ["u1", "u2"] })).resolves.toStrictEqual(["u1"]);
         expect(rows.tasks).toBe(0);
+    });
+
+    it("leaves the rows of a subject who came back after an erasure older than the backup", async () => {
+        const tombstones = memoryTombstones();
+        const { advance, operator, privacy, rows, runErasureWorkflow } = build(tombstones);
+        const opened = await privacy.requestErasure();
+
+        await runErasureWorkflow(opened.id);
+        // The subject returns under the same id and creates rows; the backup is taken after that.
+        advance(30);
+        rows.tasks = 5;
+
+        await expect(operator.restore({ backupTakenAt: new Date(NOW.getTime() + 10 * DAY_MS), restoredSubjectIds: ["u1"] })).resolves.toStrictEqual([]);
+        expect(rows.tasks).toBe(5);
+    });
+
+    it("erases again a subject restored from a backup taken while their erasure was still running", async () => {
+        const memory = memoryTombstones();
+        let harness: Harness | undefined;
+        // The drain takes a day: the clock moves on after the tombstone the erasure writes before deleting anything.
+        const slow: TombstonePort = {
+            ...memory,
+            add: async (key, erasedAt) => {
+                await memory.add(key, erasedAt);
+                harness?.advance(1);
+            },
+        };
+
+        harness = build(slow);
+
+        const opened = await harness.privacy.requestErasure();
+
+        await harness.runErasureWorkflow(opened.id);
+        harness.rows.tasks = 150;
+
+        await expect(harness.operator.restore({ backupTakenAt: new Date(NOW.getTime() + DAY_MS / 2), restoredSubjectIds: ["u1"] })).resolves.toStrictEqual([
+            "u1",
+        ]);
+        expect(harness.rows.tasks).toBe(0);
+    });
+
+    it("moves the tombstone to the restore's time, so a backup taken before the re-erasure is erased again too", async () => {
+        const tombstones = memoryTombstones();
+        const { advance, operator, privacy, rows, runErasureWorkflow } = build(tombstones);
+        const opened = await privacy.requestErasure();
+
+        await runErasureWorkflow(opened.id);
+        advance(5);
+        rows.tasks = 150;
+        await operator.restore({ backupTakenAt: BACKUP_TAKEN_AT, restoredSubjectIds: ["u1"] });
+
+        expect(tombstones.stored.get(tombstoneKeyOf("u1", SECRET))).toStrictEqual(new Date(NOW.getTime() + 5 * DAY_MS));
     });
 
     it("rewrites the request rows a backup brought back to the tombstone key", async () => {
@@ -42,7 +98,7 @@ describe("restore", () => {
         rows.tasks = 150;
         store.rows.set(opened.id, { ...store.rows.get(opened.id), subjectId: "u1" } as NonNullable<ReturnType<typeof store.rows.get>>);
 
-        await operator.restore({ restoredSubjectIds: ["u1"] });
+        await operator.restore({ backupTakenAt: BACKUP_TAKEN_AT, restoredSubjectIds: ["u1"] });
 
         expect(store.rows.get(opened.id)?.subjectId).toBe(tombstoneKeyOf("u1", SECRET));
     });
@@ -65,7 +121,7 @@ describe("restore", () => {
             files.files.set(key, value);
         }
 
-        await operator.restore({ restoredSubjectIds: ["u1"] });
+        await operator.restore({ backupTakenAt: BACKUP_TAKEN_AT, restoredSubjectIds: ["u1"] });
 
         expect(store.rows.get(exported.id)).toMatchObject({ status: "expired", subjectId: tombstoneKeyOf("u1", SECRET) });
         expect([...files.files.keys()].some((key) => key.startsWith(`${exported.id}/`))).toBe(false);
@@ -82,7 +138,7 @@ describe("restore", () => {
         rows.tasks = 150;
         store.rows.set(exported.id, backup);
 
-        await operator.restore({ restoredSubjectIds: ["u1"] });
+        await operator.restore({ backupTakenAt: BACKUP_TAKEN_AT, restoredSubjectIds: ["u1"] });
 
         expect(store.rows.get(exported.id)).toMatchObject({ status: "failed", subjectId: tombstoneKeyOf("u1", SECRET) });
     });
@@ -90,7 +146,7 @@ describe("restore", () => {
     it("refuses to restore without the tombstone secret", async () => {
         const { operator } = build(memoryTombstones(), null);
 
-        await expect(operator.restore({ restoredSubjectIds: ["u1"] })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+        await expect(operator.restore({ backupTakenAt: BACKUP_TAKEN_AT, restoredSubjectIds: ["u1"] })).rejects.toMatchObject({ code: "BAD_REQUEST" });
     });
 
     it("fails an erasure before erasing anything when the tombstone secret is missing", async () => {
@@ -139,8 +195,8 @@ describe("restore", () => {
             add: async () => {
                 throw new Error("tombstone store unavailable");
             },
-            has: async () => false,
-            keys: async () => new Set(),
+            erasedAt: async () => undefined,
+            list: async () => new Map(),
         };
         const { privacy, runErasureWorkflow, store } = build(failing);
         const opened = await privacy.requestErasure();
@@ -155,8 +211,8 @@ describe("restore", () => {
             add: async () => {
                 throw new Error("tombstone store unavailable");
             },
-            has: async () => false,
-            keys: async () => new Set(),
+            erasedAt: async () => undefined,
+            list: async () => new Map(),
         };
         const { privacy, rows, runErasureWorkflow, store } = build(failing);
         const opened = await privacy.requestErasure();
@@ -185,7 +241,7 @@ describe("restore", () => {
     it("refuses to restore without a tombstone store", async () => {
         const { operator } = build();
 
-        await expect(operator.restore({ restoredSubjectIds: ["u1"] })).rejects.toBeInstanceOf(LunoraError);
+        await expect(operator.restore({ backupTakenAt: BACKUP_TAKEN_AT, restoredSubjectIds: ["u1"] })).rejects.toBeInstanceOf(LunoraError);
     });
 
     describe("re-erased erasure requests", () => {
@@ -200,7 +256,7 @@ describe("restore", () => {
             rows.tasks = 150;
             store.rows.set(erased.id, { ...store.rows.get(erased.id)!, status, subjectId: "u1" });
 
-            await operator.restore({ restoredSubjectIds: ["u1"] });
+            await operator.restore({ backupTakenAt: BACKUP_TAKEN_AT, restoredSubjectIds: ["u1"] });
 
             expect(store.rows.get(erased.id)).toMatchObject({ status: "restored", subjectId: key() });
         });
@@ -213,7 +269,7 @@ describe("restore", () => {
             rows.tasks = 150;
             store.rows.set(erased.id, { ...store.rows.get(erased.id)!, status: "cancelled", subjectId: "u1" });
 
-            await operator.restore({ restoredSubjectIds: ["u1"] });
+            await operator.restore({ backupTakenAt: BACKUP_TAKEN_AT, restoredSubjectIds: ["u1"] });
 
             expect(store.rows.get(erased.id)).toMatchObject({ status: "cancelled", subjectId: key() });
         });
@@ -227,7 +283,7 @@ describe("restore", () => {
             // A deadline in the past: an open request here would be listed as overdue.
             store.rows.set(erased.id, { ...store.rows.get(erased.id)!, dueAt: new Date(0), extendedDueAt: undefined, status: "grace", subjectId: "u1" });
 
-            await operator.restore({ restoredSubjectIds: ["u1"] });
+            await operator.restore({ backupTakenAt: BACKUP_TAKEN_AT, restoredSubjectIds: ["u1"] });
 
             expect(store.rows.get(erased.id)?.status).toBe("restored");
             await expect(operator.admin.open()).resolves.not.toContainEqual(expect.objectContaining({ id: erased.id }));
@@ -245,7 +301,7 @@ describe("restore", () => {
             await runErasureWorkflow(erased.id);
             rows.tasks = 150;
             store.rows.set(erased.id, { ...store.rows.get(erased.id)!, status: "failed", subjectId: "u1" });
-            await operator.restore({ restoredSubjectIds: ["u1"] });
+            await operator.restore({ backupTakenAt: BACKUP_TAKEN_AT, restoredSubjectIds: ["u1"] });
 
             await expect(operator.admin.retry(erased.id)).rejects.toMatchObject({ code: "UNPROCESSABLE" });
             expect(store.rows.get(erased.id)?.status).toBe("restored");
@@ -283,7 +339,7 @@ describe("restore", () => {
                 return update(id, patch);
             };
 
-            await operator.restore({ restoredSubjectIds: ["u1"] });
+            await operator.restore({ backupTakenAt: BACKUP_TAKEN_AT, restoredSubjectIds: ["u1"] });
 
             expect(store.rows.get(erased.id)?.status).toBe("cancelled");
         });
@@ -306,7 +362,7 @@ describe("restore", () => {
                 return update(id, patch);
             };
 
-            await expect(operator.restore({ restoredSubjectIds: ["u1"] })).rejects.toThrow("store unavailable");
+            await expect(operator.restore({ backupTakenAt: BACKUP_TAKEN_AT, restoredSubjectIds: ["u1"] })).rejects.toThrow("store unavailable");
             expect(store.rows.get(erased.id)).toMatchObject({ status: "restored", subjectId: "u1" });
         });
 
@@ -319,7 +375,7 @@ describe("restore", () => {
             rows.tasks = 150;
             store.rows.set(erased.id, { ...store.rows.get(erased.id)!, status: "processing", subjectId: "u1" });
             store.rows.set(exported.id, { ...store.rows.get(exported.id)!, status: "failed", subjectId: "u1" });
-            await operator.restore({ restoredSubjectIds: ["u1"] });
+            await operator.restore({ backupTakenAt: BACKUP_TAKEN_AT, restoredSubjectIds: ["u1"] });
 
             expect(store.rows.get(erased.id)?.status).toBe("restored");
             await expect(operator.admin.retry(exported.id)).rejects.toMatchObject({ code: "UNPROCESSABLE" });
@@ -333,11 +389,11 @@ describe("restore", () => {
             await runErasureWorkflow(erased.id);
             rows.tasks = 150;
             store.rows.set(erased.id, { ...store.rows.get(erased.id)!, status: "processing", subjectId: "u1" });
-            await operator.restore({ restoredSubjectIds: ["u1"] });
+            await operator.restore({ backupTakenAt: BACKUP_TAKEN_AT, restoredSubjectIds: ["u1"] });
 
             rows.tasks = 150;
             store.rows.set(erased.id, { ...store.rows.get(erased.id)!, subjectId: "u1" });
-            await operator.restore({ restoredSubjectIds: ["u1"] });
+            await operator.restore({ backupTakenAt: BACKUP_TAKEN_AT, restoredSubjectIds: ["u1"] });
 
             expect(store.rows.get(erased.id)).toMatchObject({ status: "restored", subjectId: key() });
         });

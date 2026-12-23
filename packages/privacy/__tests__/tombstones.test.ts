@@ -16,8 +16,8 @@ const memoryTombstones = (): TombstonePort & { stored: Map<string, Date> } => {
         add: async (key, erasedAt) => {
             stored.set(key, erasedAt);
         },
-        has: async (key) => stored.has(key),
-        keys: async () => new Set(stored.keys()),
+        erasedAt: async (key) => stored.get(key),
+        list: async () => new Map(stored),
         stored,
     };
 };
@@ -37,16 +37,26 @@ describe(tombstoneKeyOf, () => {
 });
 
 describe(subjectsToReerase, () => {
-    it("returns only the restored subjects that were erased after the backup", async () => {
+    it("returns only the restored subjects that were erased at or after the backup", async () => {
+        const tombstones = memoryTombstones();
+        const backupTakenAt = new Date("2026-10-11T00:00:00.000Z");
+
+        await tombstones.add(tombstoneKeyOf("u2", SECRET), new Date("2026-10-12T00:00:00.000Z"));
+        await tombstones.add(tombstoneKeyOf("u3", SECRET), backupTakenAt);
+
+        await expect(subjectsToReerase(["u1", "u2", "u2", "u3"], tombstones, SECRET, backupTakenAt)).resolves.toStrictEqual(["u2", "u3"]);
+    });
+
+    it("leaves a subject erased before the backup was taken, whose restored rows are from after the erasure", async () => {
         const tombstones = memoryTombstones();
 
-        await tombstones.add(tombstoneKeyOf("u2", SECRET), new Date("2026-10-11T00:00:00.000Z"));
+        await tombstones.add(tombstoneKeyOf("u1", SECRET), new Date("2026-10-10T00:00:00.000Z"));
 
-        await expect(subjectsToReerase(["u1", "u2", "u2"], tombstones, SECRET)).resolves.toStrictEqual(["u2"]);
+        await expect(subjectsToReerase(["u1"], tombstones, SECRET, new Date("2026-10-11T00:00:00.000Z"))).resolves.toStrictEqual([]);
     });
 
     it("returns nothing when no restored subject was erased", async () => {
-        await expect(subjectsToReerase(["u1"], memoryTombstones(), SECRET)).resolves.toStrictEqual([]);
+        await expect(subjectsToReerase(["u1"], memoryTombstones(), SECRET, new Date("2026-10-11T00:00:00.000Z"))).resolves.toStrictEqual([]);
     });
 });
 
