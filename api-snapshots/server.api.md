@@ -3364,10 +3364,10 @@ type TerminalKind = FunctionKind;
 ### `TriggerAggregateOptions` (interface)
 
 ```ts
-interface TriggerAggregateOptions {
+interface TriggerAggregateOptions<O extends AggregateOp = AggregateOp> {
     baseWhere?: Record<string, unknown>;
     field?: string;
-    op: AggregateOp;
+    op: O;
     restrictsCounts?: boolean;
     where?: Record<string, unknown>;
 }
@@ -3399,13 +3399,13 @@ interface TriggerCtx {
 
 ```ts
 interface TriggerDatabase {
-    aggregate: (tableName: string, options: TriggerAggregateOptions) => Promise<null | number | string>;
+    aggregate: <O extends AggregateOp>(tableName: string, options: TriggerAggregateOptions<O>) => Promise<AggregateValueOf<O>>;
     count: (tableName: string, where?: Record<string, unknown>) => Promise<number>;
     delete: (table: string, id: string) => Promise<void>;
     findFirst: (tableName: string, args?: TriggerQueryArgs) => Promise<Record<string, unknown> | null>;
     findMany: (tableName: string, args?: TriggerQueryArgs) => Promise<TriggerQueryPage>;
     get: (table: string, id: string) => Promise<Record<string, unknown> | null>;
-    groupBy: (tableName: string, options: TriggerGroupByOptions) => Promise<ReadonlyArray<TriggerGroupByEntry>>;
+    groupBy: <O extends AggregateOp = "count">(tableName: string, options: TriggerGroupByOptions<O>) => Promise<ReadonlyArray<TriggerGroupByEntry<O>>>;
     insert: (tableName: string, document: Record<string, unknown>) => Promise<string>;
     patch: (table: string, id: string, patch: Record<string, unknown>) => Promise<void>;
     rank: (tableName: string, indexName: string, options: TriggerRankOptions) => Promise<null | TriggerRankResult>;
@@ -3444,19 +3444,19 @@ type TriggerEvent = TriggerDeleteEvent | TriggerInsertEvent | TriggerUpdateEvent
 ### `TriggerGroupByEntry` (interface)
 
 ```ts
-interface TriggerGroupByEntry {
+interface TriggerGroupByEntry<O extends AggregateOp = AggregateOp> {
     key: Record<string, unknown>;
-    value: null | number | string;
+    value: AggregateValueOf<O>;
 }
 ```
 
 ### `TriggerGroupByOptions` (interface)
 
 ```ts
-interface TriggerGroupByOptions {
+interface TriggerGroupByOptions<O extends AggregateOp = AggregateOp> {
     agg?: {
         field?: string;
-        op: AggregateOp;
+        op: O;
     };
     baseWhere?: Record<string, unknown>;
     by: ReadonlyArray<string>;
@@ -4534,6 +4534,12 @@ const withDeferredSchedules: <S extends SchedulerLike>(scheduler: S, outbox?: Sc
 type AggregateOp = "avg" | "count" | "max" | "min" | "sum";
 ```
 
+### `AggregateValueOf` (type)
+
+```ts
+type AggregateValueOf<O extends AggregateOp = AggregateOp> = O extends "max" | "min" ? null | number | string : null | number;
+```
+
 ### `ColumnWhere` (type)
 
 ```ts
@@ -4607,9 +4613,9 @@ type GlobalSearchReader<TDocument> = Omit<SearchReader<TDocument>, "collectWithS
 ### `GroupByEntry` (interface)
 
 ```ts
-interface GroupByEntry<TDocument> {
+interface GroupByEntry<TDocument, O extends AggregateOp = AggregateOp> {
     key: Partial<TDocument>;
-    value: null | number | string;
+    value: AggregateValueOf<O>;
 }
 ```
 
@@ -4801,28 +4807,28 @@ interface SearchReader<TDocument> {
 ### `TableAggregateOptions` (interface)
 
 ```ts
-interface TableAggregateOptions<TDocument> extends RestrictableQueryOptions<TDocument> {
+interface TableAggregateOptions<TDocument, O extends AggregateOp = AggregateOp> extends RestrictableQueryOptions<TDocument> {
     field?: keyof TDocument & string;
-    op: AggregateOp;
+    op: O;
 }
 ```
 
 ### `TableAggregateOptionsOf` (interface)
 
 ```ts
-interface TableAggregateOptionsOf<DM, REL extends Record<keyof DM, object>, T extends keyof DM> extends RestrictableQueryOptionsOf<DM, REL, T> {
+interface TableAggregateOptionsOf<DM, REL extends Record<keyof DM, object>, T extends keyof DM, O extends AggregateOp = AggregateOp> extends RestrictableQueryOptionsOf<DM, REL, T> {
     field?: keyof DM[T] & string;
-    op: AggregateOp;
+    op: O;
 }
 ```
 
 ### `TableGroupByOptions` (interface)
 
 ```ts
-interface TableGroupByOptions<TDocument> extends RestrictableQueryOptions<TDocument> {
+interface TableGroupByOptions<TDocument, O extends AggregateOp = AggregateOp> extends RestrictableQueryOptions<TDocument> {
     agg?: {
         field?: keyof TDocument & string;
-        op: AggregateOp;
+        op: O;
     };
     by: ReadonlyArray<keyof TDocument & string>;
 }
@@ -4831,10 +4837,10 @@ interface TableGroupByOptions<TDocument> extends RestrictableQueryOptions<TDocum
 ### `TableGroupByOptionsOf` (interface)
 
 ```ts
-interface TableGroupByOptionsOf<DM, REL extends Record<keyof DM, object>, T extends keyof DM> extends RestrictableQueryOptionsOf<DM, REL, T> {
+interface TableGroupByOptionsOf<DM, REL extends Record<keyof DM, object>, T extends keyof DM, O extends AggregateOp = AggregateOp> extends RestrictableQueryOptionsOf<DM, REL, T> {
     agg?: {
         field?: keyof DM[T] & string;
-        op: AggregateOp;
+        op: O;
     };
     by: ReadonlyArray<keyof DM[T] & string>;
 }
@@ -4861,7 +4867,7 @@ interface TableRankPageOptions<TDocument> extends RestrictableQueryOptions<TDocu
 
 ```ts
 interface TableReaderFacade<DM, REL extends Record<keyof DM, object>, RANK extends Record<keyof DM, string>, SEARCH extends Record<keyof DM, string>, T extends keyof DM, GEO extends Record<keyof DM, string> = Record<keyof DM, never>, GLOBAL extends keyof DM = never> {
-    aggregate: (options: TableAggregateOptionsOf<DM, REL, T>) => Promise<null | number | string>;
+    aggregate: <O extends AggregateOp>(options: TableAggregateOptionsOf<DM, REL, T, O>) => Promise<AggregateValueOf<O>>;
     count: (where?: RestrictableQueryOptionsOf<DM, REL, T> | WhereOf<DM, REL, T>) => Promise<number>;
     exists: (where?: WhereOf<DM, REL, T>) => Promise<boolean>;
     explain: (args?: QueryArgsOf<DM, REL, T>) => Promise<QueryPlan>;
@@ -4882,7 +4888,7 @@ interface TableReaderFacade<DM, REL extends Record<keyof DM, object>, RANK exten
         with?: W;
     }) => Promise<LoadWith<DM, REL, T, W, S> | null>;
     get: (id: Id<string & T>) => Promise<DM[T] | null>;
-    groupBy: (options: TableGroupByOptionsOf<DM, REL, T>) => Promise<ReadonlyArray<GroupByEntry<DM[T]>>>;
+    groupBy: <O extends AggregateOp = "count">(options: TableGroupByOptionsOf<DM, REL, T, O>) => Promise<ReadonlyArray<GroupByEntry<DM[T], O>>>;
     rank: (indexName: RANK[T], options: TableRankOptions<DM[T]>) => Promise<null | RankResult>;
     rankPage: (indexName: RANK[T], options?: TableRankPageOptions<DM[T]>) => Promise<RankPage<DM[T]>>;
     withGeoIndex: (indexName: GEO[T], build: (q: GeoFilterBuilder) => GeoFilterBuilder) => GeoReader<DM[T]>;
@@ -7003,6 +7009,12 @@ interface AggregateArgs$1 {
     restrictsCounts?: boolean;
     where?: WhereInput;
 }
+```
+
+### `AggregateValueOf` (type)
+
+```ts
+type AggregateValueOf<O extends AggregateOp = AggregateOp> = O extends "max" | "min" ? null | number | string : null | number;
 ```
 
 ### `AnyValue` (type)

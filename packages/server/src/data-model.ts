@@ -356,6 +356,9 @@ export type LoadWith<DM, REL extends Record<keyof DM, object>, T extends keyof D
 /** Reducer applied by an aggregate (`avg`/`count`/`max`/`min`/`sum`). */
 export type AggregateOp = "avg" | "count" | "max" | "min" | "sum";
 
+/** What an `op` reduces to: `min`/`max` over a text column keep the string; every other reducer is a number. */
+export type AggregateValueOf<O extends AggregateOp = AggregateOp> = O extends "max" | "min" ? null | number | string : null | number;
+
 /**
  * Query-options shape shared by every aggregate reader. The RLS-aware ctx
  * populates `baseWhere` so it composes here without a hard import.
@@ -382,33 +385,43 @@ export interface RestrictableQueryOptionsOf<DM, REL extends Record<keyof DM, obj
 }
 
 /** Args for `ctx.db.<table>.aggregate({ op, field?, where? })`. */
-export interface TableAggregateOptions<TDocument> extends RestrictableQueryOptions<TDocument> {
+export interface TableAggregateOptions<TDocument, O extends AggregateOp = AggregateOp> extends RestrictableQueryOptions<TDocument> {
     field?: keyof TDocument & string;
-    op: AggregateOp;
+    op: O;
 }
 
 /** Relation-aware twin of {@link TableAggregateOptions} (see {@link RestrictableQueryOptionsOf}). */
-export interface TableAggregateOptionsOf<DM, REL extends Record<keyof DM, object>, T extends keyof DM> extends RestrictableQueryOptionsOf<DM, REL, T> {
+export interface TableAggregateOptionsOf<
+    DM,
+    REL extends Record<keyof DM, object>,
+    T extends keyof DM,
+    O extends AggregateOp = AggregateOp,
+> extends RestrictableQueryOptionsOf<DM, REL, T> {
     field?: keyof DM[T] & string;
-    op: AggregateOp;
+    op: O;
 }
 
 /** Args for `ctx.db.<table>.groupBy({ by, agg?, where? })`. */
-export interface TableGroupByOptions<TDocument> extends RestrictableQueryOptions<TDocument> {
-    agg?: { field?: keyof TDocument & string; op: AggregateOp };
+export interface TableGroupByOptions<TDocument, O extends AggregateOp = AggregateOp> extends RestrictableQueryOptions<TDocument> {
+    agg?: { field?: keyof TDocument & string; op: O };
     by: ReadonlyArray<keyof TDocument & string>;
 }
 
 /** Relation-aware twin of {@link TableGroupByOptions} (see {@link RestrictableQueryOptionsOf}). */
-export interface TableGroupByOptionsOf<DM, REL extends Record<keyof DM, object>, T extends keyof DM> extends RestrictableQueryOptionsOf<DM, REL, T> {
-    agg?: { field?: keyof DM[T] & string; op: AggregateOp };
+export interface TableGroupByOptionsOf<
+    DM,
+    REL extends Record<keyof DM, object>,
+    T extends keyof DM,
+    O extends AggregateOp = AggregateOp,
+> extends RestrictableQueryOptionsOf<DM, REL, T> {
+    agg?: { field?: keyof DM[T] & string; op: O };
     by: ReadonlyArray<keyof DM[T] & string>;
 }
 
 /** One entry returned by `groupBy` — the group's by-tuple plus the reducer value. */
-export interface GroupByEntry<TDocument> {
+export interface GroupByEntry<TDocument, O extends AggregateOp = AggregateOp> {
     key: Partial<TDocument>;
-    value: null | number | string;
+    value: AggregateValueOf<O>;
 }
 
 /** Args for `ctx.db.<table>.rank(name, args)`. `row` is either an id or a row doc. */
@@ -531,7 +544,7 @@ export interface TableReaderFacade<
      * lives on its own method). Routes through a declared `aggregateIndex` when
      * the planner can prove the request is answerable; otherwise scans.
      */
-    aggregate: (options: TableAggregateOptionsOf<DM, REL, T>) => Promise<null | number | string>;
+    aggregate: <O extends AggregateOp>(options: TableAggregateOptionsOf<DM, REL, T, O>) => Promise<AggregateValueOf<O>>;
 
     /**
      * Count rows. The planner routes `where` keys that match a declared
@@ -592,7 +605,7 @@ export interface TableReaderFacade<
      * `count`). Answered from the counter table when an aggregate index's
      * `by` matches `options.by` exactly; otherwise scans.
      */
-    groupBy: (options: TableGroupByOptionsOf<DM, REL, T>) => Promise<ReadonlyArray<GroupByEntry<DM[T]>>>;
+    groupBy: <O extends AggregateOp = "count">(options: TableGroupByOptionsOf<DM, REL, T, O>) => Promise<ReadonlyArray<GroupByEntry<DM[T], O>>>;
 
     /**
      * Return the 1-based position of `options.row` within its partition
