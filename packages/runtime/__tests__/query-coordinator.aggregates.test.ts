@@ -99,6 +99,69 @@ describe("cross-shard merge — count + aggregate(sum/max/min)", () => {
     });
 });
 
+describe("cross-shard merge — min / max over a text column", () => {
+    it("keeps the string extremum each shard reports", async () => {
+        expect.assertions(2);
+
+        const registry = createStaticShardRegistry({ messages: ["a", "b", "c"] });
+        const spy = createShards({ a: "beta", b: "alpha", c: null });
+        const coordinator = createQueryCoordinator({ registry });
+
+        const maxResult = await coordinator.fanOut(spy.namespace, buildRequest({ fanOut: { merge: { kind: "max" }, table: "messages" } }));
+        const minResult = await coordinator.fanOut(spy.namespace, buildRequest({ fanOut: { merge: { kind: "min" }, table: "messages" } }));
+
+        expect(maxResult.data).toBe("beta");
+        expect(minResult.data).toBe("alpha");
+    });
+
+    it("orders strings by code point, as SQLite's binary collation does", async () => {
+        expect.assertions(2);
+
+        // U+1F600 sorts after U+FF21 by code point (and UTF-8 bytes), but before it by UTF-16 code unit.
+        const registry = createStaticShardRegistry({ messages: ["a", "b"] });
+        const spy = createShards({ a: "\u{1F600}", b: "\uFF21" });
+        const coordinator = createQueryCoordinator({ registry });
+
+        const maxResult = await coordinator.fanOut(spy.namespace, buildRequest({ fanOut: { merge: { kind: "max" }, table: "messages" } }));
+        const minResult = await coordinator.fanOut(spy.namespace, buildRequest({ fanOut: { merge: { kind: "min" }, table: "messages" } }));
+
+        expect(maxResult.data).toBe("\u{1F600}");
+        expect(minResult.data).toBe("\uFF21");
+    });
+
+    it("puts numbers before strings when shards disagree on the type", async () => {
+        expect.assertions(2);
+
+        const registry = createStaticShardRegistry({ messages: ["a", "b"] });
+        const spy = createShards({ a: 7, b: "seven" });
+        const coordinator = createQueryCoordinator({ registry });
+
+        const maxResult = await coordinator.fanOut(spy.namespace, buildRequest({ fanOut: { merge: { kind: "max" }, table: "messages" } }));
+        const minResult = await coordinator.fanOut(spy.namespace, buildRequest({ fanOut: { merge: { kind: "min" }, table: "messages" } }));
+
+        expect(maxResult.data).toBe("seven");
+        expect(minResult.data).toBe(7);
+    });
+
+    it("groupBy(max) keeps a string group value", async () => {
+        expect.assertions(1);
+
+        const registry = createStaticShardRegistry({ messages: ["a", "b"] });
+        const spy = createShards({
+            a: [{ key: { channelId: "c1" }, value: "alpha" }],
+            b: [{ key: { channelId: "c1" }, value: "gamma" }],
+        });
+        const coordinator = createQueryCoordinator({ registry });
+
+        const result = await coordinator.fanOut<ReadonlyArray<{ key: Record<string, unknown>; value: null | number | string }>>(
+            spy.namespace,
+            buildRequest({ fanOut: { merge: { kind: "groupBy", op: "max" }, table: "messages" } }),
+        );
+
+        expect(result.data).toEqual([{ key: { channelId: "c1" }, value: "gamma" }]);
+    });
+});
+
 describe("cross-shard merge — groupBy", () => {
     it("groupBy(sum) reduces per-shard entries into one per distinct key", async () => {
         expect.assertions(1);
