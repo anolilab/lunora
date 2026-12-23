@@ -28,6 +28,14 @@ import { describe, expect, it } from "vitest";
  */
 let currentState: DurableObjectState | undefined;
 
+/** The client end of a socket, and the frames that reached it. */
+interface Peer {
+    /** Settles the pending `readFrames` once its {@link DRAIN_MARKER} arrives. */
+    onDrained?: () => void;
+    received: string[];
+    ws: WebSocket;
+}
+
 /**
  * Client ends of the sockets minted for the running test, keyed by the id the
  * host issued for the server end.
@@ -37,10 +45,13 @@ let currentState: DurableObjectState | undefined;
  * answers — on a real transport the only observer of a `send` is the peer.
  */
 // eslint-disable-next-line vitest/require-hook -- module-scope test state, reset per test by the `it` wrapper rather than by a hook (the suite owns the hooks)
-let peers = new Map<SocketHandle, { received: string[]; ws: WebSocket }>();
+let peers = new Map<SocketHandle, Peer>();
 
 /** The most recently minted peer, awaiting the id its server end is about to get. */
-let pendingPeer: { received: string[]; ws: WebSocket } | undefined;
+let pendingPeer: Peer | undefined;
+
+/** A frame no engine sends, so its arrival means everything sent before it has arrived too. */
+const DRAIN_MARKER = "__drain__";
 
 const createEngineHost: EngineHostFactory = () => {
     const state = currentState;
@@ -67,14 +78,24 @@ const createEngineHost: EngineHostFactory = () => {
         },
         host: platform.shard,
         readFrames: async (socket) => {
-            // A `send` reaches the peer through an event, so yield until the
-            // runtime has actually delivered what is already queued. Reading
-            // synchronously would report an empty buffer for a frame that did
-            // leave the socket — a false failure that looks exactly like a
-            // delivery bug.
-            await scheduler.wait(0);
+            const peer = peers.get(socket);
 
-            return peers.get(socket)?.received ?? [];
+            if (peer === undefined) {
+                return [];
+            }
+
+            // A `send` reaches the peer through an event, some turns later. A
+            // socket delivers in order, so a marker sent now arrives after every
+            // frame already queued. Yielding a fixed number of turns instead
+            // reports an empty buffer for a frame that did leave the socket.
+            const drained = new Promise<void>((resolve) => {
+                peer.onDrained = resolve;
+            });
+
+            socket.send(DRAIN_MARKER);
+            await drained;
+
+            return peer.received;
         },
         // `accept` is wrapped rather than passed through so the peer minted by
         // `createSocket` can be keyed on the handle the host issues — the suite
@@ -95,7 +116,9 @@ const createEngineHost: EngineHostFactory = () => {
                     const peer = pendingPeer;
 
                     peer.ws.addEventListener("message", (event) => {
-                        if (typeof event.data === "string") {
+                        if (event.data === DRAIN_MARKER) {
+                            peer.onDrained?.();
+                        } else if (typeof event.data === "string") {
                             peer.received.push(event.data);
                         }
                     });
