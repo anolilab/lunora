@@ -135,7 +135,11 @@ const readLines = async function* (body: ReadableStream<Uint8Array>, signal: Abo
     };
     let partial = "";
 
-    signal.addEventListener("abort", cancel, { once: true });
+    if (signal.aborted) {
+        cancel();
+    } else {
+        signal.addEventListener("abort", cancel, { once: true });
+    }
 
     try {
         for (;;) {

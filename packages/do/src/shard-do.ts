@@ -15989,9 +15989,9 @@ abstract class ShardDO {
             return;
         }
 
-        // The position is one in a durable run, and this function is not durable (any more): a run of its own cannot continue what the
+        // The position, or the run named without one, belongs to a durable run, and this function is not durable (any more): a run of its own cannot continue what the
         // client holds. Refused before the handler runs, so a relay may ask again for a resume without running anything twice.
-        if (sinceSeq > 0) {
+        if (sinceSeq > 0 || generation !== undefined) {
             streamFrames(ws, id).fail({ code: "STREAM_INTERRUPTED", message: "this stream is not durable, so it cannot be resumed; start a new run" });
 
             return;
@@ -16068,7 +16068,8 @@ abstract class ShardDO {
         // caller's durable run on that id. It waits on the same attach, and first, so the attachment read here has it.
         await relay.announce();
 
-        if (this.isStreamStopped(ws, controller)) {
+        // The attach can outlast the credential, which the owner does not judge.
+        if (this.isStreamStopped(ws, controller) || this.dropIfLapsed(ws)) {
             return;
         }
 

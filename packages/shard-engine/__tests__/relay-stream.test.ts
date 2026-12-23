@@ -102,6 +102,31 @@ describe("pumpRelayStream", () => {
         expect(opened).toHaveLength(1);
     });
 
+    it("cancels a quiet body when the client cancelled as the owner answered", async () => {
+        expect.assertions(1);
+
+        const cancelled = Promise.withResolvers<string>();
+        const controller = new AbortController();
+
+        await pumpRelayStream({
+            controller,
+            dropIfLapsed: () => false,
+            open: async () => {
+                controller.abort();
+
+                return new ReadableStream<Uint8Array>({
+                    cancel: () => {
+                        cancelled.resolve("cancelled");
+                    },
+                });
+            },
+            request,
+            ws: { send: () => undefined },
+        });
+
+        await expect(cancelled.promise).resolves.toBe("cancelled");
+    });
+
     it("names the run it was given when it opens it again before the first chunk", async () => {
         expect.assertions(2);
 

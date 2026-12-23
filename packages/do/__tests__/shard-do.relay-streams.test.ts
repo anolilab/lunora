@@ -229,6 +229,43 @@ describe("streams on a relay-held socket", () => {
         }
     });
 
+    it("does not ask the owner for a stream when the credential lapsed while the relay attached", async () => {
+        expect.assertions(2);
+
+        vi.useFakeTimers({ now: 1_000_000, toFake: ["Date"] });
+
+        try {
+            const rig = setup({
+                "items:ticks": async function* () {
+                    yield 0;
+                },
+            });
+            const { owner } = rig.peers;
+            const serve = owner.fetch.bind(owner);
+
+            vi.spyOn(owner, "fetch").mockImplementation((request) => {
+                vi.setSystemTime(1_000_025);
+
+                return serve(request);
+            });
+
+            const { send, socket } = rig.open({ ...alice, expiresAt: 1_000_025 });
+            const closed = new Promise<number | undefined>((resolve) => {
+                vi.spyOn(socket, "close").mockImplementation(resolve);
+            });
+
+            await send(start("s1", "items:ticks"));
+
+            await expect(closed).resolves.toBe(4001);
+
+            await turn();
+
+            expect(rig.posts).not.toContain("relay_stream_open");
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it("keeps streaming past the first deadline when the socket's credential was renewed meanwhile", async () => {
         expect.assertions(2);
 
@@ -500,12 +537,13 @@ describe("streams on a relay-held socket", () => {
         });
         const { send, socket } = rig.open(alice, holder);
 
-        // The function was durable when the client got its position.
+        // The function was durable when the client got its position, or the relay the run it names before the first chunk.
         await send(start("s1", "items:tail", { generation: 9, sinceChunk: 2 }));
+        await send(start("s2", "items:tail", { generation: 9 }));
 
-        const [end] = await socket.until("s1", isEnd);
+        const ends = await Promise.all([socket.until("s1", isEnd), socket.until("s2", isEnd)]);
 
-        expect(end?.error?.code).toBe("STREAM_INTERRUPTED");
+        expect(ends.map(([end]) => end?.error?.code)).toStrictEqual(["STREAM_INTERRUPTED", "STREAM_INTERRUPTED"]);
         expect(rig.peers.owner.runs).toHaveLength(0);
     });
 
