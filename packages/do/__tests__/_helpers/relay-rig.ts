@@ -16,6 +16,9 @@ interface Frame {
     error?: { code: string; message: string; retryAfterMs?: number };
     id?: string;
     lastMutationId?: number;
+    reset?: boolean;
+    rowsPatch?: { key: string; op: string }[];
+    shapeId?: string;
     topic?: string;
     type: string;
 }

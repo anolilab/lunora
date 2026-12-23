@@ -10,6 +10,7 @@
     "main": "test-worker.ts",
     "compatibility_date": "2026-04-07",
     "compatibility_flags": ["nodejs_compat"],
+    "d1_databases": [{ "binding": "GLOBAL_DB", "database_id": "lunora-do-test", "database_name": "lunora-do-test" }],
     "durable_objects": {
         "bindings": [
             { "name": "AUTHORIZED", "class_name": "DeliveryAuthorizationTestDO" },

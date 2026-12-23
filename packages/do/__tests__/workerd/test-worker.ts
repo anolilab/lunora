@@ -34,6 +34,8 @@ interface Env {
     AUTHORIZED: DurableObjectNamespace<DeliveryAuthorizationTestDO>;
     COUNTER: DurableObjectNamespace<TestCounterDO>;
     ECHO: DurableObjectNamespace<TestEchoDO>;
+    /** The store behind the sync shard's `.global()` shape. */
+    GLOBAL_DB: D1Database;
     LAZY_SHARD: DurableObjectNamespace<TestLazyShardDO>;
     LIVE_SHARD: DurableObjectNamespace<TestLiveShardDO>;
     LUNORA_ALLOWED_ORIGINS?: string;
@@ -540,8 +542,13 @@ class ConcreteSyncShard extends ShardDO {
         name: string,
         args: Record<string, unknown>,
         identity?: { userId?: string },
-    ): { effectiveWhere?: Record<string, unknown>; table: string } | undefined {
+    ): { effectiveWhere?: Record<string, unknown>; global?: boolean; table: string } | undefined {
         this.ensureMigrated();
+
+        // A `.global()` table: its rows are in D1, not in this DO.
+        if (name === "myProfiles") {
+            return { effectiveWhere: { userId: identity?.userId ?? "anon" }, global: true, table: "profiles" };
+        }
 
         // Identity-INDEPENDENT (relay-uniform): the where depends only on args, so
         // every caller resolves the same query — eligible for relay multicast.
@@ -556,6 +563,18 @@ class ConcreteSyncShard extends ShardDO {
         }
 
         return undefined;
+    }
+
+    protected override async readGlobalShapeRows(resolved: {
+        effectiveWhere?: Record<string, unknown>;
+    }): Promise<{ doc: Record<string, unknown>; id: string }[]> {
+        const { results } = await (this.env as Env).GLOBAL_DB.prepare("SELECT id, user_id FROM profiles WHERE user_id = ? ORDER BY id")
+            .bind(resolved.effectiveWhere?.["userId"])
+            .all<{ id: string; user_id: string }>();
+
+        return results.map((row) => {
+            return { doc: { _id: row.id, userId: row.user_id }, id: row.id };
+        });
     }
 
     protected override async executeSubscription(
@@ -696,6 +715,10 @@ class TestSyncDO extends DurableObject<Env> {
 
     public override webSocketClose(ws: WebSocket, code: number, reason: string, wasClean: boolean): Promise<void> {
         return this.shard.webSocketClose(ws, code, reason, wasClean);
+    }
+
+    public override alarm(): Promise<void> {
+        return this.shard.alarm();
     }
 
     /** Route-handler dispatches seen by this instance (see `sockets:wake`). */

@@ -3079,7 +3079,7 @@ abstract class ShardDO {
         sealTimeline: () => {
             this.sealForkedTimeline();
         },
-        shardKey: () => this.currentShardKey(),
+        shardKey: () => this.instanceName(),
         sql: () => this.sql as SqlExec,
         waitUntil: (promise) => this.shardHost.waitUntil?.(promise),
     });
@@ -3560,7 +3560,7 @@ abstract class ShardDO {
         env: () => this.env,
         jurisdiction: () => this.state.id?.jurisdiction,
         registry: () => this.shardRegistry(),
-        shardKey: () => this.currentShardKey(),
+        shardKey: () => this.instanceName(),
         sql: () => this.sql as SqlExec,
     });
 
@@ -3682,7 +3682,7 @@ abstract class ShardDO {
         },
         now: () => Date.now(),
         notify: () => this.alertNotify(),
-        shardKey: () => this.currentShardKey(),
+        shardKey: () => this.instanceName(),
         sql: () => this.sql as SqlExec,
         startTimer: (ms, onTimeout) => {
             const timer = setTimeout(onTimeout, ms);
@@ -4569,6 +4569,12 @@ abstract class ShardDO {
      * that woke the shard (see {@link ShardDO.ensureShardInit}).
      */
     protected async dispatchShardInit(): Promise<void> {
+        // A relay holds none of the shard's rows to rebuild, and it answers with the owner's key: each wake of each relay would
+        // repeat, as the shard, whatever else a hook does.
+        if (this.relay instanceof RelayMember) {
+            return;
+        }
+
         const event = { shardKey: this.currentShardKey() };
 
         for (const functionPath of this.lifecycleHookPaths("init")) {
@@ -7328,9 +7334,14 @@ abstract class ShardDO {
         return undefined;
     }
 
-    /** The `ctx.db` options that record and run `target`'s vector sync; see {@link VectorSyncRunner.writerHooks}. */
+    /**
+     * The `ctx.db` options that record and run `target`'s vector sync; see {@link VectorSyncRunner.writerHooks}.
+     *
+     * None on a relay. A row there (a stream handler's `ctx.runMutation` can write one) is the relay's own, and the sync would index
+     * it in the owner's namespace, where a search returns ids the owner has no rows for.
+     */
     protected vectorSyncWriter(target: VectorSyncTarget | undefined): Pick<CtxDbOptions, "onRowStored" | "onWrite"> {
-        return this.vectorSyncRunner.writerHooks(target);
+        return this.relay instanceof RelayMember ? {} : this.vectorSyncRunner.writerHooks(target);
     }
 
     /**
@@ -7359,9 +7370,15 @@ abstract class ShardDO {
         return this.scheduleOutboxRunner.pollScheduleOutbox(trace);
     }
 
-    /** This DO's shard key (its DO name), or `__root__` for the single-DO default. The `tenantBy` mapper binds it into the source query. */
+    /**
+     * This DO's shard key (its DO name), or `__root__` for the single-DO default. The `tenantBy` mapper binds it into the source query.
+     * On a relay it is the owner's key, not the relay's name: app code reads it as `ctx.shardKey`, and a shape's `where` may select its
+     * rows by it. A read replica still answers its own name.
+     */
     protected currentShardKey(): string {
-        return this.runner.shardKey ?? ROOT_SHARD_NAME;
+        const name = this.instanceName();
+
+        return parseRelayName(name)?.ownerKey ?? name;
     }
 
     /**
@@ -9856,7 +9873,8 @@ abstract class ShardDO {
         // it to materialize each sourced table and report the earliest NEXT-DUE
         // timestamp across every non-manual source.
         //
-        // Never on a relay, whose alarm is armed for its sockets' global reads: like a replica's, its name is not a tenant.
+        // Never on a relay, whose alarm is armed for its sockets' global reads: the owner ingests the tenant's rows, and a relay would
+        // store a second copy of them.
         const nextSourceDueAt = this.relay instanceof RelayMember ? undefined : await pollTier("source:poll", async () => this.pollExternalSources(trace));
 
         // Declarative TTL expiry (`.ttl(...)`) shares this alarm too. The base hook
@@ -11519,12 +11537,12 @@ abstract class ShardDO {
     /**
      * Assemble the per-socket {@link LifecycleDispatchInfo} from its attachment:
      * the verified identity to replay and the {@link LifecycleEvent} the hooks
-     * receive as their argument. `shardKey` is this DO's shard name.
+     * receive as their argument.
      */
     private lifecycleInfo(attachment: SocketAttachment): LifecycleDispatchInfo {
         const event: LifecycleEvent = {
             connectionId: attachment.connectionId ?? "",
-            shardKey: this.runner.shardKey ?? ROOT_SHARD_NAME,
+            shardKey: this.currentShardKey(),
             // eslint-disable-next-line unicorn/no-null -- LifecycleEvent.userId is `string | null`; null is the contractual anonymous sentinel mirrored on ctx.auth
             userId: attachment.userId ?? null,
             ...(attachment.context === undefined ? {} : { context: structuredClone(attachment.context) }),
@@ -11641,7 +11659,7 @@ abstract class ShardDO {
             indexHits,
             queryStats,
             requests,
-            shard: this.runner.shardKey ?? ROOT_SHARD_NAME,
+            shard: this.instanceName(),
             sinceMs: this.metrics.sinceMs,
             subscriptionRefreshErrors: this.metrics.subscriptionRefreshErrors,
             uptimeMs: Date.now() - this.metrics.sinceMs,
@@ -11676,6 +11694,14 @@ abstract class ShardDO {
         } catch {
             /* stub sql / missing table — nothing durable to clean up */
         }
+    }
+
+    /**
+     * This DO's own name, which on a relay is not its shard's key. For what acts on this DO's storage: under the owner's key, a relay
+     * would archive its changelog over the owner's, and release the owner's registry entries because its own tables are empty.
+     */
+    private instanceName(): string {
+        return this.runner.shardKey ?? ROOT_SHARD_NAME;
     }
 
     private maybeWarnRootSize(): void {
@@ -17316,19 +17342,6 @@ abstract class ShardDO {
         const attachment = this.readAttachment(ws);
         const identity = socketIdentity(attachment);
 
-        // Relay tier (plan 075 Phase 3): a relay holds no op-log, so it forwards the
-        // seed to the owner — the only DO that can resolve the shape against real
-        // data, under this socket's verified identity (RLS-correct) — and delivers
-        // the owner-computed frames. A non-relay DO returns `undefined` here, falling
-        // through to the owner-served path (unchanged).
-        const relayed = await this.relay?.seedRelayShape(ws, subId, shape, identity);
-
-        // The relay's own refusals (owner unreachable, socket lapsed) are bare `{ code, message }`;
-        // an owner-resolved body already carries its link, which `withDocumentationUrl` keeps.
-        if (relayed !== undefined) {
-            return relayed === "ok" ? relayed : withDocumentationUrl(relayed);
-        }
-
         let resolved: ResolvedShape | undefined;
 
         try {
@@ -17347,6 +17360,19 @@ abstract class ShardDO {
 
         if (!resolved) {
             return withDocumentationUrl({ code: "SHAPE_NOT_FOUND", message: `shape "${shape.name}" not found or not permitted` });
+        }
+
+        // Relay tier (plan 075 Phase 3): a relay holds no op-log, so the owner computes
+        // a shard-local shape's seed, under this socket's verified identity, and the
+        // relay delivers its frames. A `.global()` shape reads the global store, which a
+        // relay reaches as well as its owner does, so it is seeded and polled right here.
+        // An owner answers `undefined` and falls through.
+        const relayed = resolved.global ? undefined : await this.relay?.seedRelayShape(ws, subId, shape, identity);
+
+        // The relay's own refusals (owner unreachable, socket lapsed) are bare `{ code, message }`;
+        // an owner-resolved body already carries its link, which `withDocumentationUrl` keeps.
+        if (relayed !== undefined) {
+            return relayed === "ok" ? relayed : withDocumentationUrl(relayed);
         }
 
         // A shard-local shape is replicated FROM the changelog: `pokeShapeSubscribers`
@@ -17552,7 +17578,7 @@ abstract class ShardDO {
             this.rejectRetainedShapesAndRooms();
             return;
         }
-        // A relay's shapes are poked by its owner, which has the op-log to diff them from.
+        // A relay's shard-local shapes are poked by its owner, which has the op-log to diff them from.
         if (this.relay instanceof RelayMember) {
             return;
         }
@@ -19506,11 +19532,14 @@ abstract class ShardDO {
      * `lastMutationId`, or `undefined` when the socket announced no `clientId`
      * (a client that doesn't use custom mutators — nothing to drop an overlay
      * for). Read off the attachment so it survives hibernation.
+     *
+     * Also `undefined` on a relay: mutations commit on the owner, so the relay's own
+     * table would answer `0`, claiming that none of the client's writes landed.
      */
     private socketClientWatermark(attachment: SocketAttachment): number | undefined {
         const { clientId } = attachment;
 
-        if (clientId === undefined) {
+        if (clientId === undefined || this.relay instanceof RelayMember) {
             return undefined;
         }
 
