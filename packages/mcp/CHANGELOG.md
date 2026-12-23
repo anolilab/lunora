@@ -1,3 +1,7 @@
+## @lunora/mcp [1.0.0-alpha.312](https://github.com/anolilab/lunora/compare/@lunora/mcp@1.0.0-alpha.311...@lunora/mcp@1.0.0-alpha.312) (2026-12-23)
+
+- Merge commit from fork
+
 ## @lunora/mcp [1.0.0-alpha.311](https://github.com/anolilab/lunora/compare/@lunora/mcp@1.0.0-alpha.310...@lunora/mcp@1.0.0-alpha.311) (2026-12-23)
 
 - fix(do)!: retry vector syncs that fail after their write committed (#2163)

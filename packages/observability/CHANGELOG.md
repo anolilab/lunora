@@ -1,3 +1,7 @@
+## @lunora/observability [1.0.0-alpha.220](https://github.com/anolilab/lunora/compare/@lunora/observability@1.0.0-alpha.219...@lunora/observability@1.0.0-alpha.220) (2026-12-23)
+
+- Merge commit from fork
+
 ## @lunora/observability [1.0.0-alpha.219](https://github.com/anolilab/lunora/compare/@lunora/observability@1.0.0-alpha.218...@lunora/observability@1.0.0-alpha.219) (2026-12-22)
 
 - fix(do): file logs, spans and query metrics under the call that made them (#2112)

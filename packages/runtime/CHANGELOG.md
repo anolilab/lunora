@@ -1,3 +1,8 @@
+## @lunora/runtime [1.0.0-alpha.337](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.336...@lunora/runtime@1.0.0-alpha.337) (2026-12-23)
+
+- Merge commit from fork
+- Merge commit from fork
+
 ## @lunora/runtime [1.0.0-alpha.336](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.335...@lunora/runtime@1.0.0-alpha.336) (2026-12-23)
 
 - Merge commit from fork

@@ -1,3 +1,7 @@
+## @lunora/mail [1.0.0-alpha.148](https://github.com/anolilab/lunora/compare/@lunora/mail@1.0.0-alpha.147...@lunora/mail@1.0.0-alpha.148) (2026-12-23)
+
+- Merge commit from fork
+
 ## @lunora/mail [1.0.0-alpha.147](https://github.com/anolilab/lunora/compare/@lunora/mail@1.0.0-alpha.146...@lunora/mail@1.0.0-alpha.147) (2026-12-22)
 
 - build(deps)!: update dependencies and fix all audit findings (#2113)

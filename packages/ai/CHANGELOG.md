@@ -1,3 +1,7 @@
+## @lunora/ai [0.1.0-alpha.3](https://github.com/anolilab/lunora/compare/@lunora/ai@0.1.0-alpha.2...@lunora/ai@0.1.0-alpha.3) (2026-12-23)
+
+- Merge commit from fork
+
 ## @lunora/ai [0.1.0-alpha.2](https://github.com/anolilab/lunora/compare/@lunora/ai@0.1.0-alpha.1...@lunora/ai@0.1.0-alpha.2) (2026-12-23)
 
 - Merge commit from fork

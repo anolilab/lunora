@@ -1,3 +1,8 @@
+## @lunora/storage [1.0.0-alpha.180](https://github.com/anolilab/lunora/compare/@lunora/storage@1.0.0-alpha.179...@lunora/storage@1.0.0-alpha.180) (2026-12-23)
+
+- Merge commit from fork
+- Merge commit from fork
+
 ## @lunora/storage [1.0.0-alpha.179](https://github.com/anolilab/lunora/compare/@lunora/storage@1.0.0-alpha.178...@lunora/storage@1.0.0-alpha.179) (2026-12-22)
 
 - release every package

@@ -1,3 +1,7 @@
+## @lunora/testing [1.0.0-alpha.356](https://github.com/anolilab/lunora/compare/@lunora/testing@1.0.0-alpha.355...@lunora/testing@1.0.0-alpha.356) (2026-12-23)
+
+- Merge commit from fork
+
 ## @lunora/testing [1.0.0-alpha.355](https://github.com/anolilab/lunora/compare/@lunora/testing@1.0.0-alpha.354...@lunora/testing@1.0.0-alpha.355) (2026-12-23)
 
 - feat(server): let upsert restore a soft-deleted row (#2187)

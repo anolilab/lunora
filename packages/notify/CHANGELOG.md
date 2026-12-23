@@ -1,3 +1,8 @@
+## @lunora/notify [1.0.0-alpha.128](https://github.com/anolilab/lunora/compare/@lunora/notify@1.0.0-alpha.127...@lunora/notify@1.0.0-alpha.128) (2026-12-23)
+
+- Merge commit from fork
+- Merge commit from fork
+
 ## @lunora/notify [1.0.0-alpha.127](https://github.com/anolilab/lunora/compare/@lunora/notify@1.0.0-alpha.126...@lunora/notify@1.0.0-alpha.127) (2026-12-23)
 
 - fix(notify): refuse a non-canonical web-push endpoint at register (#2194)

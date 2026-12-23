@@ -1,3 +1,7 @@
+## @lunora/jwt-auth [0.1.0-alpha.2](https://github.com/anolilab/lunora/compare/@lunora/jwt-auth@0.1.0-alpha.1...@lunora/jwt-auth@0.1.0-alpha.2) (2026-12-23)
+
+- Merge commit from fork
+
 ## @lunora/jwt-auth [0.1.0-alpha.1](https://github.com/anolilab/lunora/compare/@lunora/jwt-auth@0.1.0-alpha.0...@lunora/jwt-auth@0.1.0-alpha.1) (2026-12-23)
 
 - feat(release)!: version the experimental tier 0.x and make channel cuts work (#2155)

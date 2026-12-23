@@ -1,3 +1,8 @@
+## @lunora/hyperdrive [1.0.0-alpha.244](https://github.com/anolilab/lunora/compare/@lunora/hyperdrive@1.0.0-alpha.243...@lunora/hyperdrive@1.0.0-alpha.244) (2026-12-23)
+
+- Merge commit from fork
+- Merge commit from fork
+
 ## @lunora/hyperdrive [1.0.0-alpha.243](https://github.com/anolilab/lunora/compare/@lunora/hyperdrive@1.0.0-alpha.242...@lunora/hyperdrive@1.0.0-alpha.243) (2026-12-23)
 
 - Merge commit from fork

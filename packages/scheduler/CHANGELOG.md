@@ -1,3 +1,7 @@
+## @lunora/scheduler [1.0.0-alpha.184](https://github.com/anolilab/lunora/compare/@lunora/scheduler@1.0.0-alpha.183...@lunora/scheduler@1.0.0-alpha.184) (2026-12-23)
+
+- Merge commit from fork
+
 ## @lunora/scheduler [1.0.0-alpha.183](https://github.com/anolilab/lunora/compare/@lunora/scheduler@1.0.0-alpha.182...@lunora/scheduler@1.0.0-alpha.183) (2026-12-23)
 
 - feat(scheduler): run jobs on the tenant's shard and stop failing committed mutations (#2160)
