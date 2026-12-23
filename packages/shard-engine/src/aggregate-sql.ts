@@ -110,7 +110,8 @@ export const AGGREGATE_SQL_FUNCTION: Record<string, string> = { avg: "AVG", coun
 
 /** Resolve a reducer `op` to its SQL function, throwing on an off-allowlist op. */
 export const aggregateSqlFunction = (op: string): string => {
-    const sqlFunction = AGGREGATE_SQL_FUNCTION[op];
+    // An own-key check: a bracket lookup also finds `constructor`, `toString` and the other `Object.prototype` members.
+    const sqlFunction = Object.hasOwn(AGGREGATE_SQL_FUNCTION, op) ? AGGREGATE_SQL_FUNCTION[op] : undefined;
 
     if (sqlFunction === undefined) {
         throw new LunoraError("INTERNAL", `unknown aggregate op "${op}": expected one of ${Object.keys(AGGREGATE_SQL_FUNCTION).join(", ")}`);

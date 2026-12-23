@@ -29,6 +29,12 @@ describe("aggregateSqlFunction", () => {
         expect(() => aggregateSqlFunction("drop table users")).toThrow(/avg, count, max, min, sum/);
     });
 
+    it.each(["constructor", "toString", "__proto__", "hasOwnProperty", "valueOf"])("throws for the Object.prototype member %s", (op) => {
+        expect.assertions(1);
+
+        expect(() => aggregateSqlFunction(op)).toThrow(/unknown aggregate op/);
+    });
+
     it("throws for an empty string op", () => {
         expect.assertions(1);
 
