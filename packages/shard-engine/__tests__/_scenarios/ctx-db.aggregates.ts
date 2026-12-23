@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { DatabaseWriterLike, SchemaLike } from "../../src/ctx-db";
 import { backfillAggregateIndexes, createShardCtxDb as createShardContextDatabase, runShardMigrations } from "../../src/ctx-db";
 import { clearCompanionSignatures, CompanionMemo } from "../../src/ctx-db-companion-state";
-import type { AggregateIndexDefinitionLike } from "../../src/schema-types";
+import type { AggregateIndexDefinitionLike, AggregateResult } from "../../src/schema-types";
 import type { SqlHarness } from "../_helpers/sql-harness";
 
 /** The harness factory of the project running this scenario — see {@link runAggregateScenarios}. */
@@ -338,7 +338,7 @@ const runAggregateScenarios = (factory: () => SqlHarness): void => {
 
                 await seed(writer);
 
-                const byProjectId = (groups: ReadonlyArray<{ key: Record<string, unknown>; value: null | number }>): Record<string, null | number> =>
+                const byProjectId = (groups: ReadonlyArray<{ key: Record<string, unknown>; value: AggregateResult }>): Record<string, AggregateResult> =>
                     Object.fromEntries(groups.map((group) => [String(group.key["projectId"]), group.value]));
                 const all = await writer.groupBy("todos", { by: ["projectId"] });
 
@@ -441,7 +441,7 @@ const runAggregateScenarios = (factory: () => SqlHarness): void => {
                     on: "todos",
                     op: "count",
                 };
-                const byKey = (groups: ReadonlyArray<{ key: Record<string, unknown>; value: null | number }>): Record<string, null | number> =>
+                const byKey = (groups: ReadonlyArray<{ key: Record<string, unknown>; value: AggregateResult }>): Record<string, AggregateResult> =>
                     Object.fromEntries(groups.map((group) => [String(group.key["archived"]), group.value]));
 
                 const scanned = setupWriter(makeSchema());

@@ -196,7 +196,7 @@ interface TableReaderLike {
  * inter-package dependency. `rankBefore` is optional (the D1 twin omits it).
  */
 interface MaskDatabase {
-    aggregate: (tableName: string, options: AggregateArgs) => Promise<null | number>;
+    aggregate: (tableName: string, options: AggregateArgs) => Promise<null | number | string>;
 
     count: (tableName: string, whereOrArgs?: unknown) => Promise<number>;
     delete: (table: string, id: string) => Promise<void>;
@@ -207,7 +207,7 @@ interface MaskDatabase {
     findFirstOrThrow: (tableName: string, args?: QueryArgs) => Promise<Record<string, unknown>>;
     findMany: (tableName: string, args?: QueryArgs) => Promise<QueryPage>;
     get: (table: string, id: string) => Promise<Record<string, unknown> | null>;
-    groupBy: (tableName: string, options: GroupByArgs) => Promise<ReadonlyArray<{ key: Record<string, unknown>; value: null | number }>>;
+    groupBy: (tableName: string, options: GroupByArgs) => Promise<ReadonlyArray<{ key: Record<string, unknown>; value: null | number | string }>>;
 
     /**
      * The index→declared-fields map the engine derives from its schema (see `@lunora/shard-engine`'s

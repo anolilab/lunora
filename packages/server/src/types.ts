@@ -2071,7 +2071,7 @@ interface TriggerGroupByOptions {
 /** One entry returned by {@link TriggerDatabase.groupBy}. */
 interface TriggerGroupByEntry {
     key: Record<string, unknown>;
-    value: null | number;
+    value: null | number | string;
 }
 
 /** Args accepted by {@link TriggerDatabase.rank}. */
@@ -2110,7 +2110,7 @@ interface TriggerRankPageOptions {
  * fires).
  */
 interface TriggerDatabase {
-    aggregate: (tableName: string, options: TriggerAggregateOptions) => Promise<null | number>;
+    aggregate: (tableName: string, options: TriggerAggregateOptions) => Promise<null | number | string>;
     count: (tableName: string, where?: Record<string, unknown>) => Promise<number>;
     delete: (table: string, id: string) => Promise<void>;
     findFirst: (tableName: string, args?: TriggerQueryArgs) => Promise<Record<string, unknown> | null>;

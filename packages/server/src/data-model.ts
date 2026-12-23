@@ -408,7 +408,7 @@ export interface TableGroupByOptionsOf<DM, REL extends Record<keyof DM, object>,
 /** One entry returned by `groupBy` — the group's by-tuple plus the reducer value. */
 export interface GroupByEntry<TDocument> {
     key: Partial<TDocument>;
-    value: null | number;
+    value: null | number | string;
 }
 
 /** Args for `ctx.db.<table>.rank(name, args)`. `row` is either an id or a row doc. */
@@ -531,7 +531,7 @@ export interface TableReaderFacade<
      * lives on its own method). Routes through a declared `aggregateIndex` when
      * the planner can prove the request is answerable; otherwise scans.
      */
-    aggregate: (options: TableAggregateOptionsOf<DM, REL, T>) => Promise<null | number>;
+    aggregate: (options: TableAggregateOptionsOf<DM, REL, T>) => Promise<null | number | string>;
 
     /**
      * Count rows. The planner routes `where` keys that match a declared

@@ -3399,7 +3399,7 @@ interface TriggerCtx {
 
 ```ts
 interface TriggerDatabase {
-    aggregate: (tableName: string, options: TriggerAggregateOptions) => Promise<null | number>;
+    aggregate: (tableName: string, options: TriggerAggregateOptions) => Promise<null | number | string>;
     count: (tableName: string, where?: Record<string, unknown>) => Promise<number>;
     delete: (table: string, id: string) => Promise<void>;
     findFirst: (tableName: string, args?: TriggerQueryArgs) => Promise<Record<string, unknown> | null>;
@@ -3446,7 +3446,7 @@ type TriggerEvent = TriggerDeleteEvent | TriggerInsertEvent | TriggerUpdateEvent
 ```ts
 interface TriggerGroupByEntry {
     key: Record<string, unknown>;
-    value: null | number;
+    value: null | number | string;
 }
 ```
 
@@ -4609,7 +4609,7 @@ type GlobalSearchReader<TDocument> = Omit<SearchReader<TDocument>, "collectWithS
 ```ts
 interface GroupByEntry<TDocument> {
     key: Partial<TDocument>;
-    value: null | number;
+    value: null | number | string;
 }
 ```
 
@@ -4861,7 +4861,7 @@ interface TableRankPageOptions<TDocument> extends RestrictableQueryOptions<TDocu
 
 ```ts
 interface TableReaderFacade<DM, REL extends Record<keyof DM, object>, RANK extends Record<keyof DM, string>, SEARCH extends Record<keyof DM, string>, T extends keyof DM, GEO extends Record<keyof DM, string> = Record<keyof DM, never>, GLOBAL extends keyof DM = never> {
-    aggregate: (options: TableAggregateOptionsOf<DM, REL, T>) => Promise<null | number>;
+    aggregate: (options: TableAggregateOptionsOf<DM, REL, T>) => Promise<null | number | string>;
     count: (where?: RestrictableQueryOptionsOf<DM, REL, T> | WhereOf<DM, REL, T>) => Promise<number>;
     exists: (where?: WhereOf<DM, REL, T>) => Promise<boolean>;
     explain: (args?: QueryArgsOf<DM, REL, T>) => Promise<QueryPlan>;
@@ -7118,7 +7118,7 @@ const DOCUMENT_HISTORY_KEY = "documentHistory";
 
 ```ts
 interface DatabaseWriterLike {
-    aggregate: (tableName: string, options: AggregateArgs$1) => Promise<null | number>;
+    aggregate: (tableName: string, options: AggregateArgs$1) => Promise<null | number | string>;
     assertPatchAllowed?: (table: string, id: string) => Promise<void>;
     count: (tableName: string, whereOrArgs?: CountArgs | WhereInput) => Promise<number>;
     delete: (table: string, id: string, options?: {
@@ -7152,7 +7152,7 @@ interface DatabaseWriterLike {
     get: (table: string, id: string) => Promise<Record<string, unknown> | null>;
     groupBy: (tableName: string, options: GroupByArgs$1) => Promise<ReadonlyArray<{
         key: Record<string, unknown>;
-        value: null | number;
+        value: null | number | string;
     }>>;
     insert: (tableName: string, document: Record<string, unknown>, options?: {
         clientId?: string;
@@ -7563,7 +7563,7 @@ interface MaskContextIn {
 
 ```ts
 interface MaskDatabase {
-    aggregate: (tableName: string, options: AggregateArgs) => Promise<null | number>;
+    aggregate: (tableName: string, options: AggregateArgs) => Promise<null | number | string>;
     count: (tableName: string, whereOrArgs?: unknown) => Promise<number>;
     delete: (table: string, id: string) => Promise<void>;
     deleteMany: (table: string, ids: ReadonlyArray<string>, options?: {
@@ -7583,7 +7583,7 @@ interface MaskDatabase {
     get: (table: string, id: string) => Promise<Record<string, unknown> | null>;
     groupBy: (tableName: string, options: GroupByArgs) => Promise<ReadonlyArray<{
         key: Record<string, unknown>;
-        value: null | number;
+        value: null | number | string;
     }>>;
     readonly indexFields?: IndexFieldsByTable;
     insert: (tableName: string, document: Record<string, unknown>) => Promise<string>;

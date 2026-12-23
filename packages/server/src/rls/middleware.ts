@@ -314,7 +314,7 @@ interface DatabaseWriterLike {
      * `@lunora/do`'s `RestrictableQueryOptions`). Required: the only writer ever
      * wrapped is `@lunora/do`'s `createShardCtxDb`, which always implements it.
      */
-    aggregate: (tableName: string, options: AggregateArgs) => Promise<null | number>;
+    aggregate: (tableName: string, options: AggregateArgs) => Promise<null | number | string>;
     /** Update-policy check on row `id` with no write; see `@lunora/shard-engine`'s `DatabaseWriterLike.assertPatchAllowed`. */
     assertPatchAllowed?: (table: string, id: string) => Promise<void>;
     count: (tableName: string, whereOrArgs?: CountArgs | WhereInput) => Promise<number>;
@@ -350,7 +350,7 @@ interface DatabaseWriterLike {
      * reduction is scoped to policy-visible rows, so a group count tallies only
      * rows the caller may read. Required for the same reason as `aggregate`.
      */
-    groupBy: (tableName: string, options: GroupByArgs) => Promise<ReadonlyArray<{ key: Record<string, unknown>; value: null | number }>>;
+    groupBy: (tableName: string, options: GroupByArgs) => Promise<ReadonlyArray<{ key: Record<string, unknown>; value: null | number | string }>>;
 
     insert: (tableName: string, document: Record<string, unknown>, options?: { clientId?: string; verify?: InsertVerifier }) => Promise<string>;
     insertMany: (
