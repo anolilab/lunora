@@ -4961,6 +4961,7 @@ interface TableWriterFacade<DM, IM extends Record<keyof DM, object>, REL extends
     restore: (id: Id<string & T>) => Promise<void>;
     upsert: (args: {
         create: InsertValues<DM, IM, REL, T>;
+        onDeleted?: UpsertOnDeleted;
         target: UpsertTargetOf<DM, T>;
         update?: PatchValues<IM[T], DM[T]> & RelationWrites<DM, REL, T>;
     }) => Promise<{
@@ -4968,6 +4969,7 @@ interface TableWriterFacade<DM, IM extends Record<keyof DM, object>, REL extends
         id: Id<string & T>;
     }>;
     upsertMany: (args: {
+        onDeleted?: UpsertOnDeleted;
         rows: ReadonlyArray<{
             create: InsertValues<DM, IM, REL, T>;
             update?: PatchValues<IM[T], DM[T]> & RelationWrites<DM, REL, T>;
@@ -5004,6 +5006,12 @@ type ToOneRelationWrite<TargetId> = {
     connect?: never;
     disconnect: true;
 };
+```
+
+### `UpsertOnDeleted` (type)
+
+```ts
+type UpsertOnDeleted = "error" | "restore";
 ```
 
 ### `UpsertTargetOf` (type)
@@ -8467,6 +8475,7 @@ type UnsetFor<Stored, K> = K extends keyof Stored ? (undefined extends Stored[K]
 ```ts
 interface UpsertArgs {
     create: Record<string, unknown>;
+    onDeleted?: UpsertOnDeleted;
     target: UpsertTarget;
     update?: Record<string, unknown>;
 }
@@ -8476,6 +8485,7 @@ interface UpsertArgs {
 
 ```ts
 interface UpsertManyArgs {
+    onDeleted?: UpsertOnDeleted;
     rows: ReadonlyArray<{
         create: Record<string, unknown>;
         update?: Record<string, unknown>;

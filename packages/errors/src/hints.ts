@@ -434,10 +434,10 @@ const MESSAGE_SOLUTIONS: ReadonlyArray<SolutionRule> = [
         body: [
             "On a `.softDelete()` table a deleted row keeps its unique values, so `upsert` finds no live row to update and cannot insert a new one either.",
             "",
-            "Find the deleted row with `ctx.db.<table>.findFirst({ where, includeDeleted: true })`, then upsert again after one of:",
+            '- To bring the row back and update it, pass `onDeleted: "restore"` to `upsert`, or call `ctx.db.<table>.restore(id)` first.',
+            "- To insert a new row, remove the old one for good with `ctx.db.<table>.hardDelete(id)` first.",
             "",
-            "- `ctx.db.<table>.restore(id)`, to bring the row back and update it.",
-            "- `ctx.db.<table>.hardDelete(id)`, to remove it for good and insert a new row.",
+            "`ctx.db.<table>.findFirst({ where, includeDeleted: true })` finds the deleted row.",
             "",
             "`target` has to name a unique column or tuple. With any other target, the conflict can come from a different row.",
         ].join("\n"),

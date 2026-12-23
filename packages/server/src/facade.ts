@@ -15,6 +15,7 @@
  */
 import { findSolutionByMessage, LunoraError } from "@lunora/errors";
 
+import type { UpsertOnDeleted } from "./data-model";
 import type { RelationWriteInfosLike } from "./relation-writes";
 import { assertNoRelationWrites, insertWithRelations, isUniqueConflict, patchWithRelations } from "./relation-writes";
 
@@ -63,7 +64,7 @@ const buildUpsertWhere = (
  */
 const softDeletedKeyConflict = (tableName: string, fields: ReadonlyArray<string>, cause: unknown): LunoraError => {
     const columns = fields.map((field) => `"${field}"`).join(", ");
-    const message = `ctx.db.${tableName}.upsert: the insert broke a unique constraint, and a soft-deleted row with the same ${columns} still holds its unique values. Find it with findFirst({ where, includeDeleted: true }), then call restore(id) to update it or hardDelete(id) to insert a new row.`;
+    const message = `ctx.db.${tableName}.upsert: the insert broke a unique constraint, and a soft-deleted row with the same ${columns} still holds its unique values. Pass onDeleted: "restore" to bring that row back and update it. To insert a new row instead, hardDelete(id) it first; findFirst({ where, includeDeleted: true }) finds it.`;
 
     return Object.assign(new LunoraError("CONFLICT", message, { cause, hint: findSolutionByMessage(message)?.body, name: "ConflictError" }), {
         kind: "unique",
@@ -261,7 +262,8 @@ export interface FacadeEntry {
 
     /**
      * Insert when no row matches `target`, else patch the match. Composes `findFirst` + `insert`/`patch`, so RLS applies
-     * to each step. Throws `CONFLICT` when a soft-deleted row holds the key; it never restores or overwrites that row.
+     * to each step. When a soft-deleted row holds the key it throws `CONFLICT`, or restores and patches that row with
+     * `onDeleted: "restore"`.
      */
     upsert: (args: UpsertArgs) => Promise<UpsertResult>;
     /** Sequential `upsert` over many rows sharing one `target`; returns one result per input row in order. */
@@ -287,6 +289,12 @@ export type UpsertTarget = ReadonlyArray<string> | string;
 export interface UpsertArgs {
     /** Document inserted when no existing row matches the `target`. */
     create: Record<string, unknown>;
+
+    /**
+     * What to do when a soft-deleted row matches the `target`. Defaults to `"error"`. `"restore"` takes the match the way
+     * a live one is taken, so a `target` that is not a unique key can bring back a row the insert did not collide with.
+     */
+    onDeleted?: UpsertOnDeleted;
     /** Field(s) — typically a `.unique()` column or unique index — used to look up an existing row. */
     target: UpsertTarget;
     /** Patch applied when an existing row matches the `target`. Defaults to `create`. */
@@ -301,6 +309,8 @@ export interface UpsertResult {
 
 /** Argument to the per-table `upsertMany` accessor — a shared `target` plus per-row create/update payloads. */
 export interface UpsertManyArgs {
+    /** Applies to every row; see {@link UpsertArgs.onDeleted}. */
+    onDeleted?: UpsertOnDeleted;
     rows: ReadonlyArray<{ create: Record<string, unknown>; update?: Record<string, unknown> }>;
     target: UpsertTarget;
 }
@@ -370,17 +380,65 @@ export const bindTableFacade = (writer: FacadeWriterLike, tableName: string): Fa
         return result.page[0] ?? null;
     };
 
-    // Does a soft-deleted row match `where`? Read through the bound writer, so a row the caller's read policy hides does
-    // not count, and the caller gets the same conflict as for a live row it cannot read. The marker is checked because
-    // a `.global()` table can gain a live match between the upsert's lookup and this read.
+    // Read through the bound writer, so a row the caller's read policy hides is not found and the caller gets the same
+    // conflict as for a live row it cannot read.
+    const findWithDeleted = async (where: Record<string, unknown>): Promise<null | Record<string, unknown>> =>
+        (await writer.findFirst(tableName, { includeDeleted: true, where })) as null | Record<string, unknown>;
+
+    // The marker is checked because a `.global()` table can gain a live match between the upsert's lookup and this read.
     const isHeldBySoftDeletedRow = async (where: Record<string, unknown>): Promise<boolean> => {
         if (writer.softDeleteFields?.has(tableName) !== true) {
             return false;
         }
 
-        const row = (await writer.findFirst(tableName, { includeDeleted: true, where })) as null | Record<string, unknown>;
+        const row = await findWithDeleted(where);
 
         return row !== null && isRowSoftDeleted(writer.softDeleteFields, tableName, row);
+    };
+
+    // Called before any read, so a misplaced option fails on every call and not only once a key collides.
+    const assertRestorable = (onDeleted: UpsertOnDeleted | undefined): void => {
+        if (onDeleted === "restore" && writer.softDeleteFields?.has(tableName) !== true) {
+            throw new LunoraError("INTERNAL", `ctx.db.${tableName}.upsert: onDeleted: "restore" needs a .softDelete() table`);
+        }
+    };
+
+    const restore = async (id: string): Promise<void> => {
+        if (!writer.restore) {
+            throw new LunoraError("INTERNAL", `ctx.db.${tableName}.restore is unavailable: this writer has no restore (is the table .softDelete()?)`);
+        }
+
+        await writer.restore(tableName, id);
+    };
+
+    // Bring back the soft-deleted row matching `where` and return it as the live match it now is, or `null` when the
+    // caller can read no such row. Through `restore()`, the only write allowed to clear the marker.
+    const restoreMatch = async (where: Record<string, unknown>): Promise<null | Record<string, unknown>> => {
+        const deleted = await findWithDeleted(where);
+
+        if (typeof deleted?.["_id"] !== "string") {
+            // eslint-disable-next-line unicorn/no-null -- mirrors `findFirst`: `null` is the documented "no match" result
+            return null;
+        }
+
+        await restore(deleted["_id"]);
+
+        // `.dropStalePatches()` drops a restore based on a view from before the delete, and returns as if it had applied;
+        // on a `.global()` table another writer may have moved the row. Only a row that is live under the key is updated.
+        const live = (await writer.findFirst(tableName, { where })) as null | Record<string, unknown>;
+
+        if (live === null) {
+            throw Object.assign(
+                new LunoraError(
+                    "CONFLICT",
+                    `ctx.db.${tableName}.upsert: the matching row could not be restored. The write was based on a version from before the row was deleted and .dropStalePatches() dropped it, or another write changed the row in the meantime; read it again and retry.`,
+                    { name: "ConflictError" },
+                ),
+                { kind: "conflict" },
+            );
+        }
+
+        return live;
     };
 
     // Insert-or-update keyed by `target`. Both the lookup and the write go
@@ -388,15 +446,23 @@ export const bindTableFacade = (writer: FacadeWriterLike, tableName: string): Fa
     // is bound over the wrapped writer (a hidden row simply isn't found, and the
     // insert/patch is gated by its own policy). The `tableName` passed to `patch`
     // scopes the by-id write to this table (the same IDOR guard as `patch`).
-    const upsert = async ({ create, target, update }: UpsertArgs): Promise<UpsertResult> => {
+    const upsert = async ({ create, onDeleted, target, update }: UpsertArgs): Promise<UpsertResult> => {
+        assertRestorable(onDeleted);
+
         const fields = typeof target === "string" ? [target] : target;
         const where = buildUpsertWhere(tableName, fields, create, relationInfos);
-        const existing = (await writer.findFirst(tableName, { where })) as null | Record<string, unknown>;
+        let match = (await writer.findFirst(tableName, { where })) as null | Record<string, unknown>;
 
-        if (existing && typeof existing["_id"] === "string") {
-            await patch(existing["_id"], update ?? create);
+        // Tried before the insert, so no insert trigger or relation write runs for a row that already exists. A key with a
+        // NULL in it never collides in a unique index, so no deleted row holds it.
+        if (match === null && onDeleted === "restore" && fields.every((field) => where[field] !== null && where[field] !== undefined)) {
+            match = await restoreMatch(where);
+        }
 
-            return { created: false, id: existing["_id"] };
+        if (match && typeof match["_id"] === "string") {
+            await patch(match["_id"], update ?? create);
+
+            return { created: false, id: match["_id"] };
         }
 
         // The lookup hides soft-deleted rows, but they still hold their unique values and can refuse this insert. Caught
@@ -513,24 +579,20 @@ export const bindTableFacade = (writer: FacadeWriterLike, tableName: string): Fa
 
             return writer.replace(tableName, id, document);
         },
-        restore: async (id) => {
-            if (!writer.restore) {
-                throw new LunoraError("INTERNAL", `ctx.db.${tableName}.restore is unavailable: this writer has no restore (is the table .softDelete()?)`);
-            }
-
-            await writer.restore(tableName, id);
-        },
+        restore,
         upsert,
-        upsertMany: async ({ rows, target }) => {
+        upsertMany: async ({ onDeleted, rows, target }) => {
             // Sequential so each upsert sees the prior one's write (two rows that
             // collide on `target` within one batch land as insert-then-update, not
             // two inserts that breach the constraint). Atomic within a mutation via
             // the DO's BEGIN/COMMIT span, exactly like `insertMany`/`patchMany`.
             const results: UpsertResult[] = [];
 
+            assertRestorable(onDeleted);
+
             for (const row of rows) {
                 // eslint-disable-next-line no-await-in-loop -- sequential by design: a later row may upsert a row an earlier one just created
-                results.push(await upsert({ create: row.create, target, update: row.update }));
+                results.push(await upsert({ create: row.create, onDeleted, target, update: row.update }));
             }
 
             return results;

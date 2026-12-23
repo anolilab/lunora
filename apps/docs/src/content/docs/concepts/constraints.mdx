@@ -83,25 +83,40 @@ table alike:
 - `insert` and `insertMany` with `{ skipDuplicates: true }` resolve to `null` for
   that row, even though no list read shows a row with that value.
 - `upsert` and `upsertMany` throw a `CONFLICT` that says a soft-deleted row holds the
-  key and names `restore()`. They never bring the deleted row back or overwrite it
-  for you.
+  key. They never bring the deleted row back or overwrite it unless you ask.
 
-Decide in the handler what a taken-but-deleted key means. To reuse the row, restore it
-first, then upsert:
+When a deleted key may come back, such as a tag someone removed and adds again, pass
+`onDeleted: "restore"`. The following upsert updates the live row, restores and updates a
+deleted one, or inserts a new row:
 
 ```ts
-const deleted = await ctx.db.users.findFirst({ where: { email }, includeDeleted: true });
-
-if (deleted?.deletedAt) {
-    await ctx.db.users.restore(deleted._id); // or hardDelete(deleted._id) to start over
-}
-
-await ctx.db.users.upsert({ create: { email, name }, target: "email" });
+await ctx.db.users.upsert({
+    create: { email, name },
+    target: "email",
+    onDeleted: "restore",
+});
 ```
+
+- The row keeps its `_id`, and the result is `{ created: false, id }`.
+- Columns that `update` leaves out keep the values they had when the row was deleted.
+- `target` has to be a unique key. With any other target, the upsert restores a deleted
+  row that matches, even when a new row could have been inserted.
+- Only this row comes back. Rows that its deletion cascaded to stay deleted.
+- In a `.global()` table, the restore and the update are two commits, so a refused or
+  failed update leaves the row restored. In a shard, both belong to the mutation's
+  transaction.
+- On a `.dropStalePatches()` table, a write queued before the row was deleted throws
+  `CONFLICT` and leaves the row deleted.
+- On a table without `.softDelete()`, the option throws.
+
+Keep the default when bringing the row back needs a decision, such as a banned account. To
+replace the row instead, call `hardDelete(id)` on it first, which also deletes the rows
+that cascade from it. `findFirst({ where, includeDeleted: true })` finds the deleted row.
 
 Under row-level security, `upsert` only says that the key belongs to a deleted row when the
 caller's read policy shows that row. Otherwise the caller gets the plain `CONFLICT`,
-the same as for a live row it cannot read.
+the same as for a live row it cannot read. `onDeleted: "restore"` follows the same rule, and
+the caller's update policies have to allow both the restore and the update.
 
 ## Non-null
 

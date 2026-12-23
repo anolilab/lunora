@@ -82,7 +82,8 @@ stamps it instead of removing the row, list reads hide a marked row unless they 
 clears it. The marker belongs to the engine: a `patch`, `patchMany`, `patchWhere`, `patchIf`, `replace`, `upsert`,
 `insert` or `insertMany` that would change it is refused with `BAD_REQUEST`, with or without `rls()`, so a soft delete
 always goes through `delete()` and its delete policy, delete forbids and `onDelete` rules, and a restore through
-`restore()`. A write that repeats the stored value (`null` on a live row) is a no-op, so a row read back can be
+`restore()`, which `upsert` with [`onDeleted: "restore"`](/docs/concepts/constraints#soft-deleted-rows-keep-their-unique-values)
+calls for you. A write that repeats the stored value (`null` on a live row) is a no-op, so a row read back can be
 replaced whole. A `replace` of a soft-deleted row keeps its marker. Imports, changelog replay and the TTL sweep set it
 on the engine's own path.
 

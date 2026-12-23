@@ -133,6 +133,7 @@ const makeComposingWriter = (softDeleteFields?: FacadeWriterLike["softDeleteFiel
     const findFirst = vi.fn<FacadeWriterLike["findFirst"]>();
     const insert = vi.fn<FacadeWriterLike["insert"]>();
     const patch = vi.fn<FacadeWriterLike["patch"]>();
+    const restore = vi.fn<NonNullable<FacadeWriterLike["restore"]>>();
 
     const writer = {
         aggregate: vi.fn<FacadeWriterLike["aggregate"]>(),
@@ -152,10 +153,11 @@ const makeComposingWriter = (softDeleteFields?: FacadeWriterLike["softDeleteFiel
         rank: vi.fn<FacadeWriterLike["rank"]>(),
         rankPage: vi.fn<FacadeWriterLike["rankPage"]>(),
         replace: vi.fn<FacadeWriterLike["replace"]>(),
+        restore,
         softDeleteFields,
     } as unknown as FacadeWriterLike;
 
-    return { entry: bindTableFacade(writer, "users"), findFirst, insert, patch };
+    return { entry: bindTableFacade(writer, "users"), findFirst, insert, patch, restore };
 };
 
 describe("bindTableFacade — exists", () => {
@@ -390,6 +392,17 @@ describe("bindTableFacade — upsert and soft-deleted rows", () => {
         expect(body.hint).not.toContain("retry");
     });
 
+    it('refuses onDeleted: "restore" on a table that is not soft-deletable before it reads anything', async () => {
+        expect.assertions(3);
+
+        const { entry, findFirst } = makeComposingWriter(new Map([["posts", "deletedAt"]]));
+
+        await expect(entry.upsert({ ...args, onDeleted: "restore" })).rejects.toThrow("needs a .softDelete() table");
+        // An empty batch too: the option is wrong whatever the rows are.
+        await expect(entry.upsertMany({ onDeleted: "restore", rows: [], target: "email" })).rejects.toThrow("needs a .softDelete() table");
+        expect(findFirst).not.toHaveBeenCalled();
+    });
+
     it("names every column of a compound target", async () => {
         expect.assertions(1);
 
@@ -401,6 +414,39 @@ describe("bindTableFacade — upsert and soft-deleted rows", () => {
         await expect(entry.upsert({ create: { orgId: "o1", slug: "s1" }, target: ["orgId", "slug"] })).rejects.toThrow(
             'a soft-deleted row with the same "orgId", "slug" still holds',
         );
+    });
+});
+
+describe("bindTableFacade — upsert with onDeleted: restore", () => {
+    it("restores through restore(), then updates, and never tries the insert, so no insert trigger runs", async () => {
+        expect.assertions(5);
+
+        const { entry, findFirst, insert, patch, restore } = makeComposingWriter(new Map([["users", "deletedAt"]]));
+
+        findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ _id: "u1", deletedAt: 1 }).mockResolvedValueOnce({ _id: "u1" });
+
+        await expect(entry.upsert({ create: { email: "a@b.c" }, onDeleted: "restore", target: "email", update: { name: "Ada" } })).resolves.toStrictEqual({
+            created: false,
+            id: "u1",
+        });
+        expect(insert).not.toHaveBeenCalled();
+        expect(restore.mock.calls).toStrictEqual([["users", "u1"]]);
+        expect(patch.mock.calls).toStrictEqual([["users", "u1", { name: "Ada" }]]);
+        expect(restore.mock.invocationCallOrder[0]).toBeLessThan(patch.mock.invocationCallOrder[0] as number);
+    });
+
+    it("updates nothing when the row is not live under the key after the restore", async () => {
+        expect.assertions(2);
+
+        const { entry, findFirst, patch } = makeComposingWriter(new Map([["users", "deletedAt"]]));
+
+        findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ _id: "u1", deletedAt: 1 }).mockResolvedValueOnce(null);
+
+        await expect(entry.upsert({ create: { email: "a@b.c" }, onDeleted: "restore", target: "email" })).rejects.toMatchObject({
+            code: "CONFLICT",
+            kind: "conflict",
+        });
+        expect(patch).not.toHaveBeenCalled();
     });
 });
 
