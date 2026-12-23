@@ -1,3 +1,5 @@
+import { MAX_REDACTED_STRING_LENGTH } from "../../../shared/credential-redaction";
+
 /**
  * Services that carry the credential in the URL path rather than the query: a
  * pattern over `scheme://host/path` matching up to the secret as `$1`, and the
@@ -49,7 +51,15 @@ const URL_IN_TEXT = /\b[a-z][\d+.a-z-]{1,15}:\/\/[^\s"'<>()[\]{}]+/gi;
  * `redactArgs`: a path credential masked on its own would end the URL that
  * `redactArgs` finds at the marker's `<`, and the rest of that URL, query
  * included, would be left as plain text.
+ *
+ * Only the first {@link MAX_REDACTED_STRING_LENGTH} characters are scanned, the
+ * most `redactArgs` keeps, so a huge rejection message costs no more here than
+ * it does there.
  */
-const redactUrlsInText = (text: string): string => text.replaceAll(URL_IN_TEXT, (url) => redactUrl(url));
+const redactUrlsInText = (text: string): string => {
+    const redacted = text.slice(0, MAX_REDACTED_STRING_LENGTH).replaceAll(URL_IN_TEXT, (url) => redactUrl(url));
+
+    return text.length > MAX_REDACTED_STRING_LENGTH ? `${redacted}…[truncated]` : redacted;
+};
 
 export { redactUrl, redactUrlsInText };
