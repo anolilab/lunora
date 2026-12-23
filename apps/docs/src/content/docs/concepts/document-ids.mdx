@@ -70,8 +70,9 @@ export const byAuthor = query.input({ authorId: v.id("users") }).query(async ({ 
 ```
 
 <Callout type="warn">
-    `v.id("users")` checks that the value is a **string**, not that a row with that id exists. It is a type-level reference, not a foreign-key existence check.
-    Declare a [foreign key constraint](/docs/concepts/constraints) when you need the database to enforce that the target row is really there.
+    `v.id("users")` validates that the value is a **string**; whether a row with that id exists is checked only on writes between two tables in the app's
+    default Durable Object. Elsewhere (`.shardBy()` or `.global()` tables, array references) it is a type-level reference. See [foreign-key
+    integrity](/docs/concepts/constraints#foreign-key-integrity) for exactly which writes are checked.
 </Callout>
 
 ## Reading and following ids
