@@ -53,6 +53,14 @@ createShardDO({
 });
 ```
 
+Then list the prices you sell in `PURCHASABLE_PRICE_IDS` in `lunora/payment/index.ts` — normally every id your `entitlements.plans[*].priceIds` names:
+
+```ts
+const PURCHASABLE_PRICE_IDS: ReadonlySet<string> = new Set<string>(["price_xxx"]);
+```
+
+`checkout` refuses any other `priceId` with `UNPROCESSABLE` before the provider sees it, and the list ships empty, so every checkout is refused until you fill it in. To keep the two lists from drifting, keep your plans in one exported constant and build both from it — `entitlements: { plans }` in the worker entry, and `new Set(Object.values(plans).flatMap((plan) => plan.priceIds))` here. The client picks the price, and the provider accepts any price active in your account — a grandfathered or internal one that maps to a plan included — so this list is what decides what a customer can buy.
+
 ## 3. Add the webhook route
 
 `processWebhook` is an `internalAction`, so it runs inside the shard where `ctx.payments` and its store exist. The HTTP route at the Worker edge forwards the raw body and the signature headers to it:

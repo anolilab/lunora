@@ -27,9 +27,15 @@ The functions surface in the generated `api` as `presence/heartbeat`, `presence/
 ## How it works
 
 - **heartbeat** (mutation) upserts the caller's row for `(tenant, roomId, sessionId)` and stamps `lastSeen = now`. Re-heartbeats _patch_ the existing row, so subscribers receive a single-row delta rather than an insert/delete churn.
-- **leave** (mutation) deletes the signed-in caller's own row for a room at once, so a room switch or an unmount does not leave the session listed until the TTL. A row owned by another identity, or an anonymous row (its `sessionId` is visible to the room), is left to age out.
-- **listPresent** (query) returns the non-expired members of the caller's room, newest first. It filters `lastSeen > now - PRESENCE_TTL_MS` at read time, so a client that stops heart-beating silently drops out — **no reaper needed**.
+- **leave** (mutation) deletes the signed-in caller's own row for a room at once, so a room switch or an unmount does not leave the session listed until the TTL. A row owned by another identity, or an anonymous row (it has no owner to match), is left to age out.
+- **listPresent** (query) returns the non-expired members of the caller's room, newest first. It filters `lastSeen > now - PRESENCE_TTL_MS` at read time, so a client that stops heart-beating silently drops out — **no reaper needed**. Each member carries its row `id`, never its `sessionId` (see [Sessions](#sessions)).
 - **sweep** (internal mutation) hard-deletes expired rows to reclaim storage. It's _internal_ (server-only) so clients can't trigger bulk deletes; the table's `.ttl()` already deletes expired rows in every shard, so it is an on-demand tool, not something to schedule (see [Expired rows](#expired-rows)).
+
+## Sessions
+
+An anonymous row has no owner, so the `sessionId` its tab chose is the only thing that ties the row to that tab: a heartbeat with that `sessionId` refreshes the row, and a signed-in one claims it, which is how a tab's anonymous session becomes the user's after sign-in. `listPresent` therefore never returns a `sessionId`. Returned to the room, it would let any signed-in member heartbeat under a visitor's session, take the row over (name, cursor, colour) and lock the visitor's own heartbeats out. A signed-in row is guarded by its `userId` as well, and a heartbeat from anyone else is refused.
+
+Keep an anonymous session's `sessionId` unguessable. `usePresence` mints a random one per tab; if you pass your own, derive it from something only that tab knows, never from a user id or a counter.
 
 ## Rooms are scoped to the caller's tenant
 
@@ -48,9 +54,11 @@ Tune the time-to-live by editing `PRESENCE_TTL_MS` in `lunora/presence/schema.ts
 Each function carries `.use(rls(...))`, so presence works on a `.rls("required")` schema (the mode
 `lunora init --here` scaffolds) as well as without one. `presencePolicies` in
 `lunora/presence/index.ts` states the rules above as policies: a caller reads only their tenant's
-rows, writes only a row they may own (an anonymous row can be claimed by its session's signed-in
-user), and deletes their own row or an expired one. `sweep` gets `presenceSweepPolicies`, which
-reaches expired rows of any tenant and nothing live. Change `presenceTenant` and the policies
+rows, writes only a row they may own (an anonymous row can be claimed by any signed-in caller of
+the tenant who holds its `sessionId`; the policy cannot tell whose session it is, and keeping the
+`sessionId` out of `listPresent` is what leaves it to the session's own tab), and deletes their
+own row or an expired one. `sweep` gets `presenceSweepPolicies`, which reaches expired rows of any
+tenant and nothing live. Change `presenceTenant` and the policies
 follow, since they call it.
 
 ## Use it from React
@@ -73,8 +81,8 @@ function Room({ roomId }: { roomId: string }) {
     return (
         <ul>
             {present?.map((m) => (
-                <li key={m.sessionId} style={{ color: (m.data?.color as string) ?? "inherit" }}>
-                    {(m.data?.name as string) ?? m.sessionId}
+                <li key={m.id} style={{ color: (m.data?.color as string) ?? "inherit" }}>
+                    {(m.data?.name as string) ?? m.userId ?? "Guest"}
                 </li>
             ))}
         </ul>
@@ -82,7 +90,7 @@ function Room({ roomId }: { roomId: string }) {
 }
 ```
 
-`setData(next)` replaces the awareness blob sent with subsequent heartbeats (and heartbeats once immediately) — use it to publish a moving cursor or a changed selection. `sessionId` defaults to one row per tab; pass your own to dedupe across tabs by user.
+`setData(next)` replaces the awareness blob sent with subsequent heartbeats (and heartbeats once immediately) — use it to publish a moving cursor or a changed selection. `sessionId` defaults to one random id per tab (one row per tab); pass your own to dedupe across tabs by user, keeping it unguessable for an anonymous session (see [Sessions](#sessions)).
 
 ## Expired rows
 

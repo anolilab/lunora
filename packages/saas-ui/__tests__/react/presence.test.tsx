@@ -6,11 +6,11 @@ import { PresenceBar } from "../../src/react/presence";
 
 const NOW = Date.UTC(2026, 8, 12, 12, 0, 0);
 
-const member = (sessionId: string, userId?: string, name?: string): PresenceMemberLike => {
+const member = (id: string, userId?: string, name?: string): PresenceMemberLike => {
     return {
         data: name === undefined ? undefined : { name },
+        id,
         lastSeen: NOW,
-        sessionId,
         userId,
     };
 };

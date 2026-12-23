@@ -15,18 +15,19 @@
 /** A row of the presence item's `listPresent`. */
 interface PresenceMemberLike {
     data?: Record<string, unknown>;
+    /** The row's handle. Not the session id, which `listPresent` keeps to the session's own tab. */
+    id: string;
     lastSeen: number;
-    sessionId: string;
     userId?: string;
 }
 
 interface RosterEntry {
     /** `true` for the viewer's own entry, so a view can label it "you". */
     isSelf: boolean;
-    /** Unique, stable key for list rendering — namespaced, so a user id and a session id that read the same stay two entries. */
+    /** Unique, stable key for list rendering — namespaced, so a user id and a row id that read the same stay two entries. */
     key: string;
     lastSeen: number;
-    /** Display name from the awareness blob, falling back to the user id, else the session id. */
+    /** Display name from the awareness blob, falling back to the user id, else the row id. */
     name: string;
 }
 
@@ -67,11 +68,11 @@ const presenceRoster = (members: ReadonlyArray<PresenceMemberLike>, currentUserI
     for (const member of members) {
         // An anonymous viewer is keyed by tab: there is nothing else to collapse
         // them by, and merging two strangers into one entry is worse than
-        // showing two. The two id spaces are namespaced because `sessionId` is
-        // client-chosen: an anonymous tab that picks a signed-in user's id as its
-        // session id must not fold into (and rename) that user's entry.
-        const label = member.userId ?? member.sessionId;
-        const key = member.userId === undefined ? `session:${member.sessionId}` : `user:${member.userId}`;
+        // showing two. The two id spaces are namespaced so an anonymous row whose
+        // id reads the same as a signed-in user's id never folds into (and
+        // renames) that user's entry.
+        const label = member.userId ?? member.id;
+        const key = member.userId === undefined ? `session:${member.id}` : `user:${member.userId}`;
         const name = explicitName(member);
         let entry = byPerson.get(key);
 

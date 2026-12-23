@@ -29,7 +29,7 @@
                 "lunora/saas-ui/core/index.ts": "b373aabe31c8b98181960ad4819eb54c1b296bd1146b6e6765651cd1d9084f9b",
                 "lunora/saas-ui/core/map-error.ts": "32cb36a3cd105f977bdb5f7311abbdc2b97d6f0baed24b7565cb4b4dcfe7f64d",
                 "lunora/saas-ui/core/overview.ts": "f4715c89d3c6b41b2322a630585f3b7d4047f0629f4c1502d1a42646d079af2a",
-                "lunora/saas-ui/core/presence.ts": "585df235726315220c6ffca63abed00a0b56de31352e05c2a644d00453507bed",
+                "lunora/saas-ui/core/presence.ts": "3f1d6b1f64e9d24e8a1e7f42918986b67dbead251b4970f94413d1243d8ae8cc",
                 "lunora/saas-ui/core/project-form.ts": "b0a615db2ceba0d5d749b51e3a1c5eae4f4ad3d5d16a802f35f0ddfbaace71ae",
                 "lunora/saas-ui/core/projects.ts": "115249253cb0701449dd2e2a91d21027f96e7cb2877648423d8e2bbe293addfe",
                 "lunora/saas-ui/core/store.ts": "12d8f674048806d79234d687bc5a139536769af04f5afaf32db031af55fc79b7",
@@ -49,12 +49,12 @@
         },
         "payment": {
             "files": {
-                "lunora/payment/index.ts": "2bc7c45abddd5b4adc0bac4f27a10f36f084fe327f25a1e4a1306bdb376bb191"
+                "lunora/payment/index.ts": "73421b2d65cfb8b3475f95b90ac3418c4a667572ee856ded8d7e2f692add77fb"
             }
         },
         "presence": {
             "files": {
-                "lunora/presence/index.ts": "bb52def2315fa380ad5a2d5154960e47f647beaf1470ad49ef2c06ea2f8d2c1f"
+                "lunora/presence/index.ts": "ff8addf2d6a88096b49515c68cb2daba3d9df676fcd9e7a9bd3bdfa6369365a8"
             }
         }
     },

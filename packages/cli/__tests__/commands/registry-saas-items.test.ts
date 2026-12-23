@@ -579,18 +579,34 @@ describe("item rls policies", () => {
         });
 
         it("lets a session write only rows it may own", async () => {
-            expect.assertions(5);
+            expect.assertions(7);
 
             const { presencePolicies } = await setup();
             const ada = { identity: { orgId: "org-a" }, userId: "ada" };
+            const bob = { identity: { orgId: "org-a" }, userId: "bob" };
 
             expect(can(presencePolicies, ada, "presence_present", "insert", { sessionId: "s", tenantId: "org-a", userId: "ada" })).toBe(true);
             expect(can(presencePolicies, ada, "presence_present", "insert", { sessionId: "s", tenantId: "org-a", userId: "bob" })).toBe(false);
             expect(can(presencePolicies, ada, "presence_present", "insert", { sessionId: "s", tenantId: "org-b", userId: "ada" })).toBe(false);
-            // A signed-in user may claim their session's anonymous row, never someone else's.
+            // Any signed-in caller of the tenant may claim an anonymous row: the policy cannot tell whose
+            // session it is. Only the session's own tab holds the unlisted `sessionId` that finds the row.
+            // An owned row stays with its owner.
             expect(can(presencePolicies, ada, "presence_present", "update", { tenantId: "org-a" }, { nextRow: { tenantId: "org-a", userId: "ada" } })).toBe(
                 true,
             );
+            expect(can(presencePolicies, bob, "presence_present", "update", { tenantId: "org-a" }, { nextRow: { tenantId: "org-a", userId: "bob" } })).toBe(
+                true,
+            );
+            expect(
+                can(
+                    presencePolicies,
+                    bob,
+                    "presence_present",
+                    "update",
+                    { tenantId: "org-a", userId: "ada" },
+                    { nextRow: { tenantId: "org-a", userId: "bob" } },
+                ),
+            ).toBe(false);
             expect(can(presencePolicies, null, "presence_present", "update", { tenantId: "", userId: "ada" }, { nextRow: { tenantId: "" } })).toBe(false);
         });
 

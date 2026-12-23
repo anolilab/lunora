@@ -23,11 +23,10 @@
  *
  *   - `byTenantRoomSession` — drives the heartbeat upsert lookup (one row per
  *     `(tenantId, roomId, sessionId)`), so re-heartbeats patch instead of
- *     churning. `sessionId` is client-supplied and `listPresent` exposes it to
- *     every room subscriber, so it is NOT an ownership key on its own — the
- *     heartbeat handler additionally rejects a patch whose existing row belongs
- *     to a different `userId`, so a participant can't reuse another visible
- *     `sessionId` to hijack their presence row. Its `(tenantId, roomId)` prefix
+ *     churning. `sessionId` is client-supplied and is the only key an anonymous
+ *     row has, so `listPresent` never returns it; a signed-in row is guarded by
+ *     its `userId` as well (the heartbeat handler refuses a patch whose existing
+ *     row belongs to a different user). Its `(tenantId, roomId)` prefix
  *     also serves the `listPresent` and targeted-`sweep` per-room scans, so no
  *     separate room index is needed (a standalone one would be a redundant prefix).
  *

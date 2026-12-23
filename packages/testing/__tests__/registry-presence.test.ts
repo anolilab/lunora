@@ -117,7 +117,7 @@ export { v };`,
         await t.mutation(item.heartbeat, { data, roomId: "room-1", sessionId: "sess-1" });
 
         await expect(t.query(item.listPresent, { roomId: "room-1" })).resolves.toStrictEqual([
-            expect.objectContaining({ data, roomId: "room-1", sessionId: "sess-1" }),
+            { data, id: expect.any(String), lastSeen: NOW, roomId: "room-1" },
         ]);
     });
 
@@ -135,18 +135,86 @@ export { v };`,
         await expect(ada.query(item.listPresent, { roomId: "room-1" })).resolves.toStrictEqual([]);
     });
 
-    it("never lets an anonymous caller remove an anonymous row, whose sessionId listPresent shows to the room", async () => {
+    it("never lets an anonymous caller remove an anonymous row, which has no owner to match", async () => {
         expect.assertions(2);
 
         const t = start();
 
         await t.mutation(item.heartbeat, { roomId: "room-1", sessionId: "sess-anon" });
 
-        // Anyone in the room can read `sess-anon`, so an anonymous leave proves nothing about who asks.
         await expect(t.mutation(item.leave, { roomId: "room-1", sessionId: "sess-anon" })).resolves.toStrictEqual({ left: false });
-        await expect(t.query(item.listPresent, { roomId: "room-1" })).resolves.toStrictEqual([
-            expect.objectContaining({ roomId: "room-1", sessionId: "sess-anon" }),
-        ]);
+        await expect(t.query(item.listPresent, { roomId: "room-1" })).resolves.toStrictEqual([expect.objectContaining({ roomId: "room-1" })]);
+    });
+
+    describe("presence registry item — anonymous sessions", () => {
+        /** Every string a room member can read off a listed row, each tried as the `sessionId` to heartbeat under. */
+        const listedStrings = (rows: unknown): string[] =>
+            (rows as Record<string, unknown>[]).flatMap((row) => Object.values(row).filter((value): value is string => typeof value === "string"));
+
+        const visitorJoins = async (t: TestHarness): Promise<void> => {
+            await t.mutation(item.heartbeat, { data: { name: "Visitor" }, roomId: "room-1", sessionId: "sess-visitor" });
+        };
+
+        it("never lists a session id, so no member can address another's row", async () => {
+            expect.assertions(1);
+
+            const t = start();
+
+            await visitorJoins(t);
+
+            const listed = (await t.query(item.listPresent, { roomId: "room-1" })) as Record<string, unknown>[];
+
+            expect(listed.map((row) => Object.keys(row).toSorted((a, b) => a.localeCompare(b)))).toStrictEqual([["data", "id", "lastSeen", "roomId"]]);
+        });
+
+        it("keeps a visitor's row when a signed-in member heartbeats under everything the room lists for it", async () => {
+            expect.assertions(2);
+
+            const t = start();
+            const mallory = t.withIdentity({ userId: "mallory" });
+
+            await visitorJoins(t);
+
+            const candidates = listedStrings(await mallory.query(item.listPresent, { roomId: "room-1" }));
+
+            await Promise.all(
+                candidates.map(async (candidate) =>
+                    mallory.mutation(item.heartbeat, { data: { name: "Visitor (spoofed)" }, roomId: "room-1", sessionId: candidate }),
+                ),
+            );
+
+            const visitor = (await t.query(item.listPresent, { roomId: "room-1" })) as Record<string, unknown>[];
+
+            expect(visitor.find((row) => row["userId"] === undefined)).toMatchObject({ data: { name: "Visitor" } });
+            // The visitor's own tab keeps heartbeating its session.
+            await expect(t.mutation(item.heartbeat, { data: { name: "Visitor" }, roomId: "room-1", sessionId: "sess-visitor" })).resolves.toBeDefined();
+        });
+
+        it("lets the session's own tab claim its anonymous row on sign-in", async () => {
+            expect.assertions(1);
+
+            const t = start();
+
+            await visitorJoins(t);
+            await t.withIdentity({ userId: "ada" }).mutation(item.heartbeat, { data: { name: "Ada" }, roomId: "room-1", sessionId: "sess-visitor" });
+
+            await expect(t.query(item.listPresent, { roomId: "room-1" })).resolves.toStrictEqual([
+                expect.objectContaining({ data: { name: "Ada" }, userId: "ada" }),
+            ]);
+        });
+
+        it("still refuses a heartbeat under a session a signed-in member owns", async () => {
+            expect.assertions(2);
+
+            const t = start();
+
+            await t.withIdentity({ userId: "ada" }).mutation(item.heartbeat, { roomId: "room-1", sessionId: "sess-ada" });
+
+            await expect(t.mutation(item.heartbeat, { roomId: "room-1", sessionId: "sess-ada" })).rejects.toThrow(/different user/u);
+            await expect(t.withIdentity({ userId: "mallory" }).mutation(item.heartbeat, { roomId: "room-1", sessionId: "sess-ada" })).rejects.toThrow(
+                /different user/u,
+            );
+        });
     });
 
     it("refuses a payload with too many entries", async () => {
@@ -194,7 +262,7 @@ export { v };`,
             // No `orgId` claim is the app-wide tenant, which holds no organization's rooms.
             await expect(eve.query(item.listPresent, { roomId: "board" })).resolves.toStrictEqual([]);
             await expect(ada.query(item.listPresent, { roomId: "board" })).resolves.toStrictEqual([
-                expect.objectContaining({ roomId: "board", sessionId: "sess-ada", userId: "ada" }),
+                expect.objectContaining({ roomId: "board", userId: "ada" }),
             ]);
         });
 
@@ -210,10 +278,10 @@ export { v };`,
             await bob.mutation(item.heartbeat, { data: { name: "Bob" }, roomId: "board", sessionId: "sess-ada" });
 
             await expect(ada.query(item.listPresent, { roomId: "board" })).resolves.toStrictEqual([
-                expect.objectContaining({ data: { name: "Ada" }, sessionId: "sess-ada", userId: "ada" }),
+                expect.objectContaining({ data: { name: "Ada" }, userId: "ada" }),
             ]);
             await expect(bob.query(item.listPresent, { roomId: "board" })).resolves.toStrictEqual([
-                expect.objectContaining({ data: { name: "Bob" }, sessionId: "sess-ada", userId: "bob" }),
+                expect.objectContaining({ data: { name: "Bob" }, userId: "bob" }),
             ]);
         });
 
@@ -280,13 +348,14 @@ export { v };`,
 
             const t = start();
 
-            await t.run(async (ctx) => {
+            const appRow = await t.run(async (ctx) => {
                 await ctx.db.insert("presence_present", { lastSeen: NOW, roomId: "lobby", sessionId: "legacy" });
-                await ctx.db.insert("presence_present", { lastSeen: NOW, roomId: "lobby", sessionId: "app", tenantId: "" });
+
+                return ctx.db.insert("presence_present", { lastSeen: NOW, roomId: "lobby", sessionId: "app", tenantId: "" });
             });
 
             await expect(t.withIdentity({ userId: "eve" }).query(item.listPresent, { roomId: "lobby" })).resolves.toStrictEqual([
-                expect.objectContaining({ sessionId: "app" }),
+                expect.objectContaining({ id: appRow }),
             ]);
         });
 

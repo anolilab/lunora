@@ -22,7 +22,8 @@
  *   - **listPresent** (query) — the non-expired members of the caller's room, newest
  *     heartbeat first. Subscribe to it for a reactive "who's here" list; the TTL
  *     filter ({@link PRESENCE_TTL_MS}) drops members that stopped heart-beating,
- *     so no client-side reaping is needed.
+ *     so no client-side reaping is needed. It lists each member under its row `id`,
+ *     never its `sessionId` (see {@link PresenceMember}).
  *   - **sweep** (internal mutation) — hard-delete expired rows in the shard it runs
  *     on, across every tenant by default or for one `(tenantId, roomId)` pair. Stale
  *     rows already vanish from `listPresent` via the read-time filter, and the
@@ -107,8 +108,10 @@ export const presencePolicies = definePolicies([
         table: "presence_present",
         when: ({ auth, row }) => row?.["tenantId"] === presenceTenant(auth.identity) && ownerOf(row) === (auth.userId ?? undefined),
     }),
-    // Checked on the stored row and on the replacement: an anonymous row may be claimed by its
-    // session's signed-in user, an owned row stays with its owner.
+    // Checked on the stored row and on the replacement: an owned row stays with its owner, and an
+    // anonymous row may be claimed by any signed-in caller of the tenant. The policy cannot tell
+    // whose session it is; what limits the claim to the session's own client is that only that
+    // client holds the `sessionId` the row is found by, because `listPresent` never returns it.
     definePolicy({
         on: "update",
         table: "presence_present",
@@ -136,16 +139,24 @@ export const presenceSweepPolicies = definePolicies([
     }),
 ]);
 
-/** A single present member as returned by `listPresent`. */
+/**
+ * A single present member as returned by `listPresent`.
+ *
+ * The client's `sessionId` is deliberately absent. It is the only thing that ties an anonymous
+ * row to the tab that created it: `heartbeat` finds a row by it, and a signed-in caller may claim
+ * an anonymous row. Listed to the room, it would let any member heartbeat under a visitor's
+ * session, take the row over and lock the visitor out. `id` is the row's handle for keys and rosters; no
+ * function takes it.
+ */
 interface PresenceMember {
     /** Opaque awareness blob (selection, cursor, name, color…). */
     data?: Record<string, unknown>;
+    /** The row's document id: stable for the session's lifetime, unique in the room. */
+    id: string;
     /** Last heartbeat time (epoch ms). */
     lastSeen: number;
     /** The room / channel / document this presence is scoped to, as the client named it. */
     roomId: string;
-    /** Stable per-tab / per-connection id. */
-    sessionId: string;
     /** Authenticated user id, when known. */
     userId?: string;
 }
@@ -226,12 +237,13 @@ export const heartbeat = mutation
             .withIndex("byTenantRoomSession", (q) => q.eq("tenantId", tenantId).eq("roomId", roomId).eq("sessionId", sessionId))
             .first();
 
-        // Ownership guard. `sessionId` is client-supplied and `listPresent`
-        // exposes it to every room subscriber, so without this a participant
-        // could reuse another visible `sessionId` and overwrite that member's
-        // presence row. Reject a heartbeat that targets a row owned by a
-        // *different* authenticated user; an anonymous caller (no `userId`)
-        // likewise may not patch a row that belongs to an authenticated user.
+        // Ownership guard. A signed-in user's row stays theirs: a heartbeat
+        // that targets a row owned by a *different* user, or an anonymous
+        // heartbeat on an owned row, is refused. An anonymous row has no owner
+        // to compare, so the client-held `sessionId` is its only key; any caller
+        // holding it may refresh the row, and a signed-in one claims it, which is
+        // how a tab's anonymous session becomes the user's after sign-in. That is
+        // sound only while `listPresent` keeps the `sessionId` to itself.
         if (existing && existing["userId"] !== undefined && existing["userId"] !== userId) {
             // Coded, not a bare `Error`: an uncoded throw is redacted to a
             // generic 500, so the caller sees a server fault instead of the
@@ -269,8 +281,8 @@ export const heartbeat = mutation
  * Drop the caller's own presence row for `roomId` now, instead of letting it age out. Pass it as
  * `usePresence`'s `leave` option: the hook calls it as a room is left with the socket still open (a
  * room switch, an unmount), which no disconnect sees. Only the signed-in user who owns the row may
- * remove it. An anonymous row is never removed here: `listPresent` shows every member's
- * `sessionId` to the room, so an anonymous caller naming one proves nothing; it ages out instead.
+ * remove it. An anonymous row ages out instead: the delete grant is drawn by owner, and an
+ * anonymous row has none to match.
  */
 export const leave = mutation
     .input({ roomId: v.string().max(256), sessionId: v.string().max(256) })
@@ -311,9 +323,9 @@ export const listPresent = query
             .filter((row) => (row["lastSeen"] as number) > cutoff)
             .map((row) => {
                 const member: PresenceMember = {
+                    id: row["_id"] as string,
                     lastSeen: row["lastSeen"] as number,
                     roomId: row["roomId"] as string,
-                    sessionId: row["sessionId"] as string,
                 };
 
                 if (row["userId"] !== undefined) {

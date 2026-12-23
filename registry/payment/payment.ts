@@ -25,7 +25,8 @@
  *      call fails with `UNKNOWN_TABLE`.
  *   1. Wire `payment: (env) => ({ adapter: ..., ... })` in your worker entry
  *      `createShardDO({ ... })` call — the adapter reads `STRIPE_SECRET_KEY`
- *      and `STRIPE_WEBHOOK_SECRET` from env.
+ *      and `STRIPE_WEBHOOK_SECRET` from env. Then list the prices you sell in
+ *      {@link PURCHASABLE_PRICE_IDS} below: `checkout` refuses every other one.
  *   2. Add the webhook HTTP route via `httpRouter()`. Answer with
  *      `webhookResponse(result)` — NOT `Response.json(result)`: only the JSON
  *      payload crosses the `runAction` boundary, so the status has to be
@@ -110,10 +111,24 @@ const appOrigin = (): string => {
 };
 
 /**
+ * The prices `checkout` may open a subscription on — normally every id your
+ * `entitlements.plans[*].priceIds` names in `createShardDO`.
+ *
+ * The client picks the `priceId`, and the provider accepts any price active in
+ * your account: a grandfathered or internal price that maps to a plan, or one an
+ * app gating on "has an active subscription" honours just the same. So the
+ * catalog is checked here, before the provider sees the id. Empty until you fill
+ * it in, so a fresh install refuses every checkout rather than selling whatever
+ * the account holds.
+ */
+const PURCHASABLE_PRICE_IDS: ReadonlySet<string> = new Set<string>([]);
+
+/**
  * Start a checkout session and hand the client the redirect URL.
  *
  * The authenticated user (from `ctx.auth.userId`) is the payment reference,
- * so the resulting subscription/customer is linked to them. Requires auth.
+ * so the resulting subscription/customer is linked to them. Requires auth, and
+ * a `priceId` listed in {@link PURCHASABLE_PRICE_IDS}.
  */
 export const checkout = action.input({ priceId: v.string().max(512) }).action(async ({ args: { priceId }, ctx }): Promise<{ url: string }> => {
     const referenceId = ctx.auth.userId;
@@ -122,6 +137,15 @@ export const checkout = action.input({ priceId: v.string().max(512) }).action(as
         // Coded, not a bare `Error`: an uncoded throw is redacted to a generic
         // 500, so the caller sees a server fault instead of "sign in first".
         throw new LunoraError("UNAUTHORIZED", "@lunora/payment: checkout requires an authenticated user — pass `resolveIdentity` to `createWorker`");
+    }
+
+    if (!PURCHASABLE_PRICE_IDS.has(priceId)) {
+        throw new LunoraError(
+            "UNPROCESSABLE",
+            PURCHASABLE_PRICE_IDS.size === 0
+                ? "@lunora/payment: checkout sells no price yet — list your plans' price ids in PURCHASABLE_PRICE_IDS in lunora/payment/index.ts"
+                : "@lunora/payment: unknown price — pick one of the plans this app sells",
+        );
     }
 
     const result = await ctx.payments.createCheckout({

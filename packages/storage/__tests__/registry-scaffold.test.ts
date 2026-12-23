@@ -64,10 +64,12 @@ const itemEnv: Record<string, unknown> = {};
 /** The handler shape the stub builders hand back: the item's own function. */
 type ItemHandler = (invocation: { args: Record<string, unknown>; ctx: Record<string, unknown> }) => Promise<{ key: string; url: string }>;
 
-/** The two URL-minting handlers the item exports. */
+/** The handlers the item exports. */
 interface ItemHandlers {
+    deleteObject: (invocation: { args: { key: string }; ctx: Record<string, unknown> }) => Promise<{ ok: true }>;
     generateUploadUrl: ItemHandler;
     getDownloadUrl: ItemHandler;
+    listObjects: (invocation: { args: { prefix?: string }; ctx: Record<string, unknown> }) => Promise<{ objects: { key: string }[] }>;
 }
 
 /**
@@ -218,6 +220,68 @@ describe("storage registry item scaffold", () => {
             await expect(getDownloadUrl({ args: { key: "avatar.png" }, ctx: { auth: owner } })).rejects.toThrow(
                 /no base URL to sign against[\s\S]*a query[\s\S]*STORAGE_PUBLIC_BASE_URL/u,
             );
+        });
+    });
+
+    describe("owner folder", () => {
+        /** Bind an in-memory bucket honouring `prefix`, holding one object of user `a/b`'s shape; returns the keys it deletes. */
+        const installBucket = (): string[] => {
+            const objects = new Map([["storage/a/b/x", { key: "storage/a/b/x", size: 1, uploaded: new Date(0) }]]);
+            const deleted: string[] = [];
+            const bucket = {
+                delete: async (key: string) => {
+                    deleted.push(key);
+                    objects.delete(key);
+                },
+                list: async ({ prefix }: { prefix?: string }) => {
+                    return { objects: [...objects.values()].filter((object) => object.key.startsWith(prefix ?? "")), truncated: false };
+                },
+            };
+
+            Object.assign(itemEnv, { STORAGE_PUBLIC_BASE_URL: "", STORAGE_SIGNING_SECRET: "s".repeat(32), UPLOADS: bucket });
+
+            return deleted;
+        };
+
+        const as = (userId: string): Record<string, unknown> => {
+            return { auth: { userId }, origin: appOrigin };
+        };
+
+        it("refuses a user id containing `/` on every endpoint, so no user's folder nests inside another's", async () => {
+            expect.assertions(5);
+
+            const deleted = installBucket();
+
+            const item = await loadItem();
+            const forbidden = { code: "FORBIDDEN" };
+
+            await expect(item.getDownloadUrl({ args: { key: "x" }, ctx: as("a/b") })).rejects.toMatchObject(forbidden);
+            await expect(item.generateUploadUrl({ args: { contentType: "image/png", key: "x" }, ctx: as("a/b") })).rejects.toMatchObject(forbidden);
+            await expect(item.deleteObject({ args: { key: "x" }, ctx: as("a/b") })).rejects.toMatchObject(forbidden);
+            await expect(item.listObjects({ args: {}, ctx: as("a/b") })).rejects.toMatchObject(forbidden);
+            expect(deleted).toStrictEqual([]);
+        });
+
+        it("refuses an empty user id, whose folder would be the root that holds every user's", async () => {
+            expect.assertions(2);
+
+            installBucket();
+
+            const item = await loadItem();
+
+            await expect(item.listObjects({ args: {}, ctx: as("") })).rejects.toMatchObject({ code: "FORBIDDEN" });
+            await expect(item.getDownloadUrl({ args: { key: "a/b/x" }, ctx: as("") })).rejects.toMatchObject({ code: "FORBIDDEN" });
+        });
+
+        it("still lets a user keep nested keys under their own folder", async () => {
+            expect.assertions(2);
+
+            installBucket();
+
+            const item = await loadItem();
+
+            await expect(item.getDownloadUrl({ args: { key: "b/x" }, ctx: as("a") })).resolves.toMatchObject({ key: "storage/a/b/x" });
+            await expect(item.listObjects({ args: {}, ctx: as("a") })).resolves.toMatchObject({ objects: [{ key: "b/x" }] });
         });
     });
 

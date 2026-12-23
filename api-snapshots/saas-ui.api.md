@@ -344,8 +344,8 @@ interface Plan {
 ```ts
 interface PresenceMemberLike {
     data?: Record<string, unknown>;
+    id: string;
     lastSeen: number;
-    sessionId: string;
     userId?: string;
 }
 ```

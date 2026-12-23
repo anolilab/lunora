@@ -197,6 +197,14 @@ const makeStorage = (publicBaseUrl?: string): Storage => {
  * we require an authenticated identity. If you want a public namespace, add a
  * separate, read-only public path — never wire `deleteObject` /
  * `generateUploadUrl` to a shared anonymous prefix.
+ *
+ * The userId must be exactly one key segment. A `/` in it nests one user's
+ * folder inside another's: user `a` with key `b/x` and user `a/b` with key `x`
+ * are both `storage/a/b/x`, and `a`'s `listObjects` enumerates `a/b`'s objects.
+ * An empty one makes the folder `storage/` itself, which holds every user's.
+ * Generated ids never contain `/`, but a JWT or Access `sub` is passed through
+ * as issued, so the boundary is drawn here. Refused rather than encoded: an
+ * encoding would move the prefix of existing ids and orphan their objects.
  */
 const requireOwner = (userId: string | null): string => {
     if (userId === null || userId === undefined) {
@@ -205,6 +213,13 @@ const requireOwner = (userId: string | null): string => {
         throw new LunoraError(
             "UNAUTHORIZED",
             "@lunora/storage registry item: this endpoint requires an authenticated user. Pass `resolveIdentity` to `createWorker` (see the auth registry item), or add a deliberate public path.",
+        );
+    }
+
+    if (userId === "" || userId.includes("/")) {
+        throw new LunoraError(
+            "FORBIDDEN",
+            "@lunora/storage registry item: this user id cannot own a storage folder — an empty id or one containing `/` would overlap other users' keys. Map it to a `/`-free id in `requireOwner`.",
         );
     }
 

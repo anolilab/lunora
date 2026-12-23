@@ -84,16 +84,24 @@ const presenceTenant = (identity: unknown): string => {
     return orgId;
 };
 
-/** A single present member as returned by `listPresent`. */
+/**
+ * A single present member as returned by `listPresent`.
+ *
+ * The client's `sessionId` is deliberately absent. It is the only thing that ties an anonymous
+ * row to the tab that created it: `heartbeat` finds a row by it, and a signed-in caller may claim
+ * an anonymous row. Listed to the room, it would let any member heartbeat under a visitor's
+ * session, take the row over and lock the visitor out. `id` is the row's handle for keys and
+ * rosters; no function takes it.
+ */
 interface PresenceMember {
     /** Opaque awareness blob (selection, cursor, name, color…). */
     data?: Record<string, unknown>;
+    /** The row's document id: stable for the session's lifetime, unique in the room. */
+    id: string;
     /** Last heartbeat time (epoch ms). */
     lastSeen: number;
     /** The room / channel / document this presence is scoped to, as the client named it. */
     roomId: string;
-    /** Stable per-tab / per-connection id. */
-    sessionId: string;
     /** Authenticated user id, when known. */
     userId?: string;
 }
@@ -173,12 +181,13 @@ export const heartbeat = mutation
             .withIndex("byTenantRoomSession", (q) => q.eq("tenantId", tenantId).eq("roomId", roomId).eq("sessionId", sessionId))
             .first();
 
-        // Ownership guard. `sessionId` is client-supplied and `listPresent`
-        // exposes it to every room subscriber, so without this a participant
-        // could reuse another visible `sessionId` and overwrite that member's
-        // presence row. Reject a heartbeat that targets a row owned by a
-        // *different* authenticated user; an anonymous caller (no `userId`)
-        // likewise may not patch a row that belongs to an authenticated user.
+        // Ownership guard. A signed-in user's row stays theirs: a heartbeat
+        // that targets a row owned by a *different* user, or an anonymous
+        // heartbeat on an owned row, is refused. An anonymous row has no owner
+        // to compare, so the client-held `sessionId` is its only key; any caller
+        // holding it may refresh the row, and a signed-in one claims it, which is
+        // how a tab's anonymous session becomes the user's after sign-in. That is
+        // sound only while `listPresent` keeps the `sessionId` to itself.
         if (existing?.["userId"] !== undefined && existing["userId"] !== userId) {
             // Coded, not a bare `Error`: an uncoded throw is redacted to a
             // generic 500, so the caller sees a server fault instead of the
@@ -237,9 +246,9 @@ export const listPresent = query.input({ roomId: v.string().max(256) }).query(as
     return rows
         .map((row) => {
             const member: PresenceMember = {
+                id: row["_id"],
                 lastSeen: row["lastSeen"],
                 roomId: row["roomId"],
-                sessionId: row["sessionId"],
             };
 
             if (row["userId"] !== undefined) {
