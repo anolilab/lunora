@@ -134,6 +134,7 @@ import { SQL, sql } from "drizzle-orm";
 
 import { assertWithinBatchCap, resolveBatchCap } from "../../../shared/batch-cap";
 import { isFieldPath, readFieldPath } from "../../../shared/json-field-path";
+import { memoizePromise } from "../../../shared/promise-memo";
 import asSql from "./as-sql";
 import type { LegacyTextColumns } from "./column-provisioning";
 import { MYSQL_EXACT_COLLATION, readLegacyTextColumns } from "./column-provisioning";
@@ -2248,11 +2249,9 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
         }
 
         const byDatabase = legacyTextByScope.get(provisionScope) ?? new Map<string, Promise<LegacyTextColumns>>();
-        const probe = byDatabase.get(database) ?? readLegacyTextColumns(options.exec, schema, dialect, database);
 
-        byDatabase.set(database, probe);
         legacyTextByScope.set(provisionScope, byDatabase);
-        legacyText = await probe;
+        legacyText = await memoizePromise(byDatabase, database, async () => readLegacyTextColumns(options.exec, schema, dialect, database));
     };
 
     /**

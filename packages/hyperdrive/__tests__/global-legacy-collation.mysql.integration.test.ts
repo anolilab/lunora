@@ -143,6 +143,34 @@ describe("a MySQL .global() table created before the utf8mb4_0900_bin pin", () =
         expect(message).toContain("ALTER TABLE `notesDiag` CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin");
     });
 
+    it("a failed collation lookup answers no request with folded matches, and the next request reads it again", async () => {
+        expect.hasAssertions();
+
+        await createLegacy("notes", "utf8mb4_general_ci");
+        await seed(writer(), "notes");
+
+        let failures = 0;
+        const flaky: MysqlHarness["exec"] = {
+            ...harness.exec,
+            all: async (query, parameters) => {
+                if (failures === 0 && query.includes("collation_name <>")) {
+                    failures += 1;
+
+                    throw new Error("Lost connection to MySQL server during query");
+                }
+
+                return harness.exec.all(query, parameters);
+            },
+        };
+        // One writer per request over one scope, as a host builds them.
+        const provisionScope = {};
+        const request = (): DatabaseWriterLike => createHyperdriveGlobalCtxDb({ engine: "mysql", exec: flaky, provisionScope, schema });
+
+        await expect(request().findMany("notes", { where: POLICY })).rejects.toThrow("Lost connection");
+        await expect(underPolicy(request(), "notes")).resolves.toStrictEqual(ONLY_ALICE);
+        expect(failures).toBe(1);
+    });
+
     it("control: a table that is already pinned raises no collation warning", async () => {
         expect.hasAssertions();
 

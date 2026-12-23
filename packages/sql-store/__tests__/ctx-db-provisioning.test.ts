@@ -7,6 +7,7 @@ import asSql from "../src/as-sql";
 import type { SqlCtxExec } from "../src/ctx-db";
 import { createSqlCtxDb } from "../src/ctx-db";
 import type { SqlDialect } from "../src/dialect";
+import renderFor from "./_helpers/render-for";
 
 /**
  * Coverage for `SqlCtxDbOptions.provisionScope` — the memo that decides how
@@ -192,6 +193,49 @@ describe("createSqlCtxDb — provisionScope", () => {
         await createSqlCtxDb({ clock: () => 1, dialect: sqliteDialect, exec, provisionScope, schema }).findMany("notes", {});
 
         expect(statements.filter((statement) => isCreateTable(statement)).length).toBeGreaterThan(0);
+    });
+});
+
+describe("reading the collations of a legacy MySQL table", () => {
+    const mysqlLike: SqlDialect = { ...sqliteDialect, name: "mysql", render: renderFor("mysql") };
+
+    it("fails the request whose lookup failed, and reads the collations again for the next one", async () => {
+        expect.assertions(4);
+
+        let lookups = 0;
+        const reads: string[] = [];
+        const exec: SqlCtxExec = {
+            all: async (query) => {
+                if (query.includes("collation_name <>")) {
+                    lookups += 1;
+
+                    if (lookups === 1) {
+                        throw new Error("connection dropped");
+                    }
+
+                    return [{ charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci", name: "body", tableName: "notes" }];
+                }
+
+                if (/^select .*from `notes` .*where .*`body`/iu.test(query)) {
+                    reads.push(query);
+                }
+
+                return [];
+            },
+            run: () => Promise.resolve(),
+        };
+        const provisionScope = {};
+        const request = async () =>
+            createSqlCtxDb({ clock: () => 1, dialect: mysqlLike, exec, provisionScope, schema }).findMany("notes", { where: { body: "alice" } });
+
+        await expect(request()).rejects.toThrow("connection dropped");
+
+        await request();
+        await request();
+
+        expect(lookups).toBe(2);
+        expect(reads).toHaveLength(2);
+        expect(reads.every((query) => query.includes("COLLATE utf8mb4_0900_bin"))).toBe(true);
     });
 });
 

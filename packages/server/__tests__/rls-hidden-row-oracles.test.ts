@@ -249,6 +249,167 @@ describe("a written foreign key to a parent the caller cannot read", () => {
     });
 });
 
+describe("a self-referencing foreign key next to a forged _id", () => {
+    const schema = defineSchema({
+        nodes: defineTable({ ownerId: v.string(), parentId: v.optional(v.id("nodes")) }).relations((r) => {
+            return { parent: r.one("nodes", { field: "parentId" }) };
+        }),
+    });
+    const policies = [own("nodes", "read"), own("nodes", "insert"), open("nodes", "update")];
+    const absent = "n_absent";
+
+    const seed = async (writer: any): Promise<void> => {
+        await writer.insert("nodes", { _id: "n_bob", ownerId: "bob" }, explicit);
+        await writer.insert("nodes", { _id: "n_alice", ownerId: "alice" }, explicit);
+    };
+
+    // The store mints the id (or keeps the row's own), so the `_id` in the document names no row being written.
+    const writes: Record<string, (db: any, parentId: string) => Promise<unknown>> = {
+        insert: async (db, parentId) => db.insert("nodes", { _id: parentId, ownerId: "alice", parentId }),
+        insertMany: async (db, parentId) => db.insertMany("nodes", [{ _id: parentId, ownerId: "alice", parentId }]),
+        "insert under a clientId": async (db, parentId) =>
+            db.insert("nodes", { _id: parentId, ownerId: "alice", parentId }, { ...explicit, clientId: "0b6e8f0a-3f0e-4c52-9d55-0c1f6c1f7a10" }),
+        patch: async (db, parentId) => db.patch("nodes", "n_alice", { _id: parentId, parentId }),
+        patchMany: async (db, parentId) => db.patchMany("nodes", [{ id: "n_alice", patch: { _id: parentId, parentId } }]),
+        replace: async (db, parentId) => db.replace("nodes", "n_alice", { _id: parentId, ownerId: "alice", parentId }),
+    };
+
+    it.each(Object.entries(writes))("%s: a hidden parent is refused exactly like an absent one, and nothing is attached", async (_name, write) => {
+        expect.assertions(3);
+
+        const writer = await setup(schema, seed);
+        const hidden = await outcome(asUser(writer, "alice", policies, async (db) => write(db, "n_bob")));
+        const missing = await outcome(asUser(writer, "alice", policies, async (db) => write(db, absent)));
+
+        expect(missing).toMatch(/^VALIDATION_ERROR/u);
+        expect(hidden).toBe(missing.replace(absent, "n_bob"));
+        await expect(writer.findMany("nodes", { where: { parentId: "n_bob" } })).resolves.toStrictEqual(expect.objectContaining({ page: [] }));
+    });
+
+    it.each([
+        ["patch", async (db: any) => db.patch("nodes", "n_alice", { parentId: "n_alice" })],
+        ["replace", async (db: any) => db.replace("nodes", "n_alice", { ownerId: "alice", parentId: "n_alice" })],
+        ["a trusted insert", async (db: any) => db.insert("nodes", { _id: "n_new", ownerId: "alice", parentId: "n_new" }, explicit)],
+    ] as const)("control: %s may point a row at itself", async (_name, write) => {
+        expect.assertions(1);
+
+        const writer = await setup(schema, seed);
+
+        await expect(outcome(asUser(writer, "alice", policies, write))).resolves.toBe("ok");
+    });
+});
+
+describe("a write whose foreign keys the store does not check", () => {
+    const schema = defineSchema({
+        folders: defineTable({ ownerId: v.string() }),
+        notes: defineTable({ folderId: v.id("folders"), ownerId: v.string() }).relations((r) => {
+            return { folder: r.one("folders", { field: "folderId" }) };
+        }),
+    });
+    const policies = [own("folders", "read"), own("notes", "read"), own("notes", "insert"), own("notes", "update")];
+    const absent = "f_absent";
+
+    const seed = async (writer: any): Promise<void> => {
+        await writer.insert("folders", { _id: "f_bob", ownerId: "bob" }, explicit);
+        await writer.insert("folders", { _id: "f_alice", ownerId: "alice" }, explicit);
+        await writer.insert("notes", { _id: "n_alice", folderId: "f_alice", ownerId: "alice" }, explicit);
+    };
+
+    const writes: Record<string, (db: any, folderId: string) => Promise<unknown>> = {
+        insertManyUnsafe: async (db, folderId) => db.insertManyUnsafe("notes", [{ folderId, ownerId: "alice" }]),
+        "trusted insert": async (db, folderId) => db.insert("notes", { folderId, ownerId: "alice" }, explicit),
+        "trusted replace": async (db, folderId) => db.replace("notes", "n_alice", { folderId, ownerId: "alice" }, explicit),
+    };
+
+    describe.each(Object.entries(writes))("%s", (name, write) => {
+        it.each([
+            ["with a policy of its own", policies],
+            ["with no policy of its own", [own("folders", "read")]],
+        ])(`${name}: a table %s refuses a hidden parent exactly like an absent one, and attaches nothing`, async (_label, active) => {
+            expect.assertions(3);
+
+            const writer = await setup(schema, seed);
+            const hidden = await outcome(asUser(writer, "alice", active, async (db) => write(db, "f_bob")));
+            const missing = await outcome(asUser(writer, "alice", active, async (db) => write(db, absent)));
+
+            expect(missing).toMatch(/^VALIDATION_ERROR/u);
+            expect(hidden).toBe(missing.replace(absent, "f_bob"));
+            await expect(writer.findMany("notes", { where: { folderId: "f_bob" } })).resolves.toStrictEqual(expect.objectContaining({ page: [] }));
+        });
+
+        it(`${name}: control, a readable parent is accepted`, async () => {
+            expect.assertions(1);
+
+            const writer = await setup(schema, seed);
+
+            await expect(outcome(asUser(writer, "alice", policies, async (db) => write(db, "f_alice")))).resolves.toBe("ok");
+        });
+
+        it(`${name}: control, a caller that reads every parent may write a dangling reference`, async () => {
+            expect.assertions(1);
+
+            const writer = await setup(schema, seed);
+            const admin = [definePolicy<TestContext>({ on: "read", table: "folders", when: () => true }), open("notes", "insert"), open("notes", "update")];
+
+            await expect(outcome(asUser(writer, "root", admin, async (db) => write(db, absent)))).resolves.toBe("ok");
+        });
+    });
+
+    it("control: a trusted replace keeps an unchanged key to a parent the caller cannot read", async () => {
+        expect.assertions(1);
+
+        const writer = await setup(schema, async (w) => {
+            await seed(w);
+            await w.insert("notes", { _id: "n_odd", folderId: "f_bob", ownerId: "alice" }, explicit);
+        });
+
+        await expect(
+            outcome(asUser(writer, "alice", policies, async (db) => db.replace("notes", "n_odd", { folderId: "f_bob", ownerId: "alice" }, explicit))),
+        ).resolves.toBe("ok");
+    });
+
+    describe("a parent in the same batch", () => {
+        const tree = defineSchema({
+            nodes: defineTable({ ownerId: v.string(), parentId: v.optional(v.id("nodes")) }).relations((r) => {
+                return { parent: r.one("nodes", { field: "parentId" }) };
+            }),
+        });
+        const treePolicies = [own("nodes", "read"), own("nodes", "insert")];
+        const importPair = async (writer: any, parentId: string, options?: { allowExplicitId: boolean }): Promise<string> =>
+            outcome(
+                asUser(writer, "alice", treePolicies, async (db) =>
+                    db.insertManyUnsafe(
+                        "nodes",
+                        [
+                            { ownerId: "alice", parentId },
+                            { _id: parentId, ownerId: "alice" },
+                        ],
+                        options,
+                    ),
+                ),
+            );
+        const seedTree = async (writer: any): Promise<void> => writer.insert("nodes", { _id: "n_bob", ownerId: "bob" }, explicit);
+
+        it("control: is accepted when the batch inserts it under an explicit id", async () => {
+            expect.assertions(1);
+
+            await expect(importPair(await setup(tree, seedTree), "n_new", explicit)).resolves.toBe("ok");
+        });
+
+        it("is refused when the store mints the ids, so the reference would dangle", async () => {
+            expect.assertions(1);
+
+            await expect(importPair(await setup(tree, seedTree), "n_new")).resolves.toMatch(/^VALIDATION_ERROR/u);
+        });
+
+        it("is refused when the explicit id is a hidden row", async () => {
+            expect.assertions(1);
+
+            await expect(importPair(await setup(tree, seedTree), "n_bob", explicit)).resolves.toMatch(/^VALIDATION_ERROR/u);
+        });
+    });
+});
+
 describe("related({ _id }) on a start row the caller cannot read", () => {
     const schema = defineSchema({
         notes: defineTable({ ownerId: v.string(), parentId: v.optional(v.id("notes")) }).relations((r) => {

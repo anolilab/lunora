@@ -3312,6 +3312,11 @@ describe("createSqlCtxDb — patchIf decides in one conditional UPDATE", () => {
                 all: async (query, parameters) => {
                     statements.push(query);
 
+                    // SQLite stands in for the engine and has no catalog; the MySQL collation lookup finds no legacy column.
+                    if (query.includes("information_schema")) {
+                        return [];
+                    }
+
                     return query.startsWith("EXPLAIN") ? [row] : base.all(query, parameters);
                 },
             };

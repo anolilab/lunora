@@ -501,6 +501,8 @@ maintenance window, for each table the warning names:
 ALTER TABLE `notes` CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin;
 ```
 
+A request whose collation lookup fails is refused, and the next one repeats the lookup.
+
 The aggregate (`__agg_`), rank (`__rank_`) and search companion tables need the same statement. A column outside
 `utf8mb4` is reported but compared as it is.
 

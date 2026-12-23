@@ -1543,7 +1543,9 @@ interface DatabaseWriter extends DatabaseReader {
      *
      * It is **"unsafe" only in that it bypasses the validation/trigger pipeline** —
      * RLS is **not** bypassed: secure-by-default and the table's insert policy still
-     * apply (the framework ships no RLS-bypassing writer). Pass `allowExplicitId` to
+     * apply (the framework ships no RLS-bypassing writer), and where a read policy
+     * hides some rows of a related table from the caller, a foreign key the other
+     * writes would check is refused unless the caller can read its row. Pass `allowExplicitId` to
      * preserve a supplied `_id` (import). Use only for data you trust; prefer
      * `insertMany` for anything user-supplied.
      */

@@ -179,6 +179,8 @@ be looked up in the same database:
   `v.union`, `v.object` or `v.record`, any foreign key to or from a `.shardBy()`
   or `.global()` table (the parent may be in another shard or database), and trusted
   imports that pass `allowExplicitId` (so a child may be written before its parent).
+  Under `rls()`, where a read policy hides some rows of the parent table from the caller,
+  an import must write the parent first: a parent the caller cannot read is refused.
   Nothing samples existing rows for dangling references either.
 
 <Callout type="warn">

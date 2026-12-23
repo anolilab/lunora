@@ -7178,6 +7178,7 @@ interface DatabaseWriterLike {
         value: null | number | string;
     }>>;
     insert: (tableName: string, document: Record<string, unknown>, options?: {
+        allowExplicitId?: boolean;
         clientId?: string;
         verify?: InsertVerifier;
     }) => Promise<string>;
@@ -7237,7 +7238,9 @@ interface DatabaseWriterLike {
     rankPageRows?: (tableName: string, indexName: string, options?: RankPageArgs) => Promise<ShardRankPageResultLike>;
     related?: (start: RelatedStartLike, options?: RelatedArgs) => Promise<RelatedPageLike>;
     relationEdges?: ReadonlyArray<RelationEdgeLike>;
-    replace: (table: string, id: string, document: Record<string, unknown>, options?: PatchWriteOptions) => Promise<void>;
+    replace: (table: string, id: string, document: Record<string, unknown>, options?: PatchWriteOptions & {
+        allowExplicitId?: boolean;
+    }) => Promise<void>;
     restore?: (table: string, id: string, options?: PatchWriteOptions) => Promise<void>;
     softDeleteFields?: ReadonlyMap<string, string>;
     unsetOnNullFields?: ReadonlyMap<string, ReadonlySet<string>>;

@@ -173,7 +173,11 @@ await ctx.db.insertManyUnsafe("events", rows, { allowExplicitId: true });
 It still applies column defaults, maintains all indexes and companions
 (search/aggregate/rank/CDC + live subscriptions), and **still enforces RLS**:
 secure-by-default and your table's insert policy apply exactly as for `insertMany`
-(there is no RLS-bypassing writer). `allowExplicitId` preserves a supplied `_id`.
+(there is no RLS-bypassing writer). [Foreign keys](/docs/concepts/constraints#foreign-key-integrity) are not checked for existence, except
+under `rls()` when a read policy hides some rows of the parent table from the caller. Then a key
+that `insert` would check is refused with `VALIDATION_ERROR` unless the caller can read its parent,
+or the same batch inserts it under an explicit id.
+`allowExplicitId` preserves a supplied `_id`.
 An id that contains a NUL character (U+0000) is refused with `BAD_REQUEST`, on every store.
 Use it only for data you control; reach for `insertMany` for anything user-supplied.
 
