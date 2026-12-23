@@ -80,6 +80,14 @@ describe("createWorkflows", () => {
         expect(() => workflows.get("missing")).toThrow(/no workflow named "missing".*known workflows: orderPipeline/s);
     });
 
+    it.each(["constructor", "__proto__", "toString", "hasOwnProperty"])("does not resolve the inherited Object member %s as a workflow", (name) => {
+        expect.assertions(1);
+
+        const workflows = createWorkflows({ bindings: { orderPipeline: fakeBinding() } });
+
+        expect(() => workflows.get(name)).toThrow(new RegExp(`no workflow named "${name}".*known workflows: orderPipeline`, "su"));
+    });
+
     it("reports when no workflows are declared", () => {
         expect.assertions(1);
 
