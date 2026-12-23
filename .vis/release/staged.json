@@ -3,6 +3,38 @@
   "recentlyNotified": [],
   "recentlyWalked": [
     {
+      "at": "2026-12-23T06:03:04.320Z",
+      "key": "@lunora/client@1.0.0-alpha.345"
+    },
+    {
+      "at": "2026-12-23T06:03:04.320Z",
+      "key": "@lunora/angular@1.0.0-alpha.288"
+    },
+    {
+      "at": "2026-12-23T06:03:04.320Z",
+      "key": "@lunora/do@1.0.0-alpha.345"
+    },
+    {
+      "at": "2026-12-23T06:03:04.320Z",
+      "key": "@lunora/react@1.0.0-alpha.327"
+    },
+    {
+      "at": "2026-12-23T06:03:04.320Z",
+      "key": "@lunora/react-native@1.0.0-alpha.268"
+    },
+    {
+      "at": "2026-12-23T06:03:04.320Z",
+      "key": "@lunora/solid@1.0.0-alpha.309"
+    },
+    {
+      "at": "2026-12-23T06:03:04.320Z",
+      "key": "@lunora/svelte@1.0.0-alpha.338"
+    },
+    {
+      "at": "2026-12-23T06:03:04.320Z",
+      "key": "@lunora/vue@1.0.0-alpha.338"
+    },
+    {
       "at": "2026-12-22T22:05:20.336Z",
       "key": "@lunora/codegen@1.0.0-alpha.503"
     },
@@ -369,40 +401,8 @@
     {
       "at": "2026-12-22T11:01:45.195Z",
       "key": "@lunora/auth@1.0.0-alpha.298"
-    },
-    {
-      "at": "2026-12-22T11:01:45.195Z",
-      "key": "@lunora/sql-store@1.0.0-alpha.268"
-    },
-    {
-      "at": "2026-12-22T11:01:45.195Z",
-      "key": "@lunora/d1@1.0.0-alpha.250"
-    },
-    {
-      "at": "2026-12-22T11:01:45.195Z",
-      "key": "@lunora/codegen@1.0.0-alpha.495"
-    },
-    {
-      "at": "2026-12-22T11:01:45.195Z",
-      "key": "@lunora/notify@1.0.0-alpha.126"
-    },
-    {
-      "at": "2026-12-22T11:01:45.195Z",
-      "key": "@lunora/testing@1.0.0-alpha.351"
-    },
-    {
-      "at": "2026-12-22T11:01:45.195Z",
-      "key": "@lunora/seed@1.0.0-alpha.286"
-    },
-    {
-      "at": "2026-12-22T11:01:45.195Z",
-      "key": "@lunora/react@1.0.0-alpha.324"
-    },
-    {
-      "at": "2026-12-22T11:01:45.195Z",
-      "key": "@lunora/studio@1.0.0-alpha.411"
     }
   ],
-  "updatedAt": "2026-12-22T22:05:20.337Z",
+  "updatedAt": "2026-12-23T06:03:04.320Z",
   "version": 1
 }
