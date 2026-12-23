@@ -1,3 +1,7 @@
+## @lunora/platform [1.0.0-alpha.102](https://github.com/anolilab/lunora/compare/@lunora/platform@1.0.0-alpha.101...@lunora/platform@1.0.0-alpha.102) (2026-12-23)
+
+- fix(do): run streams on relay-held sockets against the shard's data (#2197)
+
 ## @lunora/platform [1.0.0-alpha.101](https://github.com/anolilab/lunora/compare/@lunora/platform@1.0.0-alpha.100...@lunora/platform@1.0.0-alpha.101) (2026-12-23)
 
 - fix(do)!: retry vector syncs that fail after their write committed (#2163)

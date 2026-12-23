@@ -1,3 +1,7 @@
+## @lunora/shard-engine [1.0.0-alpha.260](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.259...@lunora/shard-engine@1.0.0-alpha.260) (2026-12-23)
+
+- fix(do): run streams on relay-held sockets against the shard's data (#2197)
+
 ## @lunora/shard-engine [1.0.0-alpha.259](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.258...@lunora/shard-engine@1.0.0-alpha.259) (2026-12-23)
 
 - fix(do): serve .global() shapes on sockets held by a relay (#2192)

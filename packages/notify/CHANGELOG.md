@@ -1,3 +1,7 @@
+## @lunora/notify [1.0.0-alpha.127](https://github.com/anolilab/lunora/compare/@lunora/notify@1.0.0-alpha.126...@lunora/notify@1.0.0-alpha.127) (2026-12-23)
+
+- fix(notify): refuse a non-canonical web-push endpoint at register (#2194)
+
 ## @lunora/notify [1.0.0-alpha.126](https://github.com/anolilab/lunora/compare/@lunora/notify@1.0.0-alpha.125...@lunora/notify@1.0.0-alpha.126) (2026-12-22)
 
 - release every package
