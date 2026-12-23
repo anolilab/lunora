@@ -26,7 +26,10 @@ describe("shardDO: live SSE connection teardown", () => {
 
         const shard = makeShard();
         const controller = new AbortController();
-        const response = await shard.fetch(new Request("https://x/_lunora/live/connect", { method: "GET", signal: controller.signal }));
+        // Named, and read again below, so it outlives the abort: Node links a request to its caller's signal weakly, and
+        // an abort never reaches one that was garbage-collected.
+        const request = new Request("https://x/_lunora/live/connect", { method: "GET", signal: controller.signal });
+        const response = await shard.fetch(request);
         const connectionId = response.headers.get("x-lunora-live-connection") ?? "";
 
         // An abrupt disconnect: the runtime aborts the request's signal; nobody cancels the body.
@@ -42,5 +45,7 @@ describe("shardDO: live SSE connection teardown", () => {
 
             expect(after.status).toBe(404);
         });
+
+        expect(request.signal.aborted).toBe(true);
     });
 });
