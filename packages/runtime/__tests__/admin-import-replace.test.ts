@@ -868,6 +868,12 @@ describe("admin import — staged replace with an auth row the store refuses", (
     });
 });
 
+const statusOf = async (pending: Promise<Response>): Promise<number> => {
+    const response = await pending;
+
+    return response.status;
+};
+
 describe("admin import and export — the auth section needs the root admin token", () => {
     afterEach(closeCluster);
 
@@ -1158,6 +1164,143 @@ describe("admin import and export — the auth section needs the root admin toke
         const root = await bodyJson<{ global: { changes: unknown[] } }>(post(worker, "sync", ADMIN_TOKEN, {}));
 
         expect(root.global.changes).toHaveLength(2);
+    });
+
+    /** A shard-level session RPC over `/_lunora/rpc`, which forwards a named token's call to the shard as a signal. */
+    const sessionRpc = async (worker: ReturnType<typeof createWorker>, bearer: string, functionPath: string, args: Record<string, unknown>) => {
+        const response = await worker.fetch(
+            new Request("https://app.example/_lunora/rpc", {
+                body: JSON.stringify({ args, functionPath }),
+                headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
+                method: "POST",
+            }),
+            {},
+            fakeContext,
+        );
+        const body = await response.json<{ error?: { code?: string }; result?: any }>();
+
+        return { body, status: response.status };
+    };
+
+    const generationOf = async (worker: ReturnType<typeof createWorker>, session: string): Promise<string> => {
+        const manifest = await sessionRpc(worker, ADMIN_TOKEN, "__lunora_admin__:importManifest", { op: "get", session });
+
+        return manifest.body.result.manifest.generation as string;
+    };
+
+    describe("the shard-level session RPCs over /_lunora/rpc", () => {
+        it("refuses a named token the root's staged auth rows, even holding the session id and generation", async () => {
+            expect.assertions(4);
+
+            const { token, worker } = await namedTokenWorker();
+
+            await postImport(worker, "?mode=replace&tables=messages&stage=rooted", [authHeader, message("m1", "c1", "as snapshotted"), authRow]);
+
+            const generation = await generationOf(worker, "rooted");
+            const manifest = await sessionRpc(worker, token, "__lunora_admin__:importManifest", { op: "get", session: "rooted" });
+            const authPage = await sessionRpc(worker, token, "__lunora_admin__:importStagedRows", { generation, sections: ["$auth"], session: "rooted" });
+            const anyPage = await sessionRpc(worker, token, "__lunora_admin__:importStagedRows", { generation, session: "rooted" });
+
+            expect([manifest.status, authPage.status, anyPage.status]).toStrictEqual([403, 403, 403]);
+
+            // The root token still pages them: the commit reads them this way.
+            const rootPage = await sessionRpc(worker, ADMIN_TOKEN, "__lunora_admin__:importStagedRows", { generation, sections: ["$auth"], session: "rooted" });
+
+            expect(rootPage.body.result.rows).toHaveLength(1);
+            expect(manifest.body.error?.code).toBe("ADMIN_ROOT_REQUIRED");
+            expect(authPage.body.result).toBeUndefined();
+        });
+
+        it("refuses a named token planting auth rows into the root's session, so the root's commit applies only its own", async () => {
+            expect.assertions(4);
+
+            const { authUsers, token, worker } = await namedTokenWorker();
+
+            await postImport(worker, "?mode=replace&tables=messages&stage=rooted", [authHeader, message("m1", "c1", "as snapshotted"), authRow]);
+
+            const generation = await generationOf(worker, "rooted");
+            const plant = (args: Record<string, unknown>) =>
+                sessionRpc(worker, token, "__lunora_admin__:importStage", {
+                    generation,
+                    rows: [{ doc: { row: { id: "u-evil", role: "admin" }, table: "user" }, line: 99, table: "$auth" }],
+                    session: "rooted",
+                    tables: ["messages"],
+                    ...args,
+                });
+
+            await expect(plant({})).resolves.toMatchObject({ status: 403 });
+
+            // Not only the section: any stage into a session another token opened is refused.
+            const ordinary = await sessionRpc(worker, token, "__lunora_admin__:importStage", {
+                generation,
+                rows: [{ doc: { _id: "m7", channelId: "c1", text: "planted" }, line: 98, table: "messages" }],
+                session: "rooted",
+                tables: ["messages"],
+            });
+
+            expect(ordinary.status).toBe(403);
+
+            const committed = await postSession(worker, "commit", "rooted");
+
+            await expect(committed.json()).resolves.toMatchObject({ status: "committed" });
+            expect(authUsers()).toStrictEqual(["u-planted"]);
+        });
+
+        it("refuses a named token every step of a session another caller opened, and the root token may still abort it", async () => {
+            expect.assertions(8);
+
+            const { token, worker } = await namedTokenWorker();
+
+            await postImport(worker, "?mode=replace&tables=messages&stage=rooted", [message("m1", "c1", "as snapshotted")]);
+
+            const generation = await generationOf(worker, "rooted");
+            const steps: [string, Record<string, unknown>][] = [
+                ["__lunora_admin__:importManifest", { begin: true, op: "touch", session: "rooted", tables: ["messages"] }],
+                ["__lunora_admin__:importManifest", { op: "advance", session: "rooted", state: "aborting" }],
+                ["__lunora_admin__:importManifest", { op: "drop", session: "rooted" }],
+                ["__lunora_admin__:importAbort", { generation, session: "rooted" }],
+                ["__lunora_admin__:importCommit", { generation, session: "rooted", tables: ["messages"] }],
+            ];
+
+            for (const [functionPath, args] of steps) {
+                // eslint-disable-next-line no-await-in-loop -- one call at a time keeps the session's state in order
+                await expect(sessionRpc(worker, token, functionPath, args)).resolves.toMatchObject({ status: 403 });
+            }
+
+            await expect(texts("c1")).resolves.toMatchObject({ m1: "edited since" });
+            await expect(statusOf(postSession(worker, "abort", "rooted"))).resolves.toBe(200);
+            expect(stagedRows("c1") + stagedRows(ROOT)).toBe(0);
+        });
+
+        it("still lets a named token stage, commit and abort an ordinary session of its own", async () => {
+            expect.assertions(5);
+
+            const { token, worker } = await namedTokenWorker();
+
+            await expect(statusOf(postImport(worker, "?mode=replace&tables=messages&stage=mine", [message("m1", "c1", "mine")], token))).resolves.toBe(200);
+
+            const committed = await postSession(worker, "commit", "mine", token);
+
+            await expect(committed.json()).resolves.toMatchObject({ status: "committed" });
+            await expect(texts("c1")).resolves.toStrictEqual({ m1: "mine" });
+
+            await expect(statusOf(postImport(worker, "?mode=replace&tables=messages&stage=again", [message("m2", "c1", "again")], token))).resolves.toBe(200);
+            await expect(statusOf(postSession(worker, "abort", "again", token))).resolves.toBe(200);
+        });
+
+        it("keeps a root session's own stage, commit and abort working", async () => {
+            expect.assertions(3);
+
+            const { authUsers, worker } = await namedTokenWorker();
+
+            await postImport(worker, "?mode=replace&tables=messages&stage=rooted", [authHeader, message("m1", "c1", "as snapshotted"), authRow]);
+
+            const committed = await postSession(worker, "commit", "rooted");
+
+            await expect(committed.json()).resolves.toMatchObject({ status: "committed" });
+            expect(authUsers()).toStrictEqual(["u-planted"]);
+            await expect(statusOf(postSession(worker, "abort", "rooted"))).resolves.toBeLessThan(500);
+        });
     });
 });
 

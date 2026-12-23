@@ -119,7 +119,9 @@ const FN = {
 
 /** Statuses for the session codes a shard or D1 answers with — the coordinator carries the code, not the status. */
 const SESSION_STATUS: Readonly<Record<string, number>> = {
+    ADMIN_ROOT_REQUIRED: 403,
     BAD_REQUEST: 400,
+    FORBIDDEN: 403,
     IMPORT_SESSION_CHANGED: 409,
     IMPORT_SESSION_CLOSED: 409,
     IMPORT_SESSION_COMMITTED: 409,

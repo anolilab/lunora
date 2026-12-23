@@ -67,13 +67,17 @@ interface ImportResult {
 
 const DEFAULT_BATCH_SIZE = 200;
 
+/** The table `name` declares, or `undefined`: a name off the wire may be `constructor` or `__proto__`, which a bare index resolves to a prototype member. */
+const declaredTable = (schema: SchemaLike, name: string): SchemaLike["tables"][string] | undefined =>
+    Object.hasOwn(schema.tables, name) ? schema.tables[name] : undefined;
+
 /**
  * Return every `.global()` table of `database` in the schema, optionally narrowed by an
  * allowlist. Tables of another database and shard-local tables are skipped here — they're handled by the DO
  * helpers — so callers get a clean separation between the two storage planes.
  */
 const selectGlobalTables = (schema: SchemaLike, requested?: ReadonlyArray<string>, database: string = DEFAULT_GLOBAL_DATABASE): string[] => {
-    const isGlobal = (table: string): boolean => holdsGlobalRows(schema.tables[table], database);
+    const isGlobal = (table: string): boolean => holdsGlobalRows(declaredTable(schema, table), database);
 
     if (requested && requested.length > 0) {
         return requested.filter((name) => isGlobal(name));
@@ -228,7 +232,7 @@ const systemFieldError = (document: Record<string, unknown>): string | undefined
 };
 
 const validateRow = (schema: SchemaLike, table: string, document: Record<string, unknown>): string | undefined => {
-    const definition = schema.tables[table];
+    const definition = declaredTable(schema, table);
 
     if (!definition) {
         return `unknown table: ${table}`;
@@ -569,7 +573,9 @@ const prepareRow = (schema: SchemaLike, dryRun: boolean, row: ExportRow, line: n
 
     // Only process globals here; shard-local rows are someone else's
     // responsibility (the DO importers handle those).
-    if (!holdsGlobalRows(schema.tables[table], database ?? DEFAULT_GLOBAL_DATABASE)) {
+    const definition = declaredTable(schema, table);
+
+    if (!holdsGlobalRows(definition, database ?? DEFAULT_GLOBAL_DATABASE)) {
         return { kind: "settled", outcome: { kind: "skip" } };
     }
 
@@ -611,7 +617,7 @@ const prepareRow = (schema: SchemaLike, dryRun: boolean, row: ExportRow, line: n
     }
 
     // Reached only past the global-table check above, so the definition exists.
-    decoded = normalizeUnsetOptionals(schema.tables[table], decoded);
+    decoded = normalizeUnsetOptionals(definition, decoded);
 
     const failure = validateRow(schema, table, decoded);
 

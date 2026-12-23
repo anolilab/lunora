@@ -906,7 +906,7 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
             // tagged form. Built here rather than at module scope because it
             // needs this shard's `sql` handle to tell a legacy row from a
             // current one.
-            const migration = LUNORA_MIGRATIONS[args.id] ?? buildReprojectionMigration(args.id, schema as unknown as SchemaLike, this.sql as SqlExec);
+            const migration = (Object.hasOwn(LUNORA_MIGRATIONS, args.id) ? LUNORA_MIGRATIONS[args.id] : undefined) ?? buildReprojectionMigration(args.id, schema as unknown as SchemaLike, this.sql as SqlExec);
 
             if (!migration) {
                 throw new LunoraError("MIGRATION_NOT_FOUND", `data migration "${args.id}" is not registered`, { status: 404 });
@@ -936,7 +936,7 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
         }
 
         protected override async runShardWrite(args: RunShardWriteArgs, headroom?: TransactionHeadroomTracker): Promise<RunShardWriteResult> {
-            const definition = (schema as unknown as SchemaLike).tables[args.table];
+            const definition = Object.hasOwn(schema.tables, args.table) ? (schema as unknown as SchemaLike).tables[args.table] : undefined;
 
             if (!definition) {
                 throw new LunoraError("UNKNOWN_TABLE", `unknown table: ${args.table}`, { status: 404 });

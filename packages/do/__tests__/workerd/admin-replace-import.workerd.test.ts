@@ -92,7 +92,7 @@ describe("replace import on workerd", () => {
             const sql = state.storage.sql as unknown as SqlExec;
             const now = Date.now();
 
-            const opened = touchImportManifest(sql, "s1", { begin: true, sections: ["kv"], shards: ["root"], tables: ["notes"] }, now).manifest;
+            const opened = touchImportManifest(sql, "s1", { opener: "root", begin: true, sections: ["kv"], shards: ["root"], tables: ["notes"] }, now).manifest;
 
             stageImportRows(
                 sql,
@@ -106,7 +106,7 @@ describe("replace import on workerd", () => {
                 ],
                 now,
             );
-            touchImportManifest(sql, "s1", { begin: false, tables: ["notes"] }, now);
+            touchImportManifest(sql, "s1", { opener: "root", begin: false, tables: ["notes"] }, now);
 
             expect(stagedImportPage(sql, "s1", { afterSeq: 0, limit: 10 }).rows.map((row) => row.doc["_id"])).toStrictEqual(["kept", "deleted-since"]);
             expect([...stagedImportIds(sql, "s1")].toSorted((a, b) => a.localeCompare(b))).toStrictEqual(["deleted-since", "kept"]);
@@ -136,7 +136,7 @@ describe("replace import on workerd", () => {
             const now = Date.now();
 
             stageImportRows(sql, "odd", "g1", [{ doc: { _id: "a" }, line: 1, table: "notes" }], now);
-            touchImportManifest(sql, "garbled", { begin: true, tables: ["notes"] }, now);
+            touchImportManifest(sql, "garbled", { opener: "root", begin: true, tables: ["notes"] }, now);
             [...state.storage.sql.exec(`UPDATE "__lunora_import_session__" SET state = 'mystery', expires_at = 0 WHERE session = 'odd'`)];
             [...state.storage.sql.exec(`UPDATE "__lunora_import_manifest__" SET manifest = 'not json', expires_at = 0 WHERE session = 'garbled'`)];
 

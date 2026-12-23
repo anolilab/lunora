@@ -12093,6 +12093,7 @@ abstract class ShardDO {
             },
             functionPath,
             args,
+            { token: this.adminCallTokens.get(args) },
         );
 
         // A commit swaps rows through the writer; flush so live subscribers re-run.
@@ -12103,13 +12104,30 @@ abstract class ShardDO {
 
     private async importAdminShard(args: Record<string, unknown>): Promise<Response> {
         const parsed = parseImportShardArgs(args);
-        const result = await this.runShardImport({
-            deletes: parsed.deletes,
-            dryRun: parsed.dryRun,
-            onConflict: parsed.onConflict,
-            rows: parsed.rows,
-            startLine: parsed.startLine,
-        });
+        let result: ImportShardResult;
+
+        try {
+            result = await this.runShardImport({
+                deletes: parsed.deletes,
+                dryRun: parsed.dryRun,
+                onConflict: parsed.onConflict,
+                rows: parsed.rows,
+                startLine: parsed.startLine,
+            });
+        } catch (error: unknown) {
+            // Rows before the failing one are already written (an append import is not one transaction), so the run is audited
+            // and subscribers flushed before the error is answered; otherwise those rows would land with no audit entry.
+            if (!parsed.dryRun) {
+                await this.flushChangedTables().catch((flushError: unknown) => {
+                    this.recordShapeError("importShard:flush", flushError);
+                });
+                this.recordAudit(args, "importShard", {
+                    detail: { error: error instanceof Error ? error.message : String(error), mode: "append", partial: true },
+                });
+            }
+
+            throw error;
+        }
 
         // A dry run writes nothing, so there is no table to flush and no change to audit. The echo is how a client tells a shard that
         // honoured the flag from one built before it existed, which ignores the flag, writes the rows and answers the same body.

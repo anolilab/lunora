@@ -75,6 +75,12 @@ interface ImportManifest {
     generation: string;
     /** Any `.global()` row was staged (in D1). */
     globals: boolean;
+
+    /**
+     * Who opened the session: `root`, or `token:<name>` for a named admin token. Only the opener (and, to abort, the root
+     * token) may stage into, read, advance or commit it, so a named token cannot reach a session it did not open.
+     */
+    opener: string;
     /** Staging requests begun and not yet finished. A commit is refused while any is. */
     pending: number;
     received: number;
@@ -92,6 +98,9 @@ interface ImportManifest {
     storage: boolean;
     tables: string[];
 }
+
+/** The `opener` of a session the root admin token opened. */
+const ROOT_IMPORT_OPENER = "root";
 
 const SESSION_PATTERN = /^[\w-]{1,64}$/u;
 const SHARD_STATES: ReadonlySet<string> = new Set(["committed", "staging"]);
@@ -163,7 +172,8 @@ const parseManifest = (raw: string): ImportManifest | undefined => {
         return undefined;
     }
 
-    return candidate as unknown as ImportManifest;
+    // A manifest written before sessions were bound to their opener belongs to the root token.
+    return { ...candidate, opener: typeof candidate.opener === "string" ? candidate.opener : ROOT_IMPORT_OPENER } as unknown as ImportManifest;
 };
 
 /** This shard's record of `session`, or `undefined` when it never staged here (or was swept). */
@@ -406,6 +416,8 @@ const writeImportManifest = (sql: SqlExec, manifest: ImportManifest): void => {
 interface ManifestTouch {
     begin: boolean;
     globals?: boolean;
+    /** Recorded when the session is opened; a later touch by another opener is refused by the caller. */
+    opener: string;
     received?: number;
     rejected?: number;
     sections?: ReadonlyArray<string>;
@@ -420,12 +432,13 @@ const sameTables = (a: ReadonlyArray<string>, b: ReadonlyArray<string>): boolean
     return [...a].toSorted(byName).join(",") === [...b].toSorted(byName).join(",");
 };
 
-const freshManifest = (session: string, tables: ReadonlyArray<string>): ImportManifest => {
+const freshManifest = (session: string, tables: ReadonlyArray<string>, opener: string): ImportManifest => {
     return {
         batches: 0,
         expiresAt: 0,
         generation: crypto.randomUUID(),
         globals: false,
+        opener,
         pending: 0,
         received: 0,
         rejected: 0,
@@ -468,7 +481,7 @@ const touchImportManifest = (sql: SqlExec, session: string, touch: ManifestTouch
         throw conflictError("IMPORT_SESSION_CORRUPT", `import session "${session}" has no staging request in flight to finish`);
     }
 
-    const base = existing ?? freshManifest(session, touch.tables);
+    const base = existing ?? freshManifest(session, touch.tables, touch.opener);
     const manifest: ImportManifest = {
         ...base,
         batches: base.batches + (touch.begin ? 1 : 0),
@@ -646,6 +659,7 @@ export {
     markShardImportCommitted,
     readImportManifest,
     readShardImportSession,
+    ROOT_IMPORT_OPENER,
     stagedImportIds,
     stagedImportPage,
     stageImportRows,

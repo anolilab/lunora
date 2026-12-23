@@ -26,9 +26,9 @@ const GEN = "gen-1";
 
 /** A manifest with one finished batch, ready for a commit's prepare. */
 const openSession = (session: string, tables: string[] = ["notes"]) => {
-    touchImportManifest(harness.sql, session, { begin: true, shards: ["c1"], tables }, NOW);
+    touchImportManifest(harness.sql, session, { opener: "root", begin: true, shards: ["c1"], tables }, NOW);
 
-    return touchImportManifest(harness.sql, session, { begin: false, tables }, NOW).manifest;
+    return touchImportManifest(harness.sql, session, { opener: "root", begin: false, tables }, NOW).manifest;
 };
 
 const exec = (query: string, ...parameters: unknown[]): void => {
@@ -138,18 +138,25 @@ describe("import staging", () => {
     it("accumulates a manifest across batches, and refuses other tables, a stray close, or a session being committed", () => {
         expect.assertions(5);
 
-        touchImportManifest(harness.sql, "s1", { begin: true, received: 2, sections: ["kv"], shards: ["c1"], tables: ["a", "b"] }, NOW);
+        touchImportManifest(harness.sql, "s1", { opener: "root", begin: true, received: 2, sections: ["kv"], shards: ["c1"], tables: ["a", "b"] }, NOW);
 
-        const { manifest } = touchImportManifest(harness.sql, "s1", { begin: false, rejected: 1, shards: ["c2", "c1"], tables: ["b", "a"] }, NOW);
+        const { manifest } = touchImportManifest(
+            harness.sql,
+            "s1",
+            { opener: "root", begin: false, rejected: 1, shards: ["c2", "c1"], tables: ["b", "a"] },
+            NOW,
+        );
 
         expect(manifest).toMatchObject({ batches: 1, pending: 0, received: 2, rejected: 1, sections: ["kv"], shards: ["c1", "c2"], state: "open" });
-        expect(() => touchImportManifest(harness.sql, "s1", { begin: true, tables: ["a"] }, NOW)).toThrow(/other tables/u);
-        expect(() => touchImportManifest(harness.sql, "s1", { begin: false, tables: ["a", "b"] }, NOW)).toThrow(/no staging request in flight/u);
+        expect(() => touchImportManifest(harness.sql, "s1", { opener: "root", begin: true, tables: ["a"] }, NOW)).toThrow(/other tables/u);
+        expect(() => touchImportManifest(harness.sql, "s1", { opener: "root", begin: false, tables: ["a", "b"] }, NOW)).toThrow(
+            /no staging request in flight/u,
+        );
 
         exec(`UPDATE "__lunora_import_manifest__" SET state = 'committing', manifest = json_set(manifest, '$.state', 'committing') WHERE session = 's1'`);
 
-        expect(() => touchImportManifest(harness.sql, "s1", { begin: true, tables: ["a", "b"] }, NOW)).toThrow(/committing/u);
-        expect(() => touchImportManifest(harness.sql, "nobody", { begin: false, tables: ["a"] }, NOW)).toThrow(/does not exist/u);
+        expect(() => touchImportManifest(harness.sql, "s1", { opener: "root", begin: true, tables: ["a", "b"] }, NOW)).toThrow(/committing/u);
+        expect(() => touchImportManifest(harness.sql, "nobody", { opener: "root", begin: false, tables: ["a"] }, NOW)).toThrow(/does not exist/u);
     });
 
     it("lets a commit begin only from a clean session that took no batch since its prepare", () => {
@@ -159,11 +166,11 @@ describe("import staging", () => {
 
         expect(() => advanceImportManifest(harness.sql, "clean", { batches: clean.batches - 1, state: "committing" }, NOW)).toThrow(/another batch/u);
 
-        touchImportManifest(harness.sql, "clean", { begin: true, tables: ["notes"] }, NOW);
+        touchImportManifest(harness.sql, "clean", { opener: "root", begin: true, tables: ["notes"] }, NOW);
 
         expect(() => advanceImportManifest(harness.sql, "clean", { batches: clean.batches + 1, state: "committing" }, NOW)).toThrow(/never finished/u);
 
-        touchImportManifest(harness.sql, "clean", { begin: false, rejected: 1, tables: ["notes"] }, NOW);
+        touchImportManifest(harness.sql, "clean", { opener: "root", begin: false, rejected: 1, tables: ["notes"] }, NOW);
 
         expect(() => advanceImportManifest(harness.sql, "clean", { batches: clean.batches + 1, state: "committing" }, NOW)).toThrow(/refused rows/u);
         expect(() => advanceImportManifest(harness.sql, "clean", { state: "committed" }, NOW)).toThrow(/is open/u);

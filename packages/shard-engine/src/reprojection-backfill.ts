@@ -173,7 +173,7 @@ const buildReprojectionMigration = (id: string, schema: SchemaLike, sql: SqlExec
         return undefined;
     }
 
-    const definition = schema.tables[table];
+    const definition = Object.hasOwn(schema.tables, table) ? schema.tables[table] : undefined;
 
     if (!definition) {
         return undefined;

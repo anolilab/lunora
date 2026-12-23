@@ -1364,6 +1364,7 @@ interface ImportManifest {
     expiresAt: number;
     generation: string;
     globals: boolean;
+    opener: string;
     pending: number;
     received: number;
     rejected: number;
@@ -1662,6 +1663,7 @@ type ManifestChange = {
 interface ManifestTouch {
     begin: boolean;
     globals?: boolean;
+    opener: string;
     received?: number;
     rejected?: number;
     sections?: ReadonlyArray<string>;
@@ -2123,6 +2125,12 @@ const REPROJECTION_MIGRATION_PREFIX = "__lunora_reproject__";
 
 ```ts
 const RLS_UNWRAP_SYMBOL: symbol;
+```
+
+### `ROOT_IMPORT_OPENER` (const)
+
+```ts
+const ROOT_IMPORT_OPENER = "root";
 ```
 
 ### `RangeOperandType` (type)

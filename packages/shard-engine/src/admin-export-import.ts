@@ -131,6 +131,10 @@ interface ImportShardResult {
 
 const DEFAULT_BATCH_SIZE = 200;
 
+/** The table `name` declares, or `undefined`: a name off the wire may be `constructor` or `__proto__`, which a bare index resolves to a prototype member. */
+const declaredTable = (schema: SchemaLike, name: string): SchemaLike["tables"][string] | undefined =>
+    Object.hasOwn(schema.tables, name) ? schema.tables[name] : undefined;
+
 /**
  * Filter the schema's table list down to the shard-local user tables that
  * should be exported. `.global()` tables are excluded; an explicit allowlist
@@ -138,7 +142,7 @@ const DEFAULT_BATCH_SIZE = 200;
  */
 const selectExportTables = (schema: SchemaLike, requested?: ReadonlyArray<string>): string[] => {
     const isShardLocal = (table: string): boolean => {
-        const definition = schema.tables[table];
+        const definition = declaredTable(schema, table);
 
         return definition !== undefined && definition.shardMode?.kind !== "global";
     };
@@ -240,7 +244,7 @@ const validateAgainstShape = (definition: SchemaLike["tables"][string], payload:
  * @returns `undefined` on success, or an error string describing the first validation failure
  */
 const validateImportRow = (schema: SchemaLike, table: string, record: Record<string, unknown>): string | undefined => {
-    const definition = schema.tables[table];
+    const definition = declaredTable(schema, table);
 
     if (!definition) {
         return `unknown table: ${table}`;
@@ -376,7 +380,7 @@ const rowShapeError = (schema: SchemaLike, row: ExportRow, line: number): Import
  * only the envelope and the `_id` it names are checked, never the table shape.
  */
 const deleteRowError = (schema: SchemaLike, row: ImportRow, line: number): ImportError | undefined => {
-    const definition = schema.tables[row.table];
+    const definition = declaredTable(schema, row.table);
 
     if (definition === undefined) {
         return { code: "BAD_ROW", line, message: `unknown table: ${row.table}`, table: row.table };
@@ -634,7 +638,7 @@ const tallyOutcome = (tally: ImportTally, outcome: RowOutcome, table: string, re
 /** The shard-local tables a replace import may write. Not `selectExportTables`: it reads an empty list as "every table". */
 const replaceScopeOf = (schema: SchemaLike, requested: ReadonlyArray<string> | undefined): string[] | undefined =>
     requested?.filter((table) => {
-        const definition = schema.tables[table];
+        const definition = declaredTable(schema, table);
 
         return definition !== undefined && definition.shardMode?.kind !== "global";
     });

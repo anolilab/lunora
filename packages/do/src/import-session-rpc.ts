@@ -14,7 +14,7 @@
  * the root shard keeps.
  */
 import { LunoraError } from "@lunora/errors";
-import type { ImportError, ImportShardResult, ImportStepResult, ManifestChange, SqlExec, StagedImportRow } from "@lunora/shard-engine";
+import type { ImportError, ImportManifest, ImportShardResult, ImportStepResult, ManifestChange, SqlExec, StagedImportRow } from "@lunora/shard-engine";
 import {
     ADMIN_FUNCTIONS,
     advanceImportManifest,
@@ -25,6 +25,7 @@ import {
     readImportManifest,
     readShardImportSession,
     replaceRefusal,
+    ROOT_IMPORT_OPENER,
     stagedImportIds,
     stagedImportPage,
     stageImportRows,
@@ -34,6 +35,40 @@ import {
 } from "@lunora/shard-engine";
 
 import type { RunShardImportArgs } from "./admin-rpc-args";
+
+/** Who called an import-session RPC: the root admin token (no `token`), or a named admin token. */
+interface ImportCaller {
+    token?: string;
+}
+
+const openerOf = (caller: ImportCaller): string => (caller.token === undefined ? ROOT_IMPORT_OPENER : `token:${caller.token}`);
+
+const forbidden = (message: string, code = "FORBIDDEN"): LunoraError => new LunoraError(code, message, { status: 403 });
+
+/**
+ * A session belongs to the caller that opened it. The manifest lives on the root shard, so a shard without one
+ * (any other shard) is guarded by the session's generation, which only the opener can read off the manifest.
+ * The root token may also abort, so an operator can clear a session a named token left behind.
+ */
+const assertSessionOpener = (shard: ImportSessionShard, session: string, caller: ImportCaller, now: number, rootMayAct = false): ImportManifest | undefined => {
+    const existing = readImportManifest(shard.sql, session, now);
+
+    if (existing !== undefined && existing.opener !== openerOf(caller) && !(rootMayAct && caller.token === undefined)) {
+        // A named token meeting the root's session gets the root-only answer the worker's own routes give.
+        throw existing.opener === ROOT_IMPORT_OPENER
+            ? forbidden(`import session "${session}" was opened by the root admin token`, "ADMIN_ROOT_REQUIRED")
+            : forbidden(`import session "${session}" was opened by another caller`);
+    }
+
+    return existing;
+};
+
+/** The `$auth` section holds every auth-table row, password hashes and second factors included: root only. */
+const assertAuthSectionAllowed = (caller: ImportCaller): void => {
+    if (caller.token !== undefined) {
+        throw forbidden("the `$auth` import section requires the root admin token", "ADMIN_ROOT_REQUIRED");
+    }
+};
 
 /** What the import-session RPCs need of the shard they run on. */
 interface ImportSessionShard {
@@ -91,7 +126,12 @@ const generationOf = (args: Record<string, unknown>): string => {
     return generation;
 };
 
-const stage = (shard: ImportSessionShard, args: Record<string, unknown>, now: number): { errors: ImportError[]; staged: Record<string, number> } => {
+const stage = (
+    shard: ImportSessionShard,
+    args: Record<string, unknown>,
+    caller: ImportCaller,
+    now: number,
+): { errors: ImportError[]; staged: Record<string, number> } => {
     const session = assertImportSessionId(args["session"]);
     const generation = generationOf(args);
     const tables = stringList(args["tables"]);
@@ -100,6 +140,20 @@ const stage = (shard: ImportSessionShard, args: Record<string, unknown>, now: nu
     const errors: ImportError[] = [];
 
     sweepImportStaging(shard.sql, now);
+
+    if (rows.some((row) => row.table === "$auth")) {
+        assertAuthSectionAllowed(caller);
+    }
+
+    const manifestHere = assertSessionOpener(shard, session, caller, now);
+
+    // On the shard holding the manifest, rows land only inside a batch the manifest counted (`touch` with `begin`): the
+    // commit refuses a session whose batch count moved since its prepare, so a stage outside one would slip past it.
+    if (manifestHere !== undefined && (manifestHere.state !== "open" || manifestHere.pending === 0)) {
+        throw new LunoraError("IMPORT_SESSION_CLOSED", `import session "${session}" takes rows only inside a staging request that began on its manifest`, {
+            status: 409,
+        });
+    }
 
     for (const row of rows) {
         const refusal = isSectionRow(row) ? undefined : replaceRefusal(scope, row);
@@ -165,13 +219,19 @@ const swapStaged = async (shard: ImportSessionShard, session: string, tables: Re
 /** Thrown inside the commit transaction to roll it back while keeping the outcome. */
 const ROLLBACK = new LunoraError("IMPORT_REFUSED", "staged import rolled back", { status: 400 });
 
-const commit = async (shard: ImportSessionShard, args: Record<string, unknown>, now: number): Promise<StagedCommitResult & { committed?: boolean }> => {
+const commit = async (
+    shard: ImportSessionShard,
+    args: Record<string, unknown>,
+    caller: ImportCaller,
+    now: number,
+): Promise<StagedCommitResult & { committed?: boolean }> => {
     const session = assertImportSessionId(args["session"]);
     const tables = stringList(args["tables"]);
     const dryRun = args["dryRun"] === true;
     const generation = generationOf(args);
 
     sweepImportStaging(shard.sql, now);
+    assertSessionOpener(shard, session, caller, now);
 
     const record = readShardImportSession(shard.sql, session);
 
@@ -272,8 +332,19 @@ const parseChange = (args: Record<string, unknown>): ManifestChange => {
     }
 };
 
-const manifest = (shard: ImportSessionShard, args: Record<string, unknown>, now: number): Record<string, unknown> => {
+const manifest = (shard: ImportSessionShard, args: Record<string, unknown>, caller: ImportCaller, now: number): Record<string, unknown> => {
     const session = assertImportSessionId(args["session"]);
+
+    if (args["op"] === "touch" && stringList(args["sections"]).includes("auth")) {
+        assertAuthSectionAllowed(caller);
+    }
+
+    if (args["op"] !== "touch") {
+        // The abort reads the manifest, moves it to `aborting` and drops it: the root token may clear a session another opener left behind.
+        const abortStep = args["op"] === "get" || args["op"] === "drop" || (args["op"] === "advance" && args["state"] === "aborting");
+
+        assertSessionOpener(shard, session, caller, now, abortStep);
+    }
 
     switch (args["op"]) {
         case "advance": {
@@ -290,12 +361,16 @@ const manifest = (shard: ImportSessionShard, args: Record<string, unknown>, now:
         }
         case "touch": {
             const expired = sweepImportStaging(shard.sql, now);
+
+            assertSessionOpener(shard, session, caller, now);
+
             const touched = touchImportManifest(
                 shard.sql,
                 session,
                 {
                     begin: args["begin"] === true,
                     globals: args["globals"] === true,
+                    opener: openerOf(caller),
                     received: typeof args["received"] === "number" ? args["received"] : 0,
                     rejected: typeof args["rejected"] === "number" ? args["rejected"] : 0,
                     sections: stringList(args["sections"]),
@@ -319,12 +394,20 @@ const manifest = (shard: ImportSessionShard, args: Record<string, unknown>, now:
  * `functionPath` is not one of them. Every write here lands in the shard's own
  * SQLite, so the caller flushes changed tables after a commit.
  */
-const handleImportSessionRpc = async (shard: ImportSessionShard, functionPath: string, args: Record<string, unknown>): Promise<unknown> => {
+const handleImportSessionRpc = async (
+    shard: ImportSessionShard,
+    functionPath: string,
+    args: Record<string, unknown>,
+    caller: ImportCaller,
+): Promise<unknown> => {
     const now = Date.now();
 
     switch (functionPath) {
         case ADMIN_FUNCTIONS.importAbort: {
             const session = assertImportSessionId(args["session"]);
+
+            assertSessionOpener(shard, session, caller, now, true);
+
             // Only this session's own rows: another generation's are left to their expiry.
             const aborted = dropImportSession(shard.sql, session, generationOf(args));
 
@@ -333,17 +416,22 @@ const handleImportSessionRpc = async (shard: ImportSessionShard, functionPath: s
             return { aborted };
         }
         case ADMIN_FUNCTIONS.importCommit: {
-            return commit(shard, args, now);
+            return commit(shard, args, caller, now);
         }
         case ADMIN_FUNCTIONS.importManifest: {
-            return manifest(shard, args, now);
+            return manifest(shard, args, caller, now);
         }
         case ADMIN_FUNCTIONS.importStage: {
-            return stage(shard, args, now);
+            return stage(shard, args, caller, now);
         }
         case ADMIN_FUNCTIONS.importStagedRows: {
             const session = assertImportSessionId(args["session"]);
-            const state = readImportManifest(shard.sql, session, now)?.state;
+
+            if (stringList(args["sections"]).includes("$auth")) {
+                assertAuthSectionAllowed(caller);
+            }
+
+            const state = assertSessionOpener(shard, session, caller, now)?.state;
 
             // `committed` drops these records: a lagging commit paging them then would read none and prune what it never wrote.
             // `open` is the commit's prepare, which checks the auth records before any shard is written; it writes nothing,
@@ -364,5 +452,5 @@ const handleImportSessionRpc = async (shard: ImportSessionShard, functionPath: s
     }
 };
 
-export type { ImportSessionShard };
+export type { ImportCaller, ImportSessionShard };
 export { handleImportSessionRpc };

@@ -229,6 +229,7 @@ export {
     markShardImportCommitted,
     readImportManifest,
     readShardImportSession,
+    ROOT_IMPORT_OPENER,
     stagedImportIds,
     stagedImportPage,
     stageImportRows,
