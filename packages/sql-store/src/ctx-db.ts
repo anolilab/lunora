@@ -133,8 +133,10 @@ import { decodeWire, encodeWire, needsWireEncoding, parseWire } from "@lunora/wi
 import { SQL, sql } from "drizzle-orm";
 
 import { assertWithinBatchCap, resolveBatchCap } from "../../../shared/batch-cap";
-import { readFieldPath } from "../../../shared/json-field-path";
+import { isFieldPath, readFieldPath } from "../../../shared/json-field-path";
 import asSql from "./as-sql";
+import type { LegacyTextColumns } from "./column-provisioning";
+import { MYSQL_EXACT_COLLATION, readLegacyTextColumns } from "./column-provisioning";
 import { runSqlGlobalTableMigrationsOnce } from "./ctx-db-global-provisioning";
 import { runSqlAggregateMigrations, runSqlRankMigrations } from "./ctx-db-migrations";
 import type { SearchStage } from "./ctx-db-search";
@@ -166,6 +168,7 @@ import {
     pathInList,
     pathTextReference,
     pathTypeGuardSql,
+    physicalColumn,
     queryAll,
     queryBatch,
     queryRun,
@@ -1801,6 +1804,9 @@ const mapTransactionConflict = (error: unknown): never => {
  */
 const provisioningByScope = new WeakMap<object, Map<string, Promise<void>>>();
 
+/** The legacy-collation probe per {@link SqlCtxDbOptions.provisionScope} and database: one catalog read per isolate, like the sweep it follows. */
+const legacyTextByScope = new WeakMap<object, Map<string, Promise<LegacyTextColumns>>>();
+
 /**
  * The aggregate-counter and rank-companion rebuilds per {@link SqlCtxDbOptions.provisionScope}, keyed by
  * companion. Each rebuild reads the whole source table and rewrites the companion, so keyed per ctx-db it
@@ -1965,14 +1971,17 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
     // locals shadow the module-level SQLite helpers/imports. `@lunora/hyperdrive/global`
     // injects a Postgres/MySQL dialect; absent one, this is the SQLite default.
     const { dialect } = options;
+    // MySQL columns created before the dialect pinned `utf8mb4_0900_bin`, by table. Set by `ensureMigrated`, which every
+    // read and write awaits before it compiles a `where`; empty on every other engine and on a fully pinned database.
+    let legacyText: LegacyTextColumns = new Map();
+
     // Value encode stays the shared SQLite codec on every engine — storage is
     // SQLite-shaped everywhere. Identifier quoting and placeholder numbering are
     // drizzle's job (rendered per-engine via SqlDialect.render), so the base only carries
     // the per-engine WHERE differences: the substring test's position function,
     // and (on D1) the bound-parameter budget. `serialize` is per-TABLE — see
     // {@link whereSqlStrategyFor}.
-    const whereSqlStrategyBase: Omit<WhereSqlStrategy, "serialize"> = {
-        fieldRef: (field) => fieldRefSql(dialect, field),
+    const whereSqlStrategyBase: Omit<WhereSqlStrategy, "fieldRef" | "serialize"> = {
         rangeTypeGuard: (field, type) => pathTypeGuardSql(dialect, field, type),
         // `contains` keeps whatever case behaviour each engine's substring test
         // already gives callers, which is NOT the same across the three: SQLite is
@@ -2046,8 +2055,19 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             return cached;
         }
 
+        const tableName = Object.keys(schema.tables).find((name) => schema.tables[name] === definition);
         const strategy: WhereSqlStrategy = {
             ...whereSqlStrategyBase,
+            // A column left on a case-folding or PAD SPACE collation compares exactly under an explicit one. It is applied to
+            // every use of the reference, so a policy and a caller's filter on that column both mean what they say; the
+            // price is that the column's own index cannot serve the comparison until the table is converted.
+            fieldRef: (field) => {
+                const reference = fieldRefSql(dialect, field);
+
+                return tableName !== undefined && !isFieldPath(field) && legacyText.get(tableName)?.has(physicalColumn(field)) === true
+                    ? sql`${reference} COLLATE ${sql.raw(MYSQL_EXACT_COLLATION)}`
+                    : reference;
+            },
             serialize: (value, field) => serializeFieldValue(dialect, field, value, (bound) => serializeDocumentColumn(definition, field, bound)),
         };
 
@@ -2173,7 +2193,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
     // replaces, one mechanism instead of two.
     const provisionScope = options.provisionScope ?? {};
 
-    const ensureMigrated = async (): Promise<void> => {
+    const provisionOnce = async (): Promise<void> => {
         const provisioned = provisioningByScope.get(provisionScope) ?? new Map<string, Promise<void>>();
         const cached = provisioned.get(database);
 
@@ -2218,6 +2238,21 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
         provisioningByScope.set(provisionScope, provisioned);
 
         return run;
+    };
+
+    const ensureMigrated = async (): Promise<void> => {
+        await provisionOnce();
+
+        if (dialect.name !== "mysql") {
+            return;
+        }
+
+        const byDatabase = legacyTextByScope.get(provisionScope) ?? new Map<string, Promise<LegacyTextColumns>>();
+        const probe = byDatabase.get(database) ?? readLegacyTextColumns(options.exec, schema, dialect, database);
+
+        byDatabase.set(database, probe);
+        legacyTextByScope.set(provisionScope, byDatabase);
+        legacyText = await probe;
     };
 
     /**
@@ -5322,7 +5357,8 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             // MySQL text equality follows the column collation, and a table
             // created before `@lunora/hyperdrive` pinned `utf8mb4_0900_bin` keeps a
             // case-folding, PAD SPACE one — so string comparisons stay in memory
-            // there. ponytail: probe the column collation to push them on MySQL too.
+            // there. The main-table `where` below does re-collate such columns, but
+            // the search companion's own columns are not covered by that probe.
             const exactText = dialect.name !== "mysql";
 
             // The pushed `where` joins the main table as `m`, beside the search

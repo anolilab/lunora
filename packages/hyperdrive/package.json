@@ -87,7 +87,7 @@
         "vitest": "catalog:test"
     },
     "peerDependencies": {
-        "mysql2": "*",
+        "mysql2": "^3.27.0",
         "pg": "*",
         "postgres": "*"
     },

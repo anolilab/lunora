@@ -485,6 +485,25 @@ An `ADD COLUMN` that the runtime already added is skipped, since SQLite has no
 before each `DROP` is what `@lunora/d1`'s `MigrationRunner` reads, and `apply`
 does not need it.
 
+### Converting MySQL text columns to a byte-exact collation
+
+A MySQL `.global()` table is created with every text column on `utf8mb4_0900_bin`, which compares code points and does not
+pad, as SQLite and Postgres do. A table created before that kept the server default (`utf8mb4_0900_ai_ci`, or
+`utf8mb4_general_ci`), which folds case and accents and, under a padding collation, trailing spaces. On such a column a
+filter or an `rls()` policy `ownerId = "alice"` also matches `ALICE`, `alicé` and `alice `.
+
+The runtime reads the column collations when it provisions, logs one warning per table naming each such column, and compares
+those columns with an explicit `COLLATE utf8mb4_0900_bin`, so results are exact while it waits. That comparison cannot use
+the column's index, so a filter on it scans. Converting the table fixes both; it rebuilds the table, so run it once, in a
+maintenance window, for each table the warning names:
+
+```sql
+ALTER TABLE `notes` CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin;
+```
+
+The aggregate (`__agg_`), rank (`__rank_`) and search companion tables need the same statement. A column outside
+`utf8mb4` is reported but compared as it is.
+
 ### Relaxing NOT NULL on a D1 table
 
 A required field whose validator accepts `null` — `v.any()`, `v.null()`,

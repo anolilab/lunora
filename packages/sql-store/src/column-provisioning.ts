@@ -489,13 +489,103 @@ const relaxNullAcceptingColumns = async (exec: SqlCtxExec, tableName: string, de
     }
 };
 
+/** The collation a `.global()` MySQL character column is declared with. Compares code points, NO PAD, as SQLite and Postgres do. */
+const MYSQL_EXACT_COLLATION = "utf8mb4_0900_bin";
+
+/** Per table, the physical columns whose collation is not {@link MYSQL_EXACT_COLLATION} and that the compiler can safely re-collate. */
+type LegacyTextColumns = ReadonlyMap<string, ReadonlySet<string>>;
+
+/**
+ * Find the character columns of this schema's MySQL tables that still carry the collation they were created with, where
+ * the server default folds case and accents (and, under a PAD SPACE one, trailing spaces). `CREATE TABLE IF NOT EXISTS`
+ * never reshapes a table, so a policy `ownerId = "alice"` would match `ALICE` there.
+ *
+ * Converting is a table rebuild, which a cold start must not run, so the columns are reported once per isolate with the
+ * statement to run, and returned so the `where` compiler compares them with an explicit {@link MYSQL_EXACT_COLLATION}.
+ * That gives exact results at the price of the index on such a column until the table is converted. A column outside
+ * `utf8mb4` is reported but not returned, since a `utf8mb4` collation is not valid for another character set.
+ *
+ * Best-effort: a probe that fails is logged and the map is empty, which is today's behaviour.
+ */
+const readLegacyTextColumns = async (
+    exec: SqlCtxExec,
+    schema: SchemaLike,
+    dialect: SqlDialect,
+    database: string = DEFAULT_GLOBAL_DATABASE,
+): Promise<LegacyTextColumns> => {
+    const legacy = new Map<string, Set<string>>();
+
+    if (dialect.name !== "mysql") {
+        return legacy;
+    }
+
+    const tables = Object.entries(schema.tables)
+        .filter(([, definition]) => holdsGlobalRows(definition, database))
+        .map(([name]) => name);
+
+    if (tables.length === 0) {
+        return legacy;
+    }
+
+    try {
+        const rows = await queryAll(
+            exec,
+            dialect,
+            sql`SELECT table_name AS ${sql.identifier("tableName")}, column_name AS ${sql.identifier("name")}, character_set_name AS ${sql.identifier("charset")}, collation_name AS ${sql.identifier("collation")} FROM information_schema.columns WHERE table_schema = DATABASE() AND collation_name IS NOT NULL AND collation_name <> ${MYSQL_EXACT_COLLATION} AND table_name IN (${sql.join(
+                // eslint-disable-next-line no-restricted-syntax -- drizzle's tagged-template SQL builder binding `name` as a parameter, not a string conversion
+                tables.map((name) => sql`${name}`),
+                sql`, `,
+            )})`,
+        );
+        const byLowerName = new Map(tables.map((name) => [name.toLowerCase(), name]));
+        const reported = new Map<string, { columns: string[]; other: boolean }>();
+
+        for (const row of rows) {
+            const table = byLowerName.get(String(row["tableName"]).toLowerCase());
+
+            if (table === undefined) {
+                continue;
+            }
+
+            const column = String(row["name"]);
+            const entry = reported.get(table) ?? { columns: [], other: false };
+
+            entry.columns.push(`${column} (${String(row["collation"])})`);
+            reported.set(table, entry);
+
+            if (row["charset"] === "utf8mb4") {
+                legacy.set(table, (legacy.get(table) ?? new Set<string>()).add(column));
+            } else {
+                entry.other = true;
+            }
+        }
+
+        for (const [table, { columns, other }] of reported) {
+            warnOnce(
+                `${table}:legacy-collation`,
+                `"${table}" has MySQL text columns that do not compare byte for byte: ${columns.join(", ")}. A filter or an rls() policy such as \`ownerId = "alice"\` matches \`ALICE\` and \`alicé\` on them. ${other ? "Columns outside utf8mb4 are compared as they are. " : "Reads and writes compare them exactly meanwhile, without using their index. "}Convert the table once, in a maintenance window: ALTER TABLE \`${table}\` CONVERT TO CHARACTER SET utf8mb4 COLLATE ${MYSQL_EXACT_COLLATION};`,
+            );
+        }
+    } catch (error) {
+        warnOnce(
+            "legacy-collation-probe-failed",
+            `could not read the MySQL column collations: ${error instanceof Error ? error.message : String(error)}. Text columns created before ${MYSQL_EXACT_COLLATION} was pinned compare case- and accent-insensitively.`,
+        );
+    }
+
+    return legacy;
+};
+
+export type { LegacyTextColumns };
 export {
     addColumnIfMissing,
     alterGlobalTableDrift,
     globalColumnAffinity,
     globalColumnBackfill,
     hasColumns,
+    MYSQL_EXACT_COLLATION,
     probeColumns,
+    readLegacyTextColumns,
     relaxNullAcceptingColumns,
     wantedGlobalColumns,
 };

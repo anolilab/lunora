@@ -92,7 +92,9 @@ const PG_UNIQUE_VIOLATION_RE = /duplicate key value violates unique constraint/i
  * **Pre-existing tables keep the collation they were created with.**
  * `CREATE TABLE IF NOT EXISTS` does not reshape one, and neither does anything
  * here: converting is a full table rebuild, which is not something to run from a
- * cold start. A binding provisioned before this ships needs the operator to run
+ * cold start. The store reports each such column once and compares it with an
+ * explicit `COLLATE utf8mb4_0900_bin` meanwhile, at the cost of its index. A binding provisioned before this
+ * ships needs the operator to run
  * `ALTER TABLE <t> CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin`
  * once per table, companions included.
  *
@@ -101,7 +103,8 @@ const PG_UNIQUE_VIOLATION_RE = /duplicate key value violates unique constraint/i
  * statement to run (`relaxNullAcceptingColumns` in `@lunora/sql-store`). And a
  * wide `in` list past the placeholder cap compares under the column's collation
  * only when that is `utf8mb4_0900_ai_ci` or a `_bin` one; another legacy
- * collation raises "Illegal mix of collations" until the table is converted.
+ * collation raises "Illegal mix of collations" until the table is converted, or
+ * the store has re-collated the column explicitly as above.
  */
 const MYSQL_COLLATION = "utf8mb4_0900_bin";
 

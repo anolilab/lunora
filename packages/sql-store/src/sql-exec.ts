@@ -854,6 +854,7 @@ export {
     pathInList,
     pathTextReference,
     pathTypeGuardSql,
+    physicalColumn,
     qualifiedColumnRefSql,
     queryAll,
     queryBatch,

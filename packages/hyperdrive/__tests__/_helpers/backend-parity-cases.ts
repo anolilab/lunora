@@ -115,8 +115,9 @@ const mysqlNoRelaxCase = (target: BackendParityTarget) => async (): Promise<void
 
         await expect(noteColumn(target)).resolves.toStrictEqual(before);
         expect(before).toMatchObject({ collation: "utf8mb4_0900_ai_ci", nullable: "NO" });
-        // Still compares the way it always did.
-        await expect(writer.findMany("nullables", { where: { note: "alice" } })).resolves.toMatchObject({ page: [{ _id: "a" }] });
+        // The column is left alone, yet a filter on it compares exactly, as on every other engine.
+        await expect(writer.findMany("nullables", { where: { note: "alice" } })).resolves.toMatchObject({ page: [] });
+        await expect(writer.findMany("nullables", { where: { note: "Alice" } })).resolves.toMatchObject({ page: [{ _id: "a" }] });
         // And the operator is told the exact statement, keeping type and collation.
         expect(warn.mock.calls.map((call) => String(call[0])).join("\n")).toContain(
             "ALTER TABLE `nullables` MODIFY COLUMN `note` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL",
@@ -175,8 +176,8 @@ const legacyCollationCase = (target: BackendParityTarget) => async (): Promise<v
     }
 
     // Provisioned the way a table created before text columns were pinned to a
-    // binary collation is: case-folding. A literal `IN` matches case-blind
-    // there, and so must the wide one.
+    // binary collation is: case-folding. The store compares such a column exactly,
+    // so the literal `IN` and the wide one must agree with each other.
     await target.query(
         "CREATE TABLE `wide` (`id` VARCHAR(768) PRIMARY KEY, `_creationTime` DOUBLE NOT NULL, `_version` BIGINT, `label` LONGTEXT COLLATE utf8mb4_0900_ai_ci NOT NULL, `n` DOUBLE NOT NULL)",
     );
@@ -185,11 +186,15 @@ const legacyCollationCase = (target: BackendParityTarget) => async (): Promise<v
 
     await writer.insert("wide", { label: "Alice", n: 1 });
 
-    const narrow = await writer.findMany("wide", { where: { label: { in: ["alice"] } } });
-    const wide = await writer.findMany("wide", { where: { label: { in: [...DECOY_LABELS, "alice"] } } });
+    const narrow = await writer.findMany("wide", { where: { label: { in: ["Alice"] } } });
+    const wide = await writer.findMany("wide", { where: { label: { in: [...DECOY_LABELS, "Alice"] } } });
+    const narrowMiss = await writer.findMany("wide", { where: { label: { in: ["alice"] } } });
+    const wideMiss = await writer.findMany("wide", { where: { label: { in: [...DECOY_LABELS, "alice"] } } });
 
     expect(narrow.page).toHaveLength(1);
     expect(wide.page).toHaveLength(1);
+    expect(narrowMiss.page).toHaveLength(0);
+    expect(wideMiss.page).toHaveLength(0);
 };
 
 const nulCase = (target: BackendParityTarget) => async (): Promise<void> => {
