@@ -8,7 +8,7 @@
  */
 import { defineSchema, defineTable, initLunora, rls, v } from "@lunora/server";
 import { lunoraTest } from "@lunora/testing";
-import { array, assert as assertProperty, asyncProperty, boolean, constant, constantFrom, oneof, record } from "fast-check";
+import { array, assert as assertProperty, asyncProperty, boolean, constant, constantFrom, integer, oneof, record } from "fast-check";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { load } from "../helpers/registry-runtime";
@@ -41,6 +41,7 @@ interface Completed {
 }
 
 interface Config {
+    commission?: (payment: { amountMinor: number; currency: string; firstEarnedAt: number; paidAt: number }, referral: Completed) => number;
     describeReferred?: (context: unknown, referredId: string) => Promise<string | undefined>;
     onCompleted?: (context: { runMutation: (reference: unknown, args: Args) => Promise<unknown> }, referral: Completed) => Promise<void>;
     referrer: (caller: { identity: Args | null; userId: string }) => string | undefined;
@@ -157,6 +158,7 @@ describe("registry/referral", () => {
     });
 
     afterEach(() => {
+        delete config.commission;
         delete config.describeReferred;
         delete config.onCompleted;
         Object.assign(config, shipped);
@@ -461,6 +463,169 @@ describe("registry/referral", () => {
             await expect(trusted("erase", { subjectId: "ada" })).resolves.toStrictEqual({ done: true });
             expect([...(await rows("referral_attributions")), ...(await rows("referral_codes"))]).toStrictEqual([]);
             expect(state.calls).toHaveLength(0);
+        });
+    });
+
+    describe("commission", () => {
+        const DAY = 24 * 60 * 60 * 1000;
+        const pay = async (eventKey: string, amountMinor: number, extra: Args = {}): Promise<unknown> =>
+            trusted("recordPayment", { amountMinor, currency: "EUR", eventKey, referredId: "carl", ...extra });
+        const refund = async (eventKey: string, paymentKey: string, amountMinor: number): Promise<unknown> =>
+            trusted("recordRefund", { amountMinor, eventKey, paymentKey });
+        const balance = async (currency = "EUR"): Promise<unknown> => as("ada").query(functions["earnings"] as never, { currency } as never);
+
+        beforeEach(async () => {
+            config.commission = ({ amountMinor }) => Math.floor(amountMinor / 10);
+            await attribute("carl", await createCode(as("ada")));
+        });
+
+        it("books each payment once, per currency whatever its case", async () => {
+            expect.assertions(5);
+
+            await expect(pay("p1", 1999)).resolves.toStrictEqual({ outcome: "recorded" });
+            await expect(pay("p1", 1999)).resolves.toStrictEqual({ outcome: "duplicate" });
+
+            await pay("p2", 1000, { currency: " eur " });
+            await pay("p3", 5000, { currency: "usd" });
+
+            await expect(balance()).resolves.toStrictEqual({ balanceMinor: 299, currency: "EUR" });
+            await expect(balance("usd")).resolves.toStrictEqual({ balanceMinor: 500, currency: "USD" });
+            await expect(rows("referral_commissions")).resolves.toHaveLength(3);
+        });
+
+        it("takes back the refunded share, in parts that add up to the whole and no further", async () => {
+            expect.assertions(7);
+
+            await pay("p1", 1000);
+            await pay("p2", 1000);
+
+            await expect(refund("r1", "p1", 333)).resolves.toStrictEqual({ outcome: "recorded" });
+            await expect(balance()).resolves.toMatchObject({ balanceMinor: 167 });
+            await expect(refund("r1", "p1", 333)).resolves.toStrictEqual({ outcome: "duplicate" });
+
+            await refund("r2", "p1", 333);
+            await refund("r3", "p1", 334);
+
+            await expect(balance()).resolves.toMatchObject({ balanceMinor: 100 });
+            await expect(refund("r4", "p1", 1000)).resolves.toStrictEqual({ outcome: "nothing_reversed" });
+            await expect(refund("r5", "unheard-of", 1000)).resolves.toStrictEqual({ outcome: "unknown_payment" });
+
+            // A provider that names the refund after its payment.
+            await refund("p2", "p2", 1000);
+
+            await expect(balance()).resolves.toMatchObject({ balanceMinor: 0 });
+        });
+
+        it("tells the rule when the subject first earned, so a period can end", async () => {
+            expect.assertions(3);
+
+            config.commission = ({ amountMinor, firstEarnedAt, paidAt }) => (paidAt < firstEarnedAt + 90 * DAY ? Math.floor(amountMinor / 10) : 0);
+
+            await expect(pay("p1", 1000, { paidAt: NOW })).resolves.toStrictEqual({ outcome: "recorded" });
+            await expect(pay("p2", 1000, { paidAt: NOW + 89 * DAY })).resolves.toStrictEqual({ outcome: "recorded" });
+            await expect(pay("p3", 1000, { paidAt: NOW + 90 * DAY })).resolves.toStrictEqual({ outcome: "nothing_earned" });
+        });
+
+        it("earns nothing without a rule, for a stranger, or on a referral that is pending or set aside", async () => {
+            expect.assertions(5);
+
+            await trusted("setAside", { referredId: "carl" });
+
+            await expect(pay("p1", 1000)).resolves.toStrictEqual({ outcome: "not_completed" });
+
+            await trusted("bringBack", { referredId: "carl" });
+            config.steps = ["first_purchase"];
+            await attribute("dora", await createCode(as("ada")));
+
+            await expect(pay("p2", 1000, { referredId: "dora" })).resolves.toStrictEqual({ outcome: "not_completed" });
+            await expect(pay("p3", 1000, { referredId: "nobody" })).resolves.toStrictEqual({ outcome: "not_referred" });
+
+            delete config.commission;
+
+            await expect(pay("p4", 1000)).resolves.toStrictEqual({ outcome: "nothing_earned" });
+            await expect(rows("referral_commissions")).resolves.toStrictEqual([]);
+        });
+
+        it.each([10.5, -1, 1001, Number.NaN])("refuses a rule that returns %s for a payment of 1000", async (result) => {
+            expect.assertions(2);
+
+            config.commission = () => result;
+
+            await expect(pay("p1", 1000)).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+            await expect(rows("referral_commissions")).resolves.toStrictEqual([]);
+        });
+
+        it("pages the caller's own rows, newest first, without the payment or the payer", async () => {
+            expect.assertions(4);
+
+            await pay("secret-1", 1000);
+            await pay("secret-2", 3000);
+            await refund("secret-3", "secret-1", 1000);
+
+            const list = async (on: Harness): Promise<{ page: { balanceMinor: number }[] }> =>
+                on.query(functions["listCommissions"] as never, { currency: "EUR", paginationOpts: { numItems: 10 } } as never);
+            const { page } = await list(as("ada"));
+
+            // Every row carries the same clock: the order is the ledger's own.
+            expect(page.map((row) => row.balanceMinor)).toStrictEqual([300, 400, 100]);
+            expect(JSON.stringify(page)).not.toMatch(/secret|carl/u);
+            await expect(list(as("bob"))).resolves.toMatchObject({ page: [] });
+            await expect(list(harness)).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+        });
+
+        it("keeps the ledger when either side is erased, books a late refund and no new payment", async () => {
+            expect.assertions(4);
+
+            await pay("p1", 1000);
+            await trusted("erase", { subjectId: "carl" });
+
+            await expect(pay("p2", 1000)).resolves.toStrictEqual({ outcome: "not_referred" });
+
+            await trusted("erase", { subjectId: "ada" });
+
+            await expect(refund("r1", "p1", 1000)).resolves.toStrictEqual({ outcome: "recorded" });
+
+            const ledger = await rows("referral_commissions");
+
+            expect(ledger.map((row) => row["balanceMinor"])).toStrictEqual([100, 0]);
+            expect(JSON.stringify(ledger)).not.toContain("carl");
+        });
+
+        it("balances to the sum of its rows and never takes back more than was earned, over any history", async () => {
+            expect.assertions(1);
+
+            const event = record({
+                amount: integer({ max: 5000, min: 1 }),
+                key: constantFrom("e1", "e2", "e3", "e4"),
+                payment: constantFrom("e1", "e2", "e3", "e4"),
+                refund: boolean(),
+            });
+            const history = assertProperty(
+                asyncProperty(array(event, { maxLength: 30 }), async (events) => {
+                    harness.close();
+                    harness = await openHarness();
+                    await attribute("carl", await createCode(as("ada")));
+
+                    for (const { amount, key, payment, refund: isRefund } of events) {
+                        // eslint-disable-next-line no-await-in-loop -- a history is a sequence
+                        await (isRefund ? refund(key, payment, amount) : pay(key, amount));
+                    }
+
+                    const ledger = await rows("referral_commissions");
+                    const sum = (entries: Args[]): number => entries.reduce((total, row) => total + (row["amountMinor"] as number), 0);
+                    const heldPerPayment = ledger
+                        .filter((row) => row["kind"] === "earned")
+                        .map((row) => sum(ledger.filter((entry) => entry === row || entry["reverses"] === row["eventKey"])));
+                    const eventKeys = new Set(ledger.map((row) => `${String(row["kind"])}:${String(row["eventKey"])}`));
+
+                    const held = (await balance()) as { balanceMinor: number };
+
+                    return held.balanceMinor === sum(ledger) && heldPerPayment.every((left) => left >= 0) && eventKeys.size === ledger.length;
+                }),
+                { numRuns: 60 },
+            );
+
+            await expect(history).resolves.toBeUndefined();
         });
     });
 

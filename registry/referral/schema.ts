@@ -1,7 +1,7 @@
 /**
  * Referral schema extension — added by `lunora registry add referral`.
  *
- * Two tables, both unsharded, and every function in `./index` runs on the ROOT
+ * Three tables, all unsharded, and every function in `./index` runs on the ROOT
  * shard. That is the decision to keep if you edit this file:
  *
  *   - A code has to be found before the new tenant exists, so it cannot live on
@@ -18,7 +18,7 @@
  *
  * This file is YOURS to own and edit. `lunora registry add` splices a managed
  * `.extend(referral.extension)` into `lunora/schema.ts`, so the tables merge as
- * `referral_codes` and `referral_attributions`.
+ * `referral_codes`, `referral_attributions` and `referral_commissions`.
  */
 import { definePlugin, defineSchemaExtension, defineTable, v } from "@lunora/server";
 
@@ -65,6 +65,39 @@ export const referral = definePlugin("referral", {
             })
                 .index("byCode", ["code"], { unique: true })
                 .index("byReferrer", ["referrerId"], { unique: true }),
+
+            /**
+             * The commission ledger: one row per payment that earned, one per refund that took
+             * some of it back. Empty unless `commission` is set in `./config`. It points at the
+             * attribution but keeps its own `referrerId`, so it outlives both the attribution
+             * and the account. No money moves here.
+             */
+            commissions: defineTable({
+                /** Whole minor units (cents). Negative on a `reversed` row. */
+                amountMinor: v.number(),
+                /** When the payment or the refund was made. */
+                at: v.number(),
+                /** A plain string: `erase` may remove the row it names. */
+                attributionId: v.string(),
+                /** The referrer's balance in this currency after this row. */
+                balanceMinor: v.number(),
+                currency: v.string(),
+                /** The payment's or the refund's own id, so a redelivered event books nothing twice. */
+                eventKey: v.string(),
+                kind: v.union(v.literal("earned"), v.literal("reversed")),
+                /** `earned` only: what was paid, and how much of it was refunded so far. */
+                paymentMinor: v.optional(v.number()),
+                referrerId: v.string(),
+                refundedMinor: v.optional(v.number()),
+                /** `reversed` only: the `eventKey` of the payment it takes back from. */
+                reverses: v.optional(v.string()),
+                /** Counts up per referrer and currency: the highest one holds the balance, whatever the clock said. */
+                seq: v.number(),
+            })
+                .index("byAttribution", ["attributionId"])
+                // Per kind: some providers give a refund the id of its payment.
+                .index("byEvent", ["kind", "eventKey"], { unique: true })
+                .index("byReferrer", ["referrerId", "currency", "seq"], { unique: true }),
         },
     }),
 });

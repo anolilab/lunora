@@ -137,7 +137,7 @@
             "title": "Rate limit"
         },
         {
-            "description": "A referral programme for users or organisations: one random code per referrer, one-time attribution at sign-up, the steps after which a referral counts, a reward hook that runs once per completed referral, a paged list for the referrer that names nobody, and erasure of a deleted subject.",
+            "description": "A referral programme for users or organisations: one random code per referrer, one-time attribution at sign-up, the steps after which a referral counts, a reward hook that runs once per completed referral, a paged list for the referrer that names nobody, an optional commission ledger that books payments and refunds, and erasure of a deleted subject.",
             "name": "referral",
             "title": "Referrals"
         },

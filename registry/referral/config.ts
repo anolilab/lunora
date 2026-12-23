@@ -18,7 +18,26 @@ export interface CompletedReferral {
     referrerId: string;
 }
 
+/** A payment of a referred subject, as `commission` sees it. Amounts are whole minor units (cents). */
+export interface ReferredPayment {
+    amountMinor: number;
+    currency: string;
+    /** When this subject first earned its referrer a commission; `paidAt` when this is the first time. */
+    firstEarnedAt: number;
+    paidAt: number;
+}
+
 export interface ReferralConfig {
+    /**
+     * What a referrer earns from one payment of a completed referral, in whole minor units,
+     * from 0 to the payment. Unset, nothing is booked. The rate and how long it is earned are
+     * yours to decide. For 10 % of what is paid in the 90 days after the first payment:
+     *
+     *     commission: ({ amountMinor, firstEarnedAt, paidAt }) =>
+     *         paidAt < firstEarnedAt + 90 * 24 * 60 * 60 * 1000 ? Math.floor(amountMinor / 10) : 0,
+     */
+    commission?: (payment: ReferredPayment, referral: CompletedReferral) => number;
+
     /**
      * Opt-in: a label for the person or organisation behind a referral, shown to the
      * referrer by `listMine`. Unset, the referrer sees dates and progress only. Read

@@ -1,6 +1,6 @@
 # referral
 
-A referral programme for users or organisations: one random code per referrer, one-time attribution at sign-up, the steps after which a referral counts, a reward that runs once, and erasure. It ships tables and functions, no screens, and it moves no money.
+A referral programme for users or organisations: one random code per referrer, one-time attribution at sign-up, the steps after which a referral counts, a reward that runs once, an optional commission ledger, and erasure. It ships tables and functions, no screens. The ledger counts what a referrer has earned; paying it out is up to you.
 
 ## Install
 
@@ -11,11 +11,11 @@ lunora codegen
 
 This also installs the `ratelimit` item it requires, and adds:
 
-| File                        | What it is                                                                       |
-| --------------------------- | -------------------------------------------------------------------------------- |
-| `lunora/referral/config.ts` | Your programme: who refers, the steps, the reward. The file to edit              |
-| `lunora/referral/schema.ts` | The tables, merged into your schema as `referral_codes`, `referral_attributions` |
-| `lunora/referral/index.ts`  | The functions                                                                    |
+| File                        | What it is                                                                                               |
+| --------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `lunora/referral/config.ts` | Your programme: who refers, the steps, the reward. The file to edit                                      |
+| `lunora/referral/schema.ts` | The tables, merged into your schema as `referral_codes`, `referral_attributions`, `referral_commissions` |
+| `lunora/referral/index.ts`  | The functions                                                                                            |
 
 Every file is yours. Re-adding the item never overwrites one you have edited.
 
@@ -28,6 +28,7 @@ Everything is in `lunora/referral/config.ts`. As shipped, a user refers users an
 | `referrer`          | the user id | The subject the signed-in caller refers as, or `undefined` when they may not refer |
 | `steps`             | `[]`        | The steps after which a referral counts. The sign-up itself is not listed          |
 | `onCompleted`       | unset       | Runs once per completed referral                                                   |
+| `commission`        | unset       | What a referrer earns from a payment; see [Commission](#commission)                |
 | `describeReferred`  | unset       | Opt-in label for the referred subject; see [Data protection](#data-protection)     |
 | `limits.checkCode`  | 20 a minute | Code lookups per IP address                                                        |
 | `limits.createCode` | 10 a minute | Requests for the own code per user                                                 |
@@ -151,6 +152,49 @@ emailVerification: {
 
 A step has to arrive after the attribution. A step name that `steps` does not list is logged as `referral.unknown_step` and ignored.
 
+## Commission
+
+Optional. Set `commission` in `config.ts`, and each payment of a completed referral is booked for its referrer. Unset, nothing is booked. The rate and how long it is earned are yours; this pays 10 % of what is paid in the 90 days after the first payment:
+
+```ts
+commission: ({ amountMinor, firstEarnedAt, paidAt }) => (paidAt < firstEarnedAt + 90 * 24 * 60 * 60 * 1000 ? Math.floor(amountMinor / 10) : 0),
+```
+
+Amounts are whole minor units (cents), and the rule must return a whole number from 0 to the payment. Decide whether you pay on net or gross, and pass that amount in both calls below.
+
+Call both functions from your payment webhook, once its signature is verified. A redelivered event books nothing twice.
+
+```ts
+const referral = createShardClient(env.SHARD, { shardKey: "__root__" });
+
+// Paid. Mark the step first: a referral that is not completed yet earns nothing.
+await referral.call(internal.referral.markStep, { referredId, step: "first_purchase" });
+await referral.call(internal.referral.recordPayment, { amountMinor: 1999, currency: "EUR", eventKey: payment.id, referredId });
+
+// Refunded or charged back, in full or in part.
+await referral.call(internal.referral.recordRefund, { amountMinor: 500, eventKey: refund.id, paymentKey: payment.id });
+```
+
+Each call answers with an `outcome`:
+
+| Outcome            | Meaning                                                                                                          |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| `recorded`         | A row was booked                                                                                                 |
+| `duplicate`        | This `eventKey` was booked before                                                                                |
+| `not_referred`     | Nobody referred the subject, or the referrer was erased                                                          |
+| `not_completed`    | The referral is pending or set aside. The payment is not booked later by itself; call again once it is completed |
+| `nothing_earned`   | `commission` is unset or returned 0                                                                              |
+| `unknown_payment`  | The refunded payment earned nothing, or its own event has not arrived yet                                        |
+| `nothing_reversed` | The payment's commission is already taken back, or the share is less than one unit                               |
+
+If your provider can send a refund before its payment, let the webhook fail on `unknown_payment` for a payment you have not seen, so that it is sent again.
+
+Partial refunds add up: once a payment is refunded in full, all of its commission is taken back, and never more.
+
+`api.referral.earnings({ currency })` is the caller's balance and `api.referral.listCommissions` the rows behind it, one currency at a time. Setting a referral aside stops new commission and leaves what was booked; to take that back, record a refund of the payment.
+
+The ledger has no payouts, thresholds, bank details or tax. Keep payouts in a table of your own: what is still open is the balance less what you have paid.
+
 ## Functions
 
 | Function                                  | Kind         | What it does                                                      |
@@ -166,6 +210,10 @@ A step has to arrive after the attribution. A step name that `steps` does not li
 | `internal.referral.recordStep`            | mutation     | `markStep` without completing, for your own mutation              |
 | `internal.referral.setCodeBlocked`        | mutation     | Block a code or unblock it. Referrals it already has go on        |
 | `internal.referral.setAside`, `bringBack` | mutation     | Exclude a referral from counting, and restore it                  |
+| `api.referral.earnings`                   | query (live) | The caller's commission balance in one currency                   |
+| `api.referral.listCommissions`            | query (live) | The caller's commission rows in one currency                      |
+| `internal.referral.recordPayment`         | mutation     | Book the commission of a payment, once                            |
+| `internal.referral.recordRefund`          | mutation     | Take back the share a refund took                                 |
 | `internal.referral.erase`                 | mutation     | Forget a deleted user or organisation                             |
 
 A referral is `pending`, `completed` or `set_aside`. Setting a completed one aside does not undo your reward, and bringing it back does not repeat it. Bringing one back whose steps were finished meanwhile completes it in the same transaction, so if `onCompleted` throws, it stays set aside.
@@ -199,6 +247,8 @@ The item keeps no list of erased ids, since that would be keeping the ids. A sig
 - **The subject was referred.** A referral that never completed is deleted. A completed one stays for the referrer's count and loses the subject's id.
 - **The subject referred others.** The code stops working at once. Every referral made with it is deleted, then the code itself.
 
+The commission ledger stays. It is bookkeeping, and a refund may still arrive after the account is gone. Its rows keep the referrer's id and the ids of payments and refunds, and never the referred subject's id. Bookkeeping duties differ by country, so decide how long you keep the rows and delete them from `referral_commissions` after that. The item does not do it for you.
+
 Your reward rows are yours to erase.
 
 ## Data protection
@@ -206,7 +256,7 @@ Your reward rows are yours to erase.
 This describes what the item does. It is not legal advice.
 
 - **What is stored:** the ids of the referrer and the referred subject, the code, and the times of the sign-up and each step. No name, e-mail address, picture or IP address in the referral tables. The rate limiter keeps the IP address of a code lookup, and the user id of a code request, in its bucket key for as long as the bucket lives. Ids linked to an account are still personal data, so list the programme in your privacy notice and your access export.
-- **What the referrer sees:** dates and progress. That can already tell them something about a friend they invited alone, for example that the friend has bought.
+- **What the referrer sees:** dates and progress. That can already tell them something about a friend they invited alone, for example that the friend has bought. With `commission` set, the amounts also tell how much that friend spent. `listCommissions` returns the referral each amount belongs to, so together with `describeReferred` it shows spending per person.
 - **`describeReferred` shows more.** The referred person did not choose that when they followed a link. Decide on a legal basis, tell them at sign-up, and show as little as possible: a first name or initials, not an e-mail address. The label is read when the list is, and never stored, so erasure covers it.
 - **The cookie** is set because somebody followed a referral link. Whether it needs consent depends on where your users are, so check that before you set it.
 - **`setAside`'s `reason`** is free text for your own review. Keep personal details out of it.

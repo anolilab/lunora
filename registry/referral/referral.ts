@@ -55,6 +55,21 @@ interface Code {
     setAside: number;
 }
 
+/** A `referral_commissions` row. */
+interface Commission {
+    _id: Id<"referral_commissions">;
+    amountMinor: number;
+    at: number;
+    attributionId: string;
+    balanceMinor: number;
+    currency: string;
+    kind: "earned" | "reversed";
+    paymentMinor?: number | null;
+    referrerId: string;
+    refundedMinor?: number | null;
+    seq: number;
+}
+
 /** The count on the code's row that a status is counted in. */
 const COUNT_OF = { completed: "completed", pending: "pending", set_aside: "setAside" } as const satisfies Record<Status, keyof Code>;
 
@@ -82,7 +97,7 @@ const subjectId = v.string().max(256);
 const ownSubject = (auth: { identity?: Record<string, unknown> | null; userId?: string | null }): string | undefined =>
     auth.userId ? referralConfig.referrer({ identity: auth.identity ?? null, userId: auth.userId }) : undefined;
 
-/** The read predicate of both tables: the caller's own rows, or none. */
+/** The read predicate of every table: the caller's own rows, or none. */
 const ownRows = (auth: Parameters<typeof ownSubject>[0]): { referrerId: string } | false => {
     const referrerId = ownSubject(auth);
 
@@ -102,6 +117,7 @@ export const referralPolicies = definePolicies([
         when: ({ auth, row }) => ownSubject(auth) !== undefined && row?.["referrerId"] === ownSubject(auth),
     }),
     definePolicy({ on: "read", table: "referral_attributions", when: ({ auth }) => ownRows(auth) }),
+    definePolicy({ on: "read", table: "referral_commissions", when: ({ auth }) => ownRows(auth) }),
 ]);
 
 /** `checkCode`'s grant: it looks up a code nobody has signed in for, and answers yes or no. */
@@ -120,6 +136,10 @@ const trustedPolicies = definePolicies([
     definePolicy({ on: "insert", table: "referral_attributions", when: () => true }),
     definePolicy({ on: "update", table: "referral_attributions", when: () => true }),
     definePolicy({ on: "delete", table: "referral_attributions", when: () => true }),
+    // No delete: nothing here takes a row out of the ledger.
+    definePolicy({ on: "read", table: "referral_commissions", when: () => true }),
+    definePolicy({ on: "insert", table: "referral_commissions", when: () => true }),
+    definePolicy({ on: "update", table: "referral_commissions", when: () => true }),
 ]);
 
 const limits = {
@@ -315,6 +335,12 @@ export const mine = query
         return row && { blocked: Boolean(row.blockedAt), code: row.code, completed: row.completed, pending: row.pending, setAside: row.setAside };
     });
 
+const requirePageSize = (numItems: number): void => {
+    if (!Number.isInteger(numItems) || numItems < 1 || numItems > PAGE_MAX) {
+        throw new LunoraError("VALIDATION_ERROR", `numItems must be a whole number from 1 to ${String(PAGE_MAX)}`);
+    }
+};
+
 const pageCursor = v.optional(v.union(v.string(), v.null()));
 
 /**
@@ -343,11 +369,8 @@ export const listMine = query
             splitRequired?: boolean;
         }> => {
             const referrerId = await requireReferrer(ctx);
-            const { numItems } = paginationOpts;
 
-            if (!Number.isInteger(numItems) || numItems < 1 || numItems > PAGE_MAX) {
-                throw new LunoraError("VALIDATION_ERROR", `numItems must be a whole number from 1 to ${String(PAGE_MAX)}`);
-            }
+            requirePageSize(paginationOpts.numItems);
 
             const result = await ctx.db
                 .query("referral_attributions")
@@ -481,6 +504,217 @@ export const complete = internalMutation
         return { completed: row !== null && (await completeIfDone(ctx, row)) };
     });
 
+/** ISO 4217 as the ledger stores it, so `usd` and `USD` are one balance. */
+const toCurrency = (given: string): string => {
+    const currency = given.trim().toUpperCase();
+
+    if (!/^[A-Z]{3}$/u.test(currency)) {
+        throw new LunoraError("VALIDATION_ERROR", "currency must be a three-letter ISO 4217 code");
+    }
+
+    return currency;
+};
+
+const requireAmount = (amountMinor: number): void => {
+    if (!Number.isSafeInteger(amountMinor) || amountMinor <= 0) {
+        throw new LunoraError("VALIDATION_ERROR", "amountMinor must be a whole number of minor units above 0");
+    }
+};
+
+const commissionOfEvent = async (ctx: MutationCtx, kind: "earned" | "reversed", eventKey: string): Promise<Commission | null> =>
+    (await ctx.db
+        .query("referral_commissions")
+        .withIndex("byEvent", (q) => q.eq("kind", kind).eq("eventKey", eventKey))
+        .first()) as unknown as Commission | null;
+
+/** The newest ledger row of a referrer in one currency: the one that holds the balance. */
+const latestCommission = async (ctx: MutationCtx | QueryCtx, referrerId: string, currency: string): Promise<Commission | null> =>
+    (await ctx.db
+        .query("referral_commissions")
+        .withIndex("byReferrer", (q) => q.eq("referrerId", referrerId).eq("currency", currency))
+        .order("desc")
+        .first()) as unknown as Commission | null;
+
+/** Where the next ledger row goes, and the balance it leaves. */
+const nextEntry = async (ctx: MutationCtx, referrerId: string, currency: string, amountMinor: number): Promise<{ balanceMinor: number; seq: number }> => {
+    const latest = await latestCommission(ctx, referrerId, currency);
+
+    return { balanceMinor: (latest?.balanceMinor ?? 0) + amountMinor, seq: (latest?.seq ?? 0) + 1 };
+};
+
+/**
+ * Book what a payment of a referred subject earns its referrer, once per `eventKey` (the
+ * payment's own id). Call it for every payment, AFTER the {@link markStep} it stands for: a
+ * referral that is not completed earns nothing, and the outcome says so.
+ */
+export const recordPayment = internalMutation
+    .input({
+        amountMinor: v.number(),
+        currency: v.string().max(8),
+        eventKey: v.string().max(256),
+        paidAt: v.optional(v.number()),
+        referredId: subjectId,
+    })
+    .use(rls(trustedPolicies))
+    .mutation(async ({ args, ctx }): Promise<{ outcome: "duplicate" | "not_completed" | "not_referred" | "nothing_earned" | "recorded" }> => {
+        requireRoot(ctx);
+        requireAmount(args.amountMinor);
+
+        const currency = toCurrency(args.currency);
+        const { amountMinor: paymentMinor, eventKey, paidAt = ctx.now, referredId } = args;
+
+        if (await commissionOfEvent(ctx, "earned", eventKey)) {
+            return { outcome: "duplicate" };
+        }
+
+        const row = await attributionOf(ctx, referredId);
+        const code = row && (await codeOf(ctx, row.referrerId));
+
+        // No code, or one being erased: the referrer is gone and earns nothing more.
+        if (!row || !code || code.erasingAt) {
+            return { outcome: "not_referred" };
+        }
+
+        if (row.status !== "completed" || !row.completedAt) {
+            return { outcome: "not_completed" };
+        }
+
+        const attributionId = String(row._id);
+        const first = (await ctx.db
+            .query("referral_commissions")
+            .withIndex("byAttribution", (q) => q.eq("attributionId", attributionId))
+            .first()) as unknown as Commission | null;
+        const amountMinor =
+            referralConfig.commission?.(
+                { amountMinor: paymentMinor, currency, firstEarnedAt: first?.at ?? paidAt, paidAt },
+                { attributionId, completedAt: row.completedAt, referredId, referrerId: row.referrerId },
+            ) ?? 0;
+
+        if (!Number.isSafeInteger(amountMinor) || amountMinor < 0 || amountMinor > paymentMinor) {
+            throw new LunoraError("VALIDATION_ERROR", "commission() must return a whole number from 0 to the payment");
+        }
+
+        if (amountMinor === 0) {
+            return { outcome: "nothing_earned" };
+        }
+
+        await ctx.db.insert("referral_commissions", {
+            ...(await nextEntry(ctx, row.referrerId, currency, amountMinor)),
+            amountMinor,
+            at: paidAt,
+            attributionId,
+            currency,
+            eventKey,
+            kind: "earned",
+            paymentMinor,
+            referrerId: row.referrerId,
+            refundedMinor: 0,
+        });
+
+        return { outcome: "recorded" };
+    });
+
+/**
+ * Take back the share of a commission that a refund or a chargeback took of its payment, once
+ * per `eventKey` (the refund's own id). `paymentKey` is the `eventKey` the payment was recorded
+ * with. It finds the payment by that alone, so it works after either side was erased.
+ *
+ * Shares add up over all refunds of a payment, rounded in the referrer's favour until the
+ * payment is refunded in full, and never take back more than it earned.
+ */
+export const recordRefund = internalMutation
+    .input({ amountMinor: v.number(), eventKey: v.string().max(256), paymentKey: v.string().max(256), refundedAt: v.optional(v.number()) })
+    .use(rls(trustedPolicies))
+    .mutation(
+        async ({
+            args: { amountMinor, eventKey, paymentKey, refundedAt },
+            ctx,
+        }): Promise<{ outcome: "duplicate" | "nothing_reversed" | "recorded" | "unknown_payment" }> => {
+            requireRoot(ctx);
+            requireAmount(amountMinor);
+
+            if (await commissionOfEvent(ctx, "reversed", eventKey)) {
+                return { outcome: "duplicate" };
+            }
+
+            const earned = await commissionOfEvent(ctx, "earned", paymentKey);
+
+            if (!earned?.paymentMinor) {
+                return { outcome: "unknown_payment" };
+            }
+
+            const { paymentMinor, referrerId } = earned;
+            const before = earned.refundedMinor ?? 0;
+            const after = Math.min(paymentMinor, before + amountMinor);
+            // BigInt: the product of two amounts can pass what a double holds exactly.
+            const shareOf = (refunded: number): number => Number((BigInt(earned.amountMinor) * BigInt(refunded)) / BigInt(paymentMinor));
+            const reversed = shareOf(after) - shareOf(before);
+
+            // The row is written for a share of 0 too: it is what makes this refund's second delivery a duplicate.
+            await ctx.db.patch("referral_commissions", earned._id, { refundedMinor: after });
+            await ctx.db.insert("referral_commissions", {
+                ...(await nextEntry(ctx, referrerId, earned.currency, -reversed)),
+                // Not `-reversed`: that is -0 for a share of 0.
+                amountMinor: 0 - reversed,
+                at: refundedAt ?? ctx.now,
+                attributionId: earned.attributionId,
+                currency: earned.currency,
+                eventKey,
+                kind: "reversed",
+                referrerId,
+                reverses: paymentKey,
+            });
+
+            return { outcome: reversed === 0 ? "nothing_reversed" : "recorded" };
+        },
+    );
+
+/** What the caller earned in one currency, less what refunds took back. */
+export const earnings = query
+    .input({ currency: v.string().max(8) })
+    .use(rls(referralPolicies))
+    .query(async ({ args, ctx }): Promise<{ balanceMinor: number; currency: string }> => {
+        const referrerId = await requireReferrer(ctx);
+        const currency = toCurrency(args.currency);
+        const latest = await latestCommission(ctx, referrerId, currency);
+
+        return { balanceMinor: latest?.balanceMinor ?? 0, currency };
+    });
+
+/** The caller's ledger in one currency, newest first, for `usePaginatedQuery`. It names neither the payer nor the payment. */
+export const listCommissions = query
+    .input({ currency: v.string().max(8), paginationOpts: v.object({ cursor: pageCursor, endCursor: pageCursor, numItems: v.number() }) })
+    .use(rls(referralPolicies))
+    .query(
+        async ({
+            args: { currency, paginationOpts },
+            ctx,
+        }): Promise<{
+            continueCursor: string | null;
+            isDone: boolean;
+            page: { amountMinor: number; at: number; attributionId: string; balanceMinor: number; id: string; kind: "earned" | "reversed" }[];
+            splitCursor?: string | null;
+            splitRequired?: boolean;
+        }> => {
+            const referrerId = await requireReferrer(ctx);
+
+            requirePageSize(paginationOpts.numItems);
+
+            const result = await ctx.db
+                .query("referral_commissions")
+                .withIndex("byReferrer", (q) => q.eq("referrerId", referrerId).eq("currency", toCurrency(currency)))
+                .order("desc")
+                .paginate(paginationOpts);
+
+            return {
+                ...result,
+                page: (result.page as unknown as Commission[]).map(({ _id, amountMinor, at, attributionId, balanceMinor, kind }) => {
+                    return { amountMinor, at, attributionId, balanceMinor, id: String(_id), kind };
+                }),
+            };
+        },
+    );
+
 /** Block a referrer's code, or unblock it. A blocked code records no new referral; the ones it has go on. */
 export const setCodeBlocked = internalMutation
     .input({ blocked: v.boolean(), referrerId: subjectId })
@@ -499,7 +733,8 @@ export const setCodeBlocked = internalMutation
 
 /**
  * Set a referral aside: it no longer counts and cannot complete. Steps are still recorded, so
- * {@link bringBack} loses nothing. A reward already given is yours to take back.
+ * {@link bringBack} loses nothing. Payments made meanwhile earn nothing. A reward already given
+ * is yours to take back, and commission already booked stays until it is refunded.
  */
 export const setAside = internalMutation
     .input({ reason: v.optional(v.string().max(500)), referredId: subjectId })
@@ -550,6 +785,8 @@ export const bringBack = internalMutation
  *     referrer's count and loses the id of the referred subject.
  *   - **Referrer:** the code stops working at once, then every referral made with it goes, and
  *     the code last, so it cannot be made anew while its referrals are still there.
+ *
+ * The commission ledger stays, with the referrer's id: it is bookkeeping. See the README.
  */
 export const erase = internalMutation
     .input({ subjectId })
