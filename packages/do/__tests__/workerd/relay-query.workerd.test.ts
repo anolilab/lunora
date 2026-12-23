@@ -1,6 +1,7 @@
 import { env, evictDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
+import openSocket from "./open-socket";
 import type { TestSyncDO } from "./test-worker";
 
 /**
@@ -16,7 +17,7 @@ interface Frame {
     type: string;
 }
 
-interface OpenSocket {
+interface QuerySocket {
     frames: Frame[];
     /** Resolves once `count` frames for `id` match, with the last of them. */
     until: (id: string, match: (frame: Frame) => boolean, count: number) => Promise<Frame | undefined>;
@@ -29,62 +30,27 @@ const stub = (name: string): DurableObjectStub<TestSyncDO> => env.SYNC.get(env.S
 
 const isValue = (frame: Frame): boolean => frame.type === "data" || frame.type === "delta";
 
-const open = async (relay: DurableObjectStub<TestSyncDO>): Promise<OpenSocket> => {
-    const upgrade = await relay.fetch("https://relay.internal/_ws", { headers: { Upgrade: "websocket", "x-lunora-shard-binding": "SYNC" } });
-    const ws = upgrade.webSocket;
+const open = async (relay: DurableObjectStub<TestSyncDO>): Promise<QuerySocket> => {
+    const socket = await openSocket<Frame>(relay);
+    const until: QuerySocket["until"] = async (id, match, count) => {
+        const found = await socket.until((frame) => frame.id === id && match(frame), count);
 
-    if (!ws) {
-        throw new Error(`expected ws upgrade, got ${String(upgrade.status)}`);
-    }
-
-    const frames: Frame[] = [];
-    const waiters = new Set<() => void>();
-
-    ws.addEventListener("message", (event) => {
-        if (typeof event.data !== "string" || !event.data.startsWith("{")) {
-            return;
-        }
-
-        frames.push(JSON.parse(event.data) as Frame);
-
-        for (const waiter of waiters) {
-            waiter();
-        }
-    });
-    ws.accept();
-
-    const until: OpenSocket["until"] = async (id, match, count) => {
-        const found = (): Frame[] => frames.filter((frame) => frame.id === id && match(frame));
-
-        if (found().length < count) {
-            await new Promise<void>((resolve) => {
-                const check = (): void => {
-                    if (found().length >= count) {
-                        waiters.delete(check);
-                        resolve();
-                    }
-                };
-
-                waiters.add(check);
-            });
-        }
-
-        return found()[count - 1];
+        return found[count - 1];
     };
 
     return {
-        frames,
+        frames: socket.frames,
         until,
         values: async (id, count) => {
             const frame = await until(id, isValue, count);
 
             return frame?.data;
         },
-        ws,
+        ws: socket.ws,
     };
 };
 
-const subscribe = (socket: OpenSocket, id: string, channelId = "c1"): void => {
+const subscribe = (socket: QuerySocket, id: string, channelId = "c1"): void => {
     socket.ws.send(JSON.stringify({ id, query: { args: { channelId }, functionPath: "channel:list" }, type: "subscribe" }));
 };
 

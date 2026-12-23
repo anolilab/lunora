@@ -8,8 +8,9 @@
  * registry + proxy registry + uniform-cache, the RLS-uniform gate, the cohort
  * multicast and per-socket proxy, and the seed-frame builder.
  * - {@link RelayMember} (a relay DO) owns its per-socket cohort memos and its announce
- * latch; it seeds its sockets' shapes THROUGH the owner and delivers the owner's
- * multicast/proxy pokes.
+ * latch; it seeds its sockets' shard-local shapes THROUGH the owner and delivers the
+ * owner's multicast/proxy pokes. `.global()` shapes are not seeded or poked through
+ * here: the relay's DO serves them from the global store.
  *
  * Both share {@link RelayLink} (sibling addressing + whisper local-delivery + the
  * `/_lunora/relay` control-channel dispatch). The owning DO reaches everything it
@@ -188,6 +189,7 @@ interface RelayHost {
     applyChangedTables: (changed: Set<string>, keys: Map<string, IndexKeyEntry[] | undefined>, bookmarks: ReadonlySet<string>) => void;
     /** Relay side: deliver an owner's `broadcastDelta` to this DO's own delta subscriptions. */
     broadcastDelta: (delta: MutationDelta) => void;
+
     /**
      * Resolve a shape's op-log diff over `(fromCursor, toCursor]` against this DO's SQLite (the owner's op-log).
      * `undefined` means the log cannot say which changed keys a subscriber held, so no delta may name them: the poke
@@ -1524,8 +1526,13 @@ class OwnerRelay extends RelayLink {
             return { error: { code: body.code, message: body.message, ...(body.docsUrl === undefined ? {} : { docsUrl: body.docsUrl }) } };
         }
 
-        if (resolved === undefined || resolved.global === true) {
-            return { error: { code: "SHAPE_NOT_FOUND", message: `shape not relayable: ${request.name}` } };
+        if (resolved === undefined) {
+            return { error: { code: "SHAPE_NOT_FOUND", message: `shape "${request.name}" not found or not permitted` } };
+        }
+
+        // A relay serves these itself. One that asks anyway must not be seeded from this shard's op-log, which has none of the rows.
+        if (resolved.global === true) {
+            return { error: { code: "RELAY_SHAPE_UNROUTABLE", message: `shape "${request.name}" reads a .global() table, which the relay serves itself` } };
         }
 
         // Self-heal the relay set from the seed itself: a relay that seeds a shape
@@ -2026,7 +2033,7 @@ class OwnerRelay extends RelayLink {
 
 /**
  * A RELAY DO's collaborator (plan 075). A relay holds no op-log, so it seeds its
- * sockets' shapes THROUGH the owner and delivers the owner's multicast/proxy
+ * sockets' shard-local shapes THROUGH the owner and delivers the owner's multicast/proxy
  * pokes. Its state (per-socket cohort memos + the announce latch) is relay-only.
  */
 class RelayMember extends RelayLink {
