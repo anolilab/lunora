@@ -13,7 +13,7 @@
  * table (everything else). The binding is identical regardless of which writer
  * is passed — that's the whole point.
  */
-import { LunoraError } from "@lunora/errors";
+import { findSolutionByMessage, LunoraError } from "@lunora/errors";
 
 import type { RelationWriteInfosLike } from "./relation-writes";
 import { assertNoRelationWrites, insertWithRelations, isUniqueConflict, patchWithRelations } from "./relation-writes";
@@ -26,12 +26,10 @@ import { assertNoRelationWrites, insertWithRelations, isUniqueConflict, patchWit
  */
 const buildUpsertWhere = (
     tableName: string,
-    target: ReadonlyArray<string> | string,
+    fields: ReadonlyArray<string>,
     create: Record<string, unknown>,
     relations: RelationWriteInfosLike | undefined,
 ): Record<string, unknown> => {
-    const fields = typeof target === "string" ? [target] : target;
-
     if (fields.length === 0) {
         throw new LunoraError("INTERNAL", `ctx.db.${tableName}.upsert: "target" must name at least one field`);
     }
@@ -56,6 +54,20 @@ const buildUpsertWhere = (
     }
 
     return where;
+};
+
+/**
+ * The conflict an `upsert` raises when a soft-deleted row holds its key. It stays a unique `CONFLICT`, so whoever
+ * handles one keeps working. The message can reach a client, so it names columns and neither a value nor the row's id.
+ * The hint is set here because the one `CONFLICT` falls back to says to retry, which cannot succeed.
+ */
+const softDeletedKeyConflict = (tableName: string, fields: ReadonlyArray<string>, cause: unknown): LunoraError => {
+    const columns = fields.map((field) => `"${field}"`).join(", ");
+    const message = `ctx.db.${tableName}.upsert: the insert broke a unique constraint, and a soft-deleted row with the same ${columns} still holds its unique values. Find it with findFirst({ where, includeDeleted: true }), then call restore(id) to update it or hardDelete(id) to insert a new row.`;
+
+    return Object.assign(new LunoraError("CONFLICT", message, { cause, hint: findSolutionByMessage(message)?.body, name: "ConflictError" }), {
+        kind: "unique",
+    });
 };
 
 const dataProperty = (value: unknown): PropertyDescriptor => {
@@ -195,6 +207,8 @@ export interface FacadeWriterLike {
     // Optional: only writers over a `.softDelete()` schema implement it.
     // eslint-disable-next-line @typescript-eslint/method-signature-style -- method syntax keeps params bivariant so the RLS and mask writers stay assignable
     restore?(table: string, id: string): Promise<void>;
+    /** Soft-delete marker column per `.softDelete()` table, published by the engine's writer; absent on a writer that publishes none. */
+    readonly softDeleteFields?: ReadonlyMap<string, string>;
 }
 
 /** The per-table accessor object returned for the `ctx.db` table form. */
@@ -244,7 +258,11 @@ export interface FacadeEntry {
     replace: (id: string, document: Record<string, unknown>) => Promise<void>;
     /** Un-soft-delete a row: clears the `.softDelete()` marker (by-id, so it reaches a row list reads hide). */
     restore: (id: string) => Promise<void>;
-    /** Insert when no row matches `target`, else patch the match. Composes `findFirst` + `insert`/`patch`, so RLS applies to each step. */
+
+    /**
+     * Insert when no row matches `target`, else patch the match. Composes `findFirst` + `insert`/`patch`, so RLS applies
+     * to each step. Throws `CONFLICT` when a soft-deleted row holds the key; it never restores or overwrites that row.
+     */
     upsert: (args: UpsertArgs) => Promise<UpsertResult>;
     /** Sequential `upsert` over many rows sharing one `target`; returns one result per input row in order. */
     upsertMany: (args: UpsertManyArgs) => Promise<UpsertResult[]>;
@@ -286,6 +304,13 @@ export interface UpsertManyArgs {
     rows: ReadonlyArray<{ create: Record<string, unknown>; update?: Record<string, unknown> }>;
     target: UpsertTarget;
 }
+
+/** Is the row marked deleted, per the writer's published `softDeleteFields`? A table without `.softDelete()` has no marker. */
+export const isRowSoftDeleted = (fields: ReadonlyMap<string, string> | undefined, tableName: string, row: Record<string, unknown>): boolean => {
+    const field = fields?.get(tableName);
+
+    return field !== undefined && row[field] !== null && row[field] !== undefined;
+};
 
 /**
  * Bind a structural writer to one table, producing its `ctx.db` table accessor.
@@ -345,13 +370,27 @@ export const bindTableFacade = (writer: FacadeWriterLike, tableName: string): Fa
         return result.page[0] ?? null;
     };
 
+    // Does a soft-deleted row match `where`? Read through the bound writer, so a row the caller's read policy hides does
+    // not count, and the caller gets the same conflict as for a live row it cannot read. The marker is checked because
+    // a `.global()` table can gain a live match between the upsert's lookup and this read.
+    const isHeldBySoftDeletedRow = async (where: Record<string, unknown>): Promise<boolean> => {
+        if (writer.softDeleteFields?.has(tableName) !== true) {
+            return false;
+        }
+
+        const row = (await writer.findFirst(tableName, { includeDeleted: true, where })) as null | Record<string, unknown>;
+
+        return row !== null && isRowSoftDeleted(writer.softDeleteFields, tableName, row);
+    };
+
     // Insert-or-update keyed by `target`. Both the lookup and the write go
     // through the bound `writer.*`, so each step is RLS-checked when this facade
     // is bound over the wrapped writer (a hidden row simply isn't found, and the
     // insert/patch is gated by its own policy). The `tableName` passed to `patch`
     // scopes the by-id write to this table (the same IDOR guard as `patch`).
     const upsert = async ({ create, target, update }: UpsertArgs): Promise<UpsertResult> => {
-        const where = buildUpsertWhere(tableName, target, create, relationInfos);
+        const fields = typeof target === "string" ? [target] : target;
+        const where = buildUpsertWhere(tableName, fields, create, relationInfos);
         const existing = (await writer.findFirst(tableName, { where })) as null | Record<string, unknown>;
 
         if (existing && typeof existing["_id"] === "string") {
@@ -360,7 +399,19 @@ export const bindTableFacade = (writer: FacadeWriterLike, tableName: string): Fa
             return { created: false, id: existing["_id"] };
         }
 
-        const id = await insert(create);
+        // The lookup hides soft-deleted rows, but they still hold their unique values and can refuse this insert. Caught
+        // around the row's own insert only: a conflict from a relation write that follows it is not about the key.
+        const id = await insertWithRelations(writer, tableName, relationInfos, create, async (columns) => {
+            try {
+                return await writer.insert(tableName, columns);
+            } catch (error) {
+                if (isUniqueConflict(error) && (await isHeldBySoftDeletedRow(where))) {
+                    throw softDeletedKeyConflict(tableName, fields, error);
+                }
+
+                throw error;
+            }
+        });
 
         return { created: true, id: id as string };
     };

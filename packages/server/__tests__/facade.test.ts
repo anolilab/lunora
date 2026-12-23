@@ -1,4 +1,4 @@
-import { LunoraError } from "@lunora/errors";
+import { LunoraError, toErrorBody } from "@lunora/errors";
 import { describe, expect, it, vi } from "vitest";
 
 import type { FacadeWriterLike } from "../src/facade";
@@ -129,7 +129,7 @@ const uniqueConflict = (): LunoraError & { kind: string } => {
 };
 
 /** A writer with individually-controllable findFirst/insert/patch, bound to the `users` table. */
-const makeComposingWriter = () => {
+const makeComposingWriter = (softDeleteFields?: FacadeWriterLike["softDeleteFields"]) => {
     const findFirst = vi.fn<FacadeWriterLike["findFirst"]>();
     const insert = vi.fn<FacadeWriterLike["insert"]>();
     const patch = vi.fn<FacadeWriterLike["patch"]>();
@@ -152,6 +152,7 @@ const makeComposingWriter = () => {
         rank: vi.fn<FacadeWriterLike["rank"]>(),
         rankPage: vi.fn<FacadeWriterLike["rankPage"]>(),
         replace: vi.fn<FacadeWriterLike["replace"]>(),
+        softDeleteFields,
     } as unknown as FacadeWriterLike;
 
     return { entry: bindTableFacade(writer, "users"), findFirst, insert, patch };
@@ -328,6 +329,78 @@ describe("bindTableFacade — upsert / upsertMany", () => {
         patch.mockRejectedValue(new Error('update on "users" denied by policy'));
 
         await expect(entry.upsert({ create: { email: "a@b.c", name: "x" }, target: "email" })).rejects.toThrow(/denied by policy/u);
+    });
+});
+
+describe("bindTableFacade — upsert and soft-deleted rows", () => {
+    const softDeleteFields = new Map([["users", "deletedAt"]]);
+    const args = { create: { email: "a@b.c" }, target: "email" };
+
+    it("reads again only after the insert breaks a unique constraint", async () => {
+        expect.assertions(3);
+
+        const { entry, findFirst, insert } = makeComposingWriter(softDeleteFields);
+
+        findFirst.mockResolvedValue(null);
+        insert.mockResolvedValueOnce("u1").mockRejectedValueOnce(new LunoraError("FORBIDDEN"));
+
+        await expect(entry.upsert(args)).resolves.toStrictEqual({ created: true, id: "u1" });
+        await expect(entry.upsert(args)).rejects.toMatchObject({ code: "FORBIDDEN" });
+        // One lookup per upsert.
+        expect(findFirst).toHaveBeenCalledTimes(2);
+    });
+
+    it("rethrows the conflict without a second read on a table that is not soft-deletable", async () => {
+        expect.assertions(2);
+
+        const { entry, findFirst, insert } = makeComposingWriter(new Map([["posts", "deletedAt"]]));
+        const conflict = uniqueConflict();
+
+        findFirst.mockResolvedValue(null);
+        insert.mockRejectedValue(conflict);
+
+        await expect(entry.upsert(args)).rejects.toBe(conflict);
+        expect(findFirst).toHaveBeenCalledTimes(1);
+    });
+
+    it("rethrows the conflict when the second read finds a live row, as after a concurrent insert", async () => {
+        expect.assertions(1);
+
+        const { entry, findFirst, insert } = makeComposingWriter(softDeleteFields);
+        const conflict = uniqueConflict();
+
+        findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ _id: "u1", deletedAt: null, email: "a@b.c" });
+        insert.mockRejectedValue(conflict);
+
+        await expect(entry.upsert(args)).rejects.toBe(conflict);
+    });
+
+    it("sends the client the soft-delete fix, not the advice to retry that CONFLICT falls back to", async () => {
+        expect.assertions(2);
+
+        const { entry, findFirst, insert } = makeComposingWriter(softDeleteFields);
+
+        findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ _id: "u1", deletedAt: 1 });
+        insert.mockRejectedValue(uniqueConflict());
+
+        const error = await entry.upsert(args).catch((error_: unknown) => error_);
+        const { body } = toErrorBody(error);
+
+        expect(body).toMatchObject({ code: "CONFLICT", hint: expect.stringContaining("restore(id)") });
+        expect(body.hint).not.toContain("retry");
+    });
+
+    it("names every column of a compound target", async () => {
+        expect.assertions(1);
+
+        const { entry, findFirst, insert } = makeComposingWriter(softDeleteFields);
+
+        findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ _id: "u1", deletedAt: 1 });
+        insert.mockRejectedValue(uniqueConflict());
+
+        await expect(entry.upsert({ create: { orgId: "o1", slug: "s1" }, target: ["orgId", "slug"] })).rejects.toThrow(
+            'a soft-deleted row with the same "orgId", "slug" still holds',
+        );
     });
 });
 

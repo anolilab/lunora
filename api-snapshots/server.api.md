@@ -829,6 +829,7 @@ interface FacadeWriterLike {
     readonly relationWrites?: Readonly<Record<string, RelationWriteInfosLike>>;
     replace(table: string, id: string, document: Record<string, unknown>): Promise<void>;
     restore?(table: string, id: string): Promise<void>;
+    readonly softDeleteFields?: ReadonlyMap<string, string>;
 }
 ```
 

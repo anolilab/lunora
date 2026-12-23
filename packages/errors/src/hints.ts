@@ -431,6 +431,21 @@ const MESSAGE_SOLUTIONS: ReadonlyArray<SolutionRule> = [
         test: (message) => message.includes("unique constraint violation on"),
     },
     {
+        body: [
+            "On a `.softDelete()` table a deleted row keeps its unique values, so `upsert` finds no live row to update and cannot insert a new one either.",
+            "",
+            "Find the deleted row with `ctx.db.<table>.findFirst({ where, includeDeleted: true })`, then upsert again after one of:",
+            "",
+            "- `ctx.db.<table>.restore(id)`, to bring the row back and update it.",
+            "- `ctx.db.<table>.hardDelete(id)`, to remove it for good and insert a new row.",
+            "",
+            "`target` has to name a unique column or tuple. With any other target, the conflict can come from a different row.",
+        ].join("\n"),
+        header: "Upsert key held by a soft-deleted row",
+        id: "lunora-runtime-upsert-soft-deleted",
+        test: (message) => message.includes("upsert: the insert broke a unique constraint, and a soft-deleted row"),
+    },
+    {
         body: CONFLICT_HINT.join("\n"),
         header: "Optimistic concurrency conflict",
         id: "lunora-runtime-occ",
