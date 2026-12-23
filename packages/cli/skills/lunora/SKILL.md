@@ -95,7 +95,8 @@ Once it is clean, a by-hand pass against `lunora-functions` is worth the tokens.
   proxy.
 - Reads go through indexes: declare `.index("by_x", ["x"])` and query with
   `ctx.db.query("t").withIndex("by_x", (q) => q.eq("x", value))`, not
-  `.filter(...)`.
+  `.filter(...)`. A `.global()` table has no `.withIndex()`: read it with
+  `ctx.db.t.findMany({ where: { x: value } })`, which picks the index.
 - Clients subscribe over WebSocket; `useQuery` re-renders when a mutation
   changes the queried rows. Subscriptions run under the socket's verified
   identity, so `rls()` and `ctx.auth` apply to live updates too.

@@ -1,0 +1,118 @@
+/**
+ * A `.global()` table's reader has only the methods its backend serves. Type-level: the generated `server.ts` is compiled
+ * with an app that uses each reader, and every line marked `// error` must be the only kind that fails.
+ */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { ModuleKind, ModuleResolutionKind, Project, ScriptTarget } from "ts-morph";
+import { describe, expect, it } from "vitest";
+
+import { runCodegen } from "../src/index";
+
+const here = dirname(fileURLToPath(import.meta.url));
+
+const schemaOf = (global: string): string => `
+import { defineSchema, defineTable, v } from "@lunora/server";
+
+export default defineSchema({
+    messages: defineTable({ body: v.string(), channel: v.string() }).index("by_channel", ["channel"]).searchIndex("by_body", { field: "body" }),
+    organizations: defineTable({ name: v.string(), slug: v.string() })${global}.index("by_slug", ["slug"]).searchIndex("by_name", { field: "name" }),
+});
+`;
+
+// eslint-disable-next-line no-secrets/no-secrets -- the source of a compiled app, not a credential
+const USAGE = `
+import type { DatabaseReader } from "@lunora/server";
+import { rls } from "@lunora/server";
+
+import type { Doc, MutationCtx, QueryCtx, TableName } from "./_generated/server.js";
+import { query } from "./_generated/server.js";
+
+export const allowed = async (ctx: QueryCtx) => {
+    const found: Doc<"organizations">[] = await ctx.db.query("organizations").withSearchIndex("by_name", (q) => q.search("name", "acme")).collect();
+    const one: Doc<"organizations"> | null = await ctx.db.query("organizations").filter((row) => row.slug === "a").order("asc").withSearchIndex("by_name", (q) => q.search("name", "acme")).filter((row) => row.slug === "a").first();
+    const search = ctx.db.query("organizations").withSearchIndex("by_name", (q) => q.search("name", "acme"));
+    for await (const row of search) { const slug: string = row.slug; void slug; }
+    await search.take(1);
+    await search.unique();
+    await search.paginate({ cursor: null, numItems: 5 });
+    await ctx.db.organizations.withSearchIndex("by_name", (q) => q.search("name", "acme")).take(3);
+    await ctx.db.organizations.findMany({ where: { slug: "a" } });
+
+    const messages: Doc<"messages">[] = await ctx.db.query("messages").withIndex("by_channel", (q) => q.eq("channel", "general")).collect();
+    await ctx.db.query("messages").first();
+    await ctx.db.messages.withSearchIndex("by_body", (q) => q.search("body", "hi")).collectWithScores();
+
+    // A schema-agnostic consumer still takes the bound db, and a computed table name still reads.
+    const agnostic: Pick<DatabaseReader, "query"> = ctx.db;
+    await ctx.db.query("messages" as string).collect();
+
+    return { agnostic, found, messages, one };
+};
+
+export const refused = async (ctx: QueryCtx, mutationCtx: MutationCtx, table: TableName) => {
+    await ctx.db.query("organizations").withIndex("by_slug", (q) => q.eq("slug", "acme")).first(); // error
+    await mutationCtx.db.query("organizations").withIndex("by_slug"); // error
+    await ctx.db.query("organizations").withGeoIndex("by_slug" as never, (q) => q); // error
+    await ctx.db.query("organizations").collect(); // error
+    await ctx.db.query("organizations").first(); // error
+    await ctx.db.query("organizations").take(1); // error
+    await ctx.db.query("organizations").unique(); // error
+    await ctx.db.query("organizations").order("desc").paginate({ cursor: null, numItems: 5 }); // error
+    for await (const row of ctx.db.query("organizations")) { void row; } // error
+    await ctx.db.query("organizations").withSearchIndex("by_typo", (q) => q); // error
+    await ctx.db.query("organizations").withSearchIndex("by_name", (q) => q.search("name", "a")).withIndex("by_slug"); // error
+    await ctx.db.organizations.withSearchIndex("by_name", (q) => q.search("name", "a")).collectWithScores(); // error
+    await mutationCtx.db.organizations.withSearchIndex("by_name", (q) => q.search("name", "a")).collectWithScores(); // error
+    await ctx.db.query(table).collect(); // error
+};
+
+export const behindRls = query.use(rls([])).query(async ({ ctx }) => {
+    await ctx.db.query("messages").withIndex("by_channel").first();
+    await ctx.db.query("organizations").withIndex("by_slug").first(); // error
+});
+`;
+
+describe("generated reader for a .global() table", () => {
+    it.each([
+        ["D1", ".global()"],
+        ["Hyperdrive", '.global({ backend: "hyperdrive" })'],
+    ])("offers search and nothing its backend throws on (%s)", (_backend, global) => {
+        expect.assertions(1);
+
+        const workdir = mkdtempSync(join(here, "fixtures", ".workdir-"));
+        const app = join(workdir, "lunora");
+
+        try {
+            mkdirSync(app);
+            writeFileSync(join(app, "schema.ts"), schemaOf(global));
+            runCodegen({ lint: false, projectRoot: workdir, wranglerQueueProducers: [] });
+
+            const project = new Project({
+                compilerOptions: {
+                    module: ModuleKind.ESNext,
+                    moduleResolution: ModuleResolutionKind.Bundler,
+                    noEmit: true,
+                    skipLibCheck: true,
+                    strict: true,
+                    target: ScriptTarget.ES2022,
+                },
+            });
+            // Added after codegen ran, so its deliberate errors never reach discovery.
+            const usage = project.createSourceFile(join(app, "usage.ts"), USAGE);
+            const failing = new Set(
+                project.getPreEmitDiagnostics().map((diagnostic) => `${diagnostic.getSourceFile()?.getBaseName() ?? ""}:${String(diagnostic.getLineNumber())}`),
+            );
+            const expected = usage
+                .getFullText()
+                .split("\n")
+                .flatMap((line, index) => (line.endsWith("// error") ? [`usage.ts:${String(index + 1)}`] : []));
+
+            expect(failing).toStrictEqual(new Set(expected));
+        } finally {
+            rmSync(workdir, { force: true, recursive: true });
+        }
+    });
+});

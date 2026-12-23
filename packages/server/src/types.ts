@@ -1359,6 +1359,31 @@ interface TableReader<
     withSearchIndex(indexName: SearchIndexes, search: (q: SearchFilterBuilder) => SearchFilterBuilder): TableReader<Row, Indexes, SearchIndexes, GeoIndexes>;
 }
 
+/**
+ * The fluent reader `ctx.db.query(table)` returns for a `.global()` table. A
+ * global table's backend serves this reader for full-text search only, so there
+ * is no `.withIndex()`, no `.withGeoIndex()`, and no `.collect()` / `.first()`
+ * until `.withSearchIndex()` has staged a search. Every other read goes through
+ * `ctx.db.<table>.findMany(...)`, which uses the table's indexes by itself.
+ */
+interface GlobalTableReader<Row = Record<string, unknown>, SearchIndexes extends string = string> {
+    filter: (predicate: (document: Row) => boolean) => GlobalTableReader<Row, SearchIndexes>;
+
+    /** Accepted for parity with {@link TableReader}; a search always answers in relevance order. */
+    order: (direction: "asc" | "desc") => GlobalTableReader<Row, SearchIndexes>;
+
+    /** Stage a full-text search over a declared `.searchIndex()`; see {@link TableReader.withSearchIndex}. */
+    // eslint-disable-next-line @typescript-eslint/method-signature-style -- deliberate: bivariant for the reason `TableReader.withSearchIndex` gives
+    withSearchIndex(indexName: SearchIndexes, search: (q: SearchFilterBuilder) => SearchFilterBuilder): GlobalSearchTableReader<Row, SearchIndexes>;
+}
+
+/** A {@link GlobalTableReader} with a search staged, which is what its terminals run. */
+interface GlobalSearchTableReader<Row = Record<string, unknown>, SearchIndexes extends string = string>
+    extends GlobalTableReader<Row, SearchIndexes>, Pick<TableReader<Row>, "collect" | "first" | "paginate" | "take" | "unique" | typeof Symbol.asyncIterator> {
+    filter: (predicate: (document: Row) => boolean) => GlobalSearchTableReader<Row, SearchIndexes>;
+    order: (direction: "asc" | "desc") => GlobalSearchTableReader<Row, SearchIndexes>;
+}
+
 interface IndexRangeBuilder {
     eq: (field: string, value: unknown) => IndexRangeBuilder;
     gt: (field: string, value: unknown) => IndexRangeBuilder;
@@ -2957,6 +2982,8 @@ export type {
     GeoIndexDefinition,
     GeoPointInput,
     GlobalBackend,
+    GlobalSearchTableReader,
+    GlobalTableReader,
     IndexDefinition,
     IndexRangeBuilder,
     InferArgs,

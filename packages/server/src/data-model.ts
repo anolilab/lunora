@@ -15,6 +15,7 @@
  * - `REL`  — `Relations`: table name → relation-descriptor map
  * - `RANK` — `RankIndexNamesByTable`: table name → declared rank-index names
  * - `SEARCH` — `SearchIndexNamesByTable`: table name → declared search-index names
+ * - `GLOBAL` — the names of the `.global()` tables, `never` when there are none
  *
  * Relation descriptors are matched structurally (`{ __relationKind; __target }`)
  * so this module needs no reference to the project-local `OneRelation` /
@@ -462,6 +463,13 @@ export interface SearchReader<TDocument> {
     unique: () => Promise<TDocument | null>;
 }
 
+/**
+ * The {@link SearchReader} of a `.global()` table. Its backends order by the
+ * relevance score in SQL but do not return it, so there is no
+ * `.collectWithScores()`.
+ */
+export type GlobalSearchReader<TDocument> = Omit<SearchReader<TDocument>, "collectWithScores">;
+
 /** A latitude/longitude point (WGS84 decimal degrees) accepted by geo queries. */
 export interface GeoPointInput {
     lat: number;
@@ -513,6 +521,7 @@ export interface TableReaderFacade<
     SEARCH extends Record<keyof DM, string>,
     T extends keyof DM,
     GEO extends Record<keyof DM, string> = Record<keyof DM, never>,
+    GLOBAL extends keyof DM = never,
 > {
     /**
      * Reduce rows in this table to a scalar (`avg`/`max`/`min`/`sum` — `count`
@@ -609,9 +618,13 @@ export interface TableReaderFacade<
      * Restrict the query to a declared `.searchIndex()` and run a full-text
      * match. `indexName` is constrained to this table's search indexes
      * (`never` when it declares none). Returns a relevance-ordered reader —
-     * finish with `.take(n)` / `.collect()`.
+     * finish with `.take(n)` / `.collect()`. On a table in `GLOBAL` the reader
+     * is a {@link GlobalSearchReader}.
      */
-    withSearchIndex: (indexName: SEARCH[T], search: (q: SearchFilterBuilder<DM[T]>) => SearchFilterBuilder<DM[T]>) => SearchReader<DM[T]>;
+    withSearchIndex: (
+        indexName: SEARCH[T],
+        search: (q: SearchFilterBuilder<DM[T]>) => SearchFilterBuilder<DM[T]>,
+    ) => T extends GLOBAL ? GlobalSearchReader<DM[T]> : SearchReader<DM[T]>;
 }
 
 /** Read-write typed table accessor exposed on `MutationCtx.db.<table>` / `ActionCtx.db.<table>`. */
@@ -623,7 +636,8 @@ export interface TableWriterFacade<
     SEARCH extends Record<keyof DM, string>,
     T extends keyof DM,
     GEO extends Record<keyof DM, string> = Record<keyof DM, never>,
-> extends TableReaderFacade<DM, REL, RANK, SEARCH, T, GEO> {
+    GLOBAL extends keyof DM = never,
+> extends TableReaderFacade<DM, REL, RANK, SEARCH, T, GEO, GLOBAL> {
     /**
      * Delete a row by id. On a `.softDelete()` table this flips the marker column
      * (and cascades as a soft delete) instead of removing the row; use
@@ -765,8 +779,9 @@ export type DatabaseReaderFacade<
     RANK extends Record<keyof DM, string>,
     SEARCH extends Record<keyof DM, string>,
     GEO extends Record<keyof DM, string> = Record<keyof DM, never>,
+    GLOBAL extends keyof DM = never,
 > = {
-    readonly [T in keyof DM]: TableReaderFacade<DM, REL, RANK, SEARCH, T, GEO>;
+    readonly [T in keyof DM]: TableReaderFacade<DM, REL, RANK, SEARCH, T, GEO, GLOBAL>;
 };
 
 /** Per-table read-write facade — `ctx.db.<table>` on a `MutationCtx` / `ActionCtx`. */
@@ -777,6 +792,7 @@ export type DatabaseWriterFacade<
     RANK extends Record<keyof DM, string>,
     SEARCH extends Record<keyof DM, string>,
     GEO extends Record<keyof DM, string> = Record<keyof DM, never>,
+    GLOBAL extends keyof DM = never,
 > = {
-    readonly [T in keyof DM]: TableWriterFacade<DM, IM, REL, RANK, SEARCH, T, GEO>;
+    readonly [T in keyof DM]: TableWriterFacade<DM, IM, REL, RANK, SEARCH, T, GEO, GLOBAL>;
 };
