@@ -221,14 +221,9 @@ const globalBindingLines = (options: ResolvedAppOptions): string =>
             const database = bindings["default"];`
         : "const database = this.resolveGlobalD1(env);";
 
-const buildWorkerOptionLines = (options: ResolvedAppOptions): string[] => [
-    ...buildTableShardingLines(options),
-    ...(options.hasAdminRevocations === false ? [] : ADMIN_REVOCATIONS_LINES),
-    // Only for an app that declares `incomingCalls`; without it the worker never reads a call token.
-    ...(options.incomingCalls === undefined
-        ? []
-        : [`        options.incomingCalls = { accept: ${toJsLiteral(options.incomingCalls.accept)}, app: ${toJsLiteral(options.incomingCalls.app)} };`]),
-    ...(options.hasScheduler
+/** The scheduler binding, and the per-shard instance name when the app declares scheduler instances. */
+const schedulerLines = (options: ResolvedAppOptions): string[] =>
+    options.hasScheduler
         ? [
               `        if (this.schedulerDeclaration) {
             options.schedulerDO = this.schedulerDeclaration.namespace(env);${
@@ -242,7 +237,16 @@ const buildWorkerOptionLines = (options: ResolvedAppOptions): string[] => [
             }
         }`,
           ]
-        : []),
+        : [];
+
+const buildWorkerOptionLines = (options: ResolvedAppOptions): string[] => [
+    ...buildTableShardingLines(options),
+    ...(options.hasAdminRevocations === false ? [] : ADMIN_REVOCATIONS_LINES),
+    // Only for an app that declares `incomingCalls`; without it the worker never reads a call token.
+    ...(options.incomingCalls === undefined
+        ? []
+        : [`        options.incomingCalls = { accept: ${toJsLiteral(options.incomingCalls.accept)}, app: ${toJsLiteral(options.incomingCalls.app)} };`]),
+    ...schedulerLines(options),
     ...(options.hasWorkflow
         ? [
               // Resolve the Workflows REST client from the request env so the studio's

@@ -47,6 +47,8 @@ const unitTestFiles = [
     "__tests__/features/sql/sql-tabs.test.ts",
     "__tests__/features/storage/enumerate-live-keys.test.ts",
     "__tests__/features/storage/storage-entries.test.ts",
+    "__tests__/features/vectors/vector-sync-queue.test.tsx",
+    "__tests__/hooks/use-shard-queue.test.tsx",
     "__tests__/i18n/compile-cache.test.ts",
     "__tests__/lib/admin-functions.test.ts",
     "__tests__/lib/assistant-knowledge.test.ts",
