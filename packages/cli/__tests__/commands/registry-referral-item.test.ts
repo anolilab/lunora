@@ -285,6 +285,18 @@ describe("registry/referral", () => {
             expect(state.calls).toHaveLength(1);
         });
 
+        it("does not take an inherited property or a long name for a step that is done", async () => {
+            expect.assertions(2);
+
+            const long = "x".repeat(200);
+
+            config.steps = ["constructor", long];
+            await attribute("carl", await createCode(as("ada")), { steps: [long] });
+
+            await expect(counts(as("ada"))).resolves.toStrictEqual([1, 0, 0]);
+            await expect(trusted("markStep", { referredId: "carl", step: "constructor" })).resolves.toStrictEqual({ completed: true, recorded: true });
+        });
+
         it("takes steps done at sign-up and ignores a step the programme does not list", async () => {
             expect.assertions(4);
 
@@ -422,7 +434,7 @@ describe("registry/referral", () => {
         });
 
         it("erases a referrer in batches, and rewards nothing in between", async () => {
-            expect.assertions(5);
+            expect.assertions(7);
 
             config.steps = ["paid"];
 
@@ -435,6 +447,10 @@ describe("registry/referral", () => {
             }
 
             await expect(trusted("erase", { subjectId: "ada" })).resolves.toStrictEqual({ done: false });
+
+            // A session that outlives the account asks for a code between two batches: it gets no fresh one.
+            await expect(createCode(as("ada"))).resolves.toBe(code);
+            await expect(checkCode(code)).resolves.toStrictEqual({ valid: false });
 
             const [survivor] = await rows("referral_attributions");
 

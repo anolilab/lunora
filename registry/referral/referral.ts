@@ -49,6 +49,7 @@ interface Code {
     blockedAt?: number | null;
     code: string;
     completed: number;
+    erasingAt?: number | null;
     pending: number;
     referrerId: string;
     setAside: number;
@@ -161,7 +162,7 @@ const codeOf = async (ctx: MutationCtx | QueryCtx, referrerId: string): Promise<
         .withIndex("byReferrer", (q) => q.eq("referrerId", referrerId))
         .first()) as unknown as Code | null;
 
-/** The row of a code that records referrals: known and not blocked. Typed codes match whatever their case. */
+/** The row of a code that records referrals: known, not blocked and not being erased. Typed codes match whatever their case. */
 const usableCode = async (ctx: MutationCtx | QueryCtx, given: string): Promise<Code | null> => {
     const code = given.trim().toLowerCase();
 
@@ -174,7 +175,7 @@ const usableCode = async (ctx: MutationCtx | QueryCtx, given: string): Promise<C
         .withIndex("byCode", (q) => q.eq("code", code))
         .first()) as unknown as Code | null;
 
-    return row && !row.blockedAt ? row : null;
+    return row && !row.blockedAt && !row.erasingAt ? row : null;
 };
 
 const attributionOf = async (ctx: MutationCtx | QueryCtx, referredId: string): Promise<Attribution | null> =>
@@ -207,6 +208,9 @@ const recount = async (ctx: MutationCtx, referrerId: string, from: Status | unde
     });
 };
 
+/** When a step was first done. An own-property read: a step may be named like something every object inherits. */
+const stepDoneAt = (row: Attribution, step: string): number | undefined => (Object.hasOwn(row.steps, step) ? row.steps[step] : undefined);
+
 /** The step names of `names` that the programme lists; a name it does not list is logged and dropped. */
 const listedSteps = (ctx: MutationCtx, names: ReadonlyArray<string>): string[] =>
     names.filter((name) => {
@@ -227,12 +231,14 @@ const listedSteps = (ctx: MutationCtx, names: ReadonlyArray<string>): string[] =
 const completeIfDone = async (ctx: MutationCtx, row: Attribution): Promise<boolean> => {
     const { referredId, referrerId } = row;
 
-    if (row.status !== "pending" || row.completedAt || !referredId || referralConfig.steps.some((step) => row.steps[step] === undefined)) {
+    if (row.status !== "pending" || row.completedAt || !referredId || referralConfig.steps.some((step) => stepDoneAt(row, step) === undefined)) {
         return false;
     }
 
     // The referrer is being erased: their rows go in batches, and nothing is earned meanwhile.
-    if (!(await codeOf(ctx, referrerId))) {
+    const code = await codeOf(ctx, referrerId);
+
+    if (!code || code.erasingAt) {
         return false;
     }
 
@@ -360,7 +366,7 @@ export const listMine = query
                         ...(label === undefined ? {} : { label }),
                         status: row.status,
                         steps: referralConfig.steps.map((name) => {
-                            return { doneAt: row.steps[name] ?? null, name };
+                            return { doneAt: stepDoneAt(row, name) ?? null, name };
                         }),
                     };
                 }),
@@ -407,7 +413,7 @@ export const attribute = internalAction
  * step is recorded, so a webhook that is redelivered tries the reward again.
  */
 export const markStep = internalAction
-    .input({ referredId: subjectId, step: v.string().max(64) })
+    .input({ referredId: subjectId, step: v.string() })
     .action(async ({ args, ctx }): Promise<{ completed: boolean; recorded: boolean }> => {
         const { recorded } = await ctx.runMutation(recordStepReference, args);
         const { completed } = await ctx.runMutation(completeReference, { referredId: args.referredId });
@@ -443,14 +449,14 @@ export const recordAttribution = internalMutation
 
 /** The recording half of {@link markStep}. Call it, then {@link complete}, from a mutation of your own. */
 export const recordStep = internalMutation
-    .input({ referredId: subjectId, step: v.string().max(64) })
+    .input({ referredId: subjectId, step: v.string() })
     .use(rls(trustedPolicies))
     .mutation(async ({ args: { referredId, step }, ctx }): Promise<{ recorded: boolean }> => {
         requireRoot(ctx);
 
         const row = await attributionOf(ctx, referredId);
 
-        if (!row || listedSteps(ctx, [step]).length === 0 || row.steps[step] !== undefined) {
+        if (!row || listedSteps(ctx, [step]).length === 0 || stepDoneAt(row, step) !== undefined) {
             return { recorded: false };
         }
 
@@ -542,7 +548,8 @@ export const bringBack = internalMutation
  *
  *   - **Referred:** a referral that never completed is deleted. A completed one stays for the
  *     referrer's count and loses the id of the referred subject.
- *   - **Referrer:** the code goes first, so nothing new arrives, then every referral made with it.
+ *   - **Referrer:** the code stops working at once, then every referral made with it goes, and
+ *     the code last, so it cannot be made anew while its referrals are still there.
  */
 export const erase = internalMutation
     .input({ subjectId })
@@ -561,8 +568,8 @@ export const erase = internalMutation
 
         const code = await codeOf(ctx, args.subjectId);
 
-        if (code) {
-            await ctx.db.delete("referral_codes", code._id);
+        if (code && !code.erasingAt) {
+            await ctx.db.patch("referral_codes", code._id, { erasingAt: ctx.now });
         }
 
         const rows = (await ctx.db
@@ -575,5 +582,11 @@ export const erase = internalMutation
             await ctx.db.delete("referral_attributions", row._id);
         }
 
-        return { done: rows.length < ERASE_BATCH };
+        const done = rows.length < ERASE_BATCH;
+
+        if (done && code) {
+            await ctx.db.delete("referral_codes", code._id);
+        }
+
+        return { done };
     });

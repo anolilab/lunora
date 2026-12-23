@@ -56,7 +56,7 @@ referrer: ({ identity }) => (typeof identity?.["activeOrganizationId"] === "stri
 `onCompleted` runs inside the transaction that completes the referral, so both happen or neither does. A step that is delivered twice does not run it again.
 
 - Write to your tables through `ctx.runMutation(internal.…)`. On a `.rls("required")` schema `ctx.db` here is limited to this item's tables, and your own mutation carries your own policies.
-- Send e-mail or call a provider through `ctx.scheduler.runAfter(0, internal.…)`. The job is sent after the commit and dropped on a rollback. A scheduled job can itself be retried, so give it `attributionId` as its idempotency key.
+- Send e-mail or call a provider through `ctx.scheduler.runAfter(0, internal.…)`. The job is sent after the commit and dropped on a rollback. A scheduled job can itself be retried, so give it `attributionId` as its idempotency key. If the scheduler refuses the job for good after the commit, the referral is completed and nothing here sends the job again. For a reward that must arrive, write what is owed to a table of yours in the same hook, and pay from that.
 - If it throws, the referral stays pending and the sign-up and steps stay recorded. `markStep` passes the error on, so a webhook that is redelivered tries again. `attribute` logs `referral.complete_failed`, because no sign-up is sent twice. The log line carries the `referredId`, and the call returns `{ attributed: true, completed: false }`: retry with `internal.referral.complete({ referredId })`. With no steps configured nothing else retries it.
 
 ## Wire it up
@@ -190,10 +190,14 @@ while (!(await shard.call(internal.referral.erase, { subjectId: user.id })).done
 }
 ```
 
-With better-auth that is `user.deleteUser.afterDelete` and `organizationHooks.afterDeleteOrganization`; an admin deleting a user takes another route, so cover it too. Do not swallow a failure here: a missed call leaves personal data behind.
+With better-auth that is `user.deleteUser.afterDelete` and `organizationHooks.afterDeleteOrganization`; an admin deleting a user takes another route, so cover it too.
+
+A call that fails here is not repeated by anybody, because the account is already gone. `erase` can be called again at any time with the same id, so keep the id until it answers `done: true`: a row in a table of pending deletions, or a queue message, that a scheduled job works off. Do not erase before the account is deleted; if that deletion then fails, the account has lost its referrals.
+
+The item keeps no list of erased ids, since that would be keeping the ids. A sign-up hook still running while its account is deleted can therefore write a row after `erase` was done. If that matters to you, let the same job also erase the subjects in `referral_attributions` and `referral_codes` that no longer have an account.
 
 - **The subject was referred.** A referral that never completed is deleted. A completed one stays for the referrer's count and loses the subject's id.
-- **The subject referred others.** The code goes first, then every referral made with it.
+- **The subject referred others.** The code stops working at once. Every referral made with it is deleted, then the code itself.
 
 Your reward rows are yours to erase.
 

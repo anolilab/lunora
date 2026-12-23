@@ -57,6 +57,8 @@ export const referral = definePlugin("referral", {
                 code: v.string(),
                 completed: v.number(),
                 createdAt: v.number(),
+                /** Set while `erase` removes its referrals: it records and completes none. */
+                erasingAt: v.optional(v.number()),
                 pending: v.number(),
                 referrerId: v.string(),
                 setAside: v.number(),
