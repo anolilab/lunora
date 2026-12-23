@@ -58,7 +58,7 @@ describe("pumpRelayStream", () => {
 
         vi.useFakeTimers();
 
-        const { opened, settled } = pump([bodyOf(encode({ type: "ack" }, { generation: 9, seq: 4, type: "chunk" }))]);
+        const { opened, settled } = pump([bodyOf(encode({ type: "durable" }, { type: "ack" }, { generation: 9, seq: 4, type: "chunk" }))]);
 
         await vi.runAllTimersAsync();
 
@@ -99,6 +99,50 @@ describe("pumpRelayStream", () => {
         const { opened, settled } = pump([bodyOf(encode({ type: "ack" }, { data: 1, type: "chunk" }))], { sinceChunk: 2 });
 
         await expect(settled).resolves.toBe(false);
+        expect(opened).toHaveLength(1);
+    });
+
+    it("does not run an ephemeral stream twice for a client that resumes it as a durable one", async () => {
+        expect.assertions(2);
+
+        // The function was durable when the client got its position. The link breaks after the acknowledgement, before any chunk.
+        const { opened, settled } = pump([bodyOf(encode({ type: "ack" }))], { generation: 9, sinceChunk: 2 });
+
+        await expect(settled).resolves.toBe(false);
+        expect(opened).toHaveLength(1);
+    });
+
+    it("names the run it was given when it opens it again before the first chunk", async () => {
+        expect.assertions(2);
+
+        const { opened, settled } = pump([
+            bodyOf(encode({ type: "durable" }, { type: "ack" }, { generation: 9, type: "durable" })),
+            bodyOf(encode({ type: "durable" }, { type: "ack" }, { type: "complete" })),
+        ]);
+
+        await expect(settled).resolves.toBe(true);
+        expect(opened.at(-1)).toMatchObject({ generation: 9, sinceChunk: undefined });
+    });
+
+    it("does not open a stream again for a socket whose credential lapsed meanwhile", async () => {
+        expect.assertions(2);
+
+        const opened: RelayStreamOpen[] = [];
+        let lapsed = false;
+        const settled = pumpRelayStream({
+            controller: new AbortController(),
+            dropIfLapsed: () => lapsed,
+            open: async (message) => {
+                opened.push(message);
+                lapsed = true;
+
+                return bodyOf(encode({ type: "durable" }));
+            },
+            request: { ...request, generation: 9, sinceChunk: 2 },
+            ws: { send: () => undefined },
+        });
+
+        await expect(settled).resolves.toBe(true);
         expect(opened).toHaveLength(1);
     });
 

@@ -16194,7 +16194,14 @@ abstract class ShardDO {
                 frames.fail(failure);
                 ended.resolve(undefined);
             },
-            ...(relayed === undefined ? {} : { queue: relayed }),
+            ...(relayed === undefined
+                ? {}
+                : {
+                      accepted: (run) => {
+                          relayed.markDurable(run);
+                      },
+                      queue: relayed,
+                  }),
         };
 
         // Cancelling a durable stream detaches this consumer; the producer keeps

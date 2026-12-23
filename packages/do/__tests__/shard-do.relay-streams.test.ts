@@ -408,6 +408,40 @@ describe("streams on a relay-held socket", () => {
         expect(rig.peers.owner.runs).toHaveLength(1);
     });
 
+    it("delivers a durable run that finished while the link was down, instead of running it again", async () => {
+        expect.assertions(2);
+
+        const answer = Promise.withResolvers<undefined>();
+        const finished = Promise.withResolvers<undefined>();
+        const rig = setup({
+            "durable:answer": async function* () {
+                await answer.promise;
+                yield "one";
+                finished.resolve(undefined);
+            },
+        });
+        const { send, socket } = rig.open(alice);
+
+        await send(start("s1", "durable:answer"));
+        await socket.until("s1", (frame) => frame.type === "ack");
+
+        const { owner } = rig.peers;
+        const serve = owner.fetch.bind(owner);
+
+        vi.spyOn(owner, "fetch").mockImplementation(async (request) => {
+            answer.resolve(undefined);
+            await finished.promise;
+            await turn();
+
+            return serve(request);
+        });
+        await rig.cut();
+        await socket.until("s1", isEnd);
+
+        expect(socket.frames.map((frame) => frame.type)).toStrictEqual(["ack", "chunk", "complete"]);
+        expect(rig.peers.owner.runs).toHaveLength(1);
+    });
+
     it("reports a durable run the owner lost with its memory, as an owner-held socket's reconnect does", async () => {
         expect.assertions(2);
 

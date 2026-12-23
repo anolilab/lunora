@@ -932,6 +932,7 @@ class DurableStreamRunner {
 
 ```ts
 interface DurableStreamSink {
+    readonly accepted?: (generation: number) => void;
     readonly chunk: (chunk: {
         data: unknown;
         generation?: number;
@@ -2843,7 +2844,7 @@ class RelayStreamSocket implements ShardSocketLike {
     get backlogged(): boolean;
     deserializeAttachment(): SocketAttachment;
     send(frame: string): void;
-    markDurable(): void;
+    markDurable(generation?: number): void;
     drained(): Promise<void>;
     close(): void;
 }
@@ -4942,6 +4943,7 @@ const cursorBelowRetainedFloor: (floor: number | undefined, sinceSeq: number) =>
 
 ```ts
 const decideDurableAttach: (run: DurableStreamRun | undefined, context: {
+    draining?: boolean;
     generation?: number;
     live?: {
         generation: number;

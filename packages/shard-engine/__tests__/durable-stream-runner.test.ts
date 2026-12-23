@@ -582,6 +582,53 @@ describe("durableStreamRunner.attach", () => {
         expect(reads.reduce((sum, rows) => sum + rows, 0)).toBeLessThanOrEqual(2 * 199 + 8);
     });
 
+    it("keeps a finished run for a consumer still draining, whoever asks afresh and whatever its retention", async () => {
+        expect.assertions(4);
+
+        const { iterator, runner } = await longRun();
+        const room = Promise.withResolvers<undefined>();
+        const outcome = Promise.withResolvers<string>();
+        const seqs: number[] = [];
+        let backlogged = true;
+
+        await runner.attach({
+            iterator,
+            runKey: "run-a",
+            sinceChunk: 10,
+            sink: {
+                chunk: ({ seq }) => seqs.push(seq) > 0,
+                complete: () => {
+                    outcome.resolve("complete");
+                },
+                fail: ({ code }) => {
+                    outcome.resolve(code);
+                },
+                queue: {
+                    get backlogged() {
+                        return backlogged;
+                    },
+                    drained: () => room.promise,
+                },
+            },
+        });
+
+        const fresh = recordingSink();
+        const restarted = vi.fn<() => AsyncIterable<unknown>>(iterator);
+
+        // Past the run's retention, so the sweep this attach ends with would take it.
+        vi.spyOn(Date, "now").mockReturnValue(Date.now() + 2 * 86_400_000);
+        await runner.attach({ iterator: restarted, runKey: "run-a", sinceChunk: 0, sink: fresh.sink });
+        vi.mocked(Date.now).mockRestore();
+        backlogged = false;
+        room.resolve(undefined);
+
+        await expect(outcome.promise).resolves.toBe("complete");
+        expect(seqs).toStrictEqual(Array.from({ length: 190 }, (_, index) => index + 11));
+        // The second caller watches the same run, as it would have a moment earlier while it was producing.
+        expect(restarted).not.toHaveBeenCalled();
+        expect(fresh.events.at(-1)).toMatchObject({ type: "complete" });
+    });
+
     it("does not bring back a slow consumer that detached while its queue drained", async () => {
         expect.assertions(1);
 

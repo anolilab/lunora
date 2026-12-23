@@ -16,9 +16,6 @@ import type { ShardSocketLike, SocketAttachment } from "./types";
  */
 const RELAY_STREAM_WINDOW_BYTES = 65_536;
 
-/** A line for the relay alone: the frames that follow belong to a durable run. */
-const RELAY_STREAM_DURABLE = JSON.stringify({ type: "durable" });
-
 /** How often in a row a relay opens a durable stream again without receiving a chunk before it reports the owner as unavailable. */
 const RELAY_STREAM_REOPENS = 3;
 
@@ -76,12 +73,18 @@ class RelayStreamSocket implements ShardSocketLike {
         this.controller.enqueue(this.encoder.encode(`${frame}\n`));
     }
 
-    /** Tell the relay that this run is durable, so it opens the stream again if the link breaks before the first numbered chunk. */
-    public markDurable(): void {
-        this.send(RELAY_STREAM_DURABLE);
+    /**
+     * A line for the relay alone: this stream is durable, so it may be opened again when the link breaks. Sent ahead of the
+     * acknowledgement, and once more with the run's `generation`, which finds the run again before the client has a chunk of it.
+     */
+    public markDurable(generation?: number): void {
+        this.send(JSON.stringify({ generation, type: "durable" }));
     }
 
-    /** Resolves at once with room left, and otherwise once half the window is free (so a producer is not woken for every frame read) or the stream has closed. */
+    /**
+     * Resolves at once with room left. Otherwise it resolves once half the window is free, so a producer is not woken for every frame
+     * read, or once the stream has closed.
+     */
     public async drained(): Promise<void> {
         if (!this.backlogged) {
             return;
@@ -189,9 +192,9 @@ interface RelayStreamPump {
 /**
  * Deliver a stream the owner runs to the socket this relay holds.
  *
- * A body that ends without `complete` or `error` was cut: the owner restarted, or the link broke. A durable run is then opened again after
- * the last chunk the client has, or from the start when it has none, and the owner decides whether it can go on. An ephemeral stream cannot be continued, and running it
- * again would repeat its work, so it ends.
+ * A body that ends without `complete` or `error` was cut: the owner restarted, or the link broke. A durable run is then opened again
+ * after the last chunk the client has, or from the start when it has none, and the owner decides whether it can go on. An ephemeral
+ * stream cannot be continued, and running it again would repeat its work, so it ends.
  * @returns `false` when the stream was cut for good, which the client has not been told
  */
 const pumpRelayStream = async ({ controller, dropIfLapsed, open, request, ws }: RelayStreamPump): Promise<boolean> => {
@@ -199,23 +202,33 @@ const pumpRelayStream = async ({ controller, dropIfLapsed, open, request, ws }: 
     /** Read anew each time: an unsubscribe or a close can land during any wait. */
     const isCancelled = (): boolean => signal.aborted;
     let { generation, sinceChunk } = request;
+    // A client that asks to resume may be asked for again while the owner has not answered. Once it has, only its own word counts: the
+    // function may have stopped being durable since the client got its position.
     let durable = sinceChunk !== undefined;
     let acknowledged = false;
     let cuts = 0;
 
     /** Deliver one body; `true` once the stream is over for this socket. */
     const deliver = async (body: ReadableStream<Uint8Array>): Promise<boolean> => {
+        let marked = false;
+
         for await (const line of readLines(body, signal)) {
             const frame = JSON.parse(line) as { generation?: number; seq?: number; type: string };
 
             if (frame.type === "durable") {
-                durable = true;
+                marked = true;
+                generation = frame.generation ?? generation;
                 continue;
             }
 
-            // The client has the acknowledgement of the first open.
-            if (frame.type === "ack" && acknowledged) {
-                continue;
+            // The owner acknowledges a stream before its first chunk, with the marker ahead of it when the run is durable.
+            if (frame.type === "ack") {
+                durable = marked;
+
+                // The client has the acknowledgement of the first open.
+                if (acknowledged) {
+                    continue;
+                }
             }
 
             if (!(await awaitStreamDelivery(ws, controller, dropIfLapsed)) || !trySendFrame(ws, line)) {
@@ -227,8 +240,6 @@ const pumpRelayStream = async ({ controller, dropIfLapsed, open, request, ws }: 
             if (frame.type === "ack") {
                 acknowledged = true;
             } else if (frame.type === "chunk") {
-                // Only a durable run numbers its chunks, whatever position the client sent.
-                durable = frame.seq !== undefined;
                 sinceChunk = frame.seq;
                 generation = frame.generation;
                 cuts = 0;
@@ -255,21 +266,20 @@ const pumpRelayStream = async ({ controller, dropIfLapsed, open, request, ws }: 
 
         cuts += 1;
 
-        if (isCancelled()) {
+        const reopens = durable && cuts <= RELAY_STREAM_REOPENS;
+
+        if (reopens && cuts > 1) {
+            // eslint-disable-next-line no-await-in-loop -- see above
+            await pause(RELAY_STREAM_REOPEN_MS, signal);
+        }
+
+        // The owner starts work on an open, and does not judge the socket's credential.
+        if (isCancelled() || dropIfLapsed()) {
             return true;
         }
 
-        if (!durable || cuts > RELAY_STREAM_REOPENS) {
+        if (!reopens) {
             return false;
-        }
-
-        if (cuts > 1) {
-            // eslint-disable-next-line no-await-in-loop -- see above
-            await pause(RELAY_STREAM_REOPEN_MS, signal);
-
-            if (isCancelled()) {
-                return true;
-            }
         }
     }
 };
