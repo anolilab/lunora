@@ -436,7 +436,7 @@ describe("registry/referral", () => {
         });
 
         it("erases a referrer in batches, and rewards nothing in between", async () => {
-            expect.assertions(7);
+            expect.assertions(8);
 
             config.steps = ["paid"];
 
@@ -460,6 +460,9 @@ describe("registry/referral", () => {
                 completed: false,
                 recorded: true,
             });
+            await expect(
+                trusted("recordPayment", { amountMinor: 1000, currency: "EUR", eventKey: "p1", referredId: survivor!["referredId"] }),
+            ).resolves.toStrictEqual({ outcome: "not_referred" });
             await expect(trusted("erase", { subjectId: "ada" })).resolves.toStrictEqual({ done: true });
             expect([...(await rows("referral_attributions")), ...(await rows("referral_codes"))]).toStrictEqual([]);
             expect(state.calls).toHaveLength(0);
@@ -517,13 +520,26 @@ describe("registry/referral", () => {
         });
 
         it("tells the rule when the subject first earned, so a period can end", async () => {
-            expect.assertions(3);
+            expect.assertions(5);
 
-            config.commission = ({ amountMinor, firstEarnedAt, paidAt }) => (paidAt < firstEarnedAt + 90 * DAY ? Math.floor(amountMinor / 10) : 0);
+            const starts: number[] = [];
+
+            config.commission = ({ amountMinor, firstEarnedAt, paidAt }) => {
+                starts.push(firstEarnedAt);
+
+                return paidAt < firstEarnedAt + 90 * DAY ? Math.floor(amountMinor / 10) : 0;
+            };
 
             await expect(pay("p1", 1000, { paidAt: NOW })).resolves.toStrictEqual({ outcome: "recorded" });
             await expect(pay("p2", 1000, { paidAt: NOW + 89 * DAY })).resolves.toStrictEqual({ outcome: "recorded" });
             await expect(pay("p3", 1000, { paidAt: NOW + 90 * DAY })).resolves.toStrictEqual({ outcome: "nothing_earned" });
+
+            // An earlier payment that is delivered late moves the start back.
+            await pay("p4", 1000, { paidAt: NOW - 10 * DAY });
+
+            expect(starts.at(-1)).toBe(NOW - 10 * DAY);
+
+            await expect(pay("p5", 1000, { paidAt: NOW + 85 * DAY })).resolves.toStrictEqual({ outcome: "nothing_earned" });
         });
 
         it("earns nothing without a rule, for a stranger, or on a referral that is pending or set aside", async () => {

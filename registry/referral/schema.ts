@@ -94,7 +94,8 @@ export const referral = definePlugin("referral", {
                 /** Counts up per referrer and currency: the highest one holds the balance, whatever the clock said. */
                 seq: v.number(),
             })
-                .index("byAttribution", ["attributionId"])
+                // Leads to the earliest payment that earned: where an earning period starts.
+                .index("byAttribution", ["attributionId", "kind", "at"])
                 // Per kind: some providers give a refund the id of its payment.
                 .index("byEvent", ["kind", "eventKey"], { unique: true })
                 .index("byReferrer", ["referrerId", "currency", "seq"], { unique: true }),

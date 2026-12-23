@@ -247,7 +247,7 @@ The item keeps no list of erased ids, since that would be keeping the ids. A sig
 - **The subject was referred.** A referral that never completed is deleted. A completed one stays for the referrer's count and loses the subject's id.
 - **The subject referred others.** The code stops working at once. Every referral made with it is deleted, then the code itself.
 
-The commission ledger stays. It is bookkeeping, and a refund may still arrive after the account is gone. Its rows keep the referrer's id and the ids of payments and refunds, and never the referred subject's id. Bookkeeping duties differ by country, so decide how long you keep the rows and delete them from `referral_commissions` after that. The item does not do it for you.
+The commission ledger stays. It is bookkeeping, and a refund may still arrive after the account is gone. Its rows keep the referrer's id and the ids of payments and refunds, and never the referred subject's id. Those payments were the referred person's, so the rows can still be traced to them through your payment provider. Bookkeeping duties differ by country, so decide how long you keep the rows and delete them from `referral_commissions` after that. Delete the rows of one `attributionId` together, and only once its earning period is over: `firstEarnedAt` is read from them. The item does not do it for you.
 
 Your reward rows are yours to erase.
 

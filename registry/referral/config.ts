@@ -22,7 +22,7 @@ export interface CompletedReferral {
 export interface ReferredPayment {
     amountMinor: number;
     currency: string;
-    /** When this subject first earned its referrer a commission; `paidAt` when this is the first time. */
+    /** The earliest booked payment of this subject, whatever order they arrived in; `paidAt` when this is it. */
     firstEarnedAt: number;
     paidAt: number;
 }

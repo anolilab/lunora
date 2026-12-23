@@ -582,11 +582,11 @@ export const recordPayment = internalMutation
         const attributionId = String(row._id);
         const first = (await ctx.db
             .query("referral_commissions")
-            .withIndex("byAttribution", (q) => q.eq("attributionId", attributionId))
+            .withIndex("byAttribution", (q) => q.eq("attributionId", attributionId).eq("kind", "earned"))
             .first()) as unknown as Commission | null;
         const amountMinor =
             referralConfig.commission?.(
-                { amountMinor: paymentMinor, currency, firstEarnedAt: first?.at ?? paidAt, paidAt },
+                { amountMinor: paymentMinor, currency, firstEarnedAt: Math.min(first?.at ?? paidAt, paidAt), paidAt },
                 { attributionId, completedAt: row.completedAt, referredId, referrerId: row.referrerId },
             ) ?? 0;
 
