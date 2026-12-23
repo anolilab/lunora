@@ -66,6 +66,7 @@ export type {
 export {
     applyCdcChanges,
     assertNoExplicitUndefined,
+    assertNoMarkerWrite,
     assertStorableRowId,
     assertValidClientId,
     backfillAggregateIndexes,

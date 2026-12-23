@@ -16,11 +16,6 @@ const col = (kind: string, extra: Record<string, unknown> = {}): ValidatorLike =
     return { _meta: { column: { notNull: true, ...extra } }, kind };
 };
 
-const optionalNumber: ValidatorLike = {
-    _meta: { column: { notNull: true }, inner: { _meta: { column: { notNull: true } }, kind: "number" } },
-    kind: "optional",
-};
-
 const dialect = makeSqliteDialect();
 
 type Harness = ReturnType<typeof createSqliteBatchHarness>;
@@ -551,17 +546,6 @@ describe("createSqlCtxDb patchMany", () => {
             () => {
                 return {};
             },
-        ],
-        [
-            "the soft-delete marker in the patch",
-            notes({ softDeleteMode: { field: "deletedAt" } }, { deletedAt: optionalNumber }),
-            () => {
-                return {};
-            },
-            (ids) =>
-                ids.map((id) => {
-                    return { id, patch: { deletedAt: 5 } };
-                }),
         ],
         [
             "an operator patch",

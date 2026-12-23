@@ -69,7 +69,9 @@ uses the return value to decide access:
 An `update` policy that opts out of the current row is still run on the patched
 row, and denies a `patch` or `replace` if it refuses that row. `restore()` is
 gated as an update too, and its patched row is the restored one: the marker
-cleared and any update hook applied.
+cleared and any update hook applied. A write that would change the `.softDelete()` marker
+is refused with `BAD_REQUEST` before any policy can allow it: only
+`delete()` (under the delete policy) and `restore()` change it.
 
 ### Policies are keyed on table names
 
@@ -141,6 +143,10 @@ const documentPolicies = definePolicies([
   on a shard-local table it rolls back, but in an action, on a `.global()`
   table or across backends the holders deleted before it stay deleted, as with
   any cascade that fails partway.
+- An `onDelete: "set null"` rewrite of a child meets the child table's **update**
+  forbids, checked against the row as it would be stored. A refusal fails the
+  parent's delete with `FORBIDDEN`, under the same terms and with the same
+  rollback caveat as a cascade; the child table needs no update grant of its own.
 - A forbid **never allows**: the operation still needs an allowing policy, in
   the same `rls()` step. Steps AND together, and a step whose policies for a
   table are all forbids grants nothing, so a forbid-only step denies the table.

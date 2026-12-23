@@ -152,7 +152,7 @@ await ctx.db.messages.deleteMany([ids[0]]);
   to D1 as one batch of at most 100 statements (consecutive batches past that) when the table has
   no trigger for that write and no aggregate, rank or search index; for `deleteMany`, no soft
   delete and no relation `onDelete` pointing at it; for `patchMany`, plain values only (no
-  operator or field path), each row once, and no unique column or soft-delete marker in a patch.
+  operator or field path), each row once, and no unique column in a patch. A patch that would change a `.softDelete()` marker is refused (see [Soft delete](/docs/concepts/schema#soft-delete)).
   Each batch is atomic, but D1 does not roll back with the mutation, so batches already committed
   stay. A row that changed since `patchMany` read it sends its batch through `patch` row by row,
   which raises the same conflict `patch` would. Any other table writes row by row.

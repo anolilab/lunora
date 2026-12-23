@@ -139,6 +139,7 @@ import type {
     MutationDelta,
     NestedWith,
     PaginationOptions,
+    PatchVerifier,
     PatchWriteOptions,
     QueryArgs,
     QueryPage,
@@ -237,7 +238,7 @@ const CLIENT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a
  * otherwise refused: an unconstrained id could collide with a peer row, defeat a
  * unique index, or forge a cross-table reference. Requiring a UUID makes the id
  * unguessable and fixed-shape; the primary-key constraint still enforces actual
- * uniqueness at insert time — this only gates the *shape*.
+ * uniqueness within a table at insert time, and `insert` refuses an id another table holds — this only gates the *shape*.
  */
 const assertValidClientId = (clientId: string): void => {
     if (!CLIENT_ID_PATTERN.test(clientId)) {
@@ -1843,6 +1844,53 @@ const stripReservedPatchFields = (patch: Record<string, unknown>): Record<string
     return Object.fromEntries(Object.entries(patch).filter(([field]) => !PATCH_RESERVED_FIELDS.includes(field)));
 };
 
+/**
+ * Passed as `patch`'s unlisted last argument by the engine's own `restore`, which has to clear the marker a caller's
+ * patch may not. Module-private: the writer's declared signature has no such parameter, so no caller can supply it.
+ */
+const OWN_MARKER_WRITE = Symbol("lunora.markerWrite");
+
+/**
+ * Refuse a caller write that would CHANGE the table's `.softDelete()` marker column. The marker is the engine's own: a
+ * patch, replace or insert that sets it soft-deletes (or restores) a row while only the update or insert policy
+ * judges it, skipping the delete policy, its forbids and every `onDelete` rule. `delete()` and `restore()` are the
+ * ways to change it. The engine's own writes (soft delete, restore, a CDC or import replay) do not come through here.
+ *
+ * A write that repeats the stored value passes, so a row read back whole can be replaced; `null` and absent are the
+ * same value. Without `stored` (an insert, or a check ahead of the read) only `null` or absent passes.
+ */
+const assertNoMarkerWrite = (
+    definition: Pick<TableDefinitionLike, "softDeleteMode"> | undefined,
+    tableName: string,
+    op: string,
+    document: Record<string, unknown>,
+    stored?: Record<string, unknown>,
+): void => {
+    const field = definition?.softDeleteMode?.field;
+
+    if (field === undefined || !(field in document)) {
+        return;
+    }
+
+    const value = document[field] ?? undefined;
+
+    if (value === (stored?.[field] ?? undefined)) {
+        return;
+    }
+
+    throw new LunoraError(
+        "BAD_REQUEST",
+        `ctx.db.${op}("${tableName}"): "${field}" is the soft-delete marker and is set by the engine; use delete() to soft-delete a row and restore() to bring it back`,
+    );
+};
+
+/** A replace takes a whole document, so one that leaves the marker out would clear a tombstone: the stored one is carried forward. */
+const tombstoneOf = (definition: TableDefinitionLike, previous: Record<string, unknown>, trusted: boolean): Record<string, unknown> => {
+    const field = definition.softDeleteMode?.field;
+
+    return !trusted && field !== undefined && previous[field] !== undefined && previous[field] !== null ? { [field]: previous[field] } : {};
+};
+
 /** workerd and node:sqlite both phrase a UNIQUE-index breach as "UNIQUE constraint failed". */
 const UNIQUE_VIOLATION_RE = /unique constraint failed/i;
 const isUniqueViolation = (error: unknown): boolean => error instanceof Error && UNIQUE_VIOLATION_RE.test(error.message);
@@ -2597,6 +2645,10 @@ const CASCADE_HOLDER_PAGE = 500;
 /** The caller's `verifyCascade` as the verdict on one holder row of `holderTable` a cascade deletes. */
 const holderVerify = (verifyCascade: CascadeVerifier | undefined, holderTable: string): DeleteVerifier | undefined =>
     verifyCascade === undefined ? undefined : (row) => verifyCascade(holderTable, row);
+
+/** The caller's `verifyCascade` as the verdict on the row a `set null` cascade writes into a holder of `holderTable`. */
+const holderPatchVerify = (verifyCascade: CascadeVerifier | undefined, holderTable: string): PatchVerifier | undefined =>
+    verifyCascade === undefined ? undefined : (previous, next) => verifyCascade(holderTable, previous, next);
 
 /** The caller's delete verdict on the row as it stands; `false` refuses with the message the RLS gate uses. */
 const assertDeleteAllowed = (verify: DeleteVerifier | undefined, row: Record<string, unknown>): void => {
@@ -4385,8 +4437,12 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                         onRestrict: (message) => {
                             throw new ConflictError(message, "restrict");
                         },
-                        // eslint-disable-next-line unicorn/no-null -- `set null` onDelete: the FK column is set to SQL NULL, the documented semantics of the action
-                        onSetNull: (holderTable, holderId, field) => routeForHolder(holderTable).patch(holderTable, holderId, { [field]: null }),
+                        onSetNull: (holderTable, holderId, field) => {
+                            // eslint-disable-next-line unicorn/no-null -- `set null` onDelete: the FK column is set to SQL NULL, the documented semantics of the action
+                            const cleared = { [field]: null };
+
+                            return routeForHolder(holderTable).patch(holderTable, holderId, cleared, { verify: holderPatchVerify(verifyCascade, holderTable) });
+                        },
                         schema,
                         tableName,
                     }),
@@ -5005,6 +5061,11 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // is what reads are typed as; a defaulted one is declared as that output
             // already, and a trusted replay holds it.
             const trusted = insertOptions?.allowExplicitId === true;
+
+            if (!trusted) {
+                assertNoMarkerWrite(definition, tableName, "insert", document);
+            }
+
             const withDefaults = runRowValidators(definition, applyInsertDefaults(definition, document, auth), {
                 supplied: document,
                 table: tableName,
@@ -5023,6 +5084,13 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
 
             if (insertOptions?.clientId !== undefined) {
                 assertValidClientId(insertOptions.clientId);
+
+                // Ids are unique across tables (an unpinned `lookupById` resolves the owner from the id alone), but each
+                // table's primary key only guards its own rows.
+                if (locateRowById(insertOptions.clientId) !== undefined) {
+                    throw new ConflictError(`unique constraint violation on "${tableName}"`, "unique");
+                }
+
                 id = insertOptions.clientId;
             } else if (insertOptions?.allowExplicitId && typeof withDefaults["_id"] === "string") {
                 assertStorableRowId(withDefaults["_id"]);
@@ -5138,6 +5206,10 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             const transformColumns = batchOptions?.allowExplicitId === true ? undefined : transformOnlyDefinition(definition);
 
             const rows = documents.map((document, index) => {
+                if (batchOptions?.allowExplicitId !== true) {
+                    assertNoMarkerWrite(definition, tableName, "insertManyUnsafe", document);
+                }
+
                 const defaulted = applyInsertDefaults(definition, document, auth);
                 const withDefaults =
                     transformColumns === undefined ? defaulted : runRowValidators(transformColumns, defaulted, { supplied: document, table: tableName });
@@ -5311,7 +5383,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             return normalizeIdStructurally(schema, tableName, id);
         },
 
-        async patch(table, id, patch, patchOptions) {
+        async patch(table, id, patch, patchOptions, markerWrite?: typeof OWN_MARKER_WRITE) {
             assertSchemaTable(table, "ctx.db.patch(table, id, values)");
 
             // One lookup returns the table and the row together.
@@ -5352,6 +5424,10 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
 
             if (!tableDefinition) {
                 throw new LunoraError("INTERNAL", `unknown table: ${tableName}`);
+            }
+
+            if (markerWrite !== OWN_MARKER_WRITE) {
+                assertNoMarkerWrite(tableDefinition, tableName, "patch", patch, existing);
             }
 
             onRead(tableName, id);
@@ -5503,6 +5579,9 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 throw new LunoraError("INTERNAL", `unknown table: ${tableName}`);
             }
 
+            // Refused before the row is read: a `where` that matches nothing would otherwise report `applied: false`.
+            assertNoMarkerWrite(schema.tables[tableName], tableName, "patchIf", args.patch);
+
             // A before-update trigger's await can let a concurrent write in, and `patch`'s CAS then
             // raises an `occ` ConflictError. Re-locate and re-evaluate `where` on the new row image,
             // a bounded number of times, so a row that no longer matches reports `applied: false`.
@@ -5523,6 +5602,11 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 return patchGlobalRows(global, table, patches);
             }
 
+            // Every entry, before the first write: an action has no span to roll the earlier rows back.
+            for (const entry of patches) {
+                assertNoMarkerWrite(schema.tables[table], table, "patchMany", entry.patch);
+            }
+
             // Sequential loop over the single-row patch so each row reuses the
             // full update pipeline (OCC, triggers, companion sync, CDC,
             // broadcast). `table` (the facade's bound table) scopes every
@@ -5538,6 +5622,9 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
         },
 
         async patchWhere(tableName, args, batchOptions) {
+            // Before the read: a `where` that matches nothing would otherwise slip a marker patch through unremarked.
+            assertNoMarkerWrite(schema.tables[tableName], tableName, "patchWhere", args.patch);
+
             // Resolve matching rows first — a global table (no native batch
             // primitive) through its D1 writer, a shard-local one through this
             // writer's own `findMany` (which rejects an unknown table). The
@@ -5870,7 +5957,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             const wasDeleted = located.row[field] !== null && located.row[field] !== undefined;
 
             // eslint-disable-next-line unicorn/no-null -- clearing the soft-delete marker writes SQL NULL into the column
-            await writer.patch(table, id, { [field]: null }, restoreOptions);
+            await (writer.patch as (...args: unknown[]) => Promise<void>)(table, id, { [field]: null }, restoreOptions, OWN_MARKER_WRITE);
 
             // The soft delete removed this row's rank-companion entry, and `patch`
             // re-inserts it: liveness is part of `syncRankIndexEntry`'s fast-path
@@ -5946,6 +6033,10 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // would silently strip them, deleting the field instead of writing it.
             assertNoExplicitUndefined("replace", document);
 
+            if (!trusted) {
+                assertNoMarkerWrite(tableDefinition, tableName, "replace", document, previous);
+            }
+
             // `_creationTime` is when the row was INSERTED, so a rewrite carries
             // the stored one forward — the same thing `patch` does. Minting a
             // fresh `clock()` here moved every replaced row to the end of every
@@ -5964,7 +6055,14 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             const creationTime = replayed ?? stored ?? clock();
             // An `asStored` document holds only the columns its update wrote; every other column stays as stored here.
             const kept = asStored === undefined ? {} : Object.fromEntries(Object.entries(previous).filter(([field]) => !asStored.unset?.includes(field)));
-            const replacement: Record<string, unknown> = { ...kept, ...document, ...commitSeqFields(tableName), _creationTime: creationTime, _id: id };
+            const replacement: Record<string, unknown> = {
+                ...kept,
+                ...document,
+                ...tombstoneOf(tableDefinition, previous, trusted),
+                ...commitSeqFields(tableName),
+                _creationTime: creationTime,
+                _id: id,
+            };
 
             // A stored image already holds what its update hooks and server defaults produced; running them again
             // would restamp a server default to this caller where the write that stored it left the column alone.
@@ -6130,7 +6228,7 @@ export {
 export { advanceClientWatermark, migrateClientWatermark, readClientWatermark } from "./ctx-db-client-watermark";
 export { IDEMPOTENCY_TABLE, readIdempotent, trimIdempotent, writeIdempotent } from "./ctx-db-idempotency";
 export { runShardMigrations } from "./ctx-db-migrations";
-export { assertNoExplicitUndefined, stripReservedPatchFields };
+export { assertNoExplicitUndefined, assertNoMarkerWrite, stripReservedPatchFields };
 export { selectShapeMembers, selectShapeRows } from "./ctx-db-shapes";
 export {
     type BroadcastDelta,

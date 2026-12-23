@@ -64,7 +64,7 @@ import { isLunoraError, LunoraError } from "@lunora/errors";
 // and every package that builds against `@lunora/server` without declaring
 // `@lunora/shard-engine` then resolves it through pnpm's hoist — which packem
 // fails the build over, by design.
-import { findRelated, removeUnsetColumns, whereFilter } from "@lunora/shard-engine";
+import { assertNoMarkerWrite, findRelated, removeUnsetColumns, whereFilter } from "@lunora/shard-engine";
 import { isPlainObject } from "@lunora/wire";
 
 // `isPlainObject` comes from the wire codec rather than being re-declared here;
@@ -98,8 +98,8 @@ interface PatchWriteOptions {
 /** Structural mirror of `@lunora/shard-engine`'s `DeleteVerifier`: a delete verdict the store takes on the row it reads. */
 type DeleteVerifier = (row: Record<string, unknown>) => boolean;
 
-/** Structural mirror of `@lunora/shard-engine`'s `CascadeVerifier`: a delete verdict on each row a cascade removes. */
-type CascadeVerifier = (table: string, row: Record<string, unknown>) => boolean;
+/** Structural mirror of `@lunora/shard-engine`'s `CascadeVerifier`: a verdict on each row a cascade removes (`next` absent) or rewrites. */
+type CascadeVerifier = (table: string, row: Record<string, unknown>, next?: Record<string, unknown>) => boolean;
 
 /** Structural mirror of `@lunora/shard-engine`'s `InsertVerifier`: an insert verdict the store takes on the row it writes. */
 type InsertVerifier = (row: Record<string, unknown>) => boolean;
@@ -1194,22 +1194,25 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
     };
 
     /**
-     * The verdict a cascade takes on each row it removes: that table's delete forbids, joined with the caller's own.
-     * Only the forbids: a cascade is the schema's `onDelete` rule, which the parent's delete policy already let run,
-     * so a holder table needs no delete grant of its own; but nothing removes a row a forbid protects.
+     * The verdict a cascade takes on each holder row it reaches: that table's forbids, joined with the caller's own.
+     * A removal (`next` absent) meets the delete forbids; a `set null` rewrite meets the update forbids, on the row it
+     * would store. Only the forbids: a cascade is the schema's `onDelete` rule, which the parent's delete policy
+     * already let run, so a holder table needs no grant of its own; but nothing changes a row a forbid protects.
      */
     const cascadeVerdict =
         (caller: CascadeVerifier | undefined): CascadeVerifier =>
-        (tableName, row) => {
+        (tableName, row, next) => {
+            const op = next === undefined ? "delete" : "update";
+
             for (const step of steps) {
                 for (const policy of step.perTable.get(tableName) ?? []) {
-                    if (policy.effect === "forbid" && policy.on === "delete" && evaluateWritePolicy(policy, { ...step.context, row }) === false) {
+                    if (policy.effect === "forbid" && policy.on === op && evaluateWritePolicy(policy, { ...step.context, row }, next) === false) {
                         return false;
                     }
                 }
             }
 
-            return caller === undefined || caller(tableName, row);
+            return caller === undefined || caller(tableName, row, next);
         };
 
     /** The insert policy as a verdict the store takes on the row it writes, joined with the caller's own. */
@@ -2164,6 +2167,11 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
             // reader so hidden rows are excluded, then gate each id like a single
             // patch. The read + writes share the mutation-span (if any).
             const { baseWhere } = readBase(tableName);
+            const marker = base.softDeleteFields?.get(tableName);
+
+            // Refused here as well as in the store: a `where` that matches nothing never reaches it.
+            assertNoMarkerWrite(marker === undefined ? undefined : { softDeleteMode: { field: marker } }, tableName, "patchWhere", args.patch);
+
             // Validated before the read, so a bad limit never reaches it.
             const cap = resolveBatchCap(options?.limit, "patchWhere", batchLimitError);
             // `cap + 1` rows is enough to see an over-cap match without reading it all; an `Infinity` cap reads every match.

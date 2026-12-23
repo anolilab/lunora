@@ -208,8 +208,11 @@ export type ReplaceOptions =
  */
 export type DeleteVerifier = (row: Record<string, unknown>) => boolean;
 
-/** A {@link DeleteVerifier} for each row an `onDelete: "cascade"` removes, given the table that row is in. */
-export type CascadeVerifier = (table: string, row: Record<string, unknown>) => boolean;
+/**
+ * A verdict for each row an `onDelete` action reaches, given the table that row is in. A `"cascade"` removes the row and
+ * `next` is absent; a `"set null"` rewrites it, and `next` is the row that will be stored.
+ */
+export type CascadeVerifier = (table: string, row: Record<string, unknown>, next?: Record<string, unknown>) => boolean;
 
 /** `delete`'s options (see {@link DatabaseWriterLike.delete}). A stored soft-delete image (`asStored`) is never hard. */
 export type DeleteOptions = ({ asStored?: never; hard?: boolean } | { asStored: { set: Readonly<Record<string, unknown>> }; hard?: false }) & {

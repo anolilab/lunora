@@ -7067,7 +7067,7 @@ interface BooleanFieldOperator {
 ### `CascadeVerifier` (type)
 
 ```ts
-type CascadeVerifier = (table: string, row: Record<string, unknown>) => boolean;
+type CascadeVerifier = (table: string, row: Record<string, unknown>, next?: Record<string, unknown>) => boolean;
 ```
 
 ### `ColumnPaths` (type)

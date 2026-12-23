@@ -409,7 +409,7 @@ interface CapturedMailRow {
 ### `CascadeVerifier` (type)
 
 ```ts
-type CascadeVerifier = (table: string, row: Record<string, unknown>) => boolean;
+type CascadeVerifier = (table: string, row: Record<string, unknown>, next?: Record<string, unknown>) => boolean;
 ```
 
 ### `CdcArchiveScope` (interface)
@@ -4364,6 +4364,12 @@ const assertInsertAllowed: (verify: InsertVerifier | undefined, row: Record<stri
 
 ```ts
 const assertNoExplicitUndefined: (op: "patch" | "patchIf" | "replace", document: Record<string, unknown>) => void;
+```
+
+### `assertNoMarkerWrite` (const)
+
+```ts
+const assertNoMarkerWrite: (definition: Pick<TableDefinitionLike, "softDeleteMode"> | undefined, tableName: string, op: string, document: Record<string, unknown>, stored?: Record<string, unknown>) => void;
 ```
 
 ### `assertPatchAllowed` (const)

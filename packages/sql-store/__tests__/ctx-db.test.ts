@@ -819,14 +819,14 @@ describe("createSqlCtxDb — soft-delete + rank companion", () => {
         await expect(rankedSlugs(writerFor(softRankSchema))).resolves.toStrictEqual(["b"]);
     });
 
-    it("clearing the marker with patch() or replace() puts the row back in rank", async () => {
+    it("restore() puts the row back in rank, and a replace() of a tombstoned row leaves it out", async () => {
         expect.assertions(3);
 
         const writer = makeSoftRankWriter();
         const id = await seedAB(writer);
 
         await writer.delete("notes", id);
-        await writer.patch("notes", id, { deletedAt: null });
+        await writer.restore!("notes", id);
 
         await expect(rankedSlugs(writer)).resolves.toStrictEqual(["a", "b"]);
 
@@ -836,18 +836,17 @@ describe("createSqlCtxDb — soft-delete + rank companion", () => {
 
         await writer.replace("notes", id, { archived: false, body: "a", priority: 30, slug: "a" });
 
-        await expect(rankedSlugs(writer)).resolves.toStrictEqual(["a", "b"]);
+        await expect(rankedSlugs(writer)).resolves.toStrictEqual(["b"]);
     });
 
-    it("setting the marker with patch() takes the row out of rank", async () => {
-        expect.assertions(1);
+    it("a patch() naming the marker is refused and leaves the row in rank", async () => {
+        expect.assertions(2);
 
         const writer = makeSoftRankWriter();
         const id = await seedAB(writer);
 
-        await writer.patch("notes", id, { deletedAt: 5 });
-
-        await expect(rankedSlugs(writer)).resolves.toStrictEqual(["b"]);
+        await expect(writer.patch("notes", id, { deletedAt: 5 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+        await expect(rankedSlugs(writer)).resolves.toStrictEqual(["a", "b"]);
     });
 
     it("restore() ranks the row once, by the value an update hook gave its sort field", async () => {

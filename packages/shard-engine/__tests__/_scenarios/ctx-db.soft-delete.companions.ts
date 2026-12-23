@@ -127,14 +127,14 @@ const runSoftDeleteCompanionScenarios = (factory: () => SqlHarness): void => {
             expect(companionRowCount()).toBe(3);
         });
 
-        it("a patch that clears the marker after such a write re-adds the row at its new position", async () => {
+        it("restore after a patch that moved the rank field re-adds the row at its new position", async () => {
             expect.assertions(2);
 
             const writer = await setup();
 
             await writer.delete("scores", "s2");
             await writer.patch("scores", "s2", { score: 99 });
-            await writer.patch("scores", "s2", { deletedAt: null });
+            await writer.restore!("scores", "s2");
 
             const page = await writer.rankPage("scores", "by_score", {});
 
@@ -142,13 +142,13 @@ const runSoftDeleteCompanionScenarios = (factory: () => SqlHarness): void => {
             expect(companionRowCount()).toBe(3);
         });
 
-        it("a marker-only patch restoring a soft-deleted row re-adds it", async () => {
+        it("restoring a soft-deleted row re-adds it", async () => {
             expect.assertions(2);
 
             const writer = await setup();
 
             await writer.delete("scores", "s2");
-            await writer.patch("scores", "s2", { deletedAt: null });
+            await writer.restore!("scores", "s2");
 
             const page = await writer.rankPage("scores", "by_score", {});
 
@@ -547,7 +547,7 @@ const runSoftDeleteCompanionScenarios = (factory: () => SqlHarness): void => {
             await expect(writer.query("messages").collect()).resolves.toHaveLength(0);
 
             // Nor may a replace.
-            await writer.replace("messages", "m1", { deletedAt: FIXED, text: "replaced while deleted" });
+            await writer.replace("messages", "m1", { text: "replaced while deleted" });
 
             expect(stored.size).toBe(0);
 

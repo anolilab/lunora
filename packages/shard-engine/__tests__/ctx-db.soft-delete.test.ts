@@ -86,7 +86,7 @@ describe("ctx-db soft delete", () => {
         expect(ids(await writer.findMany("todos", { includeDeleted: true }))).toStrictEqual(["t1", "t2", "t3"]);
     });
 
-    it("restore (patch the marker to null) brings the row back", async () => {
+    it("restore brings the row back", async () => {
         expect.assertions(2);
 
         const writer = setup();
@@ -94,7 +94,7 @@ describe("ctx-db soft delete", () => {
         await seedTodos(writer);
         await writer.delete("todos", "t2");
 
-        await writer.patch("todos", "t2", { deletedAt: null });
+        await writer.restore!("todos", "t2");
 
         expect(ids(await writer.findMany("todos", {}))).toStrictEqual(["t1", "t2", "t3"]);
         await expect(writer.count("todos")).resolves.toBe(3);

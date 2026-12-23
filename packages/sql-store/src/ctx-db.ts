@@ -37,6 +37,7 @@ import type {
     GroupByEntry,
     GroupByOptions,
     NullPlacement,
+    PatchVerifier,
     PatchWriteOptions,
     QueryArgs,
     QueryPage,
@@ -65,6 +66,7 @@ import {
     assertFlatPredicate,
     assertInsertAllowed,
     assertNoExplicitUndefined,
+    assertNoMarkerWrite,
     assertPatchAllowed,
     assertStorableRowId,
     assertValidClientId,
@@ -1914,6 +1916,34 @@ const pathAwareInList = (engine: "mysql" | "postgres") => {
 
 /** The database each writer holds, so an import takes it from the writer it writes through rather than a second argument. */
 const writerDatabases = new WeakMap<object, string>();
+
+/** Takes {@link assertNoMarkerWrite} against the row a write is about to change, read raw. */
+const assertMarkerUnchanged = (
+    definition: TableDefinitionLike,
+    tableName: string,
+    op: string,
+    patch: Record<string, unknown>,
+    snapshot: Record<string, unknown> | undefined,
+): void => {
+    const field = definition.softDeleteMode?.field;
+
+    if (field !== undefined && field in patch) {
+        assertNoMarkerWrite(definition, tableName, op, patch, snapshot === undefined ? undefined : (decodeRow(definition, snapshot) ?? undefined));
+    }
+};
+
+/** A replace takes a whole document, so one that leaves the marker out would clear a tombstone: the stored one is carried forward. */
+const tombstoneOf = (definition: TableDefinitionLike, previous: Record<string, unknown>, trusted: boolean): Record<string, unknown> => {
+    const field = definition.softDeleteMode?.field;
+
+    return !trusted && field !== undefined && previous[field] !== undefined && previous[field] !== null ? { [field]: previous[field] } : {};
+};
+
+/**
+ * Passed as `patch`'s unlisted last argument by the engine's own `restore`, which has to clear the marker a caller's
+ * patch may not. Module-private: the writer's declared signature has no such parameter, so no caller can supply it.
+ */
+const OWN_MARKER_WRITE = Symbol("lunora.markerWrite");
 
 /** The `.global()` database `writer` holds: what its `database` option named, or the default database. */
 const databaseOfWriter = (writer: DatabaseWriterLike): string => writerDatabases.get(writer) ?? DEFAULT_GLOBAL_DATABASE;
@@ -3932,6 +3962,10 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
         // row so a defaulted value still passes its checks. A `v.from` column the
         // caller wrote is stored as its parsed output; a defaulted one is declared as
         // that output already, and a trusted replay holds it.
+        if (insertOptions?.allowExplicitId !== true) {
+            assertNoMarkerWrite(definition, tableName, "insert", document);
+        }
+
         const withDefaults = runRowValidators(definition, applyInsertDefaults(definition, document, auth), {
             supplied: document,
             table: tableName,
@@ -4241,10 +4275,6 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
 
         const guarded = new Set(unique);
 
-        if (definition.softDeleteMode !== undefined) {
-            guarded.add(definition.softDeleteMode.field);
-        }
-
         const seen = new Set<string>();
 
         return patches.every(({ id, patch }) => {
@@ -4292,6 +4322,8 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
         // (taken, as `patch` takes it, on the row this read returned and the post-image built from it) sends nothing.
         // The version guard then holds each row to that read, so the verdict is about the row that lands.
         const units: WriteUnit[] = patches.map(({ id, options: patchOptions, patch }) => {
+            assertMarkerUnchanged(definition, tableName, "patchMany", patch, snapshots.get(id));
+
             const { merged, snapshot } = preparePatchRow(tableName, definition, id, patch, snapshots.get(id), patchOptions);
 
             return {
@@ -4602,8 +4634,15 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
                     onRestrict: (message) => {
                         throw new ConflictError(message, "restrict");
                     },
-                    // eslint-disable-next-line unicorn/no-null -- onSetNull writes a SQL NULL into the holder column; that is the literal value being persisted.
-                    onSetNull: (holderTable, holderId, field) => writer.patch(holderTable, holderId, { [field]: null }),
+                    onSetNull: (holderTable, holderId, field) => {
+                        // eslint-disable-next-line unicorn/no-null -- onSetNull writes a SQL NULL into the holder column; that is the literal value being persisted.
+                        const cleared = { [field]: null };
+                        const verifyCascade = deleteOptions?.verifyCascade;
+                        const verify: PatchVerifier | undefined =
+                            verifyCascade === undefined ? undefined : (previous, next) => verifyCascade(holderTable, previous, next);
+
+                        return writer.patch(holderTable, holderId, cleared, { verify });
+                    },
                     schema,
                     tableName,
                 });
@@ -5097,7 +5136,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             return normalizeIdStructurally(schema, tableName, id);
         },
 
-        async patch(table, id, patch, patchOptions) {
+        async patch(table, id, patch, patchOptions, markerWrite?: typeof OWN_MARKER_WRITE) {
             // A key present with value `undefined` is a silent-data-loss footgun:
             // `runRowValidators` skips it (`v.optional(x).parse(undefined)` is
             // fine) and `serializeColumnValue(merged[field] ?? null)` then wrote
@@ -5129,6 +5168,10 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
                 // eslint-disable-next-line no-await-in-loop -- each attempt re-reads the row a lost race moved
                 const snapshot = await rawRow(tableName, id);
 
+                if (markerWrite !== OWN_MARKER_WRITE) {
+                    assertMarkerUnchanged(definition, tableName, "patch", patch, snapshot);
+                }
+
                 // eslint-disable-next-line no-await-in-loop -- see above
                 if (await writePatch(tableName, definition, id, patch, snapshot, undefined, patchOptions)) {
                     return;
@@ -5150,6 +5193,11 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
 
             const tableName = await resolveGlobalTable(table);
             const definition = tableName === undefined ? undefined : schema.tables[tableName];
+
+            // Every entry, before the first write, so a refused one leaves the earlier rows as they were.
+            for (const entry of patches) {
+                assertNoMarkerWrite(definition, tableName ?? table, "patchMany", entry.patch);
+            }
 
             if (tableName === undefined || definition === undefined || patches.length === 0 || !patchBatchEligible(tableName, patches)) {
                 for (const { id, options: patchOptions, patch } of patches) {
@@ -5190,6 +5238,11 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             const definition = tableName === undefined ? undefined : schema.tables[tableName];
             const condition = definition === undefined ? undefined : (compileWhereSql(args.where, whereSqlStrategyFor(definition)) ?? sql`1 = 1`);
 
+            // Refused before the row is read: a `where` that matches nothing would otherwise report `applied: false`.
+            if (tableName !== undefined && definition !== undefined) {
+                assertNoMarkerWrite(definition, tableName, "patchIf", args.patch);
+            }
+
             return runPatchIf(tableName ?? table, args.maxAttempts, async () => {
                 // A table that keeps no rows here has no row to match.
                 if (tableName === undefined || definition === undefined || condition === undefined) {
@@ -5214,6 +5267,8 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
                     // eslint-disable-next-line unicorn/no-null -- `doc` is `Record | null`, matching `get`
                     return { applied: false, doc: decodeRow(definition, snapshot) ?? null };
                 }
+
+                assertMarkerUnchanged(definition, tableName, "patchIf", args.patch, snapshot);
 
                 const merged = await writePatch(tableName, definition, id, args.patch, snapshot, condition, { verify: args.verify });
 
@@ -5240,7 +5295,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
 
             // `patch` sees the marker change and re-adds the row's rank entry with the write.
             // eslint-disable-next-line unicorn/no-null -- clearing the soft-delete marker writes SQL NULL into the column
-            await writer.patch(table, id, { [field]: null }, restoreOptions);
+            await (writer.patch as (...args: unknown[]) => Promise<void>)(table, id, { [field]: null }, restoreOptions, OWN_MARKER_WRITE);
         },
 
         query(tableName) {
@@ -5749,7 +5804,15 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             // `clock()` is the last resort, for a row with no readable stored
             // timestamp; the `??` chain keeps it unevaluated on the normal paths.
             const creationTime = replayed ?? stored ?? clock();
-            const replacement: Record<string, unknown> = { ...document, _creationTime: creationTime, _id: id };
+            const replacement: Record<string, unknown> = {
+                ...document,
+                ...tombstoneOf(definition, decodeRow(definition, snapshot) ?? {}, replaceOptions?.allowExplicitId === true),
+                _creationTime: creationTime,
+                _id: id,
+            };
+            if (replaceOptions?.allowExplicitId !== true) {
+                assertNoMarkerWrite(definition, tableName, "replace", document, decodeRow(definition, snapshot) ?? undefined);
+            }
 
             applyOnUpdate(definition, document, replacement, auth);
 
