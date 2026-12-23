@@ -155,7 +155,8 @@ lunora run '__lunora_admin__:getVectorSyncQueue'
 lunora run '__lunora_admin__:getVectorSyncQueue' --shard workspace:acme
 ```
 
-A write that is syncing right now is listed too, with `attempts: 0`. Pass
+`attempts` counts the syncs started so far, the write's own included. A write that is
+syncing right now is listed too, with `attempts: 1` and no `error`. Pass
 `limit` (at most 500) and the `nextCursor` of the last reply as `cursor` to page.
 
 Once the cause is fixed, sync them without a backfill: every row on the shard, one

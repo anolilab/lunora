@@ -33,7 +33,7 @@ import { sql as dsql } from "drizzle-orm";
 import type { SqlExec } from "./ctx-db";
 import { readKeysetPage } from "./ctx-db-backfill";
 import { readBackfillState } from "./ctx-db-search-state";
-import { forgetVectorSync, migrateVectorSync, readVectorSync } from "./ctx-db-vector-sync";
+import { forgetVectorSync, readVectorSync } from "./ctx-db-vector-sync";
 import { runDrizzle } from "./do-exec";
 import { tryRowToDocument } from "./do-sql";
 
@@ -123,8 +123,6 @@ interface VectorPage {
 }
 
 const migrateVectorBackfillState = (sql: SqlExec): void => {
-    migrateVectorSync(sql);
-
     runDrizzle(
         sql,
         dsql`CREATE TABLE IF NOT EXISTS ${dsql.identifier(VECTOR_BACKFILL_STATE_TABLE)} (${dsql.identifier("companion")} TEXT PRIMARY KEY, ${dsql.identifier("cursor")} TEXT, ${dsql.identifier("done")} INTEGER NOT NULL DEFAULT 0, ${dsql.identifier("profile")} TEXT, ${dsql.identifier("strikes")} INTEGER NOT NULL DEFAULT 0)`,

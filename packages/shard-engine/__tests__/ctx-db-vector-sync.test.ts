@@ -85,6 +85,57 @@ describe("vector sync custody", () => {
         });
     });
 
+    it("reports a row straight after its own statement, before an index of it can fail", async () => {
+        expect.assertions(1);
+
+        const indexed = {
+            tables: { docs: { indexes: [], searchIndexes: [{ field: "body", name: "by_body" }], shape: { body: { kind: "string" } } } },
+        } as never as SchemaLike;
+
+        runShardMigrations(database.sql, indexed);
+
+        let last = "";
+        const before: string[] = [];
+        const db = createShardCtxDb({
+            onRowStored: () => {
+                before.push(last);
+            },
+            schema: indexed,
+            sql: {
+                exec: (query, ...parameters) => {
+                    last = query;
+
+                    return database.sql.exec(query, ...parameters);
+                },
+            },
+        });
+
+        const id = await db.insert("docs", { body: "a" });
+
+        await db.patch("docs", id, { body: "b" });
+        await db.replace("docs", id, { body: "c" });
+        await db.delete("docs", id);
+
+        expect(before.map((query) => /^\s*(?:INSERT INTO|UPDATE|DELETE FROM) "docs"/u.test(query) || query.includes("changes()"))).toStrictEqual([
+            true,
+            true,
+            true,
+            true,
+        ]);
+    });
+
+    it("follows its table through a declared rename", () => {
+        expect.assertions(2);
+
+        record("tags", "t1");
+        runShardMigrations(database.sql, {
+            tables: { labels: { indexes: [], renamedFromTable: "tags", shape: { name: { kind: "string" } } }, posts: schema.tables["posts"] },
+        } as never);
+
+        expect(readVectorSync(database.sql, "labels", "t1")).toMatchObject({ id: "t1", table: "labels" });
+        expect(readVectorSync(database.sql, "tags", "t1")).toBeUndefined();
+    });
+
     describe("vector sync records", () => {
         it("settles only the write a sync was made for", () => {
             expect.assertions(3);
@@ -92,9 +143,9 @@ describe("vector sync custody", () => {
             record("posts", "p1", "old");
             record("posts", "p1", "new");
             forgetVectorSync(database.sql, { id: "p1", table: "posts", token: "old" });
-            failVectorSync(database.sql, { id: "p1", table: "posts", token: "old" }, { at: 900, attempts: 3, error: "late", parked: true });
+            failVectorSync(database.sql, { id: "p1", table: "posts", token: "old" }, { at: 900, error: "late", parked: true });
 
-            expect(readVectorSync(database.sql, "posts", "p1")).toStrictEqual({ attempts: 0, id: "p1", table: "posts", token: "new" });
+            expect(readVectorSync(database.sql, "posts", "p1")).toStrictEqual({ attempts: 1, id: "p1", table: "posts", token: "new" });
             expect(readVectorSyncQueue(database.sql, 10).entries[0]).toMatchObject({ error: undefined, parked: false });
 
             forgetVectorSync(database.sql, { id: "p1", table: "posts", token: "new" });
@@ -109,7 +160,7 @@ describe("vector sync custody", () => {
 
             expect(requeueVectorSync(database.sql, 500)).toBe(1);
 
-            failVectorSync(database.sql, { id: "p1", table: "posts", token: "t1" }, { at: 900, attempts: 8, error: "late", parked: true });
+            failVectorSync(database.sql, { id: "p1", table: "posts", token: "t1" }, { at: 900, error: "late", parked: true });
 
             expect(readDueVectorSync(database.sql, 500, 10)).toMatchObject([{ attempts: 0, id: "p1" }]);
         });

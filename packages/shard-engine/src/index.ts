@@ -164,6 +164,7 @@ export {
     readVectorSyncQueue,
     recordVectorSync,
     requeueVectorSync,
+    startVectorSync,
     VECTOR_SYNC_TABLE,
 } from "./ctx-db-vector-sync";
 export type {

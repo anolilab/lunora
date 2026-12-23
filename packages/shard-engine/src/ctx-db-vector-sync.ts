@@ -5,8 +5,8 @@
  * A vector index lives outside the shard's SQLite, so a write syncs it only after
  * the commit, and that sync can fail or never run. The record is written next to
  * the row, in the same transaction, and removed once a sync of that row succeeded.
- * What remains is exactly the set of rows whose index entry may be stale, which
- * the shard's alarm retries and an operator can list.
+ * What remains is the set of written rows whose index entry may be stale, which the
+ * shard's alarm retries and an operator can list.
  *
  * A record holds no document. A retry reads the row as it is THEN, so it can only
  * ever write the current value, and a row that is gone means its vectors go too.
@@ -33,12 +33,13 @@ interface VectorSyncKey {
 }
 
 interface VectorSyncRecord extends VectorSyncKey {
-    /** Failed syncs so far. */
+    /** Syncs started so far, the write's own included. */
     attempts: number;
 }
 
 /** One record as served by `getVectorSyncQueue`. */
 interface VectorSyncEntry {
+    /** Syncs started so far, the write's own included. */
     attempts: number;
     /** The last failure, or `undefined` when no sync of this write has failed yet. */
     error: string | undefined;
@@ -90,7 +91,7 @@ const recordVectorSync = (sql: SqlExec, key: VectorSyncKey, now: number, nextAtt
     runDrizzle(
         sql,
         dsql`INSERT OR REPLACE INTO ${TABLE} (table_name, row_id, token, attempts, next_attempt_at, written_at, dead)
-            VALUES (${key.table}, ${key.id}, ${key.token}, 0, ${nextAttemptAt}, ${now}, 0)`,
+            VALUES (${key.table}, ${key.id}, ${key.token}, 1, ${nextAttemptAt}, ${now}, 0)`,
     );
 };
 
@@ -114,16 +115,32 @@ const readDueVectorSync = (sql: SqlExec, now: number, limit: number): VectorSync
             return { attempts: row.attempts, id: row.row_id, table: row.table_name, token: row.token };
         });
 
+/**
+ * Count a retry before it runs and set when the next one is due, so a sync that takes
+ * the whole instance down with it still moves along the backoff.
+ */
+const startVectorSync = (sql: SqlExec, record: VectorSyncRecord, nextAttemptAt: number): VectorSyncRecord => {
+    const attempts = record.attempts + 1;
+
+    runDrizzle(
+        sql,
+        dsql`UPDATE ${TABLE} SET attempts = ${attempts}, next_attempt_at = ${nextAttemptAt}
+            WHERE table_name = ${record.table} AND row_id = ${record.id} AND token = ${record.token}`,
+    );
+
+    return { ...record, attempts };
+};
+
 /** Remove the record of a write that is synced. A record of a newer write stays. */
 const forgetVectorSync = (sql: SqlExec, key: VectorSyncKey): void => {
     runDrizzle(sql, dsql`DELETE FROM ${TABLE} WHERE table_name = ${key.table} AND row_id = ${key.id} AND token = ${key.token}`);
 };
 
 /** Store a failed sync: due again at `at`, or parked at `at`. A record of a newer write is left alone. */
-const failVectorSync = (sql: SqlExec, key: VectorSyncKey, failure: { at: number; attempts: number; error: string; parked: boolean }): void => {
+const failVectorSync = (sql: SqlExec, key: VectorSyncKey, failure: { at: number; error: string; parked: boolean }): void => {
     runDrizzle(
         sql,
-        dsql`UPDATE ${TABLE} SET attempts = ${failure.attempts}, next_attempt_at = ${failure.at}, dead = ${failure.parked ? 1 : 0}, last_error = ${failure.error.slice(0, VECTOR_SYNC_ERROR_LENGTH)}
+        dsql`UPDATE ${TABLE} SET next_attempt_at = ${failure.at}, dead = ${failure.parked ? 1 : 0}, last_error = ${failure.error.slice(0, VECTOR_SYNC_ERROR_LENGTH)}
             WHERE table_name = ${key.table} AND row_id = ${key.id} AND token = ${key.token}`,
     );
 };
@@ -228,6 +245,7 @@ export {
     readVectorSyncQueue,
     recordVectorSync,
     requeueVectorSync,
+    startVectorSync,
     VECTOR_SYNC_TABLE,
 };
 export type { VectorSyncEntry, VectorSyncKey, VectorSyncRecord };

@@ -1299,12 +1299,12 @@ const MESSAGE_IDS = [
     // Vector index browser.
     "Browse Vectorize indexes and run similarity searches.",
     "dimensions",
-    "Every vector on this shard is in sync.",
     "field",
     "Indexes declared with .vectorize() or defineVectorIndex() appear here.",
     "metadata",
     "metric",
     "No matches.",
+    "No row is waiting for a vector sync.",
     "No vector indexes.",
     "Retry all",
     "Rows waiting for a vector sync",

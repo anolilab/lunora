@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ShardDOState } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
 import type { VectorSyncTarget } from "../src/vector-sync-runner";
-import { VECTOR_SYNC_BACKOFF_MS, VECTOR_SYNC_BATCH, VECTOR_SYNC_GRACE_MS } from "../src/vector-sync-runner";
+import { VECTOR_SYNC_BACKOFF_MS, VECTOR_SYNC_BATCH, VECTOR_SYNC_GRACE_MS, VECTOR_SYNC_STALLED_MS } from "../src/vector-sync-runner";
 import createSqliteExec from "./_helpers/node-sqlite";
 
 /**
@@ -29,6 +29,9 @@ let embed: (text: string) => Promise<void>;
 let remove: (id: string) => Promise<void>;
 let database: ReturnType<typeof createSqliteExec>;
 let alarms: number[];
+let errorLog: ReturnType<typeof vi.spyOn>;
+/** The alarm the platform holds from before this instance, when a test needs one. */
+let platformAlarm: number | undefined;
 /** Called right after each `COMMIT`. */
 let onCommit: () => void;
 /** The `after` trigger of `posts`, when a test needs one. */
@@ -99,6 +102,7 @@ const makeState = (): ShardDOState => {
         getWebSockets: () => [],
         id: { name: "shard-a" },
         storage: {
+            getAlarm: async () => platformAlarm ?? null,
             setAlarm: async (at: Date | number) => {
                 alarms.push(Number(at));
             },
@@ -192,6 +196,8 @@ describe("vector sync records and retries", () => {
         database = createSqliteExec();
         index = new Map();
         alarms = [];
+        platformAlarm = undefined;
+        errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
         afterWrite = undefined;
         onCommit = () => {};
         embed = async () => {};
@@ -201,6 +207,7 @@ describe("vector sync records and retries", () => {
 
     afterEach(() => {
         vi.useRealTimers();
+        vi.restoreAllMocks();
         database.close();
     });
 
@@ -290,6 +297,120 @@ describe("vector sync records and retries", () => {
         await tickAfter(next, VECTOR_SYNC_GRACE_MS);
 
         expect([[...index.values()], queue()]).toStrictEqual([["hello"], []]);
+    });
+
+    it("wakes for the records of an earlier instance, but never later than an alarm the platform already holds", async () => {
+        expect.assertions(2);
+
+        embed = down;
+        await new VectorShard().mutate(async (db) => db.insert("posts", { body: "hello" }));
+
+        const retryAt = NOW + (VECTOR_SYNC_BACKOFF_MS[0] ?? 0);
+
+        alarms = [];
+        await new VectorShard().admin(ADMIN_FUNCTIONS.getVectorSyncQueue);
+
+        expect(alarms).toStrictEqual([retryAt]);
+
+        alarms = [];
+        platformAlarm = retryAt - 1;
+        await new VectorShard().admin(ADMIN_FUNCTIONS.getVectorSyncQueue);
+
+        expect(alarms).toStrictEqual([]);
+    });
+
+    describe("with a sync that never returns", () => {
+        /** The shard's bound on waiting for the after-commit chain — not exported, so pinned here. */
+        const AFTER_COMMIT_WAIT_MS = 15_000;
+        let embedding: PromiseWithResolvers<undefined>;
+
+        beforeEach(() => {
+            vi.useFakeTimers({ now: NOW, toFake: ["Date", "setTimeout", "clearTimeout"] });
+            embedding = Promise.withResolvers<undefined>();
+            embed = async () => {
+                embedding.resolve(undefined);
+                await new Promise(() => {});
+            };
+        });
+
+        it("counts a retry that took its instance down, and parks the row instead of looping", async () => {
+            expect.assertions(3);
+
+            new VectorShard().mutate(async (db) => db.insert("posts", { body: "hello" })).catch(() => undefined);
+            await embedding.promise;
+
+            for (const wait of VECTOR_SYNC_BACKOFF_MS) {
+                embedding = Promise.withResolvers<undefined>();
+                vi.setSystemTime(Date.now() + Math.max(wait, VECTOR_SYNC_GRACE_MS));
+                // Each instance dies inside the sync, so nothing after the call is written.
+                new VectorShard().alarm().catch(() => undefined);
+                // eslint-disable-next-line no-await-in-loop -- one instance after another
+                await embedding.promise;
+            }
+
+            expect(queue()[0]).toMatchObject({ attempts: VECTOR_SYNC_BACKOFF_MS.length + 1, parked: false });
+
+            await tickAfter(new VectorShard(), VECTOR_SYNC_BACKOFF_MS.at(-1) ?? 0);
+
+            expect(queue()[0]).toMatchObject({ error: "the last sync did not finish", parked: true });
+            expect(index.size).toBe(0);
+        });
+
+        it("starts an operator's retry on the first rung", async () => {
+            expect.assertions(1);
+
+            const shard = new VectorShard();
+
+            embed = down;
+            await shard.mutate(async (db) => db.insert("posts", { body: "hello" }));
+            await shard.admin(ADMIN_FUNCTIONS.retryVectorSync);
+            embed = async () => {
+                embedding.resolve(undefined);
+                await new Promise(() => {});
+            };
+            shard.alarm().catch(() => undefined);
+            await embedding.promise;
+
+            expect(queue()[0]).toMatchObject({ attempts: 1, nextAttemptAt: NOW + (VECTOR_SYNC_BACKOFF_MS[0] ?? 0) });
+        });
+
+        it("leaves a stuck chain alone long enough for the instance to be evicted", async () => {
+            expect.assertions(3);
+
+            const shard = new VectorShard();
+            const stuck = shard.mutate(async (db) => db.insert("posts", { body: "stuck" }));
+
+            await vi.advanceTimersByTimeAsync(AFTER_COMMIT_WAIT_MS);
+            await stuck;
+
+            let embeds = 0;
+
+            embed = async () => {
+                embeds += 1;
+            };
+            alarms = [];
+            await tickAfter(shard, VECTOR_SYNC_GRACE_MS);
+
+            expect(embeds).toBe(0);
+            expect(alarms).toStrictEqual([Date.now() + VECTOR_SYNC_STALLED_MS]);
+            expect(queue()).toHaveLength(1);
+        });
+    });
+
+    it("keeps credentials in an embedder's error out of the record and the logs", async () => {
+        expect.assertions(3);
+
+        const credential = `sk-live-${"ab12".repeat(8)}`;
+
+        embed = async () => {
+            throw new Error(`401 from the embedder: Authorization: Bearer ${credential}`);
+        };
+
+        await new VectorShard().mutate(async (db) => db.insert("posts", { body: "hello" }));
+
+        expect(queue()[0]?.error).toContain("401 from the embedder");
+        expect(queue()[0]?.error).not.toContain(credential);
+        expect(errorLog.mock.calls).toStrictEqual([[expect.not.stringContaining(credential)]]);
     });
 
     it("retries a failed delete, so the vector does not outlive its row", async () => {

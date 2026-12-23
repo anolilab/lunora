@@ -19,6 +19,7 @@ import {
     readVectorSyncDocument,
     recordVectorSync,
     requeueVectorSync,
+    startVectorSync,
 } from "@lunora/shard-engine";
 
 /** What the generated subclass supplies: the sync itself, and the tables that have a vector index. */
@@ -33,7 +34,7 @@ interface VectorSyncTarget {
  */
 const VECTOR_SYNC_GRACE_MS = 60_000;
 
-/** The wait after each failure. The sync after the last one parks the record: about eight hours in all. */
+/** The wait after each sync that did not succeed. The one after the last wait parks the record: about eight hours in all. */
 const VECTOR_SYNC_BACKOFF_MS: ReadonlyArray<number> = [30_000, 120_000, 600_000, 1_800_000, 3_600_000, 7_200_000, 14_400_000];
 
 /**
@@ -41,6 +42,13 @@ const VECTOR_SYNC_BACKOFF_MS: ReadonlyArray<number> = [30_000, 120_000, 600_000,
  * syncs them, and a mutation that commits meanwhile waits behind it.
  */
 const VECTOR_SYNC_BATCH = 16;
+
+/**
+ * How long to leave a chain that is stuck on work that never settles. Longer than an
+ * idle instance is kept, because only its eviction clears the chain, and a wake
+ * resets that clock. A drain that is merely slow wakes the shard itself when it ends.
+ */
+const VECTOR_SYNC_STALLED_MS = 600_000;
 
 /** Rows of one batch synced at once. Each may call the embedder once per index. */
 const VECTOR_SYNC_CONCURRENCY = 4;
@@ -51,22 +59,22 @@ interface VectorSyncHost {
     inTransaction: () => boolean;
     logs: () => LogBuffer;
     now: () => number;
+    /** Strip credentials from an error message before it is stored or logged. */
+    redact: (message: string) => string;
     /** An independent span on the shard's single-writer gate. */
     runInTransaction: (handler: () => Promise<void>) => Promise<void>;
-    /** Arm the shared poll alarm no later than `atMs`. */
-    scheduleGlobalPoll: (atMs: number) => Promise<void>;
     sql: () => SqlExec;
     /** The after-commit chain is stuck on work that does not settle, so anything queued now would only pile up. */
     stalled: () => boolean;
     target: () => VectorSyncTarget | undefined;
+    /** Arm the shared poll alarm for `atMs`, keeping one that is due sooner. */
+    wakeAt: (atMs: number) => Promise<void>;
 }
 
-/** A record with the row it was read with, or why that row could not be read. */
-interface PlannedSync {
-    doc?: Record<string, unknown>;
+/** What a record's row calls for, as read when its sync was queued. `unindexed`: the table has no vector index any more. */
+type PlannedSync = ({ doc: Record<string, unknown>; kind: "upsert" } | { error: unknown; kind: "unreadable" } | { kind: "delete" } | { kind: "unindexed" }) & {
     record: VectorSyncRecord;
-    unreadable?: { error: unknown };
-}
+};
 
 class VectorSyncRunner {
     private readonly host: VectorSyncHost;
@@ -118,8 +126,7 @@ class VectorSyncRunner {
 
         const next = this.nextAt();
 
-        // Records of a drain that is still running stay due; asking for them again at once would spin the alarm.
-        return next === undefined || !(this.draining || this.host.stalled()) ? next : Math.max(next, this.host.now() + VECTOR_SYNC_GRACE_MS);
+        return next === undefined || !(this.draining || this.host.stalled()) ? next : Math.max(next, this.host.now() + VECTOR_SYNC_STALLED_MS);
     }
 
     /** Wake the shard for records an earlier instance left behind. Called once per instance. */
@@ -146,7 +153,7 @@ class VectorSyncRunner {
     }
 
     private wake(atMs: number): void {
-        this.host.scheduleGlobalPoll(atMs).catch(() => {
+        this.host.wakeAt(atMs).catch(() => {
             /* the host could not arm; the next cold start looks again */
         });
     }
@@ -194,16 +201,31 @@ class VectorSyncRunner {
     }
 
     private plan(target: VectorSyncTarget, record: VectorSyncRecord): PlannedSync {
-        // A table that left the schema has no index to sync, and may have no storage to read.
+        // Checked first: a table that left the schema may have no storage to read.
         if (!target.tables.has(record.table)) {
-            return { record };
+            return { kind: "unindexed", record };
         }
 
         try {
-            return { doc: readVectorSyncDocument(this.host.sql(), record.table, record.id), record };
+            const stored = readVectorSyncDocument(this.host.sql(), record.table, record.id);
+
+            return stored === undefined ? { kind: "delete", record } : { doc: stored, kind: "upsert", record };
         } catch (error) {
-            return { record, unreadable: { error } };
+            return { error, kind: "unreadable", record };
         }
+    }
+
+    /** Count the retry and plan it, or park a record whose last retry never came back. */
+    private startRetry(target: VectorSyncTarget, record: VectorSyncRecord): PlannedSync[] {
+        if (record.attempts > VECTOR_SYNC_BACKOFF_MS.length) {
+            this.fail(record, new Error("the last sync did not finish"));
+
+            return [];
+        }
+
+        const wait = VECTOR_SYNC_BACKOFF_MS[record.attempts] ?? VECTOR_SYNC_BACKOFF_MS.at(-1) ?? 0;
+
+        return [this.plan(target, startVectorSync(this.host.sql(), record, this.host.now() + wait))];
     }
 
     /**
@@ -212,11 +234,12 @@ class VectorSyncRunner {
      * by the shard; past it the link keeps running and `draining` stays set.
      */
     private async drain(target: VectorSyncTarget): Promise<void> {
-        const sql = this.host.sql();
+        let awaited = true;
 
         try {
             await this.host.runInTransaction(async () => {
-                const batch = readDueVectorSync(sql, this.host.now(), VECTOR_SYNC_BATCH).map((record) => this.plan(target, record));
+                const due = readDueVectorSync(this.host.sql(), this.host.now(), VECTOR_SYNC_BATCH);
+                const batch = due.flatMap((record) => this.startRetry(target, record));
 
                 if (batch.length === 0) {
                     return;
@@ -229,6 +252,11 @@ class VectorSyncRunner {
                         await this.syncBatch(target, batch);
                     } finally {
                         this.draining = false;
+
+                        // The tick gave up on this link and armed the long wait.
+                        if (!awaited) {
+                            this.armRetry();
+                        }
                     }
                 });
             });
@@ -237,6 +265,8 @@ class VectorSyncRunner {
             this.draining = false;
 
             throw error;
+        } finally {
+            awaited = false;
         }
     }
 
@@ -256,7 +286,8 @@ class VectorSyncRunner {
      * Sync one row and settle its record. Never throws: the write has committed, and
      * the record is what gets the index there.
      */
-    private async sync(target: VectorSyncTarget, { doc, record, unreadable }: PlannedSync): Promise<void> {
+    private async sync(target: VectorSyncTarget, planned: PlannedSync): Promise<void> {
+        const { record } = planned;
         const { id, table } = record;
         const sql = this.host.sql();
 
@@ -266,39 +297,41 @@ class VectorSyncRunner {
                 return;
             }
 
-            if (unreadable !== undefined) {
-                throw unreadable.error;
+            if (planned.kind === "unreadable") {
+                throw planned.error;
             }
 
-            if (target.tables.has(table)) {
-                await target.onWrite(doc === undefined ? { id, op: "delete", table } : { doc, id, op: "update", table });
+            if (planned.kind === "upsert") {
+                await target.onWrite({ doc: planned.doc, id, op: "update", table });
+            } else if (planned.kind === "delete") {
+                await target.onWrite({ id, op: "delete", table });
             }
 
             forgetVectorSync(sql, record);
         } catch (error) {
-            this.fail(sql, record, error);
+            this.fail(record, error);
         }
     }
 
-    private fail(sql: SqlExec, record: VectorSyncRecord, error: unknown): void {
-        const message = error instanceof Error ? error.message : String(error);
+    private fail(record: VectorSyncRecord, error: unknown): void {
+        const reason = this.host.redact(error instanceof Error ? error.message : String(error));
         const now = this.host.now();
-        const wait = VECTOR_SYNC_BACKOFF_MS[record.attempts];
+        const wait = VECTOR_SYNC_BACKOFF_MS[record.attempts - 1];
         const parked = wait === undefined;
         const at = parked ? now : now + wait;
         const row = `the vectors of "${record.table}" row ${record.id}`;
+        const message = parked
+            ? `${row} could not be synced and the retries ran out, so the index does not match the row: ${reason}. Re-sync it with retryVectorSync.`
+            : `${row} could not be synced and will be retried: ${reason}`;
 
-        this.host.logs().push({
-            functionPath: "vectors:sync",
-            level: parked ? "error" : "warn",
-            message: parked
-                ? `${row} could not be synced and the retries ran out, so the index does not match the row: ${message}. Re-sync it with retryVectorSync.`
-                : `${row} could not be synced and will be retried: ${message}`,
-            timestamp: now,
-        });
+        this.host.logs().push({ functionPath: "vectors:sync", level: parked ? "error" : "warn", message, timestamp: now });
+
+        // The ring above dies with the instance; this is what reaches the platform's own log.
+        // eslint-disable-next-line no-console -- server-side diagnostic for a committed write whose index entry diverged
+        console.error(`[@lunora/do] ${message}`);
 
         try {
-            failVectorSync(sql, record, { at, attempts: record.attempts + 1, error: message, parked });
+            failVectorSync(this.host.sql(), record, { at, error: reason, parked });
         } catch (storageError) {
             // The record keeps its earlier due time, so the retry still happens.
             // eslint-disable-next-line no-console -- the only trace of a failure the store refused
@@ -312,4 +345,4 @@ class VectorSyncRunner {
 }
 
 export type { VectorSyncTarget };
-export { VECTOR_SYNC_BACKOFF_MS, VECTOR_SYNC_BATCH, VECTOR_SYNC_GRACE_MS, VectorSyncRunner };
+export { VECTOR_SYNC_BACKOFF_MS, VECTOR_SYNC_BATCH, VECTOR_SYNC_GRACE_MS, VECTOR_SYNC_STALLED_MS, VectorSyncRunner };

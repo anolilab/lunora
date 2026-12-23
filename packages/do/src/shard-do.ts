@@ -3677,11 +3677,12 @@ abstract class ShardDO {
         inTransaction: () => this.isInTransaction(),
         logs: () => this.logs,
         now: () => Date.now(),
+        redact: (message) => redactArgs(message, isDevEnvironment(this.env)) as string,
         runInTransaction: async (handler) => this.runInTransaction(handler, { independent: true }),
-        scheduleGlobalPoll: async (atMs) => this.scheduleGlobalPoll(atMs),
         sql: () => this.sql as SqlExec,
         stalled: () => this.afterCommitStalled,
         target: () => this.vectorSyncTarget(),
+        wakeAt: async (atMs) => this.armUnlessSooner(atMs),
     });
 
     /**
@@ -4813,13 +4814,13 @@ abstract class ShardDO {
      * the hook chain in {@link ShardDO.runInTransaction}. Two writes to the same
      * row therefore reach the external index in commit order.
      *
-     * With no transaction open — an action's `ctx.db` write, already committed —
-     * the work joins that same chain as its own link and this waits for it, so
-     * the caller still sees the work done (and its error) before it returns, as
-     * when it ran inline. Running it loose instead let it land before a hook, or
-     * a vector backfill page, that the chain was still holding, and that older
-     * work then overwrote it. The cost is the chain's: the action now also waits
-     * for work committed before it, bounded like a mutation by
+     * With no transaction open — an action's `ctx.vectors.upsert`, or the sync of
+     * its already committed `ctx.db` write — the work joins that same chain as its
+     * own link and this waits for it, so the caller still sees the work done (and
+     * its error) before it returns, as when it ran inline. Running it loose instead
+     * let it land before a hook, or a vector backfill page, that the chain was still
+     * holding, and that older work then overwrote it. The cost is the chain's: the
+     * action now also waits for work committed before it, bounded like a mutation by
      * {@link AFTER_COMMIT_WAIT_MS} — past that it returns without waiting, the
      * work stays linked, and a later failure is logged rather than thrown.
      *
@@ -14050,25 +14051,33 @@ abstract class ShardDO {
         const retried = outcome === "retried";
 
         if (retried) {
-            // The in-memory alarm time may name a wake the host never delivered (an init
-            // that kept failing before the alarm handler cleared it), and `scheduleGlobalPoll`
-            // would then skip arming. This wake is the one the row now depends on.
-            this.globalPollArmedAt = undefined;
-            // Armed before the audit write and rethrown: the row is due now, and if no alarm
-            // is armed nothing runs it until the next cold start while "retried" claims otherwise.
-            try {
-                await this.scheduleGlobalPoll(now, true);
-            } catch (error) {
-                // The row is already requeued, so the action changed the outbox: audit it as such.
-                this.recordAudit(args, "retryOutboxEntry", { id, detail: { outcome: "failed" } });
-
-                throw error;
-            }
-
-            this.recordAudit(args, "retryOutboxEntry", { id, detail: { outcome: "applied" } });
+            await this.wakeForRequeued(now, (wake) => {
+                this.recordAudit(args, "retryOutboxEntry", { id, detail: { outcome: wake } });
+            });
         }
 
         return adminResponse({ retried });
+    }
+
+    /** Arm the alarm for work an operator just made due at `now`, and audit whether that wake is in place. */
+    private async wakeForRequeued(now: number, audit: (outcome: "applied" | "failed") => void): Promise<void> {
+        // The in-memory alarm time may name a wake the host never delivered (an init
+        // that kept failing before the alarm handler cleared it), and `scheduleGlobalPoll`
+        // would then skip arming. This wake is the one the work now depends on.
+        this.globalPollArmedAt = undefined;
+
+        // Armed before the audit write and rethrown: the work is due now, and if no alarm
+        // is armed nothing runs it until the next cold start while the reply claims otherwise.
+        try {
+            await this.scheduleGlobalPoll(now, true);
+        } catch (error) {
+            // It is already requeued, so the action changed the queue: audit it as such.
+            audit("failed");
+
+            throw error;
+        }
+
+        audit("applied");
     }
 
     /**
@@ -14085,17 +14094,9 @@ abstract class ShardDO {
         const retried = this.vectorSyncRunner.requeue(target);
 
         if (retried > 0) {
-            // The in-memory alarm time may name a wake the host never delivered; see `handleRetryOutboxEntry`.
-            this.globalPollArmedAt = undefined;
-
-            let armed = false;
-
-            try {
-                await this.scheduleGlobalPoll(Date.now(), true);
-                armed = true;
-            } finally {
-                this.recordAudit(args, "retryVectorSync", { detail: { ...target, outcome: armed ? "applied" : "failed", retried } });
-            }
+            await this.wakeForRequeued(Date.now(), (outcome) => {
+                this.recordAudit(args, "retryVectorSync", { detail: { ...target, outcome, retried } });
+            });
         }
 
         return adminResponse({ retried });
@@ -17858,16 +17859,24 @@ abstract class ShardDO {
      * arms a wake rather than a re-arm; the tick it wakes is counted when that tick
      * re-arms.
      *
-     * It reads the host's own alarm slot first and does nothing when an earlier alarm
-     * is still ahead. A fresh instance has no memo of the platform's alarm, so
-     * without this a burst of refused cold starts would push the recovery later on
-     * every request, and a steady trickle of traffic could postpone it indefinitely.
+     * An earlier pending alarm is kept: otherwise a burst of refused cold starts would
+     * push the recovery later on every request, and a steady trickle of traffic could
+     * postpone it indefinitely.
+     */
+    private async armRecoveryWake(rethrow = false): Promise<void> {
+        await this.armUnlessSooner(recoveryWakeAt(Date.now()), rethrow);
+    }
+
+    /**
+     * Arm the poll alarm for `target` unless the host already holds a pending one at or
+     * before it. For a wake that may lie far ahead: a fresh instance has no memo of the
+     * platform's alarm, and {@link ShardDO.scheduleGlobalPoll} would replace it unseen.
+     *
      * A slot time that is already past is the alarm that just fired, not a pending
      * one, so it does not count: skipping on it would leave the shard idle.
      */
-    private async armRecoveryWake(rethrow = false): Promise<void> {
+    private async armUnlessSooner(target: number, rethrow = false): Promise<void> {
         const now = Date.now();
-        const target = recoveryWakeAt(now);
         const pending = await Promise.resolve(this.shardHost.alarms.get()).catch((): undefined => undefined);
 
         if (typeof pending === "number" && pending > now && pending <= target) {

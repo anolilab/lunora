@@ -146,7 +146,7 @@ class VectorShard extends ShardDO {
     public async mutate(write: (db: ReturnType<typeof createShardCtxDb>) => Promise<unknown>): Promise<void> {
         const db = createShardCtxDb({
             inTransaction: () => this.isInTransaction(),
-            onWrite: (event) => this.deferAfterCommit(() => this.hook(event)),
+            ...this.vectorSyncWriter({ onWrite: this.hook, tables: new Set(["posts"]) }),
             schema,
             sql: this.sql as SqlExec,
         });
@@ -159,7 +159,7 @@ class VectorShard extends ShardDO {
         await write(
             createShardCtxDb({
                 inTransaction: () => this.isInTransaction(),
-                onWrite: (event) => this.deferAfterCommit(() => this.hook(event)),
+                ...this.vectorSyncWriter({ onWrite: this.hook, tables: new Set(["posts"]) }),
                 schema,
                 sql: this.sql as SqlExec,
             }),
