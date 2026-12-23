@@ -14504,13 +14504,13 @@ abstract class ShardDO {
     }
 
     /**
-     * Append one durable audit entry for a state-changing admin op, folding the acting user (from `getCurrentUserId`) and the named
-     * admin token the call (`call` is its decoded args) was authorized with into
-     * `detail`.
+     * Append one durable audit entry for a state-changing admin op, folding the
+     * acting user (from `getCurrentUserId`) and the named admin token the call
+     * (`call` is its decoded args) was authorized with into `detail`.
      * Called on the success path, so a rejected/validated op leaves no trace; the
      * exceptions are a partly applied bulk op and a failed `runInternal`, whose
-     * effects can outlive the throw. Best-effort: the write happens after the op's own commit, so it
-     * never blocks or fails the response.
+     * effects can outlive the throw. Best-effort: the write happens after the
+     * op's own commit, so it never blocks or fails the response.
      */
     private recordAudit(call: Record<string, unknown>, op: string, fields: { detail?: Record<string, unknown>; id?: string; table?: string } = {}): void {
         const sql = this.shardHost.sql as unknown as SqlExec;
