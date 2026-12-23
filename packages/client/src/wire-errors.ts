@@ -204,6 +204,7 @@ const SERVER_VERDICT = Symbol.for("lunora.serverVerdict");
 /** Rebuild a thrown `Error` from a server `{ code, message, data?, hint?, docsUrl? }` envelope, wire-decoding `data` so `bigint`/`bytes` inside it survive. */
 const reconstructError = (errorBody: {
     code?: string;
+    committed?: unknown;
     data?: unknown;
     docsUrl?: string;
     hint?: string | string[];
@@ -216,6 +217,10 @@ const reconstructError = (errorBody: {
     // Marks the server's own verdict. A plain `Error` with a catalog code is otherwise
     // indistinguishable from one a caller threw, and only the server's message is safe to forward.
     (error as unknown as Record<symbol, unknown>)[SERVER_VERDICT] = true;
+
+    if (errorBody.committed === true) {
+        error.committed = true;
+    }
 
     // Guarded: a `data` the codec refuses is dropped, and the envelope stays the
     // server's coded verdict. Thrown bare, the codec's own exception replaced the
@@ -306,6 +311,12 @@ const slotError = (inner: { error?: unknown }): LunoraClientError => {
  */
 type LunoraClientError = Error & {
     code?: LunoraErrorCode | (string & {});
+
+    /**
+     * The mutation committed before this error: do not run it again. Set when a job it scheduled was
+     * refused for good after the commit.
+     */
+    committed?: true;
     data?: unknown;
     docsUrl?: string;
 

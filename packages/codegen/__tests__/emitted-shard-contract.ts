@@ -233,12 +233,6 @@ class EmittedShardContract extends ShardDO {
 
         try {
             await settleSchedules(true);
-        } catch (error) {
-            if (typeof error === "object" && error !== null) {
-                Object.assign(error, { committed: true });
-            }
-
-            throw error;
         } finally {
             await this.deferPastResponse(flushDeferredDeletes(context));
         }

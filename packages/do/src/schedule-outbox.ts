@@ -419,6 +419,12 @@ class ScheduleOutboxRunner {
                 // call's hand-off carries, a drop covers tokens up to the row it acted on and none after,
                 // and a row's (created_at, envelope) pair identifies it.
                 this.lastScheduleOutboxRecordAt = Math.max(Date.now(), this.lastScheduleOutboxRecordAt + 0.001);
+                // Refused here, inside the transaction: a row the retry loop cannot read back would be
+                // parked instead of retried, after the mutation had already answered.
+                if (!isScheduleOutboxTarget(envelope.target)) {
+                    throw new LunoraError("INVALID_INPUT", "ctx.scheduler: the target is neither a function reference nor a workflow");
+                }
+
                 recordScheduleOutbox(this.host.sql(), id, JSON.stringify(envelope), this.lastScheduleOutboxRecordAt);
                 this.scheduleOutboxPendingHandOffs.set(id, (this.scheduleOutboxPendingHandOffs.get(id) ?? 0) + 1);
 
@@ -433,6 +439,7 @@ class ScheduleOutboxRunner {
                     /* the host could not arm; the next cold start probes again */
                 });
             },
+            retryLater: (id, error, token): boolean => this.retriesFailedScheduleOutboxHandOff(id, error, token),
             admit: (target: string): number | undefined => this.host.admitScheduleRate(target),
         };
     }
@@ -684,6 +691,40 @@ class ScheduleOutboxRunner {
         }
 
         return "retried";
+    }
+
+    /**
+     * Whether a post-commit hand-off that failed is still this shard's to deliver, which decides
+     * whether the mutation answers normally or raises. Never throws: it runs between hand-offs, and
+     * the ones behind it still have to go out.
+     */
+    private retriesFailedScheduleOutboxHandOff(id: string, error: unknown, token: string | undefined): boolean {
+        let row: ReturnType<typeof readScheduleOutboxState>;
+
+        try {
+            row = readScheduleOutboxState(this.host.sql(), id);
+        } catch {
+            return false;
+        }
+
+        // An operator dropped it, or the retry loop settled it, while the call was awaiting. Both reported themselves.
+        if (row === undefined || row.parked) {
+            return true;
+        }
+
+        // Another call recorded over this one under the same explicit id, so the row retries that call and not this one.
+        // And with no scheduler the retry loop has nothing to offer the row to.
+        if (row.createdAt !== Number(token) || this.host.scheduler() === undefined) {
+            return false;
+        }
+
+        const message = `deferred schedule ${id} was not handed to the scheduler: ${error instanceof Error ? error.message : String(error)}. Its mutation committed; the shard keeps the job and retries.`;
+
+        // eslint-disable-next-line no-console -- the log ring below dies with the instance, and the caller is not told
+        console.warn(`[@lunora/do] ${message}`);
+        this.host.logs().push({ functionPath: "scheduler:outbox", level: "warn", message, timestamp: Date.now() });
+
+        return true;
     }
 
     /**

@@ -558,14 +558,13 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
 
             // Committed. Schedules first and AWAITED: `runAfter(0, ...)` is
             // documented as the deterministic equivalent of an `afterCommit` hook,
-            // so the job must be enqueued after the commit, and a failure to enqueue
-            // it must be visible rather than swallowed.
+            // so the job is handed over after the commit and before the reply. A
+            // hand-off the outbox retries is logged there, not raised.
             //
             // In a `finally`, because both halves of this are post-commit cleanup
-            // and neither is allowed to cancel the other. `settleSchedules` drains
-            // its whole queue and then rethrows what failed, so a SchedulerDO that
-            // refused one job used to take the object cleanup down with it — the
-            // rows were durably gone and their objects leaked with nothing logged.
+            // and neither is allowed to cancel the other: `settleSchedules` still
+            // throws for a job the scheduler can never accept (marked
+            // `committed: true`), and the object cleanup has to run regardless.
             try {
                 await settleSchedules(true);
             } finally {

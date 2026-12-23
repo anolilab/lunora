@@ -146,6 +146,18 @@ describe("toErrorBody fallback path", () => {
     });
 });
 
+describe("toErrorBody committed marker", () => {
+    it.each([
+        ["a coded error", new LunoraError("DUPLICATE_SCHEDULE_ID", "taken")],
+        ["a redacted one", new Error("boom")],
+    ])("copies `committed` off %s, and adds nothing without it", (_label, error) => {
+        expect.assertions(2);
+
+        expect(toErrorBody(error).body.committed).toBeUndefined();
+        expect(toErrorBody(Object.assign(error, { committed: true })).body.committed).toBe(true);
+    });
+});
+
 describe("toErrorBody data encoding", () => {
     it("drops data without an encoder, even on the echo path", () => {
         expect.assertions(1);

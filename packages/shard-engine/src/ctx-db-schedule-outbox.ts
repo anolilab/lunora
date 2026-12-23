@@ -131,6 +131,13 @@ interface ScheduleOutbox {
      * to reproduce the fire time the caller asked for, not the wait.
      */
     record: (id: string, envelope: ScheduleOutboxEnvelope) => string | undefined;
+
+    /**
+     * Whether a hand-off that failed after the commit will be offered again. `true` means custody
+     * keeps the job and the store has logged the failure.
+     */
+    retryLater?: (id: string, error: unknown, token?: string) => boolean;
+
     /** Ask the host to wake its retry loop — called when a dispatch left entries behind. */
     wake: () => void;
 }

@@ -720,3 +720,93 @@ describe("withDeferredSchedules — schedule-rate budget", () => {
         expect(calls[0]?.when).toBe(5000);
     });
 });
+
+describe("deferred schedules — a hand-off that fails after the commit", () => {
+    /** An outbox that keeps what it was given and answers `retryLater` as told. */
+    const custody = (retries: boolean) => {
+        const recorded: unknown[] = [];
+        const retried: string[] = [];
+        let woken = 0;
+
+        return {
+            outbox: {
+                admit: () => undefined,
+                forget: () => {},
+                record: (_id: string, envelope: { args: unknown }) => {
+                    recorded.push(envelope.args);
+
+                    return undefined;
+                },
+                retryLater: (id: string) => {
+                    retried.push(id);
+
+                    return retries;
+                },
+                wake: () => {
+                    woken += 1;
+                },
+            },
+            recorded,
+            retried,
+            wakes: () => woken,
+        };
+    };
+
+    /** A scheduler that refuses every job with `code`, or a transport failure without one. */
+    const refusingWith = (code?: string) => {
+        const refuse = (): Promise<string> => Promise.reject(Object.assign(new Error(`refused: ${code ?? "unreachable"}`), code === undefined ? {} : { code }));
+
+        return { runAfter: refuse, runAt: refuse };
+    };
+
+    const settleOne = async (scheduler: ReturnType<typeof refusingWith>, outbox?: ReturnType<typeof custody>["outbox"]): Promise<void> => {
+        const facade = withDeferredSchedules(scheduler, outbox);
+        const settle = beginDeferredSchedules({ scheduler: facade });
+
+        await facade.runAfter(0, "mail:send", {}, { id: "job-1" });
+        await settle(true);
+    };
+
+    it.each([undefined, "ORIGIN_NOT_CONFIGURED"])("answers normally when custody will retry (%s)", async (code) => {
+        expect.assertions(3);
+
+        const { outbox, retried, wakes } = custody(true);
+
+        await expect(settleOne(refusingWith(code), outbox)).resolves.toBeUndefined();
+
+        expect(retried).toStrictEqual(["job-1"]);
+        expect(wakes()).toBe(1);
+    });
+
+    it.each(["DUPLICATE_SCHEDULE_ID", "INVALID_INPUT", "INVALID_SCHEDULE_ID"])("raises %s, which no retry changes, marked committed", async (code) => {
+        expect.assertions(2);
+
+        const { outbox, wakes } = custody(true);
+
+        await expect(settleOne(refusingWith(code), outbox)).rejects.toMatchObject({ code, committed: true });
+
+        expect(wakes()).toBe(1);
+    });
+
+    it.each([
+        ["custody will not retry", custody(false).outbox],
+        ["there is no outbox", undefined],
+    ])("raises the failure marked committed when %s", async (_label, outbox) => {
+        expect.assertions(1);
+
+        await expect(settleOne(refusingWith(), outbox)).rejects.toMatchObject({ committed: true, message: "refused: unreachable" });
+    });
+
+    it("records `{}` for a call with no args, so the retry loop can replay it", async () => {
+        expect.assertions(1);
+
+        const { outbox, recorded } = custody(true);
+        const facade = withDeferredSchedules(refusingWith(), outbox);
+        const settle = beginDeferredSchedules({ scheduler: facade });
+
+        await (facade.runAfter as (delayMs: number, target: string) => Promise<string>)(0, "mail:send");
+        await settle(false);
+
+        expect(recorded).toStrictEqual([{}]);
+    });
+});

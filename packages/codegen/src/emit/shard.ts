@@ -1039,7 +1039,7 @@ ${ipReaderBootstrap}${sourceBootstrap}${ttlBootstrap}        }
         ? '            const preparation = this.prepareFunction(functionPath, "subscription");\n            if (preparation !== undefined) await preparation;\n'
         : "";
     const subscriptionMethods = renderSubscriptionMethods(sensitiveArgs).replace("__PREPARE_FUNCTION__", prepareFunctionCall);
-    const shardDispatchMethods = dispatchMethods(hasRooms, lazyFunctions, agentsStampOutbox);
+    const shardDispatchMethods = dispatchMethods(lazyFunctions, agentsStampOutbox);
 
     // Always bind through `db` (the shard ctx-db) — even for `.global()`
     // tables. `createShardCtxDb` routes global ops to the D1 `globalDb`

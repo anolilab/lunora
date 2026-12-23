@@ -114,12 +114,33 @@ job is not, and rolling back is no longer on the table.
 
 So the shard takes **durable custody** of each deferred job as the handler
 schedules it — a row written inside the same transaction as the writes, released
-once the scheduler has the job. A hand-off that fails still raises (a caller
-error like a duplicate job id has to reach you), but what it can no longer do is
-lose the job: the entry survives, and the shard re-offers it on a backoff ladder
-until the scheduler accepts it. The retry reuses the id you were handed, so a job
-that did land is recognised rather than scheduled twice, and the `cancel(id)` you
-stored on a row keeps working throughout.
+once the scheduler has the job. A hand-off that fails is logged and the mutation
+**returns its result as usual**: the write happened, the job is still in custody,
+and the shard re-offers it on a backoff ladder until the scheduler accepts it. The
+retry reuses the id you were handed, so a job that did land is recognised rather
+than scheduled twice, and the `cancel(id)` you stored on a row keeps working
+throughout.
+
+A refusal that no retry can change still reaches the caller:
+`DUPLICATE_SCHEDULE_ID` (your `options.id` is taken) or `INVALID_INPUT`. The
+mutation has committed by then, so the error carries `committed: true`. Don't
+treat it as a rollback:
+
+```ts
+try {
+    await client.mutation(api.reminders.create, { id });
+} catch (error) {
+    // The row exists; only the job was refused. Calling `create` again would write twice.
+    if (!(error as { committed?: boolean }).committed) throw error;
+}
+```
+
+The same flag is on the error an action or HTTP action gets from
+`ctx.runMutation`, and on the one a queue or workflow step gets from `ctx.run`.
+A composed `ctx.runMutation` records no replay-dedup row, so nothing else stops a
+repeat from writing again. An app with no scheduler configured (and the
+`lunoraTest` harness, which has no outbox) has nothing to retry with, and raises
+every failed hand-off, marked the same way.
 
 A job the scheduler refuses eight times over is **parked**: it stops being
 retried, is logged at `error` naming its id and target, and is kept for a week from then so

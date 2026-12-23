@@ -292,17 +292,16 @@ __PREPARE_FUNCTION__            const registered = LUNORA_FUNCTIONS[functionPath
 
             // Committed. Schedules first and AWAITED: \`runAfter(0, ...)\` is
             // documented as the deterministic equivalent of an \`afterCommit\` hook,
-            // so the job must be enqueued after the commit, and a failure to enqueue
-            // it must be visible rather than swallowed.
+            // so the job is handed over after the commit and before the reply. A
+            // hand-off the outbox retries is logged there, not raised.
             //
             // In a \`finally\`, because both halves of this are post-commit cleanup
-            // and neither is allowed to cancel the other. \`settleSchedules\` drains
-            // its whole queue and then rethrows what failed, so a SchedulerDO that
-            // refused one job used to take the object cleanup down with it — the
-            // rows were durably gone and their objects leaked with nothing logged.
+            // and neither is allowed to cancel the other: \`settleSchedules\` still
+            // throws for a job the scheduler can never accept (marked
+            // \`committed: true\`), and the object cleanup has to run regardless.
             try {
                 await settleSchedules(true);
-__COMMITTED_CATCH__            } finally {
+            } finally {
                 // Then the objects whose rows are now durably gone. Deliberately AFTER
                 // the span, never inside it: an R2 delete cannot roll back, so a delete
                 // issued from within a transaction that later aborts destroys data the
@@ -390,23 +389,8 @@ __SUBSCRIPTION_RUN__
             };
         }`;
 
-/**
- * The committed-error marker for a post-commit schedule failure. Only a rooms app needs it: the
- * room dispatcher reads it to deliver a write that committed. A room-free shard omits it entirely,
- * so its generated code is unchanged.
- */
-const COMMITTED_CATCH = `            } catch (error) {
-                // The write committed before this failed. Mark the error so the caller can tell
-                // a durable write from a rollback: the rethrow still reaches the caller unchanged.
-                if (typeof error === "object" && error !== null) {
-                    Object.assign(error, { committed: true });
-                }
-
-                throw error;
-`;
-
-/** The dispatch methods for a shard: the committed-marker in the post-commit step only for a rooms app. */
-const dispatchMethods = (hasRooms: boolean, lazyFunctions = false, stampsOutbox = false): string => {
+/** The dispatch methods for a shard. */
+const dispatchMethods = (lazyFunctions = false, stampsOutbox = false): string => {
     const preflightVisibility = lazyFunctions
         ? '            const registeredBeforeLoad = LUNORA_FUNCTIONS[functionPath];\n\n            if (registeredBeforeLoad?.visibility === "internal" && !this.isSystemDispatch()) {\n                throw new LunoraError("FUNCTION_NOT_FOUND", "function not registered: " + functionPath);\n            }\n\n'
         : "";
@@ -421,9 +405,7 @@ const dispatchMethods = (hasRooms: boolean, lazyFunctions = false, stampsOutbox 
           "            return configured === undefined ? undefined : withAgentScheduleShard(configured, LUNORA_AGENTS, this.currentShardKey());\n"
         : "            return config.scheduler?.((this.env ?? {}) as Record<string, unknown>) as SchedulerLike | undefined;\n";
 
-    return DISPATCH_METHODS_TEMPLATE.replace("__COMMITTED_CATCH__", hasRooms ? COMMITTED_CATCH : "")
-        .replace("__PREPARE_FUNCTION__", `${preflightVisibility}${preparation}`)
-        .replace("__OUTBOX_SCHEDULER__", outboxScheduler);
+    return DISPATCH_METHODS_TEMPLATE.replace("__PREPARE_FUNCTION__", `${preflightVisibility}${preparation}`).replace("__OUTBOX_SCHEDULER__", outboxScheduler);
 };
 
 const SUBSCRIPTION_RUN_PLAIN = `            const ctx = this.buildCtx({ functionPath, headroom: this.subscriptionHeadroom(functionPath, identity), identity, onRead: footprint.onRead, onReadRange: footprint.onReadRange, readBookmark });

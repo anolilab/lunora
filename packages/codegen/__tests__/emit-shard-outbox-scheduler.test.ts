@@ -11,7 +11,7 @@ describe(dispatchMethods, () => {
     it("retries the outbox through a scheduler stamped with the run's shard when the app declares agents", () => {
         expect.assertions(2);
 
-        const source = dispatchMethods(false, false, true);
+        const source = dispatchMethods(false, true);
 
         expect(source).toContain("withAgentScheduleShard(configured, LUNORA_AGENTS, this.currentShardKey())");
         expect(source).not.toContain("__OUTBOX_SCHEDULER__");
@@ -20,7 +20,7 @@ describe(dispatchMethods, () => {
     it("keeps the configured scheduler unstamped for an app without agents", () => {
         expect.assertions(3);
 
-        const source = dispatchMethods(false, false, false);
+        const source = dispatchMethods(false, false);
 
         expect(source).toContain("return config.scheduler?.((this.env ?? {}) as Record<string, unknown>) as SchedulerLike | undefined;");
         expect(source).not.toContain("withAgentScheduleShard");

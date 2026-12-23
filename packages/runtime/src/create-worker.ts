@@ -5617,15 +5617,18 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
                     sinkContext,
                 );
 
-                const payload: { error?: { code?: string; docsUrl?: string; message?: string }; result?: unknown } = await response.json();
+                const payload: { error?: { code?: string; committed?: boolean; docsUrl?: string; message?: string }; result?: unknown } = await response.json();
 
                 if (payload.error) {
                     // The link rides along so a route that rethrows keeps the shard's custom one.
-                    throw new LunoraError(payload.error.message ?? "shard RPC failed", {
+                    const error = new LunoraError(payload.error.message ?? "shard RPC failed", {
                         code: payload.error.code ?? "INTERNAL",
                         ...(typeof payload.error.docsUrl === "string" ? { docsUrl: payload.error.docsUrl } : {}),
                         status: response.status,
                     });
+
+                    // The mutation's writes are durable: the route must see that too, or it may run them again.
+                    throw payload.error.committed === true ? Object.assign(error, { committed: true }) : error;
                 }
 
                 return decodeWire(payload.result) as R;

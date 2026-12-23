@@ -143,6 +143,14 @@ interface ScheduleOutbox {
      * to reproduce the fire time the caller asked for, not the wait.
      */
     record: (id: string, envelope: { args: unknown; options: Record<string, unknown> | undefined; target: unknown; when: number }) => string | undefined;
+
+    /**
+     * Ask whether a hand-off that failed after the commit will be offered again. `true` means custody
+     * keeps the job (and the store has logged the failure), so the mutation that queued it is answered
+     * normally. `false`, or an outbox without this, raises the failure to the caller.
+     */
+    retryLater?: (id: string, error: unknown, token?: string) => boolean;
+
     /** Ask the host to wake its retry loop — called when a dispatch left entries behind. */
     wake: () => void;
 }
@@ -195,6 +203,23 @@ const scheduleTargetLabel = (target: unknown): string => {
     const named = reference.__lunoraRef ?? reference.binding;
 
     return typeof named === "string" ? named : "<unknown>";
+};
+
+/** Scheduler refusals that no later attempt can change, so they reach the caller even though custody keeps the row. */
+const PERMANENT_REFUSALS: ReadonlySet<unknown> = new Set(["DUPLICATE_SCHEDULE_ID", "INVALID_INPUT", "INVALID_SCHEDULE_ID"]);
+
+const isPermanentRefusal = (error: unknown): boolean => PERMANENT_REFUSALS.has((error as { code?: unknown } | null | undefined)?.code);
+
+/**
+ * Mark an error raised after the commit, so a caller can tell it from a rolled-back mutation and does
+ * not run the write again.
+ */
+const markCommitted = (error: unknown): Error => {
+    if (typeof error === "object" && error !== null) {
+        Object.assign(error, { committed: true });
+    }
+
+    return error as Error;
 };
 
 /** The nearest window up the chain that has not settled yet, if any. */
@@ -259,6 +284,35 @@ const handOffDeferred = async (outbox: ScheduleOutbox | undefined, { id, run, to
 
     await run();
     outbox?.forget(id);
+};
+
+/**
+ * Hand over every buffered call, in declaration order.
+ * @returns the failures the caller has to see: the ones no retry will put right
+ */
+const handOffAll = async (outbox: ScheduleOutbox | undefined, draining: ReadonlyArray<PendingSchedule>): Promise<unknown[]> => {
+    const raised: unknown[] = [];
+    let leftBehind = false;
+
+    for (const pendingSchedule of draining) {
+        try {
+            // eslint-disable-next-line no-await-in-loop -- declaration order is the contract: `runAfter(0, a)` then `runAfter(0, b)` must enqueue a before b
+            await handOffDeferred(outbox, pendingSchedule);
+        } catch (error) {
+            leftBehind = true;
+
+            if (isPermanentRefusal(error) || outbox?.retryLater?.(pendingSchedule.id, error, pendingSchedule.token) !== true) {
+                raised.push(error);
+            }
+        }
+    }
+
+    if (leftBehind) {
+        // Entries survived this drain, so the host's retry loop has work.
+        outbox?.wake();
+    }
+
+    return raised;
 };
 
 /**
@@ -353,7 +407,8 @@ export const withDeferredSchedules = <S extends SchedulerLike>(scheduler: S, out
         // mutation that had already succeeded. Encoded here it rolls the mutation
         // back, which is the answer a caller can act on.
         const token = queue.outbox?.record(id, {
-            args: encodeArgsOrThrow(`ctx.scheduler.${method}`, scheduleTargetLabel(target), args),
+            // `?? {}`: an absent `args` would be dropped from the stored JSON, and the retry loop refuses a row without one.
+            args: encodeArgsOrThrow(`ctx.scheduler.${method}`, scheduleTargetLabel(target), args ?? {}),
             options: custodied,
             target,
             // Whole milliseconds, rounded up — the instant `@lunora/scheduler`'s
@@ -418,15 +473,16 @@ export const withDeferredSchedules = <S extends SchedulerLike>(scheduler: S, out
  * enqueue can no longer fail the write that queued it — and abandoning the rest
  * of the batch on the first failure loses jobs the caller was told (by the id it
  * was handed) were scheduled. So every buffered call is attempted, in declaration
- * order, and what failed is reported once at the end — as itself when one job
- * failed, so its code and status survive, and as an `AggregateError` when several
- * did.
+ * order.
  *
- * A failure still throws, and that is deliberate: a caller error the scheduler
- * refuses (`DUPLICATE_SCHEDULE_ID`, `INVALID_INPUT`) must reach the developer who
- * caused it. What changed is that the throw is no longer the only thing standing
- * between the job and oblivion — the outbox entry survives it, so the answer to
- * "the caller swallowed that error" is a retry rather than a lost job.
+ * A failure the outbox will retry is not raised: the write is durable and the job
+ * is still in custody, so an error would read as "nothing happened" and a caller
+ * that repeated the call would write twice. What is raised, marked
+ * `committed: true`, is a refusal no retry can change (`DUPLICATE_SCHEDULE_ID`,
+ * `INVALID_INPUT`), and any failure nothing will retry (no outbox, or no
+ * scheduler to retry through) — as itself when one job failed, so its code and
+ * status survive, and as an `AggregateError` when several did.
+ *
  * The caller's own post-commit work must still run: a settle that throws does not
  * excuse skipping the deferred-delete flush behind it.
  * @param context the dispatch context whose `scheduler` carries the queue
@@ -486,35 +542,23 @@ export const beginDeferredSchedules = (context: DeferredScheduleContext): ((comm
             return;
         }
 
-        const failures: unknown[] = [];
-
-        for (const pendingSchedule of draining) {
-            try {
-                // eslint-disable-next-line no-await-in-loop -- declaration order is the contract: `runAfter(0, a)` then `runAfter(0, b)` must enqueue a before b
-                await handOffDeferred(queue.outbox, pendingSchedule);
-            } catch (error) {
-                failures.push(error);
-            }
-        }
-
+        const failures = await handOffAll(queue.outbox, draining);
         const [first, ...rest] = failures;
 
         if (first !== undefined) {
-            // Entries survived this drain, so the host's retry loop has work. Asked
-            // for before the throw, which is the only other exit from here.
-            queue.outbox?.wake();
-
             // A lone failure is rethrown AS ITSELF: the SchedulerDO's refusals are
             // coded (`DUPLICATE_SCHEDULE_ID`, `INVALID_INPUT`) and that code decides
             // the status and whether the message survives redaction, all of which an
             // aggregate would bury. Several become one error naming them together,
             // because there is no single answer to give.
-            throw rest.length === 0
-                ? (first as Error)
-                : new AggregateError(
-                      failures,
-                      `ctx.scheduler: ${String(failures.length)} of ${String(draining.length)} deferred jobs failed to reach the scheduler after the commit`,
-                  );
+            throw markCommitted(
+                rest.length === 0
+                    ? first
+                    : new AggregateError(
+                          failures,
+                          `ctx.scheduler: ${String(failures.length)} of ${String(draining.length)} deferred jobs failed to reach the scheduler after the commit`,
+                      ),
+            );
         }
     };
 };
